@@ -5,7 +5,6 @@ import json
 import subprocess
 import tempfile
 import logging
-import os
 
 import anthropic
 import websockets
