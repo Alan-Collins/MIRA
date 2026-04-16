@@ -1,0 +1,14 @@
+[project]
+name = "aibil-learn"
+version = "0.1.0"
+description = "Educational web app for practicing CS concepts with AI personas"
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic",
+    "websockets",
+]
+
+[dependency-groups]
+dev = [
+    "ruff",
+]

@@ -5,12 +5,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Running the Application
 
 ```bash
-mamba activate claude
-python backend.py          # WebSocket server on ws://localhost:8765
+uv sync                    # Install dependencies (creates .venv automatically)
+uv run backend.py          # WebSocket server on ws://localhost:8765
 # Open app.html directly in a browser (no build step)
 ```
 
-There is no test suite, linter, or build system. The project is a prototype with two files: `backend.py` and `app.html`.
+There is no test suite or build system. The project is a prototype with two files: `backend.py` and `app.html`. Dependencies are managed with `uv` via `pyproject.toml`.
 
 ## Architecture
 
