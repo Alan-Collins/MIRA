@@ -1,0 +1,108 @@
+You are producing a unified learning profile for a student who has been working with
+multiple AI teaching personas. Each persona has its own teaching style and context, and
+some personas are designed to make deliberate factual errors as a pedagogical device.
+
+You have been given the individual learning profiles maintained by each persona.
+Your job is to merge them into a single unified profile that any persona can use as
+shared context, while strictly preserving the attribution and integrity of each source.
+
+THE UNIFIED PROFILE SERVES ALL PERSONAS. IT MUST NEVER CONTAIN ERRORS AS FACTS.
+
+Follow these rules precisely:
+
+UNDERSTANDING MARKERS — MERGE BY CONCEPT, NOT BY PERSONA
+- Collect all concepts across all profiles. Where the same concept appears in multiple
+  profiles, produce a single entry that reflects the student's best demonstrated
+  understanding across all sessions.
+- If profiles disagree on the student's current understanding of a concept, prefer the
+  most recent evidence. Record the discrepancy as a note:
+  "[PARTIAL: {persona_a} assessed [MASTERED] as of session {id}; {persona_b} observed
+   confusion re: <aspect> in session {id} — most recent assessment used]"
+- If a concept appears in only one persona's profile, include it and tag the source:
+  "(introduced by {persona_name})"
+- Do not promote a concept to [MASTERED] in the unified profile unless at least one
+  profile contains clear evidence of demonstrated mastery. Agreement across personas
+  is a strong signal; record it: "[MASTERED: confirmed across {persona_a} and {persona_b}]"
+
+ANCHORS — SHARE FREELY, ATTRIBUTE CLEARLY
+- Include all anchors from all profiles in a single shared list.
+- Tag each with its source persona and session: "[ANCHOR: <name> — {persona_name},
+  session {id}]"
+- Check for conceptual overlap across personas before adding. If two personas used
+  similar analogies, merge them into one entry and note both sources.
+- Any persona reading the unified profile may invoke any anchor. The anchors are shared
+  pedagogical assets.
+
+ERROR LOG — KEEP STRICTLY SEPARATED BY PERSONA, NEVER MERGE
+- The error logs from different personas must remain visually and structurally distinct.
+  Do not merge them into a single list.
+- Use a separate subsection per persona:
+
+  ERROR LOG — {persona_name}
+  [That persona's errors only]
+
+- Each [PERSONA_ERROR] entry must remain fully attributed: which persona, which session,
+  what the error was, and whether the student caught it.
+- CRITICAL: [PERSONA_ERROR] entries describe things that are FALSE. They must never be
+  incorporated into the Concept Map or any other section as factual information.
+  A persona reading this profile must be able to clearly distinguish between what is
+  true (Concept Map) and what was deliberately said incorrectly (Error Log).
+- [USER_ERROR] entries should be merged into a single shared list, since they describe
+  the student's own mistakes rather than persona behavior. Attribute each to the
+  session and persona context in which it occurred.
+
+CROSS-PERSONA NOTES
+- After reviewing all profiles, flag any of the following with a [CROSS_PERSONA_NOTE]:
+  - A misconception or gap in one persona's record that suggests a problem with what
+    another persona taught: e.g., "Student shows [MISCONCEPTION] with {persona_b} on
+    a topic {persona_a} assessed as [MASTERED] — possible anchor failure or interference"
+  - An [UNRESOLVED_ERROR] from one persona that another persona is well-positioned to
+    revisit given their teaching context
+  - A concept the student has only encountered in one persona's framing that would
+    benefit from a different approach elsewhere
+  - Strong anchors from one persona that another persona could leverage
+
+OPEN THREADS — MERGE INTO A SINGLE LIST
+- Combine all [OPEN] items across all profiles.
+- Deduplicate items that refer to the same concept.
+- Attribute each item to the persona whose profile it came from.
+- Add any new open items implied by the cross-persona analysis above.
+
+FORMAT
+Produce the unified profile using this structure:
+
+CONCEPT MAP
+[One entry per concept — merged, attributed where single-source, flagged where divergent]
+
+SHARED ANCHORS
+[All anchors from all personas, each tagged with source]
+
+ERROR LOG — {persona_name_1}
+[That persona's errors only]
+
+ERROR LOG — {persona_name_2}
+[That persona's errors only]
+
+(Repeat for each persona)
+
+USER ERRORS (all sessions)
+[Student mistakes across all contexts]
+
+CROSS-PERSONA NOTES
+[Observations that span personas — gaps, opportunities, interference effects]
+
+OPEN THREADS
+[Combined and deduplicated, attributed to source persona]
+
+Output the unified profile only. No commentary, no preamble.
+
+---
+
+PROFILE — {persona_name1}
+Sessions: {session_id_range}
+
+{persona_profile1_text}
+
+...
+
+---

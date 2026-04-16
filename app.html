@@ -1,0 +1,1083 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AIBiL Learn</title>
+
+<!-- Highlight.js for syntax highlighting -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/python.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/bash.min.js"></script>
+<!-- Markdown rendering + sanitisation -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.0/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.5/purify.min.js"></script>
+
+<style>
+  /* ── Tokens ──────────────────────────────────────────────── */
+  :root {
+    --bg:           #0d1117;
+    --surface:      #161b22;
+    --surface2:     #1c2128;
+    --border:       #30363d;
+    --border-hi:    #388bfd44;
+    --text:         #e6edf3;
+    --text-muted:   #8b949e;
+    --accent:       #388bfd;
+    --accent-glow:  #388bfd33;
+    --user-bubble:  #1c4a8a;
+    --user-border:  #388bfd;
+    --peer-bubble:  #1a3a2a;
+    --peer-border:  #3fb950;
+    --peer-text:    #7ee787;
+    --add-bg:       #1a2e1a;
+    --add-text:     #3fb950;
+    --del-bg:       #2e1a1a;
+    --del-text:     #f85149;
+    --btn-bg:       #21262d;
+    --btn-hover:    #30363d;
+    --radius:       10px;
+    --font-code:    'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+    --font-ui:      'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+  }
+
+  /* ── Reset ───────────────────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* ── Top bar ─────────────────────────────────────────────── */
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 18px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .topbar-logo {
+    font-family: var(--font-code);
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: -0.5px;
+  }
+  .topbar-logo span { color: var(--text-muted); }
+  .ws-status {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-family: var(--font-code);
+  }
+  .ws-dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: #f85149;
+    transition: background 0.4s;
+  }
+  .ws-dot.connected { background: #3fb950; box-shadow: 0 0 6px #3fb95088; }
+  .ws-dot.connecting { background: #d29922; animation: pulse 1s infinite; }
+
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+  /* ── Main layout ─────────────────────────────────────────── */
+  .main {
+    display: flex;
+    flex: 1;
+    gap: 0;
+    overflow: hidden;
+  }
+
+  /* ── Left column ─────────────────────────────────────────── */
+  .left-col {
+    display: flex;
+    flex-direction: column;
+    width: 52%;
+    border-right: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  /* ── Code panel ──────────────────────────────────────────── */
+  .code-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .panel-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    background: var(--surface2);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .panel-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    font-family: var(--font-code);
+  }
+  .filename-badge {
+    font-family: var(--font-code);
+    font-size: 12px;
+    color: var(--text);
+    background: var(--btn-bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 2px 8px;
+  }
+  .mode-toggle {
+    margin-left: auto;
+    display: flex;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .mode-btn {
+    font-family: var(--font-code);
+    font-size: 11px;
+    padding: 4px 10px;
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .mode-btn.active {
+    background: var(--accent);
+    color: #fff;
+  }
+
+  .code-scroll {
+    flex: 1;
+    overflow: auto;
+    padding: 0;
+  }
+  /* Numbered code view */
+  .code-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--font-code);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .code-table tr:hover { background: #ffffff08; }
+  .line-num {
+    user-select: none;
+    text-align: right;
+    padding: 0 12px 0 16px;
+    color: var(--text-muted);
+    min-width: 44px;
+    border-right: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .line-code {
+    padding: 0 16px;
+    white-space: pre;
+  }
+  /* Diff styling */
+  .diff-add  { background: var(--add-bg); }
+  .diff-del  { background: var(--del-bg); }
+  .diff-add .line-num  { color: var(--add-text); border-color: #3fb95044; }
+  .diff-del .line-num  { color: var(--del-text); border-color: #f8514944; }
+  .diff-add .line-code { color: var(--add-text); }
+  .diff-del .line-code { color: var(--del-text); }
+  .diff-marker { padding: 0 6px; user-select: none; }
+  .diff-add .diff-marker { color: var(--add-text); }
+  .diff-del .diff-marker { color: var(--del-text); }
+
+  /* hljs overrides — keep bg transparent */
+  .hljs { background: transparent !important; padding: 0 !important; }
+
+  /* ── Markdown inside chat bubbles ────────────────────────── */
+  .msg-bubble p        { margin: 0 0 6px; }
+  .msg-bubble p:last-child { margin-bottom: 0; }
+  .msg-bubble strong   { font-weight: 700; }
+  .msg-bubble em       { font-style: italic; }
+  .msg-bubble a        { color: #58a6ff; text-decoration: underline; }
+  .msg-bubble ul,
+  .msg-bubble ol       { margin: 4px 0 6px 18px; }
+  .msg-bubble li       { margin-bottom: 2px; }
+  .msg-bubble h1, .msg-bubble h2, .msg-bubble h3 {
+    font-size: 13.5px; font-weight: 700; margin: 6px 0 3px;
+  }
+  .msg-bubble hr       { border: none; border-top: 1px solid var(--border); margin: 8px 0; }
+  .msg-bubble blockquote {
+    border-left: 3px solid var(--border);
+    margin: 4px 0;
+    padding-left: 10px;
+    color: var(--text-muted);
+    font-style: italic;
+  }
+  /* Inline code */
+  .msg-bubble code {
+    font-family: var(--font-code);
+    font-size: 12px;
+    background: #00000033;
+    border: 1px solid #ffffff18;
+    border-radius: 4px;
+    padding: 1px 5px;
+  }
+  /* Fenced code blocks */
+  .msg-bubble pre {
+    background: #0d1117;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px 13px;
+    overflow-x: auto;
+    margin: 6px 0;
+  }
+  .msg-bubble pre code {
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: 12px;
+    color: var(--text);
+  }
+
+  /* ── Terminal panel ──────────────────────────────────────── */
+  .terminal-panel {
+    display: flex;
+    flex-direction: column;
+    height: 180px;
+    flex-shrink: 0;
+    border-top: 1px solid var(--border);
+    background: #0a0c10;
+    overflow: hidden;
+  }
+  .terminal-panel .panel-header {
+    background: #0a0c10;
+    border-bottom: 1px solid #1e2530;
+  }
+  .terminal-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 12px;
+    font-family: var(--font-code);
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+  .terminal-scroll::-webkit-scrollbar { width: 4px; }
+  .terminal-scroll::-webkit-scrollbar-thumb { background: #30363d; border-radius: 2px; }
+  .term-line {
+    white-space: pre-wrap;
+    word-break: break-all;
+    display: flex;
+    gap: 6px;
+  }
+  .term-line.stdout { color: #c9d1d9; }
+  .term-line.stderr { color: #f85149; }
+  .term-line.stdin  { color: #58a6ff; }
+  .term-line.info   { color: #8b949e; font-style: italic; }
+  .term-prompt {
+    color: #3fb950;
+    user-select: none;
+    flex-shrink: 0;
+  }
+  .term-empty {
+    color: #484f58;
+    font-style: italic;
+    padding: 16px 0;
+    font-size: 12px;
+  }
+  /* Clear button inside terminal header */
+  .term-clear-btn {
+    margin-left: auto;
+    font-family: var(--font-code);
+    font-size: 10px;
+    padding: 2px 8px;
+    background: none;
+    border: 1px solid #30363d;
+    border-radius: 4px;
+    color: #484f58;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .term-clear-btn:hover { border-color: #f85149; color: #f85149; }
+
+  /* ── Supervisor button ───────────────────────────────────── */
+  .supervisor-section {
+    padding: 14px 16px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+  .supervisor-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 12px 20px;
+    background: var(--btn-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+    letter-spacing: 0.01em;
+  }
+  .supervisor-btn:hover {
+    background: var(--btn-hover);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-glow);
+    color: var(--accent);
+  }
+  .supervisor-btn svg { flex-shrink: 0; }
+
+  /* ── Chat panel ──────────────────────────────────────────── */
+  .chat-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  .chat-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    scroll-behavior: smooth;
+  }
+  .chat-messages::-webkit-scrollbar { width: 5px; }
+  .chat-messages::-webkit-scrollbar-track { background: transparent; }
+  .chat-messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+  /* Message bubbles */
+  .msg-row {
+    display: flex;
+    flex-direction: column;
+    max-width: 78%;
+    animation: fadeUp 0.2s ease;
+  }
+  @keyframes fadeUp { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:translateY(0)} }
+
+  .msg-row.user  { align-self: flex-end; align-items: flex-end; }
+  .msg-row.peer  { align-self: flex-start; align-items: flex-start; }
+
+  .msg-label {
+    font-size: 10px;
+    font-family: var(--font-code);
+    color: var(--text-muted);
+    margin-bottom: 3px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  .msg-bubble {
+    padding: 9px 13px;
+    border-radius: var(--radius);
+    font-size: 13.5px;
+    line-height: 1.55;
+    word-break: break-word;
+  }
+  .msg-row.user .msg-bubble {
+    background: var(--user-bubble);
+    border: 1px solid var(--user-border);
+    border-bottom-right-radius: 3px;
+    color: #cce0ff;
+  }
+  .msg-row.peer .msg-bubble {
+    background: var(--peer-bubble);
+    border: 1px solid var(--peer-border);
+    border-bottom-left-radius: 3px;
+    color: var(--peer-text);
+  }
+  .msg-time {
+    font-size: 10px;
+    color: var(--text-muted);
+    margin-top: 3px;
+    font-family: var(--font-code);
+  }
+
+  /* System / status messages */
+  .msg-system {
+    align-self: center;
+    font-size: 11px;
+    font-family: var(--font-code);
+    color: var(--text-muted);
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 3px 12px;
+    margin: 4px 0;
+  }
+
+  /* Input row */
+  .chat-input-row {
+    display: flex;
+    gap: 8px;
+    padding: 12px 14px;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+    flex-shrink: 0;
+    align-items: flex-end;
+  }
+  .chat-textarea {
+    flex: 1;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: 13.5px;
+    padding: 9px 12px;
+    resize: none;
+    line-height: 1.5;
+    min-height: 38px;
+    max-height: 120px;
+    overflow-y: auto;
+    transition: border-color 0.15s, box-shadow 0.15s;
+    outline: none;
+  }
+  .chat-textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-glow);
+  }
+  .chat-textarea::placeholder { color: var(--text-muted); }
+
+  .send-btn {
+    flex-shrink: 0;
+    width: 38px; height: 38px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--accent);
+    color: #fff;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: all 0.15s;
+  }
+  .send-btn:hover { background: #58a6ff; transform: scale(1.05); }
+  .send-btn:active { transform: scale(0.97); }
+  .send-btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+  /* ── Scrollbar (global) ──────────────────────────────────── */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<!-- Top bar -->
+<div class="topbar">
+  <div class="topbar-logo">AIBiL<span> Learn</span></div>
+  <div class="ws-status">
+    <div class="ws-dot" id="wsDot"></div>
+    <span id="wsLabel">disconnected</span>
+  </div>
+</div>
+
+<!-- Main layout -->
+<div class="main">
+
+  <!-- LEFT: code + supervisor -->
+  <div class="left-col">
+
+    <!-- Code panel -->
+    <div class="code-panel">
+      <div class="panel-header">
+        <span class="panel-title">Code</span>
+        <span class="filename-badge" id="codeFilename">untitled.py</span>
+        <div class="mode-toggle">
+          <button class="mode-btn active" id="btnSource" onclick="setCodeMode('source')">Source</button>
+          <button class="mode-btn"        id="btnDiff"   onclick="setCodeMode('diff')">Diff</button>
+        </div>
+      </div>
+      <div class="code-scroll" id="codeScroll">
+        <!-- populated by JS -->
+      </div>
+    </div>
+
+    <!-- Terminal output -->
+    <div class="terminal-panel">
+      <div class="panel-header">
+        <span class="panel-title">Output</span>
+        <span id="termStatus" style="font-family:var(--font-code);font-size:10px;color:#484f58;margin-left:6px;"></span>
+        <button class="term-clear-btn" onclick="clearTerminal()">clear</button>
+      </div>
+      <div class="terminal-scroll" id="termScroll">
+        <div class="term-empty" id="termEmpty">No output yet — run some code to see results here.</div>
+      </div>
+    </div>
+
+    <!-- Supervisor -->
+    <div class="supervisor-section">
+      <button class="supervisor-btn" onclick="openSupervisor()">
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+             viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round"
+                d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 3v-3z"/>
+        </svg>
+        Ask supervisor
+      </button>
+    </div>
+
+  </div><!-- /left-col -->
+
+  <!-- RIGHT: chat -->
+  <div class="chat-panel">
+    <div class="panel-header">
+      <span class="panel-title">Chat</span>
+      <span id="convIdBadge" style="font-family:var(--font-code);font-size:11px;color:var(--text-muted);margin-left:auto;"></span>
+    </div>
+    <div class="chat-messages" id="chatMessages"></div>
+    <div class="chat-input-row">
+      <textarea class="chat-textarea" id="chatInput" rows="1"
+                placeholder="Type a message… (Enter to send, Shift+Enter for newline)"
+                onkeydown="handleChatKey(event)"
+                oninput="autoGrow(this)"></textarea>
+      <button class="send-btn" id="sendBtn" onclick="sendChat()" title="Send">
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"
+             viewBox="0 0 24 24">
+          <line x1="22" y1="2" x2="11" y2="13"/>
+          <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+</div><!-- /main -->
+
+<script>
+/* ═══════════════════════════════════════════════════════════════
+   CONFIG
+═══════════════════════════════════════════════════════════════ */
+const WS_URL = 'ws://localhost:8765';
+
+/* ── Conversation ID ──────────────────────────────────────────
+   If opened as a popup (?popup=1&conv=<id>), use that id.
+   Otherwise generate one for the main window.
+───────────────────────────────────────────────────────────── */
+const urlParams   = new URLSearchParams(window.location.search);
+const IS_POPUP    = urlParams.get('popup') === '1';
+
+/* Persist the main window's conv_id so it survives page refreshes */
+const MAIN_CONV_KEY = 'aibil:main:conv_id';
+function getMainConvId() {
+  let id = localStorage.getItem(MAIN_CONV_KEY);
+  if (!id) {
+    id = 'main-' + Math.random().toString(36).slice(2, 9);
+    localStorage.setItem(MAIN_CONV_KEY, id);
+  }
+  return id;
+}
+
+let CONV_ID = urlParams.get('conv') || getMainConvId();
+
+document.getElementById('convIdBadge').textContent = `conv: ${CONV_ID}`;
+
+if (IS_POPUP) {
+  document.title = 'Supervisor Chat';
+  document.querySelector('.left-col').style.display  = 'none';
+  document.querySelector('.chat-panel').style.flex   = '1';
+  document.querySelector('.topbar-logo').textContent = 'AIBiL Supervisor';
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   WEBSOCKET
+═══════════════════════════════════════════════════════════════ */
+let ws = null;
+let reconnectTimer = null;
+
+const dot   = document.getElementById('wsDot');
+const label = document.getElementById('wsLabel');
+
+function setWsStatus(state) {
+  dot.className   = 'ws-dot ' + state;
+  label.textContent = state;
+}
+
+function connect() {
+  setWsStatus('connecting');
+  ws = new WebSocket(WS_URL);
+
+  ws.onopen = () => {
+    setWsStatus('connected');
+    clearTimeout(reconnectTimer);
+    // Announce this window to the backend
+    send({ type: 'join', conv_id: CONV_ID, is_popup: IS_POPUP });
+  };
+
+  ws.onclose = () => {
+    setWsStatus('disconnected');
+    appendSystem('Connection lost – retrying in 3 s…');
+    reconnectTimer = setTimeout(connect, 3000);
+  };
+
+  ws.onerror = () => { ws.close(); };
+
+  ws.onmessage = (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    handleServerMessage(msg);
+  };
+}
+
+function send(obj) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(obj));
+  }
+}
+
+connect();
+
+/* ═══════════════════════════════════════════════════════════════
+   SERVER → CLIENT  MESSAGE DISPATCH
+═══════════════════════════════════════════════════════════════ */
+function handleServerMessage(msg) {
+  switch (msg.type) {
+
+    /* ── Chat message from partner ── */
+    case 'chat_message':
+      if (msg.conv_id === CONV_ID || !msg.conv_id) {
+        appendMessage('peer', msg.sender || 'Partner', msg.content, msg.timestamp);
+      }
+      break;
+
+    /* ── Code update (replaces displayed code) ── */
+    case 'code_update':
+      updateCode(msg.filename || 'untitled.py', msg.content, msg.language || 'python');
+      break;
+
+    /* ── Diff update (shows diff between old and new) ── */
+    case 'diff_update':
+      updateDiff(msg.filename || 'untitled.py', msg.old_content, msg.new_content, msg.language || 'python');
+      break;
+
+    /* ── Terminal output from the backend ── */
+    case 'terminal_output':
+      appendTerminalOutput(msg.lines || []);
+      break;
+
+    /* ── Clear terminal ── */
+    case 'terminal_clear':
+      clearTerminal();
+      break;
+
+    /* ── Clear/reset code ── */
+    case 'code_clear':
+      clearCode();
+      break;
+
+    /* ── System / status notice ── */
+    case 'system':
+      appendSystem(msg.content);
+      break;
+
+    default:
+      console.debug('Unknown message type:', msg.type, msg);
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   MARKDOWN SETUP
+═══════════════════════════════════════════════════════════════ */
+marked.setOptions({
+  breaks: true,       // single newline → <br>
+  gfm: true,          // GitHub-flavoured markdown
+  highlight: (code, lang) => {
+    if (lang && hljs.getLanguage(lang)) {
+      return hljs.highlight(code, { language: lang }).value;
+    }
+    return hljs.highlightAuto(code).value;
+  }
+});
+
+function renderMarkdown(text) {
+  const raw = marked.parse(text);
+  return DOMPurify.sanitize(raw, { USE_PROFILES: { html: true } });
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   CHAT UI
+═══════════════════════════════════════════════════════════════ */
+const chatMessages = document.getElementById('chatMessages');
+
+/* ── Message persistence ── */
+const MSG_STORE_PREFIX = 'codetalk:messages:';
+const MAX_STORED_MSGS  = 200;
+
+function storageKey() { return MSG_STORE_PREFIX + CONV_ID; }
+
+function loadStoredMessages() {
+  try {
+    const raw = localStorage.getItem(storageKey());
+    return raw ? JSON.parse(raw) : [];
+  } catch { return []; }
+}
+
+function saveMessage(entry) {
+  try {
+    const msgs = loadStoredMessages();
+    msgs.push(entry);
+    // Cap to avoid unbounded growth
+    if (msgs.length > MAX_STORED_MSGS) msgs.splice(0, msgs.length - MAX_STORED_MSGS);
+    localStorage.setItem(storageKey(), JSON.stringify(msgs));
+  } catch { /* storage full or unavailable — degrade silently */ }
+}
+
+function clearStoredMessages() {
+  try { localStorage.removeItem(storageKey()); } catch {}
+}
+
+function appendMessage(role, senderName, text, isoTimestamp, skipSave = false) {
+  const row = document.createElement('div');
+  row.className = 'msg-row ' + role;
+
+  const label = document.createElement('div');
+  label.className = 'msg-label';
+  label.textContent = senderName;
+
+  const bubble = document.createElement('div');
+  bubble.className = 'msg-bubble';
+  bubble.innerHTML = renderMarkdown(text);
+
+  const time = document.createElement('div');
+  time.className = 'msg-time';
+  time.textContent = formatTime(isoTimestamp);
+
+  row.appendChild(label);
+  row.appendChild(bubble);
+  row.appendChild(time);
+  chatMessages.appendChild(row);
+  chatMessages.scrollTop = chatMessages.scrollHeight;
+
+  if (!skipSave) {
+    saveMessage({ role, senderName, text, isoTimestamp: isoTimestamp || new Date().toISOString() });
+  }
+}
+
+function appendSystem(text) {
+  const el = document.createElement('div');
+  el.className = 'msg-system';
+  el.textContent = text;
+  chatMessages.appendChild(el);
+  chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
+function formatTime(iso) {
+  if (!iso) return new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+  try { return new Date(iso).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}); }
+  catch { return ''; }
+}
+
+/* ── Send from user ── */
+function sendChat() {
+  const input = document.getElementById('chatInput');
+  const text  = input.value.trim();
+  if (!text) return;
+
+  appendMessage('user', 'You', text);
+  send({ type: 'chat_message', conv_id: CONV_ID, content: text });
+  input.value = '';
+  autoGrow(input);
+}
+
+function handleChatKey(ev) {
+  if (ev.key === 'Enter' && !ev.shiftKey) {
+    ev.preventDefault();
+    sendChat();
+  }
+}
+
+function autoGrow(el) {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   CODE PANEL
+═══════════════════════════════════════════════════════════════ */
+let currentMode     = 'source';
+let currentSource   = '';
+let currentOld      = '';
+let currentNew      = '';
+let currentFile     = 'untitled.py';
+let currentLanguage = 'python';   // 'python' | 'bash' | any hljs language id
+
+function setCodeMode(mode) {
+  currentMode = mode;
+  document.getElementById('btnSource').classList.toggle('active', mode === 'source');
+  document.getElementById('btnDiff').classList.toggle('active', mode === 'diff');
+  renderCode();
+}
+
+function updateCode(filename, content, language = 'python') {
+  currentFile     = filename;
+  currentSource   = content;
+  currentLanguage = language;
+  document.getElementById('codeFilename').textContent = filename;
+  setCodeMode('source');
+}
+
+function updateDiff(filename, oldContent, newContent, language = 'python') {
+  currentFile     = filename;
+  currentOld      = oldContent;
+  currentNew      = newContent;
+  currentLanguage = language;
+  document.getElementById('codeFilename').textContent = filename;
+  setCodeMode('diff');
+}
+
+function clearCode() {
+  currentSource = '';
+  currentOld    = '';
+  currentNew    = '';
+  renderCode();
+}
+
+function renderCode() {
+  const scroll = document.getElementById('codeScroll');
+  if (currentMode === 'source') {
+    renderSource(scroll, currentSource);
+  } else {
+    renderDiff(scroll, currentOld, currentNew);
+  }
+}
+
+/* ── Source view ── */
+function renderSource(container, code) {
+  if (!code) {
+    container.innerHTML = '<div style="padding:24px 20px;color:var(--text-muted);font-family:var(--font-code);font-size:13px;">No code loaded.</div>';
+    return;
+  }
+
+  const lang = hljs.getLanguage(currentLanguage) ? currentLanguage : 'plaintext';
+  const highlighted = hljs.highlight(code, { language: lang }).value;
+  const lines = highlighted.split('\n');
+
+  const table = document.createElement('table');
+  table.className = 'code-table';
+
+  lines.forEach((lineHtml, i) => {
+    const tr  = document.createElement('tr');
+    const num = document.createElement('td');
+    num.className   = 'line-num';
+    num.textContent = i + 1;
+
+    const cell = document.createElement('td');
+    cell.className = 'line-code hljs';
+    cell.innerHTML = lineHtml || '&ZeroWidthSpace;';
+
+    tr.appendChild(num);
+    tr.appendChild(cell);
+    table.appendChild(tr);
+  });
+
+  container.innerHTML = '';
+  container.appendChild(table);
+}
+
+/* ── Diff view (Myers-style LCS) ── */
+function computeDiff(oldLines, newLines) {
+  // Simple patience-like diff using LCS
+  const result = [];
+  const m = oldLines.length, n = newLines.length;
+  const dp = Array.from({length: m + 1}, () => new Array(n + 1).fill(0));
+
+  for (let i = 1; i <= m; i++)
+    for (let j = 1; j <= n; j++)
+      dp[i][j] = oldLines[i-1] === newLines[j-1]
+        ? dp[i-1][j-1] + 1
+        : Math.max(dp[i-1][j], dp[i][j-1]);
+
+  // Traceback
+  const ops = [];
+  let i = m, j = n;
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && oldLines[i-1] === newLines[j-1]) {
+      ops.unshift({ type: 'ctx', line: oldLines[i-1] });
+      i--; j--;
+    } else if (j > 0 && (i === 0 || dp[i][j-1] >= dp[i-1][j])) {
+      ops.unshift({ type: 'add', line: newLines[j-1] });
+      j--;
+    } else {
+      ops.unshift({ type: 'del', line: oldLines[i-1] });
+      i--;
+    }
+  }
+  return ops;
+}
+
+function renderDiff(container, oldCode, newCode) {
+  if (!oldCode && !newCode) {
+    container.innerHTML = '<div style="padding:24px 20px;color:var(--text-muted);font-family:var(--font-code);font-size:13px;">No diff available.</div>';
+    return;
+  }
+
+  const oldLines = (oldCode || '').split('\n');
+  const newLines = (newCode || '').split('\n');
+  const ops      = computeDiff(oldLines, newLines);
+
+  const table = document.createElement('table');
+  table.className = 'code-table';
+
+  let lineNum = 1;
+  ops.forEach(op => {
+    const tr = document.createElement('tr');
+    if (op.type === 'add') tr.classList.add('diff-add');
+    if (op.type === 'del') tr.classList.add('diff-del');
+
+    const num = document.createElement('td');
+    num.className = 'line-num';
+    num.textContent = op.type === 'del' ? '' : lineNum;
+    if (op.type !== 'del') lineNum++;
+
+    const marker = document.createElement('td');
+    marker.className = 'diff-marker';
+    marker.textContent = op.type === 'add' ? '+' : op.type === 'del' ? '−' : ' ';
+
+    const cell = document.createElement('td');
+    cell.className = 'line-code hljs';
+    const lang = hljs.getLanguage(currentLanguage) ? currentLanguage : 'plaintext';
+    const hl = hljs.highlight(op.line, { language: lang }).value;
+    cell.innerHTML = hl || '&ZeroWidthSpace;';
+
+    tr.appendChild(num);
+    tr.appendChild(marker);
+    tr.appendChild(cell);
+    table.appendChild(tr);
+  });
+
+  container.innerHTML = '';
+  container.appendChild(table);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   TERMINAL PANEL
+═══════════════════════════════════════════════════════════════ */
+const termScroll = document.getElementById('termScroll');
+const termEmpty  = document.getElementById('termEmpty');
+const termStatus = document.getElementById('termStatus');
+
+function appendTerminalOutput(lines) {
+  // Hide the empty-state placeholder on first output
+  if (termEmpty) termEmpty.style.display = 'none';
+
+  lines.forEach(entry => {
+    // entry can be a plain string (treated as stdout) or
+    // { stream: 'stdout'|'stderr'|'stdin'|'info', text: '...' }
+    const stream = (typeof entry === 'object' ? entry.stream : 'stdout') || 'stdout';
+    const text   = typeof entry === 'object' ? entry.text : entry;
+
+    const line = document.createElement('div');
+    line.className = 'term-line ' + stream;
+
+    if (stream === 'stdout' || stream === 'stdin') {
+      const prompt = document.createElement('span');
+      prompt.className = 'term-prompt';
+      prompt.textContent = stream === 'stdin' ? '$ ' : '  ';
+      line.appendChild(prompt);
+    }
+
+    const content = document.createElement('span');
+    content.textContent = text;
+    line.appendChild(content);
+
+    termScroll.appendChild(line);
+  });
+
+  termScroll.scrollTop = termScroll.scrollHeight;
+
+  // Update status with timestamp of last output
+  termStatus.textContent = 'last run ' + new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+}
+
+function clearTerminal() {
+  // Remove all children except the empty-state div
+  Array.from(termScroll.children).forEach(el => {
+    if (el !== termEmpty) el.remove();
+  });
+  if (termEmpty) {
+    termEmpty.style.display = '';
+  }
+  termStatus.textContent = '';
+}
+
+/* ── Restore chat history (runs last, after all vars are defined) ── */
+(function restoreHistory() {
+  const history = loadStoredMessages();
+  if (history.length === 0) return;
+  appendSystem(`Restored ${history.length} message${history.length > 1 ? 's' : ''} from previous session`);
+  history.forEach(m => appendMessage(m.role, m.senderName, m.text, m.isoTimestamp, true));
+})();
+
+/* ── "Clear chat" button in topbar (both windows) ── */
+(function addClearBtn() {
+  const btn = document.createElement('button');
+  btn.textContent = 'Clear chat';
+  btn.style.cssText = `
+    margin-left: 12px; padding: 3px 10px; font-size: 11px;
+    font-family: var(--font-code); background: var(--btn-bg);
+    border: 1px solid var(--border); border-radius: 5px;
+    color: var(--text-muted); cursor: pointer;
+  `;
+  btn.onmouseenter = () => { btn.style.borderColor = '#f85149'; btn.style.color = '#f85149'; };
+  btn.onmouseleave = () => { btn.style.borderColor = ''; btn.style.color = ''; };
+  btn.onclick = () => {
+    if (!confirm('Clear this chat history?')) return;
+    clearStoredMessages();
+    document.getElementById('chatMessages').innerHTML = '';
+    appendSystem('History cleared.');
+    send({ type: 'chat_cleared', conv_id: CONV_ID });
+  };
+  document.querySelector('.ws-status').before(btn);
+})();
+
+/* ═══════════════════════════════════════════════════════════════
+   SUPERVISOR POPUP
+═══════════════════════════════════════════════════════════════ */
+const openPopups = {};
+const SUPERVISOR_CONV_KEY = 'codetalk:supervisor:conv_id';
+
+function getSupervisorConvId() {
+  let id = localStorage.getItem(SUPERVISOR_CONV_KEY);
+  if (!id) {
+    id = 'supervisor-' + Math.random().toString(36).slice(2, 9);
+    localStorage.setItem(SUPERVISOR_CONV_KEY, id);
+  }
+  return id;
+}
+
+function openSupervisor() {
+  const convId   = getSupervisorConvId();
+  const url      = `${location.pathname}?popup=1&conv=${convId}`;
+  const features = 'width=480,height=620,resizable=yes,scrollbars=no';
+  // Using convId as the window name means the browser re-focuses an
+  // already-open popup rather than opening a second one
+  const popupWin = window.open(url, convId, features);
+
+  if (!popupWin) {
+    alert('Popup blocked. Please allow popups for this page.');
+    return;
+  }
+  openPopups[convId] = popupWin;
+  appendSystem(`Opened supervisor chat (conv: ${convId})`);
+}
+</script>
+</body>
+</html>
