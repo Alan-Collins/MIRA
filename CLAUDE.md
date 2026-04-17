@@ -84,6 +84,27 @@ Tests live alongside source files as `<module>.test.ts(x)`. Shared utilities are
 - Cover error/negative cases alongside the happy path
 - Run with: `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test`
 
+## TDD Workflow
+
+When a code change is requested, follow this sequence:
+
+1. **Write tests first.** Before touching implementation code, identify the behavior the change must produce and write one or more tests that assert it. Place tests according to the conventions in *Testing Policy* above.
+
+2. **Confirm tests fail (red).** Run only the new/affected tests and verify they fail with the current code. If a test passes before any implementation change, it is not testing the right thing — revise it.
+   - Backend: `cd backend && uv run pytest path/to/test_file.py::test_name`
+   - Frontend: `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test -- path/to/file.test.ts`
+
+3. **Implement the change (green).** Make the minimal code change needed to satisfy the tests.
+
+4. **Confirm tests pass.** Re-run the same tests. If they pass, also run the full suite to check for regressions.
+   - Backend: `cd backend && uv run pytest`
+   - Frontend: `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test`
+
+5. **If tests still fail after implementation**, diagnose before continuing:
+   - If the test assertion is wrong or tests the wrong thing, fix the test and restart from step 2.
+   - If the implementation is incomplete or flawed, fix the implementation and re-run.
+   - If the root cause is unclear after one round of debugging, stop and ask the user for guidance rather than guessing further.
+
 ## Key Conventions
 
 - AI persona configs go in dedicated prompt files (`docs/prompts/`), not inline in code
