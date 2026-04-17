@@ -36,33 +36,40 @@ export function LoginView() {
 
   return (
     <div className="login-view">
-      <h1>AIBiL Learn</h1>
-      <form onSubmit={handleSubmit}>
-        <div>
-          <label htmlFor="username">Username</label>
-          <input
-            id="username"
-            type="text"
-            value={username}
-            onChange={(e) => setUsernameInput(e.target.value)}
-            autoComplete="username"
-          />
+      <div className="login-card">
+        <div className="login-header">
+          <div className="login-logo">AIBiL<span> Learn</span></div>
+          <div className="login-tagline">AI-Based Interactive Learning</div>
         </div>
-        <div>
-          <label htmlFor="password">Password</label>
-          <input
-            id="password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-          />
-        </div>
-        {error && <p role="alert">{error}</p>}
-        <button type="submit" disabled={loading}>
-          {loading ? 'Logging in…' : 'Log in'}
-        </button>
-      </form>
+        <form className="login-body" onSubmit={handleSubmit}>
+          <div className="login-field">
+            <label htmlFor="username">Username</label>
+            <input
+              id="username"
+              type="text"
+              value={username}
+              onChange={(e) => setUsernameInput(e.target.value)}
+              autoComplete="username"
+              placeholder="Enter username"
+            />
+          </div>
+          <div className="login-field">
+            <label htmlFor="password">Password</label>
+            <input
+              id="password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              placeholder="Enter password"
+            />
+          </div>
+          {error && <p className="login-error" role="alert">{error}</p>}
+          <button className="login-submit" type="submit" disabled={loading}>
+            {loading ? 'Logging in…' : 'Log in'}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }
