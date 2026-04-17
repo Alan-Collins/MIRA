@@ -15,6 +15,8 @@ from typing import AsyncIterator
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from .auth.repository import UserRepository
+from .auth.routes import router as auth_router
 from .config import get_settings
 from .execution.subprocess_runner import SubprocessRunner
 from .llm.anthropic_client import AnthropicClient
@@ -42,6 +44,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     repo = SqliteRepository(settings.db_path)
     await repo.connect()
 
+    user_repo = UserRepository(repo._conn)
+    await user_repo.initialize()
+
     conn_manager = ConnectionManager()
     chat_service = ChatService(
         repo=repo,
@@ -55,6 +60,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.settings = settings
     app.state.repo = repo
+    app.state.user_repo = user_repo
     app.state.conn_manager = conn_manager
     app.state.ws_handler = ws_handler
 
@@ -66,6 +72,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     app = FastAPI(lifespan=lifespan)
+    app.include_router(auth_router)
     app.include_router(ws_router)
 
     if FRONTEND_DIST.is_dir():

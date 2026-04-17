@@ -1,0 +1,91 @@
+"""UserRepository: CRUD over the users table."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import aiosqlite
+
+from .models import User
+from .password import hash_password, verify_password
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class UserRepository:
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self._conn = conn
+
+    async def initialize(self) -> None:
+        """Create the users table and seed the default admin account."""
+        await self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                username        TEXT UNIQUE NOT NULL,
+                hashed_password TEXT NOT NULL,
+                role            TEXT NOT NULL CHECK (role IN ('user', 'manager')),
+                created_at      TEXT NOT NULL
+            )
+            """
+        )
+        await self._conn.commit()
+        existing = await self.get_by_username("admin")
+        if existing is None:
+            await self.create_user("admin", "changeme", "manager")
+
+    async def get_by_username(self, username: str) -> User | None:
+        async with self._conn.execute(
+            "SELECT id, username, role FROM users WHERE username = ?",
+            (username,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return User(id=row[0], username=row[1], role=row[2])
+
+    async def get_by_username_with_hash(self, username: str) -> tuple[User, str] | None:
+        async with self._conn.execute(
+            "SELECT id, username, role, hashed_password FROM users WHERE username = ?",
+            (username,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return User(id=row[0], username=row[1], role=row[2]), row[3]
+
+    async def create_user(self, username: str, password: str, role: str) -> User:
+        hashed = hash_password(password)
+        created_at = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO users (username, hashed_password, role, created_at) VALUES (?, ?, ?, ?)",
+            (username, hashed, role, created_at),
+        ) as cur:
+            user_id = cur.lastrowid
+        await self._conn.commit()
+        return User(id=user_id, username=username, role=role)
+
+    async def authenticate(self, username: str, password: str) -> User | None:
+        result = await self.get_by_username_with_hash(username)
+        if result is None:
+            return None
+        user, hashed = result
+        if not verify_password(password, hashed):
+            return None
+        return user
+
+    async def list_users(self) -> list[User]:
+        async with self._conn.execute(
+            "SELECT id, username, role FROM users ORDER BY id"
+        ) as cur:
+            rows = await cur.fetchall()
+        return [User(id=r[0], username=r[1], role=r[2]) for r in rows]
+
+    async def update_role(self, user_id: int, role: str) -> None:
+        await self._conn.execute(
+            "UPDATE users SET role = ? WHERE id = ?",
+            (role, user_id),
+        )
+        await self._conn.commit()

@@ -6,12 +6,17 @@ import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from ..auth.tokens import decode_access_token
+
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
 @router.websocket("/ws")
-async def websocket_endpoint(ws: WebSocket) -> None:
+async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
+    if token is None or decode_access_token(token) is None:
+        await ws.close(code=4001)
+        return
     await ws.accept()
     handler = ws.app.state.ws_handler
     conns = ws.app.state.conn_manager

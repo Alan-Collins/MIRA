@@ -10,6 +10,8 @@ dependencies = [
     "uvicorn[standard]",
     "aiosqlite",
     "pydantic-settings",
+    "bcrypt",
+    "python-jose[cryptography]",
 ]
 
 [build-system]

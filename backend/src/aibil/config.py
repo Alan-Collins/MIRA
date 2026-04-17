@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     )
 
     anthropic_api_key: str = Field(alias="ANTHROPIC_API_KEY")
+    jwt_secret: str = Field(default="change-me-in-production", alias="AIBIL_JWT_SECRET")
     model: str = Field(default="claude-haiku-4-5", alias="AIBIL_MODEL")
     db_path: Path = Field(default=Path("aibil.sqlite"), alias="AIBIL_DB_PATH")
     host: str = Field(default="localhost", alias="AIBIL_HOST")

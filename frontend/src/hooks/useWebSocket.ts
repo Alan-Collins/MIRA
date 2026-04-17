@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ClientMessage, ServerMessage } from '../lib/protocol';
+import { getToken } from '../lib/auth';
 
 export type WsStatus = 'connecting' | 'connected' | 'disconnected';
 
@@ -19,7 +20,9 @@ export function useWebSocket(url: string, onMessage: (msg: ServerMessage) => voi
 
     function connect() {
       setStatus('connecting');
-      const ws = new WebSocket(url);
+      const token = getToken();
+      const wsUrl = token ? `${url}?token=${encodeURIComponent(token)}` : url;
+      const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
       ws.onopen = () => {

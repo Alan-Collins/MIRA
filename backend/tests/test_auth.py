@@ -1,0 +1,212 @@
+"""Auth module: password hashing, JWT tokens, UserRepository, HTTP endpoints, WS rejection."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from aibil.auth.password import hash_password, verify_password
+from aibil.auth.tokens import create_access_token, decode_access_token
+from aibil.auth.models import User
+from aibil.auth.repository import UserRepository
+from aibil.storage.sqlite import SqliteRepository
+
+
+# ---------------------------------------------------------------------------
+# password
+# ---------------------------------------------------------------------------
+
+def test_hash_password_returns_string():
+    h = hash_password("secret")
+    assert isinstance(h, str)
+    assert h != "secret"
+
+
+def test_verify_password_correct():
+    h = hash_password("mypassword")
+    assert verify_password("mypassword", h) is True
+
+
+def test_verify_password_wrong():
+    h = hash_password("mypassword")
+    assert verify_password("wrong", h) is False
+
+
+# ---------------------------------------------------------------------------
+# tokens
+# ---------------------------------------------------------------------------
+
+def test_create_and_decode_token_roundtrip():
+    user = User(id=1, username="alice", role="user")
+    token = create_access_token(user)
+    decoded = decode_access_token(token)
+    assert decoded is not None
+    assert decoded.id == 1
+    assert decoded.username == "alice"
+    assert decoded.role == "user"
+
+
+def test_decode_invalid_token_returns_none():
+    assert decode_access_token("not.a.valid.token") is None
+
+
+def test_decode_tampered_token_returns_none():
+    user = User(id=1, username="alice", role="user")
+    token = create_access_token(user)
+    tampered = token[:-5] + "XXXXX"
+    assert decode_access_token(tampered) is None
+
+
+# ---------------------------------------------------------------------------
+# UserRepository
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+async def sqlite_repo(tmp_path: Path):
+    r = SqliteRepository(tmp_path / "t.sqlite")
+    await r.connect()
+    try:
+        yield r
+    finally:
+        await r.close()
+
+
+@pytest.fixture
+async def user_repo(sqlite_repo: SqliteRepository):
+    repo = UserRepository(sqlite_repo._conn)
+    await repo.initialize()
+    return repo
+
+
+async def test_user_repo_create_and_get(user_repo: UserRepository):
+    user = await user_repo.create_user("bob", "pass123", "user")
+    assert user.username == "bob"
+    assert user.role == "user"
+    assert user.id is not None
+
+    fetched = await user_repo.get_by_username("bob")
+    assert fetched is not None
+    assert fetched.username == "bob"
+
+
+async def test_user_repo_get_missing_returns_none(user_repo: UserRepository):
+    result = await user_repo.get_by_username("nobody")
+    assert result is None
+
+
+async def test_user_repo_list_users(user_repo: UserRepository):
+    await user_repo.create_user("alice", "pw", "user")
+    await user_repo.create_user("charlie", "pw", "manager")
+    users = await user_repo.list_users()
+    usernames = {u.username for u in users}
+    # admin seeded + alice + charlie
+    assert "alice" in usernames
+    assert "charlie" in usernames
+
+
+async def test_user_repo_update_role(user_repo: UserRepository):
+    user = await user_repo.create_user("dave", "pw", "user")
+    await user_repo.update_role(user.id, "manager")
+    updated = await user_repo.get_by_username("dave")
+    assert updated is not None
+    assert updated.role == "manager"
+
+
+async def test_user_repo_seeds_admin_on_initialize(user_repo: UserRepository):
+    admin = await user_repo.get_by_username("admin")
+    assert admin is not None
+    assert admin.role == "manager"
+
+
+async def test_user_repo_initialize_idempotent(sqlite_repo: SqliteRepository):
+    repo = UserRepository(sqlite_repo._conn)
+    await repo.initialize()
+    await repo.initialize()  # second call should not raise or duplicate
+    users = await repo.list_users()
+    admin_count = sum(1 for u in users if u.username == "admin")
+    assert admin_count == 1
+
+
+# ---------------------------------------------------------------------------
+# HTTP endpoints
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def client(tmp_path: Path):
+    import os
+    os.environ.setdefault("ANTHROPIC_API_KEY", "test-key")
+    os.environ.setdefault("AIBIL_JWT_SECRET", "test-secret-for-testing-only")
+
+    from aibil.config import get_settings
+    get_settings.cache_clear()
+
+    from aibil.server import create_app
+    app = create_app()
+    with TestClient(app, raise_server_exceptions=True) as c:
+        yield c
+
+    get_settings.cache_clear()
+
+
+def test_login_success(client: TestClient):
+    resp = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "token" in data
+    assert data["role"] == "manager"
+
+
+def test_login_wrong_password(client: TestClient):
+    resp = client.post("/auth/login", json={"username": "admin", "password": "wrong"})
+    assert resp.status_code == 401
+
+
+def test_login_unknown_user(client: TestClient):
+    resp = client.post("/auth/login", json={"username": "ghost", "password": "pw"})
+    assert resp.status_code == 401
+
+
+def test_auth_me_valid_token(client: TestClient):
+    login = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    token = login.json()["token"]
+    resp = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["username"] == "admin"
+    assert data["role"] == "manager"
+
+
+def test_auth_me_missing_token(client: TestClient):
+    resp = client.get("/auth/me")
+    assert resp.status_code == 401
+
+
+def test_auth_me_invalid_token(client: TestClient):
+    resp = client.get("/auth/me", headers={"Authorization": "Bearer not-a-real-token"})
+    assert resp.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# WebSocket: reject without token
+# ---------------------------------------------------------------------------
+
+def test_websocket_rejected_without_token(client: TestClient):
+    with pytest.raises(Exception):
+        with client.websocket_connect("/ws"):
+            pass
+
+
+def test_websocket_rejected_with_invalid_token(client: TestClient):
+    with pytest.raises(Exception):
+        with client.websocket_connect("/ws?token=invalid"):
+            pass
+
+
+def test_websocket_accepted_with_valid_token(client: TestClient):
+    login = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    token = login.json()["token"]
+    # Should connect without raising (we close immediately after)
+    with client.websocket_connect(f"/ws?token={token}"):
+        pass  # connected successfully

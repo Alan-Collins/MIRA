@@ -1,3 +1,11 @@
+CREATE TABLE IF NOT EXISTS users (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    username        TEXT UNIQUE NOT NULL,
+    hashed_password TEXT NOT NULL,
+    role            TEXT NOT NULL CHECK (role IN ('user', 'manager')),
+    created_at      TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS sessions (
     conv_id        TEXT PRIMARY KEY,
     kind           TEXT NOT NULL,
