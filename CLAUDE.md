@@ -17,7 +17,7 @@ npm install
 npm run dev                   # Vite dev server on http://localhost:5173
 ```
 
-Dependencies: `uv` for Python (`backend/`), `npm` for Node (`frontend/`). Tests: `cd backend && uv run pytest`.
+Dependencies: `uv` for Python (`backend/`), `npm` for Node (`frontend/`). Tests: `cd backend && uv run pytest` / `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test`.
 
 ## Architecture
 
@@ -67,6 +67,22 @@ Tests live in `backend/tests/`, named `test_<module>.py`. Follow existing conven
 - Integration tests preferred (real SQLite, real subprocesses); avoid heavy mocking
 - Cover error/negative cases alongside the happy path
 - Run with: `cd backend && uv run pytest`
+
+When making code changes to `frontend/`:
+
+- **Add a test** when you add a new hook, utility function, or component with non-trivial logic.
+- **Update existing tests** when you deliberately change the behavior of already-tested code.
+- **Do not add a test** when:
+  - The change is cosmetic (formatting, comments, renaming without behavior change)
+  - The changed file is a style/CSS file or type-only declaration
+  - The changed file has no testable logic (config, vite.config.ts, index.html)
+
+Tests live alongside source files as `<module>.test.ts(x)`. Shared utilities are in `frontend/src/test/` (setup, MockWebSocket, fixtures). Follow existing conventions:
+- Vitest + `@testing-library/react` + `@testing-library/user-event`
+- Descriptive test names matching the `describe/it` pattern already in use
+- Avoid mocking except where necessary (WebSocket and `convId` in hook tests); integration tests preferred
+- Cover error/negative cases alongside the happy path
+- Run with: `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test`
 
 ## Key Conventions
 
