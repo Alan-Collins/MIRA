@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cd frontend && npm run dev *)",
+      "Bash(cd backend && uv run uvicorn *)"
+    ]
+  }
+}

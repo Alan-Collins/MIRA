@@ -105,6 +105,15 @@ When a code change is requested, follow this sequence:
    - If the implementation is incomplete or flawed, fix the implementation and re-run.
    - If the root cause is unclear after one round of debugging, stop and ask the user for guidance rather than guessing further.
 
+### Timing-dependent and async bugs
+
+When the bug involves a race condition, effect re-firing, or timing-sensitive async behavior, the standard red/green cycle still applies but the test requires extra steps to be deterministic:
+
+- **Control external state explicitly.** Mock `WebSocket.readyState`, fake timers (`vi.useFakeTimers()`), or stub async dependencies so the test does not depend on real I/O timing.
+- **Assert intermediate behavior, not just final state.** A race condition that manifests visually often leaves no trace in final rendered state — assert call counts (e.g., how many times `send` was called) or intermediate state transitions instead.
+- **If the bug only reproduces end-to-end**, write the unit test to pin the invariant closest to the root cause (e.g., "join is sent exactly once per connection") and add a note that a Playwright integration test may be needed to catch regressions at the UI level.
+- **If a test passes before any implementation change**, it is not isolating the race — add explicit synchronization (flush promises, advance timers) or tighten the assertion.
+
 ## Key Conventions
 
 - AI persona configs go in dedicated prompt files (`docs/prompts/`), not inline in code
