@@ -1,0 +1,58 @@
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.topbar-logo {
+  font-family: var(--font-code);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: -0.5px;
+}
+
+.topbar-logo span { color: var(--text-muted); }
+
+.ws-status {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-family: var(--font-code);
+}
+
+.ws-dot {
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: #f85149;
+  transition: background 0.4s;
+}
+
+.ws-dot.connected { background: #3fb950; box-shadow: 0 0 6px #3fb95088; }
+.ws-dot.connecting { background: #d29922; animation: pulse 1s infinite; }
+
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+.clear-chat-btn {
+  margin-left: 12px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-family: var(--font-code);
+  background: var(--btn-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.clear-chat-btn:hover {
+  border-color: #f85149;
+  color: #f85149;
+}

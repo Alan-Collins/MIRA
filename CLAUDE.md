@@ -5,26 +5,34 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Running the Application
 
 ```bash
-uv sync                    # Install dependencies (creates .venv automatically)
-uv run backend.py          # WebSocket server on ws://localhost:8765
-# Open app.html directly in a browser (no build step)
+# Backend
+cd backend
+cp .env.example .env          # set ANTHROPIC_API_KEY
+uv sync
+uv run uvicorn aibil.server:app --host localhost --port 8765 --reload
+
+# Frontend (separate terminal)
+cd frontend
+npm install
+npm run dev                   # Vite dev server on http://localhost:5173
 ```
 
-There is no test suite or build system. The project is a prototype with two files: `backend.py` and `app.html`. Dependencies are managed with `uv` via `pyproject.toml`.
+Dependencies: `uv` for Python (`backend/`), `npm` for Node (`frontend/`). Tests: `cd backend && uv run pytest`.
 
 ## Architecture
 
-AIBiL Learn is an educational web app where students practice CS concepts by interacting with AI personas in role-playing scenarios. A Python WebSocket backend mediates between the browser frontend and the Claude API.
+AIBiL Learn is an educational web app where students practice CS concepts by interacting with AI personas in role-playing scenarios. A FastAPI/uvicorn backend mediates between the React frontend and the Claude API over WebSocket.
 
 ### Communication Flow
 
-Browser (app.html) <-> WebSocket <-> backend.py <-> Claude API (anthropic SDK)
+Browser (React/Vite) <-> WebSocket (`/ws`) <-> FastAPI backend <-> Claude API (async anthropic SDK)
 
-Messages are JSON objects over WebSocket. The `conv_id` prefix determines routing: `main-*` goes to the student persona, `supervisor-*` goes to the supervisor persona. The frontend can open a supervisor chat as a popup window that connects on a separate `conv_id`.
+Messages are JSON objects over WebSocket defined in `backend/src/aibil/ws/protocol.py` (pydantic) and mirrored in `frontend/src/lib/protocol.ts` (TypeScript discriminated unions). Session routing uses `conv_id`; supervisor sessions carry a `parent_conv_id` FK linking them to their parent main session. Conversation history is persisted in SQLite and replayed to the client on reconnect via `history_snapshot`.
 
-### Prototype
+### Structure
 
-`app.html` is a single-file SPA (no framework) with three panels: code/diff view, terminal output, and chat. `backend.py` handles two AI personas (both `claude-haiku-4-5`): a student persona using structured output and a supervisor persona that receives the student conversation as context. Code execution currently runs on the host via `subprocess.run()`.
+`backend/src/aibil/` — FastAPI app, WS handler, personas, LLM client, subprocess runner, SQLite storage, orchestration layer.
+`frontend/src/` — React 19 + Vite + TypeScript; three-panel layout (code/diff, terminal, chat) with a popup supervisor chat window.
 
 ### Learning Profile Markers
 
@@ -32,7 +40,7 @@ Prompt templates in `docs/prompts/` (`summarize_session.md`, `merge_persona.md`,
 
 ## Design Roadmap
 
-Only the TA office hours scenario is prototyped (`app.html` + `backend.py`). The full application includes:
+Only the TA office hours scenario is implemented. The full application includes:
 
 - **User components**: TA office hours, pair coding, supervisor standalone chat
 - **Manager components**: exercise configuration, system-wide settings, reporting/statistics

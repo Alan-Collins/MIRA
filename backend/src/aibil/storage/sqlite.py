@@ -1,0 +1,96 @@
+"""aiosqlite-backed ConversationRepository."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from pathlib import Path
+
+import aiosqlite
+
+from .base import Message, Session
+
+
+SCHEMA_PATH = Path(__file__).parent / "schema.sql"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class SqliteRepository:
+    """Conversation storage on aiosqlite.
+
+    One connection is opened in ``connect`` and closed in ``close``. Callers
+    are expected to own the lifecycle (the FastAPI lifespan in practice).
+    """
+
+    def __init__(self, db_path: str | Path) -> None:
+        self._db_path = str(db_path)
+        self._db: aiosqlite.Connection | None = None
+
+    async def connect(self) -> None:
+        self._db = await aiosqlite.connect(self._db_path)
+        await self._db.execute("PRAGMA foreign_keys = ON")
+        schema = SCHEMA_PATH.read_text(encoding="utf-8")
+        await self._db.executescript(schema)
+        await self._db.commit()
+
+    async def close(self) -> None:
+        if self._db is not None:
+            await self._db.close()
+            self._db = None
+
+    @property
+    def _conn(self) -> aiosqlite.Connection:
+        if self._db is None:
+            raise RuntimeError("SqliteRepository.connect() was not called")
+        return self._db
+
+    async def ensure_session(
+        self,
+        conv_id: str,
+        kind: str,
+        parent_conv_id: str | None = None,
+    ) -> Session:
+        existing = await self.get_session(conv_id)
+        if existing is not None:
+            return existing
+        created_at = _now_iso()
+        await self._conn.execute(
+            "INSERT INTO sessions (conv_id, kind, parent_conv_id, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (conv_id, kind, parent_conv_id, created_at),
+        )
+        await self._conn.commit()
+        return Session(conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, created_at=created_at)
+
+    async def get_session(self, conv_id: str) -> Session | None:
+        async with self._conn.execute(
+            "SELECT conv_id, kind, parent_conv_id, created_at FROM sessions WHERE conv_id = ?",
+            (conv_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return Session(conv_id=row[0], kind=row[1], parent_conv_id=row[2], created_at=row[3])
+
+    async def list_messages(self, conv_id: str) -> list[Message]:
+        async with self._conn.execute(
+            "SELECT role, content, ts FROM messages WHERE conv_id = ? ORDER BY id",
+            (conv_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [Message(role=r[0], content=r[1], ts=r[2]) for r in rows]
+
+    async def append_message(self, conv_id: str, role: str, content: str) -> Message:
+        ts = _now_iso()
+        await self._conn.execute(
+            "INSERT INTO messages (conv_id, role, content, ts) VALUES (?, ?, ?, ?)",
+            (conv_id, role, content, ts),
+        )
+        await self._conn.commit()
+        return Message(role=role, content=content, ts=ts)
+
+    async def clear_messages(self, conv_id: str) -> None:
+        await self._conn.execute("DELETE FROM messages WHERE conv_id = ?", (conv_id,))
+        await self._conn.commit()

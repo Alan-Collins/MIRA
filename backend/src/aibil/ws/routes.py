@@ -1,0 +1,32 @@
+"""``/ws`` WebSocket endpoint; delegates frames to ``WSHandler.dispatch``."""
+
+from __future__ import annotations
+
+import logging
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+router = APIRouter()
+logger = logging.getLogger(__name__)
+
+
+@router.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket) -> None:
+    await ws.accept()
+    handler = ws.app.state.ws_handler
+    conns = ws.app.state.conn_manager
+
+    joined: set[str] = set()
+    try:
+        while True:
+            raw = await ws.receive_json()
+            conv_id = await handler.dispatch(ws, raw)
+            if conv_id is not None:
+                joined.add(conv_id)
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        logger.exception("unhandled error on /ws")
+    finally:
+        for conv_id in joined:
+            conns.unregister(conv_id, ws)

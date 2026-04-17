@@ -1,0 +1,10 @@
+.claude/settings.local.json
+.venv/
+__pycache__/
+node_modules/
+dist/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+.env

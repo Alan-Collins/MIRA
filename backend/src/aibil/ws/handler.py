@@ -1,0 +1,53 @@
+"""Per-frame dispatch: join, chat_message, chat_cleared."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from ..orchestration.chat_service import ChatService
+from .connection_manager import ConnectionManager
+from .protocol import (
+    CLIENT_MESSAGE,
+    ChatCleared,
+    ClientChatMessage,
+    JoinMessage,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class WSHandler:
+    def __init__(
+        self,
+        *,
+        chat_service: ChatService,
+        conn_manager: ConnectionManager,
+    ) -> None:
+        self._chat = chat_service
+        self._conns = conn_manager
+
+    async def dispatch(self, ws: Any, raw: dict[str, Any]) -> str | None:
+        """Route one incoming frame. Returns the conv_id the socket joined, if any."""
+        msg = CLIENT_MESSAGE.validate_python(raw)
+
+        if isinstance(msg, JoinMessage):
+            self._conns.register(msg.conv_id, ws)
+            await self._chat.on_join(
+                conv_id=msg.conv_id,
+                is_popup=msg.is_popup,
+                parent_conv_id=msg.parent_conv_id,
+                ws=ws,
+            )
+            return msg.conv_id
+
+        if isinstance(msg, ClientChatMessage):
+            await self._chat.on_chat_message(conv_id=msg.conv_id, content=msg.content)
+            return None
+
+        if isinstance(msg, ChatCleared):
+            await self._chat.on_chat_cleared(conv_id=msg.conv_id)
+            return None
+
+        logger.warning("unexpected client message type: %r", msg)
+        return None

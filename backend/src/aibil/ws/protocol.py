@@ -1,0 +1,120 @@
+"""Pydantic models for the WebSocket wire format.
+
+Single source of truth — mirrored by ``frontend/src/lib/protocol.ts``. Use
+:data:`CLIENT_MESSAGE` / :data:`SERVER_MESSAGE` TypeAdapters to parse/validate
+raw JSON into the correct variant.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal, Union
+
+from pydantic import BaseModel, Field, TypeAdapter
+
+Language = Literal["python", "bash", "none"]
+Stream = Literal["stdout", "stderr", "stdin", "info"]
+
+
+# ---- Client → server ---------------------------------------------------------
+
+
+class JoinMessage(BaseModel):
+    type: Literal["join"] = "join"
+    conv_id: str
+    is_popup: bool = False
+    parent_conv_id: str | None = None
+
+
+class ClientChatMessage(BaseModel):
+    type: Literal["chat_message"] = "chat_message"
+    conv_id: str
+    content: str
+
+
+class ChatCleared(BaseModel):
+    type: Literal["chat_cleared"] = "chat_cleared"
+    conv_id: str
+
+
+ClientMessage = Annotated[
+    Union[JoinMessage, ClientChatMessage, ChatCleared],
+    Field(discriminator="type"),
+]
+CLIENT_MESSAGE: TypeAdapter = TypeAdapter(ClientMessage)
+
+
+# ---- Server → client ---------------------------------------------------------
+
+
+class HistoryMessage(BaseModel):
+    role: str
+    content: str
+    ts: str
+
+
+class HistorySnapshot(BaseModel):
+    type: Literal["history_snapshot"] = "history_snapshot"
+    conv_id: str
+    messages: list[HistoryMessage]
+
+
+class ServerChatMessage(BaseModel):
+    type: Literal["chat_message"] = "chat_message"
+    conv_id: str
+    sender: str
+    content: str
+    timestamp: str | None = None
+
+
+class CodeUpdate(BaseModel):
+    type: Literal["code_update"] = "code_update"
+    filename: str
+    language: Language
+    content: str
+
+
+class DiffUpdate(BaseModel):
+    type: Literal["diff_update"] = "diff_update"
+    filename: str
+    language: Language
+    old_content: str
+    new_content: str
+
+
+class TerminalLine(BaseModel):
+    stream: Stream
+    text: str
+
+
+class TerminalOutput(BaseModel):
+    type: Literal["terminal_output"] = "terminal_output"
+    lines: list[TerminalLine]
+
+
+class TerminalClear(BaseModel):
+    type: Literal["terminal_clear"] = "terminal_clear"
+
+
+class CodeClear(BaseModel):
+    type: Literal["code_clear"] = "code_clear"
+
+
+class SystemMessage(BaseModel):
+    type: Literal["system"] = "system"
+    content: str
+
+
+ServerMessage = Annotated[
+    Union[
+        HistorySnapshot,
+        ServerChatMessage,
+        CodeUpdate,
+        DiffUpdate,
+        TerminalOutput,
+        TerminalClear,
+        CodeClear,
+        SystemMessage,
+    ],
+    Field(discriminator="type"),
+]
+SERVER_MESSAGE: TypeAdapter = TypeAdapter(ServerMessage)

@@ -1,0 +1,13 @@
+"""Central logging configuration."""
+
+from __future__ import annotations
+
+import logging
+
+
+def configure_logging(level: str = "INFO") -> None:
+    logging.basicConfig(
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        level=level.upper(),
+        encoding="utf-8",
+    )

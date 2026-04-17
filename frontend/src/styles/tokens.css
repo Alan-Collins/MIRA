@@ -1,0 +1,25 @@
+:root {
+  --bg:           #0d1117;
+  --surface:      #161b22;
+  --surface2:     #1c2128;
+  --border:       #30363d;
+  --border-hi:    #388bfd44;
+  --text:         #e6edf3;
+  --text-muted:   #8b949e;
+  --accent:       #388bfd;
+  --accent-glow:  #388bfd33;
+  --user-bubble:  #1c4a8a;
+  --user-border:  #388bfd;
+  --peer-bubble:  #1a3a2a;
+  --peer-border:  #3fb950;
+  --peer-text:    #7ee787;
+  --add-bg:       #1a2e1a;
+  --add-text:     #3fb950;
+  --del-bg:       #2e1a1a;
+  --del-text:     #f85149;
+  --btn-bg:       #21262d;
+  --btn-hover:    #30363d;
+  --radius:       10px;
+  --font-code:    'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+  --font-ui:      'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+}

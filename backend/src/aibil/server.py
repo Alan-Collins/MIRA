@@ -1,0 +1,79 @@
+"""FastAPI app entry point.
+
+Builds the ASGI app, opens the SQLite pool, preloads prompts, mounts the
+``/ws`` route, and (when built) serves the React bundle from
+``frontend/dist``.
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import AsyncIterator
+
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+from .config import get_settings
+from .execution.subprocess_runner import SubprocessRunner
+from .llm.anthropic_client import AnthropicClient
+from .logging_setup import configure_logging
+from .orchestration.chat_service import ChatService
+from .personas.prompt_loader import PromptLoader
+from .personas.registry import build_default_registry
+from .storage.sqlite import SqliteRepository
+from .ws.connection_manager import ConnectionManager
+from .ws.handler import WSHandler
+from .ws.routes import router as ws_router
+
+logger = logging.getLogger(__name__)
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    logger.info("starting aibil backend — db=%s model=%s", settings.db_path, settings.model)
+
+    repo = SqliteRepository(settings.db_path)
+    await repo.connect()
+
+    conn_manager = ConnectionManager()
+    chat_service = ChatService(
+        repo=repo,
+        llm=AnthropicClient(api_key=settings.anthropic_api_key, model=settings.model),
+        runner=SubprocessRunner(),
+        prompt_loader=PromptLoader(settings.prompts_dir),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+    )
+    ws_handler = WSHandler(chat_service=chat_service, conn_manager=conn_manager)
+
+    app.state.settings = settings
+    app.state.repo = repo
+    app.state.conn_manager = conn_manager
+    app.state.ws_handler = ws_handler
+
+    try:
+        yield
+    finally:
+        await repo.close()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(lifespan=lifespan)
+    app.include_router(ws_router)
+
+    if FRONTEND_DIST.is_dir():
+        app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
+    else:
+        logger.info("frontend/dist not present; skipping static mount (dev mode)")
+
+    return app
+
+
+app = create_app()

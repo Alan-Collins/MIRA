@@ -1,0 +1,30 @@
+"""Application settings loaded from env / .env."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    anthropic_api_key: str = Field(alias="ANTHROPIC_API_KEY")
+    model: str = Field(default="claude-haiku-4-5", alias="AIBIL_MODEL")
+    db_path: Path = Field(default=Path("aibil.sqlite"), alias="AIBIL_DB_PATH")
+    host: str = Field(default="localhost", alias="AIBIL_HOST")
+    port: int = Field(default=8765, alias="AIBIL_PORT")
+    log_level: str = Field(default="INFO", alias="AIBIL_LOG_LEVEL")
+    prompts_dir: Path = Field(default=Path("../docs/prompts"), alias="AIBIL_PROMPTS_DIR")
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]

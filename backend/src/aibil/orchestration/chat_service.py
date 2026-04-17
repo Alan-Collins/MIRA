@@ -1,0 +1,206 @@
+"""One chat turn: history → LLM → persist → code run → emit."""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+from pydantic import BaseModel
+
+from ..execution.base import CodeRunner
+from ..llm.anthropic_client import AnthropicClient
+from ..personas.prompt_loader import PromptLoader
+from ..personas.registry import PersonaRegistry, kind_for_conv_id
+from ..personas.student import format_topics
+from ..storage.base import ConversationRepository, Message
+from ..ws.connection_manager import ConnectionManager
+from ..ws.protocol import (
+    CodeClear,
+    CodeUpdate,
+    DiffUpdate,
+    HistoryMessage,
+    HistorySnapshot,
+    ServerChatMessage,
+    TerminalClear,
+    TerminalLine,
+    TerminalOutput,
+)
+
+logger = logging.getLogger(__name__)
+
+_EMPTY_TRANSCRIPT = "_no student conversation yet_"
+
+
+class ChatService:
+    def __init__(
+        self,
+        *,
+        repo: ConversationRepository,
+        llm: AnthropicClient,
+        runner: CodeRunner,
+        prompt_loader: PromptLoader,
+        personas: PersonaRegistry,
+        conn_manager: ConnectionManager,
+    ) -> None:
+        self._repo = repo
+        self._llm = llm
+        self._runner = runner
+        self._prompts = prompt_loader
+        self._personas = personas
+        self._conns = conn_manager
+        # conv_id → (language, content); latest code snapshot per conversation.
+        self._code_state: dict[str, tuple[str, str]] = {}
+
+    # ---- WebSocket entry points --------------------------------------------
+
+    async def on_join(
+        self,
+        *,
+        conv_id: str,
+        is_popup: bool,
+        parent_conv_id: str | None,
+        ws: Any,
+    ) -> None:
+        kind = kind_for_conv_id(conv_id)
+        await self._repo.ensure_session(conv_id, kind=kind, parent_conv_id=parent_conv_id)
+        stored = await self._repo.list_messages(conv_id)
+        snapshot = HistorySnapshot(
+            conv_id=conv_id,
+            messages=[
+                HistoryMessage(role=m.role, content=_display_content(kind, m), ts=m.ts)
+                for m in stored
+            ],
+        )
+        await ws.send_json(snapshot.model_dump())
+
+    async def on_chat_cleared(self, *, conv_id: str) -> None:
+        await self._repo.clear_messages(conv_id)
+        self._code_state.pop(conv_id, None)
+        await self._broadcast(conv_id, TerminalClear())
+        await self._broadcast(conv_id, CodeClear())
+
+    async def on_chat_message(self, *, conv_id: str, content: str) -> None:
+        kind = kind_for_conv_id(conv_id)
+        persona = self._personas.resolve(conv_id)
+        await self._repo.append_message(conv_id, "user", content)
+        history = [
+            {"role": m.role, "content": m.content}
+            for m in await self._repo.list_messages(conv_id)
+        ]
+
+        if kind == "student":
+            system = self._prompts.render(persona.prompt_template, topics=format_topics())
+            raw = await self._llm.complete(
+                system=system, messages=history, prefill=persona.prefill
+            )
+            await self._repo.append_message(conv_id, "assistant", raw)
+            await self._handle_student_reply(conv_id, raw)
+
+        elif kind == "supervisor":
+            transcript = await self._render_student_transcript(conv_id)
+            system = self._prompts.render(
+                persona.prompt_template, student_transcript=transcript
+            )
+            reply = await self._llm.complete(system=system, messages=history)
+            await self._repo.append_message(conv_id, "assistant", reply)
+            await self._broadcast(
+                conv_id,
+                ServerChatMessage(conv_id=conv_id, sender="Supervisor", content=reply),
+            )
+
+    # ---- Student reply handling --------------------------------------------
+
+    async def _handle_student_reply(self, conv_id: str, raw: str) -> None:
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            logger.warning("student reply was not valid JSON on %s; raw=%r", conv_id, raw)
+            parsed = {"response_message": raw, "code": {"language": "none"}}
+
+        message_body = parsed.get("response_message", "")
+        if message_body:
+            await self._broadcast(
+                conv_id,
+                ServerChatMessage(conv_id=conv_id, sender="Student", content=message_body),
+            )
+
+        code = parsed.get("code") or {}
+        language = code.get("language", "none")
+        if language in ("python", "bash"):
+            await self._handle_code_emission(
+                conv_id,
+                language=language,
+                content=code.get("content", "") or "",
+                args=code.get("args", "") or "",
+            )
+
+    async def _handle_code_emission(
+        self, conv_id: str, *, language: str, content: str, args: str
+    ) -> None:
+        filename = "question.py" if language == "python" else "question.sh"
+        prior = self._code_state.get(conv_id)
+        self._code_state[conv_id] = (language, content)
+
+        if prior is not None and prior[0] == language and prior[1] != content:
+            await self._broadcast(
+                conv_id,
+                DiffUpdate(
+                    filename=filename,
+                    language=language,
+                    old_content=prior[1],
+                    new_content=content,
+                ),
+            )
+
+        await self._broadcast(
+            conv_id, CodeUpdate(filename=filename, language=language, content=content)
+        )
+
+        result = await self._runner.run(content, language, args)
+        interpreter = "python3" if language == "python" else "bash"
+        stdin_line = f"{interpreter} {filename} {args}".rstrip()
+        lines = [TerminalLine(stream="stdin", text=stdin_line)]
+        if result.stdout:
+            lines.append(TerminalLine(stream="stdout", text=result.stdout))
+        if result.stderr:
+            lines.append(TerminalLine(stream="stderr", text=result.stderr))
+        await self._broadcast(conv_id, TerminalOutput(lines=lines))
+
+    # ---- Supervisor transcript ---------------------------------------------
+
+    async def _render_student_transcript(self, supervisor_conv_id: str) -> str:
+        session = await self._repo.get_session(supervisor_conv_id)
+        parent_id = session.parent_conv_id if session else None
+        if not parent_id:
+            return _EMPTY_TRANSCRIPT
+        messages = await self._repo.list_messages(parent_id)
+        if not messages:
+            return _EMPTY_TRANSCRIPT
+        return _format_transcript(messages)
+
+    # ---- Helpers -----------------------------------------------------------
+
+    async def _broadcast(self, conv_id: str, msg: BaseModel) -> None:
+        await self._conns.broadcast(conv_id, msg.model_dump())
+
+
+def _display_content(kind: str, msg: Message) -> str:
+    """For student assistant turns stored as JSON, surface only response_message."""
+    if kind == "student" and msg.role == "assistant":
+        try:
+            return json.loads(msg.content).get("response_message", msg.content)
+        except (json.JSONDecodeError, AttributeError):
+            return msg.content
+    return msg.content
+
+
+def _format_transcript(messages: list[Message]) -> str:
+    blocks: list[str] = []
+    for m in messages:
+        if m.role == "user":
+            blocks.append(f"**Teaching Assistant:** {m.content}")
+        elif m.role == "assistant":
+            body = _display_content("student", m)
+            blocks.append(f"**Student:** {body}")
+    return "\n\n".join(blocks) if blocks else _EMPTY_TRANSCRIPT

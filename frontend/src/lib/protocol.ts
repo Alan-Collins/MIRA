@@ -1,0 +1,91 @@
+export type Language = 'python' | 'bash' | 'none';
+export type Stream = 'stdout' | 'stderr' | 'stdin' | 'info';
+export type Role = 'user' | 'assistant';
+
+export interface JoinMessage {
+  type: 'join';
+  conv_id: string;
+  is_popup: boolean;
+  parent_conv_id?: string | null;
+}
+
+export interface ClientChatMessage {
+  type: 'chat_message';
+  conv_id: string;
+  content: string;
+}
+
+export interface ChatCleared {
+  type: 'chat_cleared';
+  conv_id: string;
+}
+
+export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared;
+
+export interface HistoryMessage {
+  role: Role;
+  content: string;
+  ts: string;
+}
+
+export interface HistorySnapshot {
+  type: 'history_snapshot';
+  conv_id: string;
+  messages: HistoryMessage[];
+}
+
+export interface ServerChatMessage {
+  type: 'chat_message';
+  conv_id: string;
+  sender: string;
+  content: string;
+  timestamp?: string | null;
+}
+
+export interface CodeUpdate {
+  type: 'code_update';
+  filename: string;
+  language: Language;
+  content: string;
+}
+
+export interface DiffUpdate {
+  type: 'diff_update';
+  filename: string;
+  language: Language;
+  old_content: string;
+  new_content: string;
+}
+
+export interface TerminalLine {
+  stream: Stream;
+  text: string;
+}
+
+export interface TerminalOutput {
+  type: 'terminal_output';
+  lines: TerminalLine[];
+}
+
+export interface TerminalClear {
+  type: 'terminal_clear';
+}
+
+export interface CodeClear {
+  type: 'code_clear';
+}
+
+export interface SystemMessage {
+  type: 'system';
+  content: string;
+}
+
+export type ServerMessage =
+  | HistorySnapshot
+  | ServerChatMessage
+  | CodeUpdate
+  | DiffUpdate
+  | TerminalOutput
+  | TerminalClear
+  | CodeClear
+  | SystemMessage;
