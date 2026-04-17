@@ -51,28 +51,29 @@ class SqliteRepository:
         conv_id: str,
         kind: str,
         parent_conv_id: str | None = None,
+        user_id: str | None = None,
     ) -> Session:
         existing = await self.get_session(conv_id)
         if existing is not None:
             return existing
         created_at = _now_iso()
         await self._conn.execute(
-            "INSERT INTO sessions (conv_id, kind, parent_conv_id, created_at)"
-            " VALUES (?, ?, ?, ?)",
-            (conv_id, kind, parent_conv_id, created_at),
+            "INSERT INTO sessions (conv_id, kind, parent_conv_id, user_id, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (conv_id, kind, parent_conv_id, user_id, created_at),
         )
         await self._conn.commit()
-        return Session(conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, created_at=created_at)
+        return Session(conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id, created_at=created_at)
 
     async def get_session(self, conv_id: str) -> Session | None:
         async with self._conn.execute(
-            "SELECT conv_id, kind, parent_conv_id, created_at FROM sessions WHERE conv_id = ?",
+            "SELECT conv_id, kind, parent_conv_id, user_id, created_at FROM sessions WHERE conv_id = ?",
             (conv_id,),
         ) as cur:
             row = await cur.fetchone()
         if row is None:
             return None
-        return Session(conv_id=row[0], kind=row[1], parent_conv_id=row[2], created_at=row[3])
+        return Session(conv_id=row[0], kind=row[1], parent_conv_id=row[2], user_id=row[3], created_at=row[4])
 
     async def list_messages(self, conv_id: str) -> list[Message]:
         async with self._conn.execute(

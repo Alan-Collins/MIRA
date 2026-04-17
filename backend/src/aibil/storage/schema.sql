@@ -10,8 +10,21 @@ CREATE TABLE IF NOT EXISTS sessions (
     conv_id        TEXT PRIMARY KEY,
     kind           TEXT NOT NULL,
     parent_conv_id TEXT,
+    user_id        TEXT,
     created_at     TEXT NOT NULL,
     FOREIGN KEY (parent_conv_id) REFERENCES sessions(conv_id)
+);
+
+CREATE TABLE IF NOT EXISTS exercises (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind           TEXT NOT NULL,
+    title          TEXT NOT NULL,
+    description    TEXT,
+    manager_prompt TEXT,
+    topics         TEXT,
+    is_active      INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS messages (

@@ -19,11 +19,13 @@ from .auth.repository import UserRepository
 from .auth.routes import router as auth_router
 from .config import get_settings
 from .execution.subprocess_runner import SubprocessRunner
+from .exercise.routes import router as exercise_router
 from .llm.anthropic_client import AnthropicClient
 from .logging_setup import configure_logging
 from .orchestration.chat_service import ChatService
 from .personas.prompt_loader import PromptLoader
 from .personas.registry import build_default_registry
+from .storage.exercise_repository import ExerciseRepository
 from .storage.sqlite import SqliteRepository
 from .ws.connection_manager import ConnectionManager
 from .ws.handler import WSHandler
@@ -47,6 +49,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     user_repo = UserRepository(repo._conn)
     await user_repo.initialize()
 
+    exercise_repo = ExerciseRepository(repo._conn)
+
     conn_manager = ConnectionManager()
     chat_service = ChatService(
         repo=repo,
@@ -61,6 +65,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.settings = settings
     app.state.repo = repo
     app.state.user_repo = user_repo
+    app.state.exercise_repo = exercise_repo
     app.state.conn_manager = conn_manager
     app.state.ws_handler = ws_handler
 
@@ -73,6 +78,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(lifespan=lifespan)
     app.include_router(auth_router)
+    app.include_router(exercise_router)
     app.include_router(ws_router)
 
     if FRONTEND_DIST.is_dir():
