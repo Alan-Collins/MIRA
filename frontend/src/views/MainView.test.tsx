@@ -15,25 +15,17 @@ import {
 
 // Capture the onMessage callback so tests can inject server messages directly.
 let capturedOnMessage: (msg: ServerMessage) => void = () => {};
-let capturedOnOpen: (h: () => void) => () => void = () => () => {};
 const mockSend = vi.fn();
 let mockStatus: 'connecting' | 'connected' | 'disconnected' = 'connected';
+
+// Stable reference — mimics useCallback([], []) in the real hook so that
+// useJoinOnOpen's effect does not re-fire on every re-render.
+const mockOnOpen = (h: () => void) => { h(); return () => {}; };
 
 vi.mock('../hooks/useWebSocket', () => ({
   useWebSocket: (_url: string, onMessage: (msg: ServerMessage) => void) => {
     capturedOnMessage = onMessage;
-    return {
-      status: mockStatus,
-      send: mockSend,
-      onOpen: (h: () => void) => {
-        capturedOnOpen = (handler) => {
-          handler();
-          return () => {};
-        };
-        h();
-        return () => {};
-      },
-    };
+    return { status: mockStatus, send: mockSend, onOpen: mockOnOpen };
   },
 }));
 
@@ -132,6 +124,14 @@ describe('MainView — protocol dispatch', () => {
     await renderMainView();
     injectMessage(makeSystemMessage('Connection established'));
     expect(screen.getByText('Connection established')).toBeInTheDocument();
+  });
+
+  it('join is not re-sent when a chat_message arrives and causes a re-render', async () => {
+    await renderMainView();
+    const joinsAfterMount = mockSend.mock.calls.filter((c) => c[0].type === 'join').length;
+    injectMessage(makeServerChatMessage({ conv_id: 'main-test-id', content: 'Hi' }));
+    const joinsAfterMessage = mockSend.mock.calls.filter((c) => c[0].type === 'join').length;
+    expect(joinsAfterMessage).toBe(joinsAfterMount);
   });
 });
 

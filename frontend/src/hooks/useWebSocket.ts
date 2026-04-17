@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ClientMessage, ServerMessage } from '../lib/protocol';
 
 export type WsStatus = 'connecting' | 'connected' | 'disconnected';
@@ -69,13 +69,13 @@ export function useWebSocket(url: string, onMessage: (msg: ServerMessage) => voi
     }
   }
 
-  function onOpen(handler: () => void): () => void {
+  const onOpen = useCallback((handler: () => void): () => void => {
     openHandlersRef.current.add(handler);
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       try { handler(); } catch { /* ignore — same rationale as above */ }
     }
     return () => { openHandlersRef.current.delete(handler); };
-  }
+  }, []);
 
   return { status, send, onOpen };
 }

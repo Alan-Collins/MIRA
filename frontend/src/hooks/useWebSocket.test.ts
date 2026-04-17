@@ -226,6 +226,13 @@ describe('onOpen()', () => {
     expect(h1).toHaveBeenCalledOnce();
     expect(h2).toHaveBeenCalledOnce();
   });
+
+  it('onOpen is the same reference across re-renders', () => {
+    const { result, rerender } = renderHook(() => useWebSocket(TEST_URL, vi.fn()));
+    const first = result.current.onOpen;
+    rerender();
+    expect(result.current.onOpen).toBe(first);
+  });
 });
 
 describe('unmount cleanup', () => {
