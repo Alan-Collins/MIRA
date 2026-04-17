@@ -7,6 +7,7 @@ export interface JoinMessage {
   conv_id: string;
   is_popup: boolean;
   parent_conv_id?: string | null;
+  user_id?: string | null;
 }
 
 export interface ClientChatMessage {

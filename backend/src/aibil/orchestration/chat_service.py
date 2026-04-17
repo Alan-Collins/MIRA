@@ -14,6 +14,7 @@ from ..personas.prompt_loader import PromptLoader
 from ..personas.registry import PersonaRegistry, kind_for_conv_id
 from ..personas.student import format_topics
 from ..storage.base import ConversationRepository, Message
+from ..storage.exercise_repository import Exercise, ExerciseRepository
 from ..ws.connection_manager import ConnectionManager
 from ..ws.protocol import (
     CodeClear,
@@ -42,6 +43,7 @@ class ChatService:
         prompt_loader: PromptLoader,
         personas: PersonaRegistry,
         conn_manager: ConnectionManager,
+        exercise_repo: ExerciseRepository | None = None,
     ) -> None:
         self._repo = repo
         self._llm = llm
@@ -49,8 +51,11 @@ class ChatService:
         self._prompts = prompt_loader
         self._personas = personas
         self._conns = conn_manager
+        self._exercise_repo = exercise_repo
         # conv_id → (language, content); latest code snapshot per conversation.
         self._code_state: dict[str, tuple[str, str]] = {}
+        # conv_id → active exercise at join time (None means use defaults).
+        self._session_exercise: dict[str, Exercise | None] = {}
 
     # ---- WebSocket entry points --------------------------------------------
 
@@ -60,10 +65,13 @@ class ChatService:
         conv_id: str,
         is_popup: bool,
         parent_conv_id: str | None,
+        user_id: str | None,
         ws: Any,
     ) -> None:
         kind = kind_for_conv_id(conv_id)
-        await self._repo.ensure_session(conv_id, kind=kind, parent_conv_id=parent_conv_id)
+        await self._repo.ensure_session(conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id)
+        if kind == "student" and self._exercise_repo is not None:
+            self._session_exercise[conv_id] = await self._exercise_repo.get_active("ta_office_hours")
         stored = await self._repo.list_messages(conv_id)
         snapshot = HistorySnapshot(
             conv_id=conv_id,
@@ -90,7 +98,10 @@ class ChatService:
         ]
 
         if kind == "student":
-            system = self._prompts.render(persona.prompt_template, topics=format_topics())
+            exercise = self._session_exercise.get(conv_id)
+            system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise))
+            if exercise and exercise.manager_prompt:
+                system += f"\n\n{exercise.manager_prompt}"
             raw = await self._llm.complete(
                 system=system, messages=history, prefill=persona.prefill
             )

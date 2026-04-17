@@ -4,6 +4,7 @@ import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { useConvId } from '../hooks/useConvId';
 import { getSupervisorConvId } from '../lib/convId';
+import { getUsername } from '../lib/auth';
 import { TopBar } from '../components/TopBar';
 import { CodePanel, EMPTY_CODE_STATE, type CodeState } from '../components/code/CodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
@@ -67,7 +68,7 @@ export function MainView() {
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
-  useJoinOnOpen(onOpen, () => send({ type: 'join', conv_id: convId, is_popup: false }));
+  useJoinOnOpen(onOpen, () => send({ type: 'join', conv_id: convId, is_popup: false, user_id: getUsername() }));
 
   useReconnectNotice(status, history.appendSystem);
 

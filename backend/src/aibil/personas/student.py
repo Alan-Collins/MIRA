@@ -6,7 +6,12 @@ guarantee a well-formed object; ``chat_service`` parses the full string.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from .base import Persona
+
+if TYPE_CHECKING:
+    from ..storage.exercise_repository import Exercise
 
 TOPICS: list[str] = [
     "The differences between a list and a tuple in Python",
@@ -19,11 +24,15 @@ TOPICS: list[str] = [
 ]
 
 
-def format_topics() -> str:
-    return "\n".join(f"* {t}" for t in TOPICS)
+def format_topics(exercise: "Exercise | None" = None) -> str:
+    if exercise and exercise.topics:
+        topics = [t.strip() for t in exercise.topics.split("\n") if t.strip()]
+    else:
+        topics = TOPICS
+    return "\n".join(f"* {t}" for t in topics)
 
 
-def build_student_persona() -> Persona:
+def build_student_persona(exercise: "Exercise | None" = None) -> Persona:
     return Persona(name="student", prompt_template="student_persona", prefill="{")
 
 

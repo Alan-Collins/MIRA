@@ -6,6 +6,7 @@ import { UserHomeView } from './views/UserHomeView';
 import { ManagerHomeView } from './views/ManagerHomeView';
 import { MainView } from './views/MainView';
 import { SupervisorView } from './views/SupervisorView';
+import { ExerciseConfigView } from './views/ExerciseConfigView';
 
 function getInitialRoute(): AppRoute {
   const isPopup = new URLSearchParams(window.location.search).get('popup') === '1';
@@ -35,6 +36,7 @@ export default function App() {
     case 'user-home': return <UserHomeView />;
     case 'manager-home': return <ManagerHomeView />;
     case 'ta-office-hours': return <MainView />;
+    case 'exercise-config': return <ExerciseConfigView />;
     default: return <LoginView />;
   }
 }

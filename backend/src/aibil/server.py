@@ -59,6 +59,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         prompt_loader=PromptLoader(settings.prompts_dir),
         personas=build_default_registry(),
         conn_manager=conn_manager,
+        exercise_repo=exercise_repo,
     )
     ws_handler = WSHandler(chat_service=chat_service, conn_manager=conn_manager)
 

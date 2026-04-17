@@ -14,7 +14,8 @@ logger = logging.getLogger(__name__)
 
 @router.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
-    if token is None or decode_access_token(token) is None:
+    user = None if token is None else decode_access_token(token)
+    if user is None:
         await ws.close(code=4001)
         return
     await ws.accept()
@@ -25,7 +26,7 @@ async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
     try:
         while True:
             raw = await ws.receive_json()
-            conv_id = await handler.dispatch(ws, raw)
+            conv_id = await handler.dispatch(ws, raw, user_id=user.username)
             if conv_id is not None:
                 joined.add(conv_id)
     except WebSocketDisconnect:

@@ -1,0 +1,155 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+const mockNavigate = vi.fn();
+vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
+
+const mockGetToken = vi.fn(() => 'manager-token');
+vi.mock('../lib/auth', () => ({
+  getToken: () => mockGetToken(),
+}));
+
+const mockFetch = vi.fn();
+vi.stubGlobal('fetch', mockFetch);
+
+type FetchResponse = { ok: boolean; status: number; json: () => Promise<unknown> };
+
+function makeResponse(body: unknown, ok = true, status = 200): Promise<FetchResponse> {
+  return Promise.resolve({ ok, status, json: () => Promise.resolve(body) });
+}
+
+const EXERCISES = [
+  {
+    id: 1,
+    kind: 'ta_office_hours',
+    title: 'Intro Python',
+    description: 'Basic stuff',
+    manager_prompt: null,
+    topics: 'Lists\nTuples',
+    is_active: true,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  },
+  {
+    id: 2,
+    kind: 'ta_office_hours',
+    title: 'Bash Basics',
+    description: null,
+    manager_prompt: null,
+    topics: 'stdin\nstdout',
+    is_active: false,
+    created_at: '2026-01-02T00:00:00Z',
+    updated_at: '2026-01-02T00:00:00Z',
+  },
+];
+
+async function renderView() {
+  vi.resetModules();
+  const { ExerciseConfigView } = await import('./ExerciseConfigView');
+  return render(<ExerciseConfigView />);
+}
+
+describe('ExerciseConfigView — exercise list', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('fetches and renders the list of exercises on mount', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => expect(screen.getByText('Intro Python')).toBeInTheDocument());
+    expect(screen.getByText('Bash Basics')).toBeInTheDocument();
+  });
+
+  it('calls GET /exercises?kind=ta_office_hours with Bearer token', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+    const [url, opts] = mockFetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain('/exercises');
+    expect(url).toContain('kind=ta_office_hours');
+    expect((opts.headers as Record<string, string>)['Authorization']).toBe('Bearer manager-token');
+  });
+
+  it('shows an active badge on the active exercise', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    expect(screen.getByText(/active/i)).toBeInTheDocument();
+  });
+
+  it('renders empty state when no exercises exist', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() =>
+      expect(screen.getByText(/no exercises/i)).toBeInTheDocument()
+    );
+  });
+});
+
+describe('ExerciseConfigView — create form', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('shows the create form when "New exercise" is clicked', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    expect(screen.getByLabelText(/title/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/topics/i)).toBeInTheDocument();
+  });
+
+  it('submits POST /exercises with form data', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    const newExercise = { ...EXERCISES[0], id: 3, title: 'New One', is_active: false };
+    mockFetch.mockReturnValueOnce(makeResponse(newExercise, true, 201));
+    mockFetch.mockReturnValueOnce(makeResponse([newExercise]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.clear(screen.getByLabelText(/title/i));
+    await user.type(screen.getByLabelText(/title/i), 'New One');
+    await user.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
+        url.includes('/exercises') && opts.method === 'POST'
+      );
+      expect(postCall).toBeDefined();
+      const body = JSON.parse(postCall![1].body as string);
+      expect(body.title).toBe('New One');
+    });
+  });
+});
+
+describe('ExerciseConfigView — activate', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('sends POST /exercises/{id}/activate when Activate is clicked', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    const activated = { ...EXERCISES[1], is_active: true };
+    mockFetch.mockReturnValueOnce(makeResponse(activated));
+    mockFetch.mockReturnValueOnce(makeResponse([EXERCISES[0], activated]));
+    await renderView();
+    await waitFor(() => screen.getByText('Bash Basics'));
+    const activateButtons = screen.getAllByRole('button', { name: /activate/i });
+    await user.click(activateButtons[0]);
+    await waitFor(() => {
+      const activateCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
+        url.includes('/activate') && opts.method === 'POST'
+      );
+      expect(activateCall).toBeDefined();
+      expect(activateCall![0]).toContain('/exercises/2/activate');
+    });
+  });
+});

@@ -1,12 +1,6 @@
 import { clearToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 
-const CARDS = [
-  { title: 'System Configuration', description: 'Configure system-wide settings and defaults.' },
-  { title: 'Exercise Configuration', description: 'Create and manage learning exercises.' },
-  { title: 'Reporting & Statistics', description: 'View student progress and usage reports.' },
-];
-
 export function ManagerHomeView() {
   function handleLogout() {
     clearToken();
@@ -25,13 +19,26 @@ export function ManagerHomeView() {
       <main>
         <h2>Manager tools</h2>
         <div className="card-grid">
-          {CARDS.map((card) => (
-            <div key={card.title} className="card card--inactive" aria-disabled="true">
-              <h3>{card.title}</h3>
-              <p>{card.description}</p>
-              <span className="badge">Coming soon</span>
-            </div>
-          ))}
+          <div className="card card--inactive" aria-disabled="true">
+            <h3>System Configuration</h3>
+            <p>Configure system-wide settings and defaults.</p>
+            <span className="badge">Coming soon</span>
+          </div>
+
+          <div
+            className="card card--active"
+            role="button"
+            onClick={() => navigate('exercise-config')}
+          >
+            <h3>Exercise Configuration</h3>
+            <p>Create and manage learning exercises.</p>
+          </div>
+
+          <div className="card card--inactive" aria-disabled="true">
+            <h3>Reporting &amp; Statistics</h3>
+            <p>View student progress and usage reports.</p>
+            <span className="badge">Coming soon</span>
+          </div>
         </div>
       </main>
     </div>

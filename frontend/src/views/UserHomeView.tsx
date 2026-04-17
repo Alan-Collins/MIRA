@@ -1,24 +1,29 @@
-import { clearToken } from '../lib/auth';
+import { useEffect, useState } from 'react';
+import { clearToken, getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 
-type Card = {
-  title: string;
-  description: string;
-  route: 'ta-office-hours' | null;
-  active: boolean;
-};
-
-const CARDS: Card[] = [
-  { title: 'TA Office Hours', description: 'Practice explaining CS concepts with an AI teaching assistant.', route: 'ta-office-hours', active: true },
-  { title: 'Pair Coding', description: 'Work through coding problems with an AI pair programmer.', route: null, active: false },
-  { title: 'Supervisor Chat', description: 'Review your learning progress with an AI supervisor.', route: null, active: false },
-];
+type ActiveExercise = { title: string } | null;
 
 export function UserHomeView() {
+  const [taExercise, setTaExercise] = useState<ActiveExercise | undefined>(undefined);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return;
+    fetch('/exercises/active?kind=ta_office_hours', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => r.json())
+      .then((data) => setTaExercise(data ?? null))
+      .catch(() => setTaExercise(null));
+  }, []);
+
   function handleLogout() {
     clearToken();
     navigate('login');
   }
+
+  const taActive = taExercise !== null && taExercise !== undefined;
 
   return (
     <div className="user-home-view">
@@ -29,19 +34,29 @@ export function UserHomeView() {
       <main>
         <h2>Choose a learning tool</h2>
         <div className="card-grid">
-          {CARDS.map((card) => (
-            <div
-              key={card.title}
-              className={`card ${card.active ? 'card--active' : 'card--inactive'}`}
-              onClick={() => card.active && card.route && navigate(card.route)}
-              role={card.active ? 'button' : undefined}
-              aria-disabled={!card.active}
-            >
-              <h3>{card.title}</h3>
-              <p>{card.description}</p>
-              {!card.active && <span className="badge">Coming soon</span>}
-            </div>
-          ))}
+          <div
+            className={`card ${taActive ? 'card--active' : 'card--inactive'}`}
+            onClick={() => taActive && navigate('ta-office-hours')}
+            role={taActive ? 'button' : undefined}
+            aria-disabled={!taActive}
+          >
+            <h3>TA Office Hours</h3>
+            {taExercise ? <p className="card__subtitle">{taExercise.title}</p> : null}
+            <p>Practice explaining CS concepts with an AI teaching assistant.</p>
+            {!taActive && <span className="badge">Not currently active.</span>}
+          </div>
+
+          <div className="card card--inactive" aria-disabled="true">
+            <h3>Pair Coding</h3>
+            <p>Work through coding problems with an AI pair programmer.</p>
+            <span className="badge">Coming soon</span>
+          </div>
+
+          <div className="card card--inactive" aria-disabled="true">
+            <h3>Supervisor Chat</h3>
+            <p>Review your learning progress with an AI supervisor.</p>
+            <span className="badge">Coming soon</span>
+          </div>
         </div>
       </main>
     </div>

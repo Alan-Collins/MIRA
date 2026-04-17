@@ -27,7 +27,7 @@ class WSHandler:
         self._chat = chat_service
         self._conns = conn_manager
 
-    async def dispatch(self, ws: Any, raw: dict[str, Any]) -> str | None:
+    async def dispatch(self, ws: Any, raw: dict[str, Any], user_id: str | None = None) -> str | None:
         """Route one incoming frame. Returns the conv_id the socket joined, if any."""
         msg = CLIENT_MESSAGE.validate_python(raw)
 
@@ -37,6 +37,7 @@ class WSHandler:
                 conv_id=msg.conv_id,
                 is_popup=msg.is_popup,
                 parent_conv_id=msg.parent_conv_id,
+                user_id=user_id,
                 ws=ws,
             )
             return msg.conv_id

@@ -23,6 +23,7 @@ class JoinMessage(BaseModel):
     conv_id: str
     is_popup: bool = False
     parent_conv_id: str | None = None
+    user_id: str | None = None
 
 
 class ClientChatMessage(BaseModel):
