@@ -19,13 +19,14 @@ export function MainView() {
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
 
+  const { seedFromHistory, appendPeer, appendSystem } = history;
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
       case 'history_snapshot':
-        if (msg.conv_id === convId) history.seedFromHistory(msg.messages);
+        if (msg.conv_id === convId) seedFromHistory(msg.messages);
         break;
       case 'chat_message':
-        if (msg.conv_id === convId) history.appendPeer(msg.sender || 'Student', msg.content, msg.timestamp);
+        if (msg.conv_id === convId) appendPeer(msg.sender || 'Student', msg.content, msg.timestamp);
         break;
       case 'code_update':
         setCodeState((prev) => ({
@@ -59,10 +60,10 @@ export function MainView() {
         setCodeState(EMPTY_CODE_STATE);
         break;
       case 'system':
-        history.appendSystem(msg.content);
+        appendSystem(msg.content);
         break;
     }
-  }, [convId, history]);
+  }, [convId, seedFromHistory, appendPeer, appendSystem]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
