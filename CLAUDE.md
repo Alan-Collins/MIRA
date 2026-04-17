@@ -49,6 +49,25 @@ Only the TA office hours scenario is implemented. The full application includes:
 
 See `docs/plan.md` for the full design spec and `docs/open_questions.md` for unsettled design choices.
 
+## Testing Policy
+
+When making code changes to `backend/`:
+
+- **Add a test** when you add a new function, class, or module with testable behavior, or when you add a non-trivial code path.
+- **Update existing tests** when you deliberately change the behavior of already-tested code.
+- **Do not add a test** when:
+  - The change is cosmetic (formatting, comments, renaming without behavior change)
+  - The change is silent/structural (internal refactor where external behavior is unchanged)
+  - The changed file has no testable logic (config, prompt templates, migrations)
+
+Tests live in `backend/tests/`, named `test_<module>.py`. Follow existing conventions:
+- `pytest` + `pytest-asyncio` (`asyncio_mode = "auto"`)
+- Descriptive test names: `test_<what>_<outcome>`
+- Custom hand-written mocks over `unittest.mock`
+- Integration tests preferred (real SQLite, real subprocesses); avoid heavy mocking
+- Cover error/negative cases alongside the happy path
+- Run with: `cd backend && uv run pytest`
+
 ## Key Conventions
 
 - AI persona configs go in dedicated prompt files (`docs/prompts/`), not inline in code
