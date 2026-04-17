@@ -1,0 +1,170 @@
+import { describe, it, expect } from 'vitest';
+import { renderHook, act } from '@testing-library/react';
+import { useChatHistory } from './useChatHistory';
+import { makeHistoryMessage } from '../test/fixtures';
+
+describe('useChatHistory initial state', () => {
+  it('starts with an empty entries array', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    expect(result.current.entries).toEqual([]);
+  });
+});
+
+describe('appendUser', () => {
+  it('adds a chat entry with kind "chat" and role "user"', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendUser('hello'));
+    expect(result.current.entries).toHaveLength(1);
+    const entry = result.current.entries[0];
+    expect(entry.kind).toBe('chat');
+    if (entry.kind === 'chat') {
+      expect(entry.role).toBe('user');
+      expect(entry.senderName).toBe('You');
+    }
+  });
+
+  it('uses the provided text verbatim', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendUser('my message'));
+    const entry = result.current.entries[0];
+    if (entry.kind === 'chat') expect(entry.text).toBe('my message');
+  });
+
+  it('appends successive messages in order', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => {
+      result.current.appendUser('first');
+      result.current.appendUser('second');
+    });
+    expect(result.current.entries).toHaveLength(2);
+    const [a, b] = result.current.entries;
+    if (a.kind === 'chat' && b.kind === 'chat') {
+      expect(a.text).toBe('first');
+      expect(b.text).toBe('second');
+    }
+  });
+
+  it('generates a ts ISO string parseable by Date', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendUser('hello'));
+    const entry = result.current.entries[0];
+    if (entry.kind === 'chat') {
+      expect(isNaN(new Date(entry.ts).getTime())).toBe(false);
+    }
+  });
+});
+
+describe('appendPeer', () => {
+  it('adds a chat entry with kind "chat" and role "peer"', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendPeer('TA', 'hi there'));
+    const entry = result.current.entries[0];
+    expect(entry.kind).toBe('chat');
+    if (entry.kind === 'chat') {
+      expect(entry.role).toBe('peer');
+      expect(entry.senderName).toBe('TA');
+    }
+  });
+
+  it('uses the provided timestamp when given', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    const ts = '2024-06-01T10:00:00.000Z';
+    act(() => result.current.appendPeer('TA', 'hi', ts));
+    const entry = result.current.entries[0];
+    if (entry.kind === 'chat') expect(entry.ts).toBe(ts);
+  });
+
+  it('falls back to current time when ts is null', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendPeer('TA', 'hi', null));
+    const entry = result.current.entries[0];
+    if (entry.kind === 'chat') {
+      expect(isNaN(new Date(entry.ts).getTime())).toBe(false);
+    }
+  });
+
+  it('falls back to current time when ts is undefined', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendPeer('TA', 'hi'));
+    const entry = result.current.entries[0];
+    if (entry.kind === 'chat') {
+      expect(isNaN(new Date(entry.ts).getTime())).toBe(false);
+    }
+  });
+});
+
+describe('appendSystem', () => {
+  it('adds an entry with kind "system"', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendSystem('notice'));
+    expect(result.current.entries[0].kind).toBe('system');
+  });
+
+  it('stores the text content', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendSystem('some notice'));
+    expect(result.current.entries[0].text).toBe('some notice');
+  });
+});
+
+describe('seedFromHistory', () => {
+  it('replaces all existing entries with the mapped history', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendUser('before'));
+    act(() => result.current.seedFromHistory([makeHistoryMessage({ role: 'user', content: 'seeded' })]));
+    expect(result.current.entries).toHaveLength(1);
+    if (result.current.entries[0].kind === 'chat') {
+      expect(result.current.entries[0].text).toBe('seeded');
+    }
+  });
+
+  it('maps role "user" messages to senderName "You"', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.seedFromHistory([makeHistoryMessage({ role: 'user' })]));
+    const entry = result.current.entries[0];
+    if (entry.kind === 'chat') expect(entry.senderName).toBe('You');
+  });
+
+  it('maps role "assistant" messages to peerLabel', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'Professor' }));
+    act(() => result.current.seedFromHistory([makeHistoryMessage({ role: 'assistant' })]));
+    const entry = result.current.entries[0];
+    if (entry.kind === 'chat') expect(entry.senderName).toBe('Professor');
+  });
+
+  it('preserves ts from the history message', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    const ts = '2024-01-15T09:00:00.000Z';
+    act(() => result.current.seedFromHistory([makeHistoryMessage({ ts })]));
+    const entry = result.current.entries[0];
+    if (entry.kind === 'chat') expect(entry.ts).toBe(ts);
+  });
+
+  it('clears existing entries when called with empty array', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendUser('hello'));
+    act(() => result.current.seedFromHistory([]));
+    expect(result.current.entries).toHaveLength(0);
+  });
+});
+
+describe('clear', () => {
+  it('resets entries to empty array', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => {
+      result.current.appendUser('hello');
+      result.current.appendSystem('notice');
+    });
+    act(() => result.current.clear());
+    expect(result.current.entries).toHaveLength(0);
+  });
+});
+
+describe('peerLabel option', () => {
+  it('uses peerLabel in seedFromHistory mapping for assistant messages', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'Tutor' }));
+    act(() => result.current.seedFromHistory([makeHistoryMessage({ role: 'assistant', content: 'hi' })]));
+    const entry = result.current.entries[0];
+    if (entry.kind === 'chat') expect(entry.senderName).toBe('Tutor');
+  });
+});

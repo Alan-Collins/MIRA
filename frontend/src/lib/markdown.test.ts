@@ -1,0 +1,94 @@
+import { describe, it, expect } from 'vitest';
+import { renderMarkdown, highlightCode } from './markdown';
+
+describe('renderMarkdown', () => {
+  it('converts **bold** to <strong> tags', () => {
+    const result = renderMarkdown('**bold**');
+    expect(result).toContain('<strong>bold</strong>');
+  });
+
+  it('converts _italic_ to <em> tags', () => {
+    const result = renderMarkdown('_italic_');
+    expect(result).toContain('<em>italic</em>');
+  });
+
+  it('wraps text in <p> tags', () => {
+    const result = renderMarkdown('hello');
+    expect(result).toContain('<p>');
+    expect(result).toContain('hello');
+  });
+
+  it('converts newlines to <br> when breaks:true is set', () => {
+    const result = renderMarkdown('line1\nline2');
+    expect(result).toContain('<br>');
+  });
+
+  it('renders fenced code blocks as <pre><code>', () => {
+    const result = renderMarkdown('```\ncode here\n```');
+    expect(result).toContain('<pre>');
+    expect(result).toContain('<code>');
+    expect(result).toContain('code here');
+  });
+
+  it('sanitizes a <script> tag (XSS: removes it entirely)', () => {
+    const result = renderMarkdown('<script>alert(1)</script>');
+    expect(result).not.toContain('<script>');
+    expect(result).not.toContain('alert(1)');
+  });
+
+  it('sanitizes an onerror attribute on an <img> tag', () => {
+    const result = renderMarkdown('<img src="x" onerror="alert(1)">');
+    expect(result).not.toContain('onerror');
+  });
+
+  it('returns a string (never throws) for empty input', () => {
+    expect(() => renderMarkdown('')).not.toThrow();
+    expect(typeof renderMarkdown('')).toBe('string');
+  });
+
+  it('returns a string (never throws) for whitespace-only input', () => {
+    expect(() => renderMarkdown('   ')).not.toThrow();
+    expect(typeof renderMarkdown('   ')).toBe('string');
+  });
+});
+
+describe('highlightCode', () => {
+  it('returns highlighted HTML for python without throwing', () => {
+    const result = highlightCode('print("hello")', 'python');
+    expect(typeof result).toBe('string');
+    expect(result.length).toBeGreaterThan(0);
+  });
+
+  it('returns highlighted HTML for bash without throwing', () => {
+    const result = highlightCode('echo hello', 'bash');
+    expect(typeof result).toBe('string');
+    expect(result.length).toBeGreaterThan(0);
+  });
+
+  it('falls back to HTML-escaped plaintext for unknown language', () => {
+    const result = highlightCode('hello world', 'cobol');
+    expect(result).toBe('hello world');
+  });
+
+  it('escapes < and > in plaintext fallback', () => {
+    const result = highlightCode('<div>', 'unknown');
+    expect(result).toContain('&lt;');
+    expect(result).toContain('&gt;');
+    expect(result).not.toContain('<div>');
+  });
+
+  it('escapes & in plaintext fallback', () => {
+    const result = highlightCode('a & b', 'unknown');
+    expect(result).toContain('&amp;');
+  });
+
+  it('falls back gracefully for language "none"', () => {
+    const result = highlightCode('some code', 'none');
+    expect(typeof result).toBe('string');
+    expect(result).toContain('some code');
+  });
+
+  it('returns a string for empty code input', () => {
+    expect(typeof highlightCode('', 'python')).toBe('string');
+  });
+});
