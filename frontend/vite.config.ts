@@ -2,8 +2,15 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // https://vite.dev/config/
+const BACKEND = 'http://localhost:8765';
+
 export default defineConfig({
   plugins: [react()],
+  server: {
+    proxy: {
+      '/auth': BACKEND,
+    },
+  },
   test: {
     environment: 'jsdom',
     globals: true,
