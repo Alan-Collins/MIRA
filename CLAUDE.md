@@ -2,6 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Working Protocol
+- Maintain a PROGRESS.md file tracking: completed tasks ✅, current task 🔄, next tasks 📋
+- Update it before every stopping point
+- Never consider a session complete without updating this file
+
 ## Running the Application
 
 ```bash
