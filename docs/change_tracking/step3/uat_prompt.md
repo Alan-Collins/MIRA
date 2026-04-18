@@ -6,11 +6,12 @@ You have Playwright MCP available (Microsoft Edge, headed mode). Your task is to
 - State what you are about to do
 - Execute the steps using Playwright browser tools and/or curl/Bash as appropriate
 - Quote the specific DOM evidence (class names, attribute values, text content) or HTTP response that determines the result
+- If a visual inspection is required, ask me to confirm it for you using your browser session. Do not navigate or change your browser session while I am checking. Provide me with clear instructions of what I should check and what would be a success or failure condition. I will respond with the result and an explanation which you should record. You should then proceed to the next item unless I tell you to do something else. UAT failures will be diagnosed at the end.
 - Record a verdict: **PASS**, **FAIL**, or **UNVERIFIABLE** (with a reason)
 
 **DOM verification guidance:** The UAT script's success/failure criteria already specify the exact CSS classes and attributes to check (e.g. `card--active`, `aria-disabled`, `badge--active`). Use `browser_snapshot` or equivalent to inspect the DOM — do not rely on screenshots alone for pass/fail decisions.
 
-**Section 4 (LLM checks):** These are non-deterministic. Assess whether the student's reply is topically consistent with the active exercise. If a reply is ambiguous, flag it as UNVERIFIABLE rather than guessing. Do not retry more than once per check.
+**Section 4 (LLM checks):** These are non-deterministic. Assess whether the student's reply is topically consistent with the active exercise. If a reply is ambiguous, ask me to confirm whether the reply is acceptable rather than guessing. Tell me exactly what we are assessing about the reply so that I can effectively judge the language. Do not retry more than once per check.
 
 **Section 3.1 (Loading state timing):** Navigate to the User home and snapshot immediately. If the loading state has already resolved by the time you snapshot, record it as UNVERIFIABLE with a note — do not count it as a failure.
 
