@@ -125,7 +125,7 @@ Default credentials seeded at startup:
 
 ---
 
-### 2.6 Edit an exercise
+### 2.6 Edit an exercise — update title
 
 **Steps:**
 1. Click **Edit** on `Python Fundamentals`
@@ -142,7 +142,24 @@ Default credentials seeded at startup:
 
 ---
 
-### 2.7 Back navigation
+### 2.7 Edit an exercise — clear a nullable field
+
+**Steps:**
+1. Click **Edit** on `Python Fundamentals — Updated`
+2. Verify the **Manager prompt** field is pre-filled with `Keep your questions focused on Python only. Do not ask about Bash.`
+3. Clear the **Manager prompt** field (select all and delete)
+4. Click **Save**
+5. Click **Edit** on `Python Fundamentals — Updated` again
+
+**Success:**
+- Form closes after save
+- Re-opening the form shows the **Manager prompt** field is empty (not the old text)
+
+**Failure:** After saving with an empty Manager prompt, re-opening the form still shows the old prompt text. This would indicate the clear was not persisted.
+
+---
+
+### 2.8 Back navigation
 
 **Steps:**
 1. Click **Back** on the Exercise Configuration page
@@ -150,6 +167,23 @@ Default credentials seeded at startup:
 **Success:** Returns to the Manager home page.
 
 **Failure:** Navigates to wrong page, or produces an error.
+
+---
+
+### 2.9 Error feedback on save failure
+
+> **Note:** This check requires temporarily breaking the API. The easiest way is to stop the backend server mid-session.
+
+**Steps:**
+1. On the Exercise Configuration page, click **New exercise**
+2. Fill in a title and click **Save** while the backend is unreachable (stop the server just before clicking Save, or use browser DevTools → Network → set offline mode)
+
+**Success:**
+- The form remains open (it does not close)
+- An error message appears on the page (e.g. "Save failed (…)" or a network error)
+- No phantom exercise appears in the list
+
+**Failure:** The form closes silently; no error message is shown; the exercise does not appear in the list and the manager has no indication of what went wrong.
 
 ---
 
@@ -171,9 +205,14 @@ Default credentials seeded at startup:
 1. Click **View as User** from the manager home (or log in as a regular user)
 2. Observe the TA Office Hours card
 
-**Success:** The card is visually inactive/greyed out and displays text such as "Not currently active." or similar. Clicking the card does nothing.
+**Success:** The card briefly shows "Loading…" while the page fetches the active exercise status.
+Once the fetch completes (typically under one second), the card is visually inactive/greyed out and
+displays "Not currently active." Clicking the card does nothing.
 
-**Failure:** Card appears active with no subtitle; clicking navigates into the scenario.
+**Failure:** Card appears active with no subtitle; clicking navigates into the scenario. Also a
+failure if "Not currently active." is shown *before* "Loading…" has a chance to appear (this would
+indicate the loading guard is missing and the card is rendering in its final inactive state
+prematurely).
 
 ---
 
@@ -184,9 +223,13 @@ Default credentials seeded at startup:
 2. Click **View as User** from the manager home (or log in as a regular user and hard-refresh the page)
 3. Observe the TA Office Hours card
 
-**Success:** The card is visually active and shows `Bash Basics` as a subtitle beneath "TA Office Hours". Clicking navigates into the TA Office Hours scenario.
+**Success:** The card briefly shows "Loading…" immediately after the hard refresh, then resolves to
+show `Bash Basics` as a subtitle beneath "TA Office Hours" once the fetch completes. The card is
+visually active. Clicking navigates into the TA Office Hours scenario.
 
-**Failure:** Card shows no subtitle; card remains greyed out despite an active exercise; subtitle shows the wrong exercise name.
+**Failure:** Card shows no subtitle after load completes; card remains greyed out despite an active
+exercise; subtitle shows the wrong exercise name. Also a failure if "Not currently active." appears
+at any point during or after load when `Bash Basics` is the active exercise.
 
 ---
 

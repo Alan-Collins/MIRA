@@ -5,9 +5,9 @@ Use it to quickly locate the source of any UAT failures.
 
 ---
 
-## UAT §1 & §2.7 — Manager home navigation / back nav
+## UAT §1 & §2.8 — Manager home navigation / back nav
 
-**UAT items:** 1.1 (Exercise Configuration card active), 2.7 (Back nav returns to manager home)
+**UAT items:** 1.1 (Exercise Configuration card active), 2.8 (Back nav returns to manager home)
 
 | File | What changed |
 |------|-------------|
@@ -18,25 +18,27 @@ Use it to quickly locate the source of any UAT failures.
 
 ---
 
-## UAT §2.1–2.6 — Exercise Configuration page (CRUD + activate)
+## UAT §2.1–2.9 — Exercise Configuration page (CRUD + activate + error handling)
 
-**UAT items:** 2.1 (empty state), 2.2–2.3 (create), 2.4–2.5 (activate), 2.6 (edit)
+**UAT items:** 2.1 (empty state), 2.2–2.3 (create), 2.4–2.5 (activate), 2.6 (edit title),
+2.7 (clear nullable field), 2.8 (back nav), 2.9 (error feedback on save failure)
 
 **Primary file:** `frontend/src/views/ExerciseConfigView.tsx`
 
 Key logic:
-- On mount: `GET /exercises?kind=ta_office_hours` with Bearer token → populates list
+- On mount: `GET /exercises?kind=ta_office_hours` with Bearer token → populates list; throws and shows error message on non-ok response
 - Empty state: renders `<p>No exercises yet.</p>` when `exercises.length === 0 && !showForm`
-- **Create:** `POST /exercises` with body `{ kind: 'ta_office_hours', title, description, topics, manager_prompt }`, then re-fetches list
-- **Edit:** `PUT /exercises/{id}` with same body shape, then re-fetches list
-- **Activate:** `POST /exercises/{id}/activate`, then re-fetches list
+- **Create:** `POST /exercises` with body `{ kind: 'ta_office_hours', title, description, topics, manager_prompt }`, then re-fetches list; form stays open and shows error on failure
+- **Edit:** `PUT /exercises/{id}` with same body shape, then re-fetches list; empty form fields send `null` to explicitly clear nullable columns; form stays open and shows error on failure
+- **Activate:** `POST /exercises/{id}/activate`, then re-fetches list; shows error message on failure
 - Active badge: rendered when `ex.is_active === true`; **Activate** button rendered only when `!ex.is_active`
+- Error state: `<p className="error-message">` rendered above toolbar when any API call fails
 - Form labels are `Title`, `Description`, `Topics`, `Manager prompt` (relevant for test selectors)
 
 **Backend endpoints** (`backend/src/aibil/exercise/routes.py`):
 - `POST /exercises` — 201, manager only
 - `GET /exercises?kind=` — 200, manager only
-- `PUT /exercises/{id}` — 200 or 404, manager only
+- `PUT /exercises/{id}` — 200 or 404, manager only; uses `body.model_dump()` (no `exclude_none`) so `null` values explicitly clear nullable fields
 - `POST /exercises/{id}/activate` — 200 or 404, manager only
 - `GET /exercises/active?kind=` — 200 (`null` or exercise object), any authenticated user
 
@@ -69,8 +71,10 @@ CREATE TABLE IF NOT EXISTS exercises (
 Key logic:
 - On mount: `GET /exercises/active?kind=ta_office_hours` with Bearer token
 - State: `taExercise` is `undefined` while loading, `null` if API returns `null`, or `{ title, ... }` if active
+- `taLoading = taExercise === undefined` — true during the in-flight fetch
 - `taActive = taExercise !== null && taExercise !== undefined`
-- When inactive: card has `card--inactive`, `aria-disabled`, shows `<span class="badge">Not currently active.</span>`; click is a no-op
+- **While loading:** card shows `<p class="card__subtitle">Loading…</p>` and no badge; click is a no-op
+- When inactive (fetch resolved, no active exercise): card has `card--inactive`, `aria-disabled`, shows `<span class="badge">Not currently active.</span>`; click is a no-op
 - When active: card has `card--active`, renders `<p class="card__subtitle">{taExercise.title}</p>`, click calls `navigate('ta-office-hours')`
 
 **Backend endpoint:** `GET /exercises/active?kind=ta_office_hours` in `exercise/routes.py` — returns FastAPI `None` (serialised as JSON `null`) when no active exercise exists.
@@ -119,7 +123,7 @@ Both dependencies are in `backend/src/aibil/auth/middleware.py` (unchanged).
 |------|-------------|
 | `backend/src/aibil/storage/schema.sql` | Added `user_id TEXT` column to `sessions` (nullable) |
 | `backend/src/aibil/storage/base.py` | `Session` dataclass gains `user_id: str \| None = None` |
-| `backend/src/aibil/storage/sqlite.py` | `ensure_session` accepts and stores `user_id`; `get_session` reads it |
+| `backend/src/aibil/storage/sqlite.py` | `ensure_session` accepts and stores `user_id`; `get_session` reads it; `_apply_migrations()` ensures the column is added to databases created before Step 3 |
 | `backend/src/aibil/ws/routes.py` | Decodes JWT at connection time; passes `user.username` as `user_id` to `handler.dispatch` |
 | `backend/src/aibil/ws/handler.py` | `dispatch(ws, raw, user_id=None)` forwards `user_id` to `chat_service.on_join` |
 | `backend/src/aibil/orchestration/chat_service.py` | `on_join` accepts `user_id` and passes it to `repo.ensure_session` |
@@ -127,6 +131,8 @@ Both dependencies are in `backend/src/aibil/auth/middleware.py` (unchanged).
 | `frontend/src/views/MainView.tsx` | Join message includes `user_id: getUsername()` |
 
 The authoritative `user_id` comes from the JWT (decoded in `ws/routes.py`), not from the client-sent `user_id` field. The frontend sends it as well, but the backend ignores the client field and uses the JWT value.
+
+**Important — existing database migration:** If `aibil.sqlite` was created before Step 3, `connect()` runs `ALTER TABLE sessions ADD COLUMN user_id TEXT` to add the missing column. Without this, any WebSocket connection on a pre-existing database would crash with `OperationalError: no such column: user_id`.
 
 ---
 
