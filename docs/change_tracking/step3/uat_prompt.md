@@ -25,3 +25,5 @@ You have Playwright MCP available (Microsoft Edge, headed mode). Your task is to
 | … | … | … | … |
 
 List any FAILs or UNVERIFIABLEs with a brief explanation at the end. Do not consider the UAT complete until all 6 sections have a verdict for every numbered check.
+
+Keep a list of the UAT items that need to be completed. After completing each, record that the item is complete before proceeding. Do not consider yourself to be finished until all UAT items are complete and all items in the list are marked as done.
