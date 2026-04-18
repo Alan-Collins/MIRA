@@ -119,6 +119,10 @@ When the bug involves a race condition, effect re-firing, or timing-sensitive as
 - **If the bug only reproduces end-to-end**, write the unit test to pin the invariant closest to the root cause (e.g., "join is sent exactly once per connection") and add a note that a Playwright integration test may be needed to catch regressions at the UI level.
 - **If a test passes before any implementation change**, it is not isolating the race — add explicit synchronization (flush promises, advance timers) or tighten the assertion.
 
+## Commit Conventions
+
+Always commit with `--author="Claude_Bot <claude_bot@anthropic.com>"`. Write a concise subject line (≤72 chars) describing what changed and why. Add a body only when extra context is genuinely needed. Commit explicitly during the session with proper messages — do not rely on the Stop hook to capture work.
+
 ## Key Conventions
 
 - AI persona configs go in dedicated prompt files (`docs/prompts/`), not inline in code
