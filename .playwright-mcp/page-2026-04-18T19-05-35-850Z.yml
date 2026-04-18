@@ -1,0 +1,8 @@
+- generic [ref=e34]:
+  - banner [ref=e35]:
+    - heading "Exercise Configuration" [level=1] [ref=e36]
+    - button "Back" [ref=e38]
+  - main [ref=e39]:
+    - paragraph [ref=e40]: Unexpected token '<', "<!doctype "... is not valid JSON
+    - button "New exercise" [ref=e42]
+    - paragraph [ref=e43]: No exercises yet.

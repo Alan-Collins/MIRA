@@ -1,4 +1,4 @@
-You have Playwright MCP available (Microsoft Edge, headed mode). Your task is to perform a full UAT run of the Step 3 changes to this project and produce a pass/fail report.
+You have Playwright MCP available (Chrome, headed mode). Your task is to perform a full UAT run of the Step 3 changes to this project and produce a pass/fail report.
 
 **Pre-flight:** Follow every step in `docs/change_tracking/step3/uat_setup.md` before touching the browser. Verify each step programmatically (curl, grep, etc.) and stop with a clear error if any pre-flight check fails rather than proceeding with a broken environment.
 

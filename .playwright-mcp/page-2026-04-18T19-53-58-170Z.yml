@@ -1,0 +1,37 @@
+- generic [ref=e129]:
+  - banner [ref=e130]:
+    - heading "Exercise Configuration" [level=1] [ref=e131]
+    - button "Back" [ref=e133]
+  - main [ref=e134]:
+    - paragraph [ref=e163]: Save failed (502)
+    - button "New exercise" [ref=e136]
+    - generic [ref=e150]:
+      - heading "New exercise" [level=2] [ref=e151]
+      - generic [ref=e152]:
+        - text: Title
+        - textbox "Title" [ref=e153]: Offline Test Exercise
+      - generic [ref=e154]:
+        - text: Description
+        - textbox "Description" [ref=e155]
+      - generic [ref=e156]:
+        - text: Topics
+        - textbox "Topics" [ref=e157]:
+          - /placeholder: One topic per line
+      - generic [ref=e158]:
+        - text: Manager prompt
+        - textbox "Manager prompt" [ref=e159]
+      - generic [ref=e160]:
+        - button "Save" [active] [ref=e161]
+        - button "Cancel" [ref=e162]
+    - list [ref=e137]:
+      - listitem [ref=e138]:
+        - heading "Python Fundamentals — Updated" [level=3] [ref=e140]
+        - paragraph [ref=e141]: Core Python concepts for beginners
+        - generic [ref=e142]:
+          - button "Activate" [ref=e143]
+          - button "Edit" [ref=e144]
+      - listitem [ref=e145]:
+        - generic [ref=e146]:
+          - heading "Bash Basics" [level=3] [ref=e147]
+          - text: Active
+        - button "Edit" [ref=e149]
