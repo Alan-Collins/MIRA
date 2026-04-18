@@ -33,9 +33,9 @@ Default credentials seeded at startup:
 2. Log in as `admin` / `changeme`
 3. Observe the Manager home page card grid
 
-**Success:** The "Exercise Configuration" card has the same visual style as an active card (no "Coming soon" badge, not greyed out). Clicking it navigates to a new page titled "Exercise Configuration".
+**Success:** The "Exercise Configuration" card element has CSS class `card--active` and a `role="button"` attribute. It does NOT have `aria-disabled="true"` and contains no `<span class="badge">` with text "Coming soon". Clicking it navigates to a new page titled "Exercise Configuration".
 
-**Failure:** Card is greyed out, shows "Coming soon", or clicking does nothing.
+**Failure:** Card has class `card--inactive`, has `aria-disabled="true"`, shows a "Coming soon" badge, or clicking does nothing.
 
 ---
 
@@ -71,7 +71,7 @@ Default credentials seeded at startup:
 **Success:**
 - Form disappears
 - The exercise `Python Fundamentals` appears in the list
-- The exercise shows as **inactive** (no active badge)
+- The exercise's list item has class `exercise-card` but NOT `exercise-card--active`; no `<span class="badge badge--active">` is present for it
 - No page errors in the console
 
 **Failure:** Form submits but exercise does not appear; console shows a network error; page crashes.
@@ -92,7 +92,7 @@ Default credentials seeded at startup:
      ```
 3. Click **Save**
 
-**Success:** Both `Python Fundamentals` and `Bash Basics` appear in the list, both inactive.
+**Success:** Both `Python Fundamentals` and `Bash Basics` appear in the list. Neither list item has class `exercise-card--active` and neither contains a `<span class="badge badge--active">`.
 
 **Failure:** Second exercise does not appear, or first exercise disappears.
 
@@ -104,11 +104,11 @@ Default credentials seeded at startup:
 1. Click **Activate** on `Python Fundamentals`
 
 **Success:**
-- `Python Fundamentals` shows an **Active** badge
-- `Bash Basics` has no active badge (or an Activate button)
-- There is at most one active exercise in the list at any time
+- `Python Fundamentals` list item has class `exercise-card--active` and contains `<span class="badge badge--active">Active</span>`
+- `Bash Basics` list item does NOT have `exercise-card--active` and has no `badge--active` element
+- There is exactly one `badge--active` element in the list
 
-**Failure:** Both show as active, neither shows as active, or the page errors.
+**Failure:** Both items have `exercise-card--active`, neither does, or the page errors.
 
 ---
 
@@ -118,10 +118,10 @@ Default credentials seeded at startup:
 1. Click **Activate** on `Bash Basics`
 
 **Success:**
-- `Bash Basics` now shows an **Active** badge
-- `Python Fundamentals` no longer shows an active badge and now shows an **Activate** button
+- `Bash Basics` list item has class `exercise-card--active` and contains `<span class="badge badge--active">Active</span>`
+- `Python Fundamentals` list item does NOT have `exercise-card--active`; it has no `badge--active` element and shows an "Activate" button
 
-**Failure:** Both show as active simultaneously.
+**Failure:** Both items have `exercise-card--active` simultaneously.
 
 ---
 
@@ -205,14 +205,14 @@ Default credentials seeded at startup:
 1. Click **View as User** from the manager home (or log in as a regular user)
 2. Observe the TA Office Hours card
 
-**Success:** The card briefly shows "Loading…" while the page fetches the active exercise status.
-Once the fetch completes (typically under one second), the card is visually inactive/greyed out and
-displays "Not currently active." Clicking the card does nothing.
+**Success:** Immediately after navigation, the TA Office Hours card subtitle text is "Loading…" (the
+card class may be transitional). Once the fetch resolves (typically under one second), the card has
+class `card--inactive`, `aria-disabled="true"`, and contains a `<span class="badge">` with text
+"Not currently active." The card does NOT have `role="button"`.
 
-**Failure:** Card appears active with no subtitle; clicking navigates into the scenario. Also a
-failure if "Not currently active." is shown *before* "Loading…" has a chance to appear (this would
-indicate the loading guard is missing and the card is rendering in its final inactive state
-prematurely).
+**Failure:** Card has class `card--active` or `role="button"` when no exercise is active. Also a
+failure if "Not currently active." is present in the DOM *before* "Loading…" has appeared (loading
+guard missing — the card skipped straight to the inactive state without a loading phase).
 
 ---
 
@@ -223,13 +223,13 @@ prematurely).
 2. Click **View as User** from the manager home (or log in as a regular user and hard-refresh the page)
 3. Observe the TA Office Hours card
 
-**Success:** The card briefly shows "Loading…" immediately after the hard refresh, then resolves to
-show `Bash Basics` as a subtitle beneath "TA Office Hours" once the fetch completes. The card is
-visually active. Clicking navigates into the TA Office Hours scenario.
+**Success:** Immediately after the hard refresh, the card subtitle text is "Loading…". Once the fetch
+resolves, the card has class `card--active`, a `role="button"` attribute, no `aria-disabled`
+attribute, and a `<p class="card__subtitle">` whose text is `Bash Basics`.
 
-**Failure:** Card shows no subtitle after load completes; card remains greyed out despite an active
-exercise; subtitle shows the wrong exercise name. Also a failure if "Not currently active." appears
-at any point during or after load when `Bash Basics` is the active exercise.
+**Failure:** After load, card has class `card--inactive` or `aria-disabled="true"`; subtitle is
+missing or contains the wrong exercise name; "Not currently active." appears at any point when
+`Bash Basics` is active.
 
 ---
 
