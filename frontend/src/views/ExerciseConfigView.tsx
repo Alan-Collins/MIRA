@@ -30,18 +30,22 @@ function authHeaders(): Record<string, string> {
 
 async function fetchExercises(): Promise<Exercise[]> {
   const resp = await fetch(`/exercises?kind=${KIND}`, { headers: authHeaders() });
+  if (!resp.ok) throw new Error(`Failed to load exercises (${resp.status})`);
   return resp.json();
 }
 
 export function ExerciseConfigView() {
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
 
   useEffect(() => {
-    fetchExercises().then((data) => { setExercises(data); setLoading(false); });
+    fetchExercises()
+      .then((data) => { setExercises(data); setLoading(false); })
+      .catch((e: Error) => { setError(e.message); setLoading(false); });
   }, []);
 
   function openCreate() {
@@ -69,18 +73,32 @@ export function ExerciseConfigView() {
       topics: form.topics || null,
       manager_prompt: form.manager_prompt || null,
     };
-    if (editingId === null) {
-      await fetch('/exercises', { method: 'POST', headers: authHeaders(), body: JSON.stringify(body) });
-    } else {
-      await fetch(`/exercises/${editingId}`, { method: 'PUT', headers: authHeaders(), body: JSON.stringify(body) });
+    const url = editingId === null ? '/exercises' : `/exercises/${editingId}`;
+    const method = editingId === null ? 'POST' : 'PUT';
+    const resp = await fetch(url, { method, headers: authHeaders(), body: JSON.stringify(body) });
+    if (!resp.ok) {
+      setError(`Save failed (${resp.status})`);
+      return;
     }
     setShowForm(false);
-    setExercises(await fetchExercises());
+    try {
+      setExercises(await fetchExercises());
+    } catch (e: unknown) {
+      setError((e as Error).message);
+    }
   }
 
   async function handleActivate(ex: Exercise) {
-    await fetch(`/exercises/${ex.id}/activate`, { method: 'POST', headers: authHeaders() });
-    setExercises(await fetchExercises());
+    const resp = await fetch(`/exercises/${ex.id}/activate`, { method: 'POST', headers: authHeaders() });
+    if (!resp.ok) {
+      setError(`Activate failed (${resp.status})`);
+      return;
+    }
+    try {
+      setExercises(await fetchExercises());
+    } catch (e: unknown) {
+      setError((e as Error).message);
+    }
   }
 
   if (loading) return <div>Loading…</div>;
@@ -94,6 +112,7 @@ export function ExerciseConfigView() {
         </div>
       </header>
       <main>
+        {error && <p className="error-message">{error}</p>}
         <div className="toolbar">
           <button onClick={openCreate}>New exercise</button>
         </div>

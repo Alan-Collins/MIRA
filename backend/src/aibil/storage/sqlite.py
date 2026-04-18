@@ -34,6 +34,14 @@ class SqliteRepository:
         schema = SCHEMA_PATH.read_text(encoding="utf-8")
         await self._db.executescript(schema)
         await self._db.commit()
+        await self._apply_migrations()
+
+    async def _apply_migrations(self) -> None:
+        try:
+            await self._db.execute("ALTER TABLE sessions ADD COLUMN user_id TEXT")
+            await self._db.commit()
+        except Exception:
+            pass  # column already exists
 
     async def close(self) -> None:
         if self._db is not None:

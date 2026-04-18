@@ -23,6 +23,7 @@ export function UserHomeView() {
     navigate('login');
   }
 
+  const taLoading = taExercise === undefined;
   const taActive = taExercise !== null && taExercise !== undefined;
 
   return (
@@ -41,9 +42,10 @@ export function UserHomeView() {
             aria-disabled={!taActive}
           >
             <h3>TA Office Hours</h3>
-            {taExercise ? <p className="card__subtitle">{taExercise.title}</p> : null}
+            {taLoading && <p className="card__subtitle">Loading…</p>}
+            {!taLoading && taExercise ? <p className="card__subtitle">{taExercise.title}</p> : null}
             <p>Practice explaining CS concepts with an AI teaching assistant.</p>
-            {!taActive && <span className="badge">Not currently active.</span>}
+            {!taLoading && !taActive && <span className="badge">Not currently active.</span>}
           </div>
 
           <div className="card card--inactive" aria-disabled="true">

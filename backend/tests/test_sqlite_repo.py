@@ -51,3 +51,23 @@ async def test_clear_messages_keeps_session(repo: SqliteRepository) -> None:
 
 async def test_get_session_missing(repo: SqliteRepository) -> None:
     assert await repo.get_session("nope") is None
+
+
+async def test_connect_migrates_existing_sessions_table(tmp_path: Path) -> None:
+    # Simulate a pre-Step-3 database: sessions table without user_id column
+    import aiosqlite
+    db_path = tmp_path / "legacy.sqlite"
+    async with aiosqlite.connect(db_path) as db:
+        await db.execute(
+            "CREATE TABLE sessions "
+            "(conv_id TEXT PRIMARY KEY, kind TEXT NOT NULL, "
+            "parent_conv_id TEXT, created_at TEXT NOT NULL)"
+        )
+        await db.commit()
+
+    repo = SqliteRepository(db_path)
+    await repo.connect()
+
+    session = await repo.ensure_session("main-abc", "student", user_id="alice")
+    assert session.user_id == "alice"
+    await repo.close()

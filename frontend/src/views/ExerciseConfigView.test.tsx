@@ -153,3 +153,46 @@ describe('ExerciseConfigView — activate', () => {
     });
   });
 });
+
+describe('ExerciseConfigView — error handling', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('shows an error message when the initial fetch fails', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse({ detail: 'Unauthorized' }, false, 401));
+    await renderView();
+    await waitFor(() =>
+      expect(screen.getByText(/failed to load/i)).toBeInTheDocument()
+    );
+  });
+
+  it('keeps the form open and shows error when save fails', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse({ detail: 'Server error' }, false, 500));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.type(screen.getByLabelText(/title/i), 'Test');
+    await user.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() =>
+      expect(screen.getByText(/save failed/i)).toBeInTheDocument()
+    );
+    expect(screen.getByLabelText(/title/i)).toBeInTheDocument();
+  });
+
+  it('shows an error when activate fails', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    mockFetch.mockReturnValueOnce(makeResponse({ detail: 'Not found' }, false, 404));
+    await renderView();
+    await waitFor(() => screen.getByText('Bash Basics'));
+    const activateButtons = screen.getAllByRole('button', { name: /activate/i });
+    await user.click(activateButtons[0]);
+    await waitFor(() =>
+      expect(screen.getByText(/activate failed/i)).toBeInTheDocument()
+    );
+  });
+});

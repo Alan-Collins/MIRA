@@ -269,3 +269,20 @@ def test_get_active_accessible_by_regular_user(client: TestClient):
 def test_get_active_unauthenticated(client: TestClient):
     resp = client.get("/exercises/active?kind=ta_office_hours")
     assert resp.status_code == 401
+
+
+def test_update_exercise_can_clear_manager_prompt(client: TestClient):
+    token = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "T", "manager_prompt": "hint"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["id"]
+
+    resp = client.put(
+        f"/exercises/{ex_id}",
+        json={"title": "T", "description": None, "topics": None, "manager_prompt": None},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["manager_prompt"] is None

@@ -32,7 +32,7 @@ def format_topics(exercise: "Exercise | None" = None) -> str:
     return "\n".join(f"* {t}" for t in topics)
 
 
-def build_student_persona(exercise: "Exercise | None" = None) -> Persona:
+def build_student_persona() -> Persona:
     return Persona(name="student", prompt_template="student_persona", prefill="{")
 
 

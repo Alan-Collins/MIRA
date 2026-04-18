@@ -109,7 +109,7 @@ async def update_exercise(
     existing = await repo.get(exercise_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
-    fields = body.model_dump(exclude_none=True)
+    fields = body.model_dump()
     ex = await repo.update(exercise_id, **fields)
     return ExerciseResponse.from_exercise(ex)
 
