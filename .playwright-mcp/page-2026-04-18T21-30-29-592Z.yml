@@ -1,0 +1,39 @@
+- generic [ref=e2]:
+  - generic [ref=e78]:
+    - generic [ref=e79]:
+      - text: AIBiL
+      - generic [ref=e80]: Learn
+    - button "Clear chat" [ref=e81] [cursor=pointer]
+    - generic [ref=e84]: connected
+  - generic [ref=e85]:
+    - generic [ref=e86]:
+      - generic [ref=e87]:
+        - generic [ref=e88]:
+          - generic [ref=e89]: Code
+          - generic [ref=e90]: untitled.py
+          - generic [ref=e91]:
+            - button "Source" [ref=e92] [cursor=pointer]
+            - button "Diff" [ref=e93] [cursor=pointer]
+        - generic [ref=e95]: No code loaded.
+      - generic [ref=e96]:
+        - generic [ref=e97]:
+          - generic [ref=e98]: Output
+          - button "clear" [ref=e99] [cursor=pointer]
+        - generic [ref=e101]: No output yet — run some code to see results here.
+      - button "Ask supervisor" [ref=e103] [cursor=pointer]:
+        - img [ref=e104]
+        - text: Ask supervisor
+    - generic [ref=e106]:
+      - generic [ref=e107]:
+        - generic [ref=e108]: Chat
+        - generic [ref=e109]: "conv: main-s8i82ys"
+      - generic [ref=e110]:
+        - generic [ref=e127]: History cleared.
+        - generic [ref=e128]:
+          - generic [ref=e129]: You
+          - paragraph [ref=e131]: Hi! Can you help me understand how Bash pipes work?
+          - generic [ref=e132]: 05:30 PM
+      - generic [ref=e121]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [active] [ref=e122]
+        - button "Send" [disabled] [ref=e123]:
+          - img [ref=e124]

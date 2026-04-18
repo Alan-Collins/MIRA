@@ -1,0 +1,18 @@
+- generic [ref=e21]:
+  - banner [ref=e22]:
+    - heading "Exercise Configuration" [level=1] [ref=e23]
+    - button "Back" [ref=e25]
+  - main [ref=e26]:
+    - button "New exercise" [ref=e28]
+    - list [ref=e29]:
+      - listitem [ref=e30]:
+        - generic [ref=e31]:
+          - heading "Python Fundamentals — Updated" [level=3] [ref=e32]
+          - text: Active
+        - paragraph [ref=e33]: Core Python concepts for beginners
+        - button "Edit" [ref=e36]
+      - listitem [ref=e37]:
+        - heading "Bash Basics" [level=3] [ref=e39]
+        - generic [ref=e40]:
+          - button "Activate" [ref=e42]
+          - button "Edit" [ref=e41]
