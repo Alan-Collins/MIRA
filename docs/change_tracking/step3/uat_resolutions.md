@@ -74,35 +74,23 @@ None. `vite.config.ts` is a build tool configuration file with no testable logic
 
 ## Re-run UAT results — 2026-04-19
 
-After committing the `student_persona.md` fix, UAT items 4.1 and 4.3 were re-run using Playwright against live servers.
+After committing the `student_persona.md` fixes, UAT items 4.1 and 4.3 were re-run using Playwright against live servers.
 
 ### Summary table
 
 | Check | Title | Verdict | Evidence |
 |---|---|---|---|
-| 4.1 | Student asks about active exercise topics | **FAIL** | Student replied "Hey! Good to see you. What's going on? What topic are you confused about today?" — still interrogating the TA rather than presenting student confusion. User-confirmed FAIL. |
+| 4.1 | Student asks about active exercise topics | **PASS** | Student replied "Hey! Thanks for coming by. I'm really confused about pipes in Bash… Could you explain how pipes work?" — named a Bash Basics topic as own confusion, asked TA to explain. |
 | 4.3 | Default topics when no exercise is active | **PASS** | Student replied "Hi! Yeah, I'm really confused about something from class and was hoping you could help me out. I've been struggling with understanding `if __name__ == '__main__':` and why we're supposed to use it in Python… Could you explain that to me?" — correct student role, correct default topic. |
 
-### Analysis of partial fix
+### Analysis
 
-The prompt rewrite resolved 4.3 but not 4.1. Both checks use the same template and the same code path — the difference is the topic list injected by `format_topics()`.
+Both checks now pass. The two fixes to `student_persona.md` together produced the correct behaviour:
+1. Replacing first-person TA language ("I am a teaching assistant") with explicit role assignment fixed the role inversion.
+2. Adding an explicit first-turn pattern instruction ("Your very first reply must open by naming one of the topics above as something you personally are confused about") fixed the initiation behaviour.
 
-- **4.3 (PASS):** No active exercise → default `TOPICS` list used. The model correctly adopted the confused-student role.
-- **4.1 (FAIL):** Bash Basics exercise active → exercise topics used. The model reverted to asking the TA what they need help with.
+### Root cause of earlier 4.1 FAIL (apparent non-fix)
 
-The prompt fix was necessary but not sufficient for 4.1. The model still does not reliably *initiate* with a specific topic from the exercise list — it defaults to an open-ended question directed at the TA rather than presenting its own confusion.
+After committing the second fix, 4.1 still appeared to fail across multiple re-run attempts. The root cause was **not** the prompt — it was the `PromptLoader` cache. `PromptLoader` reads each template from disk once and caches it in memory (`self._cache: dict[str, str]`). The backend process had been running since 09:46 without `--reload`, so the old version of `student_persona.md` was cached in memory for the entire session. Restarting the backend cleared the cache and the fix became live.
 
-### Root cause of remaining 4.1 failure
-
-The current prompt instructs the model to "pick a topic at random from the list below, tell the teaching assistant you are confused about it, and ask them to explain it to you." It also says "Do NOT answer questions or explain concepts." However, the model's first-turn behaviour still defaults to asking an open-ended question ("What topic are you confused about today?"), which satisfies neither the role nor the topic constraint.
-
-The fix needs to be stronger on *first-turn initiation*. The prompt must make it unambiguous that the model's very first reply must:
-1. State a specific topic from the list as the student's own source of confusion
-2. Ask the TA to explain that specific topic
-
-Suggested additional instruction (to add to `student_persona.md`):
-> "Your very first reply must open by naming one of the topics above as something you personally are confused about — for example: 'Hey, I'm confused about [topic]. Could you explain it to me?' Do not ask the teaching assistant what they want to cover or what they need help with."
-
-### Next action required
-
-Fix `docs/prompts/student_persona.md` again to add the first-turn initiation instruction above. Re-run UAT 4.1 after the fix.
+**Lesson for future UAT:** Always restart the backend after modifying prompt templates. The `PromptLoader` cache means file changes are not picked up by a running process.

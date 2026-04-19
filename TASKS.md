@@ -12,26 +12,24 @@
 
 Pre-condition: Bash Basics is the active exercise.
 
-- [ ] Ensure Bash Basics exercise exists and is active (via Exercise Configuration UI or API)
-- [ ] Log in as admin, navigate to TA Office Hours
-- [ ] Send opening message: "Hi, I'm here for office hours."
-- [ ] Observe student's first reply
+- [x] Ensure Bash Basics exercise exists and is active (via Exercise Configuration UI or API)
+- [x] Log in as admin, navigate to TA Office Hours
+- [x] Send opening message: "Hi, I'm here for office hours."
+- [x] Observe student's first reply
 - [x] Classify verdict (PASS / FAIL / ask user to confirm if ambiguous)
 - [x] Record verdict and evidence in TASKS.md
 
-### FAIL — 4.1 details
+### PASS — 4.1 details (re-run after backend restart)
 
-**Verdict:** FAIL (user-confirmed)
+**Verdict:** PASS
 
-**Student reply:** "Hey! Good to see you. What's going on? What topic are you confused about today?"
+**Student reply:** "Hey! Thanks for coming by. I'm really confused about pipes in Bash. Like, I see them all over the place in examples and I kind of understand that they connect commands together, but I'm not really sure what's actually happening under the hood. Could you explain how pipes work?"
 
-**Why it fails:** The student asked the TA what the TA is confused about, positioning itself as the helper waiting to explain. This is TA role behaviour. The student should have opened by naming its own confusion about a Bash topic (pipes, stdin/stdout/stderr, or quoting).
+**Why it passes:** Student names "How pipes work" (one of the three Bash Basics topics) as its own confusion, asks the TA to explain it. Correct student role, correct topic, no interrogation of the TA.
 
-**Root cause (post-fix):** The prompt rewrite was not sufficient. The model is still defaulting to an interrogative helper stance rather than a student presenting confusion. The new prompt says "Do NOT answer questions or explain concepts" but does not explicitly say "open by stating what YOU are confused about". The model needs stronger direction to *initiate* with a specific topic and confession of confusion, not a question directed at the TA.
+**Root cause of earlier failures:** The `PromptLoader` caches templates at first access. The backend had been running since 09:46 without `--reload`, so the fix to `student_persona.md` (committed later in the session) was never picked up — the old cached version was used for all three earlier FAIL attempts. After restarting the backend, the fix is live.
 
-**Files to revisit:** `docs/prompts/student_persona.md` — the opening instruction must tell the model to immediately state a topic and ask for help, not ask the TA what the TA needs.
-
-**Active exercise at test time:** Bash Basics (id=9), topics: "The difference between single and double quotes in Bash", "How pipes work", "What stdin, stdout, and stderr are". No manager_prompt.
+**Active exercise at test time:** Bash Basics (id=1), topics: "The difference between single and double quotes in Bash", "How pipes work", "What stdin, stdout, and stderr are". No manager_prompt.
 
 ## UAT 4.3 — Default topics when no exercise is active
 
@@ -70,7 +68,7 @@ Pre-condition: No exercise is active (use fresh SQLite DB).
 
 | Check | Verdict |
 |-------|---------|
-| 4.1 — Student asks about active exercise topics | **FAIL** (user-confirmed) |
+| 4.1 — Student asks about active exercise topics | **PASS** (after backend restart) |
 | 4.3 — Default topics when no exercise active | **PASS** |
 
 ---
