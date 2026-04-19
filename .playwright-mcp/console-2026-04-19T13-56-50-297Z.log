@@ -1,2 +1,6 @@
 [      71ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://localhost:5173/node_modules/.vite/deps/react-dom_client.js?v=5e0022ce:14337
 [   12442ms] [WARNING] WebSocket connection to 'ws://localhost:8765/ws?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwidXNlcm5hbWUiOiJhZG1pbiIsInJvbGUiOiJtYW5hZ2VyIiwiZXhwIjoxNzc2NjM1MjMxfQ.rJFumhDF3MLb5-54EtcuGM84joUBMFlixKQZsn6nH-0' failed: WebSocket is closed before the connection is established. @ http://localhost:5173/src/hooks/useWebSocket.ts:48
+[ 6206123ms] [ERROR] WebSocket connection to 'ws://localhost:8765/ws?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwidXNlcm5hbWUiOiJhZG1pbiIsInJvbGUiOiJtYW5hZ2VyIiwiZXhwIjoxNzc2NjM1MjMxfQ.rJFumhDF3MLb5-54EtcuGM84joUBMFlixKQZsn6nH-0' failed:  @ http://localhost:5173/src/hooks/useWebSocket.ts:16
+[ 6206123ms] [ERROR] WebSocket connection to 'ws://localhost:5173/?token=QpJFGJBc7wLB' failed:  @ http://localhost:5173/@vite/client:840
+[ 6206128ms] [LOG] [vite] server connection lost. Polling for restart... @ http://localhost:5173/@vite/client:968
+[ 6206273ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://localhost:5173/node_modules/.vite/deps/react-dom_client.js?v=5e0022ce:14337
