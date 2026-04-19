@@ -46,7 +46,7 @@ Prompt templates in `docs/prompts/` (`summarize_session.md`, `merge_persona.md`,
 
 ## Design Roadmap
 
-Only the TA office hours scenario is implemented. The full application includes:
+Only the TA office hours scenario is implemented. The full application is described in `docs/Roadmap.md` and includes:
 
 - **User components**: TA office hours, pair coding, supervisor standalone chat
 - **Manager components**: exercise configuration, system-wide settings, reporting/statistics
