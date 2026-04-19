@@ -1,45 +1,45 @@
-# TASKS — Step 3 UAT Bug Resolution
+# TASKS — Step 3 UAT Re-run (items 4.1 and 4.3 only)
 
-## Investigation
+## Pre-flight
 
-- [x] Read `docs/change_tracking/step3/uat_results.md`
-- [x] Read `docs/change_tracking/step3/uat_step3.md`
-- [x] Read `docs/change_tracking/step3/uat_summary_claude.md`
-- [x] Inspect `backend/src/aibil/personas/student.py` — `format_topics()` logic correct; not the root cause
-- [x] Inspect `docs/prompts/student_persona.md` — root cause found: "where I am a teaching assistant" causes role inversion (see below)
-- [x] Inspect `backend/src/aibil/orchestration/chat_service.py` — system prompt assembly is correct; the prompt template text is the defect
-- [x] Inspect `frontend/vite.config.ts` — `/exercises` proxy already committed; no action needed
+- [x] Read `docs/change_tracking/step3/uat_step3.md`, `uat_prompt.md`, `uat_setup.md` ✅ done at session start
+- [x] Start backend server (port 8765) and verify 200
+- [x] Start frontend dev server (port 5173) and verify 200
+- [x] Verify ANTHROPIC_API_KEY is set
+- [x] Obtain manager token
 
-## Fixes
+## UAT 4.1 — Student asks about active exercise topics
 
-- [x] Fix `docs/prompts/student_persona.md` — rewrite role assignment so the model cannot read "I" as itself being the TA
-- [x] Run full backend test suite (`cd backend && uv run pytest`) — 91 passed
-- [x] Run full frontend test suite (`npm test`) — 179 passed
+Pre-condition: Bash Basics is the active exercise.
 
-## Documentation
+- [ ] Ensure Bash Basics exercise exists and is active (via Exercise Configuration UI or API)
+- [ ] Log in as admin, navigate to TA Office Hours
+- [ ] Send opening message: "Hi, I'm here for office hours."
+- [ ] Observe student's first reply
+- [ ] Classify verdict (PASS / FAIL / ask user to confirm if ambiguous)
+- [ ] Record verdict and evidence in TASKS.md
 
-- [x] Write `docs/change_tracking/step3/uat_resolutions.md`
+## UAT 4.3 — Default topics when no exercise is active
 
-## Commit
+Pre-condition: No exercise is active (use fresh SQLite DB).
 
-- [x] Commit all changes with `--author="Claude_Bot <claude_bot@anthropic.com>"`
+- [ ] Restart backend with `AIBIL_DB_PATH=/tmp/uat_fresh.sqlite`
+- [ ] Verify backend is up on port 8765
+- [ ] Log in, navigate directly to TA Office Hours URL
+- [ ] Send opening message: "Hi, I'm here for office hours."
+- [ ] Observe student's first reply — should ask about a default topic (list vs tuple, type hints, if __name__ == '__main__', etc.)
+- [ ] Classify verdict (PASS / FAIL / ask user to confirm if ambiguous)
+- [ ] Record verdict and evidence in TASKS.md
+
+## Wrap-up
+
+- [ ] Write verdict summary
+- [ ] If any FAILs: record details for next session
+- [ ] Update `docs/change_tracking/step3/uat_resolutions.md` with re-run results
+- [ ] Commit results with `--author="Claude_Bot <claude_bot@anthropic.com>"`
 
 ---
 
-## Root cause notes
+## Failure notes (filled in as needed)
 
-### FAIL 4.1 & 4.3 — student role inversion
-
-`student_persona.md` contained:
-
-> "You are a student … You have come to office hours **where I am a teaching assistant**."
-
-In an LLM system prompt "I" refers to the model, so the model read "I am a teaching assistant" and behaved accordingly — answering questions rather than asking them.
-
-**Fix:** Replace the ambiguous phrasing with explicit, unambiguous role labels:
-- "You are the student. The person you are talking to is the teaching assistant."
-- Add a clear prohibition: "Do NOT act as the teaching assistant."
-
-### Pre-condition finding — Vite proxy for `/exercises`
-
-`vite.config.ts` already has `'/exercises': BACKEND` committed on this branch. No code change needed; only documentation required.
+_None yet._

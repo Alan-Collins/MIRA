@@ -39,6 +39,8 @@ The student persona must clearly instruct the model to play a confused student w
 
 4. **Run the full test suite** (`cd backend && uv run pytest` and `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test`) before marking any task done. All pre-existing tests must continue to pass.
 
-5. **Commit all changes** with `--author="Claude_Bot <claude_bot@anthropic.com>"` and informative commit messages per project conventions (`CLAUDE.md`).
+5. **Repeat the failed UAT items** — use the UAT script in `docs/change_tracking/step3/uat_step3.md` and confirm that the behavior is now classified as a success. Ask the human user to confirm if a visual check is required or if you are unsure. Consult the original UAT running prompt in `docs/change_tracking/step3/uat_prompt.md` for instructions on how the user wanted UAT to be performed.
+
+6. **Commit all changes** with `--author="Claude_Bot <claude_bot@anthropic.com>"` and informative commit messages per project conventions (`CLAUDE.md`).
 
 Do not stop until `TASKS.md` has every checkbox checked.

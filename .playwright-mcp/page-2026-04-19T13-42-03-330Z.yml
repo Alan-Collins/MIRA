@@ -1,0 +1,34 @@
+- generic [ref=e2]:
+  - generic [ref=e37]:
+    - generic [ref=e38]:
+      - text: AIBiL
+      - generic [ref=e39]: Learn
+    - button "Clear chat" [ref=e40] [cursor=pointer]
+    - generic [ref=e43]: disconnected
+  - generic [ref=e44]:
+    - generic [ref=e45]:
+      - generic [ref=e46]:
+        - generic [ref=e47]:
+          - generic [ref=e48]: Code
+          - generic [ref=e49]: untitled.py
+          - generic [ref=e50]:
+            - button "Source" [ref=e51] [cursor=pointer]
+            - button "Diff" [ref=e52] [cursor=pointer]
+        - generic [ref=e54]: No code loaded.
+      - generic [ref=e55]:
+        - generic [ref=e56]:
+          - generic [ref=e57]: Output
+          - button "clear" [ref=e58] [cursor=pointer]
+        - generic [ref=e60]: No output yet — run some code to see results here.
+      - button "Ask supervisor" [ref=e62] [cursor=pointer]:
+        - img [ref=e63]
+        - text: Ask supervisor
+    - generic [ref=e65]:
+      - generic [ref=e66]:
+        - generic [ref=e67]: Chat
+        - generic [ref=e68]: "conv: main-s8i82ys"
+      - generic [ref=e70]: Connection lost – retrying in 3 s…
+      - generic [ref=e71]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [ref=e72]
+        - button "Send" [disabled] [ref=e73]:
+          - img [ref=e74]

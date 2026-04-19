@@ -1,0 +1,33 @@
+- generic [ref=e2]:
+  - generic [ref=e69]:
+    - generic [ref=e70]:
+      - text: AIBiL
+      - generic [ref=e71]: Learn
+    - button "Clear chat" [ref=e72] [cursor=pointer]
+    - generic [ref=e75]: connected
+  - generic [ref=e76]:
+    - generic [ref=e77]:
+      - generic [ref=e78]:
+        - generic [ref=e79]:
+          - generic [ref=e80]: Code
+          - generic [ref=e81]: untitled.py
+          - generic [ref=e82]:
+            - button "Source" [ref=e83] [cursor=pointer]
+            - button "Diff" [ref=e84] [cursor=pointer]
+        - generic [ref=e86]: No code loaded.
+      - generic [ref=e87]:
+        - generic [ref=e88]:
+          - generic [ref=e89]: Output
+          - button "clear" [ref=e90] [cursor=pointer]
+        - generic [ref=e92]: No output yet — run some code to see results here.
+      - button "Ask supervisor" [ref=e94] [cursor=pointer]:
+        - img [ref=e95]
+        - text: Ask supervisor
+    - generic [ref=e97]:
+      - generic [ref=e98]:
+        - generic [ref=e99]: Chat
+        - generic [ref=e100]: "conv: main-s8i82ys"
+      - generic [ref=e102]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [ref=e103]
+        - button "Send" [disabled] [ref=e104]:
+          - img [ref=e105]
