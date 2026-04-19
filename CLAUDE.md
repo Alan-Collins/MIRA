@@ -25,6 +25,8 @@ npm run dev                   # Vite dev server on http://localhost:5173
 
 Dependencies: `uv` for Python (`backend/`), `npm` for Node (`frontend/`). Tests: `cd backend && uv run pytest` / `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test`.
 
+**Prompt template changes require a backend restart.** `--reload` only watches `.py` files. `PromptLoader` caches each `docs/prompts/*.md` file at first access, so edits to prompt templates are not picked up by a running process — restart the backend manually after any template change.
+
 ## Architecture
 
 AIBiL Learn is an educational web app where students practice CS concepts by interacting with AI personas in role-playing scenarios. A FastAPI/uvicorn backend mediates between the React frontend and the Claude API over WebSocket.
