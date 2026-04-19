@@ -1,0 +1,45 @@
+- generic [ref=e2]:
+  - generic [ref=e68]:
+    - generic [ref=e69]:
+      - text: AIBiL
+      - generic [ref=e70]: Learn
+    - button "Clear chat" [ref=e71] [cursor=pointer]
+    - generic [ref=e74]: connected
+  - generic [ref=e75]:
+    - generic [ref=e76]:
+      - generic [ref=e77]:
+        - generic [ref=e78]:
+          - generic [ref=e79]: Code
+          - generic [ref=e80]: untitled.py
+          - generic [ref=e81]:
+            - button "Source" [ref=e82] [cursor=pointer]
+            - button "Diff" [ref=e83] [cursor=pointer]
+        - generic [ref=e85]: No code loaded.
+      - generic [ref=e86]:
+        - generic [ref=e87]:
+          - generic [ref=e88]: Output
+          - button "clear" [ref=e89] [cursor=pointer]
+        - generic [ref=e91]: No output yet — run some code to see results here.
+      - button "Ask supervisor" [ref=e93] [cursor=pointer]:
+        - img [ref=e94]
+        - text: Ask supervisor
+    - generic [ref=e96]:
+      - generic [ref=e97]:
+        - generic [ref=e98]: Chat
+        - generic [ref=e99]: "conv: main-s8i82ys"
+      - generic [ref=e100]:
+        - generic [ref=e107]:
+          - generic [ref=e108]: You
+          - paragraph [ref=e112]: Hi, I'm here for office hours.
+          - generic [ref=e111]: 09:48 AM
+        - generic [ref=e113]:
+          - generic [ref=e114]: Student
+          - paragraph [ref=e116]:
+            - text: Hi! Yeah, I'm really confused about something from class and was hoping you could help me out. I've been struggling with understanding
+            - code [ref=e117]: "if __name__ == '__main__':"
+            - text: and why we're supposed to use it in Python. Like, I see it in a bunch of example code, but I don't really get what it does or when I actually need to put it in my programs. Could you explain that to me?
+          - generic [ref=e118]: 09:48 AM
+      - generic [ref=e101]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [ref=e102]
+        - button "Send" [disabled] [ref=e103]:
+          - img [ref=e104]
