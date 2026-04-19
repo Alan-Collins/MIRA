@@ -1,0 +1,69 @@
+- generic [ref=e2]:
+  - generic [ref=e69]:
+    - generic [ref=e70]:
+      - text: AIBiL
+      - generic [ref=e71]: Learn
+    - button "Clear chat" [ref=e72] [cursor=pointer]
+    - generic [ref=e75]: connected
+  - generic [ref=e76]:
+    - generic [ref=e77]:
+      - generic [ref=e78]:
+        - generic [ref=e79]:
+          - generic [ref=e80]: Code
+          - generic [ref=e81]: untitled.py
+          - generic [ref=e82]:
+            - button "Source" [ref=e83] [cursor=pointer]
+            - button "Diff" [ref=e84] [cursor=pointer]
+        - generic [ref=e86]: No code loaded.
+      - generic [ref=e87]:
+        - generic [ref=e88]:
+          - generic [ref=e89]: Output
+          - button "clear" [ref=e90] [cursor=pointer]
+        - generic [ref=e92]: No output yet — run some code to see results here.
+      - button "Ask supervisor" [active] [ref=e94] [cursor=pointer]:
+        - img [ref=e95]
+        - text: Ask supervisor
+    - generic [ref=e97]:
+      - generic [ref=e98]:
+        - generic [ref=e99]: Chat
+        - generic [ref=e100]: "conv: main-s8i82ys"
+      - generic [ref=e101]:
+        - generic [ref=e102]:
+          - generic [ref=e103]: You
+          - paragraph [ref=e137]: Hi! Can you help me understand how Bash pipes work?
+          - generic [ref=e106]: 05:30 PM
+        - generic [ref=e107]:
+          - generic [ref=e108]: Student
+          - generic [ref=e109]:
+            - paragraph [ref=e138]: Hi! Thanks for coming to office hours. I actually need to ask you about something from our course materials though - pipes aren't one of the topics I'm supposed to ask about today.
+            - paragraph [ref=e139]: "Could we talk about one of these instead? I'm really confused about one of them:"
+            - list [ref=e140]:
+              - listitem [ref=e141]: The difference between mutable and immutable types
+              - listitem [ref=e142]: How list comprehensions work
+              - listitem [ref=e143]: What a decorator does
+            - paragraph [ref=e144]: Which one would be easiest for you to explain? I've been struggling with the concept and could really use your help!
+          - generic [ref=e117]: 05:30 PM
+        - generic [ref=e132]:
+          - generic [ref=e133]: You
+          - paragraph [ref=e145]: Can you explain what a decorator does?
+          - generic [ref=e136]: 08:53 PM
+        - generic [ref=e146]:
+          - generic [ref=e147]: Student
+          - generic [ref=e148]:
+            - paragraph [ref=e149]:
+              - text: Oh yes, thank you! So I was looking at some code in my assignment and I saw this
+              - code [ref=e150]: "@"
+              - text: symbol before a function definition, and I'm really confused about what it means.
+            - paragraph [ref=e151]:
+              - text: Like, I see decorators being used in examples but I don't really understand what they actually
+              - emphasis [ref=e152]: do
+              - text: . Does the
+              - code [ref=e153]: "@"
+              - text: symbol just do something to the function? And why would we even need them?
+            - paragraph [ref=e154]: Could you explain what a decorator is and maybe show me an example so I understand?
+          - generic [ref=e155]: 08:53 PM
+        - generic [ref=e156]: "Opened supervisor chat (conv: supervisor-ud1elzz)"
+      - generic [ref=e118]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [ref=e119]
+        - button "Send" [disabled] [ref=e120]:
+          - img [ref=e121]

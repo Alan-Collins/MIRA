@@ -1,0 +1,138 @@
+- generic [ref=e2]:
+  - generic [ref=e69]:
+    - generic [ref=e70]:
+      - text: AIBiL
+      - generic [ref=e71]: Learn
+    - button "Clear chat" [ref=e72] [cursor=pointer]
+    - generic [ref=e75]: connected
+  - generic [ref=e76]:
+    - generic [ref=e77]:
+      - generic [ref=e78]:
+        - generic [ref=e79]:
+          - generic [ref=e80]: Code
+          - generic [ref=e81]: question.py
+          - generic [ref=e82]:
+            - button "Source" [ref=e83] [cursor=pointer]
+            - button "Diff" [ref=e84] [cursor=pointer]
+        - table [ref=e228]:
+          - rowgroup [ref=e229]:
+            - row "1 def my_decorator(func):" [ref=e230]:
+              - cell "1" [ref=e231]
+              - cell "def my_decorator(func):" [ref=e232]
+            - row "2 def wrapper():" [ref=e233]:
+              - cell "2" [ref=e234]
+              - cell "def wrapper():" [ref=e235]
+            - row "3 print(\"Something before\")" [ref=e236]:
+              - cell "3" [ref=e237]
+              - cell "print(\"Something before\")" [ref=e238]
+            - row "4 func()" [ref=e239]:
+              - cell "4" [ref=e240]
+              - cell "func()" [ref=e241]
+            - row "5 print(\"Something after\")" [ref=e242]:
+              - cell "5" [ref=e243]
+              - cell "print(\"Something after\")" [ref=e244]
+            - row "6 return wrapper" [ref=e245]:
+              - cell "6" [ref=e246]
+              - cell "return wrapper" [ref=e247]
+            - row "7" [ref=e248]:
+              - cell "7" [ref=e249]
+              - cell [ref=e250]
+            - row "8 @my_decorator" [ref=e251]:
+              - cell "8" [ref=e252]
+              - cell "@my_decorator" [ref=e253]
+            - row "9 def say_hello():" [ref=e254]:
+              - cell "9" [ref=e255]
+              - cell "def say_hello():" [ref=e256]
+            - row "10 print(\"Hello!\")" [ref=e257]:
+              - cell "10" [ref=e258]
+              - cell "print(\"Hello!\")" [ref=e259]
+            - row "11" [ref=e260]:
+              - cell "11" [ref=e261]
+              - cell [ref=e262]
+            - row "12 say_hello()" [ref=e263]:
+              - cell "12" [ref=e264]
+              - cell "say_hello()" [ref=e265]
+      - generic [ref=e87]:
+        - generic [ref=e88]:
+          - generic [ref=e89]: Output
+          - generic [ref=e266]: last run 08:56 PM
+          - button "clear" [ref=e90] [cursor=pointer]
+        - generic [ref=e91]:
+          - generic [ref=e267]:
+            - generic [ref=e268]: $
+            - generic [ref=e269]: python3 question.py
+          - generic [ref=e272]: Something before Hello! Something after
+      - button "Ask supervisor" [ref=e94] [cursor=pointer]:
+        - img [ref=e95]
+        - text: Ask supervisor
+    - generic [ref=e97]:
+      - generic [ref=e98]:
+        - generic [ref=e99]: Chat
+        - generic [ref=e100]: "conv: main-s8i82ys"
+      - generic [ref=e101]:
+        - generic [ref=e102]:
+          - generic [ref=e103]: You
+          - paragraph [ref=e273]: Hi! Can you help me understand how Bash pipes work?
+          - generic [ref=e106]: 05:30 PM
+        - generic [ref=e107]:
+          - generic [ref=e108]: Student
+          - generic [ref=e109]:
+            - paragraph [ref=e274]: Hi! Thanks for coming to office hours. I actually need to ask you about something from our course materials though - pipes aren't one of the topics I'm supposed to ask about today.
+            - paragraph [ref=e275]: "Could we talk about one of these instead? I'm really confused about one of them:"
+            - list [ref=e276]:
+              - listitem [ref=e277]: The difference between mutable and immutable types
+              - listitem [ref=e278]: How list comprehensions work
+              - listitem [ref=e279]: What a decorator does
+            - paragraph [ref=e280]: Which one would be easiest for you to explain? I've been struggling with the concept and could really use your help!
+          - generic [ref=e117]: 05:30 PM
+        - generic [ref=e132]:
+          - generic [ref=e133]: You
+          - paragraph [ref=e281]: Can you explain what a decorator does?
+          - generic [ref=e136]: 08:53 PM
+        - generic [ref=e146]:
+          - generic [ref=e147]: Student
+          - generic [ref=e148]:
+            - paragraph [ref=e282]:
+              - text: Oh yes, thank you! So I was looking at some code in my assignment and I saw this
+              - code [ref=e283]: "@"
+              - text: symbol before a function definition, and I'm really confused about what it means.
+            - paragraph [ref=e284]:
+              - text: Like, I see decorators being used in examples but I don't really understand what they actually
+              - emphasis [ref=e285]: do
+              - text: . Does the
+              - code [ref=e286]: "@"
+              - text: symbol just do something to the function? And why would we even need them?
+            - paragraph [ref=e287]: Could you explain what a decorator is and maybe show me an example so I understand?
+          - generic [ref=e155]: 08:53 PM
+        - generic [ref=e156]: "Opened supervisor chat (conv: supervisor-ud1elzz)"
+        - generic [ref=e172]:
+          - generic [ref=e173]: You
+          - paragraph [ref=e288]: A decorator wraps a function to add behavior. Can you show me a simple example with @my_decorator?
+          - generic [ref=e176]: 08:55 PM
+        - generic [ref=e193]:
+          - generic [ref=e194]: Student
+          - generic [ref=e195]:
+            - paragraph [ref=e289]:
+              - text: Okay, so a decorator wraps a function to add behavior... I think I kind of get that, but could you maybe show me with actual code? Like, if I write
+              - code [ref=e290]: "@my_decorator"
+              - text: before a function, what does that actually do?
+            - paragraph [ref=e291]: I'm still a bit confused about how the wrapping works. Like, does it change what the function does? And how does the decorator know what to wrap?
+            - paragraph [ref=e292]:
+              - text: Could you maybe write out an example with
+              - code [ref=e293]: "@my_decorator"
+              - text: so I can see what the code actually looks like?
+          - generic [ref=e201]: 08:55 PM
+        - generic [ref=e223]:
+          - generic [ref=e224]: You
+          - paragraph [ref=e294]: Can you try to write a simple decorator function? Even a partial attempt would help me understand what you know.
+          - generic [ref=e227]: 08:56 PM
+        - generic [ref=e295]:
+          - generic [ref=e296]: Student
+          - generic [ref=e297]:
+            - paragraph [ref=e298]: Okay, let me try... so I think a decorator is a function that takes another function as input? And then it does something with it?
+            - paragraph [ref=e299]: "Let me try writing something, though I'm not totally sure if this is right:"
+          - generic [ref=e300]: 08:56 PM
+      - generic [ref=e118]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [active] [ref=e119]
+        - button "Send" [disabled] [ref=e120]:
+          - img [ref=e121]

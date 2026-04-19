@@ -1,0 +1,53 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - generic [ref=e4]: AIBiL Supervisor
+    - button "Clear chat" [ref=e5] [cursor=pointer]
+    - generic [ref=e8]: connected
+  - generic [ref=e10]:
+    - generic [ref=e11]:
+      - generic [ref=e12]: Chat
+      - generic [ref=e13]: "conv: supervisor-ud1elzz"
+    - generic [ref=e14]:
+      - generic [ref=e21]:
+        - generic [ref=e22]: You
+        - paragraph [ref=e26]: How is the student doing so far?
+        - generic [ref=e25]: 08:53 PM
+      - generic [ref=e27]:
+        - generic [ref=e28]: Supervisor
+        - generic [ref=e29]:
+          - paragraph [ref=e30]: "The student is doing great! They're asking a really good question that shows they're:"
+          - list [ref=e31]:
+            - listitem [ref=e32]:
+              - paragraph [ref=e33]:
+                - strong [ref=e34]: Engaged with the material
+                - text: "- They're looking at actual code and noticing things they don't understand (the"
+                - code [ref=e35]: "@"
+                - text: symbol)
+            - listitem [ref=e36]:
+              - paragraph [ref=e37]:
+                - strong [ref=e38]: Being specific about their confusion
+                - text: "- Rather than saying \"I don't get decorators,\" they're pinpointing exactly what puzzles them: what the"
+                - code [ref=e39]: "@"
+                - text: does and why it's useful
+            - listitem [ref=e40]:
+              - paragraph [ref=e41]:
+                - strong [ref=e42]: Asking for concrete examples
+                - text: "- They recognized that examples would help them understand, which shows good metacognitive awareness"
+            - listitem [ref=e43]:
+              - paragraph [ref=e44]:
+                - strong [ref=e45]: Being honest about gaps
+                - text: "- They're comfortable saying \"I don't really understand\" rather than pretending to get it"
+          - paragraph [ref=e46]: This is exactly the kind of question that's perfect for office hours! Now the challenge for you is to build their understanding from the ground up.
+          - paragraph [ref=e47]:
+            - strong [ref=e48]: Before you dive into explaining
+            - text: ", here's what I'd suggest thinking about:"
+          - list [ref=e49]:
+            - listitem [ref=e50]: What do they already know about functions in Python? (Can you use one function to call another? Can you pass functions as arguments?)
+            - listitem [ref=e51]: What's their comfort level with nested functions or returning functions from functions?
+          - paragraph [ref=e52]: These prerequisites will help you figure out where to start. Decorators are actually a pretty advanced concept because they build on several foundational ideas.
+          - paragraph [ref=e53]: Should we start by assessing what they already know, or would you like guidance on how to structure an explanation from scratch?
+        - generic [ref=e54]: 08:53 PM
+    - generic [ref=e15]:
+      - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [active] [ref=e16]
+      - button "Send" [disabled] [ref=e17]:
+        - img [ref=e18]
