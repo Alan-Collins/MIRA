@@ -30,7 +30,7 @@ export function UserHomeView() {
     <div className="user-home-view">
       <header>
         <h1>AIBiL Learn</h1>
-        <button onClick={handleLogout}>Log out</button>
+        <button className="btn-secondary" onClick={handleLogout}>Log out</button>
       </header>
       <main>
         <h2>Choose a learning tool</h2>

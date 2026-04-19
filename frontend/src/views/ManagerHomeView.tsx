@@ -12,8 +12,8 @@ export function ManagerHomeView() {
       <header>
         <h1>AIBiL Learn — Manager</h1>
         <div>
-          <button onClick={() => navigate('user-home')}>View as User</button>
-          <button onClick={handleLogout}>Log out</button>
+          <button className="btn-secondary" onClick={() => navigate('user-home')}>View as User</button>
+          <button className="btn-secondary" onClick={handleLogout}>Log out</button>
         </div>
       </header>
       <main>

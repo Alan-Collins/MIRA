@@ -108,13 +108,13 @@ export function ExerciseConfigView() {
       <header>
         <h1>Exercise Configuration</h1>
         <div>
-          <button onClick={() => navigate('manager-home')}>Back</button>
+          <button className="btn-secondary" onClick={() => navigate('manager-home')}>Back</button>
         </div>
       </header>
       <main>
         {error && <p className="error-message">{error}</p>}
         <div className="toolbar">
-          <button onClick={openCreate}>New exercise</button>
+          <button className="btn-primary" onClick={openCreate}>New exercise</button>
         </div>
 
         {showForm && (
@@ -151,8 +151,8 @@ export function ExerciseConfigView() {
               />
             </label>
             <div className="form-actions">
-              <button type="submit">Save</button>
-              <button type="button" onClick={() => setShowForm(false)}>Cancel</button>
+              <button className="btn-primary" type="submit">Save</button>
+              <button className="btn-secondary" type="button" onClick={() => setShowForm(false)}>Cancel</button>
             </div>
           </form>
         )}
@@ -170,9 +170,9 @@ export function ExerciseConfigView() {
                 {ex.description && <p>{ex.description}</p>}
                 <div className="exercise-card__actions">
                   {!ex.is_active && (
-                    <button onClick={() => handleActivate(ex)}>Activate</button>
+                    <button className="btn-primary" onClick={() => handleActivate(ex)}>Activate</button>
                   )}
-                  <button onClick={() => openEdit(ex)}>Edit</button>
+                  <button className="btn-secondary" onClick={() => openEdit(ex)}>Edit</button>
                 </div>
               </li>
             ))}
