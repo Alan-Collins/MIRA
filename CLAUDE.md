@@ -124,6 +124,15 @@ When the bug involves a race condition, effect re-firing, or timing-sensitive as
 
 Always commit with `--author="Claude_Bot <claude_bot@anthropic.com>"`. Write a concise subject line (≤72 chars) describing what changed and why. Add a body only when extra context is genuinely needed. Commit explicitly during the session with proper messages — do not rely on the Stop hook to capture work.
 
+## Styling
+
+All pages must follow the design system documented in `docs/style-guide.md`. Key points:
+
+- Pure CSS with CSS custom properties only (no Tailwind)
+- All color/typography tokens are in `frontend/src/styles/tokens.css`
+- New page CSS files go in `frontend/src/styles/` and must be imported in `index.css`
+- Use the component patterns from the style guide (cards, badges, buttons, alerts, modals, tables, sidebar) rather than inventing new ones
+
 ## Key Conventions
 
 - AI persona configs go in dedicated prompt files (`docs/prompts/`), not inline in code
