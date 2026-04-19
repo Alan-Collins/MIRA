@@ -69,3 +69,40 @@ None. `vite.config.ts` is a build tool configuration file with no testable logic
 |-------|--------|
 | Backend (`uv run pytest`) | **91 passed** |
 | Frontend (`npm test`) | **179 passed** |
+
+---
+
+## Re-run UAT results — 2026-04-19
+
+After committing the `student_persona.md` fix, UAT items 4.1 and 4.3 were re-run using Playwright against live servers.
+
+### Summary table
+
+| Check | Title | Verdict | Evidence |
+|---|---|---|---|
+| 4.1 | Student asks about active exercise topics | **FAIL** | Student replied "Hey! Good to see you. What's going on? What topic are you confused about today?" — still interrogating the TA rather than presenting student confusion. User-confirmed FAIL. |
+| 4.3 | Default topics when no exercise is active | **PASS** | Student replied "Hi! Yeah, I'm really confused about something from class and was hoping you could help me out. I've been struggling with understanding `if __name__ == '__main__':` and why we're supposed to use it in Python… Could you explain that to me?" — correct student role, correct default topic. |
+
+### Analysis of partial fix
+
+The prompt rewrite resolved 4.3 but not 4.1. Both checks use the same template and the same code path — the difference is the topic list injected by `format_topics()`.
+
+- **4.3 (PASS):** No active exercise → default `TOPICS` list used. The model correctly adopted the confused-student role.
+- **4.1 (FAIL):** Bash Basics exercise active → exercise topics used. The model reverted to asking the TA what they need help with.
+
+The prompt fix was necessary but not sufficient for 4.1. The model still does not reliably *initiate* with a specific topic from the exercise list — it defaults to an open-ended question directed at the TA rather than presenting its own confusion.
+
+### Root cause of remaining 4.1 failure
+
+The current prompt instructs the model to "pick a topic at random from the list below, tell the teaching assistant you are confused about it, and ask them to explain it to you." It also says "Do NOT answer questions or explain concepts." However, the model's first-turn behaviour still defaults to asking an open-ended question ("What topic are you confused about today?"), which satisfies neither the role nor the topic constraint.
+
+The fix needs to be stronger on *first-turn initiation*. The prompt must make it unambiguous that the model's very first reply must:
+1. State a specific topic from the list as the student's own source of confusion
+2. Ask the TA to explain that specific topic
+
+Suggested additional instruction (to add to `student_persona.md`):
+> "Your very first reply must open by naming one of the topics above as something you personally are confused about — for example: 'Hey, I'm confused about [topic]. Could you explain it to me?' Do not ask the teaching assistant what they want to cover or what they need help with."
+
+### Next action required
+
+Fix `docs/prompts/student_persona.md` again to add the first-turn initiation instruction above. Re-run UAT 4.1 after the fix.
