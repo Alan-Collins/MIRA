@@ -1,0 +1,19 @@
+- generic [ref=e21]:
+  - banner [ref=e22]:
+    - heading "AIBiL Learn" [level=1] [ref=e23]
+    - button "Log out" [ref=e24]
+  - main [ref=e25]:
+    - heading "Choose a learning tool" [level=2] [ref=e26]
+    - generic [ref=e27]:
+      - button "TA Office Hours Bash Basics Practice explaining CS concepts with an AI teaching assistant." [ref=e28]:
+        - heading "TA Office Hours" [level=3] [ref=e29]
+        - paragraph [ref=e30]: Bash Basics
+        - paragraph [ref=e31]: Practice explaining CS concepts with an AI teaching assistant.
+      - generic [ref=e32]:
+        - heading "Pair Coding" [level=3] [ref=e33]
+        - paragraph [ref=e34]: Work through coding problems with an AI pair programmer.
+        - text: Coming soon
+      - generic [ref=e35]:
+        - heading "Supervisor Chat" [level=3] [ref=e36]
+        - paragraph [ref=e37]: Review your learning progress with an AI supervisor.
+        - text: Coming soon

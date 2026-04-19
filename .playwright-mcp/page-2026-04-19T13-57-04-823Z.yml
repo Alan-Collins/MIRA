@@ -1,0 +1,45 @@
+- generic [ref=e2]:
+  - generic [ref=e38]:
+    - generic [ref=e39]:
+      - text: AIBiL
+      - generic [ref=e40]: Learn
+    - button "Clear chat" [ref=e41] [cursor=pointer]
+    - generic [ref=e44]: connected
+  - generic [ref=e45]:
+    - generic [ref=e46]:
+      - generic [ref=e47]:
+        - generic [ref=e48]:
+          - generic [ref=e49]: Code
+          - generic [ref=e50]: untitled.py
+          - generic [ref=e51]:
+            - button "Source" [ref=e52] [cursor=pointer]
+            - button "Diff" [ref=e53] [cursor=pointer]
+        - generic [ref=e55]: No code loaded.
+      - generic [ref=e56]:
+        - generic [ref=e57]:
+          - generic [ref=e58]: Output
+          - button "clear" [ref=e59] [cursor=pointer]
+        - generic [ref=e61]: No output yet — run some code to see results here.
+      - button "Ask supervisor" [ref=e63] [cursor=pointer]:
+        - img [ref=e64]
+        - text: Ask supervisor
+    - generic [ref=e66]:
+      - generic [ref=e67]:
+        - generic [ref=e68]: Chat
+        - generic [ref=e69]: "conv: main-s8i82ys"
+      - generic [ref=e70]:
+        - generic [ref=e71]:
+          - generic [ref=e72]: You
+          - paragraph [ref=e74]: Hi, I'm here for office hours.
+          - generic [ref=e75]: 09:48 AM
+        - generic [ref=e76]:
+          - generic [ref=e77]: Student
+          - paragraph [ref=e79]:
+            - text: Hi! Yeah, I'm really confused about something from class and was hoping you could help me out. I've been struggling with understanding
+            - code [ref=e80]: "if __name__ == '__main__':"
+            - text: and why we're supposed to use it in Python. Like, I see it in a bunch of example code, but I don't really get what it does or when I actually need to put it in my programs. Could you explain that to me?
+          - generic [ref=e81]: 09:48 AM
+      - generic [ref=e82]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [ref=e83]
+        - button "Send" [disabled] [ref=e84]:
+          - img [ref=e85]
