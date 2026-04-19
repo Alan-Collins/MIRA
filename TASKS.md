@@ -1,47 +1,45 @@
-# Step 3 Task Tracker
+# TASKS — Step 3 UAT Bug Resolution
 
-## Status
-Last updated: starting backend persona/chat_service changes.
+## Investigation
 
-## Backend — persona & session
+- [x] Read `docs/change_tracking/step3/uat_results.md`
+- [x] Read `docs/change_tracking/step3/uat_step3.md`
+- [x] Read `docs/change_tracking/step3/uat_summary_claude.md`
+- [x] Inspect `backend/src/aibil/personas/student.py` — `format_topics()` logic correct; not the root cause
+- [x] Inspect `docs/prompts/student_persona.md` — root cause found: "where I am a teaching assistant" causes role inversion (see below)
+- [x] Inspect `backend/src/aibil/orchestration/chat_service.py` — system prompt assembly is correct; the prompt template text is the defect
+- [x] Inspect `frontend/vite.config.ts` — `/exercises` proxy already committed; no action needed
 
-- [x] `storage/schema.sql` — add exercises table + `user_id` column on sessions
-- [x] `storage/base.py` — add `user_id` field to `Session` dataclass
-- [x] `storage/sqlite.py` — update `ensure_session` / `get_session` for `user_id`
-- [x] `storage/exercise_repository.py` — `ExerciseRepository` CRUD
-- [x] `exercise/__init__.py` + `exercise/routes.py` — 5 HTTP endpoints
-- [x] `server.py` — wire up `ExerciseRepository` and exercise router
-- [x] `tests/test_exercise_repository.py` — 32 tests, all green
-- [x] `tests/test_exercise_routes.py` — all green
-- [x] `personas/student.py` — update `format_topics(exercise)` and `build_student_persona(exercise)`
-- [x] `orchestration/chat_service.py` — load active exercise in `on_join`; use dynamic topics + manager_prompt; pass `user_id` to `ensure_session`
-- [x] `ws/protocol.py` — add `user_id: str | None = None` to `JoinMessage`
-- [x] `ws/routes.py` — decode user from JWT, pass `user_id` to handler dispatch
-- [x] `ws/handler.py` — accept `user_id` and forward to `chat_service.on_join`
+## Fixes
 
-## Frontend — tests first (TDD)
+- [x] Fix `docs/prompts/student_persona.md` — rewrite role assignment so the model cannot read "I" as itself being the TA
+- [x] Run full backend test suite (`cd backend && uv run pytest`) — 91 passed
+- [x] Run full frontend test suite (`npm test`) — 179 passed
 
-- [x] `views/ExerciseConfigView.test.tsx` — write tests, confirm red
+## Documentation
 
-## Frontend — implementation
+- [x] Write `docs/change_tracking/step3/uat_resolutions.md`
 
-- [x] `lib/protocol.ts` — add `user_id` to `JoinMessage`
-- [x] `lib/navigate.ts` — add `'exercise-config'` to `AppRoute`
-- [x] `App.tsx` — add `exercise-config` route rendering `ExerciseConfigView`
-- [x] `views/UserHomeView.tsx` — fetch active exercise on mount; grey out / show title
-- [x] `views/MainView.tsx` — include `user_id` (from `getUsername()`) in join message
-- [x] `views/ManagerHomeView.tsx` — make "Exercise Configuration" card clickable
-- [x] `views/ExerciseConfigView.tsx` — list / create / edit / activate exercises
+## Commit
 
-## Final verification
-
-- [x] Full backend suite green: 89 passed
-- [x] Full frontend suite green: 173 passed
+- [x] Commit all changes with `--author="Claude_Bot <claude_bot@anthropic.com>"`
 
 ---
 
-## Stopping point
-**All tasks complete.** Step 3 is fully implemented.
+## Root cause notes
 
-## Next step if resuming
-Step 4 of the roadmap: Build the Pair Coding scenario.
+### FAIL 4.1 & 4.3 — student role inversion
+
+`student_persona.md` contained:
+
+> "You are a student … You have come to office hours **where I am a teaching assistant**."
+
+In an LLM system prompt "I" refers to the model, so the model read "I am a teaching assistant" and behaved accordingly — answering questions rather than asking them.
+
+**Fix:** Replace the ambiguous phrasing with explicit, unambiguous role labels:
+- "You are the student. The person you are talking to is the teaching assistant."
+- Add a clear prohibition: "Do NOT act as the teaching assistant."
+
+### Pre-condition finding — Vite proxy for `/exercises`
+
+`vite.config.ts` already has `'/exercises': BACKEND` committed on this branch. No code change needed; only documentation required.
