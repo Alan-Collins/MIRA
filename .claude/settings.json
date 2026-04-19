@@ -4,5 +4,18 @@
       "Bash(cd frontend && npm run dev *)",
       "Bash(cd backend && uv run uvicorn *)"
     ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "pkill -f 'uvicorn aibil.server' 2>/dev/null || true; pkill -f 'vite' 2>/dev/null || true",
+            "statusMessage": "Stopping dev servers..."
+          }
+        ]
+      }
+    ]
   }
 }
