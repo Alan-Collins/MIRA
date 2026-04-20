@@ -34,6 +34,7 @@ def _make_exercise(
     mode: str = "driver",
     competence: str = "medium",
     starter_code: str | None = "# starter\nprint('hello')",
+    starter_code_language: str | None = None,
     manager_prompt: str | None = None,
 ) -> Exercise:
     return Exercise(
@@ -49,6 +50,7 @@ def _make_exercise(
         mode=mode,
         competence=competence,
         starter_code=starter_code,
+        starter_code_language=starter_code_language,
     )
 
 
@@ -56,6 +58,7 @@ class FakeRepo(ConversationRepository):
     def __init__(self) -> None:
         self._sessions: dict[str, Session] = {}
         self._messages: dict[str, list[Message]] = {}
+        self._snapshots: dict[str, tuple[str, str]] = {}
 
     async def ensure_session(self, conv_id: str, kind: str, parent_conv_id=None, user_id=None) -> Session:
         if conv_id not in self._sessions:
@@ -75,6 +78,12 @@ class FakeRepo(ConversationRepository):
 
     async def clear_messages(self, conv_id: str) -> None:
         self._messages.pop(conv_id, None)
+
+    async def save_code_snapshot(self, conv_id: str, language: str, content: str) -> None:
+        self._snapshots[conv_id] = (language, content)
+
+    async def get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:
+        return self._snapshots.get(conv_id)
 
 
 class FakeExerciseRepo:
@@ -139,6 +148,59 @@ async def test_join_emits_starter_code_when_exercise_has_it():
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
     assert len(code_updates) == 1
     assert code_updates[0]["content"] == "print('hello')"
+
+
+async def test_join_emits_starter_code_with_bash_language_when_configured():
+    ex = _make_exercise(starter_code="echo hello", starter_code_language="bash")
+    service, ws, _ = _make_service(ex)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 1
+    assert code_updates[0]["language"] == "bash"
+
+
+async def test_join_emits_python_language_when_starter_code_language_is_none():
+    ex = _make_exercise(starter_code="print('hi')", starter_code_language=None)
+    service, ws, _ = _make_service(ex)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert code_updates[0]["language"] == "python"
+
+
+# ---------------------------------------------------------------------------
+# Code snapshot: persisted across reconnect
+# ---------------------------------------------------------------------------
+
+
+async def test_reconnect_restores_last_code_snapshot_instead_of_starter_code():
+    """After AI writes code, a second on_join should emit the snapshot, not starter code."""
+    ex = _make_exercise(starter_code="# starter", mode="driver")
+    service, ws, _ = _make_service(ex, llm_reply=json.dumps({
+        "response_message": "Here you go",
+        "code": {"language": "python", "content": "print('ai code')", "args": ""},
+    }))
+    # First session: join + chat (AI writes code)
+    await service.on_join(conv_id="pair-x", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    service._conns.register("pair-x", ws)
+    await service.on_chat_message(conv_id="pair-x", content="write something")
+    ws.sent.clear()
+
+    # Reconnect: simulate a fresh join on same conv_id
+    ws2 = FakeWS()
+    await service.on_join(conv_id="pair-x", is_popup=False, parent_conv_id=None, user_id=None, ws=ws2)
+    code_updates = [m for m in ws2.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 1
+    assert code_updates[0]["content"] == "print('ai code')"
+
+
+async def test_reconnect_falls_back_to_starter_code_when_no_snapshot():
+    """If no code has been emitted yet, on_join should still send starter code."""
+    ex = _make_exercise(starter_code="# starter")
+    service, ws, _ = _make_service(ex)
+    await service.on_join(conv_id="pair-y", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 1
+    assert code_updates[0]["content"] == "# starter"
 
 
 async def test_join_does_not_emit_code_update_when_starter_code_is_none():
@@ -301,3 +363,40 @@ async def test_on_run_code_emits_code_update():
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
     assert len(code_updates) == 1
     assert code_updates[0]["content"] == "x = 1"
+
+
+# ---------------------------------------------------------------------------
+# Filename in code_update and terminal stdin must match panel header
+# ---------------------------------------------------------------------------
+
+
+async def test_run_code_emits_solution_py_filename_for_python():
+    ex = _make_exercise()
+    service, ws, runner = _make_service(ex)
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(conv_id="pair-abc", language="python", content="pass", args="")
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert code_updates[0]["filename"] == "solution.py"
+
+
+async def test_run_code_emits_solution_sh_filename_for_bash():
+    ex = _make_exercise()
+    service, ws, runner = _make_service(ex)
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(conv_id="pair-abc", language="bash", content="echo hi", args="")
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert code_updates[0]["filename"] == "solution.sh"
+
+
+async def test_run_code_terminal_stdin_uses_solution_filename():
+    ex = _make_exercise()
+    service, ws, runner = _make_service(ex)
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(conv_id="pair-abc", language="python", content="pass", args="")
+    terminal = [m for m in ws.sent if m.get("type") == "terminal_output"][0]
+    stdin_line = terminal["lines"][0]["text"]
+    assert "solution.py" in stdin_line
+    assert "question.py" not in stdin_line

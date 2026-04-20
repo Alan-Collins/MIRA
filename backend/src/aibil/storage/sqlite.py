@@ -39,9 +39,12 @@ class SqliteRepository:
     async def _apply_migrations(self) -> None:
         for stmt in [
             "ALTER TABLE sessions ADD COLUMN user_id TEXT",
+            "ALTER TABLE sessions ADD COLUMN code_snapshot_language TEXT",
+            "ALTER TABLE sessions ADD COLUMN code_snapshot_content TEXT",
             "ALTER TABLE exercises ADD COLUMN mode TEXT",
             "ALTER TABLE exercises ADD COLUMN competence TEXT",
             "ALTER TABLE exercises ADD COLUMN starter_code TEXT",
+            "ALTER TABLE exercises ADD COLUMN starter_code_language TEXT",
         ]:
             try:
                 await self._db.execute(stmt)
@@ -109,3 +112,20 @@ class SqliteRepository:
     async def clear_messages(self, conv_id: str) -> None:
         await self._conn.execute("DELETE FROM messages WHERE conv_id = ?", (conv_id,))
         await self._conn.commit()
+
+    async def save_code_snapshot(self, conv_id: str, language: str, content: str) -> None:
+        await self._conn.execute(
+            "UPDATE sessions SET code_snapshot_language = ?, code_snapshot_content = ? WHERE conv_id = ?",
+            (language, content, conv_id),
+        )
+        await self._conn.commit()
+
+    async def get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:
+        async with self._conn.execute(
+            "SELECT code_snapshot_language, code_snapshot_content FROM sessions WHERE conv_id = ?",
+            (conv_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None or row[0] is None:
+            return None
+        return (row[0], row[1])

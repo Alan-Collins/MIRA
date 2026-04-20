@@ -25,6 +25,7 @@ class ExerciseResponse(BaseModel):
     mode: str | None = None
     competence: str | None = None
     starter_code: str | None = None
+    starter_code_language: str | None = None
 
     @classmethod
     def from_exercise(cls, ex: Exercise) -> "ExerciseResponse":
@@ -41,6 +42,7 @@ class ExerciseResponse(BaseModel):
             mode=ex.mode,
             competence=ex.competence,
             starter_code=ex.starter_code,
+            starter_code_language=ex.starter_code_language,
         )
 
 
@@ -53,6 +55,7 @@ class CreateExerciseRequest(BaseModel):
     mode: str | None = None
     competence: str | None = None
     starter_code: str | None = None
+    starter_code_language: str | None = None
 
 
 class UpdateExerciseRequest(BaseModel):
@@ -63,6 +66,7 @@ class UpdateExerciseRequest(BaseModel):
     mode: str | None = None
     competence: str | None = None
     starter_code: str | None = None
+    starter_code_language: str | None = None
 
 
 def _exercise_repo(request: Request):
@@ -85,6 +89,7 @@ async def create_exercise(
         mode=body.mode,
         competence=body.competence,
         starter_code=body.starter_code,
+        starter_code_language=body.starter_code_language,
     )
     return ExerciseResponse.from_exercise(ex)
 
@@ -124,7 +129,7 @@ async def update_exercise(
     existing = await repo.get(exercise_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
-    fields = body.model_dump()
+    fields = body.model_dump(exclude_unset=True)
     ex = await repo.update(exercise_id, **fields)
     return ExerciseResponse.from_exercise(ex)
 

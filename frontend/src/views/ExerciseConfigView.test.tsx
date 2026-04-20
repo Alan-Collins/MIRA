@@ -230,6 +230,26 @@ describe('ExerciseConfigView — delete flow', () => {
   });
 });
 
+describe('ExerciseConfigView — tab switching', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('clears error message when switching tabs', async () => {
+    const user = userEvent.setup();
+    // Initial load of TA tab fails
+    mockFetch.mockReturnValueOnce(makeResponse({ detail: 'Unauthorized' }, false, 401));
+    await renderView();
+    await waitFor(() => expect(screen.getByText(/failed to load/i)).toBeInTheDocument());
+
+    // Switch to Pair Coding tab — needs a successful fetch response
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => expect(screen.queryByText(/failed to load/i)).not.toBeInTheDocument());
+  });
+});
+
 describe('ExerciseConfigView — error handling', () => {
   beforeEach(() => {
     mockFetch.mockReset();

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .base import Persona
+from .pair_coder import build_pair_coder_persona
 from .student import build_student_persona
 from .supervisor import build_supervisor_persona
 
@@ -28,5 +29,9 @@ def kind_for_conv_id(conv_id: str) -> str:
 
 def build_default_registry() -> PersonaRegistry:
     return PersonaRegistry(
-        {"student": build_student_persona(), "supervisor": build_supervisor_persona()}
+        {
+            "student": build_student_persona(),
+            "supervisor": build_supervisor_persona(),
+            "pair_coder": build_pair_coder_persona("driver"),
+        }
     )

@@ -65,6 +65,7 @@ export function ExerciseConfigView() {
   useEffect(() => {
     setLoading(true);
     setShowForm(false);
+    setError(null);
     fetchExercises(activeTab)
       .then((data) => { setExercises(data); setLoading(false); })
       .catch((e: Error) => { setError(e.message); setLoading(false); });

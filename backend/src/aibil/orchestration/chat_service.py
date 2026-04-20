@@ -87,10 +87,18 @@ class ChatService:
         await ws.send_json(snapshot.model_dump())
         if kind == "pair_coder":
             exercise = self._session_exercise.get(conv_id)
-            if exercise and exercise.starter_code:
-                filename = "solution.py"
+            snapshot = await self._repo.get_code_snapshot(conv_id)
+            if snapshot:
+                lang, code = snapshot
+                filename = "solution.py" if lang == "python" else "solution.sh"
                 await ws.send_json(
-                    CodeUpdate(filename=filename, language="python", content=exercise.starter_code).model_dump()
+                    CodeUpdate(filename=filename, language=lang, content=code).model_dump()
+                )
+            elif exercise and exercise.starter_code:
+                lang = exercise.starter_code_language or "python"
+                filename = "solution.py" if lang == "python" else "solution.sh"
+                await ws.send_json(
+                    CodeUpdate(filename=filename, language=lang, content=exercise.starter_code).model_dump()
                 )
 
     async def on_chat_cleared(self, *, conv_id: str) -> None:
@@ -212,9 +220,10 @@ class ChatService:
     async def _handle_code_emission(
         self, conv_id: str, *, language: str, content: str, args: str
     ) -> None:
-        filename = "question.py" if language == "python" else "question.sh"
+        filename = "solution.py" if language == "python" else "solution.sh"
         prior = self._code_state.get(conv_id)
         self._code_state[conv_id] = (language, content)
+        await self._repo.save_code_snapshot(conv_id, language, content)
 
         if prior is not None and prior[0] == language and prior[1] != content:
             await self._broadcast(

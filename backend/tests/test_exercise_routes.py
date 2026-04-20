@@ -313,6 +313,26 @@ def test_delete_exercise_requires_manager(client: TestClient):
     assert resp.status_code == 403
 
 
+def test_partial_update_does_not_erase_unset_fields(client: TestClient):
+    token = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "T", "description": "keep me", "topics": "keep too"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["id"]
+    # Send a partial update with only title — description and topics must survive
+    resp = client.put(
+        f"/exercises/{ex_id}",
+        json={"title": "Updated"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["title"] == "Updated"
+    assert data["description"] == "keep me"
+    assert data["topics"] == "keep too"
+
+
 def test_update_exercise_can_clear_manager_prompt(client: TestClient):
     token = _manager_token(client)
     ex_id = client.post(
