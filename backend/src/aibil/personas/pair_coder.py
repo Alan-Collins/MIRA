@@ -6,12 +6,9 @@ Navigator mode: AI sends text guidance only; code field must be null.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from .base import Persona
-
-if TYPE_CHECKING:
-    from ..storage.exercise_repository import Exercise
 
 RESPONSE_SCHEMA_HINT = (
     "\n\nRespond with a single JSON object and nothing else — no markdown fences,"
@@ -21,10 +18,6 @@ RESPONSE_SCHEMA_HINT = (
 )
 
 
-def build_pair_coder_persona(
-    exercise: "Exercise",
-    mode: Literal["driver", "navigator"],
-    competence: Literal["low", "medium", "high"],
-) -> Persona:
+def build_pair_coder_persona(mode: Literal["driver", "navigator"]) -> Persona:
     prefill = "{" if mode == "driver" else None
     return Persona(name="pair_coder", prompt_template="pair_coder_persona", prefill=prefill)

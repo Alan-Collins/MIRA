@@ -1,4 +1,4 @@
-"""Pair-coder persona: build function, mode/competence variants, schema hint."""
+"""Pair-coder persona: build function, mode/competence variants, schema hint, registry."""
 
 from __future__ import annotations
 
@@ -8,26 +8,7 @@ from aibil.personas.pair_coder import (
     RESPONSE_SCHEMA_HINT,
     build_pair_coder_persona,
 )
-from aibil.storage.exercise_repository import Exercise
-
-
-def _make_exercise(**kwargs) -> Exercise:
-    defaults = dict(
-        id=1,
-        kind="pair_coding",
-        title="Test Exercise",
-        description="Build a linked list",
-        manager_prompt="Keep it clean",
-        topics=None,
-        is_active=True,
-        created_at="2024-01-01T00:00:00",
-        updated_at="2024-01-01T00:00:00",
-        mode="driver",
-        competence="medium",
-        starter_code="# starter",
-    )
-    defaults.update(kwargs)
-    return Exercise(**defaults)
+from aibil.personas.registry import build_default_registry
 
 
 # ---------------------------------------------------------------------------
@@ -36,21 +17,18 @@ def _make_exercise(**kwargs) -> Exercise:
 
 
 def test_driver_persona_has_prefill():
-    ex = _make_exercise(mode="driver")
-    persona = build_pair_coder_persona(ex, mode="driver", competence="medium")
+    persona = build_pair_coder_persona("driver")
     assert persona.prefill == "{"
 
 
 def test_driver_persona_name_and_template():
-    ex = _make_exercise(mode="driver")
-    persona = build_pair_coder_persona(ex, mode="driver", competence="high")
+    persona = build_pair_coder_persona("driver")
     assert persona.name == "pair_coder"
     assert persona.prompt_template == "pair_coder_persona"
 
 
 def test_driver_low_competence_persona_has_prefill():
-    ex = _make_exercise(mode="driver")
-    persona = build_pair_coder_persona(ex, mode="driver", competence="low")
+    persona = build_pair_coder_persona("driver")
     assert persona.prefill == "{"
 
 
@@ -60,21 +38,18 @@ def test_driver_low_competence_persona_has_prefill():
 
 
 def test_navigator_persona_has_no_prefill():
-    ex = _make_exercise(mode="navigator")
-    persona = build_pair_coder_persona(ex, mode="navigator", competence="medium")
+    persona = build_pair_coder_persona("navigator")
     assert persona.prefill is None
 
 
 def test_navigator_persona_name_and_template():
-    ex = _make_exercise(mode="navigator")
-    persona = build_pair_coder_persona(ex, mode="navigator", competence="low")
+    persona = build_pair_coder_persona("navigator")
     assert persona.name == "pair_coder"
     assert persona.prompt_template == "pair_coder_persona"
 
 
 def test_navigator_high_competence_persona_has_no_prefill():
-    ex = _make_exercise(mode="navigator")
-    persona = build_pair_coder_persona(ex, mode="navigator", competence="high")
+    persona = build_pair_coder_persona("navigator")
     assert persona.prefill is None
 
 
@@ -112,3 +87,20 @@ def test_pair_coder_prompt_template_has_required_placeholders():
     content = (prompts_dir / "pair_coder_persona.md").read_text()
     for placeholder in ["{mode}", "{competence}", "{exercise_description}", "{manager_prompt}", "{starter_code}"]:
         assert placeholder in content, f"Missing placeholder {placeholder!r} in pair_coder_persona.md"
+
+
+# ---------------------------------------------------------------------------
+# Default registry includes pair_coder
+# ---------------------------------------------------------------------------
+
+
+def test_default_registry_resolves_pair_conv_id():
+    registry = build_default_registry()
+    persona = registry.resolve("pair-abc123")
+    assert persona.name == "pair_coder"
+
+
+def test_default_registry_pair_coder_has_driver_prefill():
+    registry = build_default_registry()
+    persona = registry.resolve("pair-abc123")
+    assert persona.prefill == "{"

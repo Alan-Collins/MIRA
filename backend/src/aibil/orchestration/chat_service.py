@@ -123,7 +123,7 @@ class ChatService:
             exercise = self._session_exercise.get(conv_id)
             mode = (exercise.mode or "driver") if exercise else "driver"
             competence = (exercise.competence or "medium") if exercise else "medium"
-            persona = build_pair_coder_persona(exercise, mode, competence)  # type: ignore[arg-type]
+            persona = build_pair_coder_persona(mode)
             system = self._prompts.render(
                 persona.prompt_template,
                 mode=mode,

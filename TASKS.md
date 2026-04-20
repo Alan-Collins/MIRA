@@ -1,10 +1,10 @@
-# Code Review Tasks — Step 4
+# Issue Fix Tasks — Step 4
 
-- [x] Read all changed/new backend files
-- [x] Read all changed/new frontend files
-- [x] Read all new test files
-- [x] Identify bugs and issues in the code changes
-- [x] Identify functionality missing from the UAT script
-- [x] Write `docs/change_tracking/step4/issue_predictions.md`
-- [x] Write `docs/change_tracking/step4/missing_uat_items.md`
-- [x] Mark all tasks complete
+- [ ] Issue 1: Verify and fix terminal filename mismatch (`question.py` vs `solution.py`)
+- [ ] Issue 2: Verify and fix starter code language hardcoded to Python
+- [ ] Issue 3: Verify and fix AI-written code lost on reconnect
+- [ ] Issue 4: Verify and fix `build_pair_coder_persona` unused parameters
+- [ ] Issue 5: Verify and fix `update_exercise` route uses `model_dump()` without `exclude_unset=True`
+- [ ] Issue 6: Verify and fix `build_default_registry()` missing `pair_coder` persona
+- [ ] Issue 7: Verify and fix tab switch does not clear error message
+- [ ] Run full backend and frontend test suites and record results
