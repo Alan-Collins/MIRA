@@ -10,6 +10,7 @@ import { CodePanel, EMPTY_CODE_STATE, type CodeState } from '../components/code/
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { SupervisorButton } from '../components/supervisor/SupervisorButton';
+import { ManagerBanner } from '../components/ManagerBanner';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
 
@@ -99,6 +100,7 @@ export function MainView() {
 
   return (
     <>
+      <ManagerBanner />
       <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status}>
         <button className="clear-chat-btn" onClick={handleClearChat}>Clear chat</button>
       </TopBar>

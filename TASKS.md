@@ -52,7 +52,7 @@
 ### Frontend — confirm tests pass
 
 - [x] Run new frontend tests and confirm they **pass** (green)
-- [ ] Run full frontend suite and confirm no regressions
+- [x] Run full frontend suite and confirm no regressions
 
 ---
 
@@ -60,31 +60,31 @@
 
 ### Frontend — tests (write first, confirm red)
 
-- [ ] Create `frontend/src/components/ManagerBanner.test.tsx`
-- [ ] Add test: `renders return button when role is manager`
-- [ ] Add test: `renders nothing when role is user`
-- [ ] Add test: `return button navigates to manager-home`
-- [ ] Run new frontend tests and confirm they **fail** (red)
+- [x] Create `frontend/src/components/ManagerBanner.test.tsx`
+- [x] Add test: `renders return button when role is manager`
+- [x] Add test: `renders nothing when role is user`
+- [x] Add test: `return button navigates to manager-home`
+- [x] Run new frontend tests and confirm they **fail** (red)
 
 ### Frontend — implementation
 
-- [ ] Create `frontend/src/components/ManagerBanner.tsx`
-- [ ] Create `frontend/src/styles/manager-banner.css` with `.manager-banner` styles
-- [ ] Add `@import './manager-banner.css';` to `frontend/src/styles/index.css`
-- [ ] Import and render `<ManagerBanner />` at top of `frontend/src/views/UserHomeView.tsx`
-- [ ] Import and render `<ManagerBanner />` before `<TopBar>` in `frontend/src/views/MainView.tsx`
+- [x] Create `frontend/src/components/ManagerBanner.tsx`
+- [x] Create `frontend/src/styles/manager-banner.css` with `.manager-banner` styles
+- [x] Add `@import './manager-banner.css';` to `frontend/src/styles/index.css`
+- [x] Import and render `<ManagerBanner />` at top of `frontend/src/views/UserHomeView.tsx`
+- [x] Import and render `<ManagerBanner />` before `<TopBar>` in `frontend/src/views/MainView.tsx`
 
 ### Frontend — confirm tests pass
 
-- [ ] Run new frontend tests and confirm they **pass** (green)
-- [ ] Run full frontend suite and confirm no regressions
+- [x] Run new frontend tests and confirm they **pass** (green)
+- [x] Run full frontend suite and confirm no regressions
 
 ---
 
 ## Verification
 
-- [ ] Run full backend test suite: `cd backend && uv run pytest`
-- [ ] Run full frontend test suite: `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test`
+- [x] Run full backend test suite: `cd backend && uv run pytest` — 96 passed
+- [x] Run full frontend test suite: `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` — 187 passed
 - [ ] Manual: create two exercises, delete non-active one → gone from list
 - [ ] Manual: activate an exercise, delete it → active-exercise warning shown in dialog; confirm → list shows no active badge, user home shows "Not currently active"
 - [ ] Manual: open delete dialog, click Cancel → no change
