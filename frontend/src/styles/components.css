@@ -110,3 +110,61 @@
 .alert--success { color: #3fb950; background: #1a3a2a; border: 1px solid #3fb95044; }
 .alert--info    { color: #58a6ff; background: #1c2e4a; border: 1px solid #58a6ff44; }
 .alert--warning { color: #d29922; background: #2d2215; border: 1px solid #d2992244; }
+
+/* Danger button */
+.btn-danger {
+  background: #2e1a1a;
+  color: #f85149;
+  border: 1px solid #f8514944;
+  border-radius: 6px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.btn-danger:hover { background: #3d2020; }
+
+/* Modal */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.modal {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  max-width: 480px;
+  width: 100%;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.modal p { margin: 0 0 16px; line-height: 1.5; }
+
+.modal-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+/* Warning inline message */
+.warning-message {
+  color: #d29922;
+  background: #2d2215;
+  border: 1px solid #d2992244;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 13px;
+  margin: 0 0 16px;
+}

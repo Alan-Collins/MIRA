@@ -2,9 +2,9 @@
 
 ## Investigation
 
-- [ ] Confirm `frontend/src/styles/components.css` exists and whether it is already imported in `index.css`
-- [ ] Confirm `frontend/src/views/ExerciseConfigView.test.tsx` exists or needs to be created
-- [ ] Confirm `frontend/src/components/ManagerBanner.test.tsx` does not already exist
+- [x] Confirm `frontend/src/styles/components.css` exists and whether it is already imported in `index.css`
+- [x] Confirm `frontend/src/views/ExerciseConfigView.test.tsx` exists or needs to be created
+- [x] Confirm `frontend/src/components/ManagerBanner.test.tsx` does not already exist
 
 ---
 
@@ -12,46 +12,46 @@
 
 ### Backend — tests (write first, confirm red)
 
-- [ ] Add `test_delete_removes_exercise` to `backend/tests/test_exercise_repository.py`
-- [ ] Add `test_delete_nonexistent_is_silent` to `backend/tests/test_exercise_repository.py`
-- [ ] Add `test_delete_exercise_success` (204, exercise gone from list) to `backend/tests/test_exercise_routes.py`
-- [ ] Add `test_delete_exercise_not_found` (404) to `backend/tests/test_exercise_routes.py`
-- [ ] Add `test_delete_requires_manager` (403 for non-manager) to `backend/tests/test_exercise_routes.py`
-- [ ] Run new backend tests and confirm they **fail** (red)
+- [x] Add `test_delete_removes_exercise` to `backend/tests/test_exercise_repository.py`
+- [x] Add `test_delete_nonexistent_is_silent` to `backend/tests/test_exercise_repository.py`
+- [x] Add `test_delete_exercise_success` (204, exercise gone from list) to `backend/tests/test_exercise_routes.py`
+- [x] Add `test_delete_exercise_not_found` (404) to `backend/tests/test_exercise_routes.py`
+- [x] Add `test_delete_requires_manager` (403 for non-manager) to `backend/tests/test_exercise_routes.py`
+- [x] Run new backend tests and confirm they **fail** (red)
 
 ### Backend — implementation
 
-- [ ] Add `async def delete(self, exercise_id: int) -> None` to `backend/src/aibil/storage/exercise_repository.py`
-- [ ] Add `DELETE /exercises/{exercise_id}` endpoint to `backend/src/aibil/exercise/routes.py` (204, 404, manager-only)
-- [ ] Run new backend tests and confirm they **pass** (green)
-- [ ] Run full backend suite and confirm no regressions: `cd backend && uv run pytest`
+- [x] Add `async def delete(self, exercise_id: int) -> None` to `backend/src/aibil/storage/exercise_repository.py`
+- [x] Add `DELETE /exercises/{exercise_id}` endpoint to `backend/src/aibil/exercise/routes.py` (204, 404, manager-only)
+- [x] Run new backend tests and confirm they **pass** (green)
+- [x] Run full backend suite and confirm no regressions: `cd backend && uv run pytest`
 
 ### Frontend — tests (write first, confirm red)
 
-- [ ] Add `test_delete_button_opens_confirmation_dialog` to `frontend/src/views/ExerciseConfigView.test.tsx`
-- [ ] Add `test_delete_active_exercise_shows_extra_warning` (active badge → warning text in dialog) to `ExerciseConfigView.test.tsx`
-- [ ] Add `test_delete_inactive_exercise_no_extra_warning` to `ExerciseConfigView.test.tsx`
-- [ ] Add `test_delete_confirm_calls_api_and_refreshes` (mocked DELETE + re-fetch) to `ExerciseConfigView.test.tsx`
-- [ ] Add `test_delete_cancel_closes_dialog` (no API call) to `ExerciseConfigView.test.tsx`
-- [ ] Run new frontend tests and confirm they **fail** (red)
+- [x] Add `test_delete_button_opens_confirmation_dialog` to `frontend/src/views/ExerciseConfigView.test.tsx`
+- [x] Add `test_delete_active_exercise_shows_extra_warning` (active badge → warning text in dialog) to `ExerciseConfigView.test.tsx`
+- [x] Add `test_delete_inactive_exercise_no_extra_warning` to `ExerciseConfigView.test.tsx`
+- [x] Add `test_delete_confirm_calls_api_and_refreshes` (mocked DELETE + re-fetch) to `ExerciseConfigView.test.tsx`
+- [x] Add `test_delete_cancel_closes_dialog` (no API call) to `ExerciseConfigView.test.tsx`
+- [x] Run new frontend tests and confirm they **fail** (red)
 
 ### Frontend — implementation
 
-- [ ] Add `deleteTarget` state (`Exercise | null`) to `ExerciseConfigView.tsx`
-- [ ] Add `handleDeleteConfirm()` function to `ExerciseConfigView.tsx`
-- [ ] Add **Delete** button (`btn-danger`) to each `exercise-card__actions` in `ExerciseConfigView.tsx`
-- [ ] Add confirmation dialog (with active-exercise extra warning) to `ExerciseConfigView.tsx`
+- [x] Add `deleteTarget` state (`Exercise | null`) to `ExerciseConfigView.tsx`
+- [x] Add `handleDeleteConfirm()` function to `ExerciseConfigView.tsx`
+- [x] Add **Delete** button (`btn-danger`) to each `exercise-card__actions` in `ExerciseConfigView.tsx`
+- [x] Add confirmation dialog (with active-exercise extra warning) to `ExerciseConfigView.tsx`
 
 ### CSS
 
-- [ ] Check/create `frontend/src/styles/components.css`; ensure it is imported in `index.css`
-- [ ] Add `.btn-danger` style to `components.css`
-- [ ] Add `.modal-overlay`, `.modal`, `.modal-actions` styles to `components.css`
-- [ ] Add `.warning-message` style to `components.css`
+- [x] Check/create `frontend/src/styles/components.css`; ensure it is imported in `index.css`
+- [x] Add `.btn-danger` style to `components.css`
+- [x] Add `.modal-overlay`, `.modal`, `.modal-actions` styles to `components.css`
+- [x] Add `.warning-message` style to `components.css`
 
 ### Frontend — confirm tests pass
 
-- [ ] Run new frontend tests and confirm they **pass** (green)
+- [x] Run new frontend tests and confirm they **pass** (green)
 - [ ] Run full frontend suite and confirm no regressions
 
 ---

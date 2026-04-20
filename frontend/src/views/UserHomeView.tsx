@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { clearToken, getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
+import { ManagerBanner } from '../components/ManagerBanner';
 
 type ActiveExercise = { title: string } | null;
 
@@ -28,6 +29,7 @@ export function UserHomeView() {
 
   return (
     <div className="user-home-view">
+      <ManagerBanner />
       <header>
         <h1>AIBiL Learn</h1>
         <button className="btn-secondary" onClick={handleLogout}>Log out</button>

@@ -111,6 +111,10 @@ class ExerciseRepository:
         )
         await self._conn.commit()
 
+    async def delete(self, exercise_id: int) -> None:
+        await self._conn.execute("DELETE FROM exercises WHERE id = ?", (exercise_id,))
+        await self._conn.commit()
+
     async def get_active(self, kind: str) -> Exercise | None:
         async with self._conn.execute(
             "SELECT id, kind, title, description, manager_prompt, topics, is_active, created_at, updated_at"

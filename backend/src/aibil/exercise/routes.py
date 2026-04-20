@@ -114,6 +114,19 @@ async def update_exercise(
     return ExerciseResponse.from_exercise(ex)
 
 
+@router.delete("/{exercise_id}", status_code=204)
+async def delete_exercise(
+    exercise_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> None:
+    repo = _exercise_repo(request)
+    existing = await repo.get(exercise_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    await repo.delete(exercise_id)
+
+
 @router.post("/{exercise_id}/activate", response_model=ExerciseResponse)
 async def activate_exercise(
     exercise_id: int,

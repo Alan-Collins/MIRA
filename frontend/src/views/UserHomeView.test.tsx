@@ -8,6 +8,7 @@ const mockGetToken = vi.fn(() => 'user-token');
 vi.mock('../lib/auth', () => ({
   getToken: () => mockGetToken(),
   clearToken: vi.fn(),
+  getUserRole: () => 'user',
 }));
 
 const mockFetch = vi.fn();

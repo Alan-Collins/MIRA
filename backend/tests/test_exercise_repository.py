@@ -150,3 +150,18 @@ async def test_set_active_does_not_affect_other_kinds(repo: ExerciseRepository):
     pc_active = await repo.get_active("pair_coding")
     assert ta_active is not None and ta_active.id == ta_ex.id
     assert pc_active is not None and pc_active.id == pc_ex.id
+
+
+# ---------------------------------------------------------------------------
+# delete
+# ---------------------------------------------------------------------------
+
+async def test_delete_removes_exercise(repo: ExerciseRepository):
+    ex = await repo.create(kind="ta_office_hours", title="To Delete")
+    await repo.delete(ex.id)
+    result = await repo.get(ex.id)
+    assert result is None
+
+
+async def test_delete_nonexistent_is_silent(repo: ExerciseRepository):
+    await repo.delete(9999)

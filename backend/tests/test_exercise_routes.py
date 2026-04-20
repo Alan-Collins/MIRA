@@ -271,6 +271,48 @@ def test_get_active_unauthenticated(client: TestClient):
     assert resp.status_code == 401
 
 
+# ---------------------------------------------------------------------------
+# DELETE /exercises/{id} (manager only)
+# ---------------------------------------------------------------------------
+
+def test_delete_exercise_success(client: TestClient):
+    token = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "To Delete"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["id"]
+    resp = client.delete(
+        f"/exercises/{ex_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 204
+    list_resp = client.get(
+        "/exercises?kind=ta_office_hours",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    ids = [e["id"] for e in list_resp.json()]
+    assert ex_id not in ids
+
+
+def test_delete_exercise_not_found(client: TestClient):
+    token = _manager_token(client)
+    resp = client.delete(
+        "/exercises/9999",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 404
+
+
+def test_delete_exercise_requires_manager(client: TestClient):
+    token = _user_token(client)
+    resp = client.delete(
+        "/exercises/1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 403
+
+
 def test_update_exercise_can_clear_manager_prompt(client: TestClient):
     token = _manager_token(client)
     ex_id = client.post(

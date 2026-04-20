@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const mockNavigate = vi.fn();
@@ -151,6 +151,82 @@ describe('ExerciseConfigView — activate', () => {
       expect(activateCall).toBeDefined();
       expect(activateCall![0]).toContain('/exercises/2/activate');
     });
+  });
+});
+
+describe('ExerciseConfigView — delete flow', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('delete button opens confirmation dialog', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    const deleteButtons = screen.getAllByRole('button', { name: /delete/i });
+    await user.click(deleteButtons[0]);
+    expect(screen.getByText(/this cannot be undone/i)).toBeInTheDocument();
+  });
+
+  it('shows active-exercise warning when deleting the active exercise', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    // EXERCISES[0] is the active one (is_active: true)
+    const deleteButtons = screen.getAllByRole('button', { name: /delete/i });
+    await user.click(deleteButtons[0]);
+    expect(
+      screen.getByText(/currently active exercise/i)
+    ).toBeInTheDocument();
+  });
+
+  it('does not show active-exercise warning when deleting an inactive exercise', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Bash Basics'));
+    // EXERCISES[1] is inactive (is_active: false)
+    const deleteButtons = screen.getAllByRole('button', { name: /delete/i });
+    await user.click(deleteButtons[1]);
+    expect(screen.queryByText(/currently active exercise/i)).not.toBeInTheDocument();
+  });
+
+  it('confirm calls DELETE API and refreshes the list', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    mockFetch.mockReturnValueOnce(makeResponse(null, true, 204));
+    mockFetch.mockReturnValueOnce(makeResponse([EXERCISES[1]]));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    const deleteButtons = screen.getAllByRole('button', { name: /delete/i });
+    await user.click(deleteButtons[0]);
+    const dialog = screen.getByRole('dialog');
+    const confirmButton = within(dialog).getByRole('button', { name: /^delete$/i });
+    await user.click(confirmButton);
+    await waitFor(() => {
+      const deleteCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
+        url.includes('/exercises/1') && opts.method === 'DELETE'
+      );
+      expect(deleteCall).toBeDefined();
+    });
+    await waitFor(() => expect(screen.queryByText('Intro Python')).not.toBeInTheDocument());
+  });
+
+  it('cancel closes dialog without calling the API', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    const deleteButtons = screen.getAllByRole('button', { name: /delete/i });
+    await user.click(deleteButtons[0]);
+    expect(screen.getByText(/this cannot be undone/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /cancel/i }));
+    expect(screen.queryByText(/this cannot be undone/i)).not.toBeInTheDocument();
+    // Only the initial GET should have been called
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -41,6 +41,7 @@ export function ExerciseConfigView() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [deleteTarget, setDeleteTarget] = useState<Exercise | null>(null);
 
   useEffect(() => {
     fetchExercises()
@@ -81,6 +82,22 @@ export function ExerciseConfigView() {
       return;
     }
     setShowForm(false);
+    try {
+      setExercises(await fetchExercises());
+    } catch (e: unknown) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function handleDeleteConfirm() {
+    if (!deleteTarget) return;
+    const resp = await fetch(`/exercises/${deleteTarget.id}`, { method: 'DELETE', headers: authHeaders() });
+    if (!resp.ok) {
+      setError(`Delete failed (${resp.status})`);
+      setDeleteTarget(null);
+      return;
+    }
+    setDeleteTarget(null);
     try {
       setExercises(await fetchExercises());
     } catch (e: unknown) {
@@ -157,6 +174,23 @@ export function ExerciseConfigView() {
           </form>
         )}
 
+        {deleteTarget && (
+          <div className="modal-overlay">
+            <div className="modal" role="dialog" aria-modal="true">
+              <p>Delete "<strong>{deleteTarget.title}</strong>"? This cannot be undone.</p>
+              {deleteTarget.is_active && (
+                <p className="warning-message">
+                  This is the currently active exercise. Deleting it will leave no active exercise for students.
+                </p>
+              )}
+              <div className="modal-actions">
+                <button className="btn-danger" onClick={handleDeleteConfirm}>Delete</button>
+                <button className="btn-secondary" onClick={() => setDeleteTarget(null)}>Cancel</button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {exercises.length === 0 && !showForm ? (
           <p>No exercises yet.</p>
         ) : (
@@ -173,6 +207,7 @@ export function ExerciseConfigView() {
                     <button className="btn-primary" onClick={() => handleActivate(ex)}>Activate</button>
                   )}
                   <button className="btn-secondary" onClick={() => openEdit(ex)}>Edit</button>
+                  <button className="btn-danger" onClick={() => setDeleteTarget(ex)}>Delete</button>
                 </div>
               </li>
             ))}
