@@ -54,6 +54,8 @@ describe('UserHomeView — TA card loading state', () => {
     await waitFor(() =>
       expect(screen.getByText('Bash Basics')).toBeInTheDocument()
     );
-    expect(screen.queryByText(/not currently active/i)).not.toBeInTheDocument();
+    // TA card is active — its card should not carry a "not active" badge
+    const taCard = screen.getByText('TA Office Hours').closest('.card');
+    expect(taCard).not.toHaveTextContent(/not currently active/i);
   });
 });

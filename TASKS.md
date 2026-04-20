@@ -13,25 +13,22 @@
 - [x] Update backend/src/aibil/ws/handler.py (dispatch RunCodeRequest)
 - [x] Update chat_service.py (pair_coder on_join starter code, on_chat_message, _handle_pair_reply, on_run_code)
 - [x] Full backend suite: 120 passed, 0 failures
+- [x] Write frontend tests (TDD red): EditableCodePanel.test.tsx + PairCodingView.test.tsx
+- [x] Update frontend/src/lib/protocol.ts (add RunCodeRequest, CodePayload)
+- [x] Update frontend/src/lib/convId.ts (add getPairConvId)
+- [x] Update frontend/src/lib/navigate.ts (add 'pair-coding' route)
+- [x] Update frontend/src/App.tsx (add PairCodingView case)
+- [x] Create frontend/src/components/code/EditableCodePanel.tsx
+- [x] Create frontend/src/views/PairCodingView.tsx
+- [x] Update frontend/src/views/UserHomeView.tsx (pair_coding card fetch + updated test)
 
 ## In Progress 🔄
-- Write frontend tests (TDD red): EditableCodePanel.test.tsx + PairCodingView.test.tsx
+- Extend frontend/src/views/ExerciseConfigView.tsx (Pair Coding tab)
 
 ## Pending 📋
-
-### Frontend
-- [ ] Update frontend/src/lib/protocol.ts (add RunCodeRequest, CodePayload)
-- [ ] Update frontend/src/lib/convId.ts (add getPairConvId)
-- [ ] Update frontend/src/lib/navigate.ts (add 'pair-coding' route)
-- [ ] Update frontend/src/App.tsx (add PairCodingView case)
-- [ ] Create frontend/src/components/code/EditableCodePanel.tsx
-- [ ] Create frontend/src/views/PairCodingView.tsx
-- [ ] Add frontend/src/styles/pair-coding.css + update index.css
-- [ ] Update frontend/src/views/UserHomeView.tsx (pair_coding card)
-- [ ] Extend frontend/src/views/ExerciseConfigView.tsx (Pair Coding tab)
-- [ ] Run frontend tests — confirm green
+- [ ] Add frontend/src/styles/pair-coding.css (editable-code textarea) + update index.css
 - [ ] Run full test suites (backend + frontend)
 - [ ] Update PROGRESS.md
 
 ## Next Step (if stopping)
-Write PairCodingView.test.tsx, then implement all frontend files.
+Add the Pair Coding tab to ExerciseConfigView.tsx, then add CSS, then run full suites.

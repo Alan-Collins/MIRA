@@ -33,6 +33,8 @@ export function UserHomeView() {
 
   const taLoading = taExercise === undefined;
   const taActive = taExercise !== null && taExercise !== undefined;
+  const pairLoading = pairExercise === undefined;
+  const pairActive = pairExercise !== null && pairExercise !== undefined;
 
   return (
     <div className="user-home-view">
@@ -57,10 +59,17 @@ export function UserHomeView() {
             {!taLoading && !taActive && <span className="badge">Not currently active.</span>}
           </div>
 
-          <div className="card card--inactive" aria-disabled="true">
+          <div
+            className={`card ${pairActive ? 'card--active' : 'card--inactive'}`}
+            onClick={() => pairActive && navigate('pair-coding')}
+            role={pairActive ? 'button' : undefined}
+            aria-disabled={!pairActive}
+          >
             <h3>Pair Coding</h3>
+            {pairLoading && <p className="card__subtitle">Loading…</p>}
+            {!pairLoading && pairExercise ? <p className="card__subtitle">{pairExercise.title}</p> : null}
             <p>Work through coding problems with an AI pair programmer.</p>
-            <span className="badge">Coming soon</span>
+            {!pairLoading && !pairActive && <span className="badge">Not currently active.</span>}
           </div>
 
           <div className="card card--inactive" aria-disabled="true">
