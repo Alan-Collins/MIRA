@@ -77,24 +77,22 @@ These scenarios are not covered by the existing UAT script. Each section follows
 
 ## Section C — Reconnect After AI Has Written Code (Driver Mode)
 
-**Goal:** Verify the user's experience when they reload the page after the AI has written code that differs from the starter code.
+**Goal:** Verify that AI-written code is preserved across a page reload in driver mode.
 
 *This section requires a Driver mode exercise with starter code configured (e.g., the "Linked List — Driver" exercise from section 1 of the main UAT script, with starter code set to `class Node: pass`).*
 
-### C.1 — Code panel state after AI rewrites code and user reconnects
+### C.1 — AI-written code is restored on reconnect
 
 1. Activate the driver-mode exercise with starter code.
 2. As user, navigate to the Pair Coding view.
 3. Confirm the textarea shows the starter code (e.g., `class Node: pass`).
 4. Send the message: `Write a Node class with value and next pointer.`
-5. Wait for the AI to respond and for new code to appear in the textarea (it should differ from the starter code).
-6. Note the code now visible in the textarea. Then reload the page (F5 / Cmd+R).
+5. Wait for the AI to respond and for the new code to appear in the textarea.
+6. Note the AI-written code now visible in the textarea. Reload the page (F5 / Cmd+R).
 
-**Pass (current expected behaviour):** After reload, the textarea shows the **starter code** again, not the code the AI wrote. A note is shown or the user understands this is a known limitation.
+**Pass:** After reload, the textarea shows the **AI-written code**, not the original starter code. The chat history is also restored.
 
-**Fail (regression):** The page crashes, the code panel is completely blank when starter code was configured, or the code panel shows garbled content.
-
-**Note:** Preserving AI-written code across page reloads is not implemented in step 4. The expected outcome is that the panel reverts to starter code. This test documents the current behaviour so that a future regression (e.g., the panel becoming blank or crashing) can be caught.
+**Fail:** The textarea reverts to the original starter code after reload, or the textarea is blank, or the page crashes.
 
 ---
 

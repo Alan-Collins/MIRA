@@ -313,14 +313,28 @@ No chat message is sent. The AI does not respond.
 
 ---
 
-### 5.2 — Starter code is re-emitted on reconnect
+### 5.2 — Code state is restored on reconnect
 
-1. Navigate to the Pair Coding view with an exercise that has starter code.
-2. Reload the page.
+**Case A — No AI code written yet (first join):**
 
-**Pass:** The textarea shows the starter code again after reconnect.
+1. Navigate to the Pair Coding view with an exercise that has starter code configured.
+2. Do not send any messages.
+3. Reload the page.
+
+**Pass:** The textarea shows the starter code after reconnect.
 
 **Fail:** The textarea is empty after reload.
+
+**Case B — AI has written code during the session (driver mode):**
+
+1. Activate a Driver mode exercise with starter code.
+2. Navigate to the Pair Coding view.
+3. Send a message such as `Write a Node class.` and wait for the AI to respond and update the code panel.
+4. Note the AI-written code now visible in the textarea. Reload the page.
+
+**Pass:** The textarea shows the **AI-written code** after reconnect — not the original starter code.
+
+**Fail:** The textarea reverts to the starter code or is empty after the AI has written code.
 
 ---
 
@@ -343,7 +357,7 @@ No chat message is sent. The AI does not respond.
 cd backend && uv run pytest
 ```
 
-**Pass:** All tests pass (expected: 120).
+**Pass:** All tests pass (expected: 130).
 
 **Fail:** Any test failure.
 
@@ -355,7 +369,7 @@ cd backend && uv run pytest
 cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test
 ```
 
-**Pass:** All tests pass (expected: 199).
+**Pass:** All tests pass (expected: 200).
 
 **Fail:** Any test failure.
 
@@ -388,5 +402,5 @@ cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test
 | 5.1 | Chat history replayed on reconnect | | | |
 | 5.2 | Starter code re-emitted on reconnect | | | |
 | 6.1 | TA Office Hours scenario unaffected | | | |
-| 6.2 | Backend test suite: 120 passed | | | |
-| 6.3 | Frontend test suite: 199 passed | | | |
+| 6.2 | Backend test suite: 130 passed | | | |
+| 6.3 | Frontend test suite: 200 passed | | | |
