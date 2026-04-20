@@ -363,30 +363,30 @@ cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test
 
 ## Summary Checklist
 
-| # | Area | Pass | Fail |
-|---|---|---|---|
-| 1.1 | Tab bar visible in Exercise Config | | |
-| 1.2 | TA Office Hours tab unaffected | | |
-| 1.3 | Create Pair Coding exercise | | |
-| 1.4 | Mode/competence shown on card | | |
-| 1.5 | Edit Pair Coding exercise | | |
-| 1.6 | Activate Pair Coding exercise | | |
-| 1.7 | Tab switching reloads correct list | | |
-| 1.8 | Delete Pair Coding exercise | | |
-| 2.1 | User home card inactive when no active exercise | | |
-| 2.2 | User home card active when exercise activated | | |
-| 3.1 | Pair Coding view loads with editable panel | | |
-| 3.2 | Starter code pre-populated | | |
-| 3.3 | User can type in code panel | | |
-| 3.4 | Message bundles code in navigator mode | | |
-| 3.5 | Empty code panel sends plain message | | |
-| 3.6 | Run button executes code | | |
-| 3.7 | Run button shows runtime errors | | |
-| 4.1 | AI updates code panel in driver mode | | |
-| 4.2 | AI does not ask user to write code | | |
-| 4.3 | Null code field handled gracefully | | |
-| 5.1 | Chat history replayed on reconnect | | |
-| 5.2 | Starter code re-emitted on reconnect | | |
-| 6.1 | TA Office Hours scenario unaffected | | |
-| 6.2 | Backend test suite: 120 passed | | |
-| 6.3 | Frontend test suite: 199 passed | | |
+| # | Area | Pass | Fail | Explanation/Details |
+|---|---|---|---|---|
+| 1.1 | Tab bar visible in Exercise Config | | | |
+| 1.2 | TA Office Hours tab unaffected | | | |
+| 1.3 | Create Pair Coding exercise | | | |
+| 1.4 | Mode/competence shown on card | | | |
+| 1.5 | Edit Pair Coding exercise | | | |
+| 1.6 | Activate Pair Coding exercise | | | |
+| 1.7 | Tab switching reloads correct list | | | |
+| 1.8 | Delete Pair Coding exercise | | | |
+| 2.1 | User home card inactive when no active exercise | | | |
+| 2.2 | User home card active when exercise activated | | | |
+| 3.1 | Pair Coding view loads with editable panel | | | |
+| 3.2 | Starter code pre-populated | | | |
+| 3.3 | User can type in code panel | | | |
+| 3.4 | Message bundles code in navigator mode | | | |
+| 3.5 | Empty code panel sends plain message | | | |
+| 3.6 | Run button executes code | | | |
+| 3.7 | Run button shows runtime errors | | | |
+| 4.1 | AI updates code panel in driver mode | | | |
+| 4.2 | AI does not ask user to write code | | | |
+| 4.3 | Null code field handled gracefully | | | |
+| 5.1 | Chat history replayed on reconnect | | | |
+| 5.2 | Starter code re-emitted on reconnect | | | |
+| 6.1 | TA Office Hours scenario unaffected | | | |
+| 6.2 | Backend test suite: 120 passed | | | |
+| 6.3 | Frontend test suite: 199 passed | | | |
