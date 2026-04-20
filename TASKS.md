@@ -1,95 +1,100 @@
-# TASKS — Step 3 UAT Re-run (items 4.1 and 4.3 only)
+# TASKS — Delete Exercise + Manager Return Banner
 
-## Pre-flight
+## Investigation
 
-- [x] Read `docs/change_tracking/step3/uat_step3.md`, `uat_prompt.md`, `uat_setup.md` ✅ done at session start
-- [x] Start backend server (port 8765) and verify 200
-- [x] Start frontend dev server (port 5173) and verify 200
-- [x] Verify ANTHROPIC_API_KEY is set
-- [x] Obtain manager token
-
-## UAT 4.1 — Student asks about active exercise topics
-
-Pre-condition: Bash Basics is the active exercise.
-
-- [x] Ensure Bash Basics exercise exists and is active (via Exercise Configuration UI or API)
-- [x] Log in as admin, navigate to TA Office Hours
-- [x] Send opening message: "Hi, I'm here for office hours."
-- [x] Observe student's first reply
-- [x] Classify verdict (PASS / FAIL / ask user to confirm if ambiguous)
-- [x] Record verdict and evidence in TASKS.md
-
-### PASS — 4.1 details (re-run after backend restart)
-
-**Verdict:** PASS
-
-**Student reply:** "Hey! Thanks for coming by. I'm really confused about pipes in Bash. Like, I see them all over the place in examples and I kind of understand that they connect commands together, but I'm not really sure what's actually happening under the hood. Could you explain how pipes work?"
-
-**Why it passes:** Student names "How pipes work" (one of the three Bash Basics topics) as its own confusion, asks the TA to explain it. Correct student role, correct topic, no interrogation of the TA.
-
-**Root cause of earlier failures:** The `PromptLoader` caches templates at first access. The backend had been running since 09:46 without `--reload`, so the fix to `student_persona.md` (committed later in the session) was never picked up — the old cached version was used for all three earlier FAIL attempts. After restarting the backend, the fix is live.
-
-**Active exercise at test time:** Bash Basics (id=1), topics: "The difference between single and double quotes in Bash", "How pipes work", "What stdin, stdout, and stderr are". No manager_prompt.
-
-## UAT 4.3 — Default topics when no exercise is active
-
-Pre-condition: No exercise is active (use fresh SQLite DB).
-
-- [ ] Restart backend with `AIBIL_DB_PATH=/tmp/uat_fresh.sqlite`
-- [ ] Verify backend is up on port 8765
-- [ ] Log in, navigate directly to TA Office Hours URL
-- [ ] Send opening message: "Hi, I'm here for office hours."
-- [ ] Observe student's first reply — should ask about a default topic (list vs tuple, type hints, if __name__ == '__main__', etc.)
-- [x] Classify verdict (PASS / FAIL / ask user to confirm if ambiguous)
-- [x] Record verdict and evidence in TASKS.md
-
-### PASS — 4.3 details
-
-**Verdict:** PASS (unambiguous — no user confirmation required)
-
-**Active exercise:** None (fresh SQLite DB `/tmp/uat_fresh.sqlite`)
-
-**Student reply:** "Hi! Yeah, I'm really confused about something from class and was hoping you could help me out. I've been struggling with understanding `if __name__ == '__main__':` and why we're supposed to use it in Python. Like, I see it in a bunch of example code, but I don't really get what it does or when I actually need to put it in my programs. Could you explain that to me?"
-
-**Why it passes:** Student presents its *own* confusion, names one of the hardcoded default TOPICS (`if __name__ == '__main__':` and why it is used in Python), and asks the TA to explain it. Role is clearly that of a confused student, not a helper.
-
-**Navigation note:** The TA card was greyed-out (no active exercise), so the view was reached by dispatching `new CustomEvent('aibil:navigate', { detail: 'ta-office-hours' })` from the browser, per the UAT script's bypass instruction.
-
-## Wrap-up
-
-- [x] Write verdict summary
-- [x] If any FAILs: record details for next session
-- [x] Update `docs/change_tracking/step3/uat_resolutions.md` with re-run results
-- [ ] Commit results with `--author="Claude_Bot <claude_bot@anthropic.com>"`
+- [ ] Confirm `frontend/src/styles/components.css` exists and whether it is already imported in `index.css`
+- [ ] Confirm `frontend/src/views/ExerciseConfigView.test.tsx` exists or needs to be created
+- [ ] Confirm `frontend/src/components/ManagerBanner.test.tsx` does not already exist
 
 ---
 
-## Re-run verdict summary
+## Feature 1: Delete Exercise
 
-| Check | Verdict |
-|-------|---------|
-| 4.1 — Student asks about active exercise topics | **PASS** (after backend restart) |
-| 4.3 — Default topics when no exercise active | **PASS** |
+### Backend — tests (write first, confirm red)
+
+- [ ] Add `test_delete_removes_exercise` to `backend/tests/test_exercise_repository.py`
+- [ ] Add `test_delete_nonexistent_is_silent` to `backend/tests/test_exercise_repository.py`
+- [ ] Add `test_delete_exercise_success` (204, exercise gone from list) to `backend/tests/test_exercise_routes.py`
+- [ ] Add `test_delete_exercise_not_found` (404) to `backend/tests/test_exercise_routes.py`
+- [ ] Add `test_delete_requires_manager` (403 for non-manager) to `backend/tests/test_exercise_routes.py`
+- [ ] Run new backend tests and confirm they **fail** (red)
+
+### Backend — implementation
+
+- [ ] Add `async def delete(self, exercise_id: int) -> None` to `backend/src/aibil/storage/exercise_repository.py`
+- [ ] Add `DELETE /exercises/{exercise_id}` endpoint to `backend/src/aibil/exercise/routes.py` (204, 404, manager-only)
+- [ ] Run new backend tests and confirm they **pass** (green)
+- [ ] Run full backend suite and confirm no regressions: `cd backend && uv run pytest`
+
+### Frontend — tests (write first, confirm red)
+
+- [ ] Add `test_delete_button_opens_confirmation_dialog` to `frontend/src/views/ExerciseConfigView.test.tsx`
+- [ ] Add `test_delete_active_exercise_shows_extra_warning` (active badge → warning text in dialog) to `ExerciseConfigView.test.tsx`
+- [ ] Add `test_delete_inactive_exercise_no_extra_warning` to `ExerciseConfigView.test.tsx`
+- [ ] Add `test_delete_confirm_calls_api_and_refreshes` (mocked DELETE + re-fetch) to `ExerciseConfigView.test.tsx`
+- [ ] Add `test_delete_cancel_closes_dialog` (no API call) to `ExerciseConfigView.test.tsx`
+- [ ] Run new frontend tests and confirm they **fail** (red)
+
+### Frontend — implementation
+
+- [ ] Add `deleteTarget` state (`Exercise | null`) to `ExerciseConfigView.tsx`
+- [ ] Add `handleDeleteConfirm()` function to `ExerciseConfigView.tsx`
+- [ ] Add **Delete** button (`btn-danger`) to each `exercise-card__actions` in `ExerciseConfigView.tsx`
+- [ ] Add confirmation dialog (with active-exercise extra warning) to `ExerciseConfigView.tsx`
+
+### CSS
+
+- [ ] Check/create `frontend/src/styles/components.css`; ensure it is imported in `index.css`
+- [ ] Add `.btn-danger` style to `components.css`
+- [ ] Add `.modal-overlay`, `.modal`, `.modal-actions` styles to `components.css`
+- [ ] Add `.warning-message` style to `components.css`
+
+### Frontend — confirm tests pass
+
+- [ ] Run new frontend tests and confirm they **pass** (green)
+- [ ] Run full frontend suite and confirm no regressions
 
 ---
 
-## Failure details for next session
+## Feature 2: Manager Return Banner
 
-### FAIL 4.1 — Student first-turn initiation not working with exercise topics
+### Frontend — tests (write first, confirm red)
 
-**Evidence:** Student replied "Hey! Good to see you. What's going on? What topic are you confused about today?" — open-ended TA-style prompt directed at the user.
+- [ ] Create `frontend/src/components/ManagerBanner.test.tsx`
+- [ ] Add test: `renders return button when role is manager`
+- [ ] Add test: `renders nothing when role is user`
+- [ ] Add test: `return button navigates to manager-home`
+- [ ] Run new frontend tests and confirm they **fail** (red)
 
-**Root cause:** The prompt rewrite removed "I am a teaching assistant" ambiguity, which fixed 4.3. But for 4.1, the model still doesn't reliably open by naming a specific topic from the exercise list as its own confusion. The instruction "pick a topic at random from the list below, tell the teaching assistant you are confused about it" is present but the model is not following it on the first turn when exercise topics are in scope.
+### Frontend — implementation
 
-**Hypothesis:** The model defaults to an open-ended question when it doesn't have a strong enough constraint on first-turn behaviour. The default TOPICS list (used in 4.3) may be more "student-flavoured" in phrasing, giving the model a stronger cue; exercise topics like "How pipes work" are more neutral and may not trigger the same behaviour.
+- [ ] Create `frontend/src/components/ManagerBanner.tsx`
+- [ ] Create `frontend/src/styles/manager-banner.css` with `.manager-banner` styles
+- [ ] Add `@import './manager-banner.css';` to `frontend/src/styles/index.css`
+- [ ] Import and render `<ManagerBanner />` at top of `frontend/src/views/UserHomeView.tsx`
+- [ ] Import and render `<ManagerBanner />` before `<TopBar>` in `frontend/src/views/MainView.tsx`
 
-**Fix required in:** `docs/prompts/student_persona.md`
+### Frontend — confirm tests pass
 
-**Suggested addition** (after the topics block):
-> "Your very first reply must open by naming one of the topics above as something you personally are confused about — for example: 'Hey, I'm confused about [topic]. Could you explain it to me?' Do not ask the teaching assistant what they want to cover or what they need help with."
+- [ ] Run new frontend tests and confirm they **pass** (green)
+- [ ] Run full frontend suite and confirm no regressions
 
-**Test conditions for re-run:**
-- Active exercise: "Bash Basics" (kind=ta_office_hours) with topics: "The difference between single and double quotes in Bash", "How pipes work", "What stdin, stdout, and stderr are". No manager_prompt.
-- Opening message: "Hi, I'm here for office hours."
-- Success: Student names one of the three Bash topics as its own confusion and asks the TA to explain it.
-- Failure: Student asks what the TA needs help with or what topic the TA is confused about.
+---
+
+## Verification
+
+- [ ] Run full backend test suite: `cd backend && uv run pytest`
+- [ ] Run full frontend test suite: `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test`
+- [ ] Manual: create two exercises, delete non-active one → gone from list
+- [ ] Manual: activate an exercise, delete it → active-exercise warning shown in dialog; confirm → list shows no active badge, user home shows "Not currently active"
+- [ ] Manual: open delete dialog, click Cancel → no change
+- [ ] Manual: log in as manager, click "View as User" → banner visible on user home page
+- [ ] Manual: from user home (as manager), navigate to TA Office Hours → banner visible on chat page
+- [ ] Manual: click "Return to Manager View" → lands on manager home page
+- [ ] Manual: log in as regular user → no banner visible on any user page
+
+---
+
+## Commit
+
+- [ ] Commit all changes with `--author="Claude_Bot <claude_bot@anthropic.com>"`
