@@ -10,6 +10,8 @@ from pydantic import BaseModel
 
 from ..execution.base import CodeRunner
 from ..llm.anthropic_client import AnthropicClient
+from ..personas.pair_coder import RESPONSE_SCHEMA_HINT as PAIR_SCHEMA_HINT
+from ..personas.pair_coder import build_pair_coder_persona
 from ..personas.prompt_loader import PromptLoader
 from ..personas.registry import PersonaRegistry, kind_for_conv_id
 from ..personas.student import format_topics
@@ -72,6 +74,8 @@ class ChatService:
         await self._repo.ensure_session(conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id)
         if kind == "student" and self._exercise_repo is not None:
             self._session_exercise[conv_id] = await self._exercise_repo.get_active("ta_office_hours")
+        elif kind == "pair_coder" and self._exercise_repo is not None:
+            self._session_exercise[conv_id] = await self._exercise_repo.get_active("pair_coding")
         stored = await self._repo.list_messages(conv_id)
         snapshot = HistorySnapshot(
             conv_id=conv_id,
@@ -81,6 +85,13 @@ class ChatService:
             ],
         )
         await ws.send_json(snapshot.model_dump())
+        if kind == "pair_coder":
+            exercise = self._session_exercise.get(conv_id)
+            if exercise and exercise.starter_code:
+                filename = "solution.py"
+                await ws.send_json(
+                    CodeUpdate(filename=filename, language="python", content=exercise.starter_code).model_dump()
+                )
 
     async def on_chat_cleared(self, *, conv_id: str) -> None:
         await self._repo.clear_messages(conv_id)
@@ -90,7 +101,6 @@ class ChatService:
 
     async def on_chat_message(self, *, conv_id: str, content: str) -> None:
         kind = kind_for_conv_id(conv_id)
-        persona = self._personas.resolve(conv_id)
         await self._repo.append_message(conv_id, "user", content)
         history = [
             {"role": m.role, "content": m.content}
@@ -98,6 +108,7 @@ class ChatService:
         ]
 
         if kind == "student":
+            persona = self._personas.resolve(conv_id)
             exercise = self._session_exercise.get(conv_id)
             system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise))
             if exercise and exercise.manager_prompt:
@@ -108,7 +119,27 @@ class ChatService:
             await self._repo.append_message(conv_id, "assistant", raw)
             await self._handle_student_reply(conv_id, raw)
 
+        elif kind == "pair_coder":
+            exercise = self._session_exercise.get(conv_id)
+            mode = (exercise.mode or "driver") if exercise else "driver"
+            competence = (exercise.competence or "medium") if exercise else "medium"
+            persona = build_pair_coder_persona(exercise, mode, competence)  # type: ignore[arg-type]
+            system = self._prompts.render(
+                persona.prompt_template,
+                mode=mode,
+                competence=competence,
+                exercise_description=(exercise.description or "") if exercise else "",
+                manager_prompt=(exercise.manager_prompt or "") if exercise else "",
+                starter_code=(exercise.starter_code or "") if exercise else "",
+            )
+            if mode == "driver":
+                system += PAIR_SCHEMA_HINT
+            raw = await self._llm.complete(system=system, messages=history, prefill=persona.prefill)
+            await self._repo.append_message(conv_id, "assistant", raw)
+            await self._handle_pair_reply(conv_id, mode, raw)
+
         elif kind == "supervisor":
+            persona = self._personas.resolve(conv_id)
             transcript = await self._render_student_transcript(conv_id)
             system = self._prompts.render(
                 persona.prompt_template, student_transcript=transcript
@@ -119,6 +150,9 @@ class ChatService:
                 conv_id,
                 ServerChatMessage(conv_id=conv_id, sender="Supervisor", content=reply),
             )
+
+    async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "") -> None:
+        await self._handle_code_emission(conv_id, language=language, content=content, args=args)
 
     # ---- Student reply handling --------------------------------------------
 
@@ -134,6 +168,35 @@ class ChatService:
             await self._broadcast(
                 conv_id,
                 ServerChatMessage(conv_id=conv_id, sender="Student", content=message_body),
+            )
+
+        code = parsed.get("code") or {}
+        language = code.get("language", "none")
+        if language in ("python", "bash"):
+            await self._handle_code_emission(
+                conv_id,
+                language=language,
+                content=code.get("content", "") or "",
+                args=code.get("args", "") or "",
+            )
+
+    async def _handle_pair_reply(self, conv_id: str, mode: str, raw: str) -> None:
+        if mode == "navigator":
+            await self._broadcast(
+                conv_id, ServerChatMessage(conv_id=conv_id, sender="Pair Coder", content=raw)
+            )
+            return
+        # driver mode: same JSON parsing as student
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            logger.warning("pair_coder driver reply was not valid JSON on %s; raw=%r", conv_id, raw)
+            parsed = {"response_message": raw, "code": {"language": "none"}}
+
+        message_body = parsed.get("response_message", "")
+        if message_body:
+            await self._broadcast(
+                conv_id, ServerChatMessage(conv_id=conv_id, sender="Pair Coder", content=message_body)
             )
 
         code = parsed.get("code") or {}
@@ -197,8 +260,8 @@ class ChatService:
 
 
 def _display_content(kind: str, msg: Message) -> str:
-    """For student assistant turns stored as JSON, surface only response_message."""
-    if kind == "student" and msg.role == "assistant":
+    """For student/pair_coder assistant turns stored as JSON, surface only response_message."""
+    if kind in ("student", "pair_coder") and msg.role == "assistant":
         try:
             return json.loads(msg.content).get("response_message", msg.content)
         except (json.JSONDecodeError, AttributeError):

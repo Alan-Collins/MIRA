@@ -22,6 +22,9 @@ class ExerciseResponse(BaseModel):
     is_active: bool
     created_at: str
     updated_at: str
+    mode: str | None = None
+    competence: str | None = None
+    starter_code: str | None = None
 
     @classmethod
     def from_exercise(cls, ex: Exercise) -> "ExerciseResponse":
@@ -35,6 +38,9 @@ class ExerciseResponse(BaseModel):
             is_active=ex.is_active,
             created_at=ex.created_at,
             updated_at=ex.updated_at,
+            mode=ex.mode,
+            competence=ex.competence,
+            starter_code=ex.starter_code,
         )
 
 
@@ -44,6 +50,9 @@ class CreateExerciseRequest(BaseModel):
     description: str | None = None
     manager_prompt: str | None = None
     topics: str | None = None
+    mode: str | None = None
+    competence: str | None = None
+    starter_code: str | None = None
 
 
 class UpdateExerciseRequest(BaseModel):
@@ -51,6 +60,9 @@ class UpdateExerciseRequest(BaseModel):
     description: str | None = None
     manager_prompt: str | None = None
     topics: str | None = None
+    mode: str | None = None
+    competence: str | None = None
+    starter_code: str | None = None
 
 
 def _exercise_repo(request: Request):
@@ -70,6 +82,9 @@ async def create_exercise(
         description=body.description,
         manager_prompt=body.manager_prompt,
         topics=body.topics,
+        mode=body.mode,
+        competence=body.competence,
+        starter_code=body.starter_code,
     )
     return ExerciseResponse.from_exercise(ex)
 

@@ -12,6 +12,7 @@ from .protocol import (
     ChatCleared,
     ClientChatMessage,
     JoinMessage,
+    RunCodeRequest,
 )
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,15 @@ class WSHandler:
 
         if isinstance(msg, ChatCleared):
             await self._chat.on_chat_cleared(conv_id=msg.conv_id)
+            return None
+
+        if isinstance(msg, RunCodeRequest):
+            await self._chat.on_run_code(
+                conv_id=msg.conv_id,
+                language=msg.code.language,
+                content=msg.code.content,
+                args=msg.code.args,
+            )
             return None
 
         logger.warning("unexpected client message type: %r", msg)

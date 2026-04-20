@@ -37,11 +37,17 @@ class SqliteRepository:
         await self._apply_migrations()
 
     async def _apply_migrations(self) -> None:
-        try:
-            await self._db.execute("ALTER TABLE sessions ADD COLUMN user_id TEXT")
-            await self._db.commit()
-        except Exception:
-            pass  # column already exists
+        for stmt in [
+            "ALTER TABLE sessions ADD COLUMN user_id TEXT",
+            "ALTER TABLE exercises ADD COLUMN mode TEXT",
+            "ALTER TABLE exercises ADD COLUMN competence TEXT",
+            "ALTER TABLE exercises ADD COLUMN starter_code TEXT",
+        ]:
+            try:
+                await self._db.execute(stmt)
+                await self._db.commit()
+            except Exception:
+                pass  # column already exists
 
     async def close(self) -> None:
         if self._db is not None:

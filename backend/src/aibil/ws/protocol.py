@@ -37,8 +37,20 @@ class ChatCleared(BaseModel):
     conv_id: str
 
 
+class CodePayload(BaseModel):
+    language: Language
+    content: str
+    args: str = ""
+
+
+class RunCodeRequest(BaseModel):
+    type: Literal["run_code"] = "run_code"
+    conv_id: str
+    code: CodePayload
+
+
 ClientMessage = Annotated[
-    Union[JoinMessage, ClientChatMessage, ChatCleared],
+    Union[JoinMessage, ClientChatMessage, ChatCleared, RunCodeRequest],
     Field(discriminator="type"),
 ]
 CLIENT_MESSAGE: TypeAdapter = TypeAdapter(ClientMessage)

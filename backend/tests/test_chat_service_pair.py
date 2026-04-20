@@ -1,0 +1,303 @@
+"""Chat service — pair coding scenarios.
+
+Tests cover:
+- Starter code emitted on join when exercise has starter_code
+- No CodeUpdate emitted when starter_code is None/empty
+- on_chat_message driver mode: JSON reply → CodeUpdate + ServerChatMessage
+- on_chat_message navigator mode: plain text reply → ServerChatMessage, no CodeUpdate
+- on_run_code: triggers TerminalOutput (code execution)
+- Null code field in driver reply is handled gracefully (no CodeUpdate)
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+
+from aibil.execution.types import RunResult
+from aibil.orchestration.chat_service import ChatService
+from aibil.personas.prompt_loader import PromptLoader
+from aibil.personas.registry import build_default_registry
+from aibil.storage.base import ConversationRepository, Message, Session
+from aibil.storage.exercise_repository import Exercise
+from aibil.ws.connection_manager import ConnectionManager
+
+
+# ---------------------------------------------------------------------------
+# Helpers / stubs
+# ---------------------------------------------------------------------------
+
+
+def _make_exercise(
+    mode: str = "driver",
+    competence: str = "medium",
+    starter_code: str | None = "# starter\nprint('hello')",
+    manager_prompt: str | None = None,
+) -> Exercise:
+    return Exercise(
+        id=1,
+        kind="pair_coding",
+        title="Test Exercise",
+        description="Build a linked list",
+        manager_prompt=manager_prompt,
+        topics=None,
+        is_active=True,
+        created_at="2024-01-01T00:00:00",
+        updated_at="2024-01-01T00:00:00",
+        mode=mode,
+        competence=competence,
+        starter_code=starter_code,
+    )
+
+
+class FakeRepo(ConversationRepository):
+    def __init__(self) -> None:
+        self._sessions: dict[str, Session] = {}
+        self._messages: dict[str, list[Message]] = {}
+
+    async def ensure_session(self, conv_id: str, kind: str, parent_conv_id=None, user_id=None) -> Session:
+        if conv_id not in self._sessions:
+            self._sessions[conv_id] = Session(conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id, created_at="2024-01-01T00:00:00")
+        return self._sessions[conv_id]
+
+    async def get_session(self, conv_id: str) -> Session | None:
+        return self._sessions.get(conv_id)
+
+    async def list_messages(self, conv_id: str) -> list[Message]:
+        return list(self._messages.get(conv_id, []))
+
+    async def append_message(self, conv_id: str, role: str, content: str) -> Message:
+        m = Message(role=role, content=content, ts="2024-01-01T00:00:00")
+        self._messages.setdefault(conv_id, []).append(m)
+        return m
+
+    async def clear_messages(self, conv_id: str) -> None:
+        self._messages.pop(conv_id, None)
+
+
+class FakeExerciseRepo:
+    def __init__(self, exercise: Exercise | None) -> None:
+        self._exercise = exercise
+
+    async def get_active(self, kind: str) -> Exercise | None:
+        if kind == "pair_coding":
+            return self._exercise
+        return None
+
+
+class FakeRunner:
+    def __init__(self, result: RunResult | None = None) -> None:
+        self._result = result or RunResult(stdout="ok", stderr="", exit_code=0)
+        self.calls: list[tuple[str, str, str]] = []
+
+    async def run(self, script: str, language: str, args: str = "") -> RunResult:
+        self.calls.append((script, language, args))
+        return self._result
+
+
+class FakeWS:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
+    async def send_json(self, data: dict[str, Any]) -> None:
+        self.sent.append(data)
+
+
+def _make_service(exercise: Exercise | None, llm_reply: str = "{}") -> tuple[ChatService, FakeWS, FakeRunner]:
+    prompts_dir = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+    repo = FakeRepo()
+    runner = FakeRunner()
+    conn_manager = ConnectionManager()
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value=llm_reply)
+    exercise_repo = FakeExerciseRepo(exercise)
+
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=runner,
+        prompt_loader=PromptLoader(prompts_dir),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        exercise_repo=exercise_repo,
+    )
+    ws = FakeWS()
+    return service, ws, runner
+
+
+# ---------------------------------------------------------------------------
+# on_join — starter code emission
+# ---------------------------------------------------------------------------
+
+
+async def test_join_emits_starter_code_when_exercise_has_it():
+    ex = _make_exercise(starter_code="print('hello')")
+    service, ws, _ = _make_service(ex)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 1
+    assert code_updates[0]["content"] == "print('hello')"
+
+
+async def test_join_does_not_emit_code_update_when_starter_code_is_none():
+    ex = _make_exercise(starter_code=None)
+    service, ws, _ = _make_service(ex)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 0
+
+
+async def test_join_does_not_emit_code_update_when_no_exercise():
+    service, ws, _ = _make_service(None)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 0
+
+
+async def test_join_still_emits_history_snapshot():
+    ex = _make_exercise()
+    service, ws, _ = _make_service(ex)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    snapshots = [m for m in ws.sent if m.get("type") == "history_snapshot"]
+    assert len(snapshots) == 1
+
+
+# ---------------------------------------------------------------------------
+# on_chat_message — driver mode
+# ---------------------------------------------------------------------------
+
+
+async def test_driver_mode_chat_emits_code_update():
+    ex = _make_exercise(mode="driver")
+    driver_reply = json.dumps({
+        "response_message": "Here is the code",
+        "code": {"language": "python", "content": "print('hi')", "args": ""},
+    })
+    service, ws, _ = _make_service(ex, llm_reply=driver_reply)
+    # Join first to populate session exercise
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    ws.sent.clear()
+
+    conn_manager = service._conns
+    conn_manager.register("pair-abc", ws)
+    await service.on_chat_message(conv_id="pair-abc", content="Can you write the code?")
+
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 1
+    assert code_updates[0]["content"] == "print('hi')"
+
+
+async def test_driver_mode_chat_emits_server_chat_message():
+    ex = _make_exercise(mode="driver")
+    driver_reply = json.dumps({
+        "response_message": "Done!",
+        "code": {"language": "python", "content": "pass", "args": ""},
+    })
+    service, ws, _ = _make_service(ex, llm_reply=driver_reply)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    ws.sent.clear()
+    service._conns.register("pair-abc", ws)
+
+    await service.on_chat_message(conv_id="pair-abc", content="Write it please")
+    chat_msgs = [m for m in ws.sent if m.get("type") == "chat_message"]
+    assert any(m["content"] == "Done!" for m in chat_msgs)
+
+
+async def test_driver_mode_null_code_skips_code_update():
+    ex = _make_exercise(mode="driver")
+    driver_reply = json.dumps({
+        "response_message": "I am thinking",
+        "code": None,
+    })
+    service, ws, _ = _make_service(ex, llm_reply=driver_reply)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    ws.sent.clear()
+    service._conns.register("pair-abc", ws)
+
+    await service.on_chat_message(conv_id="pair-abc", content="Think about it")
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 0
+
+
+async def test_driver_mode_language_none_skips_code_update():
+    ex = _make_exercise(mode="driver")
+    driver_reply = json.dumps({
+        "response_message": "No code needed",
+        "code": {"language": "none", "content": "", "args": ""},
+    })
+    service, ws, _ = _make_service(ex, llm_reply=driver_reply)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    ws.sent.clear()
+    service._conns.register("pair-abc", ws)
+
+    await service.on_chat_message(conv_id="pair-abc", content="Just talk")
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 0
+
+
+# ---------------------------------------------------------------------------
+# on_chat_message — navigator mode
+# ---------------------------------------------------------------------------
+
+
+async def test_navigator_mode_chat_emits_plain_text_message():
+    ex = _make_exercise(mode="navigator")
+    service, ws, _ = _make_service(ex, llm_reply="Try using a for loop instead.")
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    ws.sent.clear()
+    service._conns.register("pair-nav", ws)
+
+    await service.on_chat_message(conv_id="pair-nav", content="Here is my code change")
+    chat_msgs = [m for m in ws.sent if m.get("type") == "chat_message"]
+    assert any("for loop" in m["content"] for m in chat_msgs)
+
+
+async def test_navigator_mode_does_not_emit_code_update():
+    ex = _make_exercise(mode="navigator")
+    service, ws, _ = _make_service(ex, llm_reply="Looks good, but consider edge cases.")
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    ws.sent.clear()
+    service._conns.register("pair-nav", ws)
+
+    await service.on_chat_message(conv_id="pair-nav", content="I updated the loop")
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 0
+
+
+# ---------------------------------------------------------------------------
+# on_run_code
+# ---------------------------------------------------------------------------
+
+
+async def test_on_run_code_triggers_terminal_output():
+    ex = _make_exercise()
+    service, ws, runner = _make_service(ex)
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(conv_id="pair-abc", language="python", content="print(42)", args="")
+    terminal_outputs = [m for m in ws.sent if m.get("type") == "terminal_output"]
+    assert len(terminal_outputs) == 1
+
+
+async def test_on_run_code_passes_code_to_runner():
+    ex = _make_exercise()
+    service, ws, runner = _make_service(ex)
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(conv_id="pair-abc", language="python", content="print(42)", args="")
+    assert len(runner.calls) == 1
+    assert runner.calls[0][0] == "print(42)"
+    assert runner.calls[0][1] == "python"
+
+
+async def test_on_run_code_emits_code_update():
+    ex = _make_exercise()
+    service, ws, runner = _make_service(ex)
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(conv_id="pair-abc", language="python", content="x = 1", args="")
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 1
+    assert code_updates[0]["content"] == "x = 1"

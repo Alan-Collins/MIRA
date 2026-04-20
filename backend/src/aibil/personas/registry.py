@@ -21,6 +21,8 @@ def kind_for_conv_id(conv_id: str) -> str:
         return "student"
     if conv_id.startswith("supervisor"):
         return "supervisor"
+    if conv_id.startswith("pair"):
+        return "pair_coder"
     raise ValueError(f"no persona for conv_id {conv_id!r}")
 
 
