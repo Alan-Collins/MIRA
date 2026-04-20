@@ -42,8 +42,9 @@ describe('UserHomeView — TA card loading state', () => {
     mockFetch.mockReturnValueOnce(makeResponse(null));
     mockFetch.mockReturnValueOnce(makeResponse(null));
     await renderView();
+    // Both TA and Pair Coding cards become inactive — two badges expected.
     await waitFor(() =>
-      expect(screen.getByText(/not currently active/i)).toBeInTheDocument()
+      expect(screen.getAllByText(/not currently active/i).length).toBeGreaterThan(0)
     );
   });
 

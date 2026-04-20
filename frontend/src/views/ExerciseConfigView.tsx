@@ -9,81 +9,111 @@ type Exercise = {
   description: string | null;
   manager_prompt: string | null;
   topics: string | null;
+  mode: string | null;
+  competence: string | null;
+  starter_code: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
 };
 
-type FormState = {
+type TabKind = 'ta_office_hours' | 'pair_coding';
+
+type TaFormState = {
   title: string;
   description: string;
   topics: string;
   manager_prompt: string;
 };
 
-const EMPTY_FORM: FormState = { title: '', description: '', topics: '', manager_prompt: '' };
-const KIND = 'ta_office_hours';
+type PairFormState = {
+  title: string;
+  description: string;
+  manager_prompt: string;
+  mode: string;
+  competence: string;
+  starter_code: string;
+};
+
+const EMPTY_TA_FORM: TaFormState = { title: '', description: '', topics: '', manager_prompt: '' };
+const EMPTY_PAIR_FORM: PairFormState = {
+  title: '', description: '', manager_prompt: '',
+  mode: 'driver', competence: 'medium', starter_code: '',
+};
 
 function authHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
 }
 
-async function fetchExercises(): Promise<Exercise[]> {
-  const resp = await fetch(`/exercises?kind=${KIND}`, { headers: authHeaders() });
+async function fetchExercises(kind: TabKind): Promise<Exercise[]> {
+  const resp = await fetch(`/exercises?kind=${kind}`, { headers: authHeaders() });
   if (!resp.ok) throw new Error(`Failed to load exercises (${resp.status})`);
   return resp.json();
 }
 
 export function ExerciseConfigView() {
+  const [activeTab, setActiveTab] = useState<TabKind>('ta_office_hours');
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [taForm, setTaForm] = useState<TaFormState>(EMPTY_TA_FORM);
+  const [pairForm, setPairForm] = useState<PairFormState>(EMPTY_PAIR_FORM);
   const [deleteTarget, setDeleteTarget] = useState<Exercise | null>(null);
 
   useEffect(() => {
-    fetchExercises()
+    setLoading(true);
+    setShowForm(false);
+    fetchExercises(activeTab)
       .then((data) => { setExercises(data); setLoading(false); })
       .catch((e: Error) => { setError(e.message); setLoading(false); });
-  }, []);
+  }, [activeTab]);
 
   function openCreate() {
     setEditingId(null);
-    setForm(EMPTY_FORM);
+    setTaForm(EMPTY_TA_FORM);
+    setPairForm(EMPTY_PAIR_FORM);
     setShowForm(true);
   }
 
   function openEdit(ex: Exercise) {
     setEditingId(ex.id);
-    setForm({
-      title: ex.title,
-      description: ex.description ?? '',
-      topics: ex.topics ?? '',
-      manager_prompt: ex.manager_prompt ?? '',
-    });
+    if (activeTab === 'ta_office_hours') {
+      setTaForm({
+        title: ex.title,
+        description: ex.description ?? '',
+        topics: ex.topics ?? '',
+        manager_prompt: ex.manager_prompt ?? '',
+      });
+    } else {
+      setPairForm({
+        title: ex.title,
+        description: ex.description ?? '',
+        manager_prompt: ex.manager_prompt ?? '',
+        mode: ex.mode ?? 'driver',
+        competence: ex.competence ?? 'medium',
+        starter_code: ex.starter_code ?? '',
+      });
+    }
     setShowForm(true);
   }
 
   async function handleSave() {
-    const body = {
-      kind: KIND,
-      title: form.title,
-      description: form.description || null,
-      topics: form.topics || null,
-      manager_prompt: form.manager_prompt || null,
-    };
+    const shared = activeTab === 'ta_office_hours'
+      ? { kind: activeTab, title: taForm.title, description: taForm.description || null, topics: taForm.topics || null, manager_prompt: taForm.manager_prompt || null }
+      : { kind: activeTab, title: pairForm.title, description: pairForm.description || null, manager_prompt: pairForm.manager_prompt || null, mode: pairForm.mode, competence: pairForm.competence, starter_code: pairForm.starter_code || null };
+
     const url = editingId === null ? '/exercises' : `/exercises/${editingId}`;
     const method = editingId === null ? 'POST' : 'PUT';
-    const resp = await fetch(url, { method, headers: authHeaders(), body: JSON.stringify(body) });
+    const resp = await fetch(url, { method, headers: authHeaders(), body: JSON.stringify(shared) });
     if (!resp.ok) {
       setError(`Save failed (${resp.status})`);
       return;
     }
     setShowForm(false);
     try {
-      setExercises(await fetchExercises());
+      setExercises(await fetchExercises(activeTab));
     } catch (e: unknown) {
       setError((e as Error).message);
     }
@@ -99,7 +129,7 @@ export function ExerciseConfigView() {
     }
     setDeleteTarget(null);
     try {
-      setExercises(await fetchExercises());
+      setExercises(await fetchExercises(activeTab));
     } catch (e: unknown) {
       setError((e as Error).message);
     }
@@ -112,7 +142,7 @@ export function ExerciseConfigView() {
       return;
     }
     try {
-      setExercises(await fetchExercises());
+      setExercises(await fetchExercises(activeTab));
     } catch (e: unknown) {
       setError((e as Error).message);
     }
@@ -130,6 +160,22 @@ export function ExerciseConfigView() {
       </header>
       <main>
         {error && <p className="error-message">{error}</p>}
+
+        <div className="tab-bar">
+          <button
+            className={`tab-btn ${activeTab === 'ta_office_hours' ? 'tab-btn--active' : ''}`}
+            onClick={() => setActiveTab('ta_office_hours')}
+          >
+            TA Office Hours
+          </button>
+          <button
+            className={`tab-btn ${activeTab === 'pair_coding' ? 'tab-btn--active' : ''}`}
+            onClick={() => setActiveTab('pair_coding')}
+          >
+            Pair Coding
+          </button>
+        </div>
+
         <div className="toolbar">
           <button className="btn-primary" onClick={openCreate}>New exercise</button>
         </div>
@@ -137,36 +183,62 @@ export function ExerciseConfigView() {
         {showForm && (
           <form className="exercise-form" onSubmit={(e) => { e.preventDefault(); handleSave(); }}>
             <h2>{editingId === null ? 'New exercise' : 'Edit exercise'}</h2>
-            <label>
-              Title
-              <input
-                value={form.title}
-                onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
-                required
-              />
-            </label>
-            <label>
-              Description
-              <textarea
-                value={form.description}
-                onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-              />
-            </label>
-            <label>
-              Topics
-              <textarea
-                value={form.topics}
-                onChange={(e) => setForm((f) => ({ ...f, topics: e.target.value }))}
-                placeholder="One topic per line"
-              />
-            </label>
-            <label>
-              Manager prompt
-              <textarea
-                value={form.manager_prompt}
-                onChange={(e) => setForm((f) => ({ ...f, manager_prompt: e.target.value }))}
-              />
-            </label>
+
+            {activeTab === 'ta_office_hours' ? (
+              <>
+                <label>
+                  Title
+                  <input value={taForm.title} onChange={(e) => setTaForm((f) => ({ ...f, title: e.target.value }))} required />
+                </label>
+                <label>
+                  Description
+                  <textarea value={taForm.description} onChange={(e) => setTaForm((f) => ({ ...f, description: e.target.value }))} />
+                </label>
+                <label>
+                  Topics
+                  <textarea value={taForm.topics} onChange={(e) => setTaForm((f) => ({ ...f, topics: e.target.value }))} placeholder="One topic per line" />
+                </label>
+                <label>
+                  Manager prompt
+                  <textarea value={taForm.manager_prompt} onChange={(e) => setTaForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
+                </label>
+              </>
+            ) : (
+              <>
+                <label>
+                  Title
+                  <input value={pairForm.title} onChange={(e) => setPairForm((f) => ({ ...f, title: e.target.value }))} required />
+                </label>
+                <label>
+                  Description
+                  <textarea value={pairForm.description} onChange={(e) => setPairForm((f) => ({ ...f, description: e.target.value }))} />
+                </label>
+                <label>
+                  Mode
+                  <select value={pairForm.mode} onChange={(e) => setPairForm((f) => ({ ...f, mode: e.target.value }))}>
+                    <option value="driver">Driver (AI writes code)</option>
+                    <option value="navigator">Navigator (AI guides)</option>
+                  </select>
+                </label>
+                <label>
+                  AI competence
+                  <select value={pairForm.competence} onChange={(e) => setPairForm((f) => ({ ...f, competence: e.target.value }))}>
+                    <option value="low">Low — makes mistakes</option>
+                    <option value="medium">Medium — competent</option>
+                    <option value="high">High — proficient</option>
+                  </select>
+                </label>
+                <label>
+                  Starter code
+                  <textarea value={pairForm.starter_code} onChange={(e) => setPairForm((f) => ({ ...f, starter_code: e.target.value }))} placeholder="Initial code shown to students" />
+                </label>
+                <label>
+                  Manager prompt
+                  <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
+                </label>
+              </>
+            )}
+
             <div className="form-actions">
               <button className="btn-primary" type="submit">Save</button>
               <button className="btn-secondary" type="button" onClick={() => setShowForm(false)}>Cancel</button>
@@ -202,6 +274,9 @@ export function ExerciseConfigView() {
                   {ex.is_active && <span className="badge badge--active">Active</span>}
                 </div>
                 {ex.description && <p>{ex.description}</p>}
+                {activeTab === 'pair_coding' && ex.mode && (
+                  <p className="exercise-card__meta">Mode: {ex.mode} · Competence: {ex.competence ?? 'medium'}</p>
+                )}
                 <div className="exercise-card__actions">
                   {!ex.is_active && (
                     <button className="btn-primary" onClick={() => handleActivate(ex)}>Activate</button>

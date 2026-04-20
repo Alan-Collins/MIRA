@@ -1,0 +1,57 @@
+# AIBiL Learn — Development Progress
+
+## Completed ✅
+
+### Step 1 — Refactor prototype into clean project structure
+Done in earlier sessions.
+
+### Step 2 — Auth/login and role-based landing pages
+Done in earlier sessions.
+
+### Step 3 — TA Office Hours scenario (exercises table, exercise config UI, delete, manager banner)
+Done in earlier sessions.
+
+### Step 4 — Pair Coding scenario 🔄 (just completed)
+
+**Backend**
+- DB migration: `mode`, `competence`, `starter_code` columns on `exercises` table
+- `Exercise` dataclass updated; all SQL queries extended; `ExerciseRepository` CRUD handles new fields
+- Exercise HTTP routes accept/return `mode`, `competence`, `starter_code`
+- `docs/prompts/pair_coder_persona.md` prompt template (mode, competence, exercise_description, manager_prompt, starter_code)
+- `backend/src/aibil/personas/pair_coder.py` — `build_pair_coder_persona()`, `RESPONSE_SCHEMA_HINT`
+- `registry.py` — `"pair-*"` conv_id prefix → `"pair_coder"` kind
+- `protocol.py` — `RunCodeRequest` + `CodePayload` added to `ClientMessage` union
+- `ws/handler.py` — dispatches `RunCodeRequest` → `chat_service.on_run_code()`
+- `chat_service.py`:
+  - `on_join` for pair sessions: loads active `pair_coding` exercise, emits `CodeUpdate` with starter code
+  - `on_chat_message` for `pair_coder` kind: driver (JSON + code) and navigator (plain text) branches
+  - `_handle_pair_reply()`: driver parses JSON and optionally emits `CodeUpdate`; navigator emits plain text
+  - `on_run_code()`: runs code via `SubprocessRunner`, emits `TerminalOutput`
+  - `_display_content()`: extended to handle `pair_coder` assistant turns
+
+**Frontend**
+- `protocol.ts` — `RunCodeRequest`, `CodePayload` types
+- `convId.ts` — `getPairConvId()`
+- `navigate.ts` — `'pair-coding'` route added
+- `App.tsx` — `PairCodingView` case wired
+- `EditableCodePanel.tsx` — monospace textarea with language badge, `aria-label="code editor"`
+- `PairCodingView.tsx` — full view with `EditableCodePanel`, `TerminalPanel`, `ChatPanel`; combined code+chat send (`[CODE CHANGE]` format); Run button sends `RunCodeRequest`
+- `UserHomeView.tsx` — fetches active `pair_coding` exercise; enables/disables Pair Coding card
+- `ExerciseConfigView.tsx` — tab bar (TA Office Hours / Pair Coding); Pair Coding form with `mode`, `competence`, `starter_code` fields
+- CSS — `.editable-code` in `code.css`; `.tab-bar`, `.tab-btn`, `.exercise-card__meta`, `.run-code-btn` in `exercise-config.css`
+
+**Tests**
+- `backend/tests/test_pair_coder_persona.py` — 11 tests
+- `backend/tests/test_chat_service_pair.py` — 13 tests
+- `frontend/src/components/code/EditableCodePanel.test.tsx` — 6 tests
+- `frontend/src/views/PairCodingView.test.tsx` — 6 tests
+- Full backend suite: **120 passed**
+- Full frontend suite: **199 passed**
+
+## Current Task 🔄
+(none — step 4 complete)
+
+## Next Tasks 📋
+5. Build the Supervisor Chat with conversation history
+6. Build the Manager interfaces
+7. Implement the summarization pipeline

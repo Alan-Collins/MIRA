@@ -82,7 +82,8 @@
 }
 
 .exercise-form input,
-.exercise-form textarea {
+.exercise-form textarea,
+.exercise-form select {
   background: var(--surface2);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -95,7 +96,8 @@
 }
 
 .exercise-form input:focus,
-.exercise-form textarea:focus {
+.exercise-form textarea:focus,
+.exercise-form select:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-glow);
@@ -161,4 +163,48 @@
 .exercise-card__actions {
   display: flex;
   gap: 8px;
+}
+
+.exercise-card__meta {
+  font-size: 12px;
+  font-family: var(--font-code);
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+/* Tab bar */
+.tab-bar {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0;
+}
+
+.tab-btn {
+  font-family: var(--font-code);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 8px 16px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+  margin-bottom: -1px;
+}
+
+.tab-btn:hover { color: var(--text); }
+
+.tab-btn--active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+/* Run code button in TopBar */
+.run-code-btn {
+  font-size: 12px;
+  padding: 5px 14px;
 }
