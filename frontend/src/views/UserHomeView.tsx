@@ -7,6 +7,7 @@ type ActiveExercise = { title: string } | null;
 
 export function UserHomeView() {
   const [taExercise, setTaExercise] = useState<ActiveExercise | undefined>(undefined);
+  const [pairExercise, setPairExercise] = useState<ActiveExercise | undefined>(undefined);
 
   useEffect(() => {
     const token = getToken();
@@ -17,6 +18,12 @@ export function UserHomeView() {
       .then((r) => r.json())
       .then((data) => setTaExercise(data ?? null))
       .catch(() => setTaExercise(null));
+    fetch('/exercises/active?kind=pair_coding', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => r.json())
+      .then((data) => setPairExercise(data ?? null))
+      .catch(() => setPairExercise(null));
   }, []);
 
   function handleLogout() {

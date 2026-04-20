@@ -21,7 +21,19 @@ export interface ChatCleared {
   conv_id: string;
 }
 
-export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared;
+export interface CodePayload {
+  language: Language;
+  content: string;
+  args?: string;
+}
+
+export interface RunCodeRequest {
+  type: 'run_code';
+  conv_id: string;
+  code: CodePayload;
+}
+
+export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared | RunCodeRequest;
 
 export interface HistoryMessage {
   role: Role;

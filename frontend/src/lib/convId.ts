@@ -1,5 +1,6 @@
 const MAIN_KEY = 'aibil:main:conv_id';
 const SUPERVISOR_KEY = 'aibil:supervisor:conv_id';
+const PAIR_KEY = 'aibil:pair:conv_id';
 
 function randomSuffix(): string {
   return Math.random().toString(36).slice(2, 9);
@@ -25,4 +26,8 @@ export function getMainConvId(): string {
 
 export function getSupervisorConvId(): string {
   return getOrCreate(SUPERVISOR_KEY, 'supervisor');
+}
+
+export function getPairConvId(): string {
+  return getOrCreate(PAIR_KEY, 'pair');
 }

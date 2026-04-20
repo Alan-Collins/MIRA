@@ -1,0 +1,140 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, act } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ServerMessage } from '../lib/protocol';
+import {
+  makeHistorySnapshot,
+  makeHistoryMessage,
+  makeCodeUpdate,
+  makeTerminalOutput,
+} from '../test/fixtures';
+
+let capturedOnMessage: (msg: ServerMessage) => void = () => {};
+const mockSend = vi.fn();
+const mockOnOpen = (h: () => void) => { h(); return () => {}; };
+
+vi.mock('../hooks/useWebSocket', () => ({
+  useWebSocket: (_url: string, onMessage: (msg: ServerMessage) => void) => {
+    capturedOnMessage = onMessage;
+    return { status: 'connected', send: mockSend, onOpen: mockOnOpen };
+  },
+}));
+
+vi.mock('../hooks/useConvId', () => ({
+  useConvId: () => ({ convId: 'pair-test-id', isPopup: false, parentConvId: null }),
+}));
+
+vi.mock('../lib/convId', () => ({
+  getMainConvId: () => 'main-test-id',
+  getSupervisorConvId: () => 'supervisor-test-id',
+  getPairConvId: () => 'pair-test-id',
+}));
+
+vi.mock('../lib/auth', () => ({
+  getToken: () => 'test-token',
+  getUsername: () => 'testuser',
+  getUserRole: () => 'user',
+}));
+
+function injectMessage(msg: ServerMessage) {
+  act(() => capturedOnMessage(msg));
+}
+
+async function renderView() {
+  vi.resetModules();
+  const { PairCodingView } = await import('./PairCodingView');
+  return render(<PairCodingView />);
+}
+
+describe('PairCodingView — join', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    vi.resetModules();
+  });
+
+  it('sends a join message with the pair conv_id on open', async () => {
+    await renderView();
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'join', conv_id: 'pair-test-id' })
+    );
+  });
+});
+
+describe('PairCodingView — history_snapshot seeds code panel', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    vi.resetModules();
+  });
+
+  it('code_update from server populates the editable textarea', async () => {
+    await renderView();
+    injectMessage(makeCodeUpdate({ content: 'print("starter")' }));
+    const textarea = screen.getByRole('textbox', { name: /code/i });
+    expect(textarea).toHaveValue('print("starter")');
+  });
+});
+
+describe('PairCodingView — combined code + chat send', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    vi.resetModules();
+  });
+
+  it('sends chat_message with code block bundled when code is present', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage(makeCodeUpdate({ content: 'x = 1', language: 'python' }));
+    mockSend.mockClear();
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'I changed the variable{Enter}');
+
+    const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chatCalls.length).toBe(1);
+    const content: string = chatCalls[0][0].content;
+    expect(content).toContain('[CODE CHANGE]');
+    expect(content).toContain('I changed the variable');
+    expect(content).toContain('x = 1');
+  });
+
+  it('sends plain chat_message when no code is present', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    mockSend.mockClear();
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'Hello{Enter}');
+
+    const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chatCalls.length).toBe(1);
+    expect(chatCalls[0][0].content).not.toContain('[CODE CHANGE]');
+    expect(chatCalls[0][0].content).toBe('Hello');
+  });
+});
+
+describe('PairCodingView — Run Code button', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    vi.resetModules();
+  });
+
+  it('sends run_code message with current code when Run Code is clicked', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage(makeCodeUpdate({ content: 'print(42)', language: 'python' }));
+    mockSend.mockClear();
+
+    await user.click(screen.getByRole('button', { name: /run/i }));
+
+    const runCalls = mockSend.mock.calls.filter((c) => c[0].type === 'run_code');
+    expect(runCalls.length).toBe(1);
+    expect(runCalls[0][0].code.content).toBe('print(42)');
+    expect(runCalls[0][0].code.language).toBe('python');
+  });
+
+  it('terminal_output from server is displayed', async () => {
+    await renderView();
+    injectMessage(makeTerminalOutput([{ stream: 'stdout', text: '42' }]));
+    expect(screen.getByText('42')).toBeInTheDocument();
+  });
+});

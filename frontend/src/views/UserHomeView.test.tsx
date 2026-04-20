@@ -31,13 +31,15 @@ describe('UserHomeView — TA card loading state', () => {
   });
 
   it('does not show "Not currently active." badge while fetch is in flight', async () => {
-    // fetch never resolves during this test
+    // TA fetch never resolves; pair fetch resolves null
     mockFetch.mockReturnValueOnce(new Promise(() => {}));
+    mockFetch.mockReturnValueOnce(makeResponse(null));
     await renderView();
     expect(screen.queryByText(/not currently active/i)).not.toBeInTheDocument();
   });
 
   it('shows "Not currently active." badge after fetch resolves with null', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse(null));
     mockFetch.mockReturnValueOnce(makeResponse(null));
     await renderView();
     await waitFor(() =>
@@ -47,6 +49,7 @@ describe('UserHomeView — TA card loading state', () => {
 
   it('shows exercise title and no badge when fetch resolves with an active exercise', async () => {
     mockFetch.mockReturnValueOnce(makeResponse({ title: 'Bash Basics' }));
+    mockFetch.mockReturnValueOnce(makeResponse(null));
     await renderView();
     await waitFor(() =>
       expect(screen.getByText('Bash Basics')).toBeInTheDocument()
