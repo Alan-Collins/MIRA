@@ -46,7 +46,7 @@ export function UserHomeView() {
             <h3>TA Office Hours</h3>
             {taLoading && <p className="card__subtitle">Loading…</p>}
             {!taLoading && taExercise ? <p className="card__subtitle">{taExercise.title}</p> : null}
-            <p>Practice explaining CS concepts with an AI teaching assistant.</p>
+            <p>Practice explaining concepts to an AI student in an office hours role playing exercise.</p>
             {!taLoading && !taActive && <span className="badge">Not currently active.</span>}
           </div>
 
