@@ -77,6 +77,15 @@ export function UserHomeView() {
             <p>Review your learning progress with an AI supervisor.</p>
             <span className="badge">Coming soon</span>
           </div>
+
+          <div
+            className="card card--active"
+            role="button"
+            onClick={() => navigate('settings')}
+          >
+            <h3>Settings</h3>
+            <p>Manage your account and preferences.</p>
+          </div>
         </div>
       </main>
     </div>

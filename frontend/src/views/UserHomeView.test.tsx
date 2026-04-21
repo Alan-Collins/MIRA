@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 const mockNavigate = vi.fn();
 vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
@@ -23,6 +24,29 @@ async function renderView() {
   const { UserHomeView } = await import('./UserHomeView');
   return render(<UserHomeView />);
 }
+
+describe('UserHomeView — Settings card', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('renders a Settings card', async () => {
+    mockFetch.mockReturnValue(makeResponse(null));
+    await renderView();
+    expect(screen.getByText(/settings/i)).toBeInTheDocument();
+  });
+
+  it('navigates to settings route when Settings card is clicked', async () => {
+    mockFetch.mockReturnValue(makeResponse(null));
+    await renderView();
+
+    const settingsCard = screen.getByText(/^settings$/i).closest('[role="button"]');
+    await userEvent.click(settingsCard!);
+
+    expect(mockNavigate).toHaveBeenCalledWith('settings');
+  });
+});
 
 describe('UserHomeView — TA card loading state', () => {
   beforeEach(() => {

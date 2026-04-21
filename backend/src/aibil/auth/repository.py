@@ -123,3 +123,10 @@ class UserRepository:
             (role, user_id),
         )
         await self._conn.commit()
+
+    async def update_password(self, user_id: int, new_hashed_password: str) -> None:
+        await self._conn.execute(
+            "UPDATE users SET hashed_password = ? WHERE id = ?",
+            (new_hashed_password, user_id),
+        )
+        await self._conn.commit()
