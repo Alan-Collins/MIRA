@@ -124,8 +124,18 @@ Done in earlier sessions.
 - 22 new frontend tests across MainView, PairCodingView, ExerciseConfigView
 - Full frontend suite: **235 passed**
 
+### Step 6 — "Start Again" for Pair Coding and Archive-Based "Clear Chat" for TA ✅
+
+**Frontend only**
+- `PairCodingView.tsx` — `handleStartAgain`: confirmation dialog → `archive_session` → `freshConvId` → clear local state → `join`; "Start Again" button (`.btn-secondary.start-again-btn`) in TopBar; TODO comment for step-7 summarization hook
+- `MainView.tsx` — `handleClearChat` rewritten as async archive-and-fresh-session flow: `archive_session` → `fetchActiveExercise` → `freshConvId` → clear local state → `join`; confirmation text updated; same TODO comment
+- 9 new frontend tests across PairCodingView (7) and MainView (3): archive_session sent, join sent with new conv_id, chat/code/terminal cleared, cancel is a no-op
+- Added top-level `afterEach` + `beforeEach` to PairCodingView.test.tsx to re-stub `fetch` after `vi.unstubAllGlobals()` calls
+- Full frontend suite: **244 passed**
+- Full backend suite: **163 passed** (no backend changes)
+
 ## Current Task 🔄
-(none — Step 5 complete)
+(none — Step 6 complete)
 
 ## Next Tasks 📋
 ...

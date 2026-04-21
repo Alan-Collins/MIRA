@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ServerMessage } from '../lib/protocol';
@@ -35,6 +35,16 @@ vi.mock('../lib/auth', () => ({
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
+
+// Re-stub fetch after any vi.unstubAllGlobals() call in individual tests.
+beforeEach(() => {
+  vi.stubGlobal('fetch', mockFetch);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.stubGlobal('fetch', mockFetch);
+});
 
 const MOCK_EXERCISE = {
   id: 1,
@@ -243,6 +253,101 @@ describe('PairCodingView — Run Code button', () => {
     await renderView();
     injectMessage(makeTerminalOutput([{ stream: 'stdout', text: '42' }]));
     expect(screen.getByText('42')).toBeInTheDocument();
+  });
+});
+
+describe('PairCodingView — Start Again', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  it('renders a Start Again button', async () => {
+    await renderView();
+    expect(screen.getByRole('button', { name: /start again/i })).toBeInTheDocument();
+  });
+
+  it('does nothing when confirm is cancelled', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('confirm', () => false);
+    await renderView();
+    mockSend.mockClear();
+    await user.click(screen.getByRole('button', { name: /start again/i }));
+    expect(mockSend).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('sends archive_session with current conv_id on confirm', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('confirm', () => true);
+    mockFetch.mockReturnValueOnce(makeExerciseResponse());
+    await renderView();
+    mockSend.mockClear();
+    await user.click(screen.getByRole('button', { name: /start again/i }));
+    await waitFor(() =>
+      expect(mockSend).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'archive_session', conv_id: 'pair-test-id', reason: 'student_reset' })
+      )
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it('sends join with new conv_id after confirming Start Again', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('confirm', () => true);
+    mockFetch.mockReturnValueOnce(makeExerciseResponse());
+    await renderView();
+    mockSend.mockClear();
+    await user.click(screen.getByRole('button', { name: /start again/i }));
+    await waitFor(() =>
+      expect(mockSend).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'join', conv_id: 'pair-test-id-fresh' })
+      )
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it('clears chat messages after confirming Start Again', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('confirm', () => true);
+    mockFetch.mockReturnValueOnce(makeExerciseResponse());
+    await renderView();
+    injectMessage({ type: 'chat_message', conv_id: 'pair-test-id', sender: 'Pair Coder', content: 'Hello student' });
+    expect(screen.getByText('Hello student')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /start again/i }));
+    await waitFor(() =>
+      expect(screen.queryByText('Hello student')).toBeNull()
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it('clears code panel after confirming Start Again', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('confirm', () => true);
+    mockFetch.mockReturnValueOnce(makeExerciseResponse());
+    await renderView();
+    injectMessage(makeCodeUpdate({ content: 'print("hello")' }));
+    expect(screen.getByRole('textbox', { name: /code/i })).toHaveValue('print("hello")');
+    await user.click(screen.getByRole('button', { name: /start again/i }));
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: /code/i })).toHaveValue('')
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it('clears terminal after confirming Start Again', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('confirm', () => true);
+    mockFetch.mockReturnValueOnce(makeExerciseResponse());
+    await renderView();
+    injectMessage(makeTerminalOutput([{ stream: 'stdout', text: 'terminal output line' }]));
+    expect(screen.getByText('terminal output line')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /start again/i }));
+    await waitFor(() =>
+      expect(screen.queryByText('terminal output line')).toBeNull()
+    );
+    vi.unstubAllGlobals();
   });
 });
 

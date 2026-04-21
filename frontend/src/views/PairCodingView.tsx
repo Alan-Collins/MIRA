@@ -120,6 +120,24 @@ export function PairCodingView() {
 
   const handleClearTerminal = () => setTermLines([]);
 
+  const handleStartAgain = async () => {
+    if (!confirm('Are you sure? Your current session will be archived and a new session will start.')) return;
+    // TODO(step7-roadmap): When session summarization is implemented, the archive
+    // step should also trigger an async summary job via the backend.
+    // See docs/prompts/summarize_session.md and docs/Roadmap.md step 7.
+    send({ type: 'archive_session', conv_id: convId, reason: 'student_reset' });
+    const freshEx = await fetchActiveExercise();
+    if (!freshEx) return;
+    const newConvId = freshConvId('pair_coding', freshEx);
+    setConvId(newConvId);
+    setExercise(freshEx);
+    history.clear();
+    setCodeValue('');
+    setCodeLanguage('python');
+    setTermLines([]);
+    send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
+  };
+
   const handleStartNewSession = async () => {
     const freshEx = await fetchActiveExercise();
     if (!freshEx) return;
@@ -157,6 +175,7 @@ export function PairCodingView() {
         </div>
       )}
       <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={() => navigate('user-home')}>
+        <button className="btn-secondary start-again-btn" onClick={handleStartAgain}>Start Again</button>
         <button className="btn-primary run-code-btn" onClick={handleRunCode}>Run</button>
       </TopBar>
       <div className="main">

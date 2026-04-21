@@ -218,15 +218,47 @@ describe('MainView — handleClearChat', () => {
     vi.resetModules();
   });
 
-  it('clears chat and sends chat_cleared when confirmed', async () => {
+  it('sends archive_session with current conv_id when confirmed', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('confirm', () => true);
     await renderMainView();
+    mockFetch.mockReturnValueOnce(makeExerciseResponse());
     injectMessage(makeServerChatMessage({ conv_id: 'main-test-id', content: 'some message' }));
     mockSend.mockClear();
     await user.click(screen.getByText('Clear chat'));
-    expect(mockSend).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'chat_cleared', conv_id: 'main-test-id' })
+    await waitFor(() =>
+      expect(mockSend).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'archive_session', conv_id: 'main-test-id', reason: 'student_reset' })
+      )
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it('sends join with new conv_id after clearing', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('confirm', () => true);
+    await renderMainView();
+    mockFetch.mockReturnValueOnce(makeExerciseResponse());
+    mockSend.mockClear();
+    await user.click(screen.getByText('Clear chat'));
+    await waitFor(() =>
+      expect(mockSend).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'join', conv_id: 'main-test-id-fresh' })
+      )
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it('clears chat panel after confirming Clear Chat', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('confirm', () => true);
+    await renderMainView();
+    mockFetch.mockReturnValueOnce(makeExerciseResponse());
+    injectMessage(makeServerChatMessage({ conv_id: 'main-test-id', content: 'should be gone' }));
+    expect(screen.getByText('should be gone')).toBeInTheDocument();
+    await user.click(screen.getByText('Clear chat'));
+    await waitFor(() =>
+      expect(screen.queryByText('should be gone')).toBeNull()
     );
     vi.unstubAllGlobals();
   });
