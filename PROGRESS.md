@@ -177,8 +177,28 @@ Done in earlier sessions.
 - 13 new frontend tests in `UserManagementView.test.tsx`
 - Full frontend suite: **270 passed**
 
+### Step 9 — Settings Page and Change Password ✅
+
+**Backend**
+- `POST /auth/change-password` endpoint (any authenticated user); validates current password (400 if wrong), enforces new password ≥ 8 chars (422), hashes and stores new password, returns 200 `{ message: "Password changed successfully" }`
+- `UserRepository.update_password()` method added
+- `ChangePasswordRequest` Pydantic model with `@field_validator` for min-length
+- 7 new backend tests in `test_change_password.py` — all pass
+- Full backend suite: **200 passed**
+
+**Frontend**
+- `navigate.ts` — `'settings'` added to `AppRoute`
+- `App.tsx` — `settings` case wired to `SettingsView`
+- `SettingsView.tsx` — two-panel layout (sidebar + main); "Account" category with Change Password form; client-side validation (length, match); success/error feedback; role-aware back navigation (user-home or manager-home)
+- `frontend/src/styles/settings.css` — settings layout styles using CSS custom properties
+- `frontend/src/styles/index.css` — imports `settings.css`
+- `UserHomeView.tsx` — Settings card added
+- `ManagerHomeView.tsx` — Settings card added
+- 11 new `SettingsView.test.tsx` tests + 2 new `UserHomeView.test.tsx` tests + 3 new `ManagerHomeView.test.tsx` tests
+- Full frontend suite: **285 passed**
+
 ## Current Task 🔄
-(none — Step 8 complete)
+(none — Step 9 complete)
 
 ## Next Tasks 📋
 

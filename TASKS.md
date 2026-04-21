@@ -1,16 +1,16 @@
 # Step 9 — Settings Page and Change Password
 
 ## Status
-🔄 In progress
+✅ Complete
 
 ## Tasks
 
-- [ ] Update TASKS.md for Step 9
-- [ ] Write backend tests for POST /auth/change-password (TDD red)
-- [ ] Implement POST /auth/change-password endpoint
-- [ ] Confirm backend tests pass (green)
-- [ ] Write frontend tests (TDD red)
-- [ ] Implement frontend: SettingsView, settings route, Settings cards on home pages
-- [ ] Confirm frontend tests pass (green)
-- [ ] Run full test suites and TypeScript build
-- [ ] Commit changes and update PROGRESS.md
+- [x] Update TASKS.md for Step 9
+- [x] Write backend tests for POST /auth/change-password (TDD red)
+- [x] Implement POST /auth/change-password endpoint
+- [x] Confirm backend tests pass (green) — 200 passed
+- [x] Write frontend tests (TDD red)
+- [x] Implement frontend: SettingsView, settings route, Settings cards on home pages
+- [x] Confirm frontend tests pass (green) — 285 passed
+- [x] Run full test suites and TypeScript build
+- [x] Commit changes and update PROGRESS.md
