@@ -1,0 +1,208 @@
+import { useEffect, useState } from 'react';
+import { getToken } from '../lib/auth';
+import { navigate } from '../lib/navigate';
+
+type UserRecord = {
+  username: string;
+  role: string;
+  created_at: string;
+};
+
+function authHeaders(): Record<string, string> {
+  return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
+}
+
+async function fetchUsers(): Promise<UserRecord[]> {
+  const resp = await fetch('/users', { headers: authHeaders() });
+  if (!resp.ok) throw new Error(`Failed to load users (${resp.status})`);
+  return resp.json();
+}
+
+export function UserManagementView() {
+  const [users, setUsers] = useState<UserRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // delete state
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // create form state
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [role, setRole] = useState<'user' | 'manager'>('user');
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  function loadUsers() {
+    setLoading(true);
+    fetchUsers()
+      .then((data) => { setUsers(data); setLoading(false); })
+      .catch((e: Error) => { setError(e.message); setLoading(false); });
+  }
+
+  useEffect(() => { loadUsers(); }, []);
+
+  async function handleDeleteConfirm() {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setDeleteTarget(null);
+    setDeleteError(null);
+
+    const resp = await fetch(`/users/${target}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    if (!resp.ok) {
+      const data = await resp.json();
+      setDeleteError(data.detail ?? 'Delete failed');
+      return;
+    }
+    loadUsers();
+  }
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setValidationError(null);
+    setCreateError(null);
+
+    if (username.length < 3) {
+      setValidationError('Username must be at least 3 characters');
+      return;
+    }
+    if (password.length < 8) {
+      setValidationError('Password must be at least 8 characters');
+      return;
+    }
+
+    const resp = await fetch('/users', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ username, password, role }),
+    });
+    if (!resp.ok) {
+      const data = await resp.json();
+      setCreateError(data.detail ?? 'Create failed');
+      return;
+    }
+    setUsername('');
+    setPassword('');
+    setRole('user');
+    loadUsers();
+  }
+
+  function formatDate(iso: string) {
+    return new Date(iso).toLocaleDateString();
+  }
+
+  return (
+    <div className="user-mgmt-view">
+      <header>
+        <h1>User Management</h1>
+        <button className="btn-secondary" onClick={() => navigate('manager-home')}>
+          ← Back to Manager Home
+        </button>
+      </header>
+
+      <main>
+        {/* User list */}
+        <section className="user-mgmt-section">
+          <h2>Accounts</h2>
+          {loading && <p className="muted">Loading…</p>}
+          {error && <p className="alert alert--error">{error}</p>}
+          {deleteError && <p className="alert alert--error">{deleteError}</p>}
+          {!loading && !error && (
+            <table className="user-table">
+              <thead>
+                <tr>
+                  <th>Username</th>
+                  <th>Role</th>
+                  <th>Created</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((u) => (
+                  <tr key={u.username}>
+                    <td>{u.username}</td>
+                    <td>
+                      <span className={`badge badge--${u.role}`}>{u.role}</span>
+                    </td>
+                    <td>{formatDate(u.created_at)}</td>
+                    <td>
+                      <button
+                        className="btn-danger btn-sm"
+                        onClick={() => { setDeleteTarget(u.username); setDeleteError(null); }}
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+
+        {/* Create user form */}
+        <section className="user-mgmt-section">
+          <h2>Create Account</h2>
+          <form className="user-create-form" onSubmit={handleCreate}>
+            <div className="form-field">
+              <label htmlFor="new-username">Username</label>
+              <input
+                id="new-username"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                autoComplete="off"
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="new-password">Password</label>
+              <input
+                id="new-password"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="new-role">Role</label>
+              <select
+                id="new-role"
+                value={role}
+                onChange={(e) => setRole(e.target.value as 'user' | 'manager')}
+              >
+                <option value="user">Student</option>
+                <option value="manager">Manager</option>
+              </select>
+            </div>
+            {validationError && <p className="alert alert--error">{validationError}</p>}
+            {createError && <p className="alert alert--error">{createError}</p>}
+            <button type="submit" className="btn-primary">Create Account</button>
+          </form>
+        </section>
+      </main>
+
+      {/* Delete confirmation dialog */}
+      {deleteTarget && (
+        <div className="modal-overlay" role="dialog" aria-modal="true">
+          <div className="modal">
+            <p>
+              Are you sure you want to delete the account for <strong>{deleteTarget}</strong>?
+              This cannot be undone.
+            </p>
+            <div className="modal-actions">
+              <button className="btn-danger" onClick={handleDeleteConfirm}>Confirm</button>
+              <button className="btn-secondary" onClick={() => { setDeleteTarget(null); setDeleteError(null); }}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

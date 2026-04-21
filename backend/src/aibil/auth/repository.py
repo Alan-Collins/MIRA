@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import aiosqlite
@@ -12,6 +13,13 @@ from .password import hash_password, verify_password
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+@dataclass
+class UserRecord:
+    username: str
+    role: str
+    created_at: str
 
 
 class UserRepository:
@@ -82,6 +90,32 @@ class UserRepository:
         ) as cur:
             rows = await cur.fetchall()
         return [User(id=r[0], username=r[1], role=r[2]) for r in rows]
+
+    async def list_all_users(self) -> list[UserRecord]:
+        async with self._conn.execute(
+            "SELECT username, role, created_at FROM users ORDER BY id"
+        ) as cur:
+            rows = await cur.fetchall()
+        return [UserRecord(username=r[0], role=r[1], created_at=r[2]) for r in rows]
+
+    async def get_user_record(self, username: str) -> UserRecord | None:
+        async with self._conn.execute(
+            "SELECT username, role, created_at FROM users WHERE username = ?",
+            (username,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return UserRecord(username=row[0], role=row[1], created_at=row[2])
+
+    async def delete_user(self, username: str) -> bool:
+        async with self._conn.execute(
+            "DELETE FROM users WHERE username = ?",
+            (username,),
+        ) as cur:
+            deleted = cur.rowcount > 0
+        await self._conn.commit()
+        return deleted
 
     async def update_role(self, user_id: int, role: str) -> None:
         await self._conn.execute(

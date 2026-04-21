@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .auth.repository import UserRepository
 from .auth.routes import router as auth_router
+from .auth.user_routes import router as user_router
 from .config import get_settings
 from .execution.subprocess_runner import SubprocessRunner
 from .exercise.routes import router as exercise_router
@@ -81,6 +82,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(lifespan=lifespan)
     app.include_router(auth_router)
+    app.include_router(user_router)
     app.include_router(exercise_router)
     app.include_router(ws_router)
 
