@@ -48,10 +48,28 @@ Done in earlier sessions.
 - Full backend suite: **120 passed**
 - Full frontend suite: **199 passed**
 
+### Step 5 — Deactivate Exercise Button ✅
+
+**Backend**
+- `POST /exercises/{id}/deactivate` endpoint (manager only); returns updated `ExerciseResponse` with `is_active=false`
+- Added `is_active` to `exercise_repository.update()` allowed fields
+
+**Frontend**
+- Deactivate button shown on active exercise cards in `ExerciseConfigView.tsx`; hidden for inactive exercises
+- `window.confirm` guard before calling `POST /exercises/{id}/deactivate`
+- Refreshes exercise list on success
+
+**Tests**
+- 5 new backend tests (success, idempotent, 404, 401, 403)
+- 5 new frontend tests (button visibility, API call, list refresh, cancel)
+- Tightened `/^activate$/i` regex in existing tests so they no longer match "Deactivate"
+- Full backend suite: **136 passed**
+- Full frontend suite: **205 passed**
+
 ## Current Task 🔄
-(none — step 4 complete)
+(none — step 5 complete)
 
 ## Next Tasks 📋
-5. Build the Supervisor Chat with conversation history
-6. Build the Manager interfaces
-7. Implement the summarization pipeline
+6. Build the Supervisor Chat with conversation history
+7. Build the Manager interfaces
+8. Implement the summarization pipeline
