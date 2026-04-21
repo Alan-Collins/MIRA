@@ -27,6 +27,7 @@ class Exercise:
     competence: str | None = None
     starter_code: str | None = None
     starter_code_language: str | None = None
+    allow_student_reset: bool = True
 
 
 def _row_to_exercise(row: tuple) -> Exercise:
@@ -44,6 +45,7 @@ def _row_to_exercise(row: tuple) -> Exercise:
         competence=row[10] if len(row) > 10 else None,
         starter_code=row[11] if len(row) > 11 else None,
         starter_code_language=row[12] if len(row) > 12 else None,
+        allow_student_reset=bool(row[13]) if len(row) > 13 else True,
     )
 
 
@@ -63,14 +65,15 @@ class ExerciseRepository:
         competence: str | None = None,
         starter_code: str | None = None,
         starter_code_language: str | None = None,
+        allow_student_reset: bool = True,
     ) -> Exercise:
         now = _now_iso()
         async with self._conn.execute(
             "INSERT INTO exercises"
             " (kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
-            "  mode, competence, starter_code, starter_code_language)"
-            " VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
-            (kind, title, description, manager_prompt, topics, now, now, mode, competence, starter_code, starter_code_language),
+            "  mode, competence, starter_code, starter_code_language, allow_student_reset)"
+            " VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)",
+            (kind, title, description, manager_prompt, topics, now, now, mode, competence, starter_code, starter_code_language, int(allow_student_reset)),
         ) as cur:
             row_id = cur.lastrowid
         await self._conn.commit()
@@ -81,7 +84,7 @@ class ExerciseRepository:
     async def get(self, exercise_id: int) -> Exercise | None:
         async with self._conn.execute(
             "SELECT id, kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
-            " mode, competence, starter_code, starter_code_language"
+            " mode, competence, starter_code, starter_code_language, allow_student_reset"
             " FROM exercises WHERE id = ?",
             (exercise_id,),
         ) as cur:
@@ -93,7 +96,7 @@ class ExerciseRepository:
     async def list_by_kind(self, kind: str) -> list[Exercise]:
         async with self._conn.execute(
             "SELECT id, kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
-            " mode, competence, starter_code, starter_code_language"
+            " mode, competence, starter_code, starter_code_language, allow_student_reset"
             " FROM exercises WHERE kind = ? ORDER BY id",
             (kind,),
         ) as cur:
@@ -101,7 +104,7 @@ class ExerciseRepository:
         return [_row_to_exercise(r) for r in rows]
 
     async def update(self, exercise_id: int, **fields) -> Exercise:
-        allowed = {"title", "description", "manager_prompt", "topics", "mode", "competence", "starter_code", "starter_code_language", "is_active"}
+        allowed = {"title", "description", "manager_prompt", "topics", "mode", "competence", "starter_code", "starter_code_language", "is_active", "allow_student_reset"}
         updates = {k: v for k, v in fields.items() if k in allowed}
         updates["updated_at"] = _now_iso()
         set_clause = ", ".join(f"{k} = ?" for k in updates)
@@ -134,7 +137,7 @@ class ExerciseRepository:
     async def get_active(self, kind: str) -> Exercise | None:
         async with self._conn.execute(
             "SELECT id, kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
-            " mode, competence, starter_code, starter_code_language"
+            " mode, competence, starter_code, starter_code_language, allow_student_reset"
             " FROM exercises WHERE kind = ? AND is_active = 1",
             (kind,),
         ) as cur:

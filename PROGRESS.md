@@ -138,7 +138,7 @@ Done in earlier sessions.
 (none — Step 6 complete)
 
 ## Next Tasks 📋
-...
+
 8. Build the Supervisor Chat with conversation history
 8. Build the Manager interfaces
 9. Implement the summarization pipeline

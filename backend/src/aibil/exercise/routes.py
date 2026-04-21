@@ -26,6 +26,7 @@ class ExerciseResponse(BaseModel):
     competence: str | None = None
     starter_code: str | None = None
     starter_code_language: str | None = None
+    allow_student_reset: bool = True
 
     @classmethod
     def from_exercise(cls, ex: Exercise) -> "ExerciseResponse":
@@ -43,6 +44,7 @@ class ExerciseResponse(BaseModel):
             competence=ex.competence,
             starter_code=ex.starter_code,
             starter_code_language=ex.starter_code_language,
+            allow_student_reset=ex.allow_student_reset,
         )
 
 
@@ -56,6 +58,7 @@ class CreateExerciseRequest(BaseModel):
     competence: str | None = None
     starter_code: str | None = None
     starter_code_language: str | None = None
+    allow_student_reset: bool = True
 
 
 class UpdateExerciseRequest(BaseModel):
@@ -67,6 +70,7 @@ class UpdateExerciseRequest(BaseModel):
     competence: str | None = None
     starter_code: str | None = None
     starter_code_language: str | None = None
+    allow_student_reset: bool | None = None
 
 
 def _exercise_repo(request: Request):
@@ -98,6 +102,7 @@ async def create_exercise(
         competence=body.competence,
         starter_code=body.starter_code,
         starter_code_language=body.starter_code_language,
+        allow_student_reset=body.allow_student_reset,
     )
     return ExerciseResponse.from_exercise(ex)
 

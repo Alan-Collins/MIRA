@@ -48,6 +48,7 @@ class SqliteRepository:
             "ALTER TABLE sessions ADD COLUMN exercise_id INTEGER",
             "ALTER TABLE sessions ADD COLUMN archived INTEGER DEFAULT 0",
             "ALTER TABLE sessions ADD COLUMN archive_reason TEXT",
+            "ALTER TABLE exercises ADD COLUMN allow_student_reset INTEGER DEFAULT 1",
         ]:
             try:
                 await self._db.execute(stmt)

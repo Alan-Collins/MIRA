@@ -19,7 +19,7 @@ The layout must be designed for future extensibility — more categories (e.g., 
 
 ## First step
 
-Create a `TASKS.md` file in the project root to track your progress.
+Create a `TASKS.md` file in the project root to track your progress. Whenever you update your todo list you **MUST** also update `TASKS.md`.
 
 ---
 

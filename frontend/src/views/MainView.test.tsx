@@ -413,3 +413,48 @@ describe('MainView — exercise_reset modal', () => {
     );
   });
 });
+
+describe('MainView — allow_student_reset', () => {
+  beforeEach(() => {
+    mockFetch.mockClear();
+    mockSend.mockClear();
+    vi.resetModules();
+  });
+
+  async function renderWithReset(allow_student_reset: boolean) {
+    const exercise = { ...MOCK_EXERCISE, allow_student_reset };
+    mockFetch.mockReturnValueOnce(
+      Promise.resolve({ ok: true, json: () => Promise.resolve(exercise) })
+    );
+    const { MainView } = await import('./MainView');
+    render(<MainView />);
+    await waitFor(() => screen.getByRole('textbox'));
+  }
+
+  it('Clear Chat button is enabled when allow_student_reset is true', async () => {
+    await renderWithReset(true);
+    const btn = screen.getByRole('button', { name: /clear chat/i });
+    expect(btn).not.toBeDisabled();
+  });
+
+  it('Clear Chat button is disabled when allow_student_reset is false', async () => {
+    await renderWithReset(false);
+    const btn = screen.getByRole('button', { name: /clear chat/i });
+    expect(btn).toBeDisabled();
+  });
+
+  it('disabled Clear Chat button has the manager tooltip as title', async () => {
+    await renderWithReset(false);
+    const btn = screen.getByRole('button', { name: /clear chat/i });
+    expect(btn).toHaveAttribute(
+      'title',
+      'This option has been turned off for this exercise by the exercise manager.'
+    );
+  });
+
+  it('enabled Clear Chat button has no title attribute', async () => {
+    await renderWithReset(true);
+    const btn = screen.getByRole('button', { name: /clear chat/i });
+    expect(btn).not.toHaveAttribute('title');
+  });
+});

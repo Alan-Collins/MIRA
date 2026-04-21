@@ -22,7 +22,7 @@ Students have no way to reset their conversation when this setting is off.
 
 ## First step
 
-Create a `TASKS.md` file in the project root to track your progress.
+Create a `TASKS.md` file in the project root to track your progress. Whenever you update your todo list you **MUST** also update `TASKS.md`.
 
 ---
 

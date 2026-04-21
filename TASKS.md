@@ -1,14 +1,12 @@
-# Step 6 — "Start Again" for Pair Coding and Archive-Based "Clear Chat" for TA
+# Step 7 — Manager Control of Student Reset
 
 ## Tasks
 
-- [ ] Write failing tests for PairCodingView "Start Again" button
-- [ ] Write failing tests for MainView updated "Clear Chat" behavior
-- [ ] Confirm tests are red
-- [ ] Implement "Start Again" button in PairCodingView
-- [ ] Implement archive-based "Clear Chat" in MainView
-- [ ] Confirm all tests pass (new + regression)
-- [ ] Update PROGRESS.md
-
-## Status
-In progress.
+- [x] Create TASKS.md
+- [ ] Write backend tests (TDD red phase)
+- [ ] Implement backend changes (migration, dataclass, routes)
+- [ ] Verify backend tests pass (green phase)
+- [ ] Write frontend tests (TDD red phase)
+- [ ] Implement frontend changes (types, views, form)
+- [ ] Verify frontend tests pass (green phase)
+- [ ] Update PROGRESS.md and commit

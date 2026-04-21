@@ -14,7 +14,7 @@ Allow managers to **create**, **list**, and **delete** student accounts from wit
 
 ## First step
 
-Create a `TASKS.md` file in the project root to track your progress.
+Create a `TASKS.md` file in the project root to track your progress. Whenever you update your todo list you **MUST** also update `TASKS.md`.
 
 ---
 
