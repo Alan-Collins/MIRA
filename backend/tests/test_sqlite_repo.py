@@ -53,6 +53,62 @@ async def test_get_session_missing(repo: SqliteRepository) -> None:
     assert await repo.get_session("nope") is None
 
 
+# ---------------------------------------------------------------------------
+# Session archiving methods
+# ---------------------------------------------------------------------------
+
+
+async def test_set_session_exercise_updates_exercise_id(repo: SqliteRepository) -> None:
+    await repo.ensure_session("main-a", kind="student", parent_conv_id=None)
+    await repo.set_session_exercise("main-a", 42)
+    s = await repo.get_session("main-a")
+    assert s is not None
+    assert s.exercise_id == 42
+
+
+async def test_archive_session_sets_archived_and_reason(repo: SqliteRepository) -> None:
+    await repo.ensure_session("main-a", kind="student", parent_conv_id=None)
+    await repo.archive_session("main-a", "student_reset")
+    s = await repo.get_session("main-a")
+    assert s is not None
+    assert s.archived is True
+    assert s.archive_reason == "student_reset"
+
+
+async def test_get_active_sessions_for_exercise_returns_non_archived(repo: SqliteRepository) -> None:
+    await repo.ensure_session("main-a", kind="student", parent_conv_id=None)
+    await repo.ensure_session("main-b", kind="student", parent_conv_id=None)
+    await repo.set_session_exercise("main-a", 5)
+    await repo.set_session_exercise("main-b", 5)
+    sessions = await repo.get_active_sessions_for_exercise(5)
+    conv_ids = {s.conv_id for s in sessions}
+    assert "main-a" in conv_ids
+    assert "main-b" in conv_ids
+
+
+async def test_get_active_sessions_for_exercise_excludes_archived(repo: SqliteRepository) -> None:
+    await repo.ensure_session("main-a", kind="student", parent_conv_id=None)
+    await repo.ensure_session("main-b", kind="student", parent_conv_id=None)
+    await repo.set_session_exercise("main-a", 7)
+    await repo.set_session_exercise("main-b", 7)
+    await repo.archive_session("main-a", "student_reset")
+    sessions = await repo.get_active_sessions_for_exercise(7)
+    conv_ids = {s.conv_id for s in sessions}
+    assert "main-a" not in conv_ids
+    assert "main-b" in conv_ids
+
+
+async def test_session_fields_fully_populated_after_archive(repo: SqliteRepository) -> None:
+    await repo.ensure_session("main-a", kind="student", parent_conv_id=None)
+    await repo.set_session_exercise("main-a", 10)
+    await repo.archive_session("main-a", "exercise_edit")
+    s = await repo.get_session("main-a")
+    assert s is not None
+    assert s.exercise_id == 10
+    assert s.archived is True
+    assert s.archive_reason == "exercise_edit"
+
+
 async def test_connect_migrates_existing_sessions_table(tmp_path: Path) -> None:
     # Simulate a pre-Step-3 database: sessions table without user_id column
     import aiosqlite

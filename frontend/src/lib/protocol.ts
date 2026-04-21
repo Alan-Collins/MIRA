@@ -33,7 +33,13 @@ export interface RunCodeRequest {
   code: CodePayload;
 }
 
-export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared | RunCodeRequest;
+export type ArchiveSession = {
+  type: 'archive_session';
+  conv_id: string;
+  reason?: string;
+};
+
+export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared | RunCodeRequest | ArchiveSession;
 
 export interface HistoryMessage {
   role: Role;

@@ -9,6 +9,7 @@ from ..orchestration.chat_service import ChatService
 from .connection_manager import ConnectionManager
 from .protocol import (
     CLIENT_MESSAGE,
+    ArchiveSession,
     ChatCleared,
     ClientChatMessage,
     JoinMessage,
@@ -58,6 +59,10 @@ class WSHandler:
                 content=msg.code.content,
                 args=msg.code.args,
             )
+            return None
+
+        if isinstance(msg, ArchiveSession):
+            await self._chat.on_archive_session(msg.conv_id, msg.reason)
             return None
 
         logger.warning("unexpected client message type: %r", msg)

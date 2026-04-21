@@ -81,8 +81,30 @@ Done in earlier sessions.
 - 4 new frontend tests (no `[CODE CHANGE]` entry on outgoing code send; normal chat message IS shown; `[CODE CHANGE]` filtered from snapshot; non-code-change snapshot messages not filtered)
 - Full frontend suite: **213 passed**
 
+### Step 4b — Session Archiving Infrastructure ✅
+
+**Backend**
+- DB migrations: `exercise_id`, `archived`, `archive_reason` columns on `sessions` table
+- `Session` dataclass updated with new fields and defaults
+- `ConversationRepository` protocol extended with `set_session_exercise`, `archive_session`, `get_active_sessions_for_exercise`
+- `SqliteRepository`: three new methods; `get_session` and `ensure_session` return fully-populated `Session` objects
+- `ChatService.on_join`: records `exercise_id` on the session when an active exercise exists (for both `student` and `pair_coder` kinds)
+- `ChatService.on_chat_cleared`: archives the session (`student_reset`) instead of deleting messages; still emits `TerminalClear` + `CodeClear`
+- `ChatService.on_archive_session`: new method; archives session and cleans up in-memory state
+- `protocol.py`: `ArchiveSession` client message added to `ClientMessage` union
+- `ws/handler.py`: dispatches `ArchiveSession` → `chat_service.on_archive_session()`
+
+**Frontend**
+- `protocol.ts`: `ArchiveSession` type added to `ClientMessage` union
+
+**Tests**
+- 5 new `test_sqlite_repo.py` tests for new repository methods
+- 12 new `test_chat_service_archive.py` tests for `on_chat_cleared`, `on_join`, `on_archive_session`
+- Full backend suite: **152 passed**
+- Full frontend suite: **213 passed**
+
 ## Current Task 🔄
-(none — step 7 complete)
+(none — step 4b complete)
 
 ## Next Tasks 📋
 ...

@@ -49,8 +49,14 @@ class RunCodeRequest(BaseModel):
     code: CodePayload
 
 
+class ArchiveSession(BaseModel):
+    type: Literal["archive_session"] = "archive_session"
+    conv_id: str
+    reason: str = "student_reset"
+
+
 ClientMessage = Annotated[
-    Union[JoinMessage, ClientChatMessage, ChatCleared, RunCodeRequest],
+    Union[JoinMessage, ClientChatMessage, ChatCleared, RunCodeRequest, ArchiveSession],
     Field(discriminator="type"),
 ]
 CLIENT_MESSAGE: TypeAdapter = TypeAdapter(ClientMessage)

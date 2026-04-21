@@ -17,9 +17,12 @@ class Message:
 class Session:
     conv_id: str
     kind: str
-    parent_conv_id: str | None
-    created_at: str
+    parent_conv_id: str | None = None
     user_id: str | None = None
+    created_at: str = ""
+    exercise_id: int | None = None
+    archived: bool = False
+    archive_reason: str | None = None
 
 
 class ConversationRepository(Protocol):
@@ -30,3 +33,6 @@ class ConversationRepository(Protocol):
     async def clear_messages(self, conv_id: str) -> None: ...
     async def save_code_snapshot(self, conv_id: str, language: str, content: str) -> None: ...
     async def get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None: ...
+    async def set_session_exercise(self, conv_id: str, exercise_id: int) -> None: ...
+    async def archive_session(self, conv_id: str, reason: str) -> None: ...
+    async def get_active_sessions_for_exercise(self, exercise_id: int) -> list[Session]: ...

@@ -45,6 +45,9 @@ class SqliteRepository:
             "ALTER TABLE exercises ADD COLUMN competence TEXT",
             "ALTER TABLE exercises ADD COLUMN starter_code TEXT",
             "ALTER TABLE exercises ADD COLUMN starter_code_language TEXT",
+            "ALTER TABLE sessions ADD COLUMN exercise_id INTEGER",
+            "ALTER TABLE sessions ADD COLUMN archived INTEGER DEFAULT 0",
+            "ALTER TABLE sessions ADD COLUMN archive_reason TEXT",
         ]:
             try:
                 await self._db.execute(stmt)
@@ -84,13 +87,50 @@ class SqliteRepository:
 
     async def get_session(self, conv_id: str) -> Session | None:
         async with self._conn.execute(
-            "SELECT conv_id, kind, parent_conv_id, user_id, created_at FROM sessions WHERE conv_id = ?",
+            "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
+            " exercise_id, archived, archive_reason"
+            " FROM sessions WHERE conv_id = ?",
             (conv_id,),
         ) as cur:
             row = await cur.fetchone()
         if row is None:
             return None
-        return Session(conv_id=row[0], kind=row[1], parent_conv_id=row[2], user_id=row[3], created_at=row[4])
+        return Session(
+            conv_id=row[0], kind=row[1], parent_conv_id=row[2], user_id=row[3],
+            created_at=row[4], exercise_id=row[5],
+            archived=bool(row[6]), archive_reason=row[7],
+        )
+
+    async def set_session_exercise(self, conv_id: str, exercise_id: int) -> None:
+        await self._conn.execute(
+            "UPDATE sessions SET exercise_id = ? WHERE conv_id = ?",
+            (exercise_id, conv_id),
+        )
+        await self._conn.commit()
+
+    async def archive_session(self, conv_id: str, reason: str) -> None:
+        await self._conn.execute(
+            "UPDATE sessions SET archived = 1, archive_reason = ? WHERE conv_id = ?",
+            (reason, conv_id),
+        )
+        await self._conn.commit()
+
+    async def get_active_sessions_for_exercise(self, exercise_id: int) -> list[Session]:
+        async with self._conn.execute(
+            "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
+            " exercise_id, archived, archive_reason"
+            " FROM sessions WHERE exercise_id = ? AND archived = 0",
+            (exercise_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            Session(
+                conv_id=r[0], kind=r[1], parent_conv_id=r[2], user_id=r[3],
+                created_at=r[4], exercise_id=r[5],
+                archived=bool(r[6]), archive_reason=r[7],
+            )
+            for r in rows
+        ]
 
     async def list_messages(self, conv_id: str) -> list[Message]:
         async with self._conn.execute(

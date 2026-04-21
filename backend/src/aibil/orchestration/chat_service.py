@@ -73,9 +73,15 @@ class ChatService:
         kind = kind_for_conv_id(conv_id)
         await self._repo.ensure_session(conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id)
         if kind == "student" and self._exercise_repo is not None:
-            self._session_exercise[conv_id] = await self._exercise_repo.get_active("ta_office_hours")
+            exercise = await self._exercise_repo.get_active("ta_office_hours")
+            self._session_exercise[conv_id] = exercise
+            if exercise is not None:
+                await self._repo.set_session_exercise(conv_id, exercise.id)
         elif kind == "pair_coder" and self._exercise_repo is not None:
-            self._session_exercise[conv_id] = await self._exercise_repo.get_active("pair_coding")
+            exercise = await self._exercise_repo.get_active("pair_coding")
+            self._session_exercise[conv_id] = exercise
+            if exercise is not None:
+                await self._repo.set_session_exercise(conv_id, exercise.id)
         stored = await self._repo.list_messages(conv_id)
         snapshot = HistorySnapshot(
             conv_id=conv_id,
@@ -102,10 +108,17 @@ class ChatService:
                 )
 
     async def on_chat_cleared(self, *, conv_id: str) -> None:
-        await self._repo.clear_messages(conv_id)
-        self._code_state.pop(conv_id, None)
+        # TODO(step7-roadmap): When session summarization is implemented, trigger an
+        # async summary job here before archiving. See docs/prompts/summarize_session.md.
+        await self._repo.archive_session(conv_id, "student_reset")
         await self._broadcast(conv_id, TerminalClear())
         await self._broadcast(conv_id, CodeClear())
+
+    async def on_archive_session(self, conv_id: str, reason: str) -> None:
+        await self._repo.archive_session(conv_id, reason)
+        self._code_state.pop(conv_id, None)
+        self._session_exercise.pop(conv_id, None)
+        # TODO(step7-roadmap): trigger summary job here.
 
     async def on_chat_message(self, *, conv_id: str, content: str) -> None:
         kind = kind_for_conv_id(conv_id)
