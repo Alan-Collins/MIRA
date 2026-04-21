@@ -161,3 +161,17 @@ async def activate_exercise(
     ex = await repo.get(exercise_id)
     assert ex is not None
     return ExerciseResponse.from_exercise(ex)
+
+
+@router.post("/{exercise_id}/deactivate", response_model=ExerciseResponse)
+async def deactivate_exercise(
+    exercise_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> ExerciseResponse:
+    repo = _exercise_repo(request)
+    existing = await repo.get(exercise_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    ex = await repo.update(exercise_id, is_active=False)
+    return ExerciseResponse.from_exercise(ex)

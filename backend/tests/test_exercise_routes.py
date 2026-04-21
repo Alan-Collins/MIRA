@@ -313,6 +313,66 @@ def test_delete_exercise_requires_manager(client: TestClient):
     assert resp.status_code == 403
 
 
+# ---------------------------------------------------------------------------
+# POST /exercises/{id}/deactivate (manager only)
+# ---------------------------------------------------------------------------
+
+def test_deactivate_exercise_success(client: TestClient):
+    token = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "Ex"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["id"]
+    # Activate it first so is_active is True
+    client.post(f"/exercises/{ex_id}/activate", headers={"Authorization": f"Bearer {token}"})
+    resp = client.post(
+        f"/exercises/{ex_id}/deactivate",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["is_active"] is False
+
+
+def test_deactivate_exercise_idempotent(client: TestClient):
+    token = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "Ex"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["id"]
+    # Exercise starts inactive — deactivating again should still succeed
+    resp = client.post(
+        f"/exercises/{ex_id}/deactivate",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["is_active"] is False
+
+
+def test_deactivate_exercise_not_found(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises/9999/deactivate",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 404
+
+
+def test_deactivate_exercise_unauthenticated(client: TestClient):
+    resp = client.post("/exercises/1/deactivate")
+    assert resp.status_code == 401
+
+
+def test_deactivate_exercise_non_manager(client: TestClient):
+    token = _user_token(client)
+    resp = client.post(
+        "/exercises/1/deactivate",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 403
+
+
 def test_partial_update_does_not_erase_unset_fields(client: TestClient):
     token = _manager_token(client)
     ex_id = client.post(

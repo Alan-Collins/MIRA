@@ -101,7 +101,7 @@ class ExerciseRepository:
         return [_row_to_exercise(r) for r in rows]
 
     async def update(self, exercise_id: int, **fields) -> Exercise:
-        allowed = {"title", "description", "manager_prompt", "topics", "mode", "competence", "starter_code", "starter_code_language"}
+        allowed = {"title", "description", "manager_prompt", "topics", "mode", "competence", "starter_code", "starter_code_language", "is_active"}
         updates = {k: v for k, v in fields.items() if k in allowed}
         updates["updated_at"] = _now_iso()
         set_clause = ", ".join(f"{k} = ?" for k in updates)

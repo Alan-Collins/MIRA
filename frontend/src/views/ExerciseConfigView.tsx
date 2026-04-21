@@ -149,6 +149,20 @@ export function ExerciseConfigView() {
     }
   }
 
+  async function handleDeactivate(ex: Exercise) {
+    if (!window.confirm(`Deactivate "${ex.title}"? Students won't be able to start new sessions.`)) return;
+    const resp = await fetch(`/exercises/${ex.id}/deactivate`, { method: 'POST', headers: authHeaders() });
+    if (!resp.ok) {
+      setError(`Deactivate failed (${resp.status})`);
+      return;
+    }
+    try {
+      setExercises(await fetchExercises(activeTab));
+    } catch (e: unknown) {
+      setError((e as Error).message);
+    }
+  }
+
   if (loading) return <div>Loading…</div>;
 
   return (
@@ -281,6 +295,9 @@ export function ExerciseConfigView() {
                 <div className="exercise-card__actions">
                   {!ex.is_active && (
                     <button className="btn-primary" onClick={() => handleActivate(ex)}>Activate</button>
+                  )}
+                  {ex.is_active && (
+                    <button className="btn-secondary" onClick={() => handleDeactivate(ex)}>Deactivate</button>
                   )}
                   <button className="btn-secondary" onClick={() => openEdit(ex)}>Edit</button>
                   <button className="btn-danger" onClick={() => setDeleteTarget(ex)}>Delete</button>

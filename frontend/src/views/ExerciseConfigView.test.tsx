@@ -142,11 +142,11 @@ describe('ExerciseConfigView — activate', () => {
     mockFetch.mockReturnValueOnce(makeResponse([EXERCISES[0], activated]));
     await renderView();
     await waitFor(() => screen.getByText('Bash Basics'));
-    const activateButtons = screen.getAllByRole('button', { name: /activate/i });
+    const activateButtons = screen.getAllByRole('button', { name: /^activate$/i });
     await user.click(activateButtons[0]);
     await waitFor(() => {
       const activateCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
-        url.includes('/activate') && opts.method === 'POST'
+        url.includes('/activate') && !url.includes('/deactivate') && opts.method === 'POST'
       );
       expect(activateCall).toBeDefined();
       expect(activateCall![0]).toContain('/exercises/2/activate');
@@ -230,6 +230,77 @@ describe('ExerciseConfigView — delete flow', () => {
   });
 });
 
+describe('ExerciseConfigView — deactivate', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('shows Deactivate button for active exercises', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    // EXERCISES[0] is active — should have Deactivate
+    const card = screen.getByText('Intro Python').closest('li')!;
+    expect(within(card).getByRole('button', { name: /deactivate/i })).toBeInTheDocument();
+  });
+
+  it('does not show Deactivate button for inactive exercises', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Bash Basics'));
+    // EXERCISES[1] is inactive — must not have Deactivate
+    const card = screen.getByText('Bash Basics').closest('li')!;
+    expect(within(card).queryByRole('button', { name: /deactivate/i })).not.toBeInTheDocument();
+  });
+
+  it('calls POST /exercises/{id}/deactivate when Deactivate is confirmed', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    const deactivated = { ...EXERCISES[0], is_active: false };
+    mockFetch.mockReturnValueOnce(makeResponse(deactivated));
+    mockFetch.mockReturnValueOnce(makeResponse([deactivated, EXERCISES[1]]));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await user.click(screen.getByRole('button', { name: /deactivate/i }));
+    await waitFor(() => {
+      const deactivateCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
+        url.includes('/exercises/1/deactivate') && opts.method === 'POST'
+      );
+      expect(deactivateCall).toBeDefined();
+    });
+  });
+
+  it('refreshes the exercise list after deactivation', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    const deactivated = { ...EXERCISES[0], is_active: false };
+    mockFetch.mockReturnValueOnce(makeResponse(deactivated));
+    mockFetch.mockReturnValueOnce(makeResponse([deactivated, EXERCISES[1]]));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await user.click(screen.getByRole('button', { name: /deactivate/i }));
+    await waitFor(() => {
+      // After refresh, EXERCISES[0] is now inactive so its Deactivate button is gone
+      const card = screen.getByText('Intro Python').closest('li')!;
+      expect(within(card).queryByRole('button', { name: /deactivate/i })).not.toBeInTheDocument();
+    });
+  });
+
+  it('does not call API when deactivation is cancelled', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await user.click(screen.getByRole('button', { name: /deactivate/i }));
+    // Only the initial GET should have fired
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('ExerciseConfigView — tab switching', () => {
   beforeEach(() => {
     mockFetch.mockReset();
@@ -285,7 +356,7 @@ describe('ExerciseConfigView — error handling', () => {
     mockFetch.mockReturnValueOnce(makeResponse({ detail: 'Not found' }, false, 404));
     await renderView();
     await waitFor(() => screen.getByText('Bash Basics'));
-    const activateButtons = screen.getAllByRole('button', { name: /activate/i });
+    const activateButtons = screen.getAllByRole('button', { name: /^activate$/i });
     await user.click(activateButtons[0]);
     await waitFor(() =>
       expect(screen.getByText(/activate failed/i)).toBeInTheDocument()
