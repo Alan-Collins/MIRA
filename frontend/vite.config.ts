@@ -10,6 +10,7 @@ export default defineConfig({
     proxy: {
       '/auth': BACKEND,
       '/exercises': BACKEND,
+      '/users': BACKEND,
     },
   },
   test: {

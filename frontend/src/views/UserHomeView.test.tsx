@@ -32,13 +32,13 @@ describe('UserHomeView — Settings card', () => {
   });
 
   it('renders a Settings card', async () => {
-    mockFetch.mockReturnValue(makeResponse(null));
+    mockFetch.mockReturnValue(new Promise(() => {}));
     await renderView();
     expect(screen.getByText(/settings/i)).toBeInTheDocument();
   });
 
   it('navigates to settings route when Settings card is clicked', async () => {
-    mockFetch.mockReturnValue(makeResponse(null));
+    mockFetch.mockReturnValue(new Promise(() => {}));
     await renderView();
 
     const settingsCard = screen.getByText(/^settings$/i).closest('[role="button"]');
@@ -55,9 +55,7 @@ describe('UserHomeView — TA card loading state', () => {
   });
 
   it('does not show "Not currently active." badge while fetch is in flight', async () => {
-    // TA fetch never resolves; pair fetch resolves null
-    mockFetch.mockReturnValueOnce(new Promise(() => {}));
-    mockFetch.mockReturnValueOnce(makeResponse(null));
+    mockFetch.mockReturnValue(new Promise(() => {}));
     await renderView();
     expect(screen.queryByText(/not currently active/i)).not.toBeInTheDocument();
   });
