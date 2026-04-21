@@ -8,6 +8,7 @@ import { MainView } from './views/MainView';
 import { SupervisorView } from './views/SupervisorView';
 import { ExerciseConfigView } from './views/ExerciseConfigView';
 import { PairCodingView } from './views/PairCodingView';
+import { UserManagementView } from './views/UserManagementView';
 
 function getInitialRoute(): AppRoute {
   const isPopup = new URLSearchParams(window.location.search).get('popup') === '1';
@@ -39,6 +40,7 @@ export default function App() {
     case 'ta-office-hours': return <MainView />;
     case 'pair-coding': return <PairCodingView />;
     case 'exercise-config': return <ExerciseConfigView />;
+    case 'user-management': return <UserManagementView />;
     default: return <LoginView />;
   }
 }

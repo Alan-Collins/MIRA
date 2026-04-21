@@ -19,10 +19,13 @@ export function ManagerHomeView() {
       <main>
         <h2>Manager tools</h2>
         <div className="card-grid">
-          <div className="card card--inactive" aria-disabled="true">
-            <h3>System Configuration</h3>
-            <p>Configure system-wide settings and defaults.</p>
-            <span className="badge">Coming soon</span>
+          <div
+            className="card card--active"
+            role="button"
+            onClick={() => navigate('user-management')}
+          >
+            <h3>User Management</h3>
+            <p>Create, view, and delete student and manager accounts.</p>
           </div>
 
           <div

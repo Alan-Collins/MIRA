@@ -11,8 +11,9 @@ from fastapi.testclient import TestClient
 @pytest.fixture
 def client(tmp_path: Path):
     import os
-    os.environ.setdefault("ANTHROPIC_API_KEY", "test-key")
-    os.environ.setdefault("AIBIL_JWT_SECRET", "test-secret-for-testing-only")
+    os.environ["ANTHROPIC_API_KEY"] = "test-key"
+    os.environ["AIBIL_JWT_SECRET"] = "test-secret-for-testing-only"
+    os.environ["AIBIL_DB_PATH"] = str(tmp_path / "test.sqlite")
 
     from aibil.config import get_settings
     get_settings.cache_clear()
@@ -23,6 +24,7 @@ def client(tmp_path: Path):
         yield c
 
     get_settings.cache_clear()
+    del os.environ["AIBIL_DB_PATH"]
 
 
 def manager_token(client: TestClient) -> str:

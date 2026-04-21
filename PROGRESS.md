@@ -155,8 +155,30 @@ Done in earlier sessions.
 - 13 new frontend tests across MainView, PairCodingView, ExerciseConfigView
 - Full frontend suite: **257 passed**
 
+### Step 8 — User Management (Create, List, Delete) ✅
+
+**Backend**
+- `UserRecord` dataclass (`username`, `role`, `created_at`) in `auth/repository.py`
+- Three new `UserRepository` methods: `list_all_users()`, `get_user_record()`, `delete_user()`
+- New `backend/src/aibil/auth/user_routes.py` router (prefix `/users`):
+  - `GET /users` — list all users (no passwords), manager only
+  - `POST /users` — create user with Pydantic validation (username ≥ 3 chars, alphanumeric+underscore; password ≥ 8 chars; role must be `"user"` or `"manager"`); returns 201; 409 on duplicate
+  - `DELETE /users/{username}` — delete user; 204 on success; 404 if not found; 400 if deleting own account
+- Router registered in `server.py`
+- 21 new backend tests in `test_user_management.py` (all endpoints, all error paths, auth/role checks)
+- Full backend suite: **193 passed**
+
+**Frontend**
+- `UserManagementView.tsx` — user list table (Username, Role, Created, Actions) with Delete button and confirmation dialog; Create Account form with client-side validation, inline error on 409, form cleared on success
+- `frontend/src/styles/user-management.css` — view layout, table styles, form styles, role badge variants
+- `navigate.ts` — `'user-management'` added to `AppRoute`
+- `App.tsx` — `user-management` case wired to `UserManagementView`
+- `ManagerHomeView.tsx` — "System Configuration" coming-soon card replaced with live "User Management" card
+- 13 new frontend tests in `UserManagementView.test.tsx`
+- Full frontend suite: **270 passed**
+
 ## Current Task 🔄
-(none — Step 7 complete)
+(none — Step 8 complete)
 
 ## Next Tasks 📋
 

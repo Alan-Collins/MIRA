@@ -49,10 +49,11 @@ describe('UserManagementView — user list', () => {
     mockFetch.mockReturnValueOnce(makeResponse(USERS));
     await renderView();
     await waitFor(() => screen.getByText('alice'));
-    expect(screen.getByText(/username/i)).toBeInTheDocument();
-    expect(screen.getByText(/role/i)).toBeInTheDocument();
-    expect(screen.getByText(/created/i)).toBeInTheDocument();
-    expect(screen.getByText(/actions/i)).toBeInTheDocument();
+    const table = screen.getByRole('table');
+    expect(within(table).getAllByText(/username/i).length).toBeGreaterThan(0);
+    expect(within(table).getAllByText(/role/i).length).toBeGreaterThan(0);
+    expect(within(table).getAllByText(/created/i).length).toBeGreaterThan(0);
+    expect(within(table).getAllByText(/actions/i).length).toBeGreaterThan(0);
   });
 
   it('calls GET /users with Bearer token', async () => {
