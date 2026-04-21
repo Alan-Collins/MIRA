@@ -13,3 +13,7 @@ To kill both at once:
 If you want to verify what's running first:
 
 `pgrep -a -f 'uvicorn aibil.server'; pgrep -a -f 'vite'`
+
+If you want to wipe the database, remove the file
+
+`rm /home/alan/AIBiL_learn/backend/aibil.sqlite`
