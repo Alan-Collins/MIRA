@@ -1,0 +1,27 @@
+- generic [ref=e2]:
+  - generic [ref=e300]:
+    - generic [ref=e301]:
+      - text: AIBiL
+      - generic [ref=e302]: Learn
+    - button "Run" [ref=e303] [cursor=pointer]
+    - generic [ref=e306]: connected
+  - generic [ref=e307]:
+    - generic [ref=e308]:
+      - generic [ref=e309]:
+        - generic [ref=e310]:
+          - generic [ref=e311]: Code
+          - generic [ref=e312]: solution.py
+        - textbox "code editor" [ref=e314]
+      - generic [ref=e315]:
+        - generic [ref=e316]:
+          - generic [ref=e317]: Output
+          - button "clear" [ref=e318] [cursor=pointer]
+        - generic [ref=e320]: No output yet — run some code to see results here.
+    - generic [ref=e321]:
+      - generic [ref=e322]:
+        - generic [ref=e323]: Chat
+        - generic [ref=e324]: "conv: pair-6ezaod1"
+      - generic [ref=e326]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [ref=e327]
+        - button "Send" [disabled] [ref=e328]:
+          - img [ref=e329]

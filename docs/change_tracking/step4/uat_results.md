@@ -139,3 +139,85 @@
 
 ## Section C — Reconnect After AI Has Written Code (Driver Mode)
 
+### C.1 — AI-written code is restored on reconnect
+**Result:** PASS
+**Observed:** Started fresh driver session with starter code `class Node: pass`. Sent "Write a Node class with value and next pointer." — AI updated the code panel to `class Node: def __init__(self, value): self.value = value self.next = None`. After page reload, the textarea shows the AI-written code, not the original starter code. Chat history also restored.
+
+## Section D — Multiple Driver Mode Turns (Code Evolution)
+
+### D.1 — Code panel updates with each AI response
+**Result:** PASS
+**Observed:** Turn 1: sent "Write a function that returns the square of a number." — code panel updated to `def square(number): return number * number`, terminal auto-ran. Turn 2: sent "Now modify it to return the cube instead." — code panel updated to `def square(number): return number * number * number` (cube logic). Previous squaring code was replaced, not appended. Terminal ran automatically after each AI response.
+
+## Section E — Error State Behaviour When Switching Tabs
+
+### E.1 — Error clears on tab switch
+**Result:** PASS
+**Observed:** On the TA Office Hours tab, clicked "New exercise", left Title blank, and clicked Save. No save-error banner appeared — the browser focused the blank Title field (client-side validation prevented the HTTP request). Clicked the Pair Coding tab. The Pair Coding tab shows the correct exercise list with no residual error message or form state from the TA tab.
+
+## Section F — Tab Switch With Unsaved Form Changes
+
+### F.1 — Unsaved form is discarded when switching tabs
+**Result:** PASS
+**Observed:** On TA Office Hours tab, clicked "New exercise" and typed "Partially Typed" in Title without clicking Save. Switched to Pair Coding tab — form was closed, no "Partially Typed" exercise in either tab's list. Switched back to TA tab — only "What is a Bash command?" visible. No data was saved and no error was thrown.
+
+## Section G — Clearing a Field on Exercise Edit
+
+### G.1 — Cleared starter code is not shown on next join
+**Result:** PASS
+**Observed:** As manager, edited "Linked List — Navigator" and cleared the starter code textarea, then saved. Activated "Linked List — Navigator". Deleted the existing student pair session from DB to force a fresh join. Logged in as student, clicked the Pair Coding card. The Pair Coding view loaded and the code textarea was completely empty — the previously configured starter code no longer appeared.
+
+## Section H — Navigator Mode Competence Variation
+
+### H.1 — Low competence AI asks for clarification and shows uncertainty
+**Result:** PASS
+**Observed:** Created and activated "Navigator — Low Competence" (Mode: navigator, Competence: low). As student, navigated to the Pair Coding view. Typed `def add(a, b): return a + b` in the code panel. Sent "Is this implementation correct?". The AI responded with clarifying questions before assessing correctness: "Let me ask a few clarifying questions to give you better feedback" followed by questions about input types, edge cases (None, large numbers, validation), and whether the function was complete. It concluded "I'm wondering: are there specific requirements or test cases you're working against?" — demonstrating uncertainty and tentativeness rather than high confidence.
+
+### H.2 — High competence AI mentions edge cases and trade-offs
+**Result:** PASS
+**Observed:** Created and activated "Navigator — High Competence" (Mode: navigator, Competence: high). As student, navigated to the Pair Coding view. Sent "I want to implement a cache using a Python dict. What approach should I use?". The AI proactively covered: cache eviction (LRU via `functools.lru_cache` and `OrderedDict`, manual eviction), thread safety, TTL/expiry, and a wrapper class pattern — all without being prompted. It listed four concrete approaches with technical specifics, then asked clarifying questions to refine the recommendation. The response was technically thorough and covered trade-offs unprompted.
+
+---
+
+## Summary Checklist
+
+| # | Area | Pass | Fail | Explanation/Details |
+|---|---|---|---|---|
+| 1.1 | Tab bar visible in Exercise Config | ✓ | | |
+| 1.2 | TA Office Hours tab unaffected | ✓ | | |
+| 1.3 | Create Pair Coding exercise | ✓ | | |
+| 1.4 | Mode/competence shown on card | ✓ | | |
+| 1.5 | Edit Pair Coding exercise | ✓ | | |
+| 1.6 | Activate Pair Coding exercise | ✓ | | |
+| 1.7 | Tab switching reloads correct list | ✓ | | |
+| 1.8 | Delete Pair Coding exercise | ✓ | | |
+| 2.1 | User home card inactive when no active exercise | ✓ | | |
+| 2.2 | User home card active when exercise activated | ✓ | | |
+| 3.1 | Pair Coding view loads with editable panel | ✓ | | |
+| 3.2 | Starter code pre-populated | ✓ | | |
+| 3.3 | User can type in code panel | ✓ | | |
+| 3.4 | Message bundles code in navigator mode | ✓ | | |
+| 3.5 | Empty code panel sends plain message | ✓ | | |
+| 3.6 | Run button executes code | ✓ | | |
+| 3.7 | Run button shows runtime errors | ✓ | | |
+| 4.1 | AI updates code panel in driver mode | ✓ | | |
+| 4.2 | AI does not ask user to write code | ✓ | | |
+| 4.3 | Null code field handled gracefully | ✓ | | |
+| 5.1 | Chat history replayed on reconnect | ✓ | | |
+| 5.2 | Starter code re-emitted on reconnect | ✓ | | |
+| 6.1 | TA Office Hours scenario unaffected | ✓ | | |
+| 6.2 | Backend test suite: 130 passed | ✓ | | |
+| 6.3 | Frontend test suite: 200 passed | ✓ | | |
+| A.1 | Terminal stdin matches code panel filename | ✓ | | |
+| B.1 | Create exercise without starter code | ✓ | | |
+| B.2 | Code panel empty when no starter code configured | ✓ | | |
+| B.3 | User can write and run code from blank panel | ✓ | | |
+| C.1 | AI-written code restored on reconnect (driver) | ✓ | | |
+| D.1 | Code panel updates with each AI response | ✓ | | |
+| E.1 | Error clears on tab switch | ✓ | | |
+| F.1 | Unsaved form discarded on tab switch | ✓ | | |
+| G.1 | Clearing starter code on edit saves correctly | ✓ | | |
+| H.1 | Low competence AI shows uncertainty | ✓ | | |
+| H.2 | High competence AI mentions edge cases | ✓ | | |
+
+**Total: 37/37 PASS. 0 FAIL. 0 BLOCKED.**

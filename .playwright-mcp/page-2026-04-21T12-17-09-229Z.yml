@@ -1,0 +1,35 @@
+- generic [ref=e43]:
+  - banner [ref=e203]:
+    - heading "Exercise Configuration" [level=1] [ref=e204]
+    - button "Back" [ref=e206] [cursor=pointer]
+  - main [ref=e207]:
+    - generic [ref=e208]:
+      - button "TA Office Hours" [ref=e209] [cursor=pointer]
+      - button "Pair Coding" [ref=e210] [cursor=pointer]
+    - button "New exercise" [ref=e212] [cursor=pointer]
+    - list [ref=e213]:
+      - listitem [ref=e214]:
+        - generic [ref=e215]:
+          - heading "Linked List — Navigator" [level=3] [ref=e216]
+          - generic [ref=e258]: Active
+        - paragraph [ref=e217]: Build a singly linked list together.
+        - paragraph [ref=e218]: "Mode: navigator · Competence: medium"
+        - generic [ref=e219]:
+          - button "Edit" [ref=e221] [cursor=pointer]
+          - button "Delete" [ref=e222] [cursor=pointer]
+      - listitem [ref=e223]:
+        - heading "Linked List — Driver" [level=3] [ref=e225]
+        - paragraph [ref=e227]: Build a singly linked list together.
+        - paragraph [ref=e228]: "Mode: driver · Competence: medium"
+        - generic [ref=e229]:
+          - button "Activate" [ref=e259] [cursor=pointer]
+          - button "Edit" [ref=e230] [cursor=pointer]
+          - button "Delete" [ref=e231] [cursor=pointer]
+      - listitem [ref=e232]:
+        - heading "Navigator — No Starter" [level=3] [ref=e234]
+        - paragraph [ref=e235]: Build something from scratch.
+        - paragraph [ref=e236]: "Mode: navigator · Competence: medium"
+        - generic [ref=e237]:
+          - button "Activate" [ref=e238] [cursor=pointer]
+          - button "Edit" [ref=e239] [cursor=pointer]
+          - button "Delete" [ref=e240] [cursor=pointer]

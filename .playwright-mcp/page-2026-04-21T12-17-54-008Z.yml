@@ -1,0 +1,19 @@
+- generic [ref=e285]:
+  - banner [ref=e286]:
+    - heading "AIBiL Learn" [level=1] [ref=e287]
+    - button "Log out" [ref=e288] [cursor=pointer]
+  - main [ref=e289]:
+    - heading "Choose a learning tool" [level=2] [ref=e290]
+    - generic [ref=e291]:
+      - button "TA Office Hours What is a Bash command? Practice explaining concepts to an AI student in an office hours role playing exercise." [ref=e292] [cursor=pointer]:
+        - heading "TA Office Hours" [level=3] [ref=e293]
+        - paragraph [ref=e294]: What is a Bash command?
+        - paragraph [ref=e295]: Practice explaining concepts to an AI student in an office hours role playing exercise.
+      - button "Pair Coding Linked List — Navigator Work through coding problems with an AI pair programmer." [ref=e296] [cursor=pointer]:
+        - heading "Pair Coding" [level=3] [ref=e297]
+        - paragraph [ref=e298]: Linked List — Navigator
+        - paragraph [ref=e299]: Work through coding problems with an AI pair programmer.
+      - generic:
+        - heading "Supervisor Chat" [level=3]
+        - paragraph: Review your learning progress with an AI supervisor.
+        - generic: Coming soon
