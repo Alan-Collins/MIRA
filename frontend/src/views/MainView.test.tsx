@@ -32,12 +32,12 @@ vi.mock('../hooks/useWebSocket', () => ({
 
 // Mock convId module with new API — use vi.fn() for exerciseWasUpdatedSinceLastSession
 // so individual tests can override its return value without vi.doMock side effects.
-const mockWasUpdated = vi.fn(() => false);
+const mockWasUpdated = vi.fn((_a: unknown, _b: unknown) => false);
 
 vi.mock('../lib/convId', () => ({
   getOrCreateConvId: () => 'main-test-id',
   freshConvId: () => 'main-test-id-fresh',
-  exerciseWasUpdatedSinceLastSession: (...args: unknown[]) => mockWasUpdated(...args),
+  exerciseWasUpdatedSinceLastSession: (a: unknown, b: unknown) => mockWasUpdated(a, b),
   getSupervisorConvId: () => 'supervisor-test-id',
 }));
 
@@ -49,6 +49,11 @@ vi.mock('../lib/auth', () => ({
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
+
+// Re-stub fetch after any vi.unstubAllGlobals() call in individual test suites.
+beforeEach(() => {
+  vi.stubGlobal('fetch', mockFetch);
+});
 
 const MOCK_EXERCISE = {
   id: 1,
@@ -285,8 +290,8 @@ describe('MainView — openSupervisor', () => {
       expect.any(String),
       expect.any(String)
     );
-    expect(mockOpen.mock.calls[0][0]).toContain('supervisor-test-id');
-    expect(mockOpen.mock.calls[0][0]).toContain('main-test-id');
+    expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('supervisor-test-id');
+    expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('main-test-id');
   });
 
   it('alerts the user if window.open returns null (popup blocked)', async () => {

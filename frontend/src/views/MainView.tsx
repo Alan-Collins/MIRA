@@ -27,7 +27,7 @@ async function fetchActiveExercise(): Promise<Exercise | null> {
 
 export function MainView() {
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'no-exercise'>('loading');
-  const [exercise, setExercise] = useState<Exercise | null>(null);
+  const [_exercise, setExercise] = useState<Exercise | null>(null);
   const [convId, setConvId] = useState('');
   const [showUpdateBanner, setShowUpdateBanner] = useState(false);
   const [showResetModal, setShowResetModal] = useState(false);

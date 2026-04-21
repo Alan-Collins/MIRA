@@ -118,8 +118,8 @@ describe('ExerciseConfigView — create form', () => {
     await user.type(screen.getByLabelText(/title/i), 'New One');
     await user.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => {
-      const postCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
-        url.includes('/exercises') && opts.method === 'POST'
+      const postCall = mockFetch.mock.calls.find((args) =>
+        (args[0] as string).includes('/exercises') && (args[1] as RequestInit).method === 'POST'
       );
       expect(postCall).toBeDefined();
       const body = JSON.parse(postCall![1].body as string);
@@ -145,8 +145,8 @@ describe('ExerciseConfigView — activate', () => {
     const activateButtons = screen.getAllByRole('button', { name: /^activate$/i });
     await user.click(activateButtons[0]);
     await waitFor(() => {
-      const activateCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
-        url.includes('/activate') && !url.includes('/deactivate') && opts.method === 'POST'
+      const activateCall = mockFetch.mock.calls.find((args) =>
+        (args[0] as string).includes('/activate') && !(args[0] as string).includes('/deactivate') && (args[1] as RequestInit).method === 'POST'
       );
       expect(activateCall).toBeDefined();
       expect(activateCall![0]).toContain('/exercises/2/activate');
@@ -207,8 +207,8 @@ describe('ExerciseConfigView — delete flow', () => {
     const confirmButton = within(dialog).getByRole('button', { name: /^delete$/i });
     await user.click(confirmButton);
     await waitFor(() => {
-      const deleteCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
-        url.includes('/exercises/1') && opts.method === 'DELETE'
+      const deleteCall = mockFetch.mock.calls.find((args) =>
+        (args[0] as string).includes('/exercises/1') && (args[1] as RequestInit).method === 'DELETE'
       );
       expect(deleteCall).toBeDefined();
     });
@@ -265,8 +265,8 @@ describe('ExerciseConfigView — deactivate', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     await user.click(screen.getByRole('button', { name: /deactivate/i }));
     await waitFor(() => {
-      const deactivateCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
-        url.includes('/exercises/1/deactivate') && opts.method === 'POST'
+      const deactivateCall = mockFetch.mock.calls.find((args) =>
+        (args[0] as string).includes('/exercises/1/deactivate') && (args[1] as RequestInit).method === 'POST'
       );
       expect(deactivateCall).toBeDefined();
     });
@@ -386,8 +386,8 @@ describe('ExerciseConfigView — edit warning modal', () => {
     await waitFor(() => {
       expect(screen.queryByText(/student.*active session/i)).toBeNull();
     });
-    const putCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
-      url.includes('/exercises/') && opts.method === 'PUT'
+    const putCall = mockFetch.mock.calls.find((args) =>
+      (args[0] as string).includes('/exercises/') && (args[1] as RequestInit).method === 'PUT'
     );
     expect(putCall).toBeDefined();
   });
@@ -418,12 +418,13 @@ describe('ExerciseConfigView — edit warning modal', () => {
     mockFetch.mockReturnValueOnce(makeResponse({ active_count: 1 }));
     await user.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => screen.getByRole('dialog'));
-    // Cancel the modal
-    await user.click(screen.getByRole('button', { name: /cancel/i }));
+    // Cancel the modal (scope to dialog to avoid matching the form's Cancel button)
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /cancel/i }));
     expect(screen.queryByRole('dialog')).toBeNull();
     // Only the initial GET and session-count calls — no PUT
-    const putCalls = mockFetch.mock.calls.filter(([url, opts]: [string, RequestInit]) =>
-      opts?.method === 'PUT'
+    const putCalls = mockFetch.mock.calls.filter((args) =>
+      (args[1] as RequestInit)?.method === 'PUT'
     );
     expect(putCalls).toHaveLength(0);
   });
@@ -443,8 +444,8 @@ describe('ExerciseConfigView — edit warning modal', () => {
     mockFetch.mockReturnValueOnce(makeResponse([updatedExercise, EXERCISES[1]]));
     await user.click(screen.getByRole('button', { name: /save and reset/i }));
     await waitFor(() => {
-      const putCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
-        url.includes('/exercises/') && opts.method === 'PUT'
+      const putCall = mockFetch.mock.calls.find((args) =>
+        (args[0] as string).includes('/exercises/') && (args[1] as RequestInit).method === 'PUT'
       );
       expect(putCall).toBeDefined();
     });
@@ -464,8 +465,8 @@ describe('ExerciseConfigView — edit warning modal', () => {
     // No dialog should appear for a create
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => {
-      const postCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
-        url === '/exercises' && opts.method === 'POST'
+      const postCall = mockFetch.mock.calls.find((args) =>
+        args[0] === '/exercises' && (args[1] as RequestInit)?.method === 'POST'
       );
       expect(postCall).toBeDefined();
     });
