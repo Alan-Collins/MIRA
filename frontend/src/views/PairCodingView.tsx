@@ -13,6 +13,8 @@ import { ManagerBanner } from '../components/ManagerBanner';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
 
+const isCodeChangeMessage = (content: string) => content.startsWith('[CODE CHANGE]');
+
 export function PairCodingView() {
   const convId = getPairConvId();
   const history = useChatHistory({ peerLabel: 'Pair Coder' });
@@ -26,7 +28,7 @@ export function PairCodingView() {
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
       case 'history_snapshot':
-        if (msg.conv_id === convId) seedFromHistory(msg.messages);
+        if (msg.conv_id === convId) seedFromHistory(msg.messages.filter(m => !isCodeChangeMessage(m.content)));
         break;
       case 'chat_message':
         if (msg.conv_id === convId) appendPeer(msg.sender || 'Pair Coder', msg.content, msg.timestamp);

@@ -136,6 +136,61 @@ describe('PairCodingView — Leave Exercise', () => {
   });
 });
 
+describe('PairCodingView — CODE CHANGE filtering', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    vi.resetModules();
+  });
+
+  it('sending a code change does not add a [CODE CHANGE] entry to displayed messages', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage(makeCodeUpdate({ content: 'x = 1', language: 'python' }));
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'I changed x{Enter}');
+
+    const messages = screen.queryAllByText(/\[CODE CHANGE\]/);
+    expect(messages).toHaveLength(0);
+  });
+
+  it('a normal chat message IS added to the displayed messages', async () => {
+    const user = userEvent.setup();
+    await renderView();
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'Hello there{Enter}');
+
+    expect(screen.getByText('Hello there')).toBeInTheDocument();
+  });
+
+  it('filters [CODE CHANGE] messages from history_snapshot', async () => {
+    await renderView();
+    injectMessage(
+      makeHistorySnapshot('pair-test-id', [
+        makeHistoryMessage({ role: 'user', content: '[CODE CHANGE]\nsome commentary\n```python\nx = 1\n```' }),
+        makeHistoryMessage({ role: 'assistant', content: 'Looks good!' }),
+      ]),
+    );
+
+    expect(screen.queryByText(/\[CODE CHANGE\]/)).toBeNull();
+    expect(screen.getByText('Looks good!')).toBeInTheDocument();
+  });
+
+  it('does not filter non-CODE-CHANGE messages from history_snapshot', async () => {
+    await renderView();
+    injectMessage(
+      makeHistorySnapshot('pair-test-id', [
+        makeHistoryMessage({ role: 'user', content: 'What does this do?' }),
+        makeHistoryMessage({ role: 'assistant', content: 'It prints a number.' }),
+      ]),
+    );
+
+    expect(screen.getByText('What does this do?')).toBeInTheDocument();
+    expect(screen.getByText('It prints a number.')).toBeInTheDocument();
+  });
+});
+
 describe('PairCodingView — Run Code button', () => {
   beforeEach(() => {
     mockSend.mockClear();
