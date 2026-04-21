@@ -3,10 +3,10 @@
 ## Tasks
 
 - [x] Create TASKS.md
-- [ ] Write backend tests (TDD red phase)
-- [ ] Implement backend changes (migration, dataclass, routes)
-- [ ] Verify backend tests pass (green phase)
-- [ ] Write frontend tests (TDD red phase)
-- [ ] Implement frontend changes (types, views, form)
-- [ ] Verify frontend tests pass (green phase)
-- [ ] Update PROGRESS.md and commit
+- [x] Write backend tests (TDD red phase)
+- [x] Implement backend changes (migration, dataclass, routes)
+- [x] Verify backend tests pass (green phase) — 172 passed
+- [x] Write frontend tests (TDD red phase)
+- [x] Implement frontend changes (types, views, form)
+- [x] Verify frontend tests pass (green phase) — 257 passed
+- [x] Update PROGRESS.md and commit

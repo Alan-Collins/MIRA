@@ -134,11 +134,32 @@ Done in earlier sessions.
 - Full frontend suite: **244 passed**
 - Full backend suite: **163 passed** (no backend changes)
 
+### Step 7 — Manager Control of Student Reset ✅
+
+**Backend**
+- DB migration: `allow_student_reset INTEGER DEFAULT 1` column on `exercises` table
+- `Exercise` dataclass updated with `allow_student_reset: bool = True`
+- All SQL queries (`get`, `list_by_kind`, `get_active`, `create`, `update`) extended to read/write the new column
+- `ExerciseResponse` Pydantic model includes `allow_student_reset`
+- `CreateExerciseRequest` includes `allow_student_reset: bool = True`
+- `UpdateExerciseRequest` includes `allow_student_reset: bool | None = None` (optional, no-break for existing clients)
+- `create_exercise` handler passes `allow_student_reset` to `repo.create()`
+- 9 new backend tests in `test_allow_student_reset.py`
+- Full backend suite: **172 passed**
+
+**Frontend**
+- `Exercise` type in `MainView.tsx`, `PairCodingView.tsx`, and `ExerciseConfigView.tsx` updated with `allow_student_reset: boolean`
+- `MainView.tsx` — "Clear Chat" button: `disabled` when `allow_student_reset === false`; `title` tooltip set to manager message when disabled
+- `PairCodingView.tsx` — "Start Again" button: same pattern
+- `ExerciseConfigView.tsx` — `allow_student_reset` added to both form state types and empty defaults; "Allow students to reset their session" checkbox in TA Office Hours and Pair Coding create/edit forms; `openEdit` pre-populates checkbox; `doSave` includes field in POST/PUT body
+- 13 new frontend tests across MainView, PairCodingView, ExerciseConfigView
+- Full frontend suite: **257 passed**
+
 ## Current Task 🔄
-(none — Step 6 complete)
+(none — Step 7 complete)
 
 ## Next Tasks 📋
 
-8. Build the Supervisor Chat with conversation history
-8. Build the Manager interfaces
-9. Implement the summarization pipeline
+- Build the Supervisor Chat with conversation history
+- Build the Manager interfaces
+- Implement the summarization pipeline
