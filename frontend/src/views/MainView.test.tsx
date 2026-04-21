@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ServerMessage } from '../lib/protocol';
 import {
   makeHistorySnapshot,
@@ -29,21 +30,50 @@ vi.mock('../hooks/useWebSocket', () => ({
   },
 }));
 
-// Fix convId to avoid localStorage / URL interactions
-vi.mock('../hooks/useConvId', () => ({
-  useConvId: () => ({ convId: 'main-test-id', isPopup: false, parentConvId: null }),
-}));
+// Mock convId module with new API — use vi.fn() for exerciseWasUpdatedSinceLastSession
+// so individual tests can override its return value without vi.doMock side effects.
+const mockWasUpdated = vi.fn(() => false);
 
-// Fix supervisor convId
 vi.mock('../lib/convId', () => ({
-  getMainConvId: () => 'main-test-id',
+  getOrCreateConvId: () => 'main-test-id',
+  freshConvId: () => 'main-test-id-fresh',
+  exerciseWasUpdatedSinceLastSession: (...args: unknown[]) => mockWasUpdated(...args),
   getSupervisorConvId: () => 'supervisor-test-id',
 }));
 
+vi.mock('../lib/auth', () => ({
+  getToken: () => 'test-token',
+  getUsername: () => 'testuser',
+  getUserRole: () => 'user',
+}));
+
+const mockFetch = vi.fn();
+vi.stubGlobal('fetch', mockFetch);
+
+const MOCK_EXERCISE = {
+  id: 1,
+  kind: 'ta_office_hours',
+  title: 'Test Exercise',
+  description: null,
+  manager_prompt: null,
+  topics: null,
+  is_active: true,
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+};
+
+function makeExerciseResponse(exercise: typeof MOCK_EXERCISE | null = MOCK_EXERCISE) {
+  return Promise.resolve({ ok: true, json: () => Promise.resolve(exercise) });
+}
+
 async function renderMainView() {
-  // Dynamic import so mocks above are applied
+  vi.resetModules();
+  mockFetch.mockReturnValueOnce(makeExerciseResponse());
   const { MainView } = await import('./MainView');
-  return render(<MainView />);
+  const result = render(<MainView />);
+  // Wait for exercise to load and component to show the chat panel
+  await waitFor(() => screen.getByRole('textbox'));
+  return result;
 }
 
 function injectMessage(msg: ServerMessage) {
@@ -53,6 +83,7 @@ function injectMessage(msg: ServerMessage) {
 describe('MainView — protocol dispatch', () => {
   beforeEach(() => {
     mockSend.mockClear();
+    mockFetch.mockClear();
     vi.resetModules();
   });
 
@@ -138,6 +169,7 @@ describe('MainView — protocol dispatch', () => {
 describe('MainView — join on open', () => {
   beforeEach(() => {
     mockSend.mockClear();
+    mockFetch.mockClear();
     vi.resetModules();
   });
 
@@ -152,11 +184,11 @@ describe('MainView — join on open', () => {
 describe('MainView — handleSend', () => {
   beforeEach(() => {
     mockSend.mockClear();
+    mockFetch.mockClear();
     vi.resetModules();
   });
 
   it('appends user entry to chat when a message is sent', async () => {
-    const userEvent = (await import('@testing-library/user-event')).default;
     const user = userEvent.setup();
     await renderMainView();
     await user.type(screen.getByRole('textbox'), 'Hello there{Enter}');
@@ -164,7 +196,6 @@ describe('MainView — handleSend', () => {
   });
 
   it('sends chat_message over WebSocket when a message is sent', async () => {
-    const userEvent = (await import('@testing-library/user-event')).default;
     const user = userEvent.setup();
     await renderMainView();
     mockSend.mockClear(); // clear the join message
@@ -178,11 +209,11 @@ describe('MainView — handleSend', () => {
 describe('MainView — handleClearChat', () => {
   beforeEach(() => {
     mockSend.mockClear();
+    mockFetch.mockClear();
     vi.resetModules();
   });
 
   it('clears chat and sends chat_cleared when confirmed', async () => {
-    const userEvent = (await import('@testing-library/user-event')).default;
     const user = userEvent.setup();
     vi.stubGlobal('confirm', () => true);
     await renderMainView();
@@ -196,7 +227,6 @@ describe('MainView — handleClearChat', () => {
   });
 
   it('does nothing when confirm returns false', async () => {
-    const userEvent = (await import('@testing-library/user-event')).default;
     const user = userEvent.setup();
     vi.stubGlobal('confirm', () => false);
     await renderMainView();
@@ -212,6 +242,7 @@ describe('MainView — handleClearChat', () => {
 describe('MainView — Leave Exercise', () => {
   beforeEach(() => {
     mockSend.mockClear();
+    mockFetch.mockClear();
     vi.resetModules();
   });
 
@@ -221,7 +252,6 @@ describe('MainView — Leave Exercise', () => {
   });
 
   it('clicking Leave Exercise dispatches aibil:navigate with user-home', async () => {
-    const userEvent = (await import('@testing-library/user-event')).default;
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
@@ -237,6 +267,7 @@ describe('MainView — Leave Exercise', () => {
 describe('MainView — openSupervisor', () => {
   beforeEach(() => {
     mockSend.mockClear();
+    mockFetch.mockClear();
     vi.resetModules();
   });
   afterEach(() => {
@@ -244,7 +275,6 @@ describe('MainView — openSupervisor', () => {
   });
 
   it('calls window.open with popup=1 and correct conv params', async () => {
-    const userEvent = (await import('@testing-library/user-event')).default;
     const user = userEvent.setup();
     const mockOpen = vi.fn(() => ({ focus: vi.fn() } as unknown as Window));
     vi.stubGlobal('open', mockOpen);
@@ -260,7 +290,6 @@ describe('MainView — openSupervisor', () => {
   });
 
   it('alerts the user if window.open returns null (popup blocked)', async () => {
-    const userEvent = (await import('@testing-library/user-event')).default;
     const user = userEvent.setup();
     vi.stubGlobal('open', vi.fn(() => null));
     const mockAlert = vi.fn();
@@ -268,5 +297,82 @@ describe('MainView — openSupervisor', () => {
     await renderMainView();
     await user.click(screen.getByText('Ask supervisor'));
     expect(mockAlert).toHaveBeenCalledWith(expect.stringContaining('Popup blocked'));
+  });
+});
+
+describe('MainView — no active exercise', () => {
+  beforeEach(() => {
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  it('shows no-exercise state when API returns null', async () => {
+    vi.resetModules();
+    mockFetch.mockReturnValueOnce(makeExerciseResponse(null));
+    const { MainView } = await import('./MainView');
+    render(<MainView />);
+    await waitFor(() =>
+      expect(screen.getByText(/no active exercise/i)).toBeInTheDocument()
+    );
+  });
+});
+
+describe('MainView — exercise update banner', () => {
+  beforeEach(() => {
+    mockFetch.mockClear();
+    mockSend.mockClear();
+    mockWasUpdated.mockReset();
+    vi.resetModules();
+  });
+
+  it('shows update banner when exerciseWasUpdatedSinceLastSession returns true', async () => {
+    mockWasUpdated.mockReturnValue(true);
+    await renderMainView();
+    expect(screen.getByText(/exercise has been updated/i)).toBeInTheDocument();
+  });
+
+  it('does not show update banner when exerciseWasUpdatedSinceLastSession returns false', async () => {
+    await renderMainView();
+    expect(screen.queryByText(/exercise has been updated/i)).toBeNull();
+  });
+});
+
+describe('MainView — exercise_reset modal', () => {
+  beforeEach(() => {
+    mockFetch.mockClear();
+    mockSend.mockClear();
+    vi.resetModules();
+  });
+
+  it('shows reset modal when exercise_reset WS message is received', async () => {
+    await renderMainView();
+    injectMessage({ type: 'exercise_reset', message: 'Exercise updated by manager.' });
+    await waitFor(() =>
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+    );
+  });
+
+  it('reset modal contains a Start New Session button', async () => {
+    await renderMainView();
+    injectMessage({ type: 'exercise_reset', message: 'Exercise updated.' });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /start new session/i })).toBeInTheDocument()
+    );
+  });
+
+  it('clicking Start New Session fetches fresh exercise and sends join with new conv_id', async () => {
+    const user = userEvent.setup();
+    await renderMainView();
+    injectMessage({ type: 'exercise_reset', message: 'Exercise updated.' });
+    // Mock the fresh exercise fetch
+    mockFetch.mockReturnValueOnce(makeExerciseResponse({ ...MOCK_EXERCISE, updated_at: '2026-02-01T00:00:00Z' }));
+    mockSend.mockClear();
+    await waitFor(() => screen.getByRole('button', { name: /start new session/i }));
+    await user.click(screen.getByRole('button', { name: /start new session/i }));
+    await waitFor(() =>
+      expect(mockSend).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'join' })
+      )
+    );
   });
 });

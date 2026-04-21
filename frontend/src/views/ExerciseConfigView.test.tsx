@@ -363,3 +363,111 @@ describe('ExerciseConfigView — error handling', () => {
     );
   });
 });
+
+describe('ExerciseConfigView — edit warning modal', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('skips warning modal and saves immediately when session-count is 0', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    const editButtons = screen.getAllByRole('button', { name: /edit/i });
+    await user.click(editButtons[0]);
+    // session-count returns 0
+    mockFetch.mockReturnValueOnce(makeResponse({ active_count: 0 }));
+    const updatedExercise = { ...EXERCISES[0], title: 'Updated Title' };
+    mockFetch.mockReturnValueOnce(makeResponse(updatedExercise));
+    mockFetch.mockReturnValueOnce(makeResponse([updatedExercise, EXERCISES[1]]));
+    await user.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => {
+      expect(screen.queryByText(/student.*active session/i)).toBeNull();
+    });
+    const putCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
+      url.includes('/exercises/') && opts.method === 'PUT'
+    );
+    expect(putCall).toBeDefined();
+  });
+
+  it('shows warning modal when session-count > 0 for an edit', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    const editButtons = screen.getAllByRole('button', { name: /edit/i });
+    await user.click(editButtons[0]);
+    // session-count returns 2
+    mockFetch.mockReturnValueOnce(makeResponse({ active_count: 2 }));
+    await user.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() =>
+      expect(screen.getByText(/2 student/i)).toBeInTheDocument()
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('does NOT call PUT when warning modal is cancelled', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    const editButtons = screen.getAllByRole('button', { name: /edit/i });
+    await user.click(editButtons[0]);
+    mockFetch.mockReturnValueOnce(makeResponse({ active_count: 1 }));
+    await user.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => screen.getByRole('dialog'));
+    // Cancel the modal
+    await user.click(screen.getByRole('button', { name: /cancel/i }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // Only the initial GET and session-count calls — no PUT
+    const putCalls = mockFetch.mock.calls.filter(([url, opts]: [string, RequestInit]) =>
+      opts?.method === 'PUT'
+    );
+    expect(putCalls).toHaveLength(0);
+  });
+
+  it('calls PUT when warning modal is confirmed', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    const editButtons = screen.getAllByRole('button', { name: /edit/i });
+    await user.click(editButtons[0]);
+    mockFetch.mockReturnValueOnce(makeResponse({ active_count: 1 }));
+    await user.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => screen.getByRole('dialog'));
+    const updatedExercise = { ...EXERCISES[0], title: 'Intro Python' };
+    mockFetch.mockReturnValueOnce(makeResponse(updatedExercise));
+    mockFetch.mockReturnValueOnce(makeResponse([updatedExercise, EXERCISES[1]]));
+    await user.click(screen.getByRole('button', { name: /save and reset/i }));
+    await waitFor(() => {
+      const putCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
+        url.includes('/exercises/') && opts.method === 'PUT'
+      );
+      expect(putCall).toBeDefined();
+    });
+  });
+
+  it('does not show warning modal for a new exercise (no session-count check)', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.type(screen.getByLabelText(/title/i), 'Brand New');
+    const newExercise = { ...EXERCISES[0], id: 10, title: 'Brand New', is_active: false };
+    mockFetch.mockReturnValueOnce(makeResponse(newExercise, true, 201));
+    mockFetch.mockReturnValueOnce(makeResponse([newExercise]));
+    await user.click(screen.getByRole('button', { name: /save/i }));
+    // No dialog should appear for a create
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find(([url, opts]: [string, RequestInit]) =>
+        url === '/exercises' && opts.method === 'POST'
+      );
+      expect(postCall).toBeDefined();
+    });
+  });
+});

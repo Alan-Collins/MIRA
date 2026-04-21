@@ -123,6 +123,11 @@ class SystemMessage(BaseModel):
     content: str
 
 
+class ExerciseReset(BaseModel):
+    type: Literal["exercise_reset"] = "exercise_reset"
+    message: str = "This exercise has been updated by your manager. Your session has been archived."
+
+
 ServerMessage = Annotated[
     Union[
         HistorySnapshot,
@@ -133,6 +138,7 @@ ServerMessage = Annotated[
         TerminalClear,
         CodeClear,
         SystemMessage,
+        ExerciseReset,
     ],
     Field(discriminator="type"),
 ]

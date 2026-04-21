@@ -1,0 +1,367 @@
+"""Tests for exercise-session lifecycle features.
+
+Covers:
+- GET /exercises/{id}/session-count returns active session count
+- GET /exercises/{id}/session-count excludes archived sessions
+- PUT /exercises/{id} archives active sessions after saving
+- ChatService.notify_exercise_reset sends exercise_reset to matching sessions
+- ChatService.notify_exercise_reset does NOT send to sessions for a different exercise
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi.testclient import TestClient
+
+from aibil.execution.types import RunResult
+from aibil.orchestration.chat_service import ChatService
+from aibil.personas.prompt_loader import PromptLoader
+from aibil.personas.registry import build_default_registry
+from aibil.storage.base import ConversationRepository, Message, Session
+from aibil.storage.exercise_repository import Exercise
+from aibil.ws.connection_manager import ConnectionManager
+
+
+# ---------------------------------------------------------------------------
+# HTTP-layer fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def client(tmp_path: Path):
+    os.environ["ANTHROPIC_API_KEY"] = "test-key"
+    os.environ["AIBIL_JWT_SECRET"] = "test-secret-for-testing-only"
+    os.environ["AIBIL_DB_PATH"] = str(tmp_path / "test.sqlite")
+
+    from aibil.config import get_settings
+    get_settings.cache_clear()
+
+    from aibil.server import create_app
+    app = create_app()
+    with TestClient(app, raise_server_exceptions=True) as c:
+        yield c
+
+    get_settings.cache_clear()
+    del os.environ["AIBIL_DB_PATH"]
+
+
+def _manager_token(client: TestClient) -> str:
+    resp = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    return resp.json()["token"]
+
+
+def _user_token(client: TestClient) -> str:
+    from aibil.auth.tokens import create_access_token
+    from aibil.auth.models import User
+    user = User(id=99, username="regular", role="user")
+    return create_access_token(user)
+
+
+def _create_exercise(client: TestClient, token: str, kind: str = "ta_office_hours") -> dict:
+    resp = client.post(
+        "/exercises",
+        json={"kind": kind, "title": "Test Exercise"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 201
+    return resp.json()
+
+
+def _activate_exercise(client: TestClient, token: str, ex_id: int) -> None:
+    resp = client.post(
+        f"/exercises/{ex_id}/activate",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+
+
+def _join_ws(client: TestClient, conv_id: str, user_token: str) -> None:
+    """Join via WebSocket, which creates a session with the active exercise_id."""
+    with client.websocket_connect(f"/ws?token={user_token}") as ws:
+        ws.send_json({"type": "join", "conv_id": conv_id, "is_popup": False})
+        # Read the history_snapshot response to confirm session was created
+        data = ws.receive_json()
+        assert data["type"] == "history_snapshot"
+
+
+# ---------------------------------------------------------------------------
+# GET /exercises/{id}/session-count
+# ---------------------------------------------------------------------------
+
+
+def test_session_count_returns_zero_when_no_sessions(client: TestClient):
+    token = _manager_token(client)
+    ex = _create_exercise(client, token)
+    resp = client.get(
+        f"/exercises/{ex['id']}/session-count",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["active_count"] == 0
+
+
+def test_session_count_returns_count_for_active_sessions(client: TestClient):
+    token = _manager_token(client)
+    user_token = _user_token(client)
+    ex = _create_exercise(client, token)
+    _activate_exercise(client, token, ex["id"])
+
+    # Two students join
+    _join_ws(client, "main-student1", user_token)
+    _join_ws(client, "main-student2", user_token)
+
+    resp = client.get(
+        f"/exercises/{ex['id']}/session-count",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["active_count"] == 2
+
+
+def test_session_count_excludes_archived_sessions(client: TestClient):
+    token = _manager_token(client)
+    user_token = _user_token(client)
+    ex = _create_exercise(client, token)
+    _activate_exercise(client, token, ex["id"])
+
+    _join_ws(client, "main-archived", user_token)
+
+    # Archive the session directly via WS
+    with client.websocket_connect(f"/ws?token={user_token}") as ws:
+        ws.send_json({"type": "join", "conv_id": "main-archived", "is_popup": False})
+        ws.receive_json()  # history_snapshot
+        ws.send_json({"type": "archive_session", "conv_id": "main-archived", "reason": "test"})
+
+    resp = client.get(
+        f"/exercises/{ex['id']}/session-count",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["active_count"] == 0
+
+
+def test_session_count_requires_manager(client: TestClient):
+    token = _manager_token(client)
+    user_token = _user_token(client)
+    ex = _create_exercise(client, token)
+    resp = client.get(
+        f"/exercises/{ex['id']}/session-count",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp.status_code == 403
+
+
+def test_session_count_returns_404_for_unknown_exercise(client: TestClient):
+    token = _manager_token(client)
+    resp = client.get(
+        "/exercises/9999/session-count",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# PUT /exercises/{id} — archives active sessions on save
+# ---------------------------------------------------------------------------
+
+
+def test_put_exercise_archives_active_sessions(client: TestClient):
+    token = _manager_token(client)
+    user_token = _user_token(client)
+    ex = _create_exercise(client, token)
+    _activate_exercise(client, token, ex["id"])
+
+    _join_ws(client, "main-will-be-archived", user_token)
+
+    # Verify session count is 1 before edit
+    count_before = client.get(
+        f"/exercises/{ex['id']}/session-count",
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["active_count"]
+    assert count_before == 1
+
+    # Edit the exercise
+    client.put(
+        f"/exercises/{ex['id']}",
+        json={"title": "Updated Title"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    # Session count should now be 0
+    count_after = client.get(
+        f"/exercises/{ex['id']}/session-count",
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["active_count"]
+    assert count_after == 0
+
+
+# ---------------------------------------------------------------------------
+# ChatService.notify_exercise_reset (unit-level)
+# ---------------------------------------------------------------------------
+
+
+def _make_exercise(exercise_id: int = 1) -> Exercise:
+    return Exercise(
+        id=exercise_id,
+        kind="ta_office_hours",
+        title="Test",
+        description=None,
+        manager_prompt=None,
+        topics=None,
+        is_active=True,
+        created_at="2024-01-01T00:00:00",
+        updated_at="2024-01-01T00:00:00",
+        mode=None,
+        competence=None,
+        starter_code=None,
+        starter_code_language=None,
+    )
+
+
+class FakeRepo(ConversationRepository):
+    def __init__(self) -> None:
+        self._sessions: dict[str, Session] = {}
+        self._messages: dict[str, list[Message]] = {}
+        self._snapshots: dict[str, tuple[str, str]] = {}
+        self._archived: dict[str, str] = {}
+
+    async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None):
+        if conv_id not in self._sessions:
+            self._sessions[conv_id] = Session(
+                conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id,
+                user_id=user_id, created_at="2024-01-01T00:00:00"
+            )
+        return self._sessions[conv_id]
+
+    async def get_session(self, conv_id):
+        return self._sessions.get(conv_id)
+
+    async def list_messages(self, conv_id):
+        return list(self._messages.get(conv_id, []))
+
+    async def append_message(self, conv_id, role, content):
+        m = Message(role=role, content=content, ts="2024-01-01T00:00:00")
+        self._messages.setdefault(conv_id, []).append(m)
+        return m
+
+    async def clear_messages(self, conv_id):
+        self._messages.pop(conv_id, None)
+
+    async def save_code_snapshot(self, conv_id, language, content):
+        self._snapshots[conv_id] = (language, content)
+
+    async def get_code_snapshot(self, conv_id):
+        return self._snapshots.get(conv_id)
+
+    async def set_session_exercise(self, conv_id, exercise_id):
+        pass
+
+    async def archive_session(self, conv_id, reason):
+        self._archived[conv_id] = reason
+
+    async def get_active_sessions_for_exercise(self, exercise_id):
+        return []
+
+
+class FakeRunner:
+    async def run(self, script, language, args=""):
+        return RunResult(stdout="ok", stderr="", exit_code=0)
+
+
+class FakeWS:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
+    async def send_json(self, data: dict[str, Any]) -> None:
+        self.sent.append(data)
+
+
+def _make_service() -> tuple[ChatService, FakeRepo, ConnectionManager]:
+    prompts_dir = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+    repo = FakeRepo()
+    conn_manager = ConnectionManager()
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value="{}")
+
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(prompts_dir),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+    )
+    return service, repo, conn_manager
+
+
+async def test_notify_exercise_reset_sends_to_matching_session() -> None:
+    service, repo, conn_manager = _make_service()
+    ws = FakeWS()
+    conn_manager.register("main-abc", ws)
+    # Manually wire up the session exercise
+    service._session_exercise["main-abc"] = _make_exercise(exercise_id=1)
+
+    await service.notify_exercise_reset(exercise_id=1)
+
+    types = [m["type"] for m in ws.sent]
+    assert "exercise_reset" in types
+
+
+async def test_notify_exercise_reset_message_has_expected_content() -> None:
+    service, repo, conn_manager = _make_service()
+    ws = FakeWS()
+    conn_manager.register("main-abc", ws)
+    service._session_exercise["main-abc"] = _make_exercise(exercise_id=1)
+
+    await service.notify_exercise_reset(exercise_id=1)
+
+    reset_msgs = [m for m in ws.sent if m["type"] == "exercise_reset"]
+    assert len(reset_msgs) == 1
+    assert "message" in reset_msgs[0]
+    assert reset_msgs[0]["message"]  # non-empty
+
+
+async def test_notify_exercise_reset_does_not_send_to_different_exercise() -> None:
+    service, repo, conn_manager = _make_service()
+    ws = FakeWS()
+    conn_manager.register("main-other", ws)
+    service._session_exercise["main-other"] = _make_exercise(exercise_id=2)
+
+    await service.notify_exercise_reset(exercise_id=1)
+
+    types = [m["type"] for m in ws.sent]
+    assert "exercise_reset" not in types
+
+
+async def test_notify_exercise_reset_does_not_send_to_session_with_no_exercise() -> None:
+    service, repo, conn_manager = _make_service()
+    ws = FakeWS()
+    conn_manager.register("main-noex", ws)
+    service._session_exercise["main-noex"] = None
+
+    await service.notify_exercise_reset(exercise_id=1)
+
+    types = [m["type"] for m in ws.sent]
+    assert "exercise_reset" not in types
+
+
+async def test_notify_exercise_reset_sends_to_all_matching_sessions() -> None:
+    service, repo, conn_manager = _make_service()
+    ws1, ws2, ws3 = FakeWS(), FakeWS(), FakeWS()
+    conn_manager.register("main-s1", ws1)
+    conn_manager.register("main-s2", ws2)
+    conn_manager.register("main-s3", ws3)
+    service._session_exercise["main-s1"] = _make_exercise(exercise_id=1)
+    service._session_exercise["main-s2"] = _make_exercise(exercise_id=1)
+    service._session_exercise["main-s3"] = _make_exercise(exercise_id=2)
+
+    await service.notify_exercise_reset(exercise_id=1)
+
+    assert any(m["type"] == "exercise_reset" for m in ws1.sent)
+    assert any(m["type"] == "exercise_reset" for m in ws2.sent)
+    assert not any(m["type"] == "exercise_reset" for m in ws3.sent)

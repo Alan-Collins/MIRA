@@ -73,6 +73,14 @@ def _exercise_repo(request: Request):
     return request.app.state.exercise_repo
 
 
+def _conv_repo(request: Request):
+    return request.app.state.conv_repo
+
+
+def _chat_service(request: Request):
+    return request.app.state.chat_service
+
+
 @router.post("", status_code=201, response_model=ExerciseResponse)
 async def create_exercise(
     body: CreateExerciseRequest,
@@ -131,6 +139,12 @@ async def update_exercise(
         raise HTTPException(status_code=404, detail="Exercise not found")
     fields = body.model_dump(exclude_unset=True)
     ex = await repo.update(exercise_id, **fields)
+    conv_repo = _conv_repo(request)
+    sessions = await conv_repo.get_active_sessions_for_exercise(exercise_id)
+    for session in sessions:
+        await conv_repo.archive_session(session.conv_id, "exercise_edit")
+    chat_service = _chat_service(request)
+    await chat_service.notify_exercise_reset(exercise_id)
     return ExerciseResponse.from_exercise(ex)
 
 
@@ -161,6 +175,21 @@ async def activate_exercise(
     ex = await repo.get(exercise_id)
     assert ex is not None
     return ExerciseResponse.from_exercise(ex)
+
+
+@router.get("/{exercise_id}/session-count")
+async def get_session_count(
+    exercise_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    repo = _exercise_repo(request)
+    existing = await repo.get(exercise_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    conv_repo = _conv_repo(request)
+    sessions = await conv_repo.get_active_sessions_for_exercise(exercise_id)
+    return {"active_count": len(sessions)}
 
 
 @router.post("/{exercise_id}/deactivate", response_model=ExerciseResponse)

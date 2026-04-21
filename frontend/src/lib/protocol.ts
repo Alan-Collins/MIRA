@@ -99,6 +99,11 @@ export interface SystemMessage {
   content: string;
 }
 
+export interface ExerciseReset {
+  type: 'exercise_reset';
+  message: string;
+}
+
 export type ServerMessage =
   | HistorySnapshot
   | ServerChatMessage
@@ -107,4 +112,5 @@ export type ServerMessage =
   | TerminalOutput
   | TerminalClear
   | CodeClear
-  | SystemMessage;
+  | SystemMessage
+  | ExerciseReset;

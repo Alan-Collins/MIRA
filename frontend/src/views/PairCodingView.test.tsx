@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ServerMessage } from '../lib/protocol';
 import {
@@ -20,14 +20,11 @@ vi.mock('../hooks/useWebSocket', () => ({
   },
 }));
 
-vi.mock('../hooks/useConvId', () => ({
-  useConvId: () => ({ convId: 'pair-test-id', isPopup: false, parentConvId: null }),
-}));
-
 vi.mock('../lib/convId', () => ({
-  getMainConvId: () => 'main-test-id',
+  getOrCreateConvId: () => 'pair-test-id',
+  freshConvId: () => 'pair-test-id-fresh',
+  exerciseWasUpdatedSinceLastSession: () => false,
   getSupervisorConvId: () => 'supervisor-test-id',
-  getPairConvId: () => 'pair-test-id',
 }));
 
 vi.mock('../lib/auth', () => ({
@@ -36,19 +33,45 @@ vi.mock('../lib/auth', () => ({
   getUserRole: () => 'user',
 }));
 
+const mockFetch = vi.fn();
+vi.stubGlobal('fetch', mockFetch);
+
+const MOCK_EXERCISE = {
+  id: 1,
+  kind: 'pair_coding',
+  title: 'Test Pair Exercise',
+  description: null,
+  manager_prompt: null,
+  topics: null,
+  mode: 'driver',
+  competence: 'medium',
+  starter_code: null,
+  is_active: true,
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+};
+
+function makeExerciseResponse(exercise: typeof MOCK_EXERCISE | null = MOCK_EXERCISE) {
+  return Promise.resolve({ ok: true, json: () => Promise.resolve(exercise) });
+}
+
 function injectMessage(msg: ServerMessage) {
   act(() => capturedOnMessage(msg));
 }
 
 async function renderView() {
   vi.resetModules();
+  mockFetch.mockReturnValueOnce(makeExerciseResponse());
   const { PairCodingView } = await import('./PairCodingView');
-  return render(<PairCodingView />);
+  const result = render(<PairCodingView />);
+  await waitFor(() => screen.getByRole('textbox', { name: /code/i }));
+  return result;
 }
 
 describe('PairCodingView — join', () => {
   beforeEach(() => {
     mockSend.mockClear();
+    mockFetch.mockClear();
     vi.resetModules();
   });
 
@@ -63,6 +86,7 @@ describe('PairCodingView — join', () => {
 describe('PairCodingView — history_snapshot seeds code panel', () => {
   beforeEach(() => {
     mockSend.mockClear();
+    mockFetch.mockClear();
     vi.resetModules();
   });
 
@@ -77,6 +101,7 @@ describe('PairCodingView — history_snapshot seeds code panel', () => {
 describe('PairCodingView — combined code + chat send', () => {
   beforeEach(() => {
     mockSend.mockClear();
+    mockFetch.mockClear();
     vi.resetModules();
   });
 
@@ -115,6 +140,7 @@ describe('PairCodingView — combined code + chat send', () => {
 describe('PairCodingView — Leave Exercise', () => {
   beforeEach(() => {
     mockSend.mockClear();
+    mockFetch.mockClear();
     vi.resetModules();
   });
 
@@ -139,6 +165,7 @@ describe('PairCodingView — Leave Exercise', () => {
 describe('PairCodingView — CODE CHANGE filtering', () => {
   beforeEach(() => {
     mockSend.mockClear();
+    mockFetch.mockClear();
     vi.resetModules();
   });
 
@@ -194,6 +221,7 @@ describe('PairCodingView — CODE CHANGE filtering', () => {
 describe('PairCodingView — Run Code button', () => {
   beforeEach(() => {
     mockSend.mockClear();
+    mockFetch.mockClear();
     vi.resetModules();
   });
 
@@ -215,5 +243,46 @@ describe('PairCodingView — Run Code button', () => {
     await renderView();
     injectMessage(makeTerminalOutput([{ stream: 'stdout', text: '42' }]));
     expect(screen.getByText('42')).toBeInTheDocument();
+  });
+});
+
+describe('PairCodingView — no active exercise', () => {
+  beforeEach(() => {
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  it('shows no-exercise state when API returns null', async () => {
+    vi.resetModules();
+    mockFetch.mockReturnValueOnce(makeExerciseResponse(null));
+    const { PairCodingView } = await import('./PairCodingView');
+    render(<PairCodingView />);
+    await waitFor(() =>
+      expect(screen.getByText(/no active exercise/i)).toBeInTheDocument()
+    );
+  });
+});
+
+describe('PairCodingView — exercise_reset modal', () => {
+  beforeEach(() => {
+    mockFetch.mockClear();
+    mockSend.mockClear();
+    vi.resetModules();
+  });
+
+  it('shows reset modal when exercise_reset WS message is received', async () => {
+    await renderView();
+    injectMessage({ type: 'exercise_reset', message: 'Exercise updated by manager.' });
+    await waitFor(() =>
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+    );
+  });
+
+  it('reset modal contains a Start New Session button', async () => {
+    await renderView();
+    injectMessage({ type: 'exercise_reset', message: 'Exercise updated.' });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /start new session/i })).toBeInTheDocument()
+    );
   });
 });

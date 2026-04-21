@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 
-// We mock getMainConvId to avoid localStorage side effects leaking into these tests
+// Suppress any imports from convId that tests don't need
 vi.mock('../lib/convId', () => ({
-  getMainConvId: vi.fn(() => 'main-mocked-id'),
   getSupervisorConvId: vi.fn(() => 'supervisor-mocked-id'),
 }));
 
@@ -31,10 +30,10 @@ describe('useConvId — non-popup mode', () => {
     expect(result.current.parentConvId).toBeNull();
   });
 
-  it('returns the convId from getMainConvId()', async () => {
+  it('returns empty convId (exercise views manage their own convId)', async () => {
     const { useConvId } = await import('./useConvId');
     const { result } = renderHook(() => useConvId());
-    expect(result.current.convId).toBe('main-mocked-id');
+    expect(result.current.convId).toBe('');
   });
 });
 

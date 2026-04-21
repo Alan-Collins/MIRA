@@ -1,33 +1,80 @@
-const MAIN_KEY = 'aibil:main:conv_id';
+export type ExerciseRef = { id: number; updated_at: string };
+
+type Kind = 'ta_office_hours' | 'pair_coding';
+
+const STORAGE_KEYS: Record<Kind, string> = {
+  ta_office_hours: 'aibil:sessions:ta_office_hours',
+  pair_coding: 'aibil:sessions:pair_coding',
+};
+
+const PREFIXES: Record<Kind, string> = {
+  ta_office_hours: 'main',
+  pair_coding: 'pair',
+};
+
 const SUPERVISOR_KEY = 'aibil:supervisor:conv_id';
-const PAIR_KEY = 'aibil:pair:conv_id';
 
 function randomSuffix(): string {
   return Math.random().toString(36).slice(2, 9);
 }
 
-function getOrCreate(key: string, prefix: string): string {
-  try {
-    const existing = localStorage.getItem(key);
-    if (existing) return existing;
-  } catch {
-    return `${prefix}-${randomSuffix()}`;
-  }
-  const next = `${prefix}-${randomSuffix()}`;
-  try {
-    localStorage.setItem(key, next);
-  } catch { /* storage unavailable — still return the id */ }
-  return next;
+function exerciseKey(exercise: ExerciseRef): string {
+  return `${exercise.id}_${exercise.updated_at}`;
 }
 
-export function getMainConvId(): string {
-  return getOrCreate(MAIN_KEY, 'main');
+function loadMap(kind: Kind): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS[kind]);
+    if (raw) return JSON.parse(raw) as Record<string, string>;
+  } catch { /* ignore */ }
+  return {};
+}
+
+function saveMap(kind: Kind, map: Record<string, string>): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS[kind], JSON.stringify(map));
+  } catch { /* storage unavailable */ }
+}
+
+export function getOrCreateConvId(kind: Kind, exercise: ExerciseRef): string {
+  const map = loadMap(kind);
+  const key = exerciseKey(exercise);
+  if (map[key]) return map[key];
+  const id = `${PREFIXES[kind]}-${randomSuffix()}`;
+  map[key] = id;
+  saveMap(kind, map);
+  return id;
+}
+
+export function freshConvId(kind: Kind, exercise: ExerciseRef): string {
+  const map = loadMap(kind);
+  const key = exerciseKey(exercise);
+  const id = `${PREFIXES[kind]}-${randomSuffix()}`;
+  map[key] = id;
+  saveMap(kind, map);
+  return id;
+}
+
+export function exerciseWasUpdatedSinceLastSession(kind: Kind, exercise: ExerciseRef): boolean {
+  const map = loadMap(kind);
+  const currentKey = exerciseKey(exercise);
+  // Check if any stored key matches this exercise.id but a different updated_at
+  return Object.keys(map).some((k) => {
+    const [storedId] = k.split('_');
+    return storedId === String(exercise.id) && k !== currentKey;
+  });
 }
 
 export function getSupervisorConvId(): string {
-  return getOrCreate(SUPERVISOR_KEY, 'supervisor');
-}
-
-export function getPairConvId(): string {
-  return getOrCreate(PAIR_KEY, 'pair');
+  try {
+    const existing = localStorage.getItem(SUPERVISOR_KEY);
+    if (existing) return existing;
+  } catch {
+    return `supervisor-${randomSuffix()}`;
+  }
+  const next = `supervisor-${randomSuffix()}`;
+  try {
+    localStorage.setItem(SUPERVISOR_KEY, next);
+  } catch { /* storage unavailable */ }
+  return next;
 }

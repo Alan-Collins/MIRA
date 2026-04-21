@@ -61,6 +61,7 @@ export function ExerciseConfigView() {
   const [taForm, setTaForm] = useState<TaFormState>(EMPTY_TA_FORM);
   const [pairForm, setPairForm] = useState<PairFormState>(EMPTY_PAIR_FORM);
   const [deleteTarget, setDeleteTarget] = useState<Exercise | null>(null);
+  const [editWarningCount, setEditWarningCount] = useState<number | null>(null);
 
   useEffect(() => {
     setLoading(true);
@@ -101,6 +102,21 @@ export function ExerciseConfigView() {
   }
 
   async function handleSave() {
+    if (editingId !== null) {
+      // Check active session count before saving an edit
+      const countResp = await fetch(`/exercises/${editingId}/session-count`, { headers: authHeaders() });
+      if (countResp.ok) {
+        const { active_count } = await countResp.json() as { active_count: number };
+        if (active_count > 0) {
+          setEditWarningCount(active_count);
+          return;
+        }
+      }
+    }
+    await doSave();
+  }
+
+  async function doSave() {
     const shared = activeTab === 'ta_office_hours'
       ? { kind: activeTab, title: taForm.title, description: taForm.description || null, topics: taForm.topics || null, manager_prompt: taForm.manager_prompt || null }
       : { kind: activeTab, title: pairForm.title, description: pairForm.description || null, manager_prompt: pairForm.manager_prompt || null, mode: pairForm.mode, competence: pairForm.competence, starter_code: pairForm.starter_code || null };
@@ -113,6 +129,7 @@ export function ExerciseConfigView() {
       return;
     }
     setShowForm(false);
+    setEditWarningCount(null);
     try {
       setExercises(await fetchExercises(activeTab));
     } catch (e: unknown) {
@@ -259,6 +276,22 @@ export function ExerciseConfigView() {
               <button className="btn-secondary" type="button" onClick={() => setShowForm(false)}>Cancel</button>
             </div>
           </form>
+        )}
+
+        {editWarningCount !== null && (
+          <div className="modal-overlay">
+            <div className="modal" role="dialog" aria-modal="true">
+              <p>
+                <strong>{editWarningCount} student(s)</strong> have active sessions for this exercise.
+                Saving your changes will archive their current sessions and they will start a new session
+                next time they open the exercise. Do you want to continue?
+              </p>
+              <div className="modal-actions">
+                <button className="btn-primary" onClick={doSave}>Save and Reset Sessions</button>
+                <button className="btn-secondary" onClick={() => setEditWarningCount(null)}>Cancel</button>
+              </div>
+            </div>
+          </div>
         )}
 
         {deleteTarget && (

@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { getMainConvId } from '../lib/convId';
 
 export interface ConvIdInfo {
   convId: string;
@@ -16,6 +15,6 @@ export function useConvId(): ConvIdInfo {
       const parentConvId = params.get('parent');
       return { convId, isPopup: true, parentConvId: parentConvId ?? null };
     }
-    return { convId: getMainConvId(), isPopup: false, parentConvId: null };
+    return { convId: '', isPopup: false, parentConvId: null };
   }, []);
 }

@@ -67,6 +67,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.repo = repo
     app.state.user_repo = user_repo
     app.state.exercise_repo = exercise_repo
+    app.state.conv_repo = repo
+    app.state.chat_service = chat_service
     app.state.conn_manager = conn_manager
     app.state.ws_handler = ws_handler
 

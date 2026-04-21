@@ -2,9 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
-import { useConvId } from '../hooks/useConvId';
-import { getSupervisorConvId } from '../lib/convId';
-import { getUsername } from '../lib/auth';
+import { getOrCreateConvId, freshConvId, exerciseWasUpdatedSinceLastSession, getSupervisorConvId } from '../lib/convId';
+import { getToken, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
 import { CodePanel, EMPTY_CODE_STATE, type CodeState } from '../components/code/CodePanel';
@@ -15,14 +14,43 @@ import { ManagerBanner } from '../components/ManagerBanner';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
 
+type Exercise = { id: number; kind: string; title: string; updated_at: string };
+
+async function fetchActiveExercise(): Promise<Exercise | null> {
+  const token = getToken();
+  const resp = await fetch('/exercises/active?kind=ta_office_hours', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!resp.ok) return null;
+  return resp.json();
+}
+
 export function MainView() {
-  const { convId } = useConvId();
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'no-exercise'>('loading');
+  const [exercise, setExercise] = useState<Exercise | null>(null);
+  const [convId, setConvId] = useState('');
+  const [showUpdateBanner, setShowUpdateBanner] = useState(false);
+  const [showResetModal, setShowResetModal] = useState(false);
+
   const history = useChatHistory({ peerLabel: 'Student' });
   const [codeState, setCodeState] = useState<CodeState>(EMPTY_CODE_STATE);
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
 
+  useEffect(() => {
+    fetchActiveExercise().then((ex) => {
+      if (!ex) { setLoadState('no-exercise'); return; }
+      const wasUpdated = exerciseWasUpdatedSinceLastSession('ta_office_hours', ex);
+      const cid = getOrCreateConvId('ta_office_hours', ex);
+      setConvId(cid);
+      setExercise(ex);
+      if (wasUpdated) setShowUpdateBanner(true);
+      setLoadState('ready');
+    }).catch(() => setLoadState('no-exercise'));
+  }, []);
+
   const { seedFromHistory, appendPeer, appendSystem } = history;
+
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
       case 'history_snapshot':
@@ -65,14 +93,28 @@ export function MainView() {
       case 'system':
         appendSystem(msg.content);
         break;
+      case 'exercise_reset':
+        setShowResetModal(true);
+        break;
     }
   }, [convId, seedFromHistory, appendPeer, appendSystem]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
-  useJoinOnOpen(onOpen, () => send({ type: 'join', conv_id: convId, is_popup: false, user_id: getUsername() }));
+  const convIdRef = useRef(convId);
+  convIdRef.current = convId;
+  useEffect(() => {
+    if (!convId) return;
+    return onOpen(() => send({ type: 'join', conv_id: convIdRef.current, is_popup: false, user_id: getUsername() }));
+  }, [onOpen, convId, send]);
 
-  useReconnectNotice(status, history.appendSystem);
+  const prevStatus = useRef(status);
+  useEffect(() => {
+    if (prevStatus.current !== 'disconnected' && status === 'disconnected') {
+      appendSystem('Connection lost – retrying in 3 s…');
+    }
+    prevStatus.current = status;
+  }, [status, appendSystem]);
 
   const handleSend = (text: string) => {
     history.appendUser(text);
@@ -88,6 +130,19 @@ export function MainView() {
 
   const handleClearTerminal = () => setTermLines([]);
 
+  const handleStartNewSession = async () => {
+    const freshEx = await fetchActiveExercise();
+    if (!freshEx) return;
+    const newConvId = freshConvId('ta_office_hours', freshEx);
+    setConvId(newConvId);
+    setExercise(freshEx);
+    setShowResetModal(false);
+    history.clear();
+    setCodeState(EMPTY_CODE_STATE);
+    setTermLines([]);
+    send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
+  };
+
   const openSupervisor = () => {
     const supConvId = getSupervisorConvId();
     const url = `${location.pathname}?popup=1&conv=${supConvId}&parent=${convId}`;
@@ -99,9 +154,34 @@ export function MainView() {
     history.appendSystem(`Opened supervisor chat (conv: ${supConvId})`);
   };
 
+  if (loadState === 'loading') return <div className="loading">Loading exercise…</div>;
+  if (loadState === 'no-exercise') return (
+    <div className="no-exercise-view">
+      <ManagerBanner />
+      <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={() => navigate('user-home')} />
+      <div className="no-exercise-message">No active exercise. Ask your manager to activate one.</div>
+    </div>
+  );
+
   return (
     <>
       <ManagerBanner />
+      {showUpdateBanner && (
+        <div className="alert alert--info exercise-update-banner" role="status">
+          <span>This exercise has been updated since your last session. A new session has been started.</span>
+          <button className="btn-icon" aria-label="Dismiss" onClick={() => setShowUpdateBanner(false)}>×</button>
+        </div>
+      )}
+      {showResetModal && (
+        <div className="modal-overlay">
+          <div className="modal" role="dialog" aria-modal="true">
+            <p>This exercise has been updated by your manager. Your current session has been archived.</p>
+            <div className="modal-actions">
+              <button className="btn-primary" onClick={handleStartNewSession}>Start New Session</button>
+            </div>
+          </div>
+        </div>
+      )}
       <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={() => navigate('user-home')}>
         <button className="clear-chat-btn" onClick={handleClearChat}>Clear chat</button>
       </TopBar>
@@ -115,20 +195,4 @@ export function MainView() {
       </div>
     </>
   );
-}
-
-function useJoinOnOpen(onOpen: (h: () => void) => () => void, handler: () => void) {
-  const handlerRef = useRef(handler);
-  handlerRef.current = handler;
-  useEffect(() => onOpen(() => handlerRef.current()), [onOpen]);
-}
-
-function useReconnectNotice(status: 'connecting' | 'connected' | 'disconnected', appendSystem: (s: string) => void) {
-  const prev = useRef(status);
-  useEffect(() => {
-    if (prev.current !== 'disconnected' && status === 'disconnected') {
-      appendSystem('Connection lost – retrying in 3 s…');
-    }
-    prev.current = status;
-  }, [status, appendSystem]);
 }

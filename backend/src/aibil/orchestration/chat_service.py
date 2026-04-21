@@ -175,6 +175,13 @@ class ChatService:
     async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "") -> None:
         await self._handle_code_emission(conv_id, language=language, content=content, args=args)
 
+    async def notify_exercise_reset(self, exercise_id: int) -> None:
+        from ..ws.protocol import ExerciseReset
+        msg = ExerciseReset()
+        for conv_id, exercise in list(self._session_exercise.items()):
+            if exercise is not None and exercise.id == exercise_id:
+                await self._broadcast(conv_id, msg)
+
     # ---- Student reply handling --------------------------------------------
 
     async def _handle_student_reply(self, conv_id: str, raw: str) -> None:
