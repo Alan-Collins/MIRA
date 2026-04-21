@@ -66,10 +66,19 @@ Done in earlier sessions.
 - Full backend suite: **136 passed**
 - Full frontend suite: **205 passed**
 
+### Step 6 — Leave Exercise Button ✅
+
+**Frontend only**
+- `TopBar.tsx` — added `onLeave?: () => void` prop; renders `.btn-secondary.leave-btn` "Leave Exercise" button when provided
+- `MainView.tsx` + `PairCodingView.tsx` — pass `onLeave={() => navigate('user-home')}` to `TopBar`
+- 4 new frontend tests (renders in MainView, renders in PairCodingView, dispatches `aibil:navigate` from each view)
+- Full frontend suite: **209 passed**
+
 ## Current Task 🔄
-(none — step 5 complete)
+(none — step 6 complete)
 
 ## Next Tasks 📋
-6. Build the Supervisor Chat with conversation history
-7. Build the Manager interfaces
-8. Implement the summarization pipeline
+...
+7. Build the Supervisor Chat with conversation history
+8. Build the Manager interfaces
+9. Implement the summarization pipeline

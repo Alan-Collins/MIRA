@@ -112,6 +112,30 @@ describe('PairCodingView — combined code + chat send', () => {
   });
 });
 
+describe('PairCodingView — Leave Exercise', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    vi.resetModules();
+  });
+
+  it('renders the Leave Exercise button', async () => {
+    await renderView();
+    expect(screen.getByRole('button', { name: /leave exercise/i })).toBeInTheDocument();
+  });
+
+  it('clicking Leave Exercise dispatches aibil:navigate with user-home', async () => {
+    const user = userEvent.setup();
+    const events: CustomEvent[] = [];
+    const listener = (e: Event) => events.push(e as CustomEvent);
+    window.addEventListener('aibil:navigate', listener);
+    await renderView();
+    await user.click(screen.getByRole('button', { name: /leave exercise/i }));
+    window.removeEventListener('aibil:navigate', listener);
+    expect(events).toHaveLength(1);
+    expect(events[0].detail).toBe('user-home');
+  });
+});
+
 describe('PairCodingView — Run Code button', () => {
   beforeEach(() => {
     mockSend.mockClear();

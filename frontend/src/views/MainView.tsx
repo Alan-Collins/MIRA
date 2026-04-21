@@ -5,6 +5,7 @@ import { useChatHistory } from '../hooks/useChatHistory';
 import { useConvId } from '../hooks/useConvId';
 import { getSupervisorConvId } from '../lib/convId';
 import { getUsername } from '../lib/auth';
+import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
 import { CodePanel, EMPTY_CODE_STATE, type CodeState } from '../components/code/CodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
@@ -101,7 +102,7 @@ export function MainView() {
   return (
     <>
       <ManagerBanner />
-      <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status}>
+      <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={() => navigate('user-home')}>
         <button className="clear-chat-btn" onClick={handleClearChat}>Clear chat</button>
       </TopBar>
       <div className="main">

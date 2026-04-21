@@ -6,10 +6,11 @@ interface TopBarProps {
   logoLabel: string;
   logoSuffix?: string;
   status: WsStatusKind;
+  onLeave?: () => void;
   children?: ReactNode;
 }
 
-export function TopBar({ logoLabel, logoSuffix, status, children }: TopBarProps) {
+export function TopBar({ logoLabel, logoSuffix, status, onLeave, children }: TopBarProps) {
   return (
     <div className="topbar">
       <div className="topbar-logo">
@@ -17,6 +18,11 @@ export function TopBar({ logoLabel, logoSuffix, status, children }: TopBarProps)
         {logoSuffix && <span> {logoSuffix}</span>}
       </div>
       {children}
+      {onLeave && (
+        <button className="btn-secondary leave-btn" onClick={onLeave}>
+          Leave Exercise
+        </button>
+      )}
       <WsStatus status={status} />
     </div>
   );

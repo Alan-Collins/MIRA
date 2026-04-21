@@ -209,6 +209,31 @@ describe('MainView — handleClearChat', () => {
   });
 });
 
+describe('MainView — Leave Exercise', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    vi.resetModules();
+  });
+
+  it('renders the Leave Exercise button', async () => {
+    await renderMainView();
+    expect(screen.getByRole('button', { name: /leave exercise/i })).toBeInTheDocument();
+  });
+
+  it('clicking Leave Exercise dispatches aibil:navigate with user-home', async () => {
+    const userEvent = (await import('@testing-library/user-event')).default;
+    const user = userEvent.setup();
+    const events: CustomEvent[] = [];
+    const listener = (e: Event) => events.push(e as CustomEvent);
+    window.addEventListener('aibil:navigate', listener);
+    await renderMainView();
+    await user.click(screen.getByRole('button', { name: /leave exercise/i }));
+    window.removeEventListener('aibil:navigate', listener);
+    expect(events).toHaveLength(1);
+    expect(events[0].detail).toBe('user-home');
+  });
+});
+
 describe('MainView — openSupervisor', () => {
   beforeEach(() => {
     mockSend.mockClear();
