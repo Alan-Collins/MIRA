@@ -74,11 +74,18 @@ Done in earlier sessions.
 - 4 new frontend tests (renders in MainView, renders in PairCodingView, dispatches `aibil:navigate` from each view)
 - Full frontend suite: **209 passed**
 
+### Step 7 — Filter CODE CHANGE Messages from Pair Coding Chat Display ✅
+
+**Frontend only**
+- `PairCodingView.tsx` — `isCodeChangeMessage` helper; `history_snapshot` handler filters messages starting with `[CODE CHANGE]` before calling `seedFromHistory`
+- 4 new frontend tests (no `[CODE CHANGE]` entry on outgoing code send; normal chat message IS shown; `[CODE CHANGE]` filtered from snapshot; non-code-change snapshot messages not filtered)
+- Full frontend suite: **213 passed**
+
 ## Current Task 🔄
-(none — step 6 complete)
+(none — step 7 complete)
 
 ## Next Tasks 📋
 ...
-7. Build the Supervisor Chat with conversation history
+8. Build the Supervisor Chat with conversation history
 8. Build the Manager interfaces
 9. Implement the summarization pipeline
