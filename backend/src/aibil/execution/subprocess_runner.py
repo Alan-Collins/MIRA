@@ -27,7 +27,7 @@ class SubprocessRunner:
             raise ValueError(f"unsupported language: {language!r}")
 
         with tempfile.TemporaryDirectory(prefix="aibil-") as tmp:
-            script_path = Path(tmp) / f"question{_SUFFIX[language]}"
+            script_path = Path(tmp) / f"solution{_SUFFIX[language]}"
             script_path.write_text(script, encoding="utf-8")
             argv = [_INTERPRETER[language], str(script_path), *shlex.split(args)]
             logger.info("running %s", argv)

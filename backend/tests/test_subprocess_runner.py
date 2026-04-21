@@ -53,3 +53,11 @@ async def test_unsupported_language_raises() -> None:
     r = SubprocessRunner()
     with pytest.raises(ValueError):
         await r.run("irrelevant", "ruby")
+
+
+async def test_python_traceback_uses_solution_filename() -> None:
+    """Tracebacks must name the file 'solution.py' to match the UI label."""
+    r = SubprocessRunner()
+    result = await r.run("raise ValueError('oops')", "python")
+    assert "solution.py" in result.stderr
+    assert "question.py" not in result.stderr
