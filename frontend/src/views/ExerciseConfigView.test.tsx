@@ -472,3 +472,82 @@ describe('ExerciseConfigView — edit warning modal', () => {
     });
   });
 });
+
+describe('ExerciseConfigView — allow_student_reset checkbox', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('create form for TA Office Hours includes allow_student_reset checkbox checked by default', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    const checkbox = screen.getByRole('checkbox', { name: /allow students to reset/i });
+    expect(checkbox).toBeInTheDocument();
+    expect(checkbox).toBeChecked();
+  });
+
+  it('create form for Pair Coding includes allow_student_reset checkbox checked by default', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    // Switch to Pair Coding tab
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    const checkbox = screen.getByRole('checkbox', { name: /allow students to reset/i });
+    expect(checkbox).toBeInTheDocument();
+    expect(checkbox).toBeChecked();
+  });
+
+  it('create form submits allow_student_reset=false when checkbox is unchecked', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.type(screen.getByLabelText(/title/i), 'Locked Ex');
+    await user.click(screen.getByRole('checkbox', { name: /allow students to reset/i }));
+    const newExercise = { ...EXERCISES[0], id: 5, title: 'Locked Ex', allow_student_reset: false, is_active: false };
+    mockFetch.mockReturnValueOnce(makeResponse(newExercise, true, 201));
+    mockFetch.mockReturnValueOnce(makeResponse([newExercise]));
+    await user.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find((args) =>
+        (args[0] as string) === '/exercises' && (args[1] as RequestInit)?.method === 'POST'
+      );
+      expect(postCall).toBeDefined();
+      const body = JSON.parse(postCall![1].body as string);
+      expect(body.allow_student_reset).toBe(false);
+    });
+  });
+
+  it('edit form pre-populates allow_student_reset checkbox from existing exercise (false)', async () => {
+    const user = userEvent.setup();
+    const lockedExercise = { ...EXERCISES[0], allow_student_reset: false };
+    mockFetch.mockReturnValueOnce(makeResponse([lockedExercise]));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    const editButtons = screen.getAllByRole('button', { name: /edit/i });
+    await user.click(editButtons[0]);
+    const checkbox = screen.getByRole('checkbox', { name: /allow students to reset/i });
+    expect(checkbox).not.toBeChecked();
+  });
+
+  it('edit form pre-populates allow_student_reset checkbox from existing exercise (true)', async () => {
+    const user = userEvent.setup();
+    const openExercise = { ...EXERCISES[0], allow_student_reset: true };
+    mockFetch.mockReturnValueOnce(makeResponse([openExercise]));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    const editButtons = screen.getAllByRole('button', { name: /edit/i });
+    await user.click(editButtons[0]);
+    const checkbox = screen.getByRole('checkbox', { name: /allow students to reset/i });
+    expect(checkbox).toBeChecked();
+  });
+});

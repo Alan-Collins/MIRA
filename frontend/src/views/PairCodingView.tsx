@@ -13,7 +13,7 @@ import { ManagerBanner } from '../components/ManagerBanner';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
 
-type Exercise = { id: number; kind: string; title: string; updated_at: string };
+type Exercise = { id: number; kind: string; title: string; updated_at: string; allow_student_reset: boolean };
 
 async function fetchActiveExercise(): Promise<Exercise | null> {
   const token = getToken();
@@ -28,7 +28,7 @@ const isCodeChangeMessage = (content: string) => content.startsWith('[CODE CHANG
 
 export function PairCodingView() {
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'no-exercise'>('loading');
-  const [_exercise, setExercise] = useState<Exercise | null>(null);
+  const [activeExercise, setExercise] = useState<Exercise | null>(null);
   const [convId, setConvId] = useState('');
   const [showResetModal, setShowResetModal] = useState(false);
 
@@ -175,7 +175,12 @@ export function PairCodingView() {
         </div>
       )}
       <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={() => navigate('user-home')}>
-        <button className="btn-secondary start-again-btn" onClick={handleStartAgain}>Start Again</button>
+        <button
+          className="btn-secondary start-again-btn"
+          onClick={handleStartAgain}
+          disabled={activeExercise?.allow_student_reset === false}
+          title={activeExercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
+        >Start Again</button>
         <button className="btn-primary run-code-btn" onClick={handleRunCode}>Run</button>
       </TopBar>
       <div className="main">

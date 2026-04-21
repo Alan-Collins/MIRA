@@ -13,6 +13,7 @@ type Exercise = {
   competence: string | null;
   starter_code: string | null;
   is_active: boolean;
+  allow_student_reset: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -24,6 +25,7 @@ type TaFormState = {
   description: string;
   topics: string;
   manager_prompt: string;
+  allow_student_reset: boolean;
 };
 
 type PairFormState = {
@@ -33,12 +35,13 @@ type PairFormState = {
   mode: string;
   competence: string;
   starter_code: string;
+  allow_student_reset: boolean;
 };
 
-const EMPTY_TA_FORM: TaFormState = { title: '', description: '', topics: '', manager_prompt: '' };
+const EMPTY_TA_FORM: TaFormState = { title: '', description: '', topics: '', manager_prompt: '', allow_student_reset: true };
 const EMPTY_PAIR_FORM: PairFormState = {
   title: '', description: '', manager_prompt: '',
-  mode: 'driver', competence: 'medium', starter_code: '',
+  mode: 'driver', competence: 'medium', starter_code: '', allow_student_reset: true,
 };
 
 function authHeaders(): Record<string, string> {
@@ -87,6 +90,7 @@ export function ExerciseConfigView() {
         description: ex.description ?? '',
         topics: ex.topics ?? '',
         manager_prompt: ex.manager_prompt ?? '',
+        allow_student_reset: ex.allow_student_reset ?? true,
       });
     } else {
       setPairForm({
@@ -96,6 +100,7 @@ export function ExerciseConfigView() {
         mode: ex.mode ?? 'driver',
         competence: ex.competence ?? 'medium',
         starter_code: ex.starter_code ?? '',
+        allow_student_reset: ex.allow_student_reset ?? true,
       });
     }
     setShowForm(true);
@@ -118,8 +123,8 @@ export function ExerciseConfigView() {
 
   async function doSave() {
     const shared = activeTab === 'ta_office_hours'
-      ? { kind: activeTab, title: taForm.title, description: taForm.description || null, topics: taForm.topics || null, manager_prompt: taForm.manager_prompt || null }
-      : { kind: activeTab, title: pairForm.title, description: pairForm.description || null, manager_prompt: pairForm.manager_prompt || null, mode: pairForm.mode, competence: pairForm.competence, starter_code: pairForm.starter_code || null };
+      ? { kind: activeTab, title: taForm.title, description: taForm.description || null, topics: taForm.topics || null, manager_prompt: taForm.manager_prompt || null, allow_student_reset: taForm.allow_student_reset }
+      : { kind: activeTab, title: pairForm.title, description: pairForm.description || null, manager_prompt: pairForm.manager_prompt || null, mode: pairForm.mode, competence: pairForm.competence, starter_code: pairForm.starter_code || null, allow_student_reset: pairForm.allow_student_reset };
 
     const url = editingId === null ? '/exercises' : `/exercises/${editingId}`;
     const method = editingId === null ? 'POST' : 'PUT';
@@ -234,6 +239,14 @@ export function ExerciseConfigView() {
                   Manager prompt
                   <textarea value={taForm.manager_prompt} onChange={(e) => setTaForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={taForm.allow_student_reset}
+                    onChange={(e) => setTaForm((f) => ({ ...f, allow_student_reset: e.target.checked }))}
+                  />
+                  Allow students to reset their session
+                </label>
               </>
             ) : (
               <>
@@ -267,6 +280,14 @@ export function ExerciseConfigView() {
                 <label>
                   Manager prompt
                   <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
+                </label>
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={pairForm.allow_student_reset}
+                    onChange={(e) => setPairForm((f) => ({ ...f, allow_student_reset: e.target.checked }))}
+                  />
+                  Allow students to reset their session
                 </label>
               </>
             )}

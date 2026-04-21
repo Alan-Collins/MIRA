@@ -391,3 +391,48 @@ describe('PairCodingView — exercise_reset modal', () => {
     );
   });
 });
+
+describe('PairCodingView — allow_student_reset', () => {
+  beforeEach(() => {
+    mockFetch.mockClear();
+    mockSend.mockClear();
+    vi.resetModules();
+  });
+
+  async function renderWithReset(allow_student_reset: boolean) {
+    const exercise = { ...MOCK_EXERCISE, allow_student_reset };
+    mockFetch.mockReturnValueOnce(
+      Promise.resolve({ ok: true, json: () => Promise.resolve(exercise) })
+    );
+    const { PairCodingView } = await import('./PairCodingView');
+    render(<PairCodingView />);
+    await waitFor(() => screen.getByRole('textbox', { name: /code/i }));
+  }
+
+  it('Start Again button is enabled when allow_student_reset is true', async () => {
+    await renderWithReset(true);
+    const btn = screen.getByRole('button', { name: /start again/i });
+    expect(btn).not.toBeDisabled();
+  });
+
+  it('Start Again button is disabled when allow_student_reset is false', async () => {
+    await renderWithReset(false);
+    const btn = screen.getByRole('button', { name: /start again/i });
+    expect(btn).toBeDisabled();
+  });
+
+  it('disabled Start Again button has the manager tooltip as title', async () => {
+    await renderWithReset(false);
+    const btn = screen.getByRole('button', { name: /start again/i });
+    expect(btn).toHaveAttribute(
+      'title',
+      'This option has been turned off for this exercise by the exercise manager.'
+    );
+  });
+
+  it('enabled Start Again button has no title attribute', async () => {
+    await renderWithReset(true);
+    const btn = screen.getByRole('button', { name: /start again/i });
+    expect(btn).not.toHaveAttribute('title');
+  });
+});
