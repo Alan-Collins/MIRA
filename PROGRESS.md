@@ -103,8 +103,29 @@ Done in earlier sessions.
 - Full backend suite: **152 passed**
 - Full frontend suite: **213 passed**
 
+### Step 5 (renamed) — Exercise-Session Lifecycle and Edit Warning/Reset ✅
+
+**Backend**
+- `protocol.py`: `ExerciseReset` server message added to `ServerMessage` union
+- `GET /exercises/{id}/session-count` endpoint (manager only) — returns `{ active_count: N }`
+- `PUT /exercises/{id}` now archives all active sessions before saving, then calls `notify_exercise_reset` to broadcast `exercise_reset` WS message to affected clients
+- `ChatService.notify_exercise_reset()`: broadcasts `ExerciseReset` to all convs with a matching exercise_id
+- `server.py`: exposes `conv_repo` and `chat_service` on `app.state` for route dependencies
+- 11 new backend tests (`test_exercise_session_lifecycle.py`)
+- Full backend suite: **163 passed**
+
+**Frontend**
+- `convId.ts`: rewrote localStorage session storage to key by `{exercise_id}_{exercise.updated_at}`; new API: `getOrCreateConvId`, `freshConvId`, `exerciseWasUpdatedSinceLastSession`
+- `protocol.ts`: `ExerciseReset` type added to `ServerMessage` union
+- `useConvId.ts`: non-popup mode returns `convId: ''` (exercise views manage their own convId)
+- `MainView.tsx`: fetches active exercise on mount; shows loading/no-exercise states; update banner (dismissible) when exercise changed since last session; handles `exercise_reset` WS message with reset modal and "Start New Session" flow
+- `PairCodingView.tsx`: same pattern as MainView for `pair_coding` kind
+- `ExerciseConfigView.tsx`: session-count check before saving an edit; shows warning modal with count and "Save and Reset Sessions" / "Cancel" buttons
+- 22 new frontend tests across MainView, PairCodingView, ExerciseConfigView
+- Full frontend suite: **235 passed**
+
 ## Current Task 🔄
-(none — step 4b complete)
+(none — Step 5 complete)
 
 ## Next Tasks 📋
 ...
