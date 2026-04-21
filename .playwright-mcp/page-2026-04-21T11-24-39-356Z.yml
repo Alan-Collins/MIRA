@@ -1,0 +1,18 @@
+- generic [ref=e297]:
+  - banner [ref=e298]:
+    - heading "Exercise Configuration" [level=1] [ref=e299]
+    - button "Back" [ref=e301] [cursor=pointer]
+  - main [ref=e302]:
+    - generic [ref=e303]:
+      - button "TA Office Hours" [ref=e304] [cursor=pointer]
+      - button "Pair Coding" [ref=e305] [cursor=pointer]
+    - button "New exercise" [ref=e307] [cursor=pointer]
+    - list [ref=e308]:
+      - listitem [ref=e309]:
+        - generic [ref=e310]:
+          - heading "What is a Bash command?" [level=3] [ref=e311]
+          - generic [ref=e312]: Active
+        - paragraph [ref=e313]: Explore the basic components of a Bash command
+        - generic [ref=e314]:
+          - button "Edit" [ref=e315] [cursor=pointer]
+          - button "Delete" [ref=e316] [cursor=pointer]

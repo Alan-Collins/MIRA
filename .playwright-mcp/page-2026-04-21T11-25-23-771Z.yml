@@ -1,0 +1,20 @@
+- generic [ref=e356]:
+  - banner [ref=e357]:
+    - heading "AIBiL Learn — Manager" [level=1] [ref=e358]
+    - generic [ref=e359]:
+      - button "View as User" [ref=e360] [cursor=pointer]
+      - button "Log out" [ref=e361] [cursor=pointer]
+  - main [ref=e362]:
+    - heading "Manager tools" [level=2] [ref=e363]
+    - generic [ref=e364]:
+      - generic:
+        - heading "System Configuration" [level=3]
+        - paragraph: Configure system-wide settings and defaults.
+        - generic: Coming soon
+      - button "Exercise Configuration Create and manage learning exercises." [ref=e365] [cursor=pointer]:
+        - heading "Exercise Configuration" [level=3] [ref=e366]
+        - paragraph [ref=e367]: Create and manage learning exercises.
+      - generic:
+        - heading "Reporting & Statistics" [level=3]
+        - paragraph: View student progress and usage reports.
+        - generic: Coming soon

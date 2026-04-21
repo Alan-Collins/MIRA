@@ -1,0 +1,124 @@
+- generic [ref=e2]:
+  - generic [ref=e396]:
+    - generic [ref=e397]:
+      - text: AIBiL
+      - generic [ref=e398]: Learn
+    - button "Run" [active] [ref=e399] [cursor=pointer]
+    - generic [ref=e402]: connected
+  - generic [ref=e403]:
+    - generic [ref=e404]:
+      - generic [ref=e405]:
+        - generic [ref=e406]:
+          - generic [ref=e407]: Code
+          - generic [ref=e408]: solution.py
+        - textbox "code editor" [ref=e410]: print(1 / 0)
+      - generic [ref=e411]:
+        - generic [ref=e412]:
+          - generic [ref=e413]: Output
+          - generic [ref=e584]: last run 07:31 AM
+          - button "clear" [ref=e414] [cursor=pointer]
+        - generic [ref=e415]:
+          - generic [ref=e585]:
+            - generic [ref=e586]: $
+            - generic [ref=e587]: python3 solution.py
+          - generic [ref=e590]: Hello from pair coding!
+          - generic [ref=e675]:
+            - generic [ref=e676]: $
+            - generic [ref=e677]: python3 solution.py
+          - generic [ref=e679]: "Traceback (most recent call last): File \"/tmp/aibil-oso5dtbg/question.py\", line 1, in <module> print(1 / 0) ~~^~~ ZeroDivisionError: division by zero"
+    - generic [ref=e417]:
+      - generic [ref=e418]:
+        - generic [ref=e419]: Chat
+        - generic [ref=e420]: "conv: pair-6ezaod1"
+      - generic [ref=e421]:
+        - generic [ref=e428]:
+          - generic [ref=e429]: You
+          - paragraph [ref=e680]: I added an append method — does it look right?
+          - generic [ref=e432]: 07:29 AM
+        - generic [ref=e434]:
+          - generic [ref=e435]: Pair Coder
+          - generic [ref=e436]:
+            - paragraph [ref=e681]:
+              - text: I can't see the actual implementation of
+              - code [ref=e682]: append()
+              - text: — you've just got a
+              - code [ref=e683]: pass
+              - text: statement there.
+            - paragraph [ref=e684]:
+              - text: "Before we review it, let me ask:"
+              - strong [ref=e685]:
+                - text: What should
+                - code [ref=e686]: append()
+                - text: do?
+              - text: "Should it:"
+            - list [ref=e687]:
+              - listitem [ref=e688]: Take a value as a parameter and add it to the end of the list?
+              - listitem [ref=e689]:
+                - text: Create a new
+                - code [ref=e690]: Node
+                - text: internally?
+              - listitem [ref=e691]: Handle the case where the list is empty?
+            - paragraph [ref=e692]:
+              - text: Also,
+              - strong [ref=e693]:
+                - text: what does your
+                - code [ref=e694]: Node
+                - text: class look like?
+              - text: Does it have
+              - code [ref=e695]: value
+              - text: and
+              - code [ref=e696]: next
+              - text: attributes?
+            - paragraph [ref=e697]: Once you show me the real implementation, I can give you feedback!
+          - generic [ref=e454]: 07:29 AM
+        - generic [ref=e491]:
+          - generic [ref=e492]: You
+          - paragraph [ref=e698]: What should I do first?
+          - generic [ref=e495]: 07:29 AM
+        - generic [ref=e515]:
+          - generic [ref=e516]: Pair Coder
+          - generic [ref=e517]:
+            - paragraph [ref=e699]: "Good question! Start with the foundation:"
+            - list [ref=e700]:
+              - listitem [ref=e701]:
+                - paragraph [ref=e702]:
+                  - strong [ref=e703]:
+                    - text: Build the
+                    - code [ref=e704]: Node
+                    - text: class first.
+                  - text: "A node needs to store:"
+                - list [ref=e705]:
+                  - listitem [ref=e706]:
+                    - text: A
+                    - code [ref=e707]: value
+                    - text: (the data)
+                  - listitem [ref=e708]:
+                    - text: A
+                    - code [ref=e709]: next
+                    - text: pointer (reference to the next node, initially
+                    - code [ref=e710]: None
+                    - text: )
+              - listitem [ref=e711]:
+                - paragraph [ref=e712]:
+                  - strong [ref=e713]:
+                    - text: Then add a
+                    - code [ref=e714]: __init__
+                    - text: method to
+                    - code [ref=e715]: LinkedList
+                  - text: "to track:"
+                - list [ref=e716]:
+                  - listitem [ref=e717]:
+                    - text: A
+                    - code [ref=e718]: head
+                    - text: pointer (the first node, initially
+                    - code [ref=e719]: None
+                    - text: )
+            - paragraph [ref=e720]:
+              - text: Once you have those in place,
+              - code [ref=e721]: append()
+              - text: will have something to work with. Give that a try!
+          - generic [ref=e541]: 07:29 AM
+      - generic [ref=e422]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [ref=e423]
+        - button "Send" [disabled] [ref=e424]:
+          - img [ref=e425]

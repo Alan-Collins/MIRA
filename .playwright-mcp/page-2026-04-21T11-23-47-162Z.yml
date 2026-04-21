@@ -1,0 +1,14 @@
+- generic [ref=e249]:
+  - generic [ref=e250]:
+    - generic [ref=e251]: AIBiL Learn
+    - generic [ref=e252]: AI-Based Interactive Learning
+  - generic [ref=e253]:
+    - generic [ref=e254]:
+      - generic [ref=e255]: Username
+      - textbox "Username" [ref=e256]:
+        - /placeholder: Enter username
+    - generic [ref=e257]:
+      - generic [ref=e258]: Password
+      - textbox "Password" [ref=e259]:
+        - /placeholder: Enter password
+    - button "Log in" [ref=e260] [cursor=pointer]

@@ -1,0 +1,18 @@
+- generic [ref=e297]:
+  - banner [ref=e317]:
+    - heading "Exercise Configuration" [level=1] [ref=e318]
+    - button "Back" [ref=e320] [cursor=pointer]
+  - main [ref=e321]:
+    - generic [ref=e322]:
+      - button "TA Office Hours" [ref=e323] [cursor=pointer]
+      - button "Pair Coding" [ref=e324] [cursor=pointer]
+    - button "New exercise" [ref=e326] [cursor=pointer]
+    - list [ref=e345]:
+      - listitem [ref=e346]:
+        - heading "Linked List — Navigator" [level=3] [ref=e348]
+        - paragraph [ref=e349]: Build a singly linked list together.
+        - paragraph [ref=e350]: "Mode: navigator · Competence: medium"
+        - generic [ref=e351]:
+          - button "Activate" [ref=e352] [cursor=pointer]
+          - button "Edit" [ref=e353] [cursor=pointer]
+          - button "Delete" [ref=e354] [cursor=pointer]

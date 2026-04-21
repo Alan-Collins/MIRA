@@ -1,0 +1,48 @@
+- generic [ref=e66]:
+  - banner [ref=e99]:
+    - heading "Exercise Configuration" [level=1] [ref=e100]
+    - button "Back" [ref=e102] [cursor=pointer]
+  - main [ref=e103]:
+    - generic [ref=e104]:
+      - button "TA Office Hours" [ref=e105] [cursor=pointer]
+      - button "Pair Coding" [ref=e106] [cursor=pointer]
+    - button "New exercise" [ref=e108] [cursor=pointer]
+    - generic [ref=e137]:
+      - heading "Edit exercise" [level=2] [ref=e138]
+      - generic [ref=e139]:
+        - text: Title
+        - textbox "Title" [ref=e140]: Linked List — Driver
+      - generic [ref=e141]:
+        - text: Description
+        - textbox "Description" [ref=e142]: Build a singly linked list together.
+      - generic [ref=e143]:
+        - text: Mode
+        - combobox "Mode" [ref=e144]:
+          - option "Driver (AI writes code)" [selected]
+          - option "Navigator (AI guides)"
+      - generic [ref=e145]:
+        - text: AI competence
+        - combobox "AI competence" [ref=e146]:
+          - option "Low — makes mistakes"
+          - option "Medium — competent" [selected]
+          - option "High — proficient"
+      - generic [ref=e147]:
+        - text: Starter code
+        - textbox "Starter code" [ref=e148]:
+          - /placeholder: Initial code shown to students
+          - text: "class Node: pass class LinkedList: pass"
+      - generic [ref=e149]:
+        - text: Manager prompt
+        - textbox "Manager prompt" [ref=e150]: Keep explanations brief.
+      - generic [ref=e151]:
+        - button "Save" [ref=e152] [cursor=pointer]
+        - button "Cancel" [ref=e153] [cursor=pointer]
+    - list [ref=e127]:
+      - listitem [ref=e128]:
+        - heading "Linked List — Driver" [level=3] [ref=e130]
+        - paragraph [ref=e131]: Build a singly linked list together.
+        - paragraph [ref=e132]: "Mode: driver · Competence: medium"
+        - generic [ref=e133]:
+          - button "Activate" [ref=e134] [cursor=pointer]
+          - button "Edit" [active] [ref=e135] [cursor=pointer]
+          - button "Delete" [ref=e136] [cursor=pointer]

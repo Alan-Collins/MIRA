@@ -1,0 +1,27 @@
+- generic [ref=e2]:
+  - generic [ref=e396]:
+    - generic [ref=e397]:
+      - text: AIBiL
+      - generic [ref=e398]: Learn
+    - button "Run" [ref=e399] [cursor=pointer]
+    - generic [ref=e402]: connected
+  - generic [ref=e403]:
+    - generic [ref=e404]:
+      - generic [ref=e405]:
+        - generic [ref=e406]:
+          - generic [ref=e407]: Code
+          - generic [ref=e408]: solution.py
+        - textbox "code editor" [ref=e410]: "class Node: pass class LinkedList: pass"
+      - generic [ref=e411]:
+        - generic [ref=e412]:
+          - generic [ref=e413]: Output
+          - button "clear" [ref=e414] [cursor=pointer]
+        - generic [ref=e416]: No output yet — run some code to see results here.
+    - generic [ref=e417]:
+      - generic [ref=e418]:
+        - generic [ref=e419]: Chat
+        - generic [ref=e420]: "conv: pair-6ezaod1"
+      - generic [ref=e422]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [ref=e423]
+        - button "Send" [disabled] [ref=e424]:
+          - img [ref=e425]

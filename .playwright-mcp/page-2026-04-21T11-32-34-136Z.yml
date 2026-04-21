@@ -1,0 +1,48 @@
+- generic [ref=e43]:
+  - banner [ref=e63]:
+    - heading "Exercise Configuration" [level=1] [ref=e64]
+    - button "Back" [ref=e66] [cursor=pointer]
+  - main [ref=e67]:
+    - generic [ref=e68]:
+      - button "TA Office Hours" [ref=e69] [cursor=pointer]
+      - button "Pair Coding" [ref=e70] [cursor=pointer]
+    - button "New exercise" [active] [ref=e72] [cursor=pointer]
+    - generic [ref=e83]:
+      - heading "New exercise" [level=2] [ref=e84]
+      - generic [ref=e85]:
+        - text: Title
+        - textbox "Title" [ref=e86]
+      - generic [ref=e87]:
+        - text: Description
+        - textbox "Description" [ref=e88]
+      - generic [ref=e89]:
+        - text: Mode
+        - combobox "Mode" [ref=e90]:
+          - option "Driver (AI writes code)" [selected]
+          - option "Navigator (AI guides)"
+      - generic [ref=e91]:
+        - text: AI competence
+        - combobox "AI competence" [ref=e92]:
+          - option "Low — makes mistakes"
+          - option "Medium — competent" [selected]
+          - option "High — proficient"
+      - generic [ref=e93]:
+        - text: Starter code
+        - textbox "Starter code" [ref=e94]:
+          - /placeholder: Initial code shown to students
+      - generic [ref=e95]:
+        - text: Manager prompt
+        - textbox "Manager prompt" [ref=e96]
+      - generic [ref=e97]:
+        - button "Save" [ref=e98] [cursor=pointer]
+        - button "Cancel" [ref=e99] [cursor=pointer]
+    - list [ref=e73]:
+      - listitem [ref=e74]:
+        - generic [ref=e75]:
+          - heading "Linked List — Navigator" [level=3] [ref=e76]
+          - generic [ref=e77]: Active
+        - paragraph [ref=e78]: Build a singly linked list together.
+        - paragraph [ref=e79]: "Mode: navigator · Competence: medium"
+        - generic [ref=e80]:
+          - button "Edit" [ref=e81] [cursor=pointer]
+          - button "Delete" [ref=e82] [cursor=pointer]

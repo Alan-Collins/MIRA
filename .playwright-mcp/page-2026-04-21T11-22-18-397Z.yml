@@ -1,0 +1,34 @@
+- generic [ref=e66]:
+  - banner [ref=e175]:
+    - heading "Exercise Configuration" [level=1] [ref=e176]
+    - button "Back" [ref=e178] [cursor=pointer]
+  - main [ref=e179]:
+    - generic [ref=e180]:
+      - button "TA Office Hours" [ref=e181] [cursor=pointer]
+      - button "Pair Coding" [ref=e182] [cursor=pointer]
+    - button "New exercise" [ref=e184] [cursor=pointer]
+    - dialog [ref=e221]:
+      - paragraph [ref=e222]:
+        - text: Delete "
+        - strong [ref=e223]: Temp Exercise
+        - text: "\"? This cannot be undone."
+      - generic [ref=e224]:
+        - button "Delete" [ref=e225] [cursor=pointer]
+        - button "Cancel" [ref=e226] [cursor=pointer]
+    - list [ref=e185]:
+      - listitem [ref=e186]:
+        - generic [ref=e187]:
+          - heading "Linked List — Navigator" [level=3] [ref=e188]
+          - generic [ref=e189]: Active
+        - paragraph [ref=e190]: Build a singly linked list together.
+        - paragraph [ref=e191]: "Mode: navigator · Competence: medium"
+        - generic [ref=e192]:
+          - button "Edit" [ref=e193] [cursor=pointer]
+          - button "Delete" [ref=e194] [cursor=pointer]
+      - listitem [ref=e212]:
+        - heading "Temp Exercise" [level=3] [ref=e214]
+        - paragraph [ref=e215]: "Mode: driver · Competence: medium"
+        - generic [ref=e216]:
+          - button "Activate" [ref=e217] [cursor=pointer]
+          - button "Edit" [ref=e218] [cursor=pointer]
+          - button "Delete" [active] [ref=e219] [cursor=pointer]

@@ -1,0 +1,54 @@
+- generic [ref=e2]:
+  - generic [ref=e18]:
+    - generic [ref=e19]:
+      - text: AIBiL
+      - generic [ref=e20]: Learn
+    - button "Run" [ref=e21] [cursor=pointer]
+    - generic [ref=e24]: connected
+  - generic [ref=e25]:
+    - generic [ref=e26]:
+      - generic [ref=e27]:
+        - generic [ref=e28]:
+          - generic [ref=e29]: Code
+          - generic [ref=e30]: solution.py
+        - textbox "code editor" [ref=e32]: "class Node: def __init__(self, value): self.value = value self.next = None class LinkedList: def __init__(self): self.head = None def append(self, value): \"\"\"Add a node with the given value to the end of the list\"\"\" new_node = Node(value) if self.head is None: self.head = new_node return current = self.head while current.next is not None: current = current.next current.next = new_node def display(self): \"\"\"Print all values in the list\"\"\" values = [] current = self.head while current is not None: values.append(str(current.value)) current = current.next print(\" -> \".join(values) if values else \"Empty list\")"
+      - generic [ref=e33]:
+        - generic [ref=e34]:
+          - generic [ref=e35]: Output
+          - generic [ref=e55]: last run 07:43 AM
+          - button "clear" [ref=e36] [cursor=pointer]
+        - generic [ref=e37]:
+          - generic [ref=e56]:
+            - generic [ref=e57]: $
+            - generic [ref=e58]: python3 solution.py
+          - generic [ref=e72]:
+            - generic [ref=e73]: $
+            - generic [ref=e74]: python3 solution.py
+    - generic [ref=e39]:
+      - generic [ref=e40]:
+        - generic [ref=e41]: Chat
+        - generic [ref=e42]: "conv: pair-6ezaod1"
+      - generic [ref=e43]:
+        - generic [ref=e50]:
+          - generic [ref=e51]: You
+          - paragraph [ref=e75]: Write a Node class with a value and next pointer.
+          - generic [ref=e54]: 07:42 AM
+        - generic [ref=e60]:
+          - generic [ref=e61]: Pair Coder
+          - paragraph [ref=e76]: I'll create a Node class with a value attribute and a next pointer. This is the basic building block of a linked list - each node stores data and a reference to the next node.
+          - generic [ref=e64]: 07:42 AM
+        - generic [ref=e67]:
+          - generic [ref=e68]: You
+          - paragraph [ref=e77]: Start working on the linked list.
+          - generic [ref=e71]: 07:43 AM
+        - generic [ref=e78]:
+          - generic [ref=e79]: Pair Coder
+          - paragraph [ref=e81]:
+            - text: I'll create a LinkedList class with basic functionality. Let me start with an
+            - strong [ref=e82]: init
+            - text: method to initialize an empty list with a head pointer, and then add methods to insert and display nodes.
+          - generic [ref=e83]: 07:43 AM
+      - generic [ref=e44]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [active] [ref=e45]
+        - button "Send" [disabled] [ref=e46]:
+          - img [ref=e47]

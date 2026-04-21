@@ -1,0 +1,39 @@
+- generic [ref=e297]:
+  - banner [ref=e317]:
+    - heading "Exercise Configuration" [level=1] [ref=e318]
+    - button "Back" [ref=e320] [cursor=pointer]
+  - main [ref=e321]:
+    - generic [ref=e322]:
+      - button "TA Office Hours" [ref=e323] [cursor=pointer]
+      - button "Pair Coding" [ref=e324] [cursor=pointer]
+    - button "New exercise" [active] [ref=e326] [cursor=pointer]
+    - generic [ref=e328]:
+      - heading "New exercise" [level=2] [ref=e329]
+      - generic [ref=e330]:
+        - text: Title
+        - textbox "Title" [ref=e331]
+      - generic [ref=e332]:
+        - text: Description
+        - textbox "Description" [ref=e333]
+      - generic [ref=e334]:
+        - text: Mode
+        - combobox "Mode" [ref=e335]:
+          - option "Driver (AI writes code)" [selected]
+          - option "Navigator (AI guides)"
+      - generic [ref=e336]:
+        - text: AI competence
+        - combobox "AI competence" [ref=e337]:
+          - option "Low — makes mistakes"
+          - option "Medium — competent" [selected]
+          - option "High — proficient"
+      - generic [ref=e338]:
+        - text: Starter code
+        - textbox "Starter code" [ref=e339]:
+          - /placeholder: Initial code shown to students
+      - generic [ref=e340]:
+        - text: Manager prompt
+        - textbox "Manager prompt" [ref=e341]
+      - generic [ref=e342]:
+        - button "Save" [ref=e343] [cursor=pointer]
+        - button "Cancel" [ref=e344] [cursor=pointer]
+    - list

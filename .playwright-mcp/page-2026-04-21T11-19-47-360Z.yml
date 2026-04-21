@@ -1,0 +1,37 @@
+- generic [ref=e66]:
+  - banner [ref=e67]:
+    - heading "Exercise Configuration" [level=1] [ref=e68]
+    - button "Back" [ref=e70] [cursor=pointer]
+  - main [ref=e71]:
+    - generic [ref=e72]:
+      - button "TA Office Hours" [ref=e73] [cursor=pointer]
+      - button "Pair Coding" [ref=e74] [cursor=pointer]
+    - button "New exercise" [ref=e76] [cursor=pointer]
+    - generic [ref=e86]:
+      - heading "Edit exercise" [level=2] [ref=e87]
+      - generic [ref=e88]:
+        - text: Title
+        - textbox "Title" [ref=e89]: What is a Bash command?
+      - generic [ref=e90]:
+        - text: Description
+        - textbox "Description" [ref=e91]: Explore the basic components of a Bash command
+      - generic [ref=e92]:
+        - text: Topics
+        - textbox "Topics" [ref=e93]:
+          - /placeholder: One topic per line
+          - text: "role of spaces in separating words in bash (i.e., `echo hello` is a command and an argument, while `echo_hello` is just a command with no arguments) Importance of first word - i.e., that the first word in a Bash command is interpreted as a command to find in the $PATH What are dashes doing in a Bash command? What is the significance of single vs double dashes (- vs --)?"
+      - generic [ref=e94]:
+        - text: Manager prompt
+        - textbox "Manager prompt" [ref=e95]: Ask about these three topics in order and provide a question that is not worded to assume your partner already knows what you are talking about. Be specific and clear about exactly what you are asking. Only ask about one at a time. If an explanation is provided for one before you have asked about it, do not ask again. Do not move on to the next question until you have been given a good explanation which would reasonably remove confusion for a mediocre student. Once all questions have been answered satisfactorily, say thank you and goodbye.
+      - generic [ref=e96]:
+        - button "Save" [ref=e97] [cursor=pointer]
+        - button "Cancel" [ref=e98] [cursor=pointer]
+    - list [ref=e77]:
+      - listitem [ref=e78]:
+        - generic [ref=e79]:
+          - heading "What is a Bash command?" [level=3] [ref=e80]
+          - generic [ref=e81]: Active
+        - paragraph [ref=e82]: Explore the basic components of a Bash command
+        - generic [ref=e83]:
+          - button "Edit" [active] [ref=e84] [cursor=pointer]
+          - button "Delete" [ref=e85] [cursor=pointer]

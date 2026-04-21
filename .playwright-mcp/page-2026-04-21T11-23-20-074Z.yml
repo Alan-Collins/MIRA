@@ -1,0 +1,28 @@
+- generic [ref=e66]:
+  - banner [ref=e175]:
+    - heading "Exercise Configuration" [level=1] [ref=e176]
+    - button "Back" [ref=e178] [cursor=pointer]
+  - main [ref=e179]:
+    - generic [ref=e180]:
+      - button "TA Office Hours" [ref=e181] [cursor=pointer]
+      - button "Pair Coding" [ref=e182] [cursor=pointer]
+    - button "New exercise" [ref=e184] [cursor=pointer]
+    - dialog [ref=e228]:
+      - paragraph [ref=e229]:
+        - text: Delete "
+        - strong [ref=e230]: Linked List — Navigator
+        - text: "\"? This cannot be undone."
+      - paragraph [ref=e231]: This is the currently active exercise. Deleting it will leave no active exercise for students.
+      - generic [ref=e232]:
+        - button "Delete" [ref=e233] [cursor=pointer]
+        - button "Cancel" [ref=e234] [cursor=pointer]
+    - list [ref=e185]:
+      - listitem [ref=e186]:
+        - generic [ref=e187]:
+          - heading "Linked List — Navigator" [level=3] [ref=e188]
+          - generic [ref=e189]: Active
+        - paragraph [ref=e190]: Build a singly linked list together.
+        - paragraph [ref=e191]: "Mode: navigator · Competence: medium"
+        - generic [ref=e192]:
+          - button "Edit" [ref=e193] [cursor=pointer]
+          - button "Delete" [active] [ref=e194] [cursor=pointer]

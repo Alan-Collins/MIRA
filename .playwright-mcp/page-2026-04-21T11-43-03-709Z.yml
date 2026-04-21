@@ -1,0 +1,43 @@
+- generic [ref=e2]:
+  - generic [ref=e18]:
+    - generic [ref=e19]:
+      - text: AIBiL
+      - generic [ref=e20]: Learn
+    - button "Run" [ref=e21] [cursor=pointer]
+    - generic [ref=e24]: connected
+  - generic [ref=e25]:
+    - generic [ref=e26]:
+      - generic [ref=e27]:
+        - generic [ref=e28]:
+          - generic [ref=e29]: Code
+          - generic [ref=e30]: solution.py
+        - textbox "code editor" [ref=e32]: "class Node: def __init__(self, value): self.value = value self.next = None"
+      - generic [ref=e33]:
+        - generic [ref=e34]:
+          - generic [ref=e35]: Output
+          - generic [ref=e55]: last run 07:42 AM
+          - button "clear" [ref=e36] [cursor=pointer]
+        - generic [ref=e56]:
+          - generic [ref=e57]: $
+          - generic [ref=e58]: python3 solution.py
+    - generic [ref=e39]:
+      - generic [ref=e40]:
+        - generic [ref=e41]: Chat
+        - generic [ref=e42]: "conv: pair-6ezaod1"
+      - generic [ref=e43]:
+        - generic [ref=e50]:
+          - generic [ref=e51]: You
+          - paragraph [ref=e65]: Write a Node class with a value and next pointer.
+          - generic [ref=e54]: 07:42 AM
+        - generic [ref=e60]:
+          - generic [ref=e61]: Pair Coder
+          - paragraph [ref=e66]: I'll create a Node class with a value attribute and a next pointer. This is the basic building block of a linked list - each node stores data and a reference to the next node.
+          - generic [ref=e64]: 07:42 AM
+        - generic [ref=e67]:
+          - generic [ref=e68]: You
+          - paragraph [ref=e70]: Start working on the linked list.
+          - generic [ref=e71]: 07:43 AM
+      - generic [ref=e44]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [active] [ref=e45]
+        - button "Send" [disabled] [ref=e46]:
+          - img [ref=e47]

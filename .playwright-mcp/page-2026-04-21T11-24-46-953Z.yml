@@ -1,0 +1,10 @@
+- generic [ref=e297]:
+  - banner [ref=e317]:
+    - heading "Exercise Configuration" [level=1] [ref=e318]
+    - button "Back" [ref=e320] [cursor=pointer]
+  - main [ref=e321]:
+    - generic [ref=e322]:
+      - button "TA Office Hours" [ref=e323] [cursor=pointer]
+      - button "Pair Coding" [ref=e324] [cursor=pointer]
+    - button "New exercise" [ref=e326] [cursor=pointer]
+    - paragraph [ref=e327]: No exercises yet.

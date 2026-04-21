@@ -1,0 +1,56 @@
+- generic [ref=e43]:
+  - banner [ref=e63]:
+    - heading "Exercise Configuration" [level=1] [ref=e64]
+    - button "Back" [ref=e66] [cursor=pointer]
+  - main [ref=e67]:
+    - generic [ref=e68]:
+      - button "TA Office Hours" [ref=e69] [cursor=pointer]
+      - button "Pair Coding" [ref=e70] [cursor=pointer]
+    - button "New exercise" [active] [ref=e72] [cursor=pointer]
+    - generic [ref=e92]:
+      - heading "New exercise" [level=2] [ref=e93]
+      - generic [ref=e94]:
+        - text: Title
+        - textbox "Title" [ref=e95]
+      - generic [ref=e96]:
+        - text: Description
+        - textbox "Description" [ref=e97]
+      - generic [ref=e98]:
+        - text: Mode
+        - combobox "Mode" [ref=e99]:
+          - option "Driver (AI writes code)" [selected]
+          - option "Navigator (AI guides)"
+      - generic [ref=e100]:
+        - text: AI competence
+        - combobox "AI competence" [ref=e101]:
+          - option "Low — makes mistakes"
+          - option "Medium — competent" [selected]
+          - option "High — proficient"
+      - generic [ref=e102]:
+        - text: Starter code
+        - textbox "Starter code" [ref=e103]:
+          - /placeholder: Initial code shown to students
+      - generic [ref=e104]:
+        - text: Manager prompt
+        - textbox "Manager prompt" [ref=e105]
+      - generic [ref=e106]:
+        - button "Save" [ref=e107] [cursor=pointer]
+        - button "Cancel" [ref=e108] [cursor=pointer]
+    - list [ref=e73]:
+      - listitem [ref=e74]:
+        - heading "Linked List — Navigator" [level=3] [ref=e76]
+        - paragraph [ref=e77]: Build a singly linked list together.
+        - paragraph [ref=e78]: "Mode: navigator · Competence: medium"
+        - generic [ref=e79]:
+          - button "Activate" [ref=e80] [cursor=pointer]
+          - button "Edit" [ref=e81] [cursor=pointer]
+          - button "Delete" [ref=e82] [cursor=pointer]
+      - listitem [ref=e83]:
+        - generic [ref=e84]:
+          - heading "Linked List — Driver" [level=3] [ref=e85]
+          - generic [ref=e86]: Active
+        - paragraph [ref=e87]: Build a singly linked list together.
+        - paragraph [ref=e88]: "Mode: driver · Competence: medium"
+        - generic [ref=e89]:
+          - button "Edit" [ref=e90] [cursor=pointer]
+          - button "Delete" [ref=e91] [cursor=pointer]
