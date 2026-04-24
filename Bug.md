@@ -38,18 +38,68 @@ JavaScript DOM inspection confirmed that messages are correctly added to the DOM
 
 Both elements are within the viewport and have correct text content. The issue is not missing data or a failed network request.
 
-### Root Cause: CSS Animation Fill Mode Missing
+### Root Cause: `send` is not memoized, causing an infinite join/remount loop
 
-The `.msg-row` elements use a `fadeUp` entrance animation:
+After adding `animation-fill-mode: forwards` to `chat.css` line 36, the computed style confirmed the fix was applied (`animationFillMode: "forwards"`), yet the chat messages are **still invisible**. A second live inspection taken well after the 0.2s animation window showed:
 
 ```
-animation:            0.2s fadeUp
-animation-fill-mode:  none          ← BUG: should be "forwards"
-opacity (base):       0
-transform (base):     matrix(1, 0, 0, 1, 0, 6)  ← translateY(6px)
+opacity:            0                              ← still invisible
+animationPlayState: "running"                      ← animation just restarted
+transform:          matrix(1, 0, 0, 1, 0, 6)      ← stuck at the "from" keyframe
 ```
 
-The `fadeUp` keyframe animation animates the element from `opacity: 0, translateY(6px)` → `opacity: 1, translateY(0)`. Because `animation-fill-mode` is `none`, when the 0.2s animation completes the element **reverts to its pre-animation base CSS values** — `opacity: 0`. This makes every message permanently invisible after the animation finishes.
+This means the animation is being **restarted continuously** — the DOM element is being unmounted and remounted faster than the 0.2s animation can complete, so it perpetually shows the start frame (`opacity: 0`).
+
+**Why elements keep remounting — the render loop:**
+
+`send` in [`useWebSocket.ts`](frontend/src/hooks/useWebSocket.ts) is a plain function (not `useCallback`), so it gets a new reference on every render of `MainView`:
+
+```ts
+// useWebSocket.ts — not memoized, new reference on every render
+function send(msg: ClientMessage) { ... }
+```
+
+`MainView` lists `send` as a dependency of the join effect:
+
+```ts
+// MainView.tsx:108
+useEffect(() => {
+  if (!convId) return;
+  return onOpen(() => send({ type: 'join', ... }));
+}, [onOpen, convId, send]);   // ← send is new on every render
+```
+
+`onOpen` immediately fires the handler when the WebSocket is already open:
+
+```ts
+// useWebSocket.ts:77
+if (wsRef.current?.readyState === WebSocket.OPEN) {
+  try { handler(); } catch { /* ... */ }
+}
+```
+
+This creates a cycle:
+1. Any state change re-renders `MainView` → `send` gets a new reference
+2. Effect cleanup + re-run → `onOpen` fires immediately (WS is open) → `join` sent to backend
+3. Backend responds with `history_snapshot`
+4. `seedFromHistory` is called → **generates new IDs for all messages** (`nextId()` increments a module-level counter)
+5. `setEntries(newEntries)` → React sees new keys → **unmounts all `.msg-row` elements, mounts fresh ones**
+6. Each fresh element starts `fadeUp` from `opacity: 0` → re-render → go to step 1
+
+The `.msg-row` elements are remounted on every cycle. With `animation-fill-mode: forwards`, the animation would eventually reach `opacity: 1` — but only if the element lives longer than 0.2s. Because the cycle repeats faster than that, messages are always at the start frame.
+
+**`seedFromHistory` assigns fresh IDs on every call** ([`useChatHistory.ts`](frontend/src/hooks/useChatHistory.ts) lines 46–53), which is the mechanism that forces React to remount rather than update the existing elements:
+
+```ts
+const seedFromHistory = useCallback((messages: HistoryMessage[]) => {
+  const mapped = messages.map((m) => ({ ...m, id: nextId() }));  // ← new ID every time
+  setEntries(mapped);
+}, [opts.peerLabel]);
+```
+
+### Earlier (now superseded) finding: CSS `animation-fill-mode`
+
+The initial investigation identified `animation-fill-mode: none` (since fixed to `forwards` on `chat.css:36`) as the cause. While that was a real defect, fixing it alone is insufficient because the render loop above remounts elements before the animation can complete regardless of fill mode.
 
 ### DOM Elements Involved
 
@@ -86,23 +136,37 @@ GET  /exercises/active?kind=pair_coding     → 200 OK
 
 ---
 
-## Suspected Fix
+## Suspected Fixes
 
-In the CSS for `.msg-row` (or wherever the `fadeUp` animation is applied), change:
+Two independent defects need to be addressed:
 
-```css
-/* current */
-animation: 0.2s fadeUp;
+**Fix 1 — Stabilize `send` with `useCallback`** (primary fix, `useWebSocket.ts`):
 
-/* fix */
-animation: 0.2s fadeUp forwards;
+```ts
+// wrap send in useCallback so it has a stable reference across renders
+const send = useCallback((msg: ClientMessage) => {
+  const ws = wsRef.current;
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(msg));
+  }
+}, []);
 ```
 
-Adding `forwards` as the fill mode will hold the final keyframe state (`opacity: 1`) after the animation completes instead of reverting to the element's base `opacity: 0`.
+This breaks the render loop: a stable `send` means the join effect no longer re-runs on every render, so `join` is only sent when the WebSocket actually reconnects, not on every state update.
+
+**Fix 2 — CSS `animation-fill-mode: forwards`** (already applied, `chat.css:36`):
+
+```css
+/* already fixed */
+animation: fadeUp 0.2s ease forwards;
+```
+
+This ensures that once the animation completes, the message holds `opacity: 1` rather than reverting. Required even after Fix 1, because without it messages would flash briefly and disappear.
 
 ---
 
 ## Screenshots
 
-- `screenshot-after-send.png` — taken immediately after clicking Send (chat panel is blank)
-- `screenshot-chat-now.png` — taken after DOM inspection confirmed messages are present (chat panel still blank)
+- `screenshot-after-send.png` — taken immediately after clicking Send (chat panel blank, pre-fix)
+- `screenshot-chat-now.png` — taken after DOM inspection confirmed messages are present (chat panel blank, pre-fix)
+- `screenshot-post-fix.png` — taken after `forwards` was added to `chat.css`; chat panel is **still blank** because the render loop remounts elements before the animation completes
