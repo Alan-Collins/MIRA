@@ -1,3 +1,185 @@
+import React, { useEffect, useState } from 'react';
+import { getToken } from '../lib/auth';
+import { navigate } from '../lib/navigate';
+
+type KindStat = { kind: string; session_count: number; message_count: number };
+type UserStat = { user_id: string; total_sessions: number; total_messages: number; last_active: string | null };
+type SessionDetail = { conv_id: string; kind: string; created_at: string; message_count: number };
+type UserDetailResponse = {
+  user_id: string;
+  total_sessions: number;
+  total_messages: number;
+  first_active: string | null;
+  last_active: string | null;
+  sessions: SessionDetail[];
+};
+type UserRecord = { id: number; username: string; role: string };
+
+function authHeaders(): Record<string, string> {
+  return { Authorization: `Bearer ${getToken()}` };
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleDateString();
+}
+
 export function ReportingView() {
-  return <div>ReportingView stub</div>;
+  const [byKind, setByKind] = useState<KindStat[]>([]);
+  const [byUser, setByUser] = useState<UserStat[]>([]);
+  const [users, setUsers] = useState<UserRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<UserDetailResponse | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  useEffect(() => {
+    Promise.all([
+      fetch('/manager/stats/summary', { headers: authHeaders() }).then((r) => r.json()),
+      fetch('/manager/users', { headers: authHeaders() }).then((r) => r.json()),
+    ])
+      .then(([summary, usersData]) => {
+        setByKind(summary.by_kind ?? []);
+        setByUser(summary.by_user ?? []);
+        setUsers(usersData);
+        setLoading(false);
+      })
+      .catch((e: Error) => {
+        setError(e.message);
+        setLoading(false);
+      });
+  }, []);
+
+  async function handleUserClick(stat: UserStat) {
+    if (selectedUserId === stat.user_id) {
+      setSelectedUserId(null);
+      setDetail(null);
+      return;
+    }
+    setSelectedUserId(stat.user_id);
+    setDetailLoading(true);
+    try {
+      const resp = await fetch(`/manager/stats/user/${stat.user_id}`, { headers: authHeaders() });
+      const data: UserDetailResponse = await resp.json();
+      setDetail(data);
+    } catch {
+      setError('Failed to load user detail');
+    } finally {
+      setDetailLoading(false);
+    }
+  }
+
+  function usernameFor(userId: string): string {
+    const u = users.find((u) => String(u.id) === userId);
+    return u ? u.username : `user ${userId}`;
+  }
+
+  if (loading) return <div className="loading">Loading…</div>;
+
+  return (
+    <div className="reporting-view">
+      <header>
+        <h1>Reporting &amp; Statistics</h1>
+        <button className="btn-secondary" onClick={() => navigate('manager-home')}>
+          Back
+        </button>
+      </header>
+
+      <main>
+        {error && <p className="alert alert--error">{error}</p>}
+
+        <section className="reporting-section">
+          <h2>Usage by Kind</h2>
+          <table className="reporting-table">
+            <thead>
+              <tr>
+                <th>Kind</th>
+                <th>Sessions</th>
+                <th>Messages</th>
+              </tr>
+            </thead>
+            <tbody>
+              {byKind.map((row) => (
+                <tr key={row.kind}>
+                  <td>{row.kind}</td>
+                  <td>{row.session_count}</td>
+                  <td>{row.message_count}</td>
+                </tr>
+              ))}
+              {byKind.length === 0 && (
+                <tr>
+                  <td colSpan={3}>No data yet.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </section>
+
+        <section className="reporting-section">
+          <h2>Usage by User</h2>
+          <table className="reporting-table">
+            <thead>
+              <tr>
+                <th>Username</th>
+                <th>Sessions</th>
+                <th>Messages</th>
+                <th>Last Active</th>
+              </tr>
+            </thead>
+            <tbody>
+              {byUser.map((row) => (
+                <React.Fragment key={row.user_id}>
+                  <tr
+                    className={`reporting-row reporting-row--clickable ${selectedUserId === row.user_id ? 'reporting-row--selected' : ''}`}
+                    onClick={() => handleUserClick(row)}
+                  >
+                    <td>{usernameFor(row.user_id)}</td>
+                    <td>{row.total_sessions}</td>
+                    <td>{row.total_messages}</td>
+                    <td>{formatDate(row.last_active)}</td>
+                  </tr>
+                  {selectedUserId === row.user_id && (
+                    <tr className="reporting-detail-row">
+                      <td colSpan={4}>
+                        {detailLoading ? (
+                          <p>Loading…</p>
+                        ) : detail ? (
+                          <table className="session-table">
+                            <thead>
+                              <tr>
+                                <th>Conversation ID</th>
+                                <th>Kind</th>
+                                <th>Started</th>
+                                <th>Messages</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {detail.sessions.map((s) => (
+                                <tr key={s.conv_id}>
+                                  <td>{s.conv_id}</td>
+                                  <td>{s.kind}</td>
+                                  <td>{formatDate(s.created_at)}</td>
+                                  <td>{s.message_count}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        ) : null}
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              ))}
+              {byUser.length === 0 && (
+                <tr>
+                  <td colSpan={4}>No user data yet.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </section>
+      </main>
+    </div>
+  );
 }

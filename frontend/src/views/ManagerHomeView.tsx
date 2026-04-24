@@ -7,12 +7,17 @@ export function ManagerHomeView() {
     navigate('login');
   }
 
+  function handleViewAsUser() {
+    sessionStorage.setItem('aibil:impersonating', 'true');
+    navigate('user-home');
+  }
+
   return (
     <div className="manager-home-view">
       <header>
         <h1>AIBiL Learn — Manager</h1>
         <div>
-          <button className="btn-secondary" onClick={() => navigate('user-home')}>View as User</button>
+          <button className="btn-secondary" onClick={handleViewAsUser}>View as User</button>
           <button className="btn-secondary" onClick={handleLogout}>Log out</button>
         </div>
       </header>
@@ -37,10 +42,22 @@ export function ManagerHomeView() {
             <p>Create and manage learning exercises.</p>
           </div>
 
-          <div className="card card--inactive" aria-disabled="true">
+          <div
+            className="card card--active"
+            role="button"
+            onClick={() => navigate('reporting')}
+          >
             <h3>Reporting &amp; Statistics</h3>
             <p>View student progress and usage reports.</p>
-            <span className="badge">Coming soon</span>
+          </div>
+
+          <div
+            className="card card--active"
+            role="button"
+            onClick={() => navigate('system-config')}
+          >
+            <h3>System Configuration</h3>
+            <p>Configure models, token limits, and registration options.</p>
           </div>
 
           <div

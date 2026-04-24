@@ -1,0 +1,93 @@
+.reporting-view {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+
+.reporting-view header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.reporting-view header h1 {
+  font-size: 17px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.reporting-view main {
+  padding: 24px;
+  max-width: 960px;
+}
+
+.reporting-section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  margin-bottom: 24px;
+}
+
+.reporting-section h2 {
+  font-family: var(--font-code);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin: 0 0 16px;
+}
+
+.reporting-table,
+.session-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.reporting-table th,
+.session-table th {
+  font-family: var(--font-code);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  text-align: left;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.reporting-table td,
+.session-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+}
+
+.reporting-row--clickable {
+  cursor: pointer;
+}
+
+.reporting-row--clickable:hover {
+  background: var(--surface2);
+}
+
+.reporting-row--selected {
+  background: var(--surface2);
+}
+
+.reporting-detail-row td {
+  background: var(--bg);
+  padding: 16px;
+}
+
+.session-table {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}

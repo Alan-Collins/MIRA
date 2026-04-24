@@ -82,3 +82,40 @@ describe('UserHomeView — TA card loading state', () => {
     expect(taCard).not.toHaveTextContent(/not currently active/i);
   });
 });
+
+describe('UserHomeView — impersonation banner', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    sessionStorage.clear();
+  });
+
+  it('does not show impersonation banner when flag is not set', async () => {
+    mockFetch.mockReturnValue(new Promise(() => {}));
+    await renderView();
+    expect(screen.queryByText(/impersonation mode/i)).not.toBeInTheDocument();
+  });
+
+  it('shows impersonation banner when sessionStorage flag is set', async () => {
+    sessionStorage.setItem('aibil:impersonating', 'true');
+    mockFetch.mockReturnValue(new Promise(() => {}));
+    await renderView();
+    expect(screen.getByText(/impersonation mode/i)).toBeInTheDocument();
+  });
+
+  it('shows "Return to manager view" button when impersonating', async () => {
+    sessionStorage.setItem('aibil:impersonating', 'true');
+    mockFetch.mockReturnValue(new Promise(() => {}));
+    await renderView();
+    expect(screen.getByRole('button', { name: /return to manager/i })).toBeInTheDocument();
+  });
+
+  it('navigates to manager-home and clears flag when Return button is clicked', async () => {
+    sessionStorage.setItem('aibil:impersonating', 'true');
+    mockFetch.mockReturnValue(new Promise(() => {}));
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: /return to manager/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('manager-home');
+    expect(sessionStorage.getItem('aibil:impersonating')).toBeNull();
+  });
+});

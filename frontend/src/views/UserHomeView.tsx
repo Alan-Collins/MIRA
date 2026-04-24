@@ -5,9 +5,17 @@ import { ManagerBanner } from '../components/ManagerBanner';
 
 type ActiveExercise = { title: string } | null;
 
+const IMPERSONATING_KEY = 'aibil:impersonating';
+
 export function UserHomeView() {
   const [taExercise, setTaExercise] = useState<ActiveExercise | undefined>(undefined);
   const [pairExercise, setPairExercise] = useState<ActiveExercise | undefined>(undefined);
+  const [impersonating] = useState(() => sessionStorage.getItem(IMPERSONATING_KEY) === 'true');
+
+  function handleReturnToManager() {
+    sessionStorage.removeItem(IMPERSONATING_KEY);
+    navigate('manager-home');
+  }
 
   useEffect(() => {
     const token = getToken();
@@ -39,6 +47,14 @@ export function UserHomeView() {
   return (
     <div className="user-home-view">
       <ManagerBanner />
+      {impersonating && (
+        <div className="impersonation-banner">
+          <span>Impersonation mode — you are viewing as a student user.</span>
+          <button className="btn-secondary btn-sm" onClick={handleReturnToManager}>
+            Return to manager view
+          </button>
+        </div>
+      )}
       <header>
         <h1>AIBiL Learn</h1>
         <button className="btn-secondary" onClick={handleLogout}>Log out</button>
