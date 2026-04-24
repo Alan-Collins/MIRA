@@ -17,6 +17,7 @@ from ..personas.prompt_loader import PromptLoader
 from ..personas.registry import PersonaRegistry, kind_for_conv_id
 from ..personas.student import format_topics
 from ..storage.base import ConversationRepository, Message
+from ..storage.config_repository import ConfigRepository
 from ..storage.exercise_repository import Exercise, ExerciseRepository
 from ..ws.connection_manager import ConnectionManager
 from ..ws.protocol import (
@@ -47,6 +48,7 @@ class ChatService:
         personas: PersonaRegistry,
         conn_manager: ConnectionManager,
         exercise_repo: ExerciseRepository | None = None,
+        config_repo: ConfigRepository | None = None,
     ) -> None:
         self._repo = repo
         self._llm = llm
@@ -55,10 +57,27 @@ class ChatService:
         self._personas = personas
         self._conns = conn_manager
         self._exercise_repo = exercise_repo
+        self._config_repo = config_repo
         # conv_id → (language, content); latest code snapshot per conversation.
         self._code_state: dict[str, tuple[str, str]] = {}
         # conv_id → active exercise at join time (None means use defaults).
         self._session_exercise: dict[str, Exercise | None] = {}
+
+    async def _model_for(self, config_key: str) -> str | None:
+        if self._config_repo is None:
+            return None
+        return await self._config_repo.get(config_key)
+
+    async def _max_tokens(self) -> int | None:
+        if self._config_repo is None:
+            return None
+        raw = await self._config_repo.get("max_tokens")
+        if raw is None:
+            return None
+        try:
+            return int(raw)
+        except ValueError:
+            return None
 
     # ---- WebSocket entry points --------------------------------------------
 
@@ -136,7 +155,9 @@ class ChatService:
             if exercise and exercise.manager_prompt:
                 system += f"\n\n{exercise.manager_prompt}"
             raw = await self._llm.complete(
-                system=system, messages=history, prefill=persona.prefill
+                system=system, messages=history, prefill=persona.prefill,
+                model=await self._model_for("student_model"),
+                max_tokens=await self._max_tokens(),
             )
             await self._repo.append_message(conv_id, "assistant", raw)
             await self._handle_student_reply(conv_id, raw)
@@ -156,7 +177,11 @@ class ChatService:
             )
             if mode == "driver":
                 system += PAIR_SCHEMA_HINT
-            raw = await self._llm.complete(system=system, messages=history, prefill=persona.prefill)
+            raw = await self._llm.complete(
+                system=system, messages=history, prefill=persona.prefill,
+                model=await self._model_for("pair_coder_model"),
+                max_tokens=await self._max_tokens(),
+            )
             await self._repo.append_message(conv_id, "assistant", raw)
             await self._handle_pair_reply(conv_id, mode, raw)
 
@@ -166,7 +191,11 @@ class ChatService:
             system = self._prompts.render(
                 persona.prompt_template, student_transcript=transcript
             )
-            reply = await self._llm.complete(system=system, messages=history)
+            reply = await self._llm.complete(
+                system=system, messages=history,
+                model=await self._model_for("supervisor_model"),
+                max_tokens=await self._max_tokens(),
+            )
             await self._repo.append_message(conv_id, "assistant", reply)
             await self._broadcast(
                 conv_id,
@@ -179,7 +208,11 @@ class ChatService:
                 persona.prompt_template,
                 learning_profile="_No learning profile available yet. This will be populated after session summarization._",
             )
-            reply = await self._llm.complete(system=system, messages=history)
+            reply = await self._llm.complete(
+                system=system, messages=history,
+                model=await self._model_for("supervisor_model"),
+                max_tokens=await self._max_tokens(),
+            )
             await self._repo.append_message(conv_id, "assistant", reply)
             await self._broadcast(
                 conv_id,

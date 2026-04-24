@@ -11,6 +11,8 @@ import { ExerciseConfigView } from './views/ExerciseConfigView';
 import { PairCodingView } from './views/PairCodingView';
 import { UserManagementView } from './views/UserManagementView';
 import { SettingsView } from './views/SettingsView';
+import { SystemConfigView } from './views/SystemConfigView';
+import { ReportingView } from './views/ReportingView';
 
 function getInitialRoute(): AppRoute {
   const isPopup = new URLSearchParams(window.location.search).get('popup') === '1';
@@ -45,6 +47,8 @@ export default function App() {
     case 'user-management': return <UserManagementView />;
     case 'settings': return <SettingsView />;
     case 'supervisor-standalone': return <SupervisorStandaloneView />;
+    case 'system-config': return <SystemConfigView />;
+    case 'reporting': return <ReportingView />;
     default: return <LoginView />;
   }
 }

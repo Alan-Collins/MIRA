@@ -28,14 +28,16 @@ class AnthropicClient:
         system: str,
         messages: list[dict[str, str]],
         prefill: str | None = None,
+        model: str | None = None,
+        max_tokens: int | None = None,
     ) -> str:
         payload = list(messages)
         if prefill is not None:
             payload.append({"role": "assistant", "content": prefill})
 
         response = await self._client.messages.create(
-            model=self._model,
-            max_tokens=self._max_tokens,
+            model=model or self._model,
+            max_tokens=max_tokens or self._max_tokens,
             system=system,
             messages=payload,
         )

@@ -24,9 +24,13 @@ from .execution.subprocess_runner import SubprocessRunner
 from .exercise.routes import router as exercise_router
 from .llm.anthropic_client import AnthropicClient
 from .logging_setup import configure_logging
+from .manager.config_routes import router as manager_config_router
+from .manager.stats_routes import router as manager_stats_router
+from .manager.user_routes import router as manager_user_router
 from .orchestration.chat_service import ChatService
 from .personas.prompt_loader import PromptLoader
 from .personas.registry import build_default_registry
+from .storage.config_repository import ConfigRepository
 from .storage.exercise_repository import ExerciseRepository
 from .storage.sqlite import SqliteRepository
 from .ws.connection_manager import ConnectionManager
@@ -52,6 +56,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await user_repo.initialize()
 
     exercise_repo = ExerciseRepository(repo._conn)
+    config_repo = ConfigRepository(repo._conn)
 
     conn_manager = ConnectionManager()
     chat_service = ChatService(
@@ -62,6 +67,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         personas=build_default_registry(),
         conn_manager=conn_manager,
         exercise_repo=exercise_repo,
+        config_repo=config_repo,
     )
     ws_handler = WSHandler(chat_service=chat_service, conn_manager=conn_manager)
 
@@ -69,6 +75,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.repo = repo
     app.state.user_repo = user_repo
     app.state.exercise_repo = exercise_repo
+    app.state.config_repo = config_repo
     app.state.conv_repo = repo
     app.state.chat_service = chat_service
     app.state.conn_manager = conn_manager
@@ -87,6 +94,9 @@ def create_app() -> FastAPI:
     app.include_router(exercise_router)
     app.include_router(conversations_router)
     app.include_router(ws_router)
+    app.include_router(manager_config_router)
+    app.include_router(manager_stats_router)
+    app.include_router(manager_user_router)
 
     if FRONTEND_DIST.is_dir():
         app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
