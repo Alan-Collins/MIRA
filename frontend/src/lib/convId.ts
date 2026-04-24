@@ -65,6 +65,32 @@ export function exerciseWasUpdatedSinceLastSession(kind: Kind, exercise: Exercis
   });
 }
 
+const SUPERVISOR_STANDALONE_KEY_PREFIX = 'aibil:supervisor_standalone';
+
+export function getSupervisorStandaloneConvId(index: number): string {
+  const storageKey = `${SUPERVISOR_STANDALONE_KEY_PREFIX}:${index}:conv_id`;
+  try {
+    const existing = localStorage.getItem(storageKey);
+    if (existing) return existing;
+  } catch {
+    return `supervisor-standalone-${randomSuffix()}`;
+  }
+  const next = `supervisor-standalone-${randomSuffix()}`;
+  try {
+    localStorage.setItem(storageKey, next);
+  } catch { /* storage unavailable */ }
+  return next;
+}
+
+export function freshSupervisorStandaloneConvId(index: number): string {
+  const storageKey = `${SUPERVISOR_STANDALONE_KEY_PREFIX}:${index}:conv_id`;
+  const next = `supervisor-standalone-${randomSuffix()}`;
+  try {
+    localStorage.setItem(storageKey, next);
+  } catch { /* storage unavailable */ }
+  return next;
+}
+
 export function getSupervisorConvId(): string {
   try {
     const existing = localStorage.getItem(SUPERVISOR_KEY);

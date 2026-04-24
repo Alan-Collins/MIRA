@@ -1,0 +1,140 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, act } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ServerMessage } from '../lib/protocol';
+
+// ---- WebSocket mock --------------------------------------------------------
+let capturedOnMessage: (msg: ServerMessage) => void = () => {};
+const mockSend = vi.fn();
+const mockOnOpen = vi.fn((h: () => void) => { h(); return () => {}; });
+
+vi.mock('../hooks/useWebSocket', () => ({
+  useWebSocket: (_url: string, onMessage: (msg: ServerMessage) => void) => {
+    capturedOnMessage = onMessage;
+    return { status: 'connected', send: mockSend, onOpen: mockOnOpen };
+  },
+}));
+
+// ---- convId mock -----------------------------------------------------------
+vi.mock('../lib/convId', () => ({
+  getSupervisorStandaloneConvId: (index: number) => `supervisor-standalone-idx${index}`,
+  getSupervisorConvId: () => 'supervisor-popup-id',
+}));
+
+// ---- auth mock -------------------------------------------------------------
+vi.mock('../lib/auth', () => ({
+  getToken: () => 'test-token',
+  getUsername: () => 'alice',
+  getUserRole: () => 'user',
+}));
+
+// ---- fetch mock ------------------------------------------------------------
+const mockFetch = vi.fn();
+vi.stubGlobal('fetch', mockFetch);
+
+function makeConversationsResponse(convs = [
+  { conv_id: 'supervisor-standalone-aaa', title: 'Existing Chat', created_at: '2024-01-01T00:00:00Z', last_message_at: '2024-01-01T12:00:00Z' },
+]) {
+  return Promise.resolve({ ok: true, json: () => Promise.resolve(convs) });
+}
+
+function makePatchResponse(conv_id: string, title: string) {
+  return Promise.resolve({ ok: true, json: () => Promise.resolve({ conv_id, title }) });
+}
+
+function injectMessage(msg: ServerMessage) {
+  act(() => capturedOnMessage(msg));
+}
+
+beforeEach(() => {
+  mockSend.mockClear();
+  mockOnOpen.mockClear();
+  vi.stubGlobal('fetch', mockFetch);
+  mockFetch.mockReset();
+  vi.resetModules();
+});
+
+async function renderView() {
+  mockFetch.mockReturnValueOnce(makeConversationsResponse());
+  const { SupervisorStandaloneView } = await import('./SupervisorStandaloneView');
+  const result = render(<SupervisorStandaloneView />);
+  await waitFor(() => screen.getByText('Existing Chat'));
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+
+describe('SupervisorStandaloneView — layout', () => {
+  it('renders a sidebar and a chat panel', async () => {
+    await renderView();
+    expect(screen.getByRole('button', { name: /new conversation/i })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/message/i)).toBeInTheDocument();
+  });
+});
+
+describe('SupervisorStandaloneView — conversation list', () => {
+  it('fetches and displays existing conversations on mount', async () => {
+    await renderView();
+    expect(screen.getByText('Existing Chat')).toBeInTheDocument();
+  });
+
+  it('clicking an existing conversation sends a join for that conv_id', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    mockSend.mockClear();
+    await user.click(screen.getByText('Existing Chat'));
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'join', conv_id: 'supervisor-standalone-aaa' })
+    );
+  });
+
+  it('clicking an existing conversation replays history via history_snapshot', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    await user.click(screen.getByText('Existing Chat'));
+    injectMessage({
+      type: 'history_snapshot',
+      conv_id: 'supervisor-standalone-aaa',
+      messages: [{ role: 'user', content: 'Hello from history', ts: '2024-01-01T12:00:00Z' }],
+    });
+    await waitFor(() => expect(screen.getByText('Hello from history')).toBeInTheDocument());
+  });
+});
+
+describe('SupervisorStandaloneView — new conversation', () => {
+  it('clicking New Conversation sends a join with a new conv_id', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    mockSend.mockClear();
+    await user.click(screen.getByRole('button', { name: /new conversation/i }));
+    const joinCalls = mockSend.mock.calls.filter((c) => c[0].type === 'join');
+    expect(joinCalls.length).toBeGreaterThan(0);
+    expect(joinCalls[0][0].conv_id).toMatch(/^supervisor-standalone-/);
+  });
+});
+
+describe('SupervisorStandaloneView — rename', () => {
+  it('blurring a renamed title calls PATCH /conversations/{conv_id}', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeConversationsResponse());
+    const { SupervisorStandaloneView } = await import('./SupervisorStandaloneView');
+    render(<SupervisorStandaloneView />);
+    await waitFor(() => screen.getByText('Existing Chat'));
+
+    // The first conversation is already active on mount; one click enters rename mode
+    await user.click(screen.getByText('Existing Chat'));
+
+    mockFetch.mockReturnValueOnce(makePatchResponse('supervisor-standalone-aaa', 'Renamed'));
+    const input = screen.getByRole('textbox');
+    await user.clear(input);
+    await user.type(input, 'Renamed');
+    await user.tab();
+
+    await waitFor(() =>
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringContaining('/conversations/supervisor-standalone-aaa'),
+        expect.objectContaining({ method: 'PATCH' }),
+      )
+    );
+  });
+});

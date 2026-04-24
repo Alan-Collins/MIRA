@@ -1,0 +1,65 @@
+"""Conversation list and title-update endpoints."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
+
+from ..auth.middleware import require_auth
+from ..auth.models import User
+
+router = APIRouter(prefix="/conversations")
+
+
+class ConversationMetaResponse(BaseModel):
+    conv_id: str
+    title: str | None
+    created_at: str
+    last_message_at: str | None
+
+
+class PatchTitleRequest(BaseModel):
+    title: str
+
+
+class PatchTitleResponse(BaseModel):
+    conv_id: str
+    title: str
+
+
+@router.get("", response_model=list[ConversationMetaResponse])
+async def list_conversations(
+    kind: str,
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> list[ConversationMetaResponse]:
+    repo = request.app.state.conv_repo
+    items = await repo.list_conversations(kind=kind, user_id=current_user.username)
+    return [
+        ConversationMetaResponse(
+            conv_id=item.conv_id,
+            title=item.title,
+            created_at=item.created_at,
+            last_message_at=item.last_message_at,
+        )
+        for item in items
+    ]
+
+
+@router.patch("/{conv_id}", response_model=PatchTitleResponse)
+async def update_conversation_title(
+    conv_id: str,
+    body: PatchTitleRequest,
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> PatchTitleResponse:
+    repo = request.app.state.conv_repo
+    try:
+        updated = await repo.update_conversation_title(
+            conv_id=conv_id, title=body.title, user_id=current_user.username
+        )
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Not the owner of this conversation")
+    if not updated:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return PatchTitleResponse(conv_id=conv_id, title=body.title)

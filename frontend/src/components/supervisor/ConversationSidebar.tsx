@@ -1,0 +1,84 @@
+import { useState } from 'react';
+
+export type ConversationMeta = {
+  conv_id: string;
+  title: string | null;
+  created_at: string;
+  last_message_at: string | null;
+};
+
+type Props = {
+  conversations: ConversationMeta[];
+  activeConvId: string | null;
+  onSelect: (convId: string) => void;
+  onNew: () => void;
+  onRename: (convId: string, title: string) => void;
+};
+
+function relativeDate(iso: string | null): string {
+  if (!iso) return '';
+  const diff = Date.now() - new Date(iso).getTime();
+  const days = Math.floor(diff / 86_400_000);
+  if (days === 0) return 'today';
+  if (days === 1) return 'yesterday';
+  return `${days} days ago`;
+}
+
+export function ConversationSidebar({ conversations, activeConvId, onSelect, onNew, onRename }: Props) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editValue, setEditValue] = useState('');
+
+  function handleTitleClick(conv: ConversationMeta) {
+    if (conv.conv_id === activeConvId) {
+      setEditingId(conv.conv_id);
+      setEditValue(conv.title ?? '');
+    } else {
+      onSelect(conv.conv_id);
+    }
+  }
+
+  function handleBlur(convId: string) {
+    setEditingId(null);
+    onRename(convId, editValue);
+  }
+
+  return (
+    <aside className="conv-sidebar">
+      <div className="conv-sidebar__header">
+        <button className="btn-primary conv-sidebar__new-btn" onClick={onNew}>
+          New conversation
+        </button>
+      </div>
+      <ul className="conv-sidebar__list">
+        {conversations.map((conv, i) => (
+          <li
+            key={conv.conv_id}
+            className={`conv-sidebar__item${conv.conv_id === activeConvId ? ' active' : ''}`}
+          >
+            {editingId === conv.conv_id ? (
+              <input
+                className="conv-sidebar__rename-input"
+                value={editValue}
+                autoFocus
+                onChange={(e) => setEditValue(e.target.value)}
+                onBlur={() => handleBlur(conv.conv_id)}
+              />
+            ) : (
+              <button
+                className="conv-sidebar__item-btn"
+                onClick={() => handleTitleClick(conv)}
+              >
+                <span className="conv-sidebar__title">
+                  {conv.title ?? `Conversation ${i + 1}`}
+                </span>
+                <span className="conv-sidebar__date">
+                  {relativeDate(conv.last_message_at ?? conv.created_at)}
+                </span>
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </aside>
+  );
+}

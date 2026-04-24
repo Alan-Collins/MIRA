@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
@@ -172,6 +173,23 @@ class ChatService:
                 ServerChatMessage(conv_id=conv_id, sender="Supervisor", content=reply),
             )
 
+        elif kind == "supervisor_standalone":
+            persona = self._personas.resolve(conv_id)
+            system = self._prompts.render(
+                persona.prompt_template,
+                learning_profile="_No learning profile available yet. This will be populated after session summarization._",
+            )
+            reply = await self._llm.complete(system=system, messages=history)
+            await self._repo.append_message(conv_id, "assistant", reply)
+            await self._broadcast(
+                conv_id,
+                ServerChatMessage(conv_id=conv_id, sender="Supervisor", content=reply),
+            )
+            # Fire auto-title after the very first exchange (1 user + 1 assistant message).
+            all_messages = await self._repo.list_messages(conv_id)
+            if len(all_messages) == 2:
+                asyncio.create_task(self._generate_auto_title(conv_id, all_messages))
+
     async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "") -> None:
         await self._handle_code_emission(conv_id, language=language, content=content, args=args)
 
@@ -269,6 +287,17 @@ class ChatService:
         if result.stderr:
             lines.append(TerminalLine(stream="stderr", text=result.stderr))
         await self._broadcast(conv_id, TerminalOutput(lines=lines))
+
+    # ---- Auto-title --------------------------------------------------------
+
+    async def _generate_auto_title(self, conv_id: str, messages: list[Message]) -> None:
+        try:
+            history = [{"role": m.role, "content": m.content} for m in messages]
+            system = "Summarize the topic of this conversation in 5 words or fewer. Reply with only the title, no punctuation."
+            title = await self._llm.complete(system=system, messages=history)
+            await self._repo.set_conversation_title(conv_id, title.strip())
+        except Exception:
+            logger.exception("auto-title generation failed for %s", conv_id)
 
     # ---- Supervisor transcript ---------------------------------------------
 
