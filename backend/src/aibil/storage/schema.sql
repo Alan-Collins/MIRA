@@ -45,3 +45,25 @@ CREATE TABLE IF NOT EXISTS system_config (
     value      TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS learning_profiles (
+    user_id      TEXT NOT NULL,
+    persona_name TEXT NOT NULL,
+    profile_text TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    PRIMARY KEY (user_id, persona_name)
+);
+
+CREATE TABLE IF NOT EXISTS session_summaries (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    conv_id      TEXT NOT NULL,
+    user_id      TEXT NOT NULL,
+    persona_name TEXT NOT NULL,
+    session_id   TEXT NOT NULL,
+    summary_text TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    FOREIGN KEY (conv_id) REFERENCES sessions(conv_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_session_summaries_user_persona
+    ON session_summaries(user_id, persona_name);

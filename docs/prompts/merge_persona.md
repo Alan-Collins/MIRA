@@ -11,10 +11,10 @@ Follow these rules precisely:
 UNDERSTANDING MARKERS
 - Review every concept in the existing profile against the new session.
 - If a concept shows improvement, promote it (e.g., [PARTIAL] → [MASTERED]) and add a
-  brief note: "promoted session {new_session_id} after <reason>."
+  brief note: "promoted session <new_session_id> after <reason>."
 - If a concept shows regression or new confusion, do NOT silently overwrite. Record both
-  states: "[PARTIAL: previously mastered session {prior_session_id}; showed confusion in
-  session {new_session_id} re: <specific aspect>]"
+  states: "[PARTIAL: previously mastered session <prior_session_id>; showed confusion in
+  session <new_session_id> re: <specific aspect>]"
 - If a concept appears for the first time in the new session, add it with the appropriate
   marker and tag it with the session ID.
 - Do not mark [MASTERED] unless the student demonstrated understanding unprompted,
@@ -24,7 +24,7 @@ ANCHORS
 - Retain ALL anchors from the existing profile. Do not remove any anchor unless the new
   session contains explicit evidence the student rejected or has forgotten it — in that
   case, flag it: "[ANCHOR: <name> — may need re-establishing; student appeared unfamiliar
-  session {new_session_id}]"
+  session <new_session_id>]"
 - Add any new anchors from the new session.
 - Do not duplicate anchors that already exist under a different name — check for
   conceptual overlap before adding.
@@ -34,8 +34,8 @@ ERROR LOG
 - Add any new [PERSONA_ERROR] or [USER_ERROR] entries from the new session.
 - If an [UNRESOLVED] persona error from the existing profile was addressed in the new
   session, update its status. Use this format:
-  "[PERSONA_ERROR: {persona_name}, session {original_session_id}] <description of error>.
-   [RESOLVED session {new_session_id}: student <caught it and explained by / partially
+  "[PERSONA_ERROR: <persona_name>, session <original_session_id>] <description of error>.
+   [RESOLVED session <new_session_id>: student <caught it and explained by / partially
    caught it but / did not catch it>]"
 - CRITICAL: A [PERSONA_ERROR] is a record of something false that was said deliberately.
   Never incorporate the content of a persona error as a fact anywhere in the profile.

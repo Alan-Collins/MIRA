@@ -1,0 +1,151 @@
+"""Pipeline: summarize a session transcript and merge it into learning profiles."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from aibil.llm.anthropic_client import AnthropicClient
+from aibil.personas.prompt_loader import PromptLoader
+from aibil.storage.base import Message
+from aibil.storage.profile_repository import ProfileRepository
+
+logger = logging.getLogger(__name__)
+
+_SUMMARIZE_MAX_TOKENS = 4096
+_MERGE_MAX_TOKENS = 4096
+
+# Sentinel passed as the user turn to the summarization LLM calls.
+_USER_TURN = "Generate the profile now."
+
+
+class Summarizer:
+    def __init__(
+        self,
+        *,
+        llm: AnthropicClient,
+        profile_repo: ProfileRepository,
+        prompts_dir: str | Path,
+    ) -> None:
+        self._llm = llm
+        self._profile_repo = profile_repo
+        self._loader = PromptLoader(prompts_dir)
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    async def run_pipeline(self, conv_id: str, user_id: str, persona_name: str, messages: list[Message]) -> None:
+        """Summarize *messages*, merge into per-persona profile, then rebuild unified profile."""
+
+        # 1. Assign a session ID (1-based count for this user+persona pair).
+        count = await self._profile_repo.count_persona_sessions(user_id, persona_name)
+        session_id = f"{user_id}_{persona_name}_{count + 1}"
+
+        # 2. Summarise the session transcript.
+        session_summary = await self.summarize_session(
+            messages=messages,
+            persona_name=persona_name,
+            session_id=session_id,
+        )
+
+        # 3. Persist the raw session summary.
+        await self._profile_repo.save_session_summary(
+            conv_id=conv_id,
+            user_id=user_id,
+            persona_name=persona_name,
+            session_id=session_id,
+            summary_text=session_summary,
+        )
+
+        # 4. Merge into per-persona profile.
+        existing = await self._profile_repo.get_profile(user_id, persona_name)
+        if existing is None:
+            updated_persona_profile = session_summary
+        else:
+            earliest = await self._profile_repo.get_earliest_session_id(user_id, persona_name)
+            updated_persona_profile = await self.merge_persona_profile(
+                persona_name=persona_name,
+                existing_profile=existing,
+                new_session_summary=session_summary,
+                earliest_session_id=earliest or session_id,
+                most_recent_session_id=session_id,
+                new_session_id=session_id,
+            )
+
+        await self._profile_repo.upsert_profile(user_id, persona_name, updated_persona_profile)
+
+        # 5. Rebuild unified profile from all per-persona profiles.
+        all_profiles = await self._profile_repo.get_all_persona_profiles(user_id)
+        if all_profiles:
+            unified = await self.merge_unified_profile(persona_profiles=all_profiles)
+            await self._profile_repo.upsert_profile(user_id, "unified", unified)
+
+    async def summarize_session(
+        self,
+        *,
+        messages: list[Message],
+        persona_name: str,
+        session_id: str,
+    ) -> str:
+        transcript = self._format_transcript(messages)
+        system = self._loader.render(
+            "summarize_session",
+            persona_name=persona_name,
+            session_id=session_id,
+            conversation=transcript,
+        )
+        return await self._llm.complete(
+            system=system,
+            messages=[{"role": "user", "content": _USER_TURN}],
+            max_tokens=_SUMMARIZE_MAX_TOKENS,
+        )
+
+    async def merge_persona_profile(
+        self,
+        *,
+        persona_name: str,
+        existing_profile: str,
+        new_session_summary: str,
+        earliest_session_id: str,
+        most_recent_session_id: str,
+        new_session_id: str,
+    ) -> str:
+        system = self._loader.render(
+            "merge_persona",
+            persona_name=persona_name,
+            earliest_session_id=earliest_session_id,
+            most_recent_session_id=most_recent_session_id,
+            existing_profile=existing_profile,
+            new_session_id=new_session_id,
+            new_session_summary=new_session_summary,
+        )
+        return await self._llm.complete(
+            system=system,
+            messages=[{"role": "user", "content": _USER_TURN}],
+            max_tokens=_MERGE_MAX_TOKENS,
+        )
+
+    async def merge_unified_profile(self, *, persona_profiles: dict[str, str]) -> str:
+        profiles_block = "\n---\n\n".join(
+            f"PROFILE — {name}\n\n{text}" for name, text in persona_profiles.items()
+        )
+        system = self._loader.render(
+            "merge_unified",
+            persona_profiles=profiles_block,
+        )
+        return await self._llm.complete(
+            system=system,
+            messages=[{"role": "user", "content": _USER_TURN}],
+            max_tokens=_MERGE_MAX_TOKENS,
+        )
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _format_transcript(messages: list[Message]) -> str:
+        return "\n\n".join(
+            f"{msg.role.capitalize()}: {msg.content}" for msg in messages
+        )

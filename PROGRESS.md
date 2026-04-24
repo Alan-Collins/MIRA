@@ -276,9 +276,42 @@ See `docs/change_tracking/step5/fix_summary.md` for full details.
 - 7 new `SystemConfigView.test.tsx` tests; 5 new `ReportingView.test.tsx` tests; 4 new impersonation tests in `UserHomeView.test.tsx`
 - Full frontend suite: **323 passed**
 
+### Step 7a — Summarization Core & Storage ✅
+
+**Prompt templates**
+- `docs/prompts/merge_persona.md` — replaced `{prior_session_id}` / `{new_session_id}` in instruction body with `<angle-bracket>` notation so `PromptLoader.render()` doesn't try to substitute them
+- `docs/prompts/merge_unified.md` — same fix for all instruction-body `{...}` expressions; collapsed the multi-persona data section into a single `{persona_profiles}` placeholder built dynamically by `Summarizer`
+
+**Database**
+- Two new tables in `backend/src/aibil/storage/schema.sql`:
+  - `learning_profiles (user_id, persona_name) PRIMARY KEY` — stores per-persona and unified profiles
+  - `session_summaries` — permanent record of every raw session summary; FK to `sessions`
+  - Index on `(user_id, persona_name)` for fast profile lookups
+
+**Backend — storage**
+- `backend/src/aibil/storage/profile_repository.py` — `ProfileRepository` with:
+  - `get_profile`, `upsert_profile` — read/write learning profiles
+  - `save_session_summary` — persist raw session summaries
+  - `get_all_persona_profiles` — returns all non-unified profiles for a user
+  - `count_persona_sessions`, `get_earliest_session_id` — used by pipeline for session ID generation and merge context
+
+**Backend — summarization**
+- `backend/src/aibil/summarization/__init__.py` + `summarizer.py` — `Summarizer` class:
+  - `summarize_session(messages, persona_name, session_id)` — renders `summarize_session.md`, calls LLM
+  - `merge_persona_profile(...)` — renders `merge_persona.md`, merges new summary into per-persona profile
+  - `merge_unified_profile(persona_profiles)` — builds profiles block, renders `merge_unified.md`, rebuilds unified profile
+  - `run_pipeline(conv_id, user_id, persona_name, messages)` — orchestrates all three steps; first session skips persona merge
+
+**Tests**
+- `backend/tests/test_summarization.py` — 20 tests:
+  - 9 `ProfileRepository` integration tests (real SQLite)
+  - 11 `Summarizer` pipeline tests with `MockLLM` returning controlled marker-heavy strings
+  - Verifies `upsert_profile` receives expected merged content; call counts for first vs. second sessions; system prompts contain expected marker docs
+- Full backend suite: **253 passed** (no regressions)
+
 ## Current Task 🔄
-(none — Step 6 complete)
+(none — Step 7a complete)
 
 ## Next Tasks 📋
 
-- Implement the summarization pipeline (Step 7)
+- Step 7b: Wire `Summarizer.run_pipeline()` into the session end-of-life flow so it fires automatically when a session ends
