@@ -39,3 +39,9 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_conv_id ON messages(conv_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_parent  ON sessions(parent_conv_id);
+
+CREATE TABLE IF NOT EXISTS system_config (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);

@@ -56,6 +56,16 @@ class SqliteRepository:
                 await self._db.commit()
             except Exception:
                 pass  # column already exists
+        await self._seed_system_config()
+
+    async def _seed_system_config(self) -> None:
+        from .config_repository import CONFIG_DEFAULTS
+        for key, value in CONFIG_DEFAULTS.items():
+            await self._db.execute(
+                "INSERT OR IGNORE INTO system_config (key, value, updated_at) VALUES (?, ?, ?)",
+                (key, value, _now_iso()),
+            )
+        await self._db.commit()
 
     async def close(self) -> None:
         if self._db is not None:

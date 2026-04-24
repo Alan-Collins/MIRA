@@ -1,4 +1,4 @@
-# Step 5 — Supervisor Standalone Chat: Task Tracker
+# Step 6 — Manager Interfaces: Task Tracker
 
 ## Status Key: ✅ done | 🔄 in progress | 📋 pending
 
@@ -6,60 +6,37 @@
 
 ## Backend
 
-### Storage
-- ✅ Add `conversation_title TEXT` column to `schema.sql` (sessions table)
-- ✅ Add migration for `conversation_title` in `sqlite.py`
-- ✅ Add `ConversationMeta` dataclass and `list_conversations` / `update_conversation_title` / `set_conversation_title` to `base.py`
-- ✅ Implement those methods in `sqlite.py`
-
-### Persona & Registry
-- ✅ Update `registry.py`: `supervisor-standalone-*` → kind `supervisor_standalone` (checked before `supervisor`)
-- ✅ Add `build_supervisor_standalone_persona()` in `supervisor.py`
-- ✅ Create `docs/prompts/supervisor_standalone_persona.md`
-- ✅ Register `supervisor_standalone` in `build_default_registry()`
-
-### Chat Service
-- ✅ Add `supervisor_standalone` branch in `chat_service.on_chat_message()` (no transcript, broadcast reply)
-- ✅ Fire auto-title background task after first assistant reply in supervisor_standalone sessions
-
-### Conversations HTTP Router
-- ✅ Create `backend/src/aibil/conversations/__init__.py`
-- ✅ Create `backend/src/aibil/conversations/routes.py` with `GET /conversations` and `PATCH /conversations/{conv_id}`
-- ✅ Register router in `server.py`
-
----
-
-## Tests
-
-### Backend
-- ✅ `backend/tests/test_conversation_list.py` — 215 passed
-- ✅ `backend/tests/test_auto_title.py` — 215 passed
-
-### Frontend
-- ✅ `frontend/src/components/supervisor/ConversationSidebar.test.tsx` — 303 passed
-- ✅ `frontend/src/views/SupervisorStandaloneView.test.tsx` — 303 passed
-
----
+- 🔄 Add `system_config` table to `schema.sql` + migration in `sqlite.py`
+- 📋 Create `ConfigRepository` (`storage/config_repository.py`)
+- 📋 Write `backend/tests/test_config_repository.py` (TDD red → green)
+- 📋 Create `backend/src/aibil/manager/` package with `config_routes.py` and `stats_routes.py`
+- 📋 Write `backend/tests/test_stats_routes.py` (TDD red → green)
+- 📋 Add `PATCH /manager/users/{id}` route for role updates
+- 📋 Modify `AnthropicClient` to accept `model` override per-call
+- 📋 Modify `ChatService` to load model from `ConfigRepository`
+- 📋 Register all new routers + `ConfigRepository` in `server.py`
+- 📋 Run full backend suite — confirm green
 
 ## Frontend
 
-### Utilities
-- ✅ Add `getSupervisorStandaloneConvId(index)` to `frontend/src/lib/convId.ts`
-- ✅ Add `supervisor-standalone` to `AppRoute` in `frontend/src/lib/navigate.ts`
+- 📋 Add `system-config` and `reporting` routes to `navigate.ts` and `App.tsx`
+- 📋 Write `SystemConfigView.test.tsx` (TDD red phase)
+- 📋 Create `SystemConfigView.tsx`
+- 📋 Write `ReportingView.test.tsx` (TDD red phase)
+- 📋 Create `ReportingView.tsx`
+- 📋 Write impersonation test additions to `UserHomeView.test.tsx`
+- 📋 Add impersonation mode to `ManagerHomeView.tsx` and `UserHomeView.tsx`
+- 📋 Add CSS for new views, update `ManagerHomeView.tsx` cards
+- 📋 Run full frontend suite — confirm green
 
-### Components & Views
-- ✅ Create `frontend/src/components/supervisor/ConversationSidebar.tsx`
-- ✅ Create `frontend/src/views/SupervisorStandaloneView.tsx`
+## Wrap-up
 
-### Wiring
-- ✅ Wire `supervisor-standalone` route in `App.tsx`
-- ✅ Activate Supervisor Chat card in `UserHomeView.tsx`
-
-### Styles
-- ✅ Create `frontend/src/styles/supervisor-standalone.css`
-- ✅ Import in `frontend/src/styles/index.css`
+- 📋 Update `PROGRESS.md` and `Summary.md`
 
 ---
 
-## Status: ✅ COMPLETE
-All tasks done. Backend: 215 passed. Frontend: 303 passed.
+## Current stopping point
+_Beginning backend schema + ConfigRepository._
+
+## Next step if resuming
+Start with `schema.sql` → `sqlite.py` migration → `ConfigRepository` → tests.
