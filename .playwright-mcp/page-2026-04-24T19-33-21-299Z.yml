@@ -1,0 +1,37 @@
+- generic [ref=e2]:
+  - status [ref=e33]:
+    - text: This exercise has been updated since your last session. A new session has been started.
+    - button "Dismiss" [ref=e34]: ×
+  - generic [ref=e35]:
+    - generic [ref=e36]:
+      - text: AIBiL
+      - generic [ref=e37]: Learn
+    - button "Clear chat" [ref=e38] [cursor=pointer]
+    - button "Leave Exercise" [ref=e39] [cursor=pointer]
+    - generic [ref=e42]: connected
+  - generic [ref=e43]:
+    - generic [ref=e44]:
+      - generic [ref=e45]:
+        - generic [ref=e46]:
+          - generic [ref=e47]: Code
+          - generic [ref=e48]: untitled.py
+          - generic [ref=e49]:
+            - button "Source" [ref=e50] [cursor=pointer]
+            - button "Diff" [ref=e51] [cursor=pointer]
+        - generic [ref=e53]: No code loaded.
+      - generic [ref=e54]:
+        - generic [ref=e55]:
+          - generic [ref=e56]: Output
+          - button "clear" [ref=e57] [cursor=pointer]
+        - generic [ref=e59]: No output yet — run some code to see results here.
+      - button "Ask supervisor" [ref=e61] [cursor=pointer]:
+        - img [ref=e62]
+        - text: Ask supervisor
+    - generic [ref=e64]:
+      - generic [ref=e65]:
+        - generic [ref=e66]: Chat
+        - generic [ref=e67]: "conv: main-6r7tg3d"
+      - generic [ref=e69]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [ref=e70]
+        - button "Send" [disabled] [ref=e71]:
+          - img [ref=e72]
