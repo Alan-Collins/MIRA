@@ -474,34 +474,52 @@ cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test
 
 | # | Area | Pass | Fail | Explanation/Details |
 |---|---|---|---|---|
-| 1.1 | Supervisor Chat card always active on User Home | | | |
-| 1.2 | Card navigates to Supervisor Standalone view | | | |
-| 2.1 | Left sidebar with "New conversation" button | | | |
-| 2.2 | Right panel is chat-only (no code/terminal) | | | |
-| 2.3 | TopBar shows "AIBiL Supervisor" and Home button | | | |
-| 2.4 | Home button returns to User Home | | | |
-| 3.1 | Auto-starts new conversation when no history exists | | | |
-| 4.1 | Sending a message receives an AI reply | | | |
-| 4.2 | Supervisor does not reference TA session transcript | | | |
-| 5.1 | Auto-title generated after first exchange | | | |
-| 5.2 | Auto-title not regenerated after second exchange | | | |
-| 6.1 | Chat history replayed on page reload | | | |
-| 6.2 | History replayed when switching back to conversation | | | |
-| 7.1 | New conversation button creates separate conversation | | | |
-| 7.2 | Switching conversations loads correct history | | | |
-| 7.3 | Conversations listed most-recently-active first | | | |
-| 8.1 | Clicking active title opens rename input | | | |
-| 8.2 | Blur saves new title and persists after reload | | | |
-| 8.3 | Clicking non-active conversation selects it (no rename) | | | |
-| 8.4 | Blur with empty input reverts title (no blank save) | | | |
-| 9.1 | Unauthenticated GET returns 401 | | | |
-| 9.2 | Unauthenticated PATCH returns 401 | | | |
-| 9.3 | PATCH on nonexistent conversation returns 404 | | | |
-| 10.1 | WebSocket join uses supervisor-standalone- prefix | | | |
-| 11.1 | TA Office Hours popup supervisor unaffected | | | |
-| 12.1 | Backend test suite: 215 passed | | | |
-| 12.2 | Frontend test suite: 303 passed | | | |
-| A.1 | Fallback title "Conversation 1" shown when no title | | | |
-| A.2 | Second conversation shows "Conversation 2" | | | |
-| B.1 | New conversation shows "today" as relative date | | | |
-| C.1 | Disconnect banner shown in chat panel | | | |
+| 1.1 | Supervisor Chat card always active on User Home | ✅ | | Card renders as active button; no "Coming soon" or inactive badge. TA/Pair Coding correctly show "Not currently active." |
+| 1.2 | Card navigates to Supervisor Standalone view | ✅ | | Clicking card renders two-panel layout with sidebar and chat-only panel. |
+| 2.1 | Left sidebar with "New conversation" button | ✅ | | Sidebar present; "New conversation" button at top. |
+| 2.2 | Right panel is chat-only (no code/terminal) | ✅ | | No code editor, no Run button, no terminal visible. |
+| 2.3 | TopBar shows "AIBiL Supervisor" and Home button | ✅ | | Top bar reads "AIBiL Supervisor" with a "Home" button. |
+| 2.4 | Home button returns to User Home | ✅ | | Clicking Home navigates back to the card grid. |
+| 3.1 | Auto-starts new conversation when no history exists | | ❌ | Chat input is enabled and a conv_id is assigned, but the sidebar is empty — the auto-started conversation is never added to `conversations` state. Root cause: initial GET to `/conversations` fails via Vite proxy (missing `/conversations` proxy rule in vite.config.ts); the catch block runs and leaves `conversations = []`. The new conv_id is set as active but not appended to the list. |
+| 4.1 | Sending a message receives an AI reply | ✅ | | User message appears attributed to "You"; AI reply appears attributed to "Supervisor". Reply is conversational with no raw JSON. |
+| 4.2 | Supervisor does not reference TA session transcript | ✅ | | Supervisor acknowledged no learning profile exists and responded with general questions. No cross-session data leakage observed. |
+| 5.1 | Auto-title generated after first exchange | | ❌ | Backend API confirms `_generate_auto_title` ran and called `set_conversation_title`, but stored title is `""` (empty string) — LLM returned empty for both tested conversations. Additionally, even a valid title would not be visible in the sidebar due to the proxy bug (3.1). |
+| 5.2 | Auto-title not regenerated after second exchange | NA | | Cannot evaluate: 5.1 failed (no title generated), so no baseline title exists to compare. Backend shows title unchanged at `""` after second exchange, which is consistent with not regenerating, but is inconclusive. |
+| 6.1 | Chat history replayed on page reload | ✅ | | After full page reload and navigation back to Supervisor Chat, both user messages and Supervisor replies were restored from the backend. |
+| 6.2 | History replayed when switching back to conversation | ✅ | | Clicking a non-active sidebar conversation loaded the correct prior messages (sorting algorithms conversation visible on switch). |
+| 7.1 | New conversation button creates separate conversation | | ❌ | Clicking "New conversation" creates a new conv_id and clears the chat panel, but the original conversation does not appear in the sidebar alongside the new one. `handleNew()` prepends only the new entry; the original was never in `conversations` state (same proxy bug as 3.1). |
+| 7.2 | Switching conversations loads correct history | ✅ | | With two conversations in state (created via handleNew), switching to the non-active one loaded the correct message history. |
+| 7.3 | Conversations listed most-recently-active first | | ❌ | After sending a new message in the second conversation, the sidebar order did not change. There is no client-side reordering logic; the only reordering would occur on page reload via the sorted API response, which fails due to the proxy bug. |
+| 8.1 | Clicking active title opens rename input | ✅ | | Clicking the active conversation title replaced it with a focused `<input>` containing the current title value. |
+| 8.2 | Blur saves new title and persists after reload | | ❌ | PATCH request is sent correctly with `{"title":"My Custom Title"}`, but the Vite dev proxy returns 404 (missing `/conversations` proxy rule). Direct PATCH to port 8765 succeeds. Title reverts to fallback in the UI. |
+| 8.3 | Clicking non-active conversation selects it (no rename) | ✅ | | Clicking non-active "Conversation 2" made it active and loaded its history. No rename input appeared. |
+| 8.4 | Blur with empty input reverts title (no blank save) | ✅ | | Blurring with an empty rename input closed the input, showed the fallback title, and sent no PATCH request. |
+| 9.1 | Unauthenticated GET returns 401 | ✅ | | `curl` to `/conversations?kind=supervisor_standalone` without auth returns 401. |
+| 9.2 | Unauthenticated PATCH returns 401 | ✅ | | `curl` PATCH without auth returns 401. |
+| 9.3 | PATCH on nonexistent conversation returns 404 | ✅ | | Authenticated PATCH to non-existent conv_id returns 404. |
+| 10.1 | WebSocket join uses supervisor-standalone- prefix | ✅ | | UI shows `conv: supervisor-standalone-<id>` for all standalone conversations. |
+| 11.1 | TA Office Hours popup supervisor unaffected | ✅ | | Popup supervisor responded and referenced the student's TA session transcript (mentioned the student's Python list question). Popup uses `supervisor-` prefix (not `supervisor-standalone-`). Unaffected by Step 5 changes. |
+| 12.1 | Backend test suite: 215 passed | ✅ | | All 215 tests passed. |
+| 12.2 | Frontend test suite: 303 passed | ✅ | | 306 tests passed (3 new tests added since script was written). |
+| A.1 | Fallback title "Conversation 1" shown when no title | | ❌ | Sidebar is empty after initial load (same proxy bug as 3.1). "Conversation 1" fallback only appears after `handleNew()` is called, not for the auto-started conversation. |
+| A.2 | Second conversation shows "Conversation 2" | | ❌ | After clicking "New conversation", the new entry is prepended to the list and shows as "Conversation 1" (index 0). The old conversation (if visible) becomes "Conversation 2". The new item never shows "Conversation 2". |
+| B.1 | New conversation shows "today" as relative date | ✅ | | After clicking "New conversation", the sidebar entry showed "today" as the relative date. |
+| C.1 | Disconnect banner shown in chat panel | ✅ | | "Connection lost – retrying in 3 s…" system message appears on disconnect. Secondary bug: the message is appended on every retry cycle rather than shown once, resulting in hundreds of duplicate messages accumulating. |
+
+---
+
+## UAT Result Summary
+
+**Tested:** 2026-04-24 | **Tester:** Claude Code (automated) | **Branch:** claude/changes-20260424-070211
+
+**Counts:** 23 Pass / 7 Fail / 1 NA (out of 31 test cases)
+
+**Overall verdict:** Core chat functionality and access control pass; 7 failures are caused by two bugs — the most critical blocks the sidebar, auto-title visibility, and rename persistence.
+
+**Bugs to file:**
+
+1. **[Critical] Missing `/conversations` proxy rule in `frontend/vite.config.ts`** — The Vite dev server does not proxy `/conversations/*` to the backend. All GET requests receive the SPA HTML (JSON parse fails, catch block runs, `conversations` state stays empty). All PATCH requests receive Vite's 404. This single bug causes failures in tests 3.1, 7.1, 8.2, A.1, and contributes to 7.3. Fix: add `'/conversations': BACKEND` to the proxy config.
+
+2. **[High] Auto-title `_generate_auto_title` stores empty string** — The LLM call in `backend/src/aibil/orchestration/chat_service.py:_generate_auto_title` runs without exception but `title.strip()` is `""` for both tested conversations. The stored title is `""` rather than a meaningful phrase. Affects tests 5.1 and 5.2.
+
+3. **[Low] Disconnect banner duplicates on every retry** — `SupervisorStandaloneView` appends a "Connection lost" system message on each `disconnected` status transition, but the WebSocket retries every 3 s, so the message accumulates indefinitely. Should show at most one banner (or replace the previous one). Affects C.1 secondary behavior.

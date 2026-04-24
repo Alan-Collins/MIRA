@@ -1,0 +1,21 @@
+- generic [ref=e29]:
+  - generic [ref=e30]:
+    - generic [ref=e31]: AIBiL Supervisor
+    - button "Home" [ref=e32] [cursor=pointer]
+    - generic [ref=e35]: connected
+  - generic [ref=e36]:
+    - complementary [ref=e37]:
+      - button "New conversation" [ref=e39] [cursor=pointer]
+      - list [ref=e40]
+    - generic [ref=e42]:
+      - generic [ref=e43]:
+        - generic [ref=e44]: Chat
+        - generic [ref=e45]: "conv: supervisor-standalone-nz8pxwv"
+      - generic [ref=e53]:
+        - generic [ref=e54]: You
+        - paragraph [ref=e56]: Hello, I'd like to review my progress with Python.
+        - generic [ref=e57]: 09:17 AM
+      - generic [ref=e47]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [active] [ref=e48]
+        - button "Send" [disabled] [ref=e49]:
+          - img [ref=e50]

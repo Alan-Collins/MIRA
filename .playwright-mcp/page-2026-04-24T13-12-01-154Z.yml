@@ -1,0 +1,25 @@
+- generic [ref=e22]:
+  - generic [ref=e23]:
+    - generic [ref=e24]: AIBiL Supervisor
+    - button "Home" [ref=e25] [cursor=pointer]
+    - generic [ref=e28]: disconnected
+  - generic [ref=e29]:
+    - complementary [ref=e30]:
+      - button "New conversation" [ref=e32] [cursor=pointer]
+      - list [ref=e33]
+    - generic [ref=e35]:
+      - generic [ref=e36]:
+        - generic [ref=e37]: Chat
+        - generic [ref=e38]: "conv:"
+      - generic [ref=e39]:
+        - generic [ref=e40]: Connection lost – retrying in 3 s…
+        - generic [ref=e47]: Connection lost – retrying in 3 s…
+        - generic [ref=e48]: Connection lost – retrying in 3 s…
+        - generic [ref=e49]: Connection lost – retrying in 3 s…
+        - generic [ref=e50]: Connection lost – retrying in 3 s…
+        - generic [ref=e51]: Connection lost – retrying in 3 s…
+        - generic [ref=e52]: Connection lost – retrying in 3 s…
+      - generic [ref=e41]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [ref=e42]
+        - button "Send" [disabled] [ref=e43]:
+          - img [ref=e44]

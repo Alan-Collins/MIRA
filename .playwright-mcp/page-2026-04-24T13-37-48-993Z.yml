@@ -1,0 +1,25 @@
+- generic [ref=e16]:
+  - generic [ref=e17]:
+    - generic [ref=e18]: AIBiL Supervisor
+    - button "Home" [ref=e19] [cursor=pointer]
+    - generic [ref=e22]: connected
+  - generic [ref=e23]:
+    - complementary [ref=e24]:
+      - button "New conversation" [active] [ref=e26] [cursor=pointer]
+      - list [ref=e27]:
+        - listitem [ref=e181]:
+          - button "Conversation 1 today" [ref=e182] [cursor=pointer]:
+            - generic [ref=e183]: Conversation 1
+            - generic [ref=e184]: today
+        - listitem [ref=e120]:
+          - button "Conversation 2 today" [ref=e185] [cursor=pointer]:
+            - generic [ref=e179]: Conversation 2
+            - generic [ref=e180]: today
+    - generic [ref=e29]:
+      - generic [ref=e30]:
+        - generic [ref=e31]: Chat
+        - generic [ref=e32]: "conv: supervisor-standalone-ye4p8ta"
+      - generic [ref=e114]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [ref=e115]
+        - button "Send" [disabled] [ref=e116]:
+          - img [ref=e117]

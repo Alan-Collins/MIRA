@@ -1,0 +1,72 @@
+- generic [ref=e16]:
+  - generic [ref=e17]:
+    - generic [ref=e18]: AIBiL Supervisor
+    - button "Home" [ref=e19] [cursor=pointer]
+    - generic [ref=e22]: connected
+  - generic [ref=e23]:
+    - complementary [ref=e24]:
+      - button "New conversation" [ref=e26] [cursor=pointer]
+      - list [ref=e27]:
+        - listitem [ref=e181]:
+          - button "Conversation 1 today" [ref=e182] [cursor=pointer]:
+            - generic [ref=e183]: Conversation 1
+            - generic [ref=e184]: today
+        - listitem [ref=e120]:
+          - button "Conversation 2 today" [ref=e185] [cursor=pointer]:
+            - generic [ref=e179]: Conversation 2
+            - generic [ref=e180]: today
+    - generic [ref=e29]:
+      - generic [ref=e30]:
+        - generic [ref=e31]: Chat
+        - generic [ref=e32]: "conv: supervisor-standalone-dhgh0iz"
+      - generic [ref=e33]:
+        - generic [ref=e186]:
+          - generic [ref=e187]: You
+          - paragraph [ref=e226]: "Topic: sorting algorithms."
+          - generic [ref=e190]: 09:29 AM
+        - generic [ref=e191]:
+          - generic [ref=e192]: Supervisor
+          - generic [ref=e193]:
+            - heading "Let's explore sorting algorithms together!" [level=1] [ref=e227]
+            - paragraph [ref=e228]: "This is a rich topic with lots of interesting concepts to unpack. To guide you effectively, I'd like to understand where you're starting from:"
+            - heading "Initial questions:" [level=2] [ref=e229]
+            - list [ref=e230]:
+              - listitem [ref=e231]:
+                - paragraph [ref=e232]:
+                  - strong [ref=e233]: What's your current familiarity with sorting?
+                - list [ref=e234]:
+                  - listitem [ref=e235]: Have you implemented any sorting algorithms before?
+                  - listitem [ref=e236]: Are you learning them for the first time, or revisiting?
+              - listitem [ref=e237]:
+                - paragraph [ref=e238]:
+                  - strong [ref=e239]: What sparked your interest in sorting right now?
+                - list [ref=e240]:
+                  - listitem [ref=e241]: Are you preparing for an exam or interview?
+                  - listitem [ref=e242]: Working through a course curriculum?
+                  - listitem [ref=e243]: Curious about a specific algorithm?
+              - listitem [ref=e244]:
+                - paragraph [ref=e245]:
+                  - strong [ref=e246]: What aspect interests you most?
+                - list [ref=e247]:
+                  - listitem [ref=e248]:
+                    - text: How different algorithms
+                    - emphasis [ref=e249]: work
+                    - text: (the mechanics)?
+                  - listitem [ref=e250]: Why one is better than another (performance analysis)?
+                  - listitem [ref=e251]: When to use each one (practical application)?
+                  - listitem [ref=e252]: How to implement them from scratch?
+            - separator [ref=e253]
+            - heading "In the meantime, here's a question to get us started:" [level=2] [ref=e254]
+            - paragraph [ref=e255]:
+              - strong [ref=e256]: Think about arranging a deck of cards in order. How would you naturally do it, and what steps would you take?
+              - text: Describing your approach will help us connect your intuition to formal algorithms.
+            - paragraph [ref=e257]: Feel free to share whatever's on your mind about sorting — questions, confusions, or areas you want to dive deeper into!
+          - generic [ref=e225]: 09:29 AM
+        - generic [ref=e258]:
+          - generic [ref=e259]: You
+          - paragraph [ref=e261]: Can you explain bubble sort?
+          - generic [ref=e262]: 09:39 AM
+      - generic [ref=e114]:
+        - textbox "Type a message… (Enter to send, Shift+Enter for newline)" [active] [ref=e115]
+        - button "Send" [disabled] [ref=e116]:
+          - img [ref=e117]
