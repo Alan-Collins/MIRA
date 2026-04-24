@@ -232,8 +232,28 @@ Done in earlier sessions.
 - Full backend suite: **215 passed**
 - Full frontend suite: **303 passed**
 
+### Step 5 UAT Bug Fixes ✅
+
+Three bugs found in UAT of the Supervisor Standalone Chat feature were fixed following TDD.
+
+**Bug 1 — Missing `/conversations` proxy rule (Critical)**
+- `frontend/vite.config.ts`: added `/conversations` to proxy block so `GET /conversations*` and `PATCH /conversations/*` reach the backend in dev. No new test (config file has no testable logic).
+
+**Bug 2 — `_generate_auto_title` stores empty string (High)**
+- `backend/src/aibil/orchestration/chat_service.py`: added `if stripped:` guard before `set_conversation_title`; logs warning on blank LLM response
+- 2 new tests in `backend/tests/test_auto_title.py` (`test_auto_title_does_not_store_empty_string`, `test_auto_title_does_not_store_whitespace_only`)
+- Full backend suite: **217 passed**
+
+**Bug 3 — Disconnect banner duplicates on every retry (Low)**
+- `frontend/src/hooks/useChatHistory.ts`: new `appendUniqueSystem(stableId, text)` method (upsert by stable id)
+- `frontend/src/views/SupervisorStandaloneView.tsx`: replaced flag approach with `appendUniqueSystem('disconnect-banner', …)` + `prevStatus` ref so the upsert only fires on the *transition* into `'disconnected'`, preventing an infinite render loop
+- `frontend/src/views/SupervisorStandaloneView.test.tsx`: controllable `mockWsState` + 1 new test asserting exactly one banner across two disconnect cycles
+- Full frontend suite: **307 passed**
+
+See `docs/change_tracking/step5/fix_summary.md` for full details.
+
 ## Current Task 🔄
-(none — Supervisor Standalone Chat complete)
+(none — Step 5 UAT bug fixes complete)
 
 ## Next Tasks 📋
 
