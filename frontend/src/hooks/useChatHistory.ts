@@ -36,6 +36,13 @@ export function useChatHistory(opts: UseChatHistoryOptions) {
     setEntries((prev) => [...prev, { kind: 'system', id: nextId(), text }]);
   }, []);
 
+  const appendUniqueSystem = useCallback((stableId: string, text: string) => {
+    setEntries((prev) => [
+      ...prev.filter((e) => e.id !== stableId),
+      { kind: 'system', id: stableId, text },
+    ]);
+  }, []);
+
   const seedFromHistory = useCallback((messages: HistoryMessage[]) => {
     const mapped: ChatEntry[] = messages.map((m) =>
       m.role === 'user'
@@ -47,5 +54,5 @@ export function useChatHistory(opts: UseChatHistoryOptions) {
 
   const clear = useCallback(() => setEntries([]), []);
 
-  return { entries, appendUser, appendPeer, appendSystem, seedFromHistory, clear };
+  return { entries, appendUser, appendPeer, appendSystem, appendUniqueSystem, seedFromHistory, clear };
 }

@@ -295,7 +295,11 @@ class ChatService:
             history = [{"role": m.role, "content": m.content} for m in messages]
             system = "Summarize the topic of this conversation in 5 words or fewer. Reply with only the title, no punctuation."
             title = await self._llm.complete(system=system, messages=history)
-            await self._repo.set_conversation_title(conv_id, title.strip())
+            stripped = title.strip()
+            if stripped:
+                await self._repo.set_conversation_title(conv_id, stripped)
+            else:
+                logger.warning("auto-title returned empty string for %s", conv_id)
         except Exception:
             logger.exception("auto-title generation failed for %s", conv_id)
 

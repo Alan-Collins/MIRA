@@ -164,6 +164,41 @@ async def test_auto_title_not_regenerated_on_second_exchange():
 
 
 @pytest.mark.asyncio
+async def test_auto_title_does_not_store_empty_string():
+    """When the LLM returns an empty string, set_conversation_title is NOT called."""
+    repo = FakeRepo()
+    conv_id = "supervisor-standalone-empty"
+    await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
+
+    llm = AsyncMock()
+    # Chat reply + empty title response
+    llm.complete.side_effect = ["Hello!", ""]
+    service = _make_service(repo, llm)
+
+    await service.on_chat_message(conv_id=conv_id, content="Hi")
+    await asyncio.sleep(0.05)
+
+    assert conv_id not in repo._titles
+
+
+@pytest.mark.asyncio
+async def test_auto_title_does_not_store_whitespace_only():
+    """When the LLM returns only whitespace, set_conversation_title is NOT called."""
+    repo = FakeRepo()
+    conv_id = "supervisor-standalone-ws"
+    await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
+
+    llm = AsyncMock()
+    llm.complete.side_effect = ["Hello!", "   \n  "]
+    service = _make_service(repo, llm)
+
+    await service.on_chat_message(conv_id=conv_id, content="Hi")
+    await asyncio.sleep(0.05)
+
+    assert conv_id not in repo._titles
+
+
+@pytest.mark.asyncio
 async def test_auto_title_uses_short_summarize_prompt():
     """The auto-title LLM call uses a short summarize prompt, not the full persona prompt."""
     repo = FakeRepo()

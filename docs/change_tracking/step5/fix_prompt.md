@@ -2,7 +2,7 @@
 
 ## Context
 
-UAT was performed on the Step 5 "Supervisor Standalone Chat" feature (branch `claude/changes-20260424-070211`). Three bugs were identified. Fix all three, following the TDD workflow in CLAUDE.md (write failing test → implement → confirm green → full suite).
+UAT was performed on the Step 5 "Supervisor Standalone Chat" feature (branch `claude/changes-20260424-070211`). Three bugs were identified. Fix all three, following the TDD workflow in CLAUDE.md (write failing test → implement → confirm green → full suite). Write a summary of changes you make and tests you add to the file `docs/change_tracking/step5/fix_summary.md`.
 
 The UAT results are in `docs/change_tracking/step5/uat_script.md` (Summary Checklist and UAT Result Summary sections) if you need further detail on any failure.
 
@@ -112,3 +112,4 @@ All of the following must be true before considering this session complete:
 - [ ] `cd backend && uv run pytest` — all tests pass.
 - [ ] `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` — all tests pass.
 - [ ] `PROGRESS.md` is updated.
+- [ ] `docs/change_tracking/step5/fix_summary.md` is written with a summary of changes you made to fix the bugs found in UAT.

@@ -9,6 +9,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/auth': BACKEND,
+      '/conversations': BACKEND,
       '/exercises': BACKEND,
       '/users': BACKEND,
     },

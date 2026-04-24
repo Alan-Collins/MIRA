@@ -7,11 +7,13 @@ import type { ServerMessage } from '../lib/protocol';
 let capturedOnMessage: (msg: ServerMessage) => void = () => {};
 const mockSend = vi.fn();
 const mockOnOpen = vi.fn((h: () => void) => { h(); return () => {}; });
+// Mutable so individual tests can drive status transitions via rerender()
+const mockWsState = { status: 'connected' as 'connected' | 'disconnected' | 'connecting' };
 
 vi.mock('../hooks/useWebSocket', () => ({
   useWebSocket: (_url: string, onMessage: (msg: ServerMessage) => void) => {
     capturedOnMessage = onMessage;
-    return { status: 'connected', send: mockSend, onOpen: mockOnOpen };
+    return { status: mockWsState.status, send: mockSend, onOpen: mockOnOpen };
   },
 }));
 
@@ -50,6 +52,7 @@ function injectMessage(msg: ServerMessage) {
 beforeEach(() => {
   mockSend.mockClear();
   mockOnOpen.mockClear();
+  mockWsState.status = 'connected';
   vi.stubGlobal('fetch', mockFetch);
   mockFetch.mockReset();
   vi.resetModules();
@@ -142,6 +145,33 @@ describe('SupervisorStandaloneView — new conversation', () => {
     expect(newConvId).not.toBe('supervisor-standalone-slot0');
     // Must use the fresh variant
     expect(newConvId).toBe('supervisor-standalone-fresh0');
+  });
+});
+
+describe('SupervisorStandaloneView — disconnect banner', () => {
+  it('shows the disconnect banner exactly once across multiple retry cycles', async () => {
+    mockWsState.status = 'connected';
+    mockFetch.mockReturnValueOnce(makeConversationsResponse());
+    const { SupervisorStandaloneView } = await import('./SupervisorStandaloneView');
+    const { rerender } = render(<SupervisorStandaloneView />);
+    await waitFor(() => screen.getByText('Existing Chat'));
+
+    // First disconnect → should show one banner
+    act(() => { mockWsState.status = 'disconnected'; });
+    rerender(<SupervisorStandaloneView />);
+
+    // Simulate a reconnect attempt (connecting → brief connected)
+    act(() => { mockWsState.status = 'connecting'; });
+    rerender(<SupervisorStandaloneView />);
+    act(() => { mockWsState.status = 'connected'; });
+    rerender(<SupervisorStandaloneView />);
+
+    // Second disconnect → must NOT add a second banner
+    act(() => { mockWsState.status = 'disconnected'; });
+    rerender(<SupervisorStandaloneView />);
+
+    const banners = screen.queryAllByText(/Connection lost/i);
+    expect(banners).toHaveLength(1);
   });
 });
 
