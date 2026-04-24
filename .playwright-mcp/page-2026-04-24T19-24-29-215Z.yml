@@ -1,0 +1,21 @@
+- generic [ref=e20]:
+  - banner [ref=e21]:
+    - button "← Back" [ref=e22] [cursor=pointer]
+    - heading "Settings" [level=1] [ref=e23]
+  - generic [ref=e24]:
+    - navigation [ref=e25]:
+      - list [ref=e26]:
+        - listitem [ref=e27] [cursor=pointer]: Account
+    - main [ref=e28]:
+      - generic [ref=e29]:
+        - heading "Change Password" [level=2] [ref=e30]
+        - generic [ref=e31]:
+          - generic [ref=e32]: Current Password
+          - textbox "Current Password" [ref=e33]
+        - generic [ref=e34]:
+          - generic [ref=e35]: New Password
+          - textbox "New Password" [ref=e36]
+        - generic [ref=e37]:
+          - generic [ref=e38]: Confirm New Password
+          - textbox "Confirm New Password" [ref=e39]
+        - button "Change Password" [ref=e41] [cursor=pointer]
