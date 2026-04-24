@@ -58,6 +58,7 @@ export function ConversationSidebar({ conversations, activeConvId, onSelect, onN
             {editingId === conv.conv_id ? (
               <input
                 className="conv-sidebar__rename-input"
+                aria-label="Rename conversation"
                 value={editValue}
                 autoFocus
                 onChange={(e) => setEditValue(e.target.value)}

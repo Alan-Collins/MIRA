@@ -72,10 +72,13 @@ export function UserHomeView() {
             {!pairLoading && !pairActive && <span className="badge">Not currently active.</span>}
           </div>
 
-          <div className="card card--inactive" aria-disabled="true">
+          <div
+            className="card card--active"
+            role="button"
+            onClick={() => navigate('supervisor-standalone')}
+          >
             <h3>Supervisor Chat</h3>
             <p>Review your learning progress with an AI supervisor.</p>
-            <span className="badge">Coming soon</span>
           </div>
 
           <div

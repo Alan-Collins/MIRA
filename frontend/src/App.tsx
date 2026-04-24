@@ -6,6 +6,7 @@ import { UserHomeView } from './views/UserHomeView';
 import { ManagerHomeView } from './views/ManagerHomeView';
 import { MainView } from './views/MainView';
 import { SupervisorView } from './views/SupervisorView';
+import { SupervisorStandaloneView } from './views/SupervisorStandaloneView';
 import { ExerciseConfigView } from './views/ExerciseConfigView';
 import { PairCodingView } from './views/PairCodingView';
 import { UserManagementView } from './views/UserManagementView';
@@ -43,6 +44,7 @@ export default function App() {
     case 'exercise-config': return <ExerciseConfigView />;
     case 'user-management': return <UserManagementView />;
     case 'settings': return <SettingsView />;
+    case 'supervisor-standalone': return <SupervisorStandaloneView />;
     default: return <LoginView />;
   }
 }

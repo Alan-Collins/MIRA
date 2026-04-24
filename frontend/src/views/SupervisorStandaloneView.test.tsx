@@ -80,11 +80,18 @@ describe('SupervisorStandaloneView — conversation list', () => {
 
   it('clicking an existing conversation sends a join for that conv_id', async () => {
     const user = userEvent.setup();
-    await renderView();
+    // Two conversations: first is auto-selected on mount; click the second to trigger a new join
+    mockFetch.mockReturnValueOnce(makeConversationsResponse([
+      { conv_id: 'supervisor-standalone-aaa', title: 'Existing Chat', created_at: '2024-01-01T00:00:00Z', last_message_at: '2024-01-01T12:00:00Z' },
+      { conv_id: 'supervisor-standalone-bbb', title: 'Second Chat', created_at: '2024-01-02T00:00:00Z', last_message_at: '2024-01-02T12:00:00Z' },
+    ]));
+    const { SupervisorStandaloneView } = await import('./SupervisorStandaloneView');
+    render(<SupervisorStandaloneView />);
+    await waitFor(() => screen.getByText('Second Chat'));
     mockSend.mockClear();
-    await user.click(screen.getByText('Existing Chat'));
+    await user.click(screen.getByText('Second Chat'));
     expect(mockSend).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'join', conv_id: 'supervisor-standalone-aaa' })
+      expect.objectContaining({ type: 'join', conv_id: 'supervisor-standalone-bbb' })
     );
   });
 
@@ -125,7 +132,7 @@ describe('SupervisorStandaloneView — rename', () => {
     await user.click(screen.getByText('Existing Chat'));
 
     mockFetch.mockReturnValueOnce(makePatchResponse('supervisor-standalone-aaa', 'Renamed'));
-    const input = screen.getByRole('textbox');
+    const input = screen.getByRole('textbox', { name: /rename/i });
     await user.clear(input);
     await user.type(input, 'Renamed');
     await user.tab();

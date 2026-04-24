@@ -197,11 +197,45 @@ Done in earlier sessions.
 - 11 new `SettingsView.test.tsx` tests + 2 new `UserHomeView.test.tsx` tests + 3 new `ManagerHomeView.test.tsx` tests
 - Full frontend suite: **285 passed**
 
+### Step 5 (Roadmap) — Supervisor Standalone Chat ✅
+
+**Backend**
+- DB migration: `conversation_title TEXT` column on `sessions` table
+- `ConversationMeta` dataclass added to `storage/base.py`
+- `ConversationRepository` protocol extended: `list_conversations`, `set_conversation_title`, `update_conversation_title`
+- `SqliteRepository` implements all three; `list_conversations` LEFT JOINs messages for `last_message_at`, orders by it DESC
+- `registry.py`: `"supervisor-standalone-*"` prefix → kind `"supervisor_standalone"` (checked before `"supervisor"`)
+- `supervisor.py`: `build_supervisor_standalone_persona()` with new `supervisor_standalone_persona.md` prompt template (learning profile placeholder, no transcript)
+- `build_default_registry()` registers `supervisor_standalone`
+- `chat_service.py`:
+  - `supervisor_standalone` branch in `on_chat_message`: renders system prompt without transcript, broadcasts reply
+  - Auto-title: after first exchange (2 messages), fires `asyncio.create_task(_generate_auto_title)` which calls LLM with a short summarize prompt and stores result via `set_conversation_title`
+- `backend/src/aibil/conversations/routes.py` (new router, prefix `/conversations`):
+  - `GET /conversations?kind=supervisor_standalone` — returns `[ConversationMetaResponse]` for the authenticated user, sorted by `last_message_at` DESC
+  - `PATCH /conversations/{conv_id}` — updates title; 403 if wrong owner, 404 if not found
+- Router registered in `server.py`
+
+**Frontend**
+- `convId.ts`: `getSupervisorStandaloneConvId(index)` and `freshSupervisorStandaloneConvId(index)` using `aibil:supervisor_standalone:{index}:conv_id` localStorage keys
+- `navigate.ts`: `'supervisor-standalone'` added to `AppRoute`
+- `ConversationSidebar.tsx`: sidebar component with conv list, "New conversation" button, active highlighting, inline rename on title click
+- `SupervisorStandaloneView.tsx`: two-panel layout; fetches conversation list on mount; auto-selects first or creates new; re-joins on conv switch; delegates rename to `PATCH /conversations/{conv_id}`
+- `App.tsx`: `supervisor-standalone` case wired to `SupervisorStandaloneView`
+- `UserHomeView.tsx`: Supervisor Chat card now active (navigates to `supervisor-standalone`)
+- `supervisor-standalone.css`: sidebar and view styles; imported in `index.css`
+
+**Tests**
+- `backend/tests/test_conversation_list.py` — list endpoint, PATCH title, auth/ownership checks, `kind_for_conv_id` correctness
+- `backend/tests/test_auto_title.py` — auto-title fires after first exchange, not on second, uses short prompt
+- `frontend/src/components/supervisor/ConversationSidebar.test.tsx` — 9 tests
+- `frontend/src/views/SupervisorStandaloneView.test.tsx` — 6 tests
+- Full backend suite: **215 passed**
+- Full frontend suite: **303 passed**
+
 ## Current Task 🔄
-(none — Step 9 complete)
+(none — Supervisor Standalone Chat complete)
 
 ## Next Tasks 📋
 
-- Build the Supervisor Chat with conversation history
 - Build the Manager interfaces
 - Implement the summarization pipeline
