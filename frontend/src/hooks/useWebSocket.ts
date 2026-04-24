@@ -65,12 +65,12 @@ export function useWebSocket(url: string, onMessage: (msg: ServerMessage) => voi
     };
   }, [url]);
 
-  function send(msg: ClientMessage) {
+  const send = useCallback((msg: ClientMessage) => {
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(msg));
     }
-  }
+  }, []);
 
   const onOpen = useCallback((handler: () => void): () => void => {
     openHandlersRef.current.add(handler);

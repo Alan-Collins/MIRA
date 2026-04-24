@@ -233,6 +233,13 @@ describe('onOpen()', () => {
     rerender();
     expect(result.current.onOpen).toBe(first);
   });
+
+  it('send is the same reference across re-renders', () => {
+    const { result, rerender } = renderHook(() => useWebSocket(TEST_URL, vi.fn()));
+    const first = result.current.send;
+    rerender();
+    expect(result.current.send).toBe(first);
+  });
 });
 
 describe('unmount cleanup', () => {

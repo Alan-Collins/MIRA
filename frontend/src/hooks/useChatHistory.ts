@@ -44,10 +44,10 @@ export function useChatHistory(opts: UseChatHistoryOptions) {
   }, []);
 
   const seedFromHistory = useCallback((messages: HistoryMessage[]) => {
-    const mapped: ChatEntry[] = messages.map((m) =>
+    const mapped: ChatEntry[] = messages.map((m, i) =>
       m.role === 'user'
-        ? { kind: 'chat', id: nextId(), role: 'user', senderName: 'You', text: m.content, ts: m.ts }
-        : { kind: 'chat', id: nextId(), role: 'peer', senderName: opts.peerLabel, text: m.content, ts: m.ts },
+        ? { kind: 'chat', id: `h${i}_${m.ts}`, role: 'user', senderName: 'You', text: m.content, ts: m.ts }
+        : { kind: 'chat', id: `h${i}_${m.ts}`, role: 'peer', senderName: opts.peerLabel, text: m.content, ts: m.ts },
     );
     setEntries(mapped);
   }, [opts.peerLabel]);

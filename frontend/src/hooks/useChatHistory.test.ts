@@ -146,6 +146,15 @@ describe('seedFromHistory', () => {
     act(() => result.current.seedFromHistory([]));
     expect(result.current.entries).toHaveLength(0);
   });
+
+  it('produces stable IDs across repeated calls with the same history', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    const msgs = [makeHistoryMessage({ role: 'user', ts: '2024-01-01T00:00:00.000Z' })];
+    act(() => result.current.seedFromHistory(msgs));
+    const firstId = result.current.entries[0].id;
+    act(() => result.current.seedFromHistory(msgs));
+    expect(result.current.entries[0].id).toBe(firstId);
+  });
 });
 
 describe('clear', () => {
