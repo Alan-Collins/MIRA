@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ServerMessage } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
-import { getSupervisorStandaloneConvId } from '../lib/convId';
+import { getSupervisorStandaloneConvId, freshSupervisorStandaloneConvId } from '../lib/convId';
 import { getToken, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
@@ -100,7 +100,7 @@ export function SupervisorStandaloneView() {
   }
 
   function handleNew() {
-    const newId = getSupervisorStandaloneConvId(nextIndex);
+    const newId = freshSupervisorStandaloneConvId(nextIndex);
     setNextIndex((n) => n + 1);
     history.clear();
     setActiveConvId(newId);

@@ -91,4 +91,34 @@ describe('ConversationSidebar — inline rename', () => {
     await user.tab(); // trigger blur
     expect(onRename).toHaveBeenCalledWith('supervisor-standalone-aaa', 'New Title');
   });
+
+  it('blurring with empty input does not call onRename and reverts title', async () => {
+    const user = userEvent.setup();
+    const onRename = vi.fn();
+    await renderSidebar({ activeConvId: 'supervisor-standalone-aaa', onRename });
+    await user.click(screen.getByText('Python Basics'));
+    const input = screen.getByRole('textbox');
+    await user.clear(input); // leave empty
+    await user.tab(); // blur without typing anything
+    expect(onRename).not.toHaveBeenCalled();
+    expect(screen.getByText('Python Basics')).toBeInTheDocument();
+  });
+});
+
+describe('ConversationSidebar — empty-string title', () => {
+  it('renders fallback title when title is an empty string', async () => {
+    const { ConversationSidebar } = await import('./ConversationSidebar');
+    render(
+      <ConversationSidebar
+        conversations={[
+          { conv_id: 'supervisor-standalone-aaa', title: '', created_at: '2024-01-01T00:00:00Z', last_message_at: null },
+        ]}
+        activeConvId="supervisor-standalone-aaa"
+        onSelect={vi.fn()}
+        onNew={vi.fn()}
+        onRename={vi.fn()}
+      />
+    );
+    expect(screen.getByText('Conversation 1')).toBeInTheDocument();
+  });
 });

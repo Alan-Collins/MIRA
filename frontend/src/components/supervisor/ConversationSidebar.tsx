@@ -39,7 +39,9 @@ export function ConversationSidebar({ conversations, activeConvId, onSelect, onN
 
   function handleBlur(convId: string) {
     setEditingId(null);
-    onRename(convId, editValue);
+    if (editValue.trim() !== '') {
+      onRename(convId, editValue);
+    }
   }
 
   return (
@@ -70,7 +72,7 @@ export function ConversationSidebar({ conversations, activeConvId, onSelect, onN
                 onClick={() => handleTitleClick(conv)}
               >
                 <span className="conv-sidebar__title">
-                  {conv.title ?? `Conversation ${i + 1}`}
+                  {conv.title || `Conversation ${i + 1}`}
                 </span>
                 <span className="conv-sidebar__date">
                   {relativeDate(conv.last_message_at ?? conv.created_at)}

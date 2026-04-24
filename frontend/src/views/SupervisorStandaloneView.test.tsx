@@ -17,7 +17,8 @@ vi.mock('../hooks/useWebSocket', () => ({
 
 // ---- convId mock -----------------------------------------------------------
 vi.mock('../lib/convId', () => ({
-  getSupervisorStandaloneConvId: (index: number) => `supervisor-standalone-idx${index}`,
+  getSupervisorStandaloneConvId: (index: number) => `supervisor-standalone-slot${index}`,
+  freshSupervisorStandaloneConvId: (index: number) => `supervisor-standalone-fresh${index}`,
   getSupervisorConvId: () => 'supervisor-popup-id',
 }));
 
@@ -117,6 +118,30 @@ describe('SupervisorStandaloneView — new conversation', () => {
     const joinCalls = mockSend.mock.calls.filter((c) => c[0].type === 'join');
     expect(joinCalls.length).toBeGreaterThan(0);
     expect(joinCalls[0][0].conv_id).toMatch(/^supervisor-standalone-/);
+  });
+
+  it('clicking New Conversation uses a fresh conv_id and never reuses an existing conversation', async () => {
+    const user = userEvent.setup();
+    // Existing conversation has the same ID that getSupervisorStandaloneConvId(0) would return.
+    // The bug: handleNew calls getSupervisorStandaloneConvId(0) which returns 'supervisor-standalone-slot0',
+    // matching the existing conversation rather than creating a new one.
+    mockFetch.mockReturnValueOnce(makeConversationsResponse([
+      { conv_id: 'supervisor-standalone-slot0', title: 'Old Chat', created_at: '2024-01-01T00:00:00Z', last_message_at: '2024-01-01T12:00:00Z' },
+    ]));
+    const { SupervisorStandaloneView } = await import('./SupervisorStandaloneView');
+    render(<SupervisorStandaloneView />);
+    await waitFor(() => screen.getByText('Old Chat'));
+    mockSend.mockClear();
+    await user.click(screen.getByRole('button', { name: /new conversation/i }));
+    const joinCalls = mockSend.mock.calls.filter((c) => c[0].type === 'join');
+    // With the bug, getSupervisorStandaloneConvId(0) returns 'supervisor-standalone-slot0'
+    // (same as the active conv), so React bails out of the state update and no join is sent.
+    expect(joinCalls.length).toBeGreaterThan(0);
+    const newConvId = joinCalls[0][0].conv_id;
+    // Must NOT reuse the existing conversation's conv_id
+    expect(newConvId).not.toBe('supervisor-standalone-slot0');
+    // Must use the fresh variant
+    expect(newConvId).toBe('supervisor-standalone-fresh0');
   });
 });
 

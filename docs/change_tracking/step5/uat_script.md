@@ -205,8 +205,8 @@ If no account exists, create one via an existing manager account or the `/regist
 
 ### 7.1 — New conversation button creates a separate conversation
 
-1. Navigate to Supervisor Chat.
-2. Send a message in the current conversation: `Topic: sorting algorithms.`
+1. Navigate to Supervisor Chat (with at least one existing conversation already listed).
+2. Note the conv_id of the active conversation (visible in the browser Network tab or DevTools WebSocket frames).
 3. Click "New conversation".
 
 **Pass:**
@@ -214,8 +214,9 @@ If no account exists, create one via an existing manager account or the `/regist
 - The sidebar gains a new item at the top (with a fallback title like "Conversation 2").
 - The new item is highlighted as active.
 - The original conversation is still listed below it.
+- The new conv_id (visible in the join WebSocket frame) is **different** from all existing conversation IDs.
 
-**Fail:** The chat panel does not clear, no new item appears in the sidebar, or the original conversation disappears.
+**Fail:** The chat panel does not clear, no new item appears in the sidebar, the original conversation disappears, or the new conv_id is the same as an existing conversation.
 
 ---
 
@@ -268,6 +269,21 @@ If no account exists, create one via an existing manager account or the `/regist
 - After a page reload, the conversation still shows "My Custom Title".
 
 **Fail:** The title reverts to the previous value, or the rename is not persisted after reload.
+
+---
+
+### 8.4 — Blurring with an empty rename input reverts to the original title
+
+1. Click the active conversation title to open the rename input.
+2. Select all text in the input and delete it (leave the field empty).
+3. Click anywhere outside the input (blur) without typing anything.
+
+**Pass:**
+- The rename input closes.
+- The original title (or fallback "Conversation N") is shown — the title is **not** blank.
+- No PATCH request is sent to the server (verify in the Network tab).
+
+**Fail:** The title is saved as blank, a PATCH is sent with an empty title, or the title disappears from the sidebar.
 
 ---
 
@@ -477,6 +493,7 @@ cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test
 | 8.1 | Clicking active title opens rename input | | | |
 | 8.2 | Blur saves new title and persists after reload | | | |
 | 8.3 | Clicking non-active conversation selects it (no rename) | | | |
+| 8.4 | Blur with empty input reverts title (no blank save) | | | |
 | 9.1 | Unauthenticated GET returns 401 | | | |
 | 9.2 | Unauthenticated PATCH returns 401 | | | |
 | 9.3 | PATCH on nonexistent conversation returns 404 | | | |
