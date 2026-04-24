@@ -252,10 +252,33 @@ Three bugs found in UAT of the Supervisor Standalone Chat feature were fixed fol
 
 See `docs/change_tracking/step5/fix_summary.md` for full details.
 
+### Step 6 (Roadmap) — Manager Interfaces ✅
+
+**Backend**
+- `system_config` table in `schema.sql`; seeded with defaults on every `connect()` via `INSERT OR IGNORE`
+- `ConfigRepository` (`storage/config_repository.py`): `get`, `set`, `list_all`; `CONFIG_DEFAULTS` dict for seeding
+- `manager/config_routes.py` — `GET /manager/config`, `PATCH /manager/config` (manager only)
+- `manager/stats_routes.py` — `GET /manager/stats/summary` (per-kind session/message counts + per-user rollup), `GET /manager/stats/user/{id}` (session detail with message counts)
+- `manager/user_routes.py` — `GET /manager/users` (with integer `id`), `PATCH /manager/users/{id}` (role update, blocks self-demotion)
+- `AnthropicClient.complete`: optional `model` and `max_tokens` kwargs override instance defaults per call
+- `ChatService`: `config_repo` parameter; `_model_for(key)` and `_max_tokens()` helpers; all LLM calls (`student`, `pair_coder`, `supervisor`, `supervisor_standalone`) pass config-driven model and max_tokens overrides
+- All three manager routers + `ConfigRepository` registered in `server.py`
+- 8 new tests in `test_config_repository.py`; 8 new tests in `test_stats_routes.py`
+- Full backend suite: **233 passed**
+
+**Frontend**
+- `SystemConfigView.tsx` — model dropdowns (haiku/sonnet/opus), `max_tokens` numeric input, `allow_registration` checkbox; user table with Promote/Demote buttons calling `PATCH /manager/users/{id}`
+- `ReportingView.tsx` — per-kind summary table; per-user table; click a row to expand inline session detail (conv_id, kind, created, message count)
+- `UserHomeView.tsx` — reads `sessionStorage['aibil:impersonating']`; shows warning banner with "Return to manager view" button that clears the flag and navigates back
+- `ManagerHomeView.tsx` — "View as User" sets the impersonation flag before navigating; Reporting and System Configuration cards now active (removed Coming Soon stub)
+- `navigate.ts` / `App.tsx` — `system-config` and `reporting` routes wired
+- `system-config.css`, `reporting.css` (includes `.impersonation-banner`); imported in `index.css`
+- 7 new `SystemConfigView.test.tsx` tests; 5 new `ReportingView.test.tsx` tests; 4 new impersonation tests in `UserHomeView.test.tsx`
+- Full frontend suite: **323 passed**
+
 ## Current Task 🔄
-(none — Step 5 UAT bug fixes complete)
+(none — Step 6 complete)
 
 ## Next Tasks 📋
 
-- Build the Manager interfaces
-- Implement the summarization pipeline
+- Implement the summarization pipeline (Step 7)
