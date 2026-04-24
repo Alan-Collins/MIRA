@@ -351,6 +351,36 @@ describe('PairCodingView — Start Again', () => {
   });
 });
 
+describe('PairCodingView — End Session button', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  it('End Session button sends end_session message', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    mockSend.mockClear();
+    await user.click(screen.getByRole('button', { name: /end session/i }));
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'end_session', conv_id: 'pair-test-id' })
+    );
+  });
+
+  it('End Session button navigates to user-home', async () => {
+    const user = userEvent.setup();
+    const events: CustomEvent[] = [];
+    const listener = (e: Event) => events.push(e as CustomEvent);
+    window.addEventListener('aibil:navigate', listener);
+    await renderView();
+    await user.click(screen.getByRole('button', { name: /end session/i }));
+    window.removeEventListener('aibil:navigate', listener);
+    expect(events).toHaveLength(1);
+    expect(events[0].detail).toBe('user-home');
+  });
+});
+
 describe('PairCodingView — no active exercise', () => {
   beforeEach(() => {
     mockFetch.mockClear();

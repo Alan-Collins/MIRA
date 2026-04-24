@@ -458,3 +458,33 @@ describe('MainView — allow_student_reset', () => {
     expect(btn).not.toHaveAttribute('title');
   });
 });
+
+describe('MainView — End Session button', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  it('End Session button sends end_session message', async () => {
+    const user = userEvent.setup();
+    await renderMainView();
+    mockSend.mockClear();
+    await user.click(screen.getByRole('button', { name: /end session/i }));
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'end_session', conv_id: 'main-test-id' })
+    );
+  });
+
+  it('End Session button navigates to user-home', async () => {
+    const user = userEvent.setup();
+    const events: CustomEvent[] = [];
+    const listener = (e: Event) => events.push(e as CustomEvent);
+    window.addEventListener('aibil:navigate', listener);
+    await renderMainView();
+    await user.click(screen.getByRole('button', { name: /end session/i }));
+    window.removeEventListener('aibil:navigate', listener);
+    expect(events).toHaveLength(1);
+    expect(events[0].detail).toBe('user-home');
+  });
+});

@@ -22,6 +22,10 @@ class RolePatchRequest(BaseModel):
     role: str
 
 
+class ProfileResponse(BaseModel):
+    profile_text: str | None
+
+
 @router.get("", response_model=list[UserResponse])
 async def list_users(
     request: Request,
@@ -32,6 +36,16 @@ async def list_users(
     ) as cur:
         rows = await cur.fetchall()
     return [UserResponse(id=r[0], username=r[1], role=r[2], created_at=r[3]) for r in rows]
+
+
+@router.get("/{user_id}/profile", response_model=ProfileResponse)
+async def get_user_profile(
+    user_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> ProfileResponse:
+    profile_text = await request.app.state.profile_repo.get_profile(str(user_id), "unified")
+    return ProfileResponse(profile_text=profile_text)
 
 
 @router.patch("/{user_id}", response_model=UserResponse)

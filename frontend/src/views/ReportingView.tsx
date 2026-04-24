@@ -14,6 +14,7 @@ type UserDetailResponse = {
   sessions: SessionDetail[];
 };
 type UserRecord = { id: number; username: string; role: string };
+type DetailTab = 'sessions' | 'profile';
 
 function authHeaders(): Record<string, string> {
   return { Authorization: `Bearer ${getToken()}` };
@@ -33,6 +34,9 @@ export function ReportingView() {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [detail, setDetail] = useState<UserDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailTab, setDetailTab] = useState<DetailTab>('sessions');
+  const [profileText, setProfileText] = useState<string | null | undefined>(undefined);
+  const [profileLoading, setProfileLoading] = useState(false);
 
   useEffect(() => {
     Promise.all([
@@ -55,9 +59,13 @@ export function ReportingView() {
     if (selectedUserId === stat.user_id) {
       setSelectedUserId(null);
       setDetail(null);
+      setDetailTab('sessions');
+      setProfileText(undefined);
       return;
     }
     setSelectedUserId(stat.user_id);
+    setDetailTab('sessions');
+    setProfileText(undefined);
     setDetailLoading(true);
     try {
       const resp = await fetch(`/manager/stats/user/${stat.user_id}`, { headers: authHeaders() });
@@ -67,6 +75,22 @@ export function ReportingView() {
       setError('Failed to load user detail');
     } finally {
       setDetailLoading(false);
+    }
+  }
+
+  async function handleTabChange(tab: DetailTab, userId: string) {
+    setDetailTab(tab);
+    if (tab === 'profile' && profileText === undefined) {
+      setProfileLoading(true);
+      try {
+        const resp = await fetch(`/manager/users/${userId}/profile`, { headers: authHeaders() });
+        const data: { profile_text: string | null } = await resp.json();
+        setProfileText(data.profile_text);
+      } catch {
+        setProfileText(null);
+      } finally {
+        setProfileLoading(false);
+      }
     }
   }
 
@@ -142,30 +166,51 @@ export function ReportingView() {
                   {selectedUserId === row.user_id && (
                     <tr className="reporting-detail-row">
                       <td colSpan={4}>
-                        {detailLoading ? (
-                          <p>Loading…</p>
-                        ) : detail ? (
-                          <table className="session-table">
-                            <thead>
-                              <tr>
-                                <th>Conversation ID</th>
-                                <th>Kind</th>
-                                <th>Started</th>
-                                <th>Messages</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {detail.sessions.map((s) => (
-                                <tr key={s.conv_id}>
-                                  <td>{s.conv_id}</td>
-                                  <td>{s.kind}</td>
-                                  <td>{formatDate(s.created_at)}</td>
-                                  <td>{s.message_count}</td>
+                        <div className="detail-tabs">
+                          <button
+                            className={`detail-tab${detailTab === 'sessions' ? ' detail-tab--active' : ''}`}
+                            onClick={() => handleTabChange('sessions', row.user_id)}
+                          >Sessions</button>
+                          <button
+                            className={`detail-tab${detailTab === 'profile' ? ' detail-tab--active' : ''}`}
+                            onClick={() => handleTabChange('profile', row.user_id)}
+                          >Learning Profile</button>
+                        </div>
+                        {detailTab === 'sessions' && (
+                          detailLoading ? (
+                            <p>Loading…</p>
+                          ) : detail ? (
+                            <table className="session-table">
+                              <thead>
+                                <tr>
+                                  <th>Conversation ID</th>
+                                  <th>Kind</th>
+                                  <th>Started</th>
+                                  <th>Messages</th>
                                 </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        ) : null}
+                              </thead>
+                              <tbody>
+                                {detail.sessions.map((s) => (
+                                  <tr key={s.conv_id}>
+                                    <td>{s.conv_id}</td>
+                                    <td>{s.kind}</td>
+                                    <td>{formatDate(s.created_at)}</td>
+                                    <td>{s.message_count}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          ) : null
+                        )}
+                        {detailTab === 'profile' && (
+                          profileLoading ? (
+                            <p>Loading…</p>
+                          ) : profileText ? (
+                            <pre className="profile-text">{profileText}</pre>
+                          ) : (
+                            <p>No profile yet.</p>
+                          )
+                        )}
                       </td>
                     </tr>
                   )}

@@ -182,6 +182,10 @@ export function PairCodingView() {
           title={activeExercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
         >Start Again</button>
         <button className="btn-primary run-code-btn" onClick={handleRunCode}>Run</button>
+        <button
+          className="btn-danger"
+          onClick={() => { send({ type: 'end_session', conv_id: convId }); navigate('user-home'); }}
+        >End Session</button>
       </TopBar>
       <div className="main">
         <div className="left-col">
