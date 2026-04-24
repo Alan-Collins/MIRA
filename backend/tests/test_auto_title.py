@@ -1,0 +1,191 @@
+"""Auto-title generation for supervisor_standalone sessions.
+
+Covers:
+- After the first assistant reply, a background task calls the LLM and stores
+  the result as conversation_title.
+- On subsequent exchanges the title is NOT regenerated.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
+
+from aibil.orchestration.chat_service import ChatService
+from aibil.personas.prompt_loader import PromptLoader
+from aibil.personas.registry import build_default_registry
+from aibil.storage.base import Message, Session
+
+
+# ---------------------------------------------------------------------------
+# Stubs
+# ---------------------------------------------------------------------------
+
+class FakeRepo:
+    def __init__(self) -> None:
+        self._sessions: dict[str, Session] = {}
+        self._messages: dict[str, list[Message]] = {}
+        self._titles: dict[str, str] = {}
+
+    async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None):
+        if conv_id not in self._sessions:
+            self._sessions[conv_id] = Session(
+                conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id
+            )
+        return self._sessions[conv_id]
+
+    async def get_session(self, conv_id):
+        return self._sessions.get(conv_id)
+
+    async def list_messages(self, conv_id):
+        return list(self._messages.get(conv_id, []))
+
+    async def append_message(self, conv_id, role, content):
+        ts = "2024-01-01T00:00:00"
+        msg = Message(role=role, content=content, ts=ts)
+        self._messages.setdefault(conv_id, []).append(msg)
+        return msg
+
+    async def clear_messages(self, conv_id):
+        self._messages.pop(conv_id, None)
+
+    async def save_code_snapshot(self, conv_id, language, content):
+        pass
+
+    async def get_code_snapshot(self, conv_id):
+        return None
+
+    async def set_session_exercise(self, conv_id, exercise_id):
+        pass
+
+    async def archive_session(self, conv_id, reason):
+        pass
+
+    async def get_active_sessions_for_exercise(self, exercise_id):
+        return []
+
+    async def set_conversation_title(self, conv_id, title):
+        self._titles[conv_id] = title
+
+    async def list_conversations(self, kind, user_id):
+        return []
+
+    async def update_conversation_title(self, conv_id, title, user_id):
+        session = self._sessions.get(conv_id)
+        if session is None:
+            return False
+        if session.user_id != user_id:
+            return False
+        self._titles[conv_id] = title
+        return True
+
+
+class FakeRunner:
+    async def run(self, code, language, args=""):
+        from aibil.execution.types import RunResult
+        return RunResult(stdout="", stderr="", exit_code=0)
+
+
+class FakeConnManager:
+    def __init__(self):
+        self.sent = []
+
+    async def broadcast(self, conv_id, payload):
+        self.sent.append((conv_id, payload))
+
+
+PROMPTS_DIR = __import__("pathlib").Path(__file__).resolve().parents[2] / "docs" / "prompts"
+
+
+def _make_service(repo, llm_mock, conn_manager=None):
+    if conn_manager is None:
+        conn_manager = FakeConnManager()
+    return ChatService(
+        repo=repo,
+        llm=llm_mock,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_auto_title_generated_after_first_exchange():
+    """After the first user→assistant exchange, set_conversation_title is called."""
+    repo = FakeRepo()
+    conv_id = "supervisor-standalone-t1"
+    await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
+
+    llm = AsyncMock()
+    llm.complete.side_effect = ["Hello, how can I help?", "Learning Python"]
+    service = _make_service(repo, llm)
+
+    await service.on_chat_message(conv_id=conv_id, content="Hi there")
+
+    # Let the background task run
+    await asyncio.sleep(0.05)
+
+    assert repo._titles.get(conv_id) == "Learning Python"
+    # LLM was called twice: once for the chat reply, once for auto-title
+    assert llm.complete.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_auto_title_not_regenerated_on_second_exchange():
+    """On the second exchange, the title is not overwritten."""
+    repo = FakeRepo()
+    conv_id = "supervisor-standalone-t2"
+    await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
+
+    llm = AsyncMock()
+    # first exchange: reply + title; second exchange: only reply
+    llm.complete.side_effect = ["First reply", "Auto title", "Second reply"]
+    service = _make_service(repo, llm)
+
+    # First exchange
+    await service.on_chat_message(conv_id=conv_id, content="First message")
+    await asyncio.sleep(0.05)
+
+    # Second exchange
+    await service.on_chat_message(conv_id=conv_id, content="Second message")
+    await asyncio.sleep(0.05)
+
+    # Title still from the first auto-title call
+    assert repo._titles.get(conv_id) == "Auto title"
+    # 3 total calls: chat reply 1, title, chat reply 2
+    assert llm.complete.call_count == 3
+
+
+@pytest.mark.asyncio
+async def test_auto_title_uses_short_summarize_prompt():
+    """The auto-title LLM call uses a short summarize prompt, not the full persona prompt."""
+    repo = FakeRepo()
+    conv_id = "supervisor-standalone-t3"
+    await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
+
+    captured_calls: list[dict] = []
+
+    async def fake_complete(**kwargs):
+        captured_calls.append(kwargs)
+        return "Some title"
+
+    llm = AsyncMock()
+    llm.complete.side_effect = fake_complete
+    service = _make_service(repo, llm)
+
+    await service.on_chat_message(conv_id=conv_id, content="Hi")
+    await asyncio.sleep(0.05)
+
+    assert len(captured_calls) == 2
+    title_call = captured_calls[1]
+    # The title prompt should be short — not the full supervisor persona system prompt
+    system: str = title_call.get("system", "")
+    assert len(system) < 300
+    assert "word" in system.lower() or "title" in system.lower() or "summarize" in system.lower()

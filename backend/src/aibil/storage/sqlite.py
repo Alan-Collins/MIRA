@@ -7,7 +7,7 @@ from pathlib import Path
 
 import aiosqlite
 
-from .base import Message, Session
+from .base import ConversationMeta, Message, Session
 
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
@@ -49,6 +49,7 @@ class SqliteRepository:
             "ALTER TABLE sessions ADD COLUMN archived INTEGER DEFAULT 0",
             "ALTER TABLE sessions ADD COLUMN archive_reason TEXT",
             "ALTER TABLE exercises ADD COLUMN allow_student_reset INTEGER DEFAULT 1",
+            "ALTER TABLE sessions ADD COLUMN conversation_title TEXT",
         ]:
             try:
                 await self._db.execute(stmt)
@@ -170,3 +171,43 @@ class SqliteRepository:
         if row is None or row[0] is None:
             return None
         return (row[0], row[1])
+
+    async def list_conversations(self, kind: str, user_id: str) -> list[ConversationMeta]:
+        async with self._conn.execute(
+            """
+            SELECT s.conv_id, s.conversation_title, s.created_at,
+                   MAX(m.ts) AS last_message_at
+            FROM sessions s
+            LEFT JOIN messages m ON m.conv_id = s.conv_id
+            WHERE s.kind = ? AND s.user_id = ? AND (s.archived = 0 OR s.archived IS NULL)
+            GROUP BY s.conv_id
+            ORDER BY last_message_at DESC NULLS LAST, s.created_at DESC
+            """,
+            (kind, user_id),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            ConversationMeta(
+                conv_id=r[0],
+                title=r[1],
+                created_at=r[2],
+                last_message_at=r[3],
+            )
+            for r in rows
+        ]
+
+    async def set_conversation_title(self, conv_id: str, title: str) -> None:
+        await self._conn.execute(
+            "UPDATE sessions SET conversation_title = ? WHERE conv_id = ?",
+            (title, conv_id),
+        )
+        await self._conn.commit()
+
+    async def update_conversation_title(self, conv_id: str, title: str, user_id: str) -> bool:
+        session = await self.get_session(conv_id)
+        if session is None:
+            return False
+        if session.user_id != user_id:
+            raise PermissionError(f"user {user_id!r} does not own conversation {conv_id!r}")
+        await self.set_conversation_title(conv_id, title)
+        return True

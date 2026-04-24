@@ -7,11 +7,12 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
-    conv_id        TEXT PRIMARY KEY,
-    kind           TEXT NOT NULL,
-    parent_conv_id TEXT,
-    user_id        TEXT,
-    created_at     TEXT NOT NULL,
+    conv_id             TEXT PRIMARY KEY,
+    kind                TEXT NOT NULL,
+    parent_conv_id      TEXT,
+    user_id             TEXT,
+    created_at          TEXT NOT NULL,
+    conversation_title  TEXT,
     FOREIGN KEY (parent_conv_id) REFERENCES sessions(conv_id)
 );
 
