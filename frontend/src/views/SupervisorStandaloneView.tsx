@@ -85,10 +85,12 @@ export function SupervisorStandaloneView() {
     }
   }, [activeConvId, status, send, history]);
 
+  const prevStatus = useRef(status);
   useEffect(() => {
-    if (status === 'disconnected') {
+    if (status === 'disconnected' && prevStatus.current !== 'disconnected') {
       history.appendUniqueSystem('disconnect-banner', 'Connection lost – retrying in 3 s…');
     }
+    prevStatus.current = status;
   }, [status, history]);
 
   function handleSelect(convId: string) {
