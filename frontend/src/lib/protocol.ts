@@ -39,7 +39,12 @@ export type ArchiveSession = {
   reason?: string;
 };
 
-export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared | RunCodeRequest | ArchiveSession;
+export type EndSession = {
+  type: 'end_session';
+  conv_id: string;
+};
+
+export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared | RunCodeRequest | ArchiveSession | EndSession;
 
 export interface HistoryMessage {
   role: Role;

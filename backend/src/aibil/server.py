@@ -32,7 +32,9 @@ from .personas.prompt_loader import PromptLoader
 from .personas.registry import build_default_registry
 from .storage.config_repository import ConfigRepository
 from .storage.exercise_repository import ExerciseRepository
+from .storage.profile_repository import ProfileRepository
 from .storage.sqlite import SqliteRepository
+from .summarization.summarizer import Summarizer
 from .ws.connection_manager import ConnectionManager
 from .ws.handler import WSHandler
 from .ws.routes import router as ws_router
@@ -57,17 +59,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     exercise_repo = ExerciseRepository(repo._conn)
     config_repo = ConfigRepository(repo._conn)
+    profile_repo = ProfileRepository(repo._conn)
+
+    llm = AnthropicClient(api_key=settings.anthropic_api_key, model=settings.model)
+    summarizer = Summarizer(llm=llm, profile_repo=profile_repo, prompts_dir=settings.prompts_dir)
 
     conn_manager = ConnectionManager()
     chat_service = ChatService(
         repo=repo,
-        llm=AnthropicClient(api_key=settings.anthropic_api_key, model=settings.model),
+        llm=llm,
         runner=SubprocessRunner(),
         prompt_loader=PromptLoader(settings.prompts_dir),
         personas=build_default_registry(),
         conn_manager=conn_manager,
         exercise_repo=exercise_repo,
         config_repo=config_repo,
+        profile_repo=profile_repo,
     )
     ws_handler = WSHandler(chat_service=chat_service, conn_manager=conn_manager)
 
@@ -77,6 +84,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.exercise_repo = exercise_repo
     app.state.config_repo = config_repo
     app.state.conv_repo = repo
+    app.state.profile_repo = profile_repo
+    app.state.summarizer = summarizer
     app.state.chat_service = chat_service
     app.state.conn_manager = conn_manager
     app.state.ws_handler = ws_handler

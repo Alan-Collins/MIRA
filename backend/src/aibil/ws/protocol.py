@@ -55,8 +55,13 @@ class ArchiveSession(BaseModel):
     reason: str = "student_reset"
 
 
+class EndSession(BaseModel):
+    type: Literal["end_session"] = "end_session"
+    conv_id: str
+
+
 ClientMessage = Annotated[
-    Union[JoinMessage, ClientChatMessage, ChatCleared, RunCodeRequest, ArchiveSession],
+    Union[JoinMessage, ClientChatMessage, ChatCleared, RunCodeRequest, ArchiveSession, EndSession],
     Field(discriminator="type"),
 ]
 CLIENT_MESSAGE: TypeAdapter = TypeAdapter(ClientMessage)

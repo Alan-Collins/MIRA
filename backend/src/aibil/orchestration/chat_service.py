@@ -5,7 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..summarization.summarizer import Summarizer
 
 from pydantic import BaseModel
 
@@ -19,6 +22,7 @@ from ..personas.student import format_topics
 from ..storage.base import ConversationRepository, Message
 from ..storage.config_repository import ConfigRepository
 from ..storage.exercise_repository import Exercise, ExerciseRepository
+from ..storage.profile_repository import ProfileRepository
 from ..ws.connection_manager import ConnectionManager
 from ..ws.protocol import (
     CodeClear,
@@ -49,6 +53,7 @@ class ChatService:
         conn_manager: ConnectionManager,
         exercise_repo: ExerciseRepository | None = None,
         config_repo: ConfigRepository | None = None,
+        profile_repo: ProfileRepository | None = None,
     ) -> None:
         self._repo = repo
         self._llm = llm
@@ -58,10 +63,13 @@ class ChatService:
         self._conns = conn_manager
         self._exercise_repo = exercise_repo
         self._config_repo = config_repo
+        self._profile_repo = profile_repo
         # conv_id → (language, content); latest code snapshot per conversation.
         self._code_state: dict[str, tuple[str, str]] = {}
         # conv_id → active exercise at join time (None means use defaults).
         self._session_exercise: dict[str, Exercise | None] = {}
+        # conv_id → unified learning profile fetched at supervisor join time.
+        self._unified_profiles: dict[str, str] = {}
 
     async def _model_for(self, config_key: str) -> str | None:
         if self._config_repo is None:
@@ -102,6 +110,11 @@ class ChatService:
             self._session_exercise[conv_id] = exercise
             if exercise is not None:
                 await self._repo.set_session_exercise(conv_id, exercise.id)
+        if kind in ("supervisor", "supervisor_standalone") and self._profile_repo and user_id:
+            profile = await self._profile_repo.get_profile(user_id, "unified")
+            if profile:
+                self._unified_profiles[conv_id] = profile
+
         stored = await self._repo.list_messages(conv_id)
         snapshot = HistorySnapshot(
             conv_id=conv_id,
@@ -191,6 +204,9 @@ class ChatService:
             system = self._prompts.render(
                 persona.prompt_template, student_transcript=transcript
             )
+            profile = self._unified_profiles.get(conv_id)
+            if profile:
+                system = f"[CONVERSATION MEMORY]\n<summary>\n{profile}\n</summary>\n[END CONVERSATION MEMORY]\n\n" + system
             reply = await self._llm.complete(
                 system=system, messages=history,
                 model=await self._model_for("supervisor_model"),
@@ -208,6 +224,9 @@ class ChatService:
                 persona.prompt_template,
                 learning_profile="_No learning profile available yet. This will be populated after session summarization._",
             )
+            profile = self._unified_profiles.get(conv_id)
+            if profile:
+                system = f"[CONVERSATION MEMORY]\n<summary>\n{profile}\n</summary>\n[END CONVERSATION MEMORY]\n\n" + system
             reply = await self._llm.complete(
                 system=system, messages=history,
                 model=await self._model_for("supervisor_model"),
@@ -222,6 +241,23 @@ class ChatService:
             all_messages = await self._repo.list_messages(conv_id)
             if len(all_messages) == 2:
                 asyncio.create_task(self._generate_auto_title(conv_id, all_messages))
+
+    async def maybe_run_pipeline(
+        self,
+        conv_id: str,
+        user_id: str,
+        summarizer: "Summarizer",
+    ) -> None:
+        """Fire the summarization pipeline if session kind and length are eligible."""
+        kind = kind_for_conv_id(conv_id)
+        if kind not in ("student", "pair_coder"):
+            return
+        messages = await self._repo.list_messages(conv_id)
+        user_messages = [m for m in messages if m.role == "user"]
+        if len(user_messages) < 3:
+            return
+        persona_name = self._personas.resolve(conv_id).name
+        await summarizer.run_pipeline(conv_id, user_id, persona_name, messages)
 
     async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "") -> None:
         await self._handle_code_emission(conv_id, language=language, content=content, args=args)

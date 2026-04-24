@@ -309,9 +309,45 @@ See `docs/change_tracking/step5/fix_summary.md` for full details.
   - Verifies `upsert_profile` receives expected merged content; call counts for first vs. second sessions; system prompts contain expected marker docs
 - Full backend suite: **253 passed** (no regressions)
 
+### Step 7b — Pipeline Integration & Injection ✅
+
+**Protocol**
+- `backend/src/aibil/ws/protocol.py` — `EndSession` Pydantic model added to `ClientMessage` union (`{ type: "end_session", conv_id }`)
+- `frontend/src/lib/protocol.ts` — `EndSession` type added to `ClientMessage` union
+
+**Backend — `ChatService`**
+- `profile_repo: ProfileRepository | None = None` parameter added to `__init__`; stored as `self._profile_repo`
+- `self._unified_profiles: dict[str, str] = {}` initialized alongside `_code_state`
+- `on_join`: for `supervisor`/`supervisor_standalone` kinds, fetches unified profile via `profile_repo.get_profile(user_id, "unified")` and stores in `_unified_profiles[conv_id]`
+- `on_chat_message`: for both supervisor kinds, prepends `[CONVERSATION MEMORY]` block to system prompt if a profile was stored at join time
+- `maybe_run_pipeline(conv_id, user_id, summarizer)` — checks kind (only `student`/`pair_coder`), counts user messages (≥ 3 required), resolves `persona_name`, then calls `summarizer.run_pipeline`
+
+**Backend — `WSHandler`**
+- Imports `EndSession` and `asyncio`
+- New `EndSession` dispatch branch: retrieves `ws.app.state.summarizer`, fires `asyncio.create_task(self._chat.maybe_run_pipeline(...))` — non-blocking
+
+**Backend — `routes.py`**
+- `finally` block: after unregistering connections, iterates `joined` and fires `asyncio.create_task(handler._chat.maybe_run_pipeline(conv_id, user.username, summarizer))` for each session, using `ws.app.state.summarizer`
+
+**Backend — `server.py`**
+- `ProfileRepository(repo._conn)` instantiated and stored as `app.state.profile_repo`
+- `AnthropicClient` extracted to local `llm` variable; `Summarizer(llm=llm, profile_repo=profile_repo, prompts_dir=settings.prompts_dir)` stored as `app.state.summarizer`
+- `profile_repo` passed into `ChatService(...)`
+
+**Tests**
+- `backend/tests/test_pipeline_trigger.py` — 3 tests:
+  - `EndSession` dispatch uses `asyncio.create_task` (non-blocking)
+  - `maybe_run_pipeline` skips sessions with fewer than 3 user messages
+  - Disconnect before joining (empty `joined`) never calls `maybe_run_pipeline`
+- `backend/tests/test_chat_service_supervisor.py` — 2 tests:
+  - `on_join` stores unified profile; `on_chat_message` injects `[CONVERSATION MEMORY]` block into supervisor system prompt
+  - No injection when no unified profile exists for the user
+- Full backend suite: **258 passed** (no regressions)
+- Pre-existing frontend test failure in `SupervisorStandaloneView` (unrelated to this step) confirmed pre-existing
+
 ## Current Task 🔄
-(none — Step 7a complete)
+(none — Step 7b complete)
 
 ## Next Tasks 📋
 
-- Step 7b: Wire `Summarizer.run_pipeline()` into the session end-of-life flow so it fires automatically when a session ends
+- Step 8 (Roadmap): User authentication, Docker-based code execution, or next roadmap item

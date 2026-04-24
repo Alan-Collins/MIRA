@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -12,6 +13,7 @@ from .protocol import (
     ArchiveSession,
     ChatCleared,
     ClientChatMessage,
+    EndSession,
     JoinMessage,
     RunCodeRequest,
 )
@@ -63,6 +65,13 @@ class WSHandler:
 
         if isinstance(msg, ArchiveSession):
             await self._chat.on_archive_session(msg.conv_id, msg.reason)
+            return None
+
+        if isinstance(msg, EndSession):
+            summarizer = ws.app.state.summarizer
+            asyncio.create_task(
+                self._chat.maybe_run_pipeline(msg.conv_id, user_id, summarizer)
+            )
             return None
 
         logger.warning("unexpected client message type: %r", msg)

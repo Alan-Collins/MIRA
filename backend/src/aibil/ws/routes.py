@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -36,3 +37,8 @@ async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
     finally:
         for conv_id in joined:
             conns.unregister(conv_id, ws)
+        summarizer = ws.app.state.summarizer
+        for conv_id in joined:
+            asyncio.create_task(
+                handler._chat.maybe_run_pipeline(conv_id, user.username, summarizer)
+            )
