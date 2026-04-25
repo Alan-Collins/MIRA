@@ -81,6 +81,18 @@
   font-family: var(--font-code);
 }
 
+.exercise-form .checkbox-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  font-family: var(--font-ui);
+  color: var(--text);
+}
+
 .exercise-form input,
 .exercise-form textarea,
 .exercise-form select {

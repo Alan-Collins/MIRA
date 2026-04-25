@@ -199,6 +199,36 @@ async def test_auto_title_does_not_store_whitespace_only():
 
 
 @pytest.mark.asyncio
+async def test_auto_title_messages_end_with_user_role():
+    """The LLM call for auto-title must have messages ending in 'user' so the model
+    generates a fresh response rather than continuing the assistant's previous reply."""
+    repo = FakeRepo()
+    conv_id = "supervisor-standalone-t4"
+    await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
+
+    captured_calls: list[dict] = []
+
+    async def fake_complete(**kwargs):
+        captured_calls.append(kwargs)
+        return "Some title"
+
+    llm = AsyncMock()
+    llm.complete.side_effect = fake_complete
+    service = _make_service(repo, llm)
+
+    await service.on_chat_message(conv_id=conv_id, content="Hi there")
+    await asyncio.sleep(0.05)
+
+    assert len(captured_calls) == 2
+    title_call_messages = captured_calls[1].get("messages", [])
+    assert title_call_messages, "auto-title call must include messages"
+    assert title_call_messages[-1]["role"] == "user", (
+        "last message in auto-title call must be 'user' role so the model generates "
+        "a fresh response, not a continuation of the assistant's prior reply"
+    )
+
+
+@pytest.mark.asyncio
 async def test_auto_title_uses_short_summarize_prompt():
     """The auto-title LLM call uses a short summarize prompt, not the full persona prompt."""
     repo = FakeRepo()
@@ -220,7 +250,9 @@ async def test_auto_title_uses_short_summarize_prompt():
 
     assert len(captured_calls) == 2
     title_call = captured_calls[1]
-    # The title prompt should be short — not the full supervisor persona system prompt
-    system: str = title_call.get("system", "")
-    assert len(system) < 300
-    assert "word" in system.lower() or "title" in system.lower() or "summarize" in system.lower()
+    # The summarization instruction is in the user message, not the persona system prompt.
+    messages: list[dict] = title_call.get("messages", [])
+    assert messages, "auto-title call must include messages"
+    user_content: str = messages[-1].get("content", "")
+    assert len(user_content) < 2000
+    assert "word" in user_content.lower() or "title" in user_content.lower() or "summarize" in user_content.lower()

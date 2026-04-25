@@ -165,3 +165,25 @@ async def test_pipeline_not_triggered_when_joined_is_empty() -> None:
         )
 
     assert len(mock_summarizer.run_pipeline_calls) == 0
+
+
+# ---------------------------------------------------------------------------
+# Test 4 — Double-trigger deduplication
+# ---------------------------------------------------------------------------
+
+
+async def test_maybe_run_pipeline_deduplicated_on_double_call() -> None:
+    """maybe_run_pipeline called twice for the same conv_id only runs the pipeline once."""
+    repo = FakeRepo()
+    service, _ = _make_service(repo)
+    mock_summarizer = MockSummarizer()
+
+    repo._sessions["main-abc"] = Session(conv_id="main-abc", kind="student", created_at="t")
+    repo._messages["main-abc"] = [
+        Message(role="user", content=f"msg {i}", ts="t") for i in range(3)
+    ]
+
+    await service.maybe_run_pipeline("main-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("main-abc", "alice", mock_summarizer)
+
+    assert len(mock_summarizer.run_pipeline_calls) == 1

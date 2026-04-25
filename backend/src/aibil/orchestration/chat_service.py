@@ -70,6 +70,8 @@ class ChatService:
         self._session_exercise: dict[str, Exercise | None] = {}
         # conv_id → unified learning profile fetched at supervisor join time.
         self._unified_profiles: dict[str, str] = {}
+        # conv_ids for which the summarization pipeline has already been started.
+        self._pipeline_started: set[str] = set()
 
     async def _model_for(self, config_key: str) -> str | None:
         if self._config_repo is None:
@@ -247,6 +249,9 @@ class ChatService:
         summarizer: "Summarizer",
     ) -> None:
         """Fire the summarization pipeline if session kind and length are eligible."""
+        if conv_id in self._pipeline_started:
+            return
+        self._pipeline_started.add(conv_id)
         kind = kind_for_conv_id(conv_id)
         if kind not in ("student", "pair_coder"):
             return
@@ -359,8 +364,9 @@ class ChatService:
 
     async def _generate_auto_title(self, conv_id: str, messages: list[Message]) -> None:
         try:
-            history = [{"role": m.role, "content": m.content} for m in messages]
-            system = "Summarize the topic of this conversation in 5 words or fewer. Reply with only the title, no punctuation."
+            convo = "\n".join(f"{m.role.upper()}: {m.content}" for m in messages)
+            history = [{"role": "user", "content": f"Conversation:\n{convo}\n\nSummarize the topic in 5 words or fewer. Reply with only the title, no punctuation."}]
+            system = "You are a helpful assistant."
             title = await self._llm.complete(system=system, messages=history)
             stripped = title.strip()
             if stripped:
