@@ -18,6 +18,26 @@ _MERGE_MAX_TOKENS = 4096
 # Sentinel passed as the user turn to the summarization LLM calls.
 _USER_TURN = "Generate the profile now."
 
+_SCENARIO_DESCRIPTIONS: dict[str, str] = {
+    "student": (
+        "The HUMAN USER is playing the role of a teaching assistant or explainer. "
+        "The AI PERSONA is playing the role of a confused student asking questions. "
+        "Even if the HUMAN USER's explanations contain errors, those are USER_ERRORs. "
+        "Even if the AI PERSONA asks insightful questions or expresses skepticism, "
+        "those are role-playing behaviors — not the AI's genuine understanding."
+    ),
+    "pair_coder": (
+        "The HUMAN USER and the AI PERSONA are pair coding together. "
+        "Errors made by the HUMAN USER are USER_ERRORs. "
+        "Deliberate mistakes introduced by the AI PERSONA are PERSONA_ERRORs."
+    ),
+}
+
+_DEFAULT_SCENARIO_DESCRIPTION = (
+    "The HUMAN USER is the student whose learning we are tracking. "
+    "The AI PERSONA is playing a role in the exercise."
+)
+
 
 class Summarizer:
     def __init__(
@@ -43,10 +63,12 @@ class Summarizer:
         session_id = f"{user_id}_{persona_name}_{count + 1}"
 
         # 2. Summarise the session transcript.
+        scenario_description = _SCENARIO_DESCRIPTIONS.get(persona_name, _DEFAULT_SCENARIO_DESCRIPTION)
         session_summary = await self.summarize_session(
             messages=messages,
             persona_name=persona_name,
             session_id=session_id,
+            scenario_description=scenario_description,
         )
 
         # 3. Persist the raw session summary.
@@ -87,12 +109,14 @@ class Summarizer:
         messages: list[Message],
         persona_name: str,
         session_id: str,
+        scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
     ) -> str:
         transcript = self._format_transcript(messages)
         system = self._loader.render(
             "summarize_session",
             persona_name=persona_name,
             session_id=session_id,
+            scenario_description=scenario_description,
             conversation=transcript,
         )
         return await self._llm.complete(
@@ -146,6 +170,9 @@ class Summarizer:
 
     @staticmethod
     def _format_transcript(messages: list[Message]) -> str:
+        def _label(role: str) -> str:
+            return "HUMAN USER" if role == "user" else "AI PERSONA"
+
         return "\n\n".join(
-            f"{msg.role.capitalize()}: {msg.content}" for msg in messages
+            f"{_label(msg.role)}: {msg.content}" for msg in messages
         )

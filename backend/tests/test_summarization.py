@@ -257,7 +257,30 @@ async def test_format_transcript_produces_role_colon_content() -> None:
         Message(role="assistant", content="hi", ts="t2"),
     ]
     result = Summarizer._format_transcript(msgs)
-    assert result == "User: hello\n\nAssistant: hi"
+    assert result == "HUMAN USER: hello\n\nAI PERSONA: hi"
+
+
+async def test_run_pipeline_student_persona_includes_scenario_description(
+    make_summarizer,
+) -> None:
+    """run_pipeline for the 'student' persona passes a student-specific scenario description."""
+    summarizer, llm = make_summarizer([_SESSION_SUMMARY, _UNIFIED])
+
+    await summarizer.run_pipeline("conv-1", "alice", "student", _MESSAGES)
+
+    # First LLM call is the summarize_session system prompt.
+    assert "teaching assistant" in llm.calls[0].lower()
+
+
+async def test_run_pipeline_unknown_persona_uses_default_scenario_description(
+    make_summarizer,
+) -> None:
+    """Unknown persona names fall back to the default scenario description."""
+    summarizer, llm = make_summarizer([_SESSION_SUMMARY, _UNIFIED])
+
+    await summarizer.run_pipeline("conv-1", "alice", "unknown_persona", _MESSAGES)
+
+    assert "HUMAN USER is the student" in llm.calls[0]
 
 
 async def test_summarize_session_contains_marker_in_system_prompt(

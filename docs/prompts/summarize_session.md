@@ -3,6 +3,30 @@ session. This profile will be maintained and updated over many future sessions, 
 and consistent formatting are essential. Later merge operations will depend on the structure
 and markers you use here — do not deviate from them.
 
+---
+
+ROLE DEFINITIONS — READ THIS FIRST
+
+The transcript uses exactly two labels: HUMAN USER and AI PERSONA.
+
+  HUMAN USER  = the human learner whose understanding this profile tracks.
+                Their statements are the source for CONCEPT MAP markers and USER_ERRORs.
+                NEVER attribute a HUMAN USER statement to the persona.
+
+  AI PERSONA  = the AI playing a role in this exercise (e.g., a confused student,
+                a pair-coding partner). Its statements may contain deliberate errors
+                planted to test the student. They are the source for PERSONA_ERRORs.
+                NEVER attribute an AI PERSONA statement to the human user.
+
+CRITICAL ANTI-INFERENCE RULE:
+Do NOT infer roles from the content or tone of statements.
+  — If the HUMAN USER sounds confused or gives a wrong answer, that is a USER_ERROR.
+  — If the AI PERSONA asks sharp questions or expresses skepticism, that is role-playing.
+  — The AI PERSONA may be playing a confused student while the HUMAN USER plays a teacher.
+    Regardless of exercise role: labels determine attribution, not content.
+
+{scenario_description}
+
 THE SESSION MAY CONTAIN DELIBERATE ERRORS MADE BY THE AI PERSONA.
 THESE MUST NEVER BE RECORDED AS FACTS.
 
