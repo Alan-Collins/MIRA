@@ -7,9 +7,11 @@ vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
 
 const mockGetToken = vi.fn(() => 'user-token');
 const mockGetUserRole = vi.fn(() => 'user' as 'user' | 'manager');
+const mockGetUsername = vi.fn(() => 'testuser');
 vi.mock('../lib/auth', () => ({
   getToken: () => mockGetToken(),
   getUserRole: () => mockGetUserRole(),
+  getUsername: () => mockGetUsername(),
 }));
 
 const mockFetch = vi.fn();
@@ -155,5 +157,97 @@ describe('SettingsView — Account category / Change Password form', () => {
     await waitFor(() =>
       expect(screen.getByText(/an error occurred/i)).toBeInTheDocument(),
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Data / Export section
+// ---------------------------------------------------------------------------
+
+function makeBlobResponse(ok = true) {
+  const blob = new Blob(['PK'], { type: 'application/zip' });
+  return Promise.resolve({ ok, status: ok ? 200 : 500, blob: () => Promise.resolve(blob) });
+}
+
+describe('SettingsView — Data category', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockGetUserRole.mockReturnValue('user');
+    mockGetUsername.mockReturnValue('testuser');
+  });
+
+  it('shows a Data category in the sidebar', async () => {
+    await renderView();
+    expect(screen.getByText('Data')).toBeInTheDocument();
+  });
+
+  it('shows Export My Data button when Data tab is active', async () => {
+    await renderView();
+    await userEvent.click(screen.getByText('Data'));
+    expect(screen.getByRole('button', { name: /export my data/i })).toBeInTheDocument();
+  });
+
+  it('does not show Export All Users button for regular users', async () => {
+    mockGetUserRole.mockReturnValue('user');
+    await renderView();
+    await userEvent.click(screen.getByText('Data'));
+    expect(screen.queryByRole('button', { name: /export all users/i })).not.toBeInTheDocument();
+  });
+
+  it('shows Export All Users button for managers', async () => {
+    mockGetUserRole.mockReturnValue('manager');
+    await renderView();
+    await userEvent.click(screen.getByText('Data'));
+    expect(screen.getByRole('button', { name: /export all users/i })).toBeInTheDocument();
+  });
+});
+
+describe('SettingsView — Export My Data button', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockGetUserRole.mockReturnValue('user');
+    mockGetUsername.mockReturnValue('testuser');
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:fake'), revokeObjectURL: vi.fn() });
+  });
+
+  it('calls GET /export/me with Bearer token', async () => {
+    mockFetch.mockReturnValueOnce(makeBlobResponse());
+    await renderView();
+    await userEvent.click(screen.getByText('Data'));
+    await userEvent.click(screen.getByRole('button', { name: /export my data/i }));
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledOnce());
+    const [url, opts] = mockFetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/export/me');
+    expect((opts.headers as Record<string, string>)['Authorization']).toBe('Bearer user-token');
+  });
+
+  it('shows error alert when export request fails', async () => {
+    mockFetch.mockReturnValueOnce(makeBlobResponse(false));
+    await renderView();
+    await userEvent.click(screen.getByText('Data'));
+    await userEvent.click(screen.getByRole('button', { name: /export my data/i }));
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+  });
+});
+
+describe('SettingsView — Export All Users button (manager)', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockGetUserRole.mockReturnValue('manager');
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:fake'), revokeObjectURL: vi.fn() });
+  });
+
+  it('calls GET /export/all with Bearer token', async () => {
+    mockFetch.mockReturnValueOnce(makeBlobResponse());
+    await renderView();
+    await userEvent.click(screen.getByText('Data'));
+    await userEvent.click(screen.getByRole('button', { name: /export all users/i }));
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledOnce());
+    const [url, opts] = mockFetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/export/all');
+    expect((opts.headers as Record<string, string>)['Authorization']).toBe('Bearer user-token');
   });
 });

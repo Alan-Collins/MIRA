@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { getToken, getUserRole } from '../lib/auth';
+import { getToken, getUserRole, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 
-type Category = 'account';
+type Category = 'account' | 'data';
 
 const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'account', label: 'Account' },
+  { id: 'data', label: 'Data' },
 ];
 
 function ChangePasswordForm() {
@@ -109,6 +110,87 @@ function ChangePasswordForm() {
   );
 }
 
+function ExportSection() {
+  const role = getUserRole();
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function triggerDownload(endpoint: string, filename: string) {
+    setError(null);
+    setDownloading(filename);
+    try {
+      const token = getToken();
+      const resp = await fetch(endpoint, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!resp.ok) {
+        setError('Export failed. Please try again.');
+        return;
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setError('Export failed. Please try again.');
+    } finally {
+      setDownloading(null);
+    }
+  }
+
+  function handleExportMe() {
+    const username = getUsername() ?? 'user';
+    const today = new Date().toISOString().slice(0, 10);
+    triggerDownload('/export/me', `aibil_export_${username}_${today}.zip`);
+  }
+
+  function handleExportAll() {
+    const today = new Date().toISOString().slice(0, 10);
+    triggerDownload('/export/all', `aibil_export_all_${today}.zip`);
+  }
+
+  return (
+    <div className="export-section">
+      <h2 className="settings-section-title">Export Data</h2>
+      <p className="export-description">
+        Download a ZIP archive of your session transcripts and learning profiles as Markdown files.
+      </p>
+      {error && <div className="alert alert--error" role="alert">{error}</div>}
+      <div className="export-actions">
+        <div className="export-action">
+          <button
+            className="btn-primary"
+            onClick={handleExportMe}
+            disabled={downloading !== null}
+          >
+            {downloading ? 'Downloading…' : 'Export My Data'}
+          </button>
+          <p className="export-action-description">
+            Your sessions, transcripts, and learning profiles.
+          </p>
+        </div>
+        {role === 'manager' && (
+          <div className="export-action">
+            <button
+              className="btn-secondary"
+              onClick={handleExportAll}
+              disabled={downloading !== null}
+            >
+              {downloading ? 'Downloading…' : 'Export All Users'}
+            </button>
+            <p className="export-action-description">
+              Data for all users in a single ZIP archive.
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function SettingsView() {
   const [activeCategory, setActiveCategory] = useState<Category>('account');
   const role = getUserRole();
@@ -139,6 +221,7 @@ export function SettingsView() {
         </nav>
         <main className="settings-main">
           {activeCategory === 'account' && <ChangePasswordForm />}
+          {activeCategory === 'data' && <ExportSection />}
         </main>
       </div>
     </div>

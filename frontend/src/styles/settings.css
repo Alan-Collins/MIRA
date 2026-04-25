@@ -111,3 +111,35 @@
 .change-password-form .form-actions {
   margin-top: 8px;
 }
+
+.export-section {
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.export-description {
+  font-size: 14px;
+  color: var(--text-muted);
+  margin: 0;
+  line-height: 1.5;
+}
+
+.export-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.export-action {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.export-action-description {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: 0;
+}
