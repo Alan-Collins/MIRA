@@ -11,7 +11,10 @@ export default defineConfig({
       '/auth': BACKEND,
       '/conversations': BACKEND,
       '/exercises': BACKEND,
+      '/export': BACKEND,
+      '/manager': BACKEND,
       '/users': BACKEND,
+      '/ws': BACKEND,
     },
   },
   test: {
