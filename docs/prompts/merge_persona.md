@@ -8,6 +8,11 @@ THE NEW SESSION UPDATES IT — IT DOES NOT REPLACE IT.
 
 Follow these rules precisely:
 
+SCENARIO CONTEXT — PRESERVE VERBATIM
+The profile begins with a SCENARIO CONTEXT section describing which entity (HUMAN USER
+or AI PERSONA) plays which exercise role. Copy this section unchanged to the top of the
+merged output. Never alter it.
+
 UNDERSTANDING MARKERS
 - Review every concept in the existing profile against the new session.
 - If a concept shows improvement, promote it (e.g., [PARTIAL] → [MASTERED]) and add a
@@ -41,6 +46,10 @@ ERROR LOG
   Never incorporate the content of a persona error as a fact anywhere in the profile.
   If unsure whether a statement in the new session is an intentional error or a true
   statement, flag it: "[FLAGGED: unclear if intentional error — <quote or description>]"
+- LABEL INTEGRITY: The [USER_ERROR] and [PERSONA_ERROR] designations are immutable.
+  Never change a [USER_ERROR] to a [PERSONA_ERROR] or vice versa. If a new session
+  appears to contradict an existing attribution, preserve the original label and flag
+  the discrepancy: "[FLAGGED: attribution conflict — <description>]"
 
 OPEN THREADS
 - Close any [OPEN] items that were demonstrably addressed in the new session.
@@ -49,6 +58,9 @@ OPEN THREADS
 
 FORMAT
 Produce the merged profile using this structure:
+
+SCENARIO CONTEXT
+[Copied verbatim from the existing profile — do not modify]
 
 CONCEPT MAP
 [One entry per concept with current marker and brief trajectory note if it has changed]

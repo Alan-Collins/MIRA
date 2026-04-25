@@ -90,10 +90,22 @@ profile. If you are uncertain whether a statement in the session was a deliberat
 or a true claim by the persona, do not guess — flag it:
 [FLAGGED: unclear if intentional error — <description of the statement>]
 
+LABEL RULE: In all error descriptions, always refer to the actors by their canonical
+labels — "HUMAN USER" and "AI PERSONA" — never by exercise role names such as "teaching
+assistant," "student," or "navigator." The SCENARIO CONTEXT section in the output
+provides the role mapping for downstream readers.
+
 ---
 
 FORMAT
 Produce the profile using exactly this structure:
+
+SCENARIO CONTEXT
+[One or two sentences stating which entity plays which exercise role, derived from the
+ scenario description above. Example:
+ "In this exercise, the HUMAN USER plays the role of a teaching assistant or explainer.
+  The AI PERSONA plays the role of a confused student asking questions."
+ This section is preserved verbatim through all future merge operations.]
 
 CONCEPT MAP
 [One entry per concept. Format: <Concept name>: <marker>

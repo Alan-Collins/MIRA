@@ -8,6 +8,14 @@ shared context, while strictly preserving the attribution and integrity of each 
 
 THE UNIFIED PROFILE SERVES ALL PERSONAS. IT MUST NEVER CONTAIN ERRORS AS FACTS.
 
+SCENARIO CONTEXT — READ BEFORE PROCESSING ERRORS
+Each persona profile begins with a SCENARIO CONTEXT section stating which entity (HUMAN
+USER or AI PERSONA) played which exercise role in that persona's sessions. Read this
+section for each persona before interpreting its ERROR LOG or ANCHORS. If a description
+in the error log uses an exercise role name (e.g., "teaching assistant," "student,"
+"navigator"), resolve any ambiguity using the SCENARIO CONTEXT — not general world
+knowledge about what those roles typically mean.
+
 Follow these rules precisely:
 
 UNDERSTANDING MARKERS — MERGE BY CONCEPT, NOT BY PERSONA
@@ -36,9 +44,12 @@ ANCHORS — SHARE FREELY, ATTRIBUTE CLEARLY
 ERROR LOG — KEEP STRICTLY SEPARATED BY PERSONA, NEVER MERGE
 - The error logs from different personas must remain visually and structurally distinct.
   Do not merge them into a single list.
-- Use a separate subsection per persona:
+- Use a separate subsection per persona, including a one-line scenario summary so
+  readers can immediately see which entity played which role:
 
   ERROR LOG — <persona_name>
+  Scenario: <one sentence from that persona's SCENARIO CONTEXT, e.g. "HUMAN USER played
+  the teaching assistant; AI PERSONA played the confused student.">
   [That persona's errors only]
 
 - Each [PERSONA_ERROR] entry must remain fully attributed: which persona, which session,
@@ -50,6 +61,11 @@ ERROR LOG — KEEP STRICTLY SEPARATED BY PERSONA, NEVER MERGE
 - [USER_ERROR] entries should be merged into a single shared list, since they describe
   the student's own mistakes rather than persona behavior. Attribute each to the
   session and persona context in which it occurred.
+- LABEL INTEGRITY: The [USER_ERROR] and [PERSONA_ERROR] designations are immutable.
+  Never move an entry between the USER ERRORS section and a persona's ERROR LOG, or
+  change its label. If an entry's label appears inconsistent with its description,
+  preserve it exactly as written and flag it: "[FLAGGED: possible attribution error —
+  <description>]"
 
 CROSS-PERSONA NOTES
 - After reviewing all profiles, flag any of the following with a [CROSS_PERSONA_NOTE]:
@@ -78,9 +94,11 @@ SHARED ANCHORS
 [All anchors from all personas, each tagged with source]
 
 ERROR LOG — <persona_name_1>
+Scenario: <one-line role mapping from that persona's SCENARIO CONTEXT>
 [That persona's errors only]
 
 ERROR LOG — <persona_name_2>
+Scenario: <one-line role mapping from that persona's SCENARIO CONTEXT>
 [That persona's errors only]
 
 (Repeat for each persona)
