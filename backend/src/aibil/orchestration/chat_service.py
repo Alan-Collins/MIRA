@@ -14,10 +14,11 @@ from pydantic import BaseModel
 
 from ..execution.base import CodeRunner
 from ..llm.anthropic_client import AnthropicClient
-from ..personas.pair_coder import RESPONSE_SCHEMA_HINT as PAIR_SCHEMA_HINT
+from ..personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
 from ..personas.pair_coder import build_pair_coder_persona
 from ..personas.prompt_loader import PromptLoader
 from ..personas.registry import PersonaRegistry, kind_for_conv_id
+from ..personas.student import RESPONSE_OUTPUT_CONFIG as STUDENT_OUTPUT_CONFIG
 from ..personas.student import format_topics
 from ..storage.base import ConversationRepository, Message
 from ..storage.config_repository import ConfigRepository
@@ -170,7 +171,8 @@ class ChatService:
             if exercise and exercise.manager_prompt:
                 system += f"\n\n{exercise.manager_prompt}"
             raw = await self._llm.complete(
-                system=system, messages=history, prefill=persona.prefill,
+                system=system, messages=history,
+                output_config=STUDENT_OUTPUT_CONFIG,
                 model=await self._model_for("student_model"),
                 max_tokens=await self._max_tokens(),
             )
@@ -190,10 +192,9 @@ class ChatService:
                 manager_prompt=(exercise.manager_prompt or "") if exercise else "",
                 starter_code=(exercise.starter_code or "") if exercise else "",
             )
-            if mode == "driver":
-                system += PAIR_SCHEMA_HINT
             raw = await self._llm.complete(
-                system=system, messages=history, prefill=persona.prefill,
+                system=system, messages=history,
+                output_config=PAIR_OUTPUT_CONFIG if mode == "driver" else None,
                 model=await self._model_for("pair_coder_model"),
                 max_tokens=await self._max_tokens(),
             )

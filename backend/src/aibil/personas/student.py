@@ -33,12 +33,29 @@ def format_topics(exercise: "Exercise | None" = None) -> str:
 
 
 def build_student_persona() -> Persona:
-    return Persona(name="student", prompt_template="student_persona", prefill="{")
+    return Persona(name="student", prompt_template="student_persona", prefill=None)
 
 
-RESPONSE_SCHEMA_HINT = (
-    "\n\nRespond with a single JSON object and nothing else — no markdown fences,"
-    ' no prose. Shape:\n'
-    '{"response_message": "<string>",'
-    ' "code": {"language": "python"|"bash"|"none", "content": "<string>", "args": "<string>"}}'
-)
+RESPONSE_OUTPUT_CONFIG: dict = {
+    "format": {
+        "type": "json_schema",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "response_message": {"type": "string"},
+                "code": {
+                    "type": "object",
+                    "properties": {
+                        "language": {"type": "string", "enum": ["python", "bash", "none"]},
+                        "content": {"type": "string"},
+                        "args": {"type": "string"},
+                    },
+                    "required": ["language", "content", "args"],
+                    "additionalProperties": False,
+                },
+            },
+            "required": ["response_message", "code"],
+            "additionalProperties": False,
+        },
+    }
+}

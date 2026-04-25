@@ -27,22 +27,22 @@ class AnthropicClient:
         *,
         system: str,
         messages: list[dict[str, str]],
-        prefill: str | None = None,
+        output_config: dict | None = None,
         model: str | None = None,
         max_tokens: int | None = None,
     ) -> str:
-        payload = list(messages)
-        if prefill is not None:
-            payload.append({"role": "assistant", "content": prefill})
+        kwargs: dict = {}
+        if output_config is not None:
+            kwargs["output_config"] = output_config
 
         response = await self._client.messages.create(
             model=model or self._model,
             max_tokens=max_tokens or self._max_tokens,
             system=system,
-            messages=payload,
+            messages=messages,
+            **kwargs,
         )
 
-        text = "".join(
+        return "".join(
             block.text for block in response.content if getattr(block, "type", None) == "text"
         )
-        return (prefill or "") + text

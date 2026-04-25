@@ -10,14 +10,30 @@ from typing import Literal
 
 from .base import Persona
 
-RESPONSE_SCHEMA_HINT = (
-    "\n\nRespond with a single JSON object and nothing else — no markdown fences,"
-    ' no prose. Shape:\n'
-    '{"response_message": "<string>",'
-    ' "code": {"language": "python"|"bash"|"none", "content": "<string>", "args": "<string>"}}'
-)
+RESPONSE_OUTPUT_CONFIG: dict = {
+    "format": {
+        "type": "json_schema",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "response_message": {"type": "string"},
+                "code": {
+                    "type": "object",
+                    "properties": {
+                        "language": {"type": "string", "enum": ["python", "bash", "none"]},
+                        "content": {"type": "string"},
+                        "args": {"type": "string"},
+                    },
+                    "required": ["language", "content", "args"],
+                    "additionalProperties": False,
+                },
+            },
+            "required": ["response_message", "code"],
+            "additionalProperties": False,
+        },
+    }
+}
 
 
 def build_pair_coder_persona(mode: Literal["driver", "navigator"]) -> Persona:
-    prefill = "{" if mode == "driver" else None
-    return Persona(name="pair_coder", prompt_template="pair_coder_persona", prefill=prefill)
+    return Persona(name="pair_coder", prompt_template="pair_coder_persona", prefill=None)
