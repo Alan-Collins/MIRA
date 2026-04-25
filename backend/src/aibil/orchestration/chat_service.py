@@ -220,13 +220,11 @@ class ChatService:
 
         elif kind == "supervisor_standalone":
             persona = self._personas.resolve(conv_id)
+            profile = self._unified_profiles.get(conv_id)
             system = self._prompts.render(
                 persona.prompt_template,
-                learning_profile="_No learning profile available yet. This will be populated after session summarization._",
+                learning_profile=profile or "_No learning profile available yet. This will be populated after session summarization._",
             )
-            profile = self._unified_profiles.get(conv_id)
-            if profile:
-                system = f"[CONVERSATION MEMORY]\n<summary>\n{profile}\n</summary>\n[END CONVERSATION MEMORY]\n\n" + system
             reply = await self._llm.complete(
                 system=system, messages=history,
                 model=await self._model_for("supervisor_model"),
