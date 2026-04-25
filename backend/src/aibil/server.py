@@ -20,6 +20,7 @@ from .auth.routes import router as auth_router
 from .auth.user_routes import router as user_router
 from .config import get_settings
 from .conversations.routes import router as conversations_router
+from .export.routes import router as export_router
 from .execution.subprocess_runner import SubprocessRunner
 from .exercise.routes import router as exercise_router
 from .llm.anthropic_client import AnthropicClient
@@ -102,6 +103,7 @@ def create_app() -> FastAPI:
     app.include_router(user_router)
     app.include_router(exercise_router)
     app.include_router(conversations_router)
+    app.include_router(export_router)
     app.include_router(ws_router)
     app.include_router(manager_config_router)
     app.include_router(manager_stats_router)
