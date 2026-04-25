@@ -125,5 +125,6 @@ Output the profile only. No preamble, no commentary.
 SESSION DETAILS
 Persona: {persona_name}
 Session ID: {session_id}
+Scenario: {scenario_description}
 
 {conversation}
