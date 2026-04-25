@@ -345,8 +345,26 @@ See `docs/change_tracking/step5/fix_summary.md` for full details.
 - Full backend suite: **258 passed** (no regressions)
 - Pre-existing frontend test failure in `SupervisorStandaloneView` (unrelated to this step) confirmed pre-existing
 
+### Step 7c — Frontend Controls & Manager Visibility ✅
+
+**Frontend**
+- `MainView.tsx` — "End Session" button (`.btn-danger`) in `TopBar`; sends `end_session` WS message and navigates to `user-home`
+- `PairCodingView.tsx` — same "End Session" button added alongside "Start Again" and "Run"
+- `ReportingView.tsx` — tab strip added to inline user detail row: **Sessions** (existing table, unchanged) and **Learning Profile** (lazy-fetches `GET /manager/users/{user_id}/profile`, displays `<pre className="profile-text">`, shows "No profile yet." when null)
+- `reporting.css` — `.detail-tabs`, `.detail-tab`, `.detail-tab--active`, `.profile-text` styles added (using `--font-code`, `--surface2`, `--accent`, `--border`, `--radius` tokens)
+
+**Backend**
+- `manager/user_routes.py` — `ProfileResponse` model + `GET /manager/users/{user_id}/profile` endpoint (manager only); calls `profile_repo.get_profile(user_id, "unified")`; always returns HTTP 200 with `{ profile_text: str | null }`
+
+**Tests**
+- 2 new `MainView.test.tsx` tests — End Session sends `end_session`, navigates to `user-home`
+- 2 new `PairCodingView.test.tsx` tests — same
+- `backend/tests/test_manager_routes.py` (new) — 3 tests: null when absent, text when present, 403 for non-manager
+- Full backend suite: **261 passed** (no regressions)
+- Full frontend suite: **329 passed** (no regressions)
+
 ## Current Task 🔄
-(none — Step 7b complete)
+(none — Step 7c complete)
 
 ## Next Tasks 📋
 
