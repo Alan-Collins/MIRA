@@ -13,7 +13,7 @@ vi.mock('../lib/convId', () => ({
 
 const EXERCISE = {
   id: 1, kind: 'ta_office_hours', title: 'Intro Python',
-  description: 'Learn Python', topics: 'Lists\nTuples\nDicts',
+  description: 'Learn Python basics', topics: 'Lists\n---\nTuples\n---\nDicts',
   persona_names: 'Kai\nAisha\nRaid', is_active: true,
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 };
@@ -38,11 +38,17 @@ describe('PersonaSelectView — renders personas', () => {
     expect(screen.getByText('Raid')).toBeInTheDocument();
   });
 
-  it('shows the topic text on each persona card', async () => {
+  it('shows the exercise description on each persona card', async () => {
     await renderView();
-    expect(screen.getByText('Lists')).toBeInTheDocument();
-    expect(screen.getByText('Tuples')).toBeInTheDocument();
-    expect(screen.getByText('Dicts')).toBeInTheDocument();
+    const descriptions = screen.getAllByText('Learn Python basics');
+    expect(descriptions).toHaveLength(3);
+  });
+
+  it('does not show raw topic text on persona cards', async () => {
+    await renderView();
+    expect(screen.queryByText('Lists')).not.toBeInTheDocument();
+    expect(screen.queryByText('Tuples')).not.toBeInTheDocument();
+    expect(screen.queryByText('Dicts')).not.toBeInTheDocument();
   });
 
   it('shows the exercise title', async () => {

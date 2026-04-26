@@ -21,7 +21,7 @@ PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
 # ---------------------------------------------------------------------------
 
 
-def _ta_exercise(exercise_id: int = 1, topics: str = "Lists\nTuples\nDicts") -> Exercise:
+def _ta_exercise(exercise_id: int = 1, topics: str = "Lists\n---\nTuples\n---\nDicts") -> Exercise:
     return Exercise(
         id=exercise_id,
         kind="ta_office_hours",
@@ -243,7 +243,7 @@ async def test_on_join_mode_none_when_not_given():
 
 async def test_on_chat_message_student_uses_topic_index():
     """Student prompt contains only the topic at topic_index, not all topics."""
-    topics_str = "Lists\nTuples\nDicts"
+    topics_str = "Lists\n---\nTuples\n---\nDicts"
     ex = _ta_exercise(exercise_id=1, topics=topics_str)
     exercise_repo = FakeExerciseRepo({1: ex})
     llm_reply = '{"response_message": "I need help", "code": {"language": "none", "content": "", "args": ""}}'
@@ -269,7 +269,7 @@ async def test_on_chat_message_student_uses_topic_index():
 
 async def test_on_chat_message_student_no_topic_index_uses_all_topics():
     """Without a topic_index, student prompt includes all topics."""
-    topics_str = "Lists\nTuples\nDicts"
+    topics_str = "Lists\n---\nTuples\n---\nDicts"
     ex = _ta_exercise(exercise_id=1, topics=topics_str)
     exercise_repo = FakeExerciseRepo({1: ex})
     llm_reply = '{"response_message": "Hi", "code": {"language": "none", "content": "", "args": ""}}'

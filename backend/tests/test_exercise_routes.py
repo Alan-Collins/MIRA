@@ -426,7 +426,7 @@ def test_create_exercise_assigns_persona_names_when_topics_given(client: TestCli
     token = _manager_token(client)
     resp = client.post(
         "/exercises",
-        json={"kind": "ta_office_hours", "title": "Ex", "topics": "Lists\nTuples\nDicts"},
+        json={"kind": "ta_office_hours", "title": "Ex", "topics": "Lists\n---\nTuples\n---\nDicts"},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 201
@@ -451,13 +451,13 @@ def test_update_topics_reassigns_persona_names(client: TestClient):
     token = _manager_token(client)
     ex_id = client.post(
         "/exercises",
-        json={"kind": "ta_office_hours", "title": "Ex", "topics": "Lists\nTuples"},
+        json={"kind": "ta_office_hours", "title": "Ex", "topics": "Lists\n---\nTuples"},
         headers={"Authorization": f"Bearer {token}"},
     ).json()["id"]
 
     resp = client.put(
         f"/exercises/{ex_id}",
-        json={"topics": "Lists\nTuples\nDicts"},
+        json={"topics": "Lists\n---\nTuples\n---\nDicts"},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 200
@@ -471,7 +471,7 @@ def test_update_without_topics_preserves_persona_names(client: TestClient):
     token = _manager_token(client)
     ex_id = client.post(
         "/exercises",
-        json={"kind": "ta_office_hours", "title": "Ex", "topics": "Lists\nTuples"},
+        json={"kind": "ta_office_hours", "title": "Ex", "topics": "Lists\n---\nTuples"},
         headers={"Authorization": f"Bearer {token}"},
     ).json()["id"]
     original_names = client.get(
@@ -498,7 +498,7 @@ def test_persona_names_from_pool(client: TestClient):
     token = _manager_token(client)
     resp = client.post(
         "/exercises",
-        json={"kind": "ta_office_hours", "title": "Ex", "topics": "A\nB\nC"},
+        json={"kind": "ta_office_hours", "title": "Ex", "topics": "A\n---\nB\n---\nC"},
         headers={"Authorization": f"Bearer {token}"},
     )
     names = [n.strip() for n in resp.json()["persona_names"].split("\n") if n.strip()]

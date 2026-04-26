@@ -18,7 +18,7 @@ type Props = {
 
 export function PersonaSelectView({ exercise }: Props) {
   const topics = exercise.topics
-    ? exercise.topics.split('\n').map((t) => t.trim()).filter(Boolean)
+    ? exercise.topics.split('\n---\n').map((t) => t.trim()).filter(Boolean)
     : [];
   const names = exercise.persona_names
     ? exercise.persona_names.split('\n').map((n) => n.trim()).filter(Boolean)
@@ -55,7 +55,7 @@ export function PersonaSelectView({ exercise }: Props) {
               onClick={() => handlePersonaClick(i)}
             >
               <p className="persona-card__name">{names[i] ?? `Student ${i + 1}`}</p>
-              <p className="persona-card__topic">{topic}</p>
+              {exercise.description && <p className="persona-card__description">{exercise.description}</p>}
             </div>
           ))}
         </div>

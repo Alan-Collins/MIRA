@@ -24,7 +24,7 @@ _NAME_POOL = [
 def _assign_persona_names(topics: str | None) -> str | None:
     if not topics:
         return None
-    lines = [t.strip() for t in topics.split("\n") if t.strip()]
+    lines = [t.strip() for t in topics.split("\n---\n") if t.strip()]
     if not lines:
         return None
     pool = list(_NAME_POOL)

@@ -24,7 +24,7 @@ type TabKind = 'ta_office_hours' | 'pair_coding';
 type TaFormState = {
   title: string;
   description: string;
-  topics: string;
+  topics: string[];
   manager_prompt: string;
   allow_student_reset: boolean;
 };
@@ -39,7 +39,7 @@ type PairFormState = {
   allow_student_reset: boolean;
 };
 
-const EMPTY_TA_FORM: TaFormState = { title: '', description: '', topics: '', manager_prompt: '', allow_student_reset: true };
+const EMPTY_TA_FORM: TaFormState = { title: '', description: '', topics: [''], manager_prompt: '', allow_student_reset: true };
 const EMPTY_PAIR_FORM: PairFormState = {
   title: '', description: '', manager_prompt: '',
   mode: 'driver', competence: 'medium', starter_code: '', allow_student_reset: true,
@@ -89,7 +89,7 @@ export function ExerciseConfigView() {
       setTaForm({
         title: ex.title,
         description: ex.description ?? '',
-        topics: ex.topics ?? '',
+        topics: ex.topics ? ex.topics.split('\n---\n').map((t) => t.trim()).filter(Boolean) : [''],
         manager_prompt: ex.manager_prompt ?? '',
         allow_student_reset: ex.allow_student_reset ?? true,
       });
@@ -124,7 +124,7 @@ export function ExerciseConfigView() {
 
   async function doSave() {
     const shared = activeTab === 'ta_office_hours'
-      ? { kind: activeTab, title: taForm.title, description: taForm.description || null, topics: taForm.topics || null, manager_prompt: taForm.manager_prompt || null, allow_student_reset: taForm.allow_student_reset }
+      ? { kind: activeTab, title: taForm.title, description: taForm.description || null, topics: taForm.topics.filter(Boolean).join('\n---\n') || null, manager_prompt: taForm.manager_prompt || null, allow_student_reset: taForm.allow_student_reset }
       : { kind: activeTab, title: pairForm.title, description: pairForm.description || null, manager_prompt: pairForm.manager_prompt || null, mode: pairForm.mode, competence: pairForm.competence, starter_code: pairForm.starter_code || null, allow_student_reset: pairForm.allow_student_reset };
 
     const url = editingId === null ? '/exercises' : `/exercises/${editingId}`;
@@ -232,10 +232,58 @@ export function ExerciseConfigView() {
                   Description
                   <textarea value={taForm.description} onChange={(e) => setTaForm((f) => ({ ...f, description: e.target.value }))} />
                 </label>
-                <label>
-                  Topics
-                  <textarea value={taForm.topics} onChange={(e) => setTaForm((f) => ({ ...f, topics: e.target.value }))} placeholder="One topic per line" />
-                </label>
+                <div className="topics-field">
+                  <span className="topics-field__label">Topics</span>
+                  {taForm.topics.map((topic, i) => (
+                    <div key={i} className="topics-field__row">
+                      <textarea
+                        value={topic}
+                        placeholder="Topic description"
+                        onChange={(e) => setTaForm((f) => {
+                          const topics = [...f.topics];
+                          topics[i] = e.target.value;
+                          return { ...f, topics };
+                        })}
+                      />
+                      <div className="topics-field__row-controls">
+                        <button
+                          type="button"
+                          aria-label="Move topic up"
+                          disabled={i === 0}
+                          onClick={() => setTaForm((f) => {
+                            const topics = [...f.topics];
+                            [topics[i - 1], topics[i]] = [topics[i], topics[i - 1]];
+                            return { ...f, topics };
+                          })}
+                        >↑</button>
+                        <button
+                          type="button"
+                          aria-label="Move topic down"
+                          disabled={i === taForm.topics.length - 1}
+                          onClick={() => setTaForm((f) => {
+                            const topics = [...f.topics];
+                            [topics[i], topics[i + 1]] = [topics[i + 1], topics[i]];
+                            return { ...f, topics };
+                          })}
+                        >↓</button>
+                        <button
+                          type="button"
+                          aria-label="Remove topic"
+                          disabled={taForm.topics.length === 1}
+                          onClick={() => setTaForm((f) => ({
+                            ...f,
+                            topics: f.topics.filter((_, j) => j !== i),
+                          }))}
+                        >Remove</button>
+                      </div>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => setTaForm((f) => ({ ...f, topics: [...f.topics, ''] }))}
+                  >Add Topic</button>
+                </div>
                 <label>
                   Manager prompt
                   <textarea value={taForm.manager_prompt} onChange={(e) => setTaForm((f) => ({ ...f, manager_prompt: e.target.value }))} />

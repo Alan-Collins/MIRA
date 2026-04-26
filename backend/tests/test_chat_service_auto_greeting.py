@@ -144,6 +144,30 @@ async def test_auto_greeting_not_sent_on_reconnect() -> None:
     llm.complete.assert_not_called()
 
 
+async def test_auto_greeting_uses_topic_index_in_system_prompt() -> None:
+    """Auto-greeting must use topic_index so only one topic appears in the LLM prompt."""
+    from aibil.storage.exercise_repository import Exercise
+
+    service, repo, ws, llm = _make_service()
+    service._conns.register("office_hours-abc", ws)
+
+    ex = Exercise(
+        id=1, kind="ta_office_hours", title="T", description=None,
+        manager_prompt=None, topics="Lists\n---\nTuples\n---\nDicts",
+        is_active=True, created_at="t", updated_at="t",
+    )
+    service._session_exercise["office_hours-abc"] = ex
+    service._session_topic_index["office_hours-abc"] = 1  # "Tuples"
+
+    await repo.ensure_session("office_hours-abc", kind="student")
+    await service._send_auto_greeting("office_hours-abc")
+
+    system_prompt = llm.complete.call_args.kwargs["system"]
+    assert "Tuples" in system_prompt
+    assert "Lists" not in system_prompt
+    assert "Dicts" not in system_prompt
+
+
 async def test_history_snapshot_excludes_hidden_messages() -> None:
     """HistorySnapshot sent to client omits hidden messages."""
     service, repo, ws, llm = _make_service()

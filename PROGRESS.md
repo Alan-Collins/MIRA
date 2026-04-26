@@ -408,8 +408,30 @@ UserHomeView → ExerciseListView → ModeSelectView   → PairCodingView (Pair)
 - Full backend suite: **319 passed**
 - Full frontend suite: **381 passed**
 
+### Bug fixes: per-topic persona isolation and manager topic-entry UX ✅
+
+Three bugs in the multi-exercise / per-topic persona feature were fixed following TDD.
+
+**Bug 1 — Auto-greeting ignores topic_index (Backend)**
+- `chat_service._send_auto_greeting` was calling `format_topics(exercise)` without passing `topic_index`, so the AI's very first greeting used all topics instead of the one assigned to the selected persona.
+- Fix: read `self._session_topic_index.get(conv_id)` and pass it to `format_topics`.
+- 1 new test: `test_auto_greeting_uses_topic_index_in_system_prompt`
+
+**Bug 2 — Persona cards showed raw topic text instead of exercise description (Frontend)**
+- `PersonaSelectView` displayed the verbatim topic string on each card.
+- Fix: render `exercise.description` instead (hidden if null).
+- 2 updated tests: `shows the exercise description on each persona card`, `does not show raw topic text on persona cards`
+
+**Bug 3 — Topic delimiter restricts multi-paragraph topic descriptions (Backend + Frontend)**
+- Topics were newline-separated, preventing managers from writing multi-line topic descriptions.
+- Fix: switch to `\n---\n` as the topic separator throughout (backend `format_topics`, `_assign_persona_names`; frontend `PersonaSelectView` split; `ExerciseConfigView` load/save).
+- Manager exercise form now shows separate textarea per topic with Add Topic / Remove / Move Up / Move Down controls instead of a single textarea.
+- Tests updated to use the new delimiter throughout; new tests cover multi-paragraph topics, blank-topic filtering, multi-field UI interactions, and round-trip save.
+- Full backend suite: **321 passed**
+- Full frontend suite: **387 passed**
+
 ## Current Task 🔄
-(none — multi-exercise selection complete)
+(none)
 
 ## Next Tasks 📋
 

@@ -405,7 +405,8 @@ class ChatService:
         await self._repo.append_message(conv_id, "user", greeting, hidden=True)
         persona = self._personas.resolve(conv_id)
         exercise = self._session_exercise.get(conv_id)
-        system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise))
+        topic_index = self._session_topic_index.get(conv_id)
+        system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
         if exercise and exercise.manager_prompt:
             system += f"\n\n{exercise.manager_prompt}"
         raw = await self._llm.complete(

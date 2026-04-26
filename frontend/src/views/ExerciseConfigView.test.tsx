@@ -26,7 +26,7 @@ const EXERCISES = [
     title: 'Intro Python',
     description: 'Basic stuff',
     manager_prompt: null,
-    topics: 'Lists\nTuples',
+    topics: 'Lists\n---\nTuples',
     is_active: true,
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
@@ -37,7 +37,7 @@ const EXERCISES = [
     title: 'Bash Basics',
     description: null,
     manager_prompt: null,
-    topics: 'stdin\nstdout',
+    topics: 'stdin\n---\nstdout',
     is_active: false,
     created_at: '2026-01-02T00:00:00Z',
     updated_at: '2026-01-02T00:00:00Z',
@@ -102,7 +102,82 @@ describe('ExerciseConfigView — create form', () => {
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     expect(screen.getByLabelText(/title/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/topics/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /add topic/i })).toBeInTheDocument();
+  });
+
+  it('topics form starts with one empty textarea and an Add Topic button', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    const topicInputs = screen.getAllByPlaceholderText(/topic/i);
+    expect(topicInputs).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /add topic/i })).toBeInTheDocument();
+  });
+
+  it('Add Topic button inserts a second topic field', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /add topic/i }));
+    const topicInputs = screen.getAllByPlaceholderText(/topic/i);
+    expect(topicInputs).toHaveLength(2);
+  });
+
+  it('Remove button removes a topic field', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /add topic/i }));
+    expect(screen.getAllByPlaceholderText(/topic/i)).toHaveLength(2);
+    const removeButtons = screen.getAllByRole('button', { name: /remove topic/i });
+    await user.click(removeButtons[0]);
+    expect(screen.getAllByPlaceholderText(/topic/i)).toHaveLength(1);
+  });
+
+  it('edit form pre-populates separate topic fields from \\n---\\n delimited string', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    const editButtons = screen.getAllByRole('button', { name: /edit/i });
+    await user.click(editButtons[0]);
+    const topicInputs = screen.getAllByPlaceholderText(/topic/i);
+    expect(topicInputs).toHaveLength(2);
+    expect((topicInputs[0] as HTMLTextAreaElement).value).toBe('Lists');
+    expect((topicInputs[1] as HTMLTextAreaElement).value).toBe('Tuples');
+  });
+
+  it('save joins multiple topics with \\n---\\n', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    const newExercise = { ...EXERCISES[0], id: 3, title: 'New One', is_active: false };
+    mockFetch.mockReturnValueOnce(makeResponse(newExercise, true, 201));
+    mockFetch.mockReturnValueOnce(makeResponse([newExercise]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.type(screen.getByLabelText(/title/i), 'New One');
+    const [firstTopic] = screen.getAllByPlaceholderText(/topic/i);
+    await user.clear(firstTopic);
+    await user.type(firstTopic, 'Lists');
+    await user.click(screen.getByRole('button', { name: /add topic/i }));
+    const topicInputs = screen.getAllByPlaceholderText(/topic/i);
+    await user.type(topicInputs[1], 'Tuples');
+    await user.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find((args) =>
+        (args[0] as string).includes('/exercises') && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(postCall).toBeDefined();
+      const body = JSON.parse(postCall![1].body as string);
+      expect(body.topics).toBe('Lists\n---\nTuples');
+    });
   });
 
   it('submits POST /exercises with form data', async () => {

@@ -26,7 +26,7 @@ def test_format_topics_no_exercise_uses_defaults():
 
 
 def test_format_topics_no_index_returns_all_topics():
-    ex = _ex("Lists\nTuples\nDicts")
+    ex = _ex("Lists\n---\nTuples\n---\nDicts")
     result = format_topics(ex)
     assert "Lists" in result
     assert "Tuples" in result
@@ -34,7 +34,7 @@ def test_format_topics_no_index_returns_all_topics():
 
 
 def test_format_topics_with_index_returns_single_topic():
-    ex = _ex("Lists\nTuples\nDicts")
+    ex = _ex("Lists\n---\nTuples\n---\nDicts")
     result = format_topics(ex, topic_index=1)
     assert "Tuples" in result
     assert "Lists" not in result
@@ -42,14 +42,14 @@ def test_format_topics_with_index_returns_single_topic():
 
 
 def test_format_topics_index_zero_returns_first_topic():
-    ex = _ex("Lists\nTuples")
+    ex = _ex("Lists\n---\nTuples")
     result = format_topics(ex, topic_index=0)
     assert "Lists" in result
     assert "Tuples" not in result
 
 
 def test_format_topics_index_last_returns_last_topic():
-    ex = _ex("Lists\nTuples\nDicts")
+    ex = _ex("Lists\n---\nTuples\n---\nDicts")
     result = format_topics(ex, topic_index=2)
     assert "Dicts" in result
     assert "Lists" not in result
@@ -57,7 +57,7 @@ def test_format_topics_index_last_returns_last_topic():
 
 
 def test_format_topics_index_out_of_range_returns_all():
-    ex = _ex("Lists\nTuples")
+    ex = _ex("Lists\n---\nTuples")
     result = format_topics(ex, topic_index=5)
     assert "Lists" in result
     assert "Tuples" in result
@@ -68,8 +68,17 @@ def test_format_topics_no_exercise_ignores_index():
     assert result
 
 
-def test_format_topics_blank_lines_skipped():
-    ex = _ex("Lists\n\nTuples")
+def test_format_topics_topic_may_contain_internal_newlines():
+    """A topic can span multiple lines; only \n---\n separates topics."""
+    ex = _ex("Lists are sequences\nThey hold items\n---\nTuples are immutable")
+    result = format_topics(ex, topic_index=0)
+    assert "Lists are sequences" in result
+    assert "They hold items" in result
+    assert "Tuples" not in result
+
+
+def test_format_topics_blank_topics_skipped():
+    ex = _ex("Lists\n---\n\n---\nTuples")
     result = format_topics(ex)
     assert "Lists" in result
     assert "Tuples" in result
