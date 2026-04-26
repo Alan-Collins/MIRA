@@ -24,6 +24,9 @@ class JoinMessage(BaseModel):
     is_popup: bool = False
     parent_conv_id: str | None = None
     user_id: str | None = None
+    exercise_id: int | None = None
+    topic_index: int | None = None
+    mode: str | None = None
 
 
 class ClientChatMessage(BaseModel):

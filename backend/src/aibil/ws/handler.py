@@ -43,6 +43,9 @@ class WSHandler:
                 parent_conv_id=msg.parent_conv_id,
                 user_id=user_id,
                 ws=ws,
+                exercise_id=msg.exercise_id,
+                topic_index=msg.topic_index,
+                mode=msg.mode,
             )
             return msg.conv_id
 

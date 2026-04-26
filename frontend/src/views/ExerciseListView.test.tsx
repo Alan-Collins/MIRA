@@ -1,0 +1,114 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+const mockNavigate = vi.fn();
+vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
+vi.mock('../lib/auth', () => ({ getToken: () => 'test-token' }));
+
+const mockFetch = vi.fn();
+vi.stubGlobal('fetch', mockFetch);
+
+function makeResponse(body: unknown, ok = true): Promise<Response> {
+  return Promise.resolve({
+    ok,
+    status: ok ? 200 : 401,
+    json: () => Promise.resolve(body),
+  } as Response);
+}
+
+const EXERCISE_1 = {
+  id: 1, kind: 'ta_office_hours', title: 'Intro Python',
+  description: 'Learn basic Python', topics: 'Lists\nTuples',
+  persona_names: 'Kai\nAisha', is_active: true,
+  created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+};
+
+const EXERCISE_2 = {
+  id: 2, kind: 'ta_office_hours', title: 'Bash Basics',
+  description: 'Shell scripting', topics: 'stdin\nstdout',
+  persona_names: 'Raid\nShai', is_active: true,
+  created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+};
+
+async function renderView(kind: 'ta_office_hours' | 'pair_coding' = 'ta_office_hours') {
+  vi.resetModules();
+  const { ExerciseListView } = await import('./ExerciseListView');
+  return render(<ExerciseListView kind={kind} />);
+}
+
+describe('ExerciseListView — renders exercises', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('shows a card for each active exercise', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([EXERCISE_1, EXERCISE_2]));
+    await renderView();
+    await waitFor(() => expect(screen.getByText('Intro Python')).toBeInTheDocument());
+    expect(screen.getByText('Bash Basics')).toBeInTheDocument();
+  });
+
+  it('shows exercise description on each card', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([EXERCISE_1]));
+    await renderView();
+    await waitFor(() => expect(screen.getByText('Learn basic Python')).toBeInTheDocument());
+  });
+
+  it('shows empty state when no exercises are active', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() =>
+      expect(screen.getByText(/no exercises are currently active/i)).toBeInTheDocument()
+    );
+  });
+});
+
+describe('ExerciseListView — navigation', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('clicking a TA exercise card navigates to persona-select with that exercise', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([EXERCISE_1]));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await userEvent.click(screen.getByText('Intro Python').closest('[role="button"]')!);
+    expect(mockNavigate).toHaveBeenCalledWith('persona-select', expect.objectContaining({ exercise: EXERCISE_1 }));
+  });
+
+  it('clicking a pair coding exercise card navigates to mode-select with that exercise', async () => {
+    const pairEx = { ...EXERCISE_1, kind: 'pair_coding' };
+    mockFetch.mockReturnValueOnce(makeResponse([pairEx]));
+    await renderView('pair_coding');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await userEvent.click(screen.getByText('Intro Python').closest('[role="button"]')!);
+    expect(mockNavigate).toHaveBeenCalledWith('mode-select', expect.objectContaining({ exercise: pairEx }));
+  });
+
+  it('back button navigates to user-home', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /back/i }));
+    await userEvent.click(screen.getByRole('button', { name: /back/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('user-home');
+  });
+});
+
+describe('ExerciseListView — fetch', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('fetches /exercises/active-list with the correct kind', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView('ta_office_hours');
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+    const url = mockFetch.mock.calls[0][0] as string;
+    expect(url).toContain('/exercises/active-list');
+    expect(url).toContain('kind=ta_office_hours');
+  });
+});

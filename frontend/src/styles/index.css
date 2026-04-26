@@ -16,3 +16,6 @@
 @import './supervisor-standalone.css';
 @import './system-config.css';
 @import './reporting.css';
+@import './exercise-list.css';
+@import './persona-select.css';
+@import './mode-select.css';

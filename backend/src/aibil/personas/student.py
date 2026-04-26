@@ -24,12 +24,13 @@ TOPICS: list[str] = [
 ]
 
 
-def format_topics(exercise: "Exercise | None" = None) -> str:
+def format_topics(exercise: "Exercise | None" = None, topic_index: int | None = None) -> str:
     if exercise and exercise.topics:
         topics = [t.strip() for t in exercise.topics.split("\n") if t.strip()]
-    else:
-        topics = TOPICS
-    return "\n".join(f"* {t}" for t in topics)
+        if topic_index is not None and 0 <= topic_index < len(topics):
+            return f"* {topics[topic_index]}"
+        return "\n".join(f"* {t}" for t in topics)
+    return "\n".join(f"* {t}" for t in TOPICS)
 
 
 def build_student_persona() -> Persona:

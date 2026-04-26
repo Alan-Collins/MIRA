@@ -48,38 +48,38 @@ describe('UserHomeView — Settings card', () => {
   });
 });
 
-describe('UserHomeView — TA card loading state', () => {
+describe('UserHomeView — card navigation', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
   });
 
-  it('does not show "Not currently active." badge while fetch is in flight', async () => {
-    mockFetch.mockReturnValue(new Promise(() => {}));
+  it('TA Office Hours card is always active (no loading or inactive state)', async () => {
     await renderView();
-    expect(screen.queryByText(/not currently active/i)).not.toBeInTheDocument();
-  });
-
-  it('shows "Not currently active." badge after fetch resolves with null', async () => {
-    mockFetch.mockReturnValueOnce(makeResponse(null));
-    mockFetch.mockReturnValueOnce(makeResponse(null));
-    await renderView();
-    // Both TA and Pair Coding cards become inactive — two badges expected.
-    await waitFor(() =>
-      expect(screen.getAllByText(/not currently active/i).length).toBeGreaterThan(0)
-    );
-  });
-
-  it('shows exercise title and no badge when fetch resolves with an active exercise', async () => {
-    mockFetch.mockReturnValueOnce(makeResponse({ title: 'Bash Basics' }));
-    mockFetch.mockReturnValueOnce(makeResponse(null));
-    await renderView();
-    await waitFor(() =>
-      expect(screen.getByText('Bash Basics')).toBeInTheDocument()
-    );
-    // TA card is active — its card should not carry a "not active" badge
     const taCard = screen.getByText('TA Office Hours').closest('.card');
-    expect(taCard).not.toHaveTextContent(/not currently active/i);
+    expect(taCard).toHaveClass('card--active');
+    expect(taCard).not.toHaveClass('card--inactive');
+  });
+
+  it('Pair Coding card is always active', async () => {
+    await renderView();
+    const pairCard = screen.getByText('Pair Coding').closest('.card');
+    expect(pairCard).toHaveClass('card--active');
+    expect(pairCard).not.toHaveClass('card--inactive');
+  });
+
+  it('clicking TA Office Hours navigates to exercise-list with ta_office_hours kind', async () => {
+    await renderView();
+    const taCard = screen.getByText('TA Office Hours').closest('[role="button"]')!;
+    await userEvent.click(taCard);
+    expect(mockNavigate).toHaveBeenCalledWith('exercise-list', { kind: 'ta_office_hours' });
+  });
+
+  it('clicking Pair Coding navigates to exercise-list with pair_coding kind', async () => {
+    await renderView();
+    const pairCard = screen.getByText('Pair Coding').closest('[role="button"]')!;
+    await userEvent.click(pairCard);
+    expect(mockNavigate).toHaveBeenCalledWith('exercise-list', { kind: 'pair_coding' });
   });
 });
 

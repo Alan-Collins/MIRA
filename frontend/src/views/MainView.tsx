@@ -16,6 +16,17 @@ const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:
 
 type Exercise = { id: number; kind: string; title: string; updated_at: string; allow_student_reset: boolean };
 
+type RouteState = {
+  exerciseId?: number;
+  topicIndex?: number;
+  convId?: string;
+  exercise?: { allow_student_reset?: boolean };
+};
+
+type Props = {
+  routeState?: RouteState;
+};
+
 async function fetchActiveExercise(): Promise<Exercise | null> {
   const token = getToken();
   const resp = await fetch('/exercises/active?kind=ta_office_hours', {
@@ -25,10 +36,15 @@ async function fetchActiveExercise(): Promise<Exercise | null> {
   return resp.json();
 }
 
-export function MainView() {
-  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'no-exercise'>('loading');
+export function MainView({ routeState }: Props) {
+  const hasRouteConvId = Boolean(routeState?.convId);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'no-exercise'>(
+    hasRouteConvId ? 'ready' : 'loading'
+  );
   const [activeExercise, setExercise] = useState<Exercise | null>(null);
-  const [convId, setConvId] = useState('');
+  const [convId, setConvId] = useState(routeState?.convId ?? '');
+  const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
+  const topicIndexRef = useRef<number | null>(routeState?.topicIndex ?? null);
   const [showUpdateBanner, setShowUpdateBanner] = useState(false);
   const [showResetModal, setShowResetModal] = useState(false);
 
@@ -38,6 +54,7 @@ export function MainView() {
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
 
   useEffect(() => {
+    if (hasRouteConvId) return;
     fetchActiveExercise().then((ex) => {
       if (!ex) { setLoadState('no-exercise'); return; }
       const wasUpdated = exerciseWasUpdatedSinceLastSession('ta_office_hours', ex);
@@ -47,7 +64,7 @@ export function MainView() {
       if (wasUpdated) setShowUpdateBanner(true);
       setLoadState('ready');
     }).catch(() => setLoadState('no-exercise'));
-  }, []);
+  }, [hasRouteConvId]);
 
   const { seedFromHistory, appendPeer, appendSystem } = history;
 
@@ -105,7 +122,14 @@ export function MainView() {
   convIdRef.current = convId;
   useEffect(() => {
     if (!convId) return;
-    return onOpen(() => send({ type: 'join', conv_id: convIdRef.current, is_popup: false, user_id: getUsername() }));
+    return onOpen(() => send({
+      type: 'join',
+      conv_id: convIdRef.current,
+      is_popup: false,
+      user_id: getUsername(),
+      ...(exerciseIdRef.current !== null ? { exercise_id: exerciseIdRef.current } : {}),
+      ...(topicIndexRef.current !== null ? { topic_index: topicIndexRef.current } : {}),
+    }));
   }, [onOpen, convId, send]);
 
   const prevStatus = useRef(status);
@@ -196,8 +220,8 @@ export function MainView() {
         <button
           className="clear-chat-btn"
           onClick={handleClearChat}
-          disabled={activeExercise?.allow_student_reset === false}
-          title={activeExercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
+          disabled={(routeState?.exercise?.allow_student_reset ?? activeExercise?.allow_student_reset) === false}
+          title={(routeState?.exercise?.allow_student_reset ?? activeExercise?.allow_student_reset) === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
         >Clear chat</button>
         <button
           className="btn-danger"

@@ -186,6 +186,56 @@ describe('MainView — join on open', () => {
   });
 });
 
+describe('MainView — routeState', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  async function renderWithRouteState(routeState: {
+    convId: string;
+    exerciseId?: number;
+    topicIndex?: number;
+    exercise?: { allow_student_reset?: boolean };
+  }) {
+    const { MainView } = await import('./MainView');
+    const result = render(<MainView routeState={routeState} />);
+    await waitFor(() => screen.getByRole('textbox'));
+    return result;
+  }
+
+  it('uses convId from routeState without fetching exercise', async () => {
+    await renderWithRouteState({ convId: 'office_hours-route-id' });
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'join', conv_id: 'office_hours-route-id' })
+    );
+  });
+
+  it('includes exercise_id in join message when provided', async () => {
+    await renderWithRouteState({ convId: 'office_hours-route-id', exerciseId: 42 });
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'join', exercise_id: 42 })
+    );
+  });
+
+  it('includes topic_index in join message when provided', async () => {
+    await renderWithRouteState({ convId: 'office_hours-route-id', exerciseId: 42, topicIndex: 1 });
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'join', topic_index: 1 })
+    );
+  });
+
+  it('disables Clear Chat when routeState.exercise.allow_student_reset is false', async () => {
+    await renderWithRouteState({
+      convId: 'office_hours-route-id',
+      exercise: { allow_student_reset: false },
+    });
+    expect(screen.getByRole('button', { name: /clear chat/i })).toBeDisabled();
+  });
+});
+
 describe('MainView — handleSend', () => {
   beforeEach(() => {
     mockSend.mockClear();
@@ -297,7 +347,7 @@ describe('MainView — Leave Exercise', () => {
     await user.click(screen.getByRole('button', { name: /leave exercise/i }));
     window.removeEventListener('aibil:navigate', listener);
     expect(events).toHaveLength(1);
-    expect(events[0].detail).toBe('user-home');
+    expect(events[0].detail.route).toBe('user-home');
   });
 });
 
@@ -485,6 +535,6 @@ describe('MainView — End Session button', () => {
     await user.click(screen.getByRole('button', { name: /end session/i }));
     window.removeEventListener('aibil:navigate', listener);
     expect(events).toHaveLength(1);
-    expect(events[0].detail).toBe('user-home');
+    expect(events[0].detail.route).toBe('user-home');
   });
 });

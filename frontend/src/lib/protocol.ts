@@ -8,6 +8,9 @@ export interface JoinMessage {
   is_popup: boolean;
   parent_conv_id?: string | null;
   user_id?: string | null;
+  exercise_id?: number | null;
+  topic_index?: number | null;
+  mode?: string | null;
 }
 
 export interface ClientChatMessage {

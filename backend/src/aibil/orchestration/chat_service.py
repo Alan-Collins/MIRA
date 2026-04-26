@@ -69,6 +69,10 @@ class ChatService:
         self._code_state: dict[str, tuple[str, str]] = {}
         # conv_id → active exercise at join time (None means use defaults).
         self._session_exercise: dict[str, Exercise | None] = {}
+        # conv_id → topic index for student persona (None means all topics).
+        self._session_topic_index: dict[str, int | None] = {}
+        # conv_id → mode override for pair_coder sessions.
+        self._session_mode: dict[str, str | None] = {}
         # conv_id → unified learning profile fetched at supervisor join time.
         self._unified_profiles: dict[str, str] = {}
         # conv_ids for which the summarization pipeline has already been started.
@@ -100,17 +104,28 @@ class ChatService:
         parent_conv_id: str | None,
         user_id: str | None,
         ws: Any,
+        exercise_id: int | None = None,
+        topic_index: int | None = None,
+        mode: str | None = None,
     ) -> None:
         kind = kind_for_conv_id(conv_id)
         await self._repo.ensure_session(conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id)
         if kind == "student" and self._exercise_repo is not None:
-            exercise = await self._exercise_repo.get_active("ta_office_hours")
+            if exercise_id is not None:
+                exercise = await self._exercise_repo.get(exercise_id)
+            else:
+                exercise = await self._exercise_repo.get_active("ta_office_hours")
             self._session_exercise[conv_id] = exercise
+            self._session_topic_index[conv_id] = topic_index
             if exercise is not None:
                 await self._repo.set_session_exercise(conv_id, exercise.id)
         elif kind == "pair_coder" and self._exercise_repo is not None:
-            exercise = await self._exercise_repo.get_active("pair_coding")
+            if exercise_id is not None:
+                exercise = await self._exercise_repo.get(exercise_id)
+            else:
+                exercise = await self._exercise_repo.get_active("pair_coding")
             self._session_exercise[conv_id] = exercise
+            self._session_mode[conv_id] = mode
             if exercise is not None:
                 await self._repo.set_session_exercise(conv_id, exercise.id)
         if kind in ("supervisor", "supervisor_standalone") and self._profile_repo and user_id:
@@ -172,7 +187,8 @@ class ChatService:
         if kind == "student":
             persona = self._personas.resolve(conv_id)
             exercise = self._session_exercise.get(conv_id)
-            system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise))
+            topic_index = self._session_topic_index.get(conv_id)
+            system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
             if exercise and exercise.manager_prompt:
                 system += f"\n\n{exercise.manager_prompt}"
             raw = await self._llm.complete(

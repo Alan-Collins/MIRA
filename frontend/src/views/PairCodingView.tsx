@@ -24,12 +24,28 @@ async function fetchActiveExercise(): Promise<Exercise | null> {
   return resp.json();
 }
 
+type RouteState = {
+  exerciseId?: number;
+  mode?: string;
+  convId?: string;
+  exercise?: { allow_student_reset?: boolean };
+};
+
+type Props = {
+  routeState?: RouteState;
+};
+
 const isCodeChangeMessage = (content: string) => content.startsWith('[CODE CHANGE]');
 
-export function PairCodingView() {
-  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'no-exercise'>('loading');
+export function PairCodingView({ routeState }: Props) {
+  const hasRouteConvId = Boolean(routeState?.convId);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'no-exercise'>(
+    hasRouteConvId ? 'ready' : 'loading'
+  );
   const [activeExercise, setExercise] = useState<Exercise | null>(null);
-  const [convId, setConvId] = useState('');
+  const [convId, setConvId] = useState(routeState?.convId ?? '');
+  const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
+  const modeRef = useRef<string | null>(routeState?.mode ?? null);
   const [showResetModal, setShowResetModal] = useState(false);
 
   const history = useChatHistory({ peerLabel: 'Pair Coder' });
@@ -39,6 +55,7 @@ export function PairCodingView() {
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
 
   useEffect(() => {
+    if (hasRouteConvId) return;
     fetchActiveExercise().then((ex) => {
       if (!ex) { setLoadState('no-exercise'); return; }
       const wasUpdated = exerciseWasUpdatedSinceLastSession('pair_coding', ex);
@@ -50,7 +67,7 @@ export function PairCodingView() {
       }
       setLoadState('ready');
     }).catch(() => setLoadState('no-exercise'));
-  }, []);
+  }, [hasRouteConvId]);
 
   const { seedFromHistory, appendPeer, appendSystem } = history;
 
@@ -93,7 +110,14 @@ export function PairCodingView() {
   convIdRef.current = convId;
   useEffect(() => {
     if (!convId) return;
-    return onOpen(() => send({ type: 'join', conv_id: convIdRef.current, is_popup: false, user_id: getUsername() }));
+    return onOpen(() => send({
+      type: 'join',
+      conv_id: convIdRef.current,
+      is_popup: false,
+      user_id: getUsername(),
+      ...(exerciseIdRef.current !== null ? { exercise_id: exerciseIdRef.current } : {}),
+      ...(modeRef.current !== null ? { mode: modeRef.current } : {}),
+    }));
   }, [onOpen, convId, send]);
 
   const prevStatus = useRef(status);

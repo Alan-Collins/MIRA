@@ -1,0 +1,38 @@
+.mode-select-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 24px;
+}
+
+.mode-select-view__header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.mode-select-view__header h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mode-select-view__main {
+  flex: 1;
+}
+
+.mode-card__title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0 0 4px;
+}
+
+.mode-card__desc {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: 0;
+}

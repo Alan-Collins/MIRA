@@ -144,6 +144,140 @@ describe('exerciseWasUpdatedSinceLastSession', () => {
 });
 
 // ---------------------------------------------------------------------------
+// getOrCreateConvIdForPersona (TA per-topic sessions)
+// ---------------------------------------------------------------------------
+
+describe('getOrCreateConvIdForPersona', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    localStorage.clear();
+  });
+
+  it('returns a string starting with "office_hours_"', async () => {
+    const { getOrCreateConvIdForPersona } = await import('./convId');
+    expect(getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z')).toMatch(/^office_hours_/);
+  });
+
+  it('is stable on repeated calls for same exerciseId+topicIndex+updatedAt', async () => {
+    const { getOrCreateConvIdForPersona } = await import('./convId');
+    const a = getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const b = getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    expect(a).toBe(b);
+  });
+
+  it('returns a different conv_id for a different topicIndex', async () => {
+    const { getOrCreateConvIdForPersona } = await import('./convId');
+    const t0 = getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const t1 = getOrCreateConvIdForPersona(1, 1, '2026-01-01T00:00:00Z');
+    expect(t0).not.toBe(t1);
+  });
+
+  it('returns a different conv_id for a different exerciseId', async () => {
+    const { getOrCreateConvIdForPersona } = await import('./convId');
+    const ex1 = getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const ex2 = getOrCreateConvIdForPersona(2, 0, '2026-01-01T00:00:00Z');
+    expect(ex1).not.toBe(ex2);
+  });
+
+  it('returns a different conv_id for a different updatedAt (exercise updated)', async () => {
+    const { getOrCreateConvIdForPersona } = await import('./convId');
+    const v1 = getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const v2 = getOrCreateConvIdForPersona(1, 0, '2026-02-01T00:00:00Z');
+    expect(v1).not.toBe(v2);
+  });
+});
+
+describe('freshConvIdForPersona', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    localStorage.clear();
+  });
+
+  it('generates a new id on each call', async () => {
+    const { freshConvIdForPersona } = await import('./convId');
+    const a = freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const b = freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    expect(a).not.toBe(b);
+  });
+
+  it('overwrites stored id so getOrCreateConvIdForPersona returns the fresh one', async () => {
+    const { getOrCreateConvIdForPersona, freshConvIdForPersona } = await import('./convId');
+    getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const fresh = freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const restored = getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    expect(restored).toBe(fresh);
+  });
+
+  it('starts with "office_hours_"', async () => {
+    const { freshConvIdForPersona } = await import('./convId');
+    expect(freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z')).toMatch(/^office_hours_/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// getOrCreateConvIdForPair (pair coding per-mode sessions)
+// ---------------------------------------------------------------------------
+
+describe('getOrCreateConvIdForPair', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    localStorage.clear();
+  });
+
+  it('returns a string starting with "pair_"', async () => {
+    const { getOrCreateConvIdForPair } = await import('./convId');
+    expect(getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z')).toMatch(/^pair_/);
+  });
+
+  it('is stable on repeated calls for same exerciseId+mode+updatedAt', async () => {
+    const { getOrCreateConvIdForPair } = await import('./convId');
+    const a = getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    const b = getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    expect(a).toBe(b);
+  });
+
+  it('returns a different conv_id for a different mode', async () => {
+    const { getOrCreateConvIdForPair } = await import('./convId');
+    const driver = getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    const nav = getOrCreateConvIdForPair(1, 'navigator', '2026-01-01T00:00:00Z');
+    expect(driver).not.toBe(nav);
+  });
+
+  it('returns a different conv_id for a different exerciseId', async () => {
+    const { getOrCreateConvIdForPair } = await import('./convId');
+    const ex1 = getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    const ex2 = getOrCreateConvIdForPair(2, 'driver', '2026-01-01T00:00:00Z');
+    expect(ex1).not.toBe(ex2);
+  });
+
+  it('returns a different conv_id when updatedAt changes', async () => {
+    const { getOrCreateConvIdForPair } = await import('./convId');
+    const v1 = getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    const v2 = getOrCreateConvIdForPair(1, 'driver', '2026-02-01T00:00:00Z');
+    expect(v1).not.toBe(v2);
+  });
+});
+
+describe('freshConvIdForPair', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    localStorage.clear();
+  });
+
+  it('generates a new id on each call', async () => {
+    const { freshConvIdForPair } = await import('./convId');
+    const a = freshConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    const b = freshConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    expect(a).not.toBe(b);
+  });
+
+  it('starts with "pair_"', async () => {
+    const { freshConvIdForPair } = await import('./convId');
+    expect(freshConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z')).toMatch(/^pair_/);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // getSupervisorConvId — unchanged from before
 // ---------------------------------------------------------------------------
 

@@ -1,0 +1,38 @@
+.persona-select-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 24px;
+}
+
+.persona-select-view__header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.persona-select-view__header h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.persona-select-view__main {
+  flex: 1;
+}
+
+.persona-card__name {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0 0 4px;
+}
+
+.persona-card__topic {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: 0;
+}

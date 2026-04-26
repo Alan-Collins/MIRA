@@ -13,6 +13,8 @@ const PREFIXES: Record<Kind, string> = {
 };
 
 const SUPERVISOR_KEY = 'aibil:supervisor:conv_id';
+const PERSONA_SESSIONS_KEY = 'aibil:sessions:persona';
+const PAIR_SESSIONS_KEY = 'aibil:sessions:pair_mode';
 
 function randomSuffix(): string {
   return Math.random().toString(36).slice(2, 9);
@@ -89,6 +91,88 @@ export function freshSupervisorStandaloneConvId(index: number): string {
     localStorage.setItem(storageKey, next);
   } catch { /* storage unavailable */ }
   return next;
+}
+
+// ---------------------------------------------------------------------------
+// Per-persona (TA office hours): one conv_id per exercise × topic × version
+// ---------------------------------------------------------------------------
+
+function personaKey(exerciseId: number, topicIndex: number, updatedAt: string): string {
+  return `${exerciseId}_${topicIndex}_${updatedAt}`;
+}
+
+function loadPersonaMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(PERSONA_SESSIONS_KEY);
+    if (raw) return JSON.parse(raw) as Record<string, string>;
+  } catch { /* ignore */ }
+  return {};
+}
+
+function savePersonaMap(map: Record<string, string>): void {
+  try {
+    localStorage.setItem(PERSONA_SESSIONS_KEY, JSON.stringify(map));
+  } catch { /* storage unavailable */ }
+}
+
+export function getOrCreateConvIdForPersona(exerciseId: number, topicIndex: number, updatedAt: string): string {
+  const map = loadPersonaMap();
+  const key = personaKey(exerciseId, topicIndex, updatedAt);
+  if (map[key]) return map[key];
+  const id = `office_hours_${exerciseId}_${topicIndex}-${randomSuffix()}`;
+  map[key] = id;
+  savePersonaMap(map);
+  return id;
+}
+
+export function freshConvIdForPersona(exerciseId: number, topicIndex: number, updatedAt: string): string {
+  const map = loadPersonaMap();
+  const key = personaKey(exerciseId, topicIndex, updatedAt);
+  const id = `office_hours_${exerciseId}_${topicIndex}-${randomSuffix()}`;
+  map[key] = id;
+  savePersonaMap(map);
+  return id;
+}
+
+// ---------------------------------------------------------------------------
+// Per-mode (pair coding): one conv_id per exercise × mode × version
+// ---------------------------------------------------------------------------
+
+function pairKey(exerciseId: number, mode: string, updatedAt: string): string {
+  return `${exerciseId}_${mode}_${updatedAt}`;
+}
+
+function loadPairMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(PAIR_SESSIONS_KEY);
+    if (raw) return JSON.parse(raw) as Record<string, string>;
+  } catch { /* ignore */ }
+  return {};
+}
+
+function savePairMap(map: Record<string, string>): void {
+  try {
+    localStorage.setItem(PAIR_SESSIONS_KEY, JSON.stringify(map));
+  } catch { /* storage unavailable */ }
+}
+
+export function getOrCreateConvIdForPair(exerciseId: number, mode: string, updatedAt: string): string {
+  const map = loadPairMap();
+  const key = pairKey(exerciseId, mode, updatedAt);
+  if (map[key]) return map[key];
+  const id = `pair_${exerciseId}_${mode}-${randomSuffix()}`;
+  map[key] = id;
+  savePairMap(map);
+  return id;
+}
+
+export function freshConvIdForPair(exerciseId: number, mode: string, updatedAt: string): string {
+  const map = loadPairMap();
+  const key = pairKey(exerciseId, mode, updatedAt);
+  const id = `pair_${exerciseId}_${mode}-${randomSuffix()}`;
+  map[key] = id;
+  savePairMap(map);
+  return id;
 }
 
 export function getSupervisorConvId(): string {

@@ -9,6 +9,7 @@ type Exercise = {
   description: string | null;
   manager_prompt: string | null;
   topics: string | null;
+  persona_names: string | null;
   mode: string | null;
   competence: string | null;
   starter_code: string | null;
@@ -343,6 +344,9 @@ export function ExerciseConfigView() {
                   {ex.is_active && <span className="badge badge--active">Active</span>}
                 </div>
                 {ex.description && <p>{ex.description}</p>}
+                {activeTab === 'ta_office_hours' && ex.persona_names && (
+                  <p className="exercise-card__meta">Personas: {ex.persona_names.split('\n').filter(Boolean).join(', ')}</p>
+                )}
                 {activeTab === 'pair_coding' && ex.mode && (
                   <p className="exercise-card__meta">Mode: {ex.mode} · Competence: {ex.competence ?? 'medium'}</p>
                 )}

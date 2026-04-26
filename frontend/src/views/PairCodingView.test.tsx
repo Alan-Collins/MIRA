@@ -93,6 +93,48 @@ describe('PairCodingView — join', () => {
   });
 });
 
+describe('PairCodingView — routeState', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  async function renderWithRouteState(routeState: {
+    convId: string;
+    exerciseId?: number;
+    mode?: string;
+    exercise?: { allow_student_reset?: boolean };
+  }) {
+    const { PairCodingView } = await import('./PairCodingView');
+    const result = render(<PairCodingView routeState={routeState} />);
+    await waitFor(() => screen.getByRole('textbox', { name: /code/i }));
+    return result;
+  }
+
+  it('uses convId from routeState without fetching exercise', async () => {
+    await renderWithRouteState({ convId: 'pair-route-id' });
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'join', conv_id: 'pair-route-id' })
+    );
+  });
+
+  it('includes exercise_id in join message when provided', async () => {
+    await renderWithRouteState({ convId: 'pair-route-id', exerciseId: 7 });
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'join', exercise_id: 7 })
+    );
+  });
+
+  it('includes mode in join message when provided', async () => {
+    await renderWithRouteState({ convId: 'pair-route-id', exerciseId: 7, mode: 'navigator' });
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'join', mode: 'navigator' })
+    );
+  });
+});
+
 describe('PairCodingView — history_snapshot seeds code panel', () => {
   beforeEach(() => {
     mockSend.mockClear();
@@ -168,7 +210,7 @@ describe('PairCodingView — Leave Exercise', () => {
     await user.click(screen.getByRole('button', { name: /leave exercise/i }));
     window.removeEventListener('aibil:navigate', listener);
     expect(events).toHaveLength(1);
-    expect(events[0].detail).toBe('user-home');
+    expect(events[0].detail.route).toBe('user-home');
   });
 });
 
@@ -377,7 +419,7 @@ describe('PairCodingView — End Session button', () => {
     await user.click(screen.getByRole('button', { name: /end session/i }));
     window.removeEventListener('aibil:navigate', listener);
     expect(events).toHaveLength(1);
-    expect(events[0].detail).toBe('user-home');
+    expect(events[0].detail.route).toBe('user-home');
   });
 });
 
