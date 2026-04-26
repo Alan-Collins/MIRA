@@ -33,29 +33,75 @@ AIBiL Learn is an educational web app where students practice CS concepts by int
 
 ### Communication Flow
 
-Browser (React/Vite) <-> WebSocket (`/ws`) <-> FastAPI backend <-> Claude API (async anthropic SDK)
+```
+Browser (React/Vite) <-> WebSocket (`/ws`)   <-> FastAPI backend <-> Claude API (async anthropic SDK)
+                     <-> HTTP REST endpoints  <-> FastAPI backend <-> SQLite
+```
 
-Messages are JSON objects over WebSocket defined in `backend/src/aibil/ws/protocol.py` (pydantic) and mirrored in `frontend/src/lib/protocol.ts` (TypeScript discriminated unions). Session routing uses `conv_id`; supervisor sessions carry a `parent_conv_id` FK linking them to their parent main session. Conversation history is persisted in SQLite and replayed to the client on reconnect via `history_snapshot`.
+WebSocket messages are JSON objects defined in `backend/src/aibil/ws/protocol.py` (Pydantic) and mirrored in `frontend/src/lib/protocol.ts` (TypeScript discriminated unions). Session routing uses `conv_id`; supervisor sessions carry a `parent_conv_id` FK. Conversation history is persisted in SQLite and replayed to the client on reconnect via `history_snapshot`.
+
+HTTP endpoints handle auth (JWT tokens), exercise/user CRUD, conversation metadata, manager stats, system config, and data export. The token is passed in the `Authorization` header for HTTP and as a `?token=` query param for WebSocket. Two roles exist: `user` (student) and `manager` (admin).
 
 ### Structure
 
-`backend/src/aibil/` — FastAPI app, WS handler, personas, LLM client, subprocess runner, SQLite storage, orchestration layer.
-`frontend/src/` — React 19 + Vite + TypeScript; three-panel layout (code/diff, terminal, chat) with a popup supervisor chat window.
+**Backend** `backend/src/aibil/`
+- `server.py` — FastAPI app, lifespan (wires all services into `app.state`), mounts 9 routers
+- `config.py` — Settings (env vars: `ANTHROPIC_API_KEY`, `JWT_SECRET`, `MODEL`, DB path, prompts dir)
+- `auth/` — JWT tokens, bcrypt passwords, `require_auth`/`require_role` deps, user CRUD routes
+- `ws/` — WebSocket route (`/ws`), connection manager (conv_id → sockets), frame dispatcher
+- `orchestration/chat_service.py` — Core turn cycle: history fetch → LLM → persist → emit; handles all four persona kinds and the summarization pipeline trigger
+- `personas/` — `student`, `pair_coder`, `supervisor`, `supervisor_standalone`; `registry.py` maps conv_id prefix → persona kind; `prompt_loader.py` loads and renders `docs/prompts/*.md` templates
+- `exercise/` — Exercise CRUD routes; `Exercise` dataclass with `kind`, `mode`, `competence`, `starter_code`, `allow_student_reset`, `is_active`
+- `conversations/` — `GET /conversations` (list by kind), `PATCH /conversations/{conv_id}` (title rename)
+- `manager/` — `config_routes.py` (system config key-value store), `stats_routes.py` (usage summary + per-user detail), `user_routes.py` (role updates, learning profile view)
+- `summarization/summarizer.py` — Three-step pipeline: summarize session → merge per-persona profile → rebuild unified profile
+- `storage/` — `sqlite.py` (async SQLite repo), `schema.sql` (auto-created on first connect), `exercise_repository.py`, `config_repository.py`, `profile_repository.py` (learning profiles + session summaries)
+- `llm/anthropic_client.py` — Thin `AsyncAnthropic` wrapper; per-call model/max_tokens overrides driven by system config
+- `execution/subprocess_runner.py` — Python/Bash code runner in a temp dir, 10 s timeout
+- `export/` — ZIP builder; `GET /export/me` (own data), `GET /export/all` (manager, all users)
+
+**Frontend** `frontend/src/`
+- `App.tsx` — Custom event-based router (`aibil:navigate`); no React Router library
+- `views/` — `LoginView`, `UserHomeView`, `ManagerHomeView`, `MainView` (TA office hours), `PairCodingView`, `SupervisorStandaloneView`, `SupervisorView` (popup), `ExerciseConfigView`, `UserManagementView`, `SystemConfigView`, `ReportingView`, `SettingsView`
+- `hooks/useWebSocket.ts` — WebSocket with 3 s auto-reconnect; token passed as URL query param
+- `hooks/useChatHistory.ts` — Chat message state; `seedFromHistory`, `appendUniqueSystem`
+- `lib/protocol.ts` — TypeScript discriminated unions mirroring `ws/protocol.py`
+- `lib/auth.ts` — localStorage token/role/username helpers
+- `lib/convId.ts` — Per-exercise localStorage session IDs; keyed by `{exerciseId}_{updatedAt}` to detect exercise updates
+- `lib/navigate.ts` — `navigate(route)` dispatches `aibil:navigate` custom event
+- `components/` — `TopBar`, `ManagerBanner`, `code/` (CodePanel, EditableCodePanel, DiffView, SourceView), `chat/` (ChatPanel, MessageList, MessageBubble, ChatInput), `terminal/TerminalPanel`, `supervisor/` (SupervisorButton, ConversationSidebar)
+- `styles/` — Per-view CSS files all imported in `index.css`; design tokens in `tokens.css`
 
 ### Learning Profile Markers
 
 Prompt templates in `docs/prompts/` (`summarize_session.md`, `merge_persona.md`, `merge_unified.md`) use markers like `[MASTERED]`, `[PARTIAL: ...]`, `[MISCONCEPTION: ...]`, `[INTRODUCED]`, `[REGRESSION]`, `[ANCHOR: ...]`, `[PERSONA_ERROR: ...]`, `[USER_ERROR: ...]`, etc. All three templates depend on these markers — do not change marker names or format without updating all three.
 
-## Design Roadmap
+## Current State
 
-Only the TA office hours scenario is implemented. The full application is described in `docs/Roadmap.md` and includes:
+All planned roadmap items are implemented (261 backend tests, 329 frontend tests passing).
 
-- **User components**: TA office hours, pair coding, supervisor standalone chat
-- **Manager components**: exercise configuration, system-wide settings, reporting/statistics
-- **Infrastructure**: user authentication, manager/user roles, Docker-based code execution
-- **Learning profile pipeline**: summarize session → merge into per-persona profile → merge into unified cross-persona profile. Prompt templates are in `docs/prompts/`.
+**User components (all implemented):**
+- TA Office Hours — student AI persona, read-only code panel, popup supervisor
+- Pair Coding — AI pair partner (driver/navigator/competence modes), editable code, run button
+- Supervisor Chat — standalone multi-conversation chat, sidebar with history, auto-title
 
-See `docs/plan.md` for the full design spec and `docs/open_questions.md` for unsettled design choices.
+**Manager components (all implemented):**
+- Exercise Configuration — create/edit/activate/deactivate exercises per scenario kind
+- User Management — create/delete users, assign roles
+- System Configuration — per-persona model selection, max_tokens, allow_registration
+- Reporting & Statistics — session/message counts by kind and by user; learning profile viewer
+
+**Infrastructure (all implemented):**
+- JWT authentication, manager/user roles, manager impersonation of user view
+- Learning profile pipeline: summarize session → merge per-persona profile → merge unified profile
+- Session archiving (exercise updates, student reset, end session)
+- Data export (ZIP) for users and managers
+
+**Not yet implemented (future work):**
+- Docker-based code execution (currently subprocess; see `docs/open_questions.md`)
+- See `docs/open_questions.md` for other unresolved design decisions (container strategy, summary compression, SLM vs LLM trade-offs, etc.)
+
+See `docs/plan.md` for the original design spec.
 
 ## Testing Policy
 
@@ -138,5 +184,5 @@ All pages must follow the design system documented in `docs/style-guide.md`. Key
 ## Key Conventions
 
 - AI persona configs go in dedicated prompt files (`docs/prompts/`), not inline in code
-- All user-facing interfaces use WebSocket messaging
-- Code execution must run in Docker containers, not on the host
+- Real-time chat and code execution use WebSocket; auth, exercise/user CRUD, stats, and export use HTTP REST
+- Code execution currently uses subprocess (`execution/subprocess_runner.py`); Docker migration is planned but not yet implemented
