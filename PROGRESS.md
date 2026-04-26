@@ -363,9 +363,55 @@ See `docs/change_tracking/step5/fix_summary.md` for full details.
 - Full backend suite: **261 passed** (no regressions)
 - Full frontend suite: **329 passed** (no regressions)
 
+### Multi-Exercise Selection with Per-Topic Personas ✅
+
+Students now navigate through an exercise list before reaching the chat, enabling multiple exercises to be active simultaneously.
+
+**Navigation flow:**
+```
+UserHomeView → ExerciseListView → PersonaSelectView → MainView (TA)
+UserHomeView → ExerciseListView → ModeSelectView   → PairCodingView (Pair)
+```
+
+**Backend**
+- DB migration: `persona_names TEXT` column on `exercises` table
+- `Exercise` dataclass + all SELECT queries include `persona_names`
+- `ExerciseRepository.activate(exercise_id)` — only activates target, does NOT deactivate others
+- `ExerciseRepository.list_active_by_kind(kind)` — returns all active exercises for a kind
+- `ExerciseResponse` includes `persona_names`; auto-assigned from 26-name pool when topics are created/updated
+- `GET /exercises/active-list?kind=` endpoint (student auth) returns all active exercises
+- `JoinMessage` gains `exercise_id`, `topic_index`, `mode` fields
+- `student.format_topics(exercise, topic_index)` — returns a single topic when `topic_index` is given
+- `ChatService.on_join` reads `exercise_id`, `topic_index`, `mode` from join message; stores in per-session dicts
+- `ChatService.on_chat_message` passes `topic_index` to `format_topics` for student persona
+
+**Frontend**
+- `navigate(route, state?)` now carries route state; App.tsx parses and routes it
+- `convId.ts`: `getOrCreateConvIdForPersona` / `freshConvIdForPersona` (key: exerciseId × topicIndex); `getOrCreateConvIdForPair` / `freshConvIdForPair` (key: exerciseId × mode)
+- `ExerciseListView`: fetches `GET /exercises/active-list` and shows cards; empty state message
+- `PersonaSelectView`: splits topics/persona_names by newline into one card per topic with name
+- `ModeSelectView`: Driver and Navigator cards
+- `UserHomeView`: TA and Pair cards always active, navigate directly to `exercise-list`
+- `MainView` / `PairCodingView`: accept optional `routeState` prop; use provided convId directly (no fetch); include `exercise_id` / `topic_index` / `mode` in join message
+- `ExerciseConfigView`: shows assigned persona names for TA exercises; `persona_names` field in Exercise type
+- `protocol.ts`: `exercise_id`, `topic_index`, `mode` added to `JoinMessage`
+
+**Tests**
+- 8 new backend tests: `list_active_by_kind`, `activate` (non-deactivating), `persona_names` persistence
+- ~12 new exercise routes tests: `/active-list`, persona name assignment, activate second keeps first active
+- 8 new `test_student_persona.py` tests: `format_topics` with/without `topic_index`
+- 10 new `test_chat_service_exercise_join.py` tests: exercise routing, topic_index usage
+- New frontend views fully tested (ExerciseListView, PersonaSelectView, ModeSelectView)
+- Updated UserHomeView tests: always-active cards, exercise-list navigation
+- New MainView routeState tests (4): convId from state, exercise_id/topic_index in join, allow_student_reset
+- New PairCodingView routeState tests (3): convId from state, exercise_id/mode in join
+- Full backend suite: **319 passed**
+- Full frontend suite: **381 passed**
+
 ## Current Task 🔄
-(none — Step 7c complete)
+(none — multi-exercise selection complete)
 
 ## Next Tasks 📋
 
-- Step 8 (Roadmap): User authentication, Docker-based code execution, or next roadmap item
+- See `docs/open_questions.md` for unresolved design decisions
+- Docker-based code execution (currently subprocess)
