@@ -180,7 +180,7 @@ def test_activate_exercise_success(client: TestClient):
     assert resp.json()["is_active"] is True
 
 
-def test_activate_deactivates_previous(client: TestClient):
+def test_activate_second_exercise_keeps_first_active(client: TestClient):
     token = _manager_token(client)
     ex1_id = client.post(
         "/exercises",
@@ -197,10 +197,12 @@ def test_activate_deactivates_previous(client: TestClient):
     client.post(f"/exercises/{ex2_id}/activate", headers={"Authorization": f"Bearer {token}"})
 
     active_resp = client.get(
-        "/exercises/active?kind=ta_office_hours",
+        "/exercises/active-list?kind=ta_office_hours",
         headers={"Authorization": f"Bearer {token}"},
     )
-    assert active_resp.json()["id"] == ex2_id
+    active_ids = {e["id"] for e in active_resp.json()}
+    assert ex1_id in active_ids
+    assert ex2_id in active_ids
 
 
 def test_activate_exercise_not_found(client: TestClient):
@@ -362,6 +364,175 @@ def test_deactivate_exercise_not_found(client: TestClient):
 def test_deactivate_exercise_unauthenticated(client: TestClient):
     resp = client.post("/exercises/1/deactivate")
     assert resp.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# GET /exercises/active-list?kind=... (any authenticated user) — NEW
+# ---------------------------------------------------------------------------
+
+def test_active_list_returns_all_active_exercises(client: TestClient):
+    token = _manager_token(client)
+    ids = []
+    for i in range(3):
+        resp = client.post(
+            "/exercises",
+            json={"kind": "ta_office_hours", "title": f"Ex{i}"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        ids.append(resp.json()["id"])
+    client.post(f"/exercises/{ids[0]}/activate", headers={"Authorization": f"Bearer {token}"})
+    client.post(f"/exercises/{ids[1]}/activate", headers={"Authorization": f"Bearer {token}"})
+
+    resp = client.get(
+        "/exercises/active-list?kind=ta_office_hours",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    active_ids = {e["id"] for e in resp.json()}
+    assert ids[0] in active_ids
+    assert ids[1] in active_ids
+    assert ids[2] not in active_ids
+
+
+def test_active_list_accessible_by_regular_user(client: TestClient):
+    token = _user_token(client)
+    resp = client.get(
+        "/exercises/active-list?kind=ta_office_hours",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+
+
+def test_active_list_requires_auth(client: TestClient):
+    resp = client.get("/exercises/active-list?kind=ta_office_hours")
+    assert resp.status_code == 401
+
+
+def test_active_list_empty_when_none_active(client: TestClient):
+    token = _manager_token(client)
+    resp = client.get(
+        "/exercises/active-list?kind=ta_office_hours",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json() == []
+
+
+# ---------------------------------------------------------------------------
+# persona_names auto-assignment — NEW
+# ---------------------------------------------------------------------------
+
+def test_create_exercise_assigns_persona_names_when_topics_given(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "Ex", "topics": "Lists\nTuples\nDicts"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["persona_names"] is not None
+    names = [n.strip() for n in data["persona_names"].split("\n") if n.strip()]
+    assert len(names) == 3
+
+
+def test_create_exercise_no_persona_names_when_no_topics(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "Ex"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 201
+    assert resp.json()["persona_names"] is None
+
+
+def test_update_topics_reassigns_persona_names(client: TestClient):
+    token = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "Ex", "topics": "Lists\nTuples"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["id"]
+
+    resp = client.put(
+        f"/exercises/{ex_id}",
+        json={"topics": "Lists\nTuples\nDicts"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["persona_names"] is not None
+    names = [n.strip() for n in data["persona_names"].split("\n") if n.strip()]
+    assert len(names) == 3
+
+
+def test_update_without_topics_preserves_persona_names(client: TestClient):
+    token = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "Ex", "topics": "Lists\nTuples"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["id"]
+    original_names = client.get(
+        "/exercises?kind=ta_office_hours",
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()[0]["persona_names"]
+
+    resp = client.put(
+        f"/exercises/{ex_id}",
+        json={"title": "Updated Title"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.json()["persona_names"] == original_names
+
+
+def test_persona_names_from_pool(client: TestClient):
+    """Names assigned are from the defined name pool."""
+    _NAME_POOL = {
+        "Alistair", "Kai", "Jaideep", "Hailan", "Claire", "Aisha", "Taira", "Bairu",
+        "Maiko", "Abigail", "Rosaida", "Jaime", "Jaira", "Jairo", "Raid", "Naim",
+        "Jai", "Jaimal", "Zain", "Baicheng", "Kaijun", "Daiki", "Naito", "Mailo",
+        "Shai", "Nairi",
+    }
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "Ex", "topics": "A\nB\nC"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    names = [n.strip() for n in resp.json()["persona_names"].split("\n") if n.strip()]
+    for name in names:
+        assert name in _NAME_POOL
+
+
+# ---------------------------------------------------------------------------
+# activate does not deactivate others — NEW
+# ---------------------------------------------------------------------------
+
+def test_activate_does_not_deactivate_others(client: TestClient):
+    token = _manager_token(client)
+    ex1_id = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "Ex1"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["id"]
+    ex2_id = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "Ex2"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["id"]
+
+    client.post(f"/exercises/{ex1_id}/activate", headers={"Authorization": f"Bearer {token}"})
+    client.post(f"/exercises/{ex2_id}/activate", headers={"Authorization": f"Bearer {token}"})
+
+    resp = client.get(
+        "/exercises/active-list?kind=ta_office_hours",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    active_ids = {e["id"] for e in resp.json()}
+    assert ex1_id in active_ids
+    assert ex2_id in active_ids
 
 
 def test_deactivate_exercise_non_manager(client: TestClient):

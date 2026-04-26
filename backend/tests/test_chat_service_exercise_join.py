@@ -1,0 +1,291 @@
+"""Chat service — exercise_id/topic_index routing in on_join and on_chat_message."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+
+from aibil.orchestration.chat_service import ChatService
+from aibil.personas.prompt_loader import PromptLoader
+from aibil.personas.registry import build_default_registry
+from aibil.storage.base import Message, Session
+from aibil.storage.exercise_repository import Exercise
+from aibil.ws.connection_manager import ConnectionManager
+
+PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _ta_exercise(exercise_id: int = 1, topics: str = "Lists\nTuples\nDicts") -> Exercise:
+    return Exercise(
+        id=exercise_id,
+        kind="ta_office_hours",
+        title="Test TA Exercise",
+        description=None,
+        manager_prompt=None,
+        topics=topics,
+        is_active=True,
+        created_at="t",
+        updated_at="t",
+    )
+
+
+class FakeRepo:
+    def __init__(self) -> None:
+        self._sessions: dict[str, Session] = {}
+        self._messages: dict[str, list[Message]] = {}
+
+    async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None):
+        s = Session(conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id, created_at="t")
+        self._sessions[conv_id] = s
+        return s
+
+    async def get_session(self, conv_id):
+        return self._sessions.get(conv_id)
+
+    async def list_messages(self, conv_id):
+        return list(self._messages.get(conv_id, []))
+
+    async def append_message(self, conv_id, role, content, hidden=False):
+        m = Message(role=role, content=content, ts="t", hidden=hidden)
+        self._messages.setdefault(conv_id, []).append(m)
+        return m
+
+    async def clear_messages(self, conv_id): pass
+    async def save_code_snapshot(self, conv_id, language, content): pass
+    async def get_code_snapshot(self, conv_id): return None
+    async def set_session_exercise(self, conv_id, exercise_id): pass
+    async def archive_session(self, conv_id, reason): pass
+    async def get_active_sessions_for_exercise(self, exercise_id): return []
+    async def list_conversations(self, kind, user_id): return []
+    async def set_conversation_title(self, conv_id, title): pass
+    async def update_conversation_title(self, conv_id, title, user_id): return False
+
+
+class FakeExerciseRepo:
+    def __init__(self, exercises: dict[int, Exercise]) -> None:
+        self._exercises = exercises
+        self.get_calls: list[int] = []
+        self.get_active_calls: list[str] = []
+
+    async def get(self, exercise_id: int) -> Exercise | None:
+        self.get_calls.append(exercise_id)
+        return self._exercises.get(exercise_id)
+
+    async def get_active(self, kind: str) -> Exercise | None:
+        self.get_active_calls.append(kind)
+        return None
+
+
+class FakeWS:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
+    async def send_json(self, data: dict[str, Any]) -> None:
+        self.sent.append(data)
+
+
+def _make_service(
+    exercise_repo: FakeExerciseRepo | None = None,
+    llm_reply: str = "{}",
+) -> tuple[ChatService, FakeRepo, FakeWS, AsyncMock]:
+    repo = FakeRepo()
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value=llm_reply)
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=None,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+        exercise_repo=exercise_repo,
+    )
+    ws = FakeWS()
+    return service, repo, ws, llm
+
+
+# ---------------------------------------------------------------------------
+# on_join: exercise_id routing
+# ---------------------------------------------------------------------------
+
+
+async def test_on_join_uses_exercise_id_from_join_message():
+    """When exercise_id is given, get() is called rather than get_active()."""
+    ex = _ta_exercise(exercise_id=42)
+    exercise_repo = FakeExerciseRepo({42: ex})
+    service, _, ws, _ = _make_service(exercise_repo)
+
+    await service.on_join(
+        conv_id="office_hours-abc",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id=None,
+        ws=ws,
+        exercise_id=42,
+        topic_index=None,
+        mode=None,
+    )
+
+    assert 42 in exercise_repo.get_calls
+    assert "ta_office_hours" not in exercise_repo.get_active_calls
+    assert service._session_exercise["office_hours-abc"] is ex
+
+
+async def test_on_join_falls_back_to_get_active_when_no_exercise_id():
+    """When exercise_id is None, get_active() is called as before."""
+    exercise_repo = FakeExerciseRepo({})
+    service, _, ws, _ = _make_service(exercise_repo)
+
+    await service.on_join(
+        conv_id="office_hours-abc",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id=None,
+        ws=ws,
+        exercise_id=None,
+        topic_index=None,
+        mode=None,
+    )
+
+    assert "ta_office_hours" in exercise_repo.get_active_calls
+
+
+async def test_on_join_stores_topic_index():
+    """topic_index from join message is stored for use in subsequent chat messages."""
+    ex = _ta_exercise(exercise_id=1)
+    exercise_repo = FakeExerciseRepo({1: ex})
+    service, _, ws, _ = _make_service(exercise_repo)
+
+    await service.on_join(
+        conv_id="office_hours-abc",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id=None,
+        ws=ws,
+        exercise_id=1,
+        topic_index=2,
+        mode=None,
+    )
+
+    assert service._session_topic_index["office_hours-abc"] == 2
+
+
+async def test_on_join_stores_none_topic_index_when_not_given():
+    exercise_repo = FakeExerciseRepo({})
+    service, _, ws, _ = _make_service(exercise_repo)
+
+    await service.on_join(
+        conv_id="office_hours-abc",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id=None,
+        ws=ws,
+        exercise_id=None,
+        topic_index=None,
+        mode=None,
+    )
+
+    assert service._session_topic_index.get("office_hours-abc") is None
+
+
+# ---------------------------------------------------------------------------
+# on_join: mode stored for pair_coder
+# ---------------------------------------------------------------------------
+
+
+async def test_on_join_stores_mode_for_pair_coder():
+    """mode from join message is stored for pair coder sessions."""
+    exercise_repo = FakeExerciseRepo({})
+    service, _, ws, _ = _make_service(exercise_repo)
+
+    await service.on_join(
+        conv_id="pair-abc",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id=None,
+        ws=ws,
+        exercise_id=None,
+        topic_index=None,
+        mode="navigator",
+    )
+
+    assert service._session_mode.get("pair-abc") == "navigator"
+
+
+async def test_on_join_mode_none_when_not_given():
+    exercise_repo = FakeExerciseRepo({})
+    service, _, ws, _ = _make_service(exercise_repo)
+
+    await service.on_join(
+        conv_id="pair-abc",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id=None,
+        ws=ws,
+        exercise_id=None,
+        topic_index=None,
+        mode=None,
+    )
+
+    assert service._session_mode.get("pair-abc") is None
+
+
+# ---------------------------------------------------------------------------
+# on_chat_message: topic_index used in system prompt
+# ---------------------------------------------------------------------------
+
+
+async def test_on_chat_message_student_uses_topic_index():
+    """Student prompt contains only the topic at topic_index, not all topics."""
+    topics_str = "Lists\nTuples\nDicts"
+    ex = _ta_exercise(exercise_id=1, topics=topics_str)
+    exercise_repo = FakeExerciseRepo({1: ex})
+    llm_reply = '{"response_message": "I need help", "code": {"language": "none", "content": "", "args": ""}}'
+    service, repo, ws, llm = _make_service(exercise_repo, llm_reply)
+    service._conns.register("office_hours-abc", ws)
+
+    # Seed messages so auto-greeting is not triggered
+    await repo.ensure_session("office_hours-abc", kind="student")
+    await repo.append_message("office_hours-abc", "user", "Hi, how can I help?", hidden=True)
+    await repo.append_message("office_hours-abc", "assistant", llm_reply)
+
+    # Set session state as if on_join was already called with topic_index=1
+    service._session_exercise["office_hours-abc"] = ex
+    service._session_topic_index["office_hours-abc"] = 1  # "Tuples"
+
+    await service.on_chat_message(conv_id="office_hours-abc", content="Hello")
+
+    system_prompt = llm.complete.call_args.kwargs["system"]
+    assert "Tuples" in system_prompt
+    assert "Lists" not in system_prompt
+    assert "Dicts" not in system_prompt
+
+
+async def test_on_chat_message_student_no_topic_index_uses_all_topics():
+    """Without a topic_index, student prompt includes all topics."""
+    topics_str = "Lists\nTuples\nDicts"
+    ex = _ta_exercise(exercise_id=1, topics=topics_str)
+    exercise_repo = FakeExerciseRepo({1: ex})
+    llm_reply = '{"response_message": "Hi", "code": {"language": "none", "content": "", "args": ""}}'
+    service, repo, ws, llm = _make_service(exercise_repo, llm_reply)
+    service._conns.register("office_hours-abc", ws)
+
+    await repo.ensure_session("office_hours-abc", kind="student")
+    await repo.append_message("office_hours-abc", "user", "Hi, how can I help?", hidden=True)
+    await repo.append_message("office_hours-abc", "assistant", llm_reply)
+
+    service._session_exercise["office_hours-abc"] = ex
+    service._session_topic_index["office_hours-abc"] = None
+
+    await service.on_chat_message(conv_id="office_hours-abc", content="Hello")
+
+    system_prompt = llm.complete.call_args.kwargs["system"]
+    assert "Lists" in system_prompt
+    assert "Tuples" in system_prompt
+    assert "Dicts" in system_prompt

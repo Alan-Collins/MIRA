@@ -51,6 +51,7 @@ class SqliteRepository:
             "ALTER TABLE exercises ADD COLUMN allow_student_reset INTEGER DEFAULT 1",
             "ALTER TABLE sessions ADD COLUMN conversation_title TEXT",
             "ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE exercises ADD COLUMN persona_names TEXT",
         ]:
             try:
                 await self._db.execute(stmt)

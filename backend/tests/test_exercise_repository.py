@@ -165,3 +165,81 @@ async def test_delete_removes_exercise(repo: ExerciseRepository):
 
 async def test_delete_nonexistent_is_silent(repo: ExerciseRepository):
     await repo.delete(9999)
+
+
+# ---------------------------------------------------------------------------
+# activate / list_active_by_kind (multi-active support)
+# ---------------------------------------------------------------------------
+
+async def test_activate_makes_exercise_active(repo: ExerciseRepository):
+    ex = await repo.create(kind="ta_office_hours", title="Ex")
+    await repo.activate(ex.id)
+    fetched = await repo.get(ex.id)
+    assert fetched is not None
+    assert fetched.is_active is True
+
+
+async def test_activate_does_not_deactivate_others(repo: ExerciseRepository):
+    ex1 = await repo.create(kind="ta_office_hours", title="Ex1")
+    ex2 = await repo.create(kind="ta_office_hours", title="Ex2")
+    await repo.activate(ex1.id)
+    await repo.activate(ex2.id)
+    ex1_fetched = await repo.get(ex1.id)
+    ex2_fetched = await repo.get(ex2.id)
+    assert ex1_fetched is not None and ex1_fetched.is_active is True
+    assert ex2_fetched is not None and ex2_fetched.is_active is True
+
+
+async def test_list_active_by_kind_returns_multiple(repo: ExerciseRepository):
+    ex1 = await repo.create(kind="ta_office_hours", title="Ex1")
+    ex2 = await repo.create(kind="ta_office_hours", title="Ex2")
+    ex3 = await repo.create(kind="ta_office_hours", title="Ex3")
+    await repo.activate(ex1.id)
+    await repo.activate(ex2.id)
+    results = await repo.list_active_by_kind("ta_office_hours")
+    ids = {r.id for r in results}
+    assert ex1.id in ids
+    assert ex2.id in ids
+    assert ex3.id not in ids
+
+
+async def test_list_active_by_kind_excludes_other_kinds(repo: ExerciseRepository):
+    ta = await repo.create(kind="ta_office_hours", title="TA")
+    pc = await repo.create(kind="pair_coding", title="PC")
+    await repo.activate(ta.id)
+    await repo.activate(pc.id)
+    results = await repo.list_active_by_kind("ta_office_hours")
+    ids = {r.id for r in results}
+    assert ta.id in ids
+    assert pc.id not in ids
+
+
+async def test_list_active_by_kind_empty_when_none_active(repo: ExerciseRepository):
+    await repo.create(kind="ta_office_hours", title="Inactive")
+    results = await repo.list_active_by_kind("ta_office_hours")
+    assert results == []
+
+
+# ---------------------------------------------------------------------------
+# persona_names field
+# ---------------------------------------------------------------------------
+
+async def test_create_with_persona_names(repo: ExerciseRepository):
+    ex = await repo.create(kind="ta_office_hours", title="Ex", topics="A\nB", persona_names="Alex\nJordan")
+    fetched = await repo.get(ex.id)
+    assert fetched is not None
+    assert fetched.persona_names == "Alex\nJordan"
+
+
+async def test_update_persona_names(repo: ExerciseRepository):
+    ex = await repo.create(kind="ta_office_hours", title="Ex", topics="A\nB")
+    updated = await repo.update(ex.id, persona_names="Alex\nJordan")
+    assert updated.persona_names == "Alex\nJordan"
+    fetched = await repo.get(ex.id)
+    assert fetched is not None
+    assert fetched.persona_names == "Alex\nJordan"
+
+
+async def test_persona_names_defaults_to_none(repo: ExerciseRepository):
+    ex = await repo.create(kind="ta_office_hours", title="Ex")
+    assert ex.persona_names is None

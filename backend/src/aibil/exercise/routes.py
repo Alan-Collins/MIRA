@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
@@ -10,6 +12,24 @@ from ..auth.models import User
 from ..storage.exercise_repository import Exercise
 
 router = APIRouter(prefix="/exercises")
+
+_NAME_POOL = [
+    "Alistair", "Kai", "Jaideep", "Hailan", "Claire", "Aisha", "Taira", "Bairu",
+    "Maiko", "Abigail", "Rosaida", "Jaime", "Jaira", "Jairo", "Raid", "Naim",
+    "Jai", "Jaimal", "Zain", "Baicheng", "Kaijun", "Daiki", "Naito", "Mailo",
+    "Shai", "Nairi",
+]
+
+
+def _assign_persona_names(topics: str | None) -> str | None:
+    if not topics:
+        return None
+    lines = [t.strip() for t in topics.split("\n") if t.strip()]
+    if not lines:
+        return None
+    pool = list(_NAME_POOL)
+    random.shuffle(pool)
+    return "\n".join(pool[:len(lines)])
 
 
 class ExerciseResponse(BaseModel):
@@ -27,6 +47,7 @@ class ExerciseResponse(BaseModel):
     starter_code: str | None = None
     starter_code_language: str | None = None
     allow_student_reset: bool = True
+    persona_names: str | None = None
 
     @classmethod
     def from_exercise(cls, ex: Exercise) -> "ExerciseResponse":
@@ -45,6 +66,7 @@ class ExerciseResponse(BaseModel):
             starter_code=ex.starter_code,
             starter_code_language=ex.starter_code_language,
             allow_student_reset=ex.allow_student_reset,
+            persona_names=ex.persona_names,
         )
 
 
@@ -85,6 +107,17 @@ def _chat_service(request: Request):
     return request.app.state.chat_service
 
 
+@router.get("/active-list", response_model=list[ExerciseResponse])
+async def list_active_exercises(
+    kind: str,
+    request: Request,
+    _user: User = Depends(require_auth),
+) -> list[ExerciseResponse]:
+    repo = _exercise_repo(request)
+    exercises = await repo.list_active_by_kind(kind)
+    return [ExerciseResponse.from_exercise(ex) for ex in exercises]
+
+
 @router.post("", status_code=201, response_model=ExerciseResponse)
 async def create_exercise(
     body: CreateExerciseRequest,
@@ -103,6 +136,7 @@ async def create_exercise(
         starter_code=body.starter_code,
         starter_code_language=body.starter_code_language,
         allow_student_reset=body.allow_student_reset,
+        persona_names=_assign_persona_names(body.topics),
     )
     return ExerciseResponse.from_exercise(ex)
 
@@ -143,6 +177,8 @@ async def update_exercise(
     if existing is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
     fields = body.model_dump(exclude_unset=True)
+    if "topics" in fields:
+        fields["persona_names"] = _assign_persona_names(fields["topics"])
     ex = await repo.update(exercise_id, **fields)
     conv_repo = _conv_repo(request)
     sessions = await conv_repo.get_active_sessions_for_exercise(exercise_id)
@@ -176,7 +212,7 @@ async def activate_exercise(
     existing = await repo.get(exercise_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
-    await repo.set_active(exercise_id, existing.kind)
+    await repo.activate(exercise_id)
     ex = await repo.get(exercise_id)
     assert ex is not None
     return ExerciseResponse.from_exercise(ex)
