@@ -338,7 +338,7 @@ describe('MainView — Leave Exercise', () => {
     expect(screen.getByRole('button', { name: /leave exercise/i })).toBeInTheDocument();
   });
 
-  it('clicking Leave Exercise dispatches aibil:navigate with user-home', async () => {
+  it('clicking Leave Exercise navigates to user-home when no routeState exercise', async () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
@@ -348,6 +348,22 @@ describe('MainView — Leave Exercise', () => {
     window.removeEventListener('aibil:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('user-home');
+  });
+
+  it('clicking Leave Exercise navigates to persona-select when routeState has exercise', async () => {
+    const user = userEvent.setup();
+    const exercise = { id: 5, kind: 'ta_office_hours', title: 'My Exercise', topics: 'Topic A', persona_names: 'Alice', updated_at: '2026-01-01T00:00:00Z', allow_student_reset: true };
+    const events: CustomEvent[] = [];
+    const listener = (e: Event) => events.push(e as CustomEvent);
+    window.addEventListener('aibil:navigate', listener);
+    const { MainView } = await import('./MainView');
+    render(<MainView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicIndex: 0, exercise }} />);
+    await waitFor(() => screen.getByRole('textbox'));
+    await user.click(screen.getByRole('button', { name: /leave exercise/i }));
+    window.removeEventListener('aibil:navigate', listener);
+    expect(events).toHaveLength(1);
+    expect(events[0].detail.route).toBe('persona-select');
+    expect(events[0].detail.state.exercise).toEqual(exercise);
   });
 });
 
@@ -526,7 +542,7 @@ describe('MainView — End Session button', () => {
     );
   });
 
-  it('End Session button navigates to user-home', async () => {
+  it('End Session button navigates to user-home when no routeState exercise', async () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
@@ -536,5 +552,22 @@ describe('MainView — End Session button', () => {
     window.removeEventListener('aibil:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('user-home');
+  });
+
+  it('End Session button navigates to persona-select when routeState has exercise', async () => {
+    const user = userEvent.setup();
+    const exercise = { id: 5, kind: 'ta_office_hours', title: 'My Exercise', topics: 'Topic A', persona_names: 'Alice', updated_at: '2026-01-01T00:00:00Z', allow_student_reset: true };
+    const events: CustomEvent[] = [];
+    const listener = (e: Event) => events.push(e as CustomEvent);
+    window.addEventListener('aibil:navigate', listener);
+    const { MainView } = await import('./MainView');
+    render(<MainView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicIndex: 0, exercise }} />);
+    await waitFor(() => screen.getByRole('textbox'));
+    mockSend.mockClear();
+    await user.click(screen.getByRole('button', { name: /end session/i }));
+    window.removeEventListener('aibil:navigate', listener);
+    expect(events).toHaveLength(1);
+    expect(events[0].detail.route).toBe('persona-select');
+    expect(events[0].detail.state.exercise).toEqual(exercise);
   });
 });

@@ -198,7 +198,7 @@ export function PairCodingView({ routeState }: Props) {
           </div>
         </div>
       )}
-      <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={() => navigate('user-home')}>
+      <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={() => navigate('exercise-list', { kind: 'pair_coding' })}>
         <button
           className="btn-secondary start-again-btn"
           onClick={handleStartAgain}
@@ -208,7 +208,7 @@ export function PairCodingView({ routeState }: Props) {
         <button className="btn-primary run-code-btn" onClick={handleRunCode}>Run</button>
         <button
           className="btn-danger"
-          onClick={() => { send({ type: 'end_session', conv_id: convId }); navigate('user-home'); }}
+          onClick={() => { send({ type: 'end_session', conv_id: convId }); navigate('exercise-list', { kind: 'pair_coding' }); }}
         >End Session</button>
       </TopBar>
       <div className="main">

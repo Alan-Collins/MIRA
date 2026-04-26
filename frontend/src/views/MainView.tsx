@@ -20,7 +20,7 @@ type RouteState = {
   exerciseId?: number;
   topicIndex?: number;
   convId?: string;
-  exercise?: { allow_student_reset?: boolean };
+  exercise?: { allow_student_reset?: boolean; id?: number; [key: string]: unknown };
 };
 
 type Props = {
@@ -37,6 +37,14 @@ async function fetchActiveExercise(): Promise<Exercise | null> {
 }
 
 export function MainView({ routeState }: Props) {
+  function handleLeave() {
+    if (routeState?.exercise?.id != null) {
+      navigate('persona-select', { exercise: routeState.exercise });
+    } else {
+      navigate('user-home');
+    }
+  }
+
   const hasRouteConvId = Boolean(routeState?.convId);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'no-exercise'>(
     hasRouteConvId ? 'ready' : 'loading'
@@ -216,7 +224,7 @@ export function MainView({ routeState }: Props) {
           </div>
         </div>
       )}
-      <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={() => navigate('user-home')}>
+      <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={handleLeave}>
         <button
           className="clear-chat-btn"
           onClick={handleClearChat}
@@ -225,7 +233,7 @@ export function MainView({ routeState }: Props) {
         >Clear chat</button>
         <button
           className="btn-danger"
-          onClick={() => { send({ type: 'end_session', conv_id: convId }); navigate('user-home'); }}
+          onClick={() => { send({ type: 'end_session', conv_id: convId }); handleLeave(); }}
         >End Session</button>
       </TopBar>
       <div className="main">

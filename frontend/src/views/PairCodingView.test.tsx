@@ -201,7 +201,7 @@ describe('PairCodingView — Leave Exercise', () => {
     expect(screen.getByRole('button', { name: /leave exercise/i })).toBeInTheDocument();
   });
 
-  it('clicking Leave Exercise dispatches aibil:navigate with user-home', async () => {
+  it('clicking Leave Exercise navigates to exercise-list for pair_coding', async () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
@@ -210,7 +210,8 @@ describe('PairCodingView — Leave Exercise', () => {
     await user.click(screen.getByRole('button', { name: /leave exercise/i }));
     window.removeEventListener('aibil:navigate', listener);
     expect(events).toHaveLength(1);
-    expect(events[0].detail.route).toBe('user-home');
+    expect(events[0].detail.route).toBe('exercise-list');
+    expect(events[0].detail.state).toEqual({ kind: 'pair_coding' });
   });
 });
 
@@ -410,7 +411,7 @@ describe('PairCodingView — End Session button', () => {
     );
   });
 
-  it('End Session button navigates to user-home', async () => {
+  it('End Session button navigates to exercise-list for pair_coding', async () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
@@ -419,7 +420,8 @@ describe('PairCodingView — End Session button', () => {
     await user.click(screen.getByRole('button', { name: /end session/i }));
     window.removeEventListener('aibil:navigate', listener);
     expect(events).toHaveLength(1);
-    expect(events[0].detail.route).toBe('user-home');
+    expect(events[0].detail.route).toBe('exercise-list');
+    expect(events[0].detail.state).toEqual({ kind: 'pair_coding' });
   });
 });
 
