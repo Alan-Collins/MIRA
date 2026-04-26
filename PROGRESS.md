@@ -430,6 +430,43 @@ Three bugs in the multi-exercise / per-topic persona feature were fixed followin
 - Full backend suite: **321 passed**
 - Full frontend suite: **387 passed**
 
+### Supervisor-Created Custom Exercises ✅
+
+Students can now ask the standalone supervisor to create custom exercises tailored to their individual learning gaps. The supervisor AI calls a `create_exercise` tool, the exercise is stored user-scoped in the database, and it appears in the student's exercise list with a "✦ Custom" badge. Managers see a reporting table of all custom exercises created across users.
+
+**Backend**
+- DB migration: `created_by_user_id TEXT` and `target_user_id TEXT` columns on `exercises`
+- `Exercise` dataclass updated with the two new fields; `CustomExerciseRecord` dataclass for manager report
+- `ExerciseRepository.create_user_exercise()` — inserts a user-scoped exercise (always active; no global single-active constraint)
+- `ExerciseRepository.list_active_by_kind(kind, user_id=None)` — now accepts `user_id`; returns global active exercises UNION user-scoped exercises for that user
+- `ExerciseRepository.list_all_custom_exercises()` — returns all user-scoped exercises with an `interacted` bool (JOIN on sessions)
+- `ExerciseRepository.set_active()` — only deactivates global (manager-created) exercises, never user-scoped ones
+- `AnthropicClient.complete_with_tools(*, system, messages, tools, tool_executor, ...)` — new method implementing the standard Claude tool-use loop (calls API → executes tools → repeats until text response)
+- `protocol.py` — `ExerciseCreated` server→client message type added
+- `ChatService`: `_session_user_id` dict to cache user_id per supervisor_standalone session; `CREATE_EXERCISE_TOOL` constant; `supervisor_standalone` branch in `on_chat_message` replaced `complete()` with `complete_with_tools()` + `_exercise_tool_executor` that creates the exercise, broadcasts `ExerciseCreated`, and returns a tool result string
+- `GET /exercises/active-list` — now extracts `user_id` from JWT and passes it to `list_active_by_kind`
+- `ExerciseResponse` — includes `created_by_user_id` and `target_user_id` fields
+- `GET /exercises/custom-report` — new manager-only endpoint returning `CustomExerciseReportItem` list (date, kind, mode, user, interacted, details)
+- `docs/prompts/supervisor_standalone_persona.md` — added `## Creating custom exercises` section documenting the tool, when to use it, and exercise types
+
+**Frontend**
+- `protocol.ts` — `ExerciseCreated` type added to `ServerMessage` union
+- `SupervisorStandaloneView.tsx` — handles `exercise_created` message: increments `aibil:new_exercise_badge` in localStorage, appends a system message with the exercise title
+- `UserHomeView.tsx` — reads badge count from localStorage on mount; renders a red count badge on both exercise navigation cards when count > 0
+- `ExerciseListView.tsx` — clears `aibil:new_exercise_badge` on mount; renders `✦ Custom` badge on cards where `created_by_user_id` is set
+- `ReportingView.tsx` — "Custom Exercises" table section (Date, Type, Mode, User, Interacted, Details) above the by-user table; fetches `GET /exercises/custom-report`
+- `exercise-list.css` — `.card__title-row`, `.exercise-badge--custom`, `.exercise-badge--new` styles
+
+**Tests**
+- 8 new backend tests: `test_exercise_repository.py` (create_user_exercise, list_active_by_kind user-scoped filtering, list_all_custom_exercises)
+- 3 new `test_anthropic_client.py` tests: complete_with_tools loop, no-tool path, tool_result pass-through
+- 2 new `test_chat_service_supervisor.py` tests: tool creates exercise + broadcasts ExerciseCreated; graceful error handling
+- Updated `test_auto_title.py` (6 tests): mock `complete_with_tools` for chat reply, `complete` for auto-title
+- 3 new `ExerciseListView.test.tsx` tests: custom badge, no badge for global exercises, clears localStorage badge
+- 2 new `UserHomeView.test.tsx` tests: badge shown when localStorage count > 0, absent when 0
+- Full backend suite: **335 passed**
+- Full frontend suite: **394 passed**
+
 ## Current Task 🔄
 (none)
 

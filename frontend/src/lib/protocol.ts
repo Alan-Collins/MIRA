@@ -112,6 +112,14 @@ export interface ExerciseReset {
   message: string;
 }
 
+export interface ExerciseCreated {
+  type: 'exercise_created';
+  conv_id: string;
+  exercise_id: number;
+  title: string;
+  kind: string;
+}
+
 export type ServerMessage =
   | HistorySnapshot
   | ServerChatMessage
@@ -121,4 +129,5 @@ export type ServerMessage =
   | TerminalClear
   | CodeClear
   | SystemMessage
-  | ExerciseReset;
+  | ExerciseReset
+  | ExerciseCreated;

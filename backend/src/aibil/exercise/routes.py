@@ -48,6 +48,8 @@ class ExerciseResponse(BaseModel):
     starter_code_language: str | None = None
     allow_student_reset: bool = True
     persona_names: str | None = None
+    created_by_user_id: str | None = None
+    target_user_id: str | None = None
 
     @classmethod
     def from_exercise(cls, ex: Exercise) -> "ExerciseResponse":
@@ -67,7 +69,19 @@ class ExerciseResponse(BaseModel):
             starter_code_language=ex.starter_code_language,
             allow_student_reset=ex.allow_student_reset,
             persona_names=ex.persona_names,
+            created_by_user_id=ex.created_by_user_id,
+            target_user_id=ex.target_user_id,
         )
+
+
+class CustomExerciseReportItem(BaseModel):
+    exercise_id: int
+    created_at: str
+    kind: str
+    mode: str | None
+    user_id: str
+    interacted: bool
+    details: str | None
 
 
 class CreateExerciseRequest(BaseModel):
@@ -111,11 +125,37 @@ def _chat_service(request: Request):
 async def list_active_exercises(
     kind: str,
     request: Request,
-    _user: User = Depends(require_auth),
+    user: User = Depends(require_auth),
 ) -> list[ExerciseResponse]:
     repo = _exercise_repo(request)
-    exercises = await repo.list_active_by_kind(kind)
+    exercises = await repo.list_active_by_kind(kind, user_id=user.username)
     return [ExerciseResponse.from_exercise(ex) for ex in exercises]
+
+
+@router.get("/custom-report", response_model=list[CustomExerciseReportItem])
+async def list_custom_exercises(
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[CustomExerciseReportItem]:
+    repo = _exercise_repo(request)
+    records = await repo.list_all_custom_exercises()
+    result = []
+    for r in records:
+        ex = r.exercise
+        if ex.kind == "ta_office_hours":
+            details = ex.topics
+        else:
+            details = ex.description
+        result.append(CustomExerciseReportItem(
+            exercise_id=ex.id,
+            created_at=ex.created_at,
+            kind=ex.kind,
+            mode=ex.mode,
+            user_id=ex.target_user_id or "",
+            interacted=r.interacted,
+            details=details,
+        ))
+    return result
 
 
 @router.post("", status_code=201, response_model=ExerciseResponse)

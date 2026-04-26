@@ -12,6 +12,7 @@ import type { ConversationMeta } from '../components/supervisor/ConversationSide
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
+const NEW_EXERCISE_BADGE_KEY = 'aibil:new_exercise_badge';
 
 export function SupervisorStandaloneView() {
   const [conversations, setConversations] = useState<ConversationMeta[]>([]);
@@ -60,6 +61,12 @@ export function SupervisorStandaloneView() {
       case 'system':
         history.appendSystem(msg.content);
         break;
+      case 'exercise_created': {
+        const prev = parseInt(localStorage.getItem(NEW_EXERCISE_BADGE_KEY) ?? '0', 10);
+        localStorage.setItem(NEW_EXERCISE_BADGE_KEY, String((isNaN(prev) ? 0 : prev) + 1));
+        history.appendSystem(`✦ Exercise created: "${msg.title}". Find it in your Exercise Library on the home screen.`);
+        break;
+      }
       default:
         break;
     }

@@ -112,3 +112,34 @@ describe('ExerciseListView — fetch', () => {
     expect(url).toContain('kind=ta_office_hours');
   });
 });
+
+describe('ExerciseListView — custom exercises', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    localStorage.clear();
+  });
+
+  it('renders a custom badge on user-scoped exercises', async () => {
+    const customEx = { ...EXERCISE_1, created_by_user_id: 'alice', target_user_id: 'alice' };
+    mockFetch.mockReturnValueOnce(makeResponse([customEx]));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    expect(screen.getByText(/custom/i)).toBeInTheDocument();
+  });
+
+  it('does not render a custom badge on manager-created exercises', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([EXERCISE_1]));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    expect(screen.queryByText(/custom/i)).not.toBeInTheDocument();
+  });
+
+  it('clears the new-exercise badge from localStorage on mount', async () => {
+    localStorage.setItem('aibil:new_exercise_badge', '2');
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText(/no exercises/i));
+    expect(localStorage.getItem('aibil:new_exercise_badge')).toBeNull();
+  });
+});

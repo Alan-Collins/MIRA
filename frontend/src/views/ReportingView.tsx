@@ -15,6 +15,15 @@ type UserDetailResponse = {
 };
 type UserRecord = { id: number; username: string; role: string };
 type DetailTab = 'sessions' | 'profile';
+type CustomExerciseItem = {
+  exercise_id: number;
+  created_at: string;
+  kind: string;
+  mode: string | null;
+  user_id: string;
+  interacted: boolean;
+  details: string | null;
+};
 
 function authHeaders(): Record<string, string> {
   return { Authorization: `Bearer ${getToken()}` };
@@ -37,16 +46,19 @@ export function ReportingView() {
   const [detailTab, setDetailTab] = useState<DetailTab>('sessions');
   const [profileText, setProfileText] = useState<string | null | undefined>(undefined);
   const [profileLoading, setProfileLoading] = useState(false);
+  const [customExercises, setCustomExercises] = useState<CustomExerciseItem[]>([]);
 
   useEffect(() => {
     Promise.all([
       fetch('/manager/stats/summary', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/manager/users', { headers: authHeaders() }).then((r) => r.json()),
+      fetch('/exercises/custom-report', { headers: authHeaders() }).then((r) => r.json()),
     ])
-      .then(([summary, usersData]) => {
+      .then(([summary, usersData, customData]) => {
         setByKind(summary.by_kind ?? []);
         setByUser(summary.by_user ?? []);
         setUsers(usersData);
+        setCustomExercises(Array.isArray(customData) ? customData : []);
         setLoading(false);
       })
       .catch((e: Error) => {
@@ -135,6 +147,37 @@ export function ReportingView() {
                 <tr>
                   <td colSpan={3}>No data yet.</td>
                 </tr>
+              )}
+            </tbody>
+          </table>
+        </section>
+
+        <section className="reporting-section">
+          <h2>Custom Exercises</h2>
+          <table className="reporting-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Type</th>
+                <th>Mode</th>
+                <th>User</th>
+                <th>Interacted</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              {customExercises.map((row) => (
+                <tr key={row.exercise_id}>
+                  <td>{formatDate(row.created_at)}</td>
+                  <td>{row.kind === 'ta_office_hours' ? 'TA Office Hours' : 'Pair Coding'}</td>
+                  <td>{row.mode ?? '—'}</td>
+                  <td>{row.user_id}</td>
+                  <td>{row.interacted ? 'Yes' : 'No'}</td>
+                  <td>{row.details ?? '—'}</td>
+                </tr>
+              ))}
+              {customExercises.length === 0 && (
+                <tr><td colSpan={6}>No custom exercises yet.</td></tr>
               )}
             </tbody>
           </table>

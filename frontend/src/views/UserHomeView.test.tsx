@@ -83,6 +83,26 @@ describe('UserHomeView — card navigation', () => {
   });
 });
 
+describe('UserHomeView — new exercise badge', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    localStorage.clear();
+  });
+
+  it('shows a badge count on exercise cards when localStorage badge is set', async () => {
+    localStorage.setItem('aibil:new_exercise_badge', '1');
+    await renderView();
+    expect(screen.getAllByText('1').length).toBeGreaterThan(0);
+  });
+
+  it('does not show badge when localStorage count is 0 or absent', async () => {
+    await renderView();
+    // No element with badge count "1"
+    expect(screen.queryByTitle(/new exercise/i)).not.toBeInTheDocument();
+  });
+});
+
 describe('UserHomeView — impersonation banner', () => {
   beforeEach(() => {
     mockFetch.mockReset();

@@ -3,6 +3,8 @@ import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import '../styles/exercise-list.css';
 
+const NEW_EXERCISE_BADGE_KEY = 'aibil:new_exercise_badge';
+
 type Exercise = {
   id: number;
   kind: string;
@@ -13,6 +15,8 @@ type Exercise = {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+  created_by_user_id?: string | null;
+  target_user_id?: string | null;
   [key: string]: unknown;
 };
 
@@ -24,6 +28,7 @@ export function ExerciseListView({ kind }: Props) {
   const [exercises, setExercises] = useState<Exercise[] | null>(null);
 
   useEffect(() => {
+    localStorage.removeItem(NEW_EXERCISE_BADGE_KEY);
     const token = getToken();
     if (!token) return;
     fetch(`/exercises/active-list?kind=${kind}`, {
@@ -66,7 +71,12 @@ export function ExerciseListView({ kind }: Props) {
                 role="button"
                 onClick={() => handleExerciseClick(ex)}
               >
-                <h3>{ex.title}</h3>
+                <div className="card__title-row">
+                  <h3>{ex.title}</h3>
+                  {ex.created_by_user_id && (
+                    <span className="exercise-badge--custom">✦ Custom</span>
+                  )}
+                </div>
                 {ex.description && <p className="card__subtitle">{ex.description}</p>}
               </div>
             ))}

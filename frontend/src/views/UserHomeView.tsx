@@ -4,9 +4,15 @@ import { navigate } from '../lib/navigate';
 import { ManagerBanner } from '../components/ManagerBanner';
 
 const IMPERSONATING_KEY = 'aibil:impersonating';
+const NEW_EXERCISE_BADGE_KEY = 'aibil:new_exercise_badge';
 
 export function UserHomeView() {
   const [impersonating] = useState(() => sessionStorage.getItem(IMPERSONATING_KEY) === 'true');
+  const [newExerciseBadge] = useState(() => {
+    const raw = localStorage.getItem(NEW_EXERCISE_BADGE_KEY);
+    const n = raw ? parseInt(raw, 10) : 0;
+    return isNaN(n) || n <= 0 ? 0 : n;
+  });
 
   function handleReturnToManager() {
     sessionStorage.removeItem(IMPERSONATING_KEY);
@@ -41,7 +47,10 @@ export function UserHomeView() {
             role="button"
             onClick={() => navigate('exercise-list', { kind: 'ta_office_hours' })}
           >
-            <h3>TA Office Hours</h3>
+            <div className="card__title-row">
+              <h3>TA Office Hours</h3>
+              {newExerciseBadge > 0 && <span className="exercise-badge--new">{newExerciseBadge}</span>}
+            </div>
             <p>Practice explaining concepts to an AI student in an office hours role playing exercise.</p>
           </div>
 
@@ -50,7 +59,10 @@ export function UserHomeView() {
             role="button"
             onClick={() => navigate('exercise-list', { kind: 'pair_coding' })}
           >
-            <h3>Pair Coding</h3>
+            <div className="card__title-row">
+              <h3>Pair Coding</h3>
+              {newExerciseBadge > 0 && <span className="exercise-badge--new">{newExerciseBadge}</span>}
+            </div>
             <p>Work through coding problems with an AI pair programmer.</p>
           </div>
 
