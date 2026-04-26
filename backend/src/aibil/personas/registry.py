@@ -18,7 +18,7 @@ class PersonaRegistry:
 
 
 def kind_for_conv_id(conv_id: str) -> str:
-    if conv_id.startswith("main"):
+    if conv_id.startswith("office_hours"):
         return "student"
     if conv_id.startswith("supervisor-standalone"):
         return "supervisor_standalone"

@@ -174,5 +174,5 @@ class Summarizer:
             return "HUMAN USER" if role == "user" else "AI PERSONA"
 
         return "\n\n".join(
-            f"{_label(msg.role)}: {msg.content}" for msg in messages
+            f"{_label(msg.role)}: {msg.content}" for msg in messages if not msg.hidden
         )

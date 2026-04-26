@@ -8,7 +8,7 @@ const STORAGE_KEYS: Record<Kind, string> = {
 };
 
 const PREFIXES: Record<Kind, string> = {
-  ta_office_hours: 'main',
+  ta_office_hours: 'office_hours',
   pair_coding: 'pair',
 };
 

@@ -27,10 +27,10 @@ from aibil.ws.protocol import (
 @pytest.mark.parametrize(
     "model",
     [
-        JoinMessage(conv_id="main-a", is_popup=False),
-        JoinMessage(conv_id="supervisor-x", is_popup=True, parent_conv_id="main-a"),
-        ClientChatMessage(conv_id="main-a", content="hi"),
-        ChatCleared(conv_id="main-a"),
+        JoinMessage(conv_id="office_hours-a", is_popup=False),
+        JoinMessage(conv_id="supervisor-x", is_popup=True, parent_conv_id="office_hours-a"),
+        ClientChatMessage(conv_id="office_hours-a", content="hi"),
+        ChatCleared(conv_id="office_hours-a"),
     ],
 )
 def test_client_messages_round_trip(model) -> None:
@@ -43,10 +43,10 @@ def test_client_messages_round_trip(model) -> None:
     "model",
     [
         HistorySnapshot(
-            conv_id="main-a",
+            conv_id="office_hours-a",
             messages=[HistoryMessage(role="user", content="hi", ts="2026-04-17T00:00:00+00:00")],
         ),
-        ServerChatMessage(conv_id="main-a", sender="Student", content="hello"),
+        ServerChatMessage(conv_id="office_hours-a", sender="Student", content="hello"),
         CodeUpdate(filename="question.py", language="python", content="print('ok')"),
         DiffUpdate(
             filename="question.py",

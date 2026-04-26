@@ -50,6 +50,7 @@ class SqliteRepository:
             "ALTER TABLE sessions ADD COLUMN archive_reason TEXT",
             "ALTER TABLE exercises ADD COLUMN allow_student_reset INTEGER DEFAULT 1",
             "ALTER TABLE sessions ADD COLUMN conversation_title TEXT",
+            "ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0",
         ]:
             try:
                 await self._db.execute(stmt)
@@ -146,20 +147,20 @@ class SqliteRepository:
 
     async def list_messages(self, conv_id: str) -> list[Message]:
         async with self._conn.execute(
-            "SELECT role, content, ts FROM messages WHERE conv_id = ? ORDER BY id",
+            "SELECT role, content, ts, hidden FROM messages WHERE conv_id = ? ORDER BY id",
             (conv_id,),
         ) as cur:
             rows = await cur.fetchall()
-        return [Message(role=r[0], content=r[1], ts=r[2]) for r in rows]
+        return [Message(role=r[0], content=r[1], ts=r[2], hidden=bool(r[3])) for r in rows]
 
-    async def append_message(self, conv_id: str, role: str, content: str) -> Message:
+    async def append_message(self, conv_id: str, role: str, content: str, hidden: bool = False) -> Message:
         ts = _now_iso()
         await self._conn.execute(
-            "INSERT INTO messages (conv_id, role, content, ts) VALUES (?, ?, ?, ?)",
-            (conv_id, role, content, ts),
+            "INSERT INTO messages (conv_id, role, content, ts, hidden) VALUES (?, ?, ?, ?, ?)",
+            (conv_id, role, content, ts, int(hidden)),
         )
         await self._conn.commit()
-        return Message(role=role, content=content, ts=ts)
+        return Message(role=role, content=content, ts=ts, hidden=hidden)
 
     async def clear_messages(self, conv_id: str) -> None:
         await self._conn.execute("DELETE FROM messages WHERE conv_id = ?", (conv_id,))

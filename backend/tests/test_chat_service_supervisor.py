@@ -107,7 +107,7 @@ async def test_supervisor_on_join_injects_unified_profile_into_system_prompt() -
     await service.on_join(
         conv_id="supervisor-abc",
         is_popup=True,
-        parent_conv_id="main-abc",
+        parent_conv_id="office_hours-abc",
         user_id="alice",
         ws=ws,
     )
@@ -133,7 +133,7 @@ async def test_supervisor_on_join_no_injection_when_profile_missing() -> None:
     await service.on_join(
         conv_id="supervisor-abc",
         is_popup=True,
-        parent_conv_id="main-abc",
+        parent_conv_id="office_hours-abc",
         user_id="alice",
         ws=ws,
     )

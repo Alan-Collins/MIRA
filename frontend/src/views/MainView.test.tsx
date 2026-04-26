@@ -35,8 +35,8 @@ vi.mock('../hooks/useWebSocket', () => ({
 const mockWasUpdated = vi.fn((_a: unknown, _b: unknown) => false);
 
 vi.mock('../lib/convId', () => ({
-  getOrCreateConvId: () => 'main-test-id',
-  freshConvId: () => 'main-test-id-fresh',
+  getOrCreateConvId: () => 'office_hours-test-id',
+  freshConvId: () => 'office_hours-test-id-fresh',
   exerciseWasUpdatedSinceLastSession: (a: unknown, b: unknown) => mockWasUpdated(a, b),
   getSupervisorConvId: () => 'supervisor-test-id',
 }));
@@ -95,7 +95,7 @@ describe('MainView — protocol dispatch', () => {
   it('history_snapshot with matching conv_id seeds the chat history', async () => {
     await renderMainView();
     injectMessage(
-      makeHistorySnapshot('main-test-id', [
+      makeHistorySnapshot('office_hours-test-id', [
         makeHistoryMessage({ role: 'assistant', content: 'Seeded message' }),
       ])
     );
@@ -114,7 +114,7 @@ describe('MainView — protocol dispatch', () => {
 
   it('chat_message with matching conv_id appends a peer bubble', async () => {
     await renderMainView();
-    injectMessage(makeServerChatMessage({ conv_id: 'main-test-id', content: 'Hi from peer' }));
+    injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'Hi from peer' }));
     expect(screen.getByText('Hi from peer')).toBeInTheDocument();
   });
 
@@ -165,7 +165,7 @@ describe('MainView — protocol dispatch', () => {
   it('join is not re-sent when a chat_message arrives and causes a re-render', async () => {
     await renderMainView();
     const joinsAfterMount = mockSend.mock.calls.filter((c) => c[0].type === 'join').length;
-    injectMessage(makeServerChatMessage({ conv_id: 'main-test-id', content: 'Hi' }));
+    injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'Hi' }));
     const joinsAfterMessage = mockSend.mock.calls.filter((c) => c[0].type === 'join').length;
     expect(joinsAfterMessage).toBe(joinsAfterMount);
   });
@@ -181,7 +181,7 @@ describe('MainView — join on open', () => {
   it('sends a join message when WebSocket opens', async () => {
     await renderMainView();
     expect(mockSend).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'join', conv_id: 'main-test-id', is_popup: false })
+      expect.objectContaining({ type: 'join', conv_id: 'office_hours-test-id', is_popup: false })
     );
   });
 });
@@ -206,7 +206,7 @@ describe('MainView — handleSend', () => {
     mockSend.mockClear(); // clear the join message
     await user.type(screen.getByRole('textbox'), 'test msg{Enter}');
     expect(mockSend).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'chat_message', conv_id: 'main-test-id', content: 'test msg' })
+      expect.objectContaining({ type: 'chat_message', conv_id: 'office_hours-test-id', content: 'test msg' })
     );
   });
 });
@@ -223,12 +223,12 @@ describe('MainView — handleClearChat', () => {
     vi.stubGlobal('confirm', () => true);
     await renderMainView();
     mockFetch.mockReturnValueOnce(makeExerciseResponse());
-    injectMessage(makeServerChatMessage({ conv_id: 'main-test-id', content: 'some message' }));
+    injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'some message' }));
     mockSend.mockClear();
     await user.click(screen.getByText('Clear chat'));
     await waitFor(() =>
       expect(mockSend).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'archive_session', conv_id: 'main-test-id', reason: 'student_reset' })
+        expect.objectContaining({ type: 'archive_session', conv_id: 'office_hours-test-id', reason: 'student_reset' })
       )
     );
     vi.unstubAllGlobals();
@@ -243,7 +243,7 @@ describe('MainView — handleClearChat', () => {
     await user.click(screen.getByText('Clear chat'));
     await waitFor(() =>
       expect(mockSend).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'join', conv_id: 'main-test-id-fresh' })
+        expect.objectContaining({ type: 'join', conv_id: 'office_hours-test-id-fresh' })
       )
     );
     vi.unstubAllGlobals();
@@ -254,7 +254,7 @@ describe('MainView — handleClearChat', () => {
     vi.stubGlobal('confirm', () => true);
     await renderMainView();
     mockFetch.mockReturnValueOnce(makeExerciseResponse());
-    injectMessage(makeServerChatMessage({ conv_id: 'main-test-id', content: 'should be gone' }));
+    injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'should be gone' }));
     expect(screen.getByText('should be gone')).toBeInTheDocument();
     await user.click(screen.getByText('Clear chat'));
     await waitFor(() =>
@@ -267,7 +267,7 @@ describe('MainView — handleClearChat', () => {
     const user = userEvent.setup();
     vi.stubGlobal('confirm', () => false);
     await renderMainView();
-    injectMessage(makeServerChatMessage({ conv_id: 'main-test-id', content: 'keep this' }));
+    injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'keep this' }));
     mockSend.mockClear();
     await user.click(screen.getByText('Clear chat'));
     expect(mockSend).not.toHaveBeenCalled();
@@ -323,7 +323,7 @@ describe('MainView — openSupervisor', () => {
       expect.any(String)
     );
     expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('supervisor-test-id');
-    expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('main-test-id');
+    expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('office_hours-test-id');
   });
 
   it('alerts the user if window.open returns null (popup blocked)', async () => {
@@ -472,7 +472,7 @@ describe('MainView — End Session button', () => {
     mockSend.mockClear();
     await user.click(screen.getByRole('button', { name: /end session/i }));
     expect(mockSend).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'end_session', conv_id: 'main-test-id' })
+      expect.objectContaining({ type: 'end_session', conv_id: 'office_hours-test-id' })
     );
   });
 

@@ -16,9 +16,9 @@ describe('getOrCreateConvId — ta_office_hours', () => {
     localStorage.clear();
   });
 
-  it('returns a string starting with "main-"', async () => {
+  it('returns a string starting with "office_hours-"', async () => {
     const { getOrCreateConvId } = await import('./convId');
-    expect(getOrCreateConvId('ta_office_hours', EX_V1)).toMatch(/^main-/);
+    expect(getOrCreateConvId('ta_office_hours', EX_V1)).toMatch(/^office_hours-/);
   });
 
   it('returns the same conv_id on repeated calls for the same exercise version', async () => {
@@ -95,9 +95,9 @@ describe('freshConvId', () => {
     expect(restored).toBe(fresh);
   });
 
-  it('returns a string starting with "main-" for ta_office_hours', async () => {
+  it('returns a string starting with "office_hours-" for ta_office_hours', async () => {
     const { freshConvId } = await import('./convId');
-    expect(freshConvId('ta_office_hours', EX_V1)).toMatch(/^main-/);
+    expect(freshConvId('ta_office_hours', EX_V1)).toMatch(/^office_hours-/);
   });
 
   it('returns a string starting with "pair-" for pair_coding', async () => {

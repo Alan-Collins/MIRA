@@ -140,32 +140,32 @@ def _make_service(
 
 async def test_on_chat_cleared_does_not_delete_messages() -> None:
     service, repo, ws = _make_service()
-    service._conns.register("main-abc", ws)
+    service._conns.register("office_hours-abc", ws)
     # Pre-load a message
-    await repo.append_message("main-abc", "user", "hello")
+    await repo.append_message("office_hours-abc", "user", "hello")
 
-    await service.on_chat_cleared(conv_id="main-abc")
+    await service.on_chat_cleared(conv_id="office_hours-abc")
 
     # Messages must still be in the DB (not deleted)
-    msgs = await repo.list_messages("main-abc")
+    msgs = await repo.list_messages("office_hours-abc")
     assert len(msgs) == 1
     assert msgs[0].content == "hello"
 
 
 async def test_on_chat_cleared_archives_with_student_reset_reason() -> None:
     service, repo, ws = _make_service()
-    service._conns.register("main-abc", ws)
+    service._conns.register("office_hours-abc", ws)
 
-    await service.on_chat_cleared(conv_id="main-abc")
+    await service.on_chat_cleared(conv_id="office_hours-abc")
 
-    assert repo._archived.get("main-abc") == "student_reset"
+    assert repo._archived.get("office_hours-abc") == "student_reset"
 
 
 async def test_on_chat_cleared_still_emits_terminal_clear() -> None:
     service, repo, ws = _make_service()
-    service._conns.register("main-abc", ws)
+    service._conns.register("office_hours-abc", ws)
 
-    await service.on_chat_cleared(conv_id="main-abc")
+    await service.on_chat_cleared(conv_id="office_hours-abc")
 
     types = [m["type"] for m in ws.sent]
     assert "terminal_clear" in types
@@ -173,9 +173,9 @@ async def test_on_chat_cleared_still_emits_terminal_clear() -> None:
 
 async def test_on_chat_cleared_still_emits_code_clear() -> None:
     service, repo, ws = _make_service()
-    service._conns.register("main-abc", ws)
+    service._conns.register("office_hours-abc", ws)
 
-    await service.on_chat_cleared(conv_id="main-abc")
+    await service.on_chat_cleared(conv_id="office_hours-abc")
 
     types = [m["type"] for m in ws.sent]
     assert "code_clear" in types
@@ -190,9 +190,9 @@ async def test_on_join_sets_exercise_id_for_student_session() -> None:
     ex = _make_exercise(kind="ta_office_hours", exercise_id=3)
     service, repo, ws = _make_service(exercises={"ta_office_hours": ex})
 
-    await service.on_join(conv_id="main-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="office_hours-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
 
-    assert repo._exercise_ids.get("main-abc") == 3
+    assert repo._exercise_ids.get("office_hours-abc") == 3
 
 
 async def test_on_join_sets_exercise_id_for_pair_coder_session() -> None:
@@ -207,9 +207,9 @@ async def test_on_join_sets_exercise_id_for_pair_coder_session() -> None:
 async def test_on_join_does_not_set_exercise_id_when_no_active_exercise() -> None:
     service, repo, ws = _make_service(exercises={"ta_office_hours": None})
 
-    await service.on_join(conv_id="main-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="office_hours-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
 
-    assert "main-abc" not in repo._exercise_ids
+    assert "office_hours-abc" not in repo._exercise_ids
 
 
 # ---------------------------------------------------------------------------
@@ -220,36 +220,36 @@ async def test_on_join_does_not_set_exercise_id_when_no_active_exercise() -> Non
 async def test_on_archive_session_archives_the_session() -> None:
     service, repo, ws = _make_service()
     # Pre-populate in-memory state
-    service._code_state["main-abc"] = ("python", "x = 1")
-    service._session_exercise["main-abc"] = None
+    service._code_state["office_hours-abc"] = ("python", "x = 1")
+    service._session_exercise["office_hours-abc"] = None
 
-    await service.on_archive_session(conv_id="main-abc", reason="exercise_reset")
+    await service.on_archive_session(conv_id="office_hours-abc", reason="exercise_reset")
 
-    assert repo._archived.get("main-abc") == "exercise_reset"
+    assert repo._archived.get("office_hours-abc") == "exercise_reset"
 
 
 async def test_on_archive_session_removes_code_state() -> None:
     service, repo, ws = _make_service()
-    service._code_state["main-abc"] = ("python", "x = 1")
-    service._session_exercise["main-abc"] = None
+    service._code_state["office_hours-abc"] = ("python", "x = 1")
+    service._session_exercise["office_hours-abc"] = None
 
-    await service.on_archive_session(conv_id="main-abc", reason="exercise_reset")
+    await service.on_archive_session(conv_id="office_hours-abc", reason="exercise_reset")
 
-    assert "main-abc" not in service._code_state
+    assert "office_hours-abc" not in service._code_state
 
 
 async def test_on_archive_session_removes_session_exercise() -> None:
     service, repo, ws = _make_service()
-    service._code_state["main-abc"] = ("python", "x = 1")
-    service._session_exercise["main-abc"] = None
+    service._code_state["office_hours-abc"] = ("python", "x = 1")
+    service._session_exercise["office_hours-abc"] = None
 
-    await service.on_archive_session(conv_id="main-abc", reason="exercise_reset")
+    await service.on_archive_session(conv_id="office_hours-abc", reason="exercise_reset")
 
-    assert "main-abc" not in service._session_exercise
+    assert "office_hours-abc" not in service._session_exercise
 
 
 async def test_on_archive_session_safe_when_no_in_memory_state() -> None:
     service, repo, ws = _make_service()
     # No prior state for this conv_id — should not raise
-    await service.on_archive_session(conv_id="main-xyz", reason="student_reset")
-    assert repo._archived.get("main-xyz") == "student_reset"
+    await service.on_archive_session(conv_id="office_hours-xyz", reason="student_reset")
+    assert repo._archived.get("office_hours-xyz") == "student_reset"

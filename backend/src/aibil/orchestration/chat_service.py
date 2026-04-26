@@ -124,9 +124,14 @@ class ChatService:
             messages=[
                 HistoryMessage(role=m.role, content=_display_content(kind, m), ts=m.ts)
                 for m in stored
+                if not m.hidden
             ],
         )
         await ws.send_json(snapshot.model_dump())
+
+        if kind == "student" and not stored:
+            asyncio.create_task(self._send_auto_greeting(conv_id))
+
         if kind == "pair_coder":
             exercise = self._session_exercise.get(conv_id)
             snapshot = await self._repo.get_code_snapshot(conv_id)
@@ -377,6 +382,26 @@ class ChatService:
         except Exception:
             logger.exception("auto-title generation failed for %s", conv_id)
 
+    # ---- Auto-greeting -----------------------------------------------------
+
+    async def _send_auto_greeting(self, conv_id: str) -> None:
+        greeting = "Hi, how can I help?"
+        await self._repo.append_message(conv_id, "user", greeting, hidden=True)
+        persona = self._personas.resolve(conv_id)
+        exercise = self._session_exercise.get(conv_id)
+        system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise))
+        if exercise and exercise.manager_prompt:
+            system += f"\n\n{exercise.manager_prompt}"
+        raw = await self._llm.complete(
+            system=system,
+            messages=[{"role": "user", "content": greeting}],
+            output_config=STUDENT_OUTPUT_CONFIG,
+            model=await self._model_for("student_model"),
+            max_tokens=await self._max_tokens(),
+        )
+        await self._repo.append_message(conv_id, "assistant", raw)
+        await self._handle_student_reply(conv_id, raw)
+
     # ---- Supervisor transcript ---------------------------------------------
 
     async def _render_student_transcript(self, supervisor_conv_id: str) -> str:
@@ -408,6 +433,8 @@ def _display_content(kind: str, msg: Message) -> str:
 def _format_transcript(messages: list[Message]) -> str:
     blocks: list[str] = []
     for m in messages:
+        if m.hidden:
+            continue
         if m.role == "user":
             blocks.append(f"**Teaching Assistant:** {m.content}")
         elif m.role == "assistant":

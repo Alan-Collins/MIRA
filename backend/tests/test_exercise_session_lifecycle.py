@@ -112,8 +112,8 @@ def test_session_count_returns_count_for_active_sessions(client: TestClient):
     _activate_exercise(client, token, ex["id"])
 
     # Two students join
-    _join_ws(client, "main-student1", user_token)
-    _join_ws(client, "main-student2", user_token)
+    _join_ws(client, "office_hours-student1", user_token)
+    _join_ws(client, "office_hours-student2", user_token)
 
     resp = client.get(
         f"/exercises/{ex['id']}/session-count",
@@ -129,13 +129,13 @@ def test_session_count_excludes_archived_sessions(client: TestClient):
     ex = _create_exercise(client, token)
     _activate_exercise(client, token, ex["id"])
 
-    _join_ws(client, "main-archived", user_token)
+    _join_ws(client, "office_hours-archived", user_token)
 
     # Archive the session directly via WS
     with client.websocket_connect(f"/ws?token={user_token}") as ws:
-        ws.send_json({"type": "join", "conv_id": "main-archived", "is_popup": False})
+        ws.send_json({"type": "join", "conv_id": "office_hours-archived", "is_popup": False})
         ws.receive_json()  # history_snapshot
-        ws.send_json({"type": "archive_session", "conv_id": "main-archived", "reason": "test"})
+        ws.send_json({"type": "archive_session", "conv_id": "office_hours-archived", "reason": "test"})
 
     resp = client.get(
         f"/exercises/{ex['id']}/session-count",
@@ -176,7 +176,7 @@ def test_put_exercise_archives_active_sessions(client: TestClient):
     ex = _create_exercise(client, token)
     _activate_exercise(client, token, ex["id"])
 
-    _join_ws(client, "main-will-be-archived", user_token)
+    _join_ws(client, "office_hours-will-be-archived", user_token)
 
     # Verify session count is 1 before edit
     count_before = client.get(
@@ -302,9 +302,9 @@ def _make_service() -> tuple[ChatService, FakeRepo, ConnectionManager]:
 async def test_notify_exercise_reset_sends_to_matching_session() -> None:
     service, repo, conn_manager = _make_service()
     ws = FakeWS()
-    conn_manager.register("main-abc", ws)
+    conn_manager.register("office_hours-abc", ws)
     # Manually wire up the session exercise
-    service._session_exercise["main-abc"] = _make_exercise(exercise_id=1)
+    service._session_exercise["office_hours-abc"] = _make_exercise(exercise_id=1)
 
     await service.notify_exercise_reset(exercise_id=1)
 
@@ -315,8 +315,8 @@ async def test_notify_exercise_reset_sends_to_matching_session() -> None:
 async def test_notify_exercise_reset_message_has_expected_content() -> None:
     service, repo, conn_manager = _make_service()
     ws = FakeWS()
-    conn_manager.register("main-abc", ws)
-    service._session_exercise["main-abc"] = _make_exercise(exercise_id=1)
+    conn_manager.register("office_hours-abc", ws)
+    service._session_exercise["office_hours-abc"] = _make_exercise(exercise_id=1)
 
     await service.notify_exercise_reset(exercise_id=1)
 
@@ -329,8 +329,8 @@ async def test_notify_exercise_reset_message_has_expected_content() -> None:
 async def test_notify_exercise_reset_does_not_send_to_different_exercise() -> None:
     service, repo, conn_manager = _make_service()
     ws = FakeWS()
-    conn_manager.register("main-other", ws)
-    service._session_exercise["main-other"] = _make_exercise(exercise_id=2)
+    conn_manager.register("office_hours-other", ws)
+    service._session_exercise["office_hours-other"] = _make_exercise(exercise_id=2)
 
     await service.notify_exercise_reset(exercise_id=1)
 
@@ -341,8 +341,8 @@ async def test_notify_exercise_reset_does_not_send_to_different_exercise() -> No
 async def test_notify_exercise_reset_does_not_send_to_session_with_no_exercise() -> None:
     service, repo, conn_manager = _make_service()
     ws = FakeWS()
-    conn_manager.register("main-noex", ws)
-    service._session_exercise["main-noex"] = None
+    conn_manager.register("office_hours-noex", ws)
+    service._session_exercise["office_hours-noex"] = None
 
     await service.notify_exercise_reset(exercise_id=1)
 
@@ -353,12 +353,12 @@ async def test_notify_exercise_reset_does_not_send_to_session_with_no_exercise()
 async def test_notify_exercise_reset_sends_to_all_matching_sessions() -> None:
     service, repo, conn_manager = _make_service()
     ws1, ws2, ws3 = FakeWS(), FakeWS(), FakeWS()
-    conn_manager.register("main-s1", ws1)
-    conn_manager.register("main-s2", ws2)
-    conn_manager.register("main-s3", ws3)
-    service._session_exercise["main-s1"] = _make_exercise(exercise_id=1)
-    service._session_exercise["main-s2"] = _make_exercise(exercise_id=1)
-    service._session_exercise["main-s3"] = _make_exercise(exercise_id=2)
+    conn_manager.register("office_hours-s1", ws1)
+    conn_manager.register("office_hours-s2", ws2)
+    conn_manager.register("office_hours-s3", ws3)
+    service._session_exercise["office_hours-s1"] = _make_exercise(exercise_id=1)
+    service._session_exercise["office_hours-s2"] = _make_exercise(exercise_id=1)
+    service._session_exercise["office_hours-s3"] = _make_exercise(exercise_id=2)
 
     await service.notify_exercise_reset(exercise_id=1)
 

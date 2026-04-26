@@ -112,15 +112,15 @@ async def test_end_session_dispatch_uses_create_task() -> None:
     handler = WSHandler(chat_service=service, conn_manager=conn_manager)
 
     # Seed a student session with ≥3 user messages so eligibility passes.
-    repo._sessions["main-abc"] = Session(conv_id="main-abc", kind="student", created_at="t")
-    repo._messages["main-abc"] = [
+    repo._sessions["office_hours-abc"] = Session(conv_id="office_hours-abc", kind="student", created_at="t")
+    repo._messages["office_hours-abc"] = [
         Message(role="user", content=f"msg {i}", ts="t") for i in range(3)
     ]
     ws = FakeWS(summarizer=mock_summarizer)
 
     with patch("asyncio.create_task") as mock_create_task:
         mock_create_task.return_value = MagicMock()
-        await handler.dispatch(ws, {"type": "end_session", "conv_id": "main-abc"}, user_id="alice")
+        await handler.dispatch(ws, {"type": "end_session", "conv_id": "office_hours-abc"}, user_id="alice")
         mock_create_task.assert_called_once()
 
 
@@ -136,13 +136,13 @@ async def test_maybe_run_pipeline_skips_fewer_than_three_user_messages() -> None
     mock_summarizer = MockSummarizer()
 
     # 2 user messages — below the threshold.
-    repo._messages["main-abc"] = [
+    repo._messages["office_hours-abc"] = [
         Message(role="user", content="hi", ts="t"),
         Message(role="assistant", content="hello", ts="t"),
         Message(role="user", content="bye", ts="t"),
     ]
 
-    await service.maybe_run_pipeline("main-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("office_hours-abc", "alice", mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 0
 
@@ -178,12 +178,12 @@ async def test_maybe_run_pipeline_deduplicated_on_double_call() -> None:
     service, _ = _make_service(repo)
     mock_summarizer = MockSummarizer()
 
-    repo._sessions["main-abc"] = Session(conv_id="main-abc", kind="student", created_at="t")
-    repo._messages["main-abc"] = [
+    repo._sessions["office_hours-abc"] = Session(conv_id="office_hours-abc", kind="student", created_at="t")
+    repo._messages["office_hours-abc"] = [
         Message(role="user", content=f"msg {i}", ts="t") for i in range(3)
     ]
 
-    await service.maybe_run_pipeline("main-abc", "alice", mock_summarizer)
-    await service.maybe_run_pipeline("main-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("office_hours-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("office_hours-abc", "alice", mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 1
