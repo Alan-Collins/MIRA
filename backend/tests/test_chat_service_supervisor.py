@@ -142,3 +142,148 @@ async def test_supervisor_on_join_no_injection_when_profile_missing() -> None:
 
     system = service._llm.complete.call_args.kwargs["system"]
     assert "[CONVERSATION MEMORY]" not in system
+
+
+# ---------------------------------------------------------------------------
+# Supervisor standalone — exercise creation via tool_use
+# ---------------------------------------------------------------------------
+
+
+class FakeExerciseRepo:
+    def __init__(self) -> None:
+        self.created: list[dict] = []
+        self._next_id = 1
+
+    async def create_user_exercise(self, *, kind, title, description=None, topics=None,
+                                    mode=None, competence=None, starter_code=None,
+                                    starter_code_language=None, created_by_user_id, target_user_id):
+        from aibil.storage.exercise_repository import Exercise
+        ex = Exercise(
+            id=self._next_id,
+            kind=kind,
+            title=title,
+            description=description,
+            manager_prompt=None,
+            topics=topics,
+            is_active=True,
+            created_at="t",
+            updated_at="t",
+            mode=mode,
+            competence=competence,
+            starter_code=starter_code,
+            created_by_user_id=created_by_user_id,
+            target_user_id=target_user_id,
+        )
+        self._next_id += 1
+        self.created.append({"kind": kind, "title": title, "id": ex.id})
+        return ex
+
+
+class FakeLLMWithToolCall:
+    """LLM fake that invokes the tool_executor then returns a fixed reply."""
+
+    def __init__(self, tool_name: str, tool_input: dict, reply: str = "Exercise created!"):
+        self.tool_name = tool_name
+        self.tool_input = tool_input
+        self.reply = reply
+        self.complete = AsyncMock(return_value=reply)
+
+    async def complete_with_tools(self, *, system, messages, tools, tool_executor,
+                                   model=None, max_tokens=None):
+        await tool_executor(self.tool_name, self.tool_input)
+        return self.reply
+
+
+def _make_service_with_exercise_repo(exercise_repo):
+    repo = FakeRepo()
+    llm = FakeLLMWithToolCall(
+        tool_name="create_exercise",
+        tool_input={"kind": "ta_office_hours", "title": "Recursion Practice", "topics": "Recursion"},
+    )
+    conn_manager = ConnectionManager()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        exercise_repo=exercise_repo,
+    )
+    ws = FakeWS()
+    return service, repo, ws, llm
+
+
+async def test_supervisor_standalone_creates_exercise_via_tool() -> None:
+    """Supervisor standalone calls create_user_exercise and broadcasts ExerciseCreated."""
+    exercise_repo = FakeExerciseRepo()
+    service, repo, ws, llm = _make_service_with_exercise_repo(exercise_repo)
+    service._conns.register("supervisor-standalone-abc", ws)
+
+    await service.on_join(
+        conv_id="supervisor-standalone-abc",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="alice",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="supervisor-standalone-abc", content="make me an exercise")
+
+    # Exercise was created in the repo
+    assert len(exercise_repo.created) == 1
+    assert exercise_repo.created[0]["kind"] == "ta_office_hours"
+    assert exercise_repo.created[0]["title"] == "Recursion Practice"
+
+    # ExerciseCreated message was broadcast
+    exercise_created_msgs = [m for m in ws.sent if m.get("type") == "exercise_created"]
+    assert len(exercise_created_msgs) == 1
+    assert exercise_created_msgs[0]["title"] == "Recursion Practice"
+    assert exercise_created_msgs[0]["kind"] == "ta_office_hours"
+
+
+async def test_supervisor_standalone_tool_error_returns_gracefully() -> None:
+    """When exercise creation fails, the tool_executor returns an error string without raising."""
+
+    class FailingExerciseRepo:
+        async def create_user_exercise(self, **kwargs):
+            raise RuntimeError("DB error")
+
+    class FakeLLMCapturingToolResult:
+        def __init__(self):
+            self.tool_result: str | None = None
+            self.complete = AsyncMock(return_value="fallback")
+
+        async def complete_with_tools(self, *, system, messages, tools, tool_executor,
+                                       model=None, max_tokens=None):
+            self.tool_result = await tool_executor("create_exercise", {"kind": "ta_office_hours", "title": "Fail"})
+            return "I couldn't create the exercise due to an error."
+
+    exercise_repo = FailingExerciseRepo()
+    repo = FakeRepo()
+    llm = FakeLLMCapturingToolResult()
+    conn_manager = ConnectionManager()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        exercise_repo=exercise_repo,
+    )
+    ws = FakeWS()
+    service._conns.register("supervisor-standalone-err", ws)
+
+    await service.on_join(
+        conv_id="supervisor-standalone-err",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="alice",
+        ws=ws,
+    )
+    # Should not raise
+    await service.on_chat_message(conv_id="supervisor-standalone-err", content="make exercise")
+
+    # Error was captured in the tool result
+    assert llm.tool_result is not None
+    assert "error" in llm.tool_result.lower() or "failed" in llm.tool_result.lower()

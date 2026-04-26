@@ -124,7 +124,8 @@ async def test_auto_title_generated_after_first_exchange():
     await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
 
     llm = AsyncMock()
-    llm.complete.side_effect = ["Hello, how can I help?", "Learning Python"]
+    llm.complete_with_tools = AsyncMock(return_value="Hello, how can I help?")
+    llm.complete.side_effect = ["Learning Python"]
     service = _make_service(repo, llm)
 
     await service.on_chat_message(conv_id=conv_id, content="Hi there")
@@ -133,8 +134,9 @@ async def test_auto_title_generated_after_first_exchange():
     await asyncio.sleep(0.05)
 
     assert repo._titles.get(conv_id) == "Learning Python"
-    # LLM was called twice: once for the chat reply, once for auto-title
-    assert llm.complete.call_count == 2
+    # complete_with_tools once for chat reply, complete once for auto-title
+    assert llm.complete_with_tools.call_count == 1
+    assert llm.complete.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -145,8 +147,9 @@ async def test_auto_title_not_regenerated_on_second_exchange():
     await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
 
     llm = AsyncMock()
-    # first exchange: reply + title; second exchange: only reply
-    llm.complete.side_effect = ["First reply", "Auto title", "Second reply"]
+    # Two chat replies via complete_with_tools; one auto-title via complete
+    llm.complete_with_tools = AsyncMock(side_effect=["First reply", "Second reply"])
+    llm.complete.side_effect = ["Auto title"]
     service = _make_service(repo, llm)
 
     # First exchange
@@ -159,8 +162,8 @@ async def test_auto_title_not_regenerated_on_second_exchange():
 
     # Title still from the first auto-title call
     assert repo._titles.get(conv_id) == "Auto title"
-    # 3 total calls: chat reply 1, title, chat reply 2
-    assert llm.complete.call_count == 3
+    assert llm.complete_with_tools.call_count == 2
+    assert llm.complete.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -171,8 +174,8 @@ async def test_auto_title_does_not_store_empty_string():
     await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
 
     llm = AsyncMock()
-    # Chat reply + empty title response
-    llm.complete.side_effect = ["Hello!", ""]
+    llm.complete_with_tools = AsyncMock(return_value="Hello!")
+    llm.complete.side_effect = [""]
     service = _make_service(repo, llm)
 
     await service.on_chat_message(conv_id=conv_id, content="Hi")
@@ -189,7 +192,8 @@ async def test_auto_title_does_not_store_whitespace_only():
     await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
 
     llm = AsyncMock()
-    llm.complete.side_effect = ["Hello!", "   \n  "]
+    llm.complete_with_tools = AsyncMock(return_value="Hello!")
+    llm.complete.side_effect = ["   \n  "]
     service = _make_service(repo, llm)
 
     await service.on_chat_message(conv_id=conv_id, content="Hi")
@@ -206,21 +210,22 @@ async def test_auto_title_messages_end_with_user_role():
     conv_id = "supervisor-standalone-t4"
     await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
 
-    captured_calls: list[dict] = []
+    captured_title_calls: list[dict] = []
 
     async def fake_complete(**kwargs):
-        captured_calls.append(kwargs)
+        captured_title_calls.append(kwargs)
         return "Some title"
 
     llm = AsyncMock()
+    llm.complete_with_tools = AsyncMock(return_value="Chat reply")
     llm.complete.side_effect = fake_complete
     service = _make_service(repo, llm)
 
     await service.on_chat_message(conv_id=conv_id, content="Hi there")
     await asyncio.sleep(0.05)
 
-    assert len(captured_calls) == 2
-    title_call_messages = captured_calls[1].get("messages", [])
+    assert len(captured_title_calls) == 1
+    title_call_messages = captured_title_calls[0].get("messages", [])
     assert title_call_messages, "auto-title call must include messages"
     assert title_call_messages[-1]["role"] == "user", (
         "last message in auto-title call must be 'user' role so the model generates "
@@ -235,21 +240,22 @@ async def test_auto_title_uses_short_summarize_prompt():
     conv_id = "supervisor-standalone-t3"
     await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
 
-    captured_calls: list[dict] = []
+    captured_title_calls: list[dict] = []
 
     async def fake_complete(**kwargs):
-        captured_calls.append(kwargs)
+        captured_title_calls.append(kwargs)
         return "Some title"
 
     llm = AsyncMock()
+    llm.complete_with_tools = AsyncMock(return_value="Chat reply")
     llm.complete.side_effect = fake_complete
     service = _make_service(repo, llm)
 
     await service.on_chat_message(conv_id=conv_id, content="Hi")
     await asyncio.sleep(0.05)
 
-    assert len(captured_calls) == 2
-    title_call = captured_calls[1]
+    assert len(captured_title_calls) == 1
+    title_call = captured_title_calls[0]
     # The summarization instruction is in the user message, not the persona system prompt.
     messages: list[dict] = title_call.get("messages", [])
     assert messages, "auto-title call must include messages"

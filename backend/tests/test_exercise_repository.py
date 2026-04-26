@@ -243,3 +243,119 @@ async def test_update_persona_names(repo: ExerciseRepository):
 async def test_persona_names_defaults_to_none(repo: ExerciseRepository):
     ex = await repo.create(kind="ta_office_hours", title="Ex")
     assert ex.persona_names is None
+
+
+# ---------------------------------------------------------------------------
+# User-scoped exercises (create_user_exercise, list_active_by_kind with user_id)
+# ---------------------------------------------------------------------------
+
+async def test_create_user_exercise_sets_user_fields(repo: ExerciseRepository):
+    ex = await repo.create_user_exercise(
+        kind="ta_office_hours",
+        title="My Custom Exercise",
+        topics="Recursion",
+        created_by_user_id="alice",
+        target_user_id="alice",
+    )
+    assert ex.id is not None
+    assert ex.title == "My Custom Exercise"
+    assert ex.created_by_user_id == "alice"
+    assert ex.target_user_id == "alice"
+    assert ex.is_active is True
+
+
+async def test_create_user_exercise_pair_coding(repo: ExerciseRepository):
+    ex = await repo.create_user_exercise(
+        kind="pair_coding",
+        title="Custom Pair",
+        description="Practice recursion",
+        mode="driver",
+        competence="medium",
+        created_by_user_id="bob",
+        target_user_id="bob",
+    )
+    assert ex.kind == "pair_coding"
+    assert ex.mode == "driver"
+    assert ex.competence == "medium"
+    assert ex.target_user_id == "bob"
+    assert ex.is_active is True
+
+
+async def test_list_active_by_kind_includes_user_scoped(repo: ExerciseRepository):
+    global_ex = await repo.create(kind="ta_office_hours", title="Global")
+    await repo.activate(global_ex.id)
+    user_ex = await repo.create_user_exercise(
+        kind="ta_office_hours",
+        title="Custom",
+        created_by_user_id="alice",
+        target_user_id="alice",
+    )
+    results = await repo.list_active_by_kind("ta_office_hours", user_id="alice")
+    ids = {r.id for r in results}
+    assert global_ex.id in ids
+    assert user_ex.id in ids
+
+
+async def test_list_active_by_kind_excludes_other_users_custom(repo: ExerciseRepository):
+    user_ex = await repo.create_user_exercise(
+        kind="ta_office_hours",
+        title="Alice Custom",
+        created_by_user_id="alice",
+        target_user_id="alice",
+    )
+    results = await repo.list_active_by_kind("ta_office_hours", user_id="bob")
+    ids = {r.id for r in results}
+    assert user_ex.id not in ids
+
+
+async def test_list_active_by_kind_excludes_inactive_global(repo: ExerciseRepository):
+    inactive = await repo.create(kind="ta_office_hours", title="Inactive")
+    results = await repo.list_active_by_kind("ta_office_hours", user_id="alice")
+    ids = {r.id for r in results}
+    assert inactive.id not in ids
+
+
+async def test_list_active_by_kind_user_id_optional_for_globals(repo: ExerciseRepository):
+    global_ex = await repo.create(kind="ta_office_hours", title="Global")
+    await repo.activate(global_ex.id)
+    # No user_id — only global exercises visible
+    results = await repo.list_active_by_kind("ta_office_hours")
+    ids = {r.id for r in results}
+    assert global_ex.id in ids
+
+
+# ---------------------------------------------------------------------------
+# list_all_custom_exercises (for manager report)
+# ---------------------------------------------------------------------------
+
+async def test_list_all_custom_exercises_returns_user_created(repo: ExerciseRepository):
+    await repo.create(kind="ta_office_hours", title="Global")
+    custom = await repo.create_user_exercise(
+        kind="ta_office_hours",
+        title="My Custom",
+        created_by_user_id="alice",
+        target_user_id="alice",
+    )
+    results = await repo.list_all_custom_exercises()
+    ids = {r.exercise.id for r in results}
+    assert custom.id in ids
+
+
+async def test_list_all_custom_exercises_excludes_global(repo: ExerciseRepository):
+    global_ex = await repo.create(kind="ta_office_hours", title="Global")
+    await repo.activate(global_ex.id)
+    results = await repo.list_all_custom_exercises()
+    ids = {r.exercise.id for r in results}
+    assert global_ex.id not in ids
+
+
+async def test_list_all_custom_exercises_interacted_false_when_no_sessions(repo: ExerciseRepository):
+    await repo.create_user_exercise(
+        kind="ta_office_hours",
+        title="Not Started",
+        created_by_user_id="alice",
+        target_user_id="alice",
+    )
+    results = await repo.list_all_custom_exercises()
+    assert len(results) == 1
+    assert results[0].interacted is False

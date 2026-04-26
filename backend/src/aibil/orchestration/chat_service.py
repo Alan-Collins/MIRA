@@ -29,6 +29,7 @@ from ..ws.protocol import (
     CodeClear,
     CodeUpdate,
     DiffUpdate,
+    ExerciseCreated,
     HistoryMessage,
     HistorySnapshot,
     ServerChatMessage,
@@ -36,6 +37,54 @@ from ..ws.protocol import (
     TerminalLine,
     TerminalOutput,
 )
+
+CREATE_EXERCISE_TOOL: dict = {
+    "name": "create_exercise",
+    "description": (
+        "Create a custom practice exercise tailored to this student's learning needs. "
+        "Use this when the student asks for a practice exercise, or when you identify a "
+        "clear gap that would benefit from hands-on practice. "
+        "Confirm the topic and type with the student before calling this tool if their "
+        "intent is ambiguous."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "kind": {
+                "type": "string",
+                "enum": ["ta_office_hours", "pair_coding"],
+                "description": "ta_office_hours for concept explanation practice; pair_coding for coding exercises.",
+            },
+            "title": {
+                "type": "string",
+                "description": "Short descriptive title for the exercise.",
+            },
+            "description": {
+                "type": "string",
+                "description": "What the exercise is about. Required for pair_coding exercises.",
+            },
+            "topics": {
+                "type": "string",
+                "description": "Newline-separated list of topics. Used for ta_office_hours exercises.",
+            },
+            "mode": {
+                "type": "string",
+                "enum": ["driver", "navigator"],
+                "description": "Role for the AI in pair_coding. driver: AI writes code; navigator: AI guides.",
+            },
+            "competence": {
+                "type": "string",
+                "enum": ["low", "medium", "high"],
+                "description": "Student competence level for pair_coding exercises.",
+            },
+            "starter_code": {
+                "type": "string",
+                "description": "Optional starter code for pair_coding exercises.",
+            },
+        },
+        "required": ["kind", "title"],
+    },
+}
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +124,8 @@ class ChatService:
         self._session_mode: dict[str, str | None] = {}
         # conv_id → unified learning profile fetched at supervisor join time.
         self._unified_profiles: dict[str, str] = {}
+        # conv_id → user_id for supervisor_standalone sessions (needed at chat time).
+        self._session_user_id: dict[str, str] = {}
         # conv_ids for which the summarization pipeline has already been started.
         self._pipeline_started: set[str] = set()
 
@@ -132,6 +183,8 @@ class ChatService:
             profile = await self._profile_repo.get_profile(user_id, "unified")
             if profile:
                 self._unified_profiles[conv_id] = profile
+        if kind == "supervisor_standalone" and user_id:
+            self._session_user_id[conv_id] = user_id
 
         stored = await self._repo.list_messages(conv_id)
         snapshot = HistorySnapshot(
@@ -249,8 +302,41 @@ class ChatService:
                 persona.prompt_template,
                 learning_profile=profile or "_No learning profile available yet. This will be populated after session summarization._",
             )
-            reply = await self._llm.complete(
+            user_id = self._session_user_id.get(conv_id)
+
+            async def _exercise_tool_executor(tool_name: str, tool_input: dict) -> str:
+                if tool_name != "create_exercise" or self._exercise_repo is None or not user_id:
+                    return "Error: tool not available."
+                try:
+                    exercise = await self._exercise_repo.create_user_exercise(
+                        kind=tool_input.get("kind", "ta_office_hours"),
+                        title=tool_input.get("title", "Custom Exercise"),
+                        description=tool_input.get("description"),
+                        topics=tool_input.get("topics"),
+                        mode=tool_input.get("mode"),
+                        competence=tool_input.get("competence"),
+                        starter_code=tool_input.get("starter_code"),
+                        created_by_user_id=user_id,
+                        target_user_id=user_id,
+                    )
+                    await self._broadcast(
+                        conv_id,
+                        ExerciseCreated(
+                            conv_id=conv_id,
+                            exercise_id=exercise.id,
+                            title=exercise.title,
+                            kind=exercise.kind,
+                        ),
+                    )
+                    return f"Exercise created with ID {exercise.id}."
+                except Exception as exc:
+                    logger.error("Failed to create exercise via tool: %s", exc)
+                    return f"Error: failed to create exercise — {exc}"
+
+            reply = await self._llm.complete_with_tools(
                 system=system, messages=history,
+                tools=[CREATE_EXERCISE_TOOL],
+                tool_executor=_exercise_tool_executor,
                 model=await self._model_for("supervisor_model"),
                 max_tokens=await self._max_tokens(),
             )

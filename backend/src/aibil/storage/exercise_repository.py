@@ -29,6 +29,21 @@ class Exercise:
     starter_code_language: str | None = None
     allow_student_reset: bool = True
     persona_names: str | None = None
+    created_by_user_id: str | None = None
+    target_user_id: str | None = None
+
+
+@dataclass(frozen=True)
+class CustomExerciseRecord:
+    exercise: Exercise
+    interacted: bool
+
+
+_SELECT_COLS = (
+    "id, kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
+    " mode, competence, starter_code, starter_code_language, allow_student_reset, persona_names,"
+    " created_by_user_id, target_user_id"
+)
 
 
 def _row_to_exercise(row: tuple) -> Exercise:
@@ -48,6 +63,8 @@ def _row_to_exercise(row: tuple) -> Exercise:
         starter_code_language=row[12] if len(row) > 12 else None,
         allow_student_reset=bool(row[13]) if len(row) > 13 else True,
         persona_names=row[14] if len(row) > 14 else None,
+        created_by_user_id=row[15] if len(row) > 15 else None,
+        target_user_id=row[16] if len(row) > 16 else None,
     )
 
 
@@ -84,11 +101,40 @@ class ExerciseRepository:
         assert result is not None
         return result
 
+    async def create_user_exercise(
+        self,
+        *,
+        kind: str,
+        title: str,
+        description: str | None = None,
+        topics: str | None = None,
+        mode: str | None = None,
+        competence: str | None = None,
+        starter_code: str | None = None,
+        starter_code_language: str | None = None,
+        created_by_user_id: str,
+        target_user_id: str,
+    ) -> Exercise:
+        """Create an exercise scoped to a specific user (always active)."""
+        now = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO exercises"
+            " (kind, title, description, topics, is_active, created_at, updated_at,"
+            "  mode, competence, starter_code, starter_code_language,"
+            "  created_by_user_id, target_user_id)"
+            " VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (kind, title, description, topics, now, now, mode, competence,
+             starter_code, starter_code_language, created_by_user_id, target_user_id),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get(row_id)
+        assert result is not None
+        return result
+
     async def get(self, exercise_id: int) -> Exercise | None:
         async with self._conn.execute(
-            "SELECT id, kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
-            " mode, competence, starter_code, starter_code_language, allow_student_reset, persona_names"
-            " FROM exercises WHERE id = ?",
+            f"SELECT {_SELECT_COLS} FROM exercises WHERE id = ?",
             (exercise_id,),
         ) as cur:
             row = await cur.fetchone()
@@ -98,9 +144,7 @@ class ExerciseRepository:
 
     async def list_by_kind(self, kind: str) -> list[Exercise]:
         async with self._conn.execute(
-            "SELECT id, kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
-            " mode, competence, starter_code, starter_code_language, allow_student_reset, persona_names"
-            " FROM exercises WHERE kind = ? ORDER BY id",
+            f"SELECT {_SELECT_COLS} FROM exercises WHERE kind = ? ORDER BY id",
             (kind,),
         ) as cur:
             rows = await cur.fetchall()
@@ -123,8 +167,9 @@ class ExerciseRepository:
 
     async def set_active(self, exercise_id: int, kind: str) -> None:
         now = _now_iso()
+        # Only deactivate manager-created (global) exercises, never touch user-scoped ones
         await self._conn.execute(
-            "UPDATE exercises SET is_active = 0, updated_at = ? WHERE kind = ?",
+            "UPDATE exercises SET is_active = 0, updated_at = ? WHERE kind = ? AND target_user_id IS NULL",
             (now, kind),
         )
         await self._conn.execute(
@@ -141,14 +186,28 @@ class ExerciseRepository:
         )
         await self._conn.commit()
 
-    async def list_active_by_kind(self, kind: str) -> list[Exercise]:
-        async with self._conn.execute(
-            "SELECT id, kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
-            " mode, competence, starter_code, starter_code_language, allow_student_reset, persona_names"
-            " FROM exercises WHERE kind = ? AND is_active = 1 ORDER BY id",
-            (kind,),
-        ) as cur:
-            rows = await cur.fetchall()
+    async def list_active_by_kind(self, kind: str, user_id: str | None = None) -> list[Exercise]:
+        """Return active exercises visible to the given user.
+
+        Includes global active exercises (target_user_id IS NULL) plus any
+        user-scoped active exercises for this specific user.
+        """
+        if user_id is not None:
+            async with self._conn.execute(
+                f"SELECT {_SELECT_COLS} FROM exercises"
+                " WHERE kind = ? AND is_active = 1"
+                " AND (target_user_id IS NULL OR target_user_id = ?)"
+                " ORDER BY target_user_id IS NOT NULL, id",
+                (kind, user_id),
+            ) as cur:
+                rows = await cur.fetchall()
+        else:
+            async with self._conn.execute(
+                f"SELECT {_SELECT_COLS} FROM exercises"
+                " WHERE kind = ? AND is_active = 1 AND target_user_id IS NULL ORDER BY id",
+                (kind,),
+            ) as cur:
+                rows = await cur.fetchall()
         return [_row_to_exercise(r) for r in rows]
 
     async def delete(self, exercise_id: int) -> None:
@@ -157,12 +216,30 @@ class ExerciseRepository:
 
     async def get_active(self, kind: str) -> Exercise | None:
         async with self._conn.execute(
-            "SELECT id, kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
-            " mode, competence, starter_code, starter_code_language, allow_student_reset, persona_names"
-            " FROM exercises WHERE kind = ? AND is_active = 1",
+            f"SELECT {_SELECT_COLS} FROM exercises WHERE kind = ? AND is_active = 1 AND target_user_id IS NULL",
             (kind,),
         ) as cur:
             row = await cur.fetchone()
         if row is None:
             return None
         return _row_to_exercise(row)
+
+    async def list_all_custom_exercises(self) -> list[CustomExerciseRecord]:
+        """Return all user-scoped exercises with interacted flag for manager reporting."""
+        async with self._conn.execute(
+            f"SELECT e.{', e.'.join(_SELECT_COLS.split(', '))},"
+            " EXISTS("
+            "   SELECT 1 FROM sessions s"
+            "   WHERE s.exercise_id = e.id AND s.user_id = e.target_user_id AND s.archived = 0"
+            " ) as interacted"
+            " FROM exercises e"
+            " WHERE e.target_user_id IS NOT NULL"
+            " ORDER BY e.created_at DESC",
+        ) as cur:
+            rows = await cur.fetchall()
+        result = []
+        for row in rows:
+            exercise = _row_to_exercise(row[:17])
+            interacted = bool(row[17])
+            result.append(CustomExerciseRecord(exercise=exercise, interacted=interacted))
+        return result
