@@ -51,24 +51,24 @@ HTTP endpoints handle auth (JWT tokens), exercise/user CRUD, conversation metada
 - `ws/` — WebSocket route (`/ws`), connection manager (conv_id → sockets), frame dispatcher
 - `orchestration/chat_service.py` — Core turn cycle: history fetch → LLM → persist → emit; handles all four persona kinds and the summarization pipeline trigger
 - `personas/` — `student`, `pair_coder`, `supervisor`, `supervisor_standalone`; `registry.py` maps conv_id prefix → persona kind; `prompt_loader.py` loads and renders `docs/prompts/*.md` templates
-- `exercise/` — Exercise CRUD routes; `Exercise` dataclass with `kind`, `mode`, `competence`, `starter_code`, `allow_student_reset`, `is_active`
+- `exercise/` — Exercise CRUD routes; `GET /exercises/active-list?kind=` (student-facing, includes user-scoped exercises); `GET /exercises/custom-report` (manager); `Exercise` dataclass with `kind`, `mode`, `competence`, `starter_code`, `allow_student_reset`, `is_active`, `topics` (multi-topic text, `\n---\n` separated), `persona_names` (auto-derived from topics), `created_by_user_id`, `target_user_id`
 - `conversations/` — `GET /conversations` (list by kind), `PATCH /conversations/{conv_id}` (title rename)
 - `manager/` — `config_routes.py` (system config key-value store), `stats_routes.py` (usage summary + per-user detail), `user_routes.py` (role updates, learning profile view)
 - `summarization/summarizer.py` — Three-step pipeline: summarize session → merge per-persona profile → rebuild unified profile
 - `storage/` — `sqlite.py` (async SQLite repo), `schema.sql` (auto-created on first connect), `exercise_repository.py`, `config_repository.py`, `profile_repository.py` (learning profiles + session summaries)
-- `llm/anthropic_client.py` — Thin `AsyncAnthropic` wrapper; per-call model/max_tokens overrides driven by system config
+- `llm/anthropic_client.py` — Thin `AsyncAnthropic` wrapper; per-call model/max_tokens overrides driven by system config; `complete_with_tools()` implements the Claude tool-use loop (call → execute tools → repeat until text response)
 - `execution/subprocess_runner.py` — Python/Bash code runner in a temp dir, 10 s timeout
 - `export/` — ZIP builder; `GET /export/me` (own data), `GET /export/all` (manager, all users)
 
 **Frontend** `frontend/src/`
 - `App.tsx` — Custom event-based router (`aibil:navigate`); no React Router library
-- `views/` — `LoginView`, `UserHomeView`, `ManagerHomeView`, `MainView` (TA office hours), `PairCodingView`, `SupervisorStandaloneView`, `SupervisorView` (popup), `ExerciseConfigView`, `UserManagementView`, `SystemConfigView`, `ReportingView`, `SettingsView`
+- `views/` — `LoginView`, `UserHomeView`, `ManagerHomeView`, `MainView` (TA office hours), `PairCodingView`, `SupervisorStandaloneView`, `SupervisorView` (popup), `ExerciseConfigView`, `UserManagementView`, `SystemConfigView`, `ReportingView`, `SettingsView`, `ExerciseListView` (exercise selector with custom-exercise badge), `PersonaSelectView` (per-topic TA persona chooser), `ModeSelectView` (driver/navigator chooser)
 - `hooks/useWebSocket.ts` — WebSocket with 3 s auto-reconnect; token passed as URL query param
 - `hooks/useChatHistory.ts` — Chat message state; `seedFromHistory`, `appendUniqueSystem`
 - `lib/protocol.ts` — TypeScript discriminated unions mirroring `ws/protocol.py`
 - `lib/auth.ts` — localStorage token/role/username helpers
-- `lib/convId.ts` — Per-exercise localStorage session IDs; keyed by `{exerciseId}_{updatedAt}` to detect exercise updates
-- `lib/navigate.ts` — `navigate(route)` dispatches `aibil:navigate` custom event
+- `lib/convId.ts` — localStorage session ID management with three keying strategies: per-exercise (`getOrCreateConvId`), per-persona for TA office hours (`getOrCreateConvIdForPersona`, key: exerciseId × topicIndex × updatedAt), per-mode for pair coding (`getOrCreateConvIdForPair`, key: exerciseId × mode × updatedAt); exercise version changes detected via `updatedAt` in the key
+- `lib/navigate.ts` — `navigate(route, state?)` dispatches `aibil:navigate` custom event with optional route state; `App.tsx` reads `routeState` and passes it to views
 - `components/` — `TopBar`, `ManagerBanner`, `code/` (CodePanel, EditableCodePanel, DiffView, SourceView), `chat/` (ChatPanel, MessageList, MessageBubble, ChatInput), `terminal/TerminalPanel`, `supervisor/` (SupervisorButton, ConversationSidebar)
 - `styles/` — Per-view CSS files all imported in `index.css`; design tokens in `tokens.css`
 
@@ -78,24 +78,26 @@ Prompt templates in `docs/prompts/` (`summarize_session.md`, `merge_persona.md`,
 
 ## Current State
 
-All planned roadmap items are implemented (261 backend tests, 329 frontend tests passing).
+All planned roadmap items are implemented (335 backend tests, 394 frontend tests passing).
 
 **User components (all implemented):**
-- TA Office Hours — student AI persona, read-only code panel, popup supervisor
-- Pair Coding — AI pair partner (driver/navigator/competence modes), editable code, run button
-- Supervisor Chat — standalone multi-conversation chat, sidebar with history, auto-title
+- TA Office Hours — exercise list → persona picker (one per topic) → per-persona session with AI student persona, read-only code panel, popup supervisor
+- Pair Coding — exercise list → mode picker (driver/navigator) → per-mode session with AI pair partner, editable code, run button
+- Supervisor Chat — standalone multi-conversation chat, sidebar with history, auto-title; can create custom user-scoped exercises via tool use
+- Custom exercises — supervisor can create exercises tailored to a student; appear in student's exercise list with "✦ Custom" badge; new-exercise badge shown on home screen cards
 
 **Manager components (all implemented):**
-- Exercise Configuration — create/edit/activate/deactivate exercises per scenario kind
+- Exercise Configuration — create/edit/activate/deactivate exercises per scenario kind; multi-topic entry (separate textarea per topic, `\n---\n` delimiter, Add/Remove/Move controls); persona names auto-assigned from topic list
 - User Management — create/delete users, assign roles
 - System Configuration — per-persona model selection, max_tokens, allow_registration
-- Reporting & Statistics — session/message counts by kind and by user; learning profile viewer
+- Reporting & Statistics — session/message counts by kind and by user; learning profile viewer; custom exercises report table
 
 **Infrastructure (all implemented):**
 - JWT authentication, manager/user roles, manager impersonation of user view
 - Learning profile pipeline: summarize session → merge per-persona profile → merge unified profile
 - Session archiving (exercise updates, student reset, end session)
 - Data export (ZIP) for users and managers
+- Claude tool-use loop in `AnthropicClient.complete_with_tools()` (used by supervisor standalone for exercise creation)
 
 **Not yet implemented (future work):**
 - Docker-based code execution (currently subprocess; see `docs/open_questions.md`)
