@@ -383,11 +383,12 @@ class ChatService:
             return
         self._pipeline_started.add(conv_id)
         kind = kind_for_conv_id(conv_id)
-        if kind not in ("student", "pair_coder"):
+        if kind not in ("student", "pair_coder", "supervisor_standalone"):
             return
         messages = await self._repo.list_messages(conv_id)
         user_messages = [m for m in messages if m.role == "user"]
-        if len(user_messages) < 3:
+        min_turns = 2 if kind == "supervisor_standalone" else 3
+        if len(user_messages) < min_turns:
             return
         persona_name = self._personas.resolve(conv_id).name
         await summarizer.run_pipeline(conv_id, user_id, persona_name, messages)

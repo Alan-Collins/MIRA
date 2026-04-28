@@ -77,21 +77,56 @@ CROSS-PERSONA NOTES
   - A concept the student has only encountered in one persona's framing that would
     benefit from a different approach elsewhere
   - Strong anchors from one persona that another persona could leverage
+  - If a completed [SUPERVISOR_EXERCISE] targeted a concept that is still [PARTIAL] or
+    [MISCONCEPTION] in another persona's record, flag this: the exercise may not have
+    closed the gap, and the supervisor may want to follow up or design a new exercise.
+
+SUPERVISOR PROFILE — SPECIAL HANDLING
+Only the supervisor reads the unified profile. The following instructions govern how
+supervisor_standalone data flows into the unified record for the supervisor's benefit.
+
+If a PROFILE — supervisor_standalone section is present:
+- Extract all [SUPERVISOR_EXERCISE] entries with Status: [COMPLETED] into the SUPERVISOR
+  EXERCISES section. Pending exercises remain private to the supervisor's per-session record
+  and are not surfaced here. Include the goal and a brief feedback summary for each.
+- Extract all [STUDENT_PREFERENCE] entries into the STUDENT PREFERENCES section. These
+  inform how the supervisor should engage in future sessions.
+- Extract all [SUPERVISOR_ANCHOR] entries into the SUPERVISOR ANCHORS section. The supervisor
+  may invoke any of these in future sessions regardless of which session they first appeared in.
+- Extract open [FOLLOW_UP] items into OPEN THREADS (attributed to supervisor_standalone).
+- The supervisor_standalone profile has no ERROR LOG section. Do not produce an
+  ERROR LOG — supervisor_standalone block.
 
 OPEN THREADS — MERGE INTO A SINGLE LIST
-- Combine all [OPEN] items across all profiles.
+- Combine all [OPEN] items across all profiles, including open [FOLLOW_UP] items from
+  the supervisor_standalone profile.
 - Deduplicate items that refer to the same concept.
 - Attribute each item to the persona whose profile it came from.
 - Add any new open items implied by the cross-persona analysis above.
 
 FORMAT
-Produce the unified profile using this structure:
+Produce the unified profile using this structure. Omit any section that has no content.
 
 CONCEPT MAP
 [One entry per concept — merged, attributed where single-source, flagged where divergent]
 
 SHARED ANCHORS
 [All anchors from all personas, each tagged with source]
+
+STUDENT PREFERENCES
+[All [STUDENT_PREFERENCE] entries from the supervisor_standalone profile.
+ These inform the supervisor's approach in future sessions.
+ Omit this section if no supervisor_standalone profile is present.]
+
+SUPERVISOR EXERCISES (completed)
+[All [SUPERVISOR_EXERCISE] entries with Status: [COMPLETED] from the supervisor profile.
+ Include the goal addressed and the student's feedback summary.
+ Omit this section if no completed supervisor exercises exist.]
+
+SUPERVISOR ANCHORS
+[All [SUPERVISOR_ANCHOR] entries from the supervisor_standalone profile.
+ The supervisor may invoke any of these in future sessions.
+ Omit this section if no supervisor_standalone profile is present.]
 
 ERROR LOG — <persona_name_1>
 Scenario: <one-line role mapping from that persona's SCENARIO CONTEXT>
@@ -101,7 +136,8 @@ ERROR LOG — <persona_name_2>
 Scenario: <one-line role mapping from that persona's SCENARIO CONTEXT>
 [That persona's errors only]
 
-(Repeat for each persona)
+(Repeat for each persona that has an ERROR LOG. Do not produce an ERROR LOG section
+for supervisor_standalone — it has no error log.)
 
 USER ERRORS (all sessions)
 [Student mistakes across all contexts]

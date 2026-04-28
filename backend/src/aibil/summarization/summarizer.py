@@ -31,6 +31,12 @@ _SCENARIO_DESCRIPTIONS: dict[str, str] = {
         "Errors made by the HUMAN USER are USER_ERRORs. "
         "Deliberate mistakes introduced by the AI PERSONA are PERSONA_ERRORs."
     ),
+    "supervisor_standalone": (
+        "The HUMAN USER is a student receiving mentorship and guidance. "
+        "The AI PERSONA is a genuine academic supervisor — not playing a pedagogical "
+        "role and not introducing deliberate errors. "
+        "There are no PERSONA_ERRORs in supervisor sessions."
+    ),
 }
 
 _DEFAULT_SCENARIO_DESCRIPTION = (
@@ -64,11 +70,15 @@ class Summarizer:
 
         # 2. Summarise the session transcript.
         scenario_description = _SCENARIO_DESCRIPTIONS.get(persona_name, _DEFAULT_SCENARIO_DESCRIPTION)
+        is_supervisor = persona_name == "supervisor_standalone"
+        summarize_template = "summarize_supervisor_session" if is_supervisor else "summarize_session"
+        merge_template = "merge_supervisor" if is_supervisor else "merge_persona"
         session_summary = await self.summarize_session(
             messages=messages,
             persona_name=persona_name,
             session_id=session_id,
             scenario_description=scenario_description,
+            template_name=summarize_template,
         )
 
         # 3. Persist the raw session summary.
@@ -93,6 +103,7 @@ class Summarizer:
                 earliest_session_id=earliest or session_id,
                 most_recent_session_id=session_id,
                 new_session_id=session_id,
+                template_name=merge_template,
             )
 
         await self._profile_repo.upsert_profile(user_id, persona_name, updated_persona_profile)
@@ -110,10 +121,11 @@ class Summarizer:
         persona_name: str,
         session_id: str,
         scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
+        template_name: str = "summarize_session",
     ) -> str:
         transcript = self._format_transcript(messages)
         system = self._loader.render(
-            "summarize_session",
+            template_name,
             persona_name=persona_name,
             session_id=session_id,
             scenario_description=scenario_description,
@@ -134,9 +146,10 @@ class Summarizer:
         earliest_session_id: str,
         most_recent_session_id: str,
         new_session_id: str,
+        template_name: str = "merge_persona",
     ) -> str:
         system = self._loader.render(
-            "merge_persona",
+            template_name,
             persona_name=persona_name,
             earliest_session_id=earliest_session_id,
             most_recent_session_id=most_recent_session_id,
