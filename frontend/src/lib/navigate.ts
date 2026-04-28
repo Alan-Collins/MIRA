@@ -6,7 +6,6 @@ export type AppRoute =
   | 'pair-coding'
   | 'exercise-list'
   | 'persona-select'
-  | 'mode-select'
   | 'exercise-config'
   | 'user-management'
   | 'settings'

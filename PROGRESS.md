@@ -481,6 +481,20 @@ Custom exercises created by the supervisor tool were stored with `persona_names 
 **Tests:** 3 new `test_exercise_repository.py` tests covering multi-topic, single-topic, and no-topics cases.
 - Full backend suite: **344 passed**
 
+### Remove ModeSelectView; add mode badge to pair coding exercise cards ✅
+
+Students no longer see a Driver/Navigator choice screen — the mode is pre-configured by the manager on the exercise. Clicking a pair coding exercise now goes straight to `PairCodingView`. Exercise cards show a "you code" badge (driver) or "you guide" badge (navigator).
+
+**Frontend**
+- `ExerciseListView.tsx` — for pair coding exercises: navigate directly to `pair-coding` using `getOrCreateConvIdForPair` with the exercise's own `mode`; render `exercise-badge--mode` span ("you code" / "you guide") when `mode` is set
+- `navigate.ts` — removed `'mode-select'` from `AppRoute`
+- `App.tsx` — removed `ModeSelectView` import and `mode-select` route case
+- `exercise-list.css` — added `.exercise-badge--mode` style
+- Deleted `ModeSelectView.tsx`, `ModeSelectView.test.tsx`, `mode-select.css`
+- `index.css` — removed `mode-select.css` import
+- Updated `ExerciseListView.test.tsx`: replaced mode-select navigation test; added badge tests (driver, navigator, null)
+- Full frontend suite: **395 passed**
+
 ## Current Task 🔄
 (none)
 

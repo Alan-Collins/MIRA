@@ -6,6 +6,11 @@ const mockNavigate = vi.fn();
 vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
 vi.mock('../lib/auth', () => ({ getToken: () => 'test-token' }));
 
+const mockGetOrCreateForPair = vi.fn(() => 'pair_1_driver-testid');
+vi.mock('../lib/convId', () => ({
+  getOrCreateConvIdForPair: mockGetOrCreateForPair,
+}));
+
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
 
@@ -79,13 +84,18 @@ describe('ExerciseListView — navigation', () => {
     expect(mockNavigate).toHaveBeenCalledWith('persona-select', expect.objectContaining({ exercise: EXERCISE_1 }));
   });
 
-  it('clicking a pair coding exercise card navigates to mode-select with that exercise', async () => {
-    const pairEx = { ...EXERCISE_1, kind: 'pair_coding' };
+  it('clicking a pair coding exercise card navigates directly to pair-coding with mode and convId', async () => {
+    const pairEx = { ...EXERCISE_1, kind: 'pair_coding', mode: 'driver' };
+    mockGetOrCreateForPair.mockReturnValueOnce('pair_1_driver-abc');
     mockFetch.mockReturnValueOnce(makeResponse([pairEx]));
     await renderView('pair_coding');
     await waitFor(() => screen.getByText('Intro Python'));
     await userEvent.click(screen.getByText('Intro Python').closest('[role="button"]')!);
-    expect(mockNavigate).toHaveBeenCalledWith('mode-select', expect.objectContaining({ exercise: pairEx }));
+    expect(mockNavigate).toHaveBeenCalledWith('pair-coding', expect.objectContaining({
+      exerciseId: pairEx.id,
+      mode: 'driver',
+      convId: 'pair_1_driver-abc',
+    }));
   });
 
   it('back button navigates to user-home', async () => {
@@ -144,5 +154,39 @@ describe('ExerciseListView — custom exercises', () => {
     expect(localStorage.getItem('aibil:new_exercise_badge:ta_office_hours')).toBeNull();
     // pair_coding badge should be untouched
     expect(localStorage.getItem('aibil:new_exercise_badge:pair_coding')).toBe('1');
+  });
+});
+
+describe('ExerciseListView — pair coding mode badge', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockGetOrCreateForPair.mockReset();
+    mockGetOrCreateForPair.mockReturnValue('pair_1_driver-testid');
+  });
+
+  it('shows "you code" badge for driver mode', async () => {
+    const pairEx = { ...EXERCISE_1, kind: 'pair_coding', mode: 'driver' };
+    mockFetch.mockReturnValueOnce(makeResponse([pairEx]));
+    await renderView('pair_coding');
+    await waitFor(() => screen.getByText('Intro Python'));
+    expect(screen.getByText(/you code/i)).toBeInTheDocument();
+  });
+
+  it('shows "you guide" badge for navigator mode', async () => {
+    const pairEx = { ...EXERCISE_1, kind: 'pair_coding', mode: 'navigator' };
+    mockFetch.mockReturnValueOnce(makeResponse([pairEx]));
+    await renderView('pair_coding');
+    await waitFor(() => screen.getByText('Intro Python'));
+    expect(screen.getByText(/you guide/i)).toBeInTheDocument();
+  });
+
+  it('shows no mode badge when mode is null', async () => {
+    const pairEx = { ...EXERCISE_1, kind: 'pair_coding', mode: null };
+    mockFetch.mockReturnValueOnce(makeResponse([pairEx]));
+    await renderView('pair_coding');
+    await waitFor(() => screen.getByText('Intro Python'));
+    expect(screen.queryByText(/you code/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/you guide/i)).not.toBeInTheDocument();
   });
 });

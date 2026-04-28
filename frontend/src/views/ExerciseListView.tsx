@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getToken } from '../lib/auth';
+import { getOrCreateConvIdForPair } from '../lib/convId';
 import { navigate } from '../lib/navigate';
 import '../styles/exercise-list.css';
 
@@ -15,6 +16,7 @@ type Exercise = {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+  mode: string | null;
   created_by_user_id?: string | null;
   target_user_id?: string | null;
   [key: string]: unknown;
@@ -43,7 +45,9 @@ export function ExerciseListView({ kind }: Props) {
     if (kind === 'ta_office_hours') {
       navigate('persona-select', { exercise });
     } else {
-      navigate('mode-select', { exercise });
+      const mode = exercise.mode ?? 'driver';
+      const convId = getOrCreateConvIdForPair(exercise.id, mode, exercise.updated_at);
+      navigate('pair-coding', { exerciseId: exercise.id, mode, convId, exercise });
     }
   }
 
@@ -75,6 +79,12 @@ export function ExerciseListView({ kind }: Props) {
                   <h3>{ex.title}</h3>
                   {ex.created_by_user_id && (
                     <span className="exercise-badge--custom">✦ Custom</span>
+                  )}
+                  {kind === 'pair_coding' && ex.mode === 'driver' && (
+                    <span className="exercise-badge--mode">you code</span>
+                  )}
+                  {kind === 'pair_coding' && ex.mode === 'navigator' && (
+                    <span className="exercise-badge--mode">you guide</span>
                   )}
                 </div>
                 {ex.description && <p className="card__subtitle">{ex.description}</p>}

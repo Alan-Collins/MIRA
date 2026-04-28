@@ -15,7 +15,6 @@ import { SystemConfigView } from './views/SystemConfigView';
 import { ReportingView } from './views/ReportingView';
 import { ExerciseListView } from './views/ExerciseListView';
 import { PersonaSelectView } from './views/PersonaSelectView';
-import { ModeSelectView } from './views/ModeSelectView';
 
 function getInitialRoute(): AppRoute {
   const isPopup = new URLSearchParams(window.location.search).get('popup') === '1';
@@ -54,10 +53,6 @@ export default function App() {
     case 'persona-select': {
       const s = routeState as { exercise: Parameters<typeof PersonaSelectView>[0]['exercise'] };
       return <PersonaSelectView exercise={s.exercise} />;
-    }
-    case 'mode-select': {
-      const s = routeState as { exercise: Parameters<typeof ModeSelectView>[0]['exercise'] };
-      return <ModeSelectView exercise={s.exercise} />;
     }
     case 'ta-office-hours': {
       const s = routeState as { exerciseId?: number; topicIndex?: number; convId?: string; exercise?: unknown } | undefined;
