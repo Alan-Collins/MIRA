@@ -57,29 +57,34 @@ CREATE_EXERCISE_TOOL: dict = {
             },
             "title": {
                 "type": "string",
-                "description": "Short descriptive title for the exercise.",
+                "description": "Short descriptive title for the exercise. Required for pair_coding and ta_office_hours exercises.",
             },
             "description": {
                 "type": "string",
-                "description": "What the exercise is about. Required for pair_coding exercises.",
+                "description": "short summary that will be visible to users - do not include answers or hints. Required for pair_coding and ta_office_hours exercises.",
             },
             "topics": {
                 "type": "string",
-                "description": "Newline-separated list of topics. Used for ta_office_hours exercises.",
+                "description": (
+                    "List of topics. Optionally also specifics of how to pose questions or details that answers must include before the question should be considered answered. "
+                    r"If more than one distinct topic, delimit topics with \n---\n and ensure manager prompt is generic enough to be independently relevant to each topic. "
+                    "Topics separated by the delimiter will be asigned to distinct personas. Group related concepts into single topics and only delimit topics if a separate conversation is warranted. "
+                    "Required for ta_office_hours exercises."
+                ),
             },
             "mode": {
                 "type": "string",
                 "enum": ["driver", "navigator"],
-                "description": "Role for the AI in pair_coding. driver: AI writes code; navigator: AI guides.",
+                "description": "Role for the AI in pair_coding. driver: AI writes code; navigator: AI guides and human user writes code.",
             },
             "competence": {
                 "type": "string",
                 "enum": ["low", "medium", "high"],
-                "description": "Student competence level for pair_coding exercises.",
+                "description": "Student competence level for pair_coding exercises. Lower competence requires more human input and guidance. Required for pair_coding exercises.",
             },
             "starter_code": {
                 "type": "string",
-                "description": "Optional starter code for pair_coding exercises.",
+                "description": "Optional starter code for pair_coding exercises. Only include starter code if necessary for exercise completion or if valuable for teaching purposes. Optional for pair_coding exercises.",
             },
         },
         "required": ["kind", "title"],
