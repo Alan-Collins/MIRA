@@ -487,7 +487,13 @@ class ChatService:
     async def _generate_auto_title(self, conv_id: str, messages: list[Message]) -> None:
         try:
             convo = "\n".join(f"{m.role.upper()}: {m.content}" for m in messages)
-            history = [{"role": "user", "content": f"Conversation:\n{convo}\n\nSummarize the topic in 5 words or fewer. Reply with only the title, no punctuation."}]
+            history = [
+                {
+                    "role": "user", 
+                    "content": f"Conversation:\n{convo}\n\nSummarize the main topic discussed in 5 words or fewer. "
+                        "A reader of your summary should understand what was discussed. Reply with only the title, no punctuation."
+                }
+            ]
             system = "You are a helpful assistant."
             title = await self._llm.complete(system=system, messages=history)
             stripped = title.strip()
