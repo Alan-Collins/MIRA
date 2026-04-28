@@ -38,6 +38,7 @@ Requires setting up container with software dependencies and mounted input files
 * Is there a benefit to summarizing a conversation while the conversation is ongoing?
 * Are there additional tags which should be added to capture important learning events/data?
 * How much compression should be used to balance information, cost, and degraded performance from context bloat?
+* How should users revisiting previous chats be handled? Should there be a point at which an exercise is considered finished (e.g., signal from LLM based on completion point definition or user click end button)? Should sessions only be summarized if this end is reached? Otherwise, what if a user part-finishes one exercise, does another, and then comes back - how should summaries handle that? 
 
 ## Manager interface
 
