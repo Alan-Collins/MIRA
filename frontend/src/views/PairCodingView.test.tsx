@@ -244,16 +244,17 @@ describe('PairCodingView — CODE CHANGE filtering', () => {
     expect(screen.getByText('Hello there')).toBeInTheDocument();
   });
 
-  it('filters [CODE CHANGE] messages from history_snapshot', async () => {
+  it('extracts user text from [CODE CHANGE] messages in history_snapshot', async () => {
     await renderView();
     injectMessage(
       makeHistorySnapshot('pair-test-id', [
-        makeHistoryMessage({ role: 'user', content: '[CODE CHANGE]\nsome commentary\n```python\nx = 1\n```' }),
+        makeHistoryMessage({ role: 'user', content: '[CODE CHANGE]\nsome commentary\n\n```python\nx = 1\n```' }),
         makeHistoryMessage({ role: 'assistant', content: 'Looks good!' }),
       ]),
     );
 
     expect(screen.queryByText(/\[CODE CHANGE\]/)).toBeNull();
+    expect(screen.getByText('some commentary')).toBeInTheDocument();
     expect(screen.getByText('Looks good!')).toBeInTheDocument();
   });
 

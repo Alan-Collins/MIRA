@@ -37,6 +37,12 @@ type Props = {
 
 const isCodeChangeMessage = (content: string) => content.startsWith('[CODE CHANGE]');
 
+function extractCodeChangeText(content: string): string {
+  const body = content.slice('[CODE CHANGE]\n'.length);
+  const codeStart = body.indexOf('\n\n```');
+  return codeStart === -1 ? body : body.slice(0, codeStart);
+}
+
 export function PairCodingView({ routeState }: Props) {
   const hasRouteConvId = Boolean(routeState?.convId);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'no-exercise'>(
@@ -74,7 +80,12 @@ export function PairCodingView({ routeState }: Props) {
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
       case 'history_snapshot':
-        if (msg.conv_id === convId) seedFromHistory(msg.messages.filter(m => !isCodeChangeMessage(m.content)));
+        if (msg.conv_id === convId) {
+          const displayable = msg.messages
+            .map(m => isCodeChangeMessage(m.content) ? { ...m, content: extractCodeChangeText(m.content) } : m)
+            .filter(m => m.content.trim() !== '');
+          seedFromHistory(displayable);
+        }
         break;
       case 'chat_message':
         if (msg.conv_id === convId) appendPeer(msg.sender || 'Pair Coder', msg.content, msg.timestamp);
