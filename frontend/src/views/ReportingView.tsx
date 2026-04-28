@@ -23,6 +23,12 @@ type CustomExerciseItem = {
   user_id: string;
   interacted: boolean;
   details: string | null;
+  title: string;
+  description: string | null;
+  manager_prompt: string | null;
+  topics: string | null;
+  competence: string | null;
+  starter_code: string | null;
 };
 
 function authHeaders(): Record<string, string> {
@@ -47,6 +53,7 @@ export function ReportingView() {
   const [profileText, setProfileText] = useState<string | null | undefined>(undefined);
   const [profileLoading, setProfileLoading] = useState(false);
   const [customExercises, setCustomExercises] = useState<CustomExerciseItem[]>([]);
+  const [selectedExercise, setSelectedExercise] = useState<CustomExerciseItem | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -167,14 +174,48 @@ export function ReportingView() {
             </thead>
             <tbody>
               {customExercises.map((row) => (
-                <tr key={row.exercise_id}>
-                  <td>{formatDate(row.created_at)}</td>
-                  <td>{row.kind === 'ta_office_hours' ? 'TA Office Hours' : 'Pair Coding'}</td>
-                  <td>{row.mode ?? '—'}</td>
-                  <td>{row.user_id}</td>
-                  <td>{row.interacted ? 'Yes' : 'No'}</td>
-                  <td>{row.details ?? '—'}</td>
-                </tr>
+                <React.Fragment key={row.exercise_id}>
+                  <tr
+                    className={`reporting-row reporting-row--clickable ${selectedExercise?.exercise_id === row.exercise_id ? 'reporting-row--selected' : ''}`}
+                    onClick={() => setSelectedExercise(selectedExercise?.exercise_id === row.exercise_id ? null : row)}
+                  >
+                    <td>{formatDate(row.created_at)}</td>
+                    <td>{row.kind === 'ta_office_hours' ? 'TA Office Hours' : 'Pair Coding'}</td>
+                    <td>{row.mode ?? '—'}</td>
+                    <td>{row.user_id}</td>
+                    <td>{row.interacted ? 'Yes' : 'No'}</td>
+                    <td>{row.details ?? '—'}</td>
+                  </tr>
+                  {selectedExercise?.exercise_id === row.exercise_id && (
+                    <tr className="reporting-detail-row">
+                      <td colSpan={6}>
+                        <div className="custom-exercise-detail">
+                          <h4>{row.title}</h4>
+                          {row.description && <p><strong>Description:</strong> {row.description}</p>}
+                          {row.topics && (
+                            <div>
+                              <strong>Topics:</strong>
+                              <pre className="profile-text">{row.topics}</pre>
+                            </div>
+                          )}
+                          {row.manager_prompt && (
+                            <div>
+                              <strong>Persona guidance:</strong>
+                              <pre className="profile-text">{row.manager_prompt}</pre>
+                            </div>
+                          )}
+                          {row.competence && <p><strong>Competence:</strong> {row.competence}</p>}
+                          {row.starter_code && (
+                            <div>
+                              <strong>Starter code:</strong>
+                              <pre className="profile-text">{row.starter_code}</pre>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
               ))}
               {customExercises.length === 0 && (
                 <tr><td colSpan={6}>No custom exercises yet.</td></tr>

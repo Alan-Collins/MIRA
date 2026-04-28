@@ -72,6 +72,27 @@ async def _write_user_data(
     user_id: str,
     prefix: str,
 ) -> None:
+    # Custom exercises created for this user
+    async with conn.execute(
+        "SELECT id, kind, title, description, manager_prompt, topics, mode, competence,"
+        "       starter_code, starter_code_language, created_at"
+        " FROM exercises WHERE target_user_id = ? ORDER BY id",
+        (user_id,),
+    ) as cur:
+        custom_exercises = await cur.fetchall()
+
+    for row in custom_exercises:
+        ex_id, kind, title, description, manager_prompt, topics, mode, competence, \
+            starter_code, starter_code_language, created_at = row
+        payload = json.dumps({
+            "id": ex_id, "kind": kind, "title": title, "description": description,
+            "manager_prompt": manager_prompt, "topics": topics, "mode": mode,
+            "competence": competence, "starter_code": starter_code,
+            "starter_code_language": starter_code_language, "created_at": created_at,
+        }, indent=2)
+        safe_title = "".join(c if c.isalnum() or c in "-_ " else "_" for c in (title or ""))[:40]
+        zf.writestr(f"{prefix}custom_exercises/{ex_id}_{safe_title}.json", payload)
+
     # Learning profiles
     async with conn.execute(
         "SELECT persona_name, profile_text FROM learning_profiles WHERE user_id = ?",

@@ -178,6 +178,64 @@ def test_export_all_returns_zip(client: TestClient):
     assert "zip" in resp.headers["content-type"]
 
 
+def _seed_custom_exercise(client: TestClient, username: str = "testuser") -> None:
+    """Seed a custom exercise targeting the user."""
+    exercise_repo = client.app.state.exercise_repo
+
+    async def _setup():
+        await exercise_repo.create_user_exercise(
+            kind="ta_office_hours",
+            title="My Recursion Exercise",
+            description="Practice recursion concepts",
+            manager_prompt="Require explanation of base cases.",
+            topics="Recursion",
+            created_by_user_id=username,
+            target_user_id=username,
+        )
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_setup())
+    loop.close()
+
+
+def test_export_me_zip_contains_custom_exercises(client: TestClient):
+    username = "testuser"
+    _seed_user_data(client, username)
+    _seed_custom_exercise(client, username)
+    token = _user_token(client, username)
+
+    resp = client.get("/export/me", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        names = zf.namelist()
+        custom_files = [n for n in names if "custom_exercises/" in n]
+        assert len(custom_files) == 1
+
+        content = zf.read(custom_files[0]).decode()
+        import json
+        data = json.loads(content)
+        assert data["title"] == "My Recursion Exercise"
+        assert data["description"] == "Practice recursion concepts"
+        assert data["manager_prompt"] == "Require explanation of base cases."
+        assert data["kind"] == "ta_office_hours"
+        assert data["topics"] == "Recursion"
+
+
+def test_export_me_no_custom_exercises_when_none_exist(client: TestClient):
+    username = "testuser"
+    _seed_user_data(client, username)
+    token = _user_token(client, username)
+
+    resp = client.get("/export/me", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        names = zf.namelist()
+        custom_files = [n for n in names if "custom_exercises/" in n]
+        assert custom_files == []
+
+
 def test_export_all_contains_all_users(client: TestClient):
     _seed_user_data(client, "alice")
     _seed_user_data(client, "bob")

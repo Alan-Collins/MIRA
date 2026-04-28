@@ -155,15 +155,16 @@ class FakeExerciseRepo:
         self._next_id = 1
 
     async def create_user_exercise(self, *, kind, title, description=None, topics=None,
-                                    mode=None, competence=None, starter_code=None,
-                                    starter_code_language=None, created_by_user_id, target_user_id):
+                                    manager_prompt=None, mode=None, competence=None,
+                                    starter_code=None, starter_code_language=None,
+                                    created_by_user_id, target_user_id):
         from aibil.storage.exercise_repository import Exercise
         ex = Exercise(
             id=self._next_id,
             kind=kind,
             title=title,
             description=description,
-            manager_prompt=None,
+            manager_prompt=manager_prompt,
             topics=topics,
             is_active=True,
             created_at="t",
@@ -175,7 +176,7 @@ class FakeExerciseRepo:
             target_user_id=target_user_id,
         )
         self._next_id += 1
-        self.created.append({"kind": kind, "title": title, "id": ex.id})
+        self.created.append({"kind": kind, "title": title, "id": ex.id, "manager_prompt": manager_prompt})
         return ex
 
 
@@ -239,6 +240,52 @@ async def test_supervisor_standalone_creates_exercise_via_tool() -> None:
     assert len(exercise_created_msgs) == 1
     assert exercise_created_msgs[0]["title"] == "Recursion Practice"
     assert exercise_created_msgs[0]["kind"] == "ta_office_hours"
+
+
+async def test_supervisor_standalone_forwards_manager_prompt() -> None:
+    """manager_prompt from the tool input is forwarded to create_user_exercise."""
+
+    class FakeLLMWithManagerPrompt:
+        def __init__(self):
+            self.complete = AsyncMock(return_value="done")
+
+        async def complete_with_tools(self, *, system, messages, tools, tool_executor,
+                                       model=None, max_tokens=None):
+            await tool_executor("create_exercise", {
+                "kind": "ta_office_hours",
+                "title": "Recursion Practice",
+                "topics": "Recursion",
+                "manager_prompt": "Require the student to explain base cases before completing.",
+            })
+            return "Exercise created!"
+
+    exercise_repo = FakeExerciseRepo()
+    repo = FakeRepo()
+    llm = FakeLLMWithManagerPrompt()
+    conn_manager = ConnectionManager()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        exercise_repo=exercise_repo,
+    )
+    ws = FakeWS()
+    service._conns.register("supervisor-standalone-mp", ws)
+
+    await service.on_join(
+        conv_id="supervisor-standalone-mp",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="alice",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="supervisor-standalone-mp", content="make me an exercise")
+
+    assert len(exercise_repo.created) == 1
+    assert exercise_repo.created[0]["manager_prompt"] == "Require the student to explain base cases before completing."
 
 
 async def test_supervisor_standalone_tool_error_returns_gracefully() -> None:

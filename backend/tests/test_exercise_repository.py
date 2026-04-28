@@ -359,3 +359,50 @@ async def test_list_all_custom_exercises_interacted_false_when_no_sessions(repo:
     results = await repo.list_all_custom_exercises()
     assert len(results) == 1
     assert results[0].interacted is False
+
+
+# ---------------------------------------------------------------------------
+# manager_prompt in create_user_exercise
+# ---------------------------------------------------------------------------
+
+async def test_create_user_exercise_with_manager_prompt(repo: ExerciseRepository):
+    ex = await repo.create_user_exercise(
+        kind="ta_office_hours",
+        title="Prompt Test",
+        manager_prompt="Require explanation of base cases before marking complete.",
+        created_by_user_id="alice",
+        target_user_id="alice",
+    )
+    fetched = await repo.get(ex.id)
+    assert fetched is not None
+    assert fetched.manager_prompt == "Require explanation of base cases before marking complete."
+
+
+async def test_create_user_exercise_manager_prompt_defaults_to_none(repo: ExerciseRepository):
+    ex = await repo.create_user_exercise(
+        kind="ta_office_hours",
+        title="No Prompt",
+        created_by_user_id="alice",
+        target_user_id="alice",
+    )
+    fetched = await repo.get(ex.id)
+    assert fetched is not None
+    assert fetched.manager_prompt is None
+
+
+# ---------------------------------------------------------------------------
+# list_by_kind excludes user-scoped exercises (manager config view)
+# ---------------------------------------------------------------------------
+
+async def test_list_by_kind_excludes_user_scoped_exercises(repo: ExerciseRepository):
+    global_ex = await repo.create(kind="ta_office_hours", title="Global Exercise")
+    await repo.create_user_exercise(
+        kind="ta_office_hours",
+        title="Custom Exercise",
+        created_by_user_id="alice",
+        target_user_id="alice",
+    )
+    results = await repo.list_by_kind("ta_office_hours")
+    ids = {r.id for r in results}
+    assert global_ex.id in ids
+    assert all(r.target_user_id is None for r in results)

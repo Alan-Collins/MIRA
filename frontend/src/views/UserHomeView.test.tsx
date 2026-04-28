@@ -90,16 +90,37 @@ describe('UserHomeView — new exercise badge', () => {
     localStorage.clear();
   });
 
-  it('shows a badge count on exercise cards when localStorage badge is set', async () => {
-    localStorage.setItem('aibil:new_exercise_badge', '1');
+  it('shows a badge on TA Office Hours card when ta_office_hours badge is set', async () => {
+    localStorage.setItem('aibil:new_exercise_badge:ta_office_hours', '1');
     await renderView();
-    expect(screen.getAllByText('1').length).toBeGreaterThan(0);
+    const taCard = screen.getByText('TA Office Hours').closest('.card')!;
+    expect(taCard.querySelector('.exercise-badge--new')).toBeInTheDocument();
   });
 
-  it('does not show badge when localStorage count is 0 or absent', async () => {
+  it('shows a badge on Pair Coding card when pair_coding badge is set', async () => {
+    localStorage.setItem('aibil:new_exercise_badge:pair_coding', '2');
     await renderView();
-    // No element with badge count "1"
-    expect(screen.queryByTitle(/new exercise/i)).not.toBeInTheDocument();
+    const pcCard = screen.getByText('Pair Coding').closest('.card')!;
+    expect(pcCard.querySelector('.exercise-badge--new')).toBeInTheDocument();
+  });
+
+  it('does not show TA badge when only pair_coding badge is set', async () => {
+    localStorage.setItem('aibil:new_exercise_badge:pair_coding', '1');
+    await renderView();
+    const taCard = screen.getByText('TA Office Hours').closest('.card')!;
+    expect(taCard.querySelector('.exercise-badge--new')).not.toBeInTheDocument();
+  });
+
+  it('does not show Pair Coding badge when only ta_office_hours badge is set', async () => {
+    localStorage.setItem('aibil:new_exercise_badge:ta_office_hours', '1');
+    await renderView();
+    const pcCard = screen.getByText('Pair Coding').closest('.card')!;
+    expect(pcCard.querySelector('.exercise-badge--new')).not.toBeInTheDocument();
+  });
+
+  it('does not show any badge when localStorage count is 0 or absent', async () => {
+    await renderView();
+    expect(document.querySelector('.exercise-badge--new')).not.toBeInTheDocument();
   });
 });
 

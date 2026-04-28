@@ -107,6 +107,7 @@ class ExerciseRepository:
         kind: str,
         title: str,
         description: str | None = None,
+        manager_prompt: str | None = None,
         topics: str | None = None,
         mode: str | None = None,
         competence: str | None = None,
@@ -119,11 +120,11 @@ class ExerciseRepository:
         now = _now_iso()
         async with self._conn.execute(
             "INSERT INTO exercises"
-            " (kind, title, description, topics, is_active, created_at, updated_at,"
+            " (kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
             "  mode, competence, starter_code, starter_code_language,"
             "  created_by_user_id, target_user_id)"
-            " VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (kind, title, description, topics, now, now, mode, competence,
+            " VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (kind, title, description, manager_prompt, topics, now, now, mode, competence,
              starter_code, starter_code_language, created_by_user_id, target_user_id),
         ) as cur:
             row_id = cur.lastrowid
@@ -144,7 +145,7 @@ class ExerciseRepository:
 
     async def list_by_kind(self, kind: str) -> list[Exercise]:
         async with self._conn.execute(
-            f"SELECT {_SELECT_COLS} FROM exercises WHERE kind = ? ORDER BY id",
+            f"SELECT {_SELECT_COLS} FROM exercises WHERE kind = ? AND target_user_id IS NULL ORDER BY id",
             (kind,),
         ) as cur:
             rows = await cur.fetchall()

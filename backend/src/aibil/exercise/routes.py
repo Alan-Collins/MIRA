@@ -82,6 +82,12 @@ class CustomExerciseReportItem(BaseModel):
     user_id: str
     interacted: bool
     details: str | None
+    title: str
+    description: str | None
+    manager_prompt: str | None
+    topics: str | None
+    competence: str | None
+    starter_code: str | None
 
 
 class CreateExerciseRequest(BaseModel):
@@ -154,6 +160,12 @@ async def list_custom_exercises(
             user_id=ex.target_user_id or "",
             interacted=r.interacted,
             details=details,
+            title=ex.title,
+            description=ex.description,
+            manager_prompt=ex.manager_prompt,
+            topics=ex.topics,
+            competence=ex.competence,
+            starter_code=ex.starter_code,
         ))
     return result
 

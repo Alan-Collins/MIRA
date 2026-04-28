@@ -86,6 +86,14 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "string",
                 "description": "Optional starter code for pair_coding exercises. Only include starter code if necessary for exercise completion or if valuable for teaching purposes. Optional for pair_coding exercises.",
             },
+            "manager_prompt": {
+                "type": "string",
+                "description": (
+                    "Provide additional guidance for the persona that may be specific to the "
+                    "exercise you are designing. Define the criteria for considering the exercise "
+                    "complete."
+                ),
+            },
         },
         "required": ["kind", "title"],
     },
@@ -317,6 +325,7 @@ class ChatService:
                         kind=tool_input.get("kind", "ta_office_hours"),
                         title=tool_input.get("title", "Custom Exercise"),
                         description=tool_input.get("description"),
+                        manager_prompt=tool_input.get("manager_prompt"),
                         topics=tool_input.get("topics"),
                         mode=tool_input.get("mode"),
                         competence=tool_input.get("competence"),
