@@ -467,6 +467,20 @@ Students can now ask the standalone supervisor to create custom exercises tailor
 - Full backend suite: **335 passed**
 - Full frontend suite: **394 passed**
 
+### Fix: Persona Names on Supervisor-Created Custom Exercises ✅
+
+Custom exercises created by the supervisor tool were stored with `persona_names = NULL`, causing `PersonaSelectView` to display "Student 1" instead of a real name.
+
+**Root cause:** `create_user_exercise` did not derive `persona_names` from `topics` the way the manager exercise-creation route did.
+
+**Fix:**
+- Extracted name-assignment logic from `exercise/routes.py` into a new shared `exercise/utils.py` (`assign_persona_names`)
+- `routes.py` now imports `assign_persona_names` from `exercise/utils.py`
+- `storage/exercise_repository.py` imports `assign_persona_names` and calls it inside `create_user_exercise` when `persona_names` is not explicitly provided
+
+**Tests:** 3 new `test_exercise_repository.py` tests covering multi-topic, single-topic, and no-topics cases.
+- Full backend suite: **344 passed**
+
 ## Current Task 🔄
 (none)
 

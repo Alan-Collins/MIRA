@@ -391,6 +391,53 @@ async def test_create_user_exercise_manager_prompt_defaults_to_none(repo: Exerci
 
 
 # ---------------------------------------------------------------------------
+# persona_names in create_user_exercise
+# ---------------------------------------------------------------------------
+
+async def test_create_user_exercise_with_topics_assigns_persona_names(repo: ExerciseRepository):
+    ex = await repo.create_user_exercise(
+        kind="ta_office_hours",
+        title="Topic Exercise",
+        topics="Recursion\n---\nSorting",
+        created_by_user_id="alice",
+        target_user_id="alice",
+    )
+    fetched = await repo.get(ex.id)
+    assert fetched is not None
+    assert fetched.persona_names is not None
+    names = fetched.persona_names.split("\n")
+    assert len(names) == 2
+    assert all(n.strip() for n in names)
+
+
+async def test_create_user_exercise_single_topic_assigns_one_persona_name(repo: ExerciseRepository):
+    ex = await repo.create_user_exercise(
+        kind="ta_office_hours",
+        title="Single Topic",
+        topics="Linked Lists",
+        created_by_user_id="alice",
+        target_user_id="alice",
+    )
+    fetched = await repo.get(ex.id)
+    assert fetched is not None
+    assert fetched.persona_names is not None
+    names = [n for n in fetched.persona_names.split("\n") if n.strip()]
+    assert len(names) == 1
+
+
+async def test_create_user_exercise_without_topics_leaves_persona_names_none(repo: ExerciseRepository):
+    ex = await repo.create_user_exercise(
+        kind="pair_coding",
+        title="No Topics",
+        created_by_user_id="alice",
+        target_user_id="alice",
+    )
+    fetched = await repo.get(ex.id)
+    assert fetched is not None
+    assert fetched.persona_names is None
+
+
+# ---------------------------------------------------------------------------
 # list_by_kind excludes user-scoped exercises (manager config view)
 # ---------------------------------------------------------------------------
 

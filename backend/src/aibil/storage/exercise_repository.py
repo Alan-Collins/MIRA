@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 
 import aiosqlite
 
+from ..exercise.utils import assign_persona_names
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -113,19 +115,22 @@ class ExerciseRepository:
         competence: str | None = None,
         starter_code: str | None = None,
         starter_code_language: str | None = None,
+        persona_names: str | None = None,
         created_by_user_id: str,
         target_user_id: str,
     ) -> Exercise:
         """Create an exercise scoped to a specific user (always active)."""
+        if persona_names is None:
+            persona_names = assign_persona_names(topics)
         now = _now_iso()
         async with self._conn.execute(
             "INSERT INTO exercises"
             " (kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
-            "  mode, competence, starter_code, starter_code_language,"
+            "  mode, competence, starter_code, starter_code_language, persona_names,"
             "  created_by_user_id, target_user_id)"
-            " VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (kind, title, description, manager_prompt, topics, now, now, mode, competence,
-             starter_code, starter_code_language, created_by_user_id, target_user_id),
+             starter_code, starter_code_language, persona_names, created_by_user_id, target_user_id),
         ) as cur:
             row_id = cur.lastrowid
         await self._conn.commit()
