@@ -3,7 +3,7 @@ import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import '../styles/exercise-list.css';
 
-const NEW_EXERCISE_BADGE_KEY = 'aibil:new_exercise_badge';
+const NEW_EXERCISE_BADGE_KEY_PREFIX = 'aibil:new_exercise_badge';
 
 type Exercise = {
   id: number;
@@ -28,7 +28,7 @@ export function ExerciseListView({ kind }: Props) {
   const [exercises, setExercises] = useState<Exercise[] | null>(null);
 
   useEffect(() => {
-    localStorage.removeItem(NEW_EXERCISE_BADGE_KEY);
+    localStorage.removeItem(`${NEW_EXERCISE_BADGE_KEY_PREFIX}:${kind}`);
     const token = getToken();
     if (!token) return;
     fetch(`/exercises/active-list?kind=${kind}`, {

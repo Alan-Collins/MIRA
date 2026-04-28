@@ -62,8 +62,9 @@ export function SupervisorStandaloneView() {
         history.appendSystem(msg.content);
         break;
       case 'exercise_created': {
-        const prev = parseInt(localStorage.getItem(NEW_EXERCISE_BADGE_KEY) ?? '0', 10);
-        localStorage.setItem(NEW_EXERCISE_BADGE_KEY, String((isNaN(prev) ? 0 : prev) + 1));
+        const kindKey = `${NEW_EXERCISE_BADGE_KEY}:${msg.kind}`;
+        const prev = parseInt(localStorage.getItem(kindKey) ?? '0', 10);
+        localStorage.setItem(kindKey, String((isNaN(prev) ? 0 : prev) + 1));
         history.appendSystem(`✦ Exercise created: "${msg.title}". Find it in your Exercise Library on the home screen.`);
         break;
       }

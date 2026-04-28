@@ -135,11 +135,14 @@ describe('ExerciseListView — custom exercises', () => {
     expect(screen.queryByText(/custom/i)).not.toBeInTheDocument();
   });
 
-  it('clears the new-exercise badge from localStorage on mount', async () => {
-    localStorage.setItem('aibil:new_exercise_badge', '2');
+  it('clears the kind-specific new-exercise badge from localStorage on mount', async () => {
+    localStorage.setItem('aibil:new_exercise_badge:ta_office_hours', '2');
+    localStorage.setItem('aibil:new_exercise_badge:pair_coding', '1');
     mockFetch.mockReturnValueOnce(makeResponse([]));
     await renderView('ta_office_hours');
     await waitFor(() => screen.getByText(/no exercises/i));
-    expect(localStorage.getItem('aibil:new_exercise_badge')).toBeNull();
+    expect(localStorage.getItem('aibil:new_exercise_badge:ta_office_hours')).toBeNull();
+    // pair_coding badge should be untouched
+    expect(localStorage.getItem('aibil:new_exercise_badge:pair_coding')).toBe('1');
   });
 });

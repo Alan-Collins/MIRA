@@ -200,3 +200,30 @@ describe('SupervisorStandaloneView — rename', () => {
     );
   });
 });
+
+describe('SupervisorStandaloneView — exercise_created message', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('writes the badge count to the kind-specific localStorage key', async () => {
+    await renderView();
+    injectMessage({ type: 'exercise_created', conv_id: 'supervisor-standalone-slot0', exercise_id: 1, title: 'Recursion Practice', kind: 'ta_office_hours' });
+    expect(localStorage.getItem('aibil:new_exercise_badge:ta_office_hours')).toBe('1');
+    expect(localStorage.getItem('aibil:new_exercise_badge:pair_coding')).toBeNull();
+  });
+
+  it('increments the kind-specific badge when called multiple times', async () => {
+    localStorage.setItem('aibil:new_exercise_badge:ta_office_hours', '2');
+    await renderView();
+    injectMessage({ type: 'exercise_created', conv_id: 'supervisor-standalone-slot0', exercise_id: 2, title: 'Another Exercise', kind: 'ta_office_hours' });
+    expect(localStorage.getItem('aibil:new_exercise_badge:ta_office_hours')).toBe('3');
+  });
+
+  it('writes to pair_coding key when exercise kind is pair_coding', async () => {
+    await renderView();
+    injectMessage({ type: 'exercise_created', conv_id: 'supervisor-standalone-slot0', exercise_id: 3, title: 'Coding Practice', kind: 'pair_coding' });
+    expect(localStorage.getItem('aibil:new_exercise_badge:pair_coding')).toBe('1');
+    expect(localStorage.getItem('aibil:new_exercise_badge:ta_office_hours')).toBeNull();
+  });
+});
