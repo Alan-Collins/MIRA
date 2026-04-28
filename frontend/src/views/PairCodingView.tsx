@@ -13,7 +13,7 @@ import { ManagerBanner } from '../components/ManagerBanner';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
 
-type Exercise = { id: number; kind: string; title: string; updated_at: string; allow_student_reset: boolean };
+type Exercise = { id: number; kind: string; title: string; updated_at: string; allow_student_reset: boolean; description?: string | null };
 
 async function fetchActiveExercise(): Promise<Exercise | null> {
   const token = getToken();
@@ -28,7 +28,7 @@ type RouteState = {
   exerciseId?: number;
   mode?: string;
   convId?: string;
-  exercise?: { allow_student_reset?: boolean };
+  exercise?: { allow_student_reset?: boolean; description?: string | null };
 };
 
 type Props = {
@@ -53,6 +53,9 @@ export function PairCodingView({ routeState }: Props) {
   const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
   const modeRef = useRef<string | null>(routeState?.mode ?? null);
   const [showResetModal, setShowResetModal] = useState(false);
+  const [showDescriptionModal, setShowDescriptionModal] = useState(false);
+
+  const description = routeState?.exercise?.description ?? activeExercise?.description ?? null;
 
   const history = useChatHistory({ peerLabel: 'Pair Coder' });
   const [codeValue, setCodeValue] = useState('');
@@ -209,7 +212,21 @@ export function PairCodingView({ routeState }: Props) {
           </div>
         </div>
       )}
+      {showDescriptionModal && (
+        <div className="modal-overlay" onClick={() => setShowDescriptionModal(false)}>
+          <div className="modal modal--description" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Exercise</h3>
+              <button className="btn-icon" aria-label="Close" onClick={() => setShowDescriptionModal(false)}>×</button>
+            </div>
+            <p>{description}</p>
+          </div>
+        </div>
+      )}
       <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={() => navigate('exercise-list', { kind: 'pair_coding' })}>
+        {description && (
+          <button className="btn-secondary btn-sm" onClick={() => setShowDescriptionModal(true)}>About</button>
+        )}
         <button
           className="btn-secondary start-again-btn"
           onClick={handleStartAgain}

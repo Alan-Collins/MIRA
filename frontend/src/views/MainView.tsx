@@ -14,13 +14,13 @@ import { ManagerBanner } from '../components/ManagerBanner';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
 
-type Exercise = { id: number; kind: string; title: string; updated_at: string; allow_student_reset: boolean };
+type Exercise = { id: number; kind: string; title: string; updated_at: string; allow_student_reset: boolean; description?: string | null };
 
 type RouteState = {
   exerciseId?: number;
   topicIndex?: number;
   convId?: string;
-  exercise?: { allow_student_reset?: boolean; id?: number; [key: string]: unknown };
+  exercise?: { allow_student_reset?: boolean; id?: number; description?: string | null; [key: string]: unknown };
 };
 
 type Props = {
@@ -55,6 +55,9 @@ export function MainView({ routeState }: Props) {
   const topicIndexRef = useRef<number | null>(routeState?.topicIndex ?? null);
   const [showUpdateBanner, setShowUpdateBanner] = useState(false);
   const [showResetModal, setShowResetModal] = useState(false);
+  const [showDescriptionModal, setShowDescriptionModal] = useState(false);
+
+  const description = routeState?.exercise?.description ?? activeExercise?.description ?? null;
 
   const history = useChatHistory({ peerLabel: 'Student' });
   const [codeState, setCodeState] = useState<CodeState>(EMPTY_CODE_STATE);
@@ -224,7 +227,21 @@ export function MainView({ routeState }: Props) {
           </div>
         </div>
       )}
+      {showDescriptionModal && (
+        <div className="modal-overlay" onClick={() => setShowDescriptionModal(false)}>
+          <div className="modal modal--description" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Exercise</h3>
+              <button className="btn-icon" aria-label="Close" onClick={() => setShowDescriptionModal(false)}>×</button>
+            </div>
+            <p>{description}</p>
+          </div>
+        </div>
+      )}
       <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={handleLeave}>
+        {description && (
+          <button className="btn-secondary btn-sm" onClick={() => setShowDescriptionModal(true)}>About</button>
+        )}
         <button
           className="clear-chat-btn"
           onClick={handleClearChat}

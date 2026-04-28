@@ -395,6 +395,49 @@ describe('PairCodingView — Start Again', () => {
   });
 });
 
+describe('PairCodingView — description modal', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  async function renderWithDescription(description: string | null) {
+    const { PairCodingView } = await import('./PairCodingView');
+    const result = render(
+      <PairCodingView routeState={{ convId: 'pair-route-id', exercise: { description } }} />
+    );
+    await waitFor(() => screen.getByRole('textbox', { name: /code/i }));
+    return result;
+  }
+
+  it('does not show About button when exercise has no description', async () => {
+    await renderWithDescription(null);
+    expect(screen.queryByRole('button', { name: /about/i })).toBeNull();
+  });
+
+  it('shows About button when exercise has a description', async () => {
+    await renderWithDescription('Implement a stack in Python.');
+    expect(screen.getByRole('button', { name: /about/i })).toBeInTheDocument();
+  });
+
+  it('clicking About opens a dialog with the exercise description', async () => {
+    const user = userEvent.setup();
+    await renderWithDescription('Implement a stack in Python.');
+    await user.click(screen.getByRole('button', { name: /about/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('Implement a stack in Python.')).toBeInTheDocument();
+  });
+
+  it('clicking × closes the description modal', async () => {
+    const user = userEvent.setup();
+    await renderWithDescription('Implement a stack in Python.');
+    await user.click(screen.getByRole('button', { name: /about/i }));
+    await user.click(screen.getByRole('button', { name: /close/i }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
 describe('PairCodingView — End Session button', () => {
   beforeEach(() => {
     mockSend.mockClear();

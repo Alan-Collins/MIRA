@@ -525,6 +525,49 @@ describe('MainView — allow_student_reset', () => {
   });
 });
 
+describe('MainView — description modal', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  async function renderWithDescription(description: string | null) {
+    const { MainView } = await import('./MainView');
+    const result = render(
+      <MainView routeState={{ convId: 'office_hours-route-id', exercise: { description } }} />
+    );
+    await waitFor(() => screen.getByRole('textbox'));
+    return result;
+  }
+
+  it('does not show About button when exercise has no description', async () => {
+    await renderWithDescription(null);
+    expect(screen.queryByRole('button', { name: /about/i })).toBeNull();
+  });
+
+  it('shows About button when exercise has a description', async () => {
+    await renderWithDescription('Practice recursion with a helper AI.');
+    expect(screen.getByRole('button', { name: /about/i })).toBeInTheDocument();
+  });
+
+  it('clicking About opens a dialog with the exercise description', async () => {
+    const user = userEvent.setup();
+    await renderWithDescription('Practice recursion with a helper AI.');
+    await user.click(screen.getByRole('button', { name: /about/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('Practice recursion with a helper AI.')).toBeInTheDocument();
+  });
+
+  it('clicking × closes the description modal', async () => {
+    const user = userEvent.setup();
+    await renderWithDescription('Practice recursion with a helper AI.');
+    await user.click(screen.getByRole('button', { name: /about/i }));
+    await user.click(screen.getByRole('button', { name: /close/i }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
 describe('MainView — End Session button', () => {
   beforeEach(() => {
     mockSend.mockClear();
