@@ -75,12 +75,17 @@ CREATE_EXERCISE_TOOL: dict = {
             "mode": {
                 "type": "string",
                 "enum": ["driver", "navigator"],
-                "description": "Role for the AI in pair_coding. driver: AI writes code; navigator: AI guides and human user writes code.",
+                "description": "Role for the AI in pair_coding. driver: AI guides and human user writes code; navigator: AI writes code.",
             },
             "competence": {
                 "type": "string",
                 "enum": ["low", "medium", "high"],
-                "description": "Student competence level for pair_coding exercises. Lower competence requires more human input and guidance. Required for pair_coding exercises.",
+                "description": (
+                    "Student competence level for pair_coding exercises. "
+                    "Lower competence requires more human input and guidance and is better if the goal is for more user involvement in details. "
+                    "Higher competence is better if the intention is for the user to focus on big picture questions. "
+                    "Required for pair_coding exercises."
+                ),
             },
             "starter_code": {
                 "type": "string",
