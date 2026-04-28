@@ -218,6 +218,9 @@ class ChatService:
         if kind == "student" and not stored:
             asyncio.create_task(self._send_auto_greeting(conv_id))
 
+        if kind == "pair_coder" and not stored:
+            asyncio.create_task(self._send_auto_pair_greeting(conv_id))
+
         if kind == "pair_coder":
             exercise = self._session_exercise.get(conv_id)
             snapshot = await self._repo.get_code_snapshot(conv_id)
@@ -529,6 +532,31 @@ class ChatService:
         )
         await self._repo.append_message(conv_id, "assistant", raw)
         await self._handle_student_reply(conv_id, raw)
+
+    async def _send_auto_pair_greeting(self, conv_id: str) -> None:
+        greeting = "Hi. Let's begin."
+        await self._repo.append_message(conv_id, "user", greeting, hidden=True)
+        exercise = self._session_exercise.get(conv_id)
+        mode = (exercise.mode or "driver") if exercise else "driver"
+        competence = (exercise.competence or "medium") if exercise else "medium"
+        persona = build_pair_coder_persona(mode)
+        system = self._prompts.render(
+            persona.prompt_template,
+            mode=mode,
+            competence=competence,
+            exercise_description=(exercise.description or "") if exercise else "",
+            manager_prompt=(exercise.manager_prompt or "") if exercise else "",
+            starter_code=(exercise.starter_code or "") if exercise else "",
+        )
+        raw = await self._llm.complete(
+            system=system,
+            messages=[{"role": "user", "content": greeting}],
+            output_config=PAIR_OUTPUT_CONFIG if mode == "driver" else None,
+            model=await self._model_for("pair_coder_model"),
+            max_tokens=await self._max_tokens(),
+        )
+        await self._repo.append_message(conv_id, "assistant", raw)
+        await self._handle_pair_reply(conv_id, mode, raw)
 
     # ---- Supervisor transcript ---------------------------------------------
 

@@ -7,10 +7,12 @@ Tests cover:
 - on_chat_message navigator mode: plain text reply → ServerChatMessage, no CodeUpdate
 - on_run_code: triggers TerminalOutput (code execution)
 - Null code field in driver reply is handled gracefully (no CodeUpdate)
+- Auto greeting sent as hidden first turn on new pair coding session
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -71,8 +73,8 @@ class FakeRepo(ConversationRepository):
     async def list_messages(self, conv_id: str) -> list[Message]:
         return list(self._messages.get(conv_id, []))
 
-    async def append_message(self, conv_id: str, role: str, content: str) -> Message:
-        m = Message(role=role, content=content, ts="2024-01-01T00:00:00")
+    async def append_message(self, conv_id: str, role: str, content: str, hidden: bool = False) -> Message:
+        m = Message(role=role, content=content, ts="2024-01-01T00:00:00", hidden=hidden)
         self._messages.setdefault(conv_id, []).append(m)
         return m
 
@@ -400,3 +402,79 @@ async def test_run_code_terminal_stdin_uses_solution_filename():
     stdin_line = terminal["lines"][0]["text"]
     assert "solution.py" in stdin_line
     assert "question.py" not in stdin_line
+
+
+# ---------------------------------------------------------------------------
+# Auto greeting on new pair coding session
+# ---------------------------------------------------------------------------
+
+
+async def _flush_tasks() -> None:
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
+async def test_auto_greeting_sent_on_new_pair_session():
+    """on_join() for a brand-new pair session triggers hidden greeting and AI reply."""
+    driver_reply = json.dumps({
+        "response_message": "Let's go!",
+        "code": {"language": "none", "content": "", "args": ""},
+    })
+    ex = _make_exercise(mode="driver", starter_code=None)
+    service, ws, _ = _make_service(ex, llm_reply=driver_reply)
+    service._conns.register("pair-abc", ws)
+
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await _flush_tasks()
+
+    repo = service._repo
+    msgs = await repo.list_messages("pair-abc")
+    assert len(msgs) == 2
+    assert msgs[0].role == "user"
+    assert msgs[0].content == "Hi. Let's begin."
+    assert msgs[0].hidden is True
+    assert msgs[1].role == "assistant"
+    assert msgs[1].hidden is False
+
+
+async def test_auto_greeting_not_sent_on_pair_reconnect():
+    """on_join() for a session that already has messages does NOT send another greeting."""
+    ex = _make_exercise(mode="driver", starter_code=None)
+    service, ws, _ = _make_service(ex)
+
+    repo = service._repo
+    await repo.ensure_session("pair-abc", kind="pair_coder")
+    await repo.append_message("pair-abc", "user", "Hi. Let's begin.", hidden=True)
+    await repo.append_message("pair-abc", "assistant", json.dumps({
+        "response_message": "Let's go!", "code": {"language": "none", "content": "", "args": ""},
+    }))
+
+    service._conns.register("pair-abc", ws)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await _flush_tasks()
+
+    msgs = await repo.list_messages("pair-abc")
+    assert len(msgs) == 2
+
+
+async def test_auto_greeting_hidden_not_in_history_snapshot():
+    """History snapshot sent to client omits the hidden greeting."""
+    driver_reply = json.dumps({
+        "response_message": "Ready!",
+        "code": {"language": "none", "content": "", "args": ""},
+    })
+    ex = _make_exercise(mode="driver", starter_code=None)
+    service, ws, _ = _make_service(ex, llm_reply=driver_reply)
+    service._conns.register("pair-abc", ws)
+
+    # Seed with hidden greeting + visible AI reply to simulate second join
+    repo = service._repo
+    await repo.ensure_session("pair-abc", kind="pair_coder")
+    await repo.append_message("pair-abc", "user", "Hi. Let's begin.", hidden=True)
+    await repo.append_message("pair-abc", "assistant", driver_reply)
+
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+
+    snapshot = next(m for m in ws.sent if m.get("type") == "history_snapshot")
+    assert len(snapshot["messages"]) == 1
+    assert snapshot["messages"][0]["role"] == "assistant"
