@@ -104,8 +104,8 @@ async def test_run_pipeline_supervisor_standalone_uses_summarize_supervisor_temp
         "supervisor-standalone-1", "alice", "supervisor_standalone", _MESSAGES
     )
 
-    # [SUPERVISOR_EXERCISE] only appears in the supervisor template, not summarize_session.md
-    assert "[SUPERVISOR_EXERCISE]" in llm.calls[0]
+    # [SUPERVISOR_EXERCISE:] only appears in the supervisor template, not summarize_session.md
+    assert "[SUPERVISOR_EXERCISE:" in llm.calls[0]
 
 
 # ---------------------------------------------------------------------------
