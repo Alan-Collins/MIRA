@@ -102,6 +102,20 @@ These are distinct from shared pedagogical anchors (below), which can be used by
 
 ---
 
+SUPERVISOR APPROACH NOTES
+
+If this session contains a clear signal about the supervisor's interactional approach and
+how the student responded to it, record it here. Only record when the student's response
+to the supervisor's style is evident from the transcript. Do not record every conversational
+choice — only signals strong enough to inform future sessions.
+
+[APPROACH: <brief label, e.g. "Socratic pressure", "Direct explanation", "Concrete example first">]
+What was tried: <description of the supervisor's approach in this session>
+Student response: <how the student reacted — engagement, frustration, breakthrough, shutdown>
+Assessment: [EFFECTIVE | INEFFECTIVE | MIXED]
+
+---
+
 SHARED ANCHORS
 
 Analogies or examples that produced clear understanding shifts in the student. Any persona
@@ -136,7 +150,8 @@ Status: [SELF-CORRECTED] | [CORRECTED BY SUPERVISOR] | [UNRESOLVED]
 ENGAGEMENT
 
 The student's overall engagement level for this session. This is a per-session signal,
-not cumulative — do not average across sessions here.
+not cumulative — do not average across sessions here. The cumulative picture is built
+during the merge step.
 
 [ENGAGEMENT: HIGH | LOW | DISENGAGED]
 <One sentence on the signals that support this assessment.>
@@ -184,6 +199,9 @@ STUDENT PREFERENCES
 
 SUPERVISOR ANCHORS
 [Relational anchors from this session, formatted as above. Omit if none.]
+
+SUPERVISOR APPROACH NOTES
+[Approach signals from this session, formatted as above. Omit if no clear signal exists.]
 
 SHARED ANCHORS
 [Pedagogical anchors, formatted as above. Omit if none.]

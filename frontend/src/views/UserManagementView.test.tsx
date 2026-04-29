@@ -20,9 +20,9 @@ function makeResponse(body: unknown, ok = true, status = 200): Promise<FetchResp
 }
 
 const USERS = [
-  { username: 'admin', role: 'manager', created_at: '2026-01-01T00:00:00Z' },
-  { username: 'alice', role: 'user', created_at: '2026-01-02T00:00:00Z' },
-  { username: 'bob', role: 'user', created_at: '2026-01-03T00:00:00Z' },
+  { id: 1, username: 'admin', role: 'manager', preferred_name: null, created_at: '2026-01-01T00:00:00Z' },
+  { id: 2, username: 'alice', role: 'user', preferred_name: 'Alice', created_at: '2026-01-02T00:00:00Z' },
+  { id: 3, username: 'bob', role: 'user', preferred_name: null, created_at: '2026-01-03T00:00:00Z' },
 ];
 
 async function renderView() {
@@ -45,23 +45,24 @@ describe('UserManagementView — user list', () => {
     expect(screen.getByText('admin')).toBeInTheDocument();
   });
 
-  it('renders columns: Username, Role, Created, Actions', async () => {
+  it('renders columns: Username, Role, Preferred Name, Created, Actions', async () => {
     mockFetch.mockReturnValueOnce(makeResponse(USERS));
     await renderView();
     await waitFor(() => screen.getByText('alice'));
     const table = screen.getByRole('table');
     expect(within(table).getAllByText(/username/i).length).toBeGreaterThan(0);
     expect(within(table).getAllByText(/role/i).length).toBeGreaterThan(0);
+    expect(within(table).getAllByText(/preferred name/i).length).toBeGreaterThan(0);
     expect(within(table).getAllByText(/created/i).length).toBeGreaterThan(0);
     expect(within(table).getAllByText(/actions/i).length).toBeGreaterThan(0);
   });
 
-  it('calls GET /users with Bearer token', async () => {
+  it('calls GET /manager/users with Bearer token', async () => {
     mockFetch.mockReturnValueOnce(makeResponse(USERS));
     await renderView();
     await waitFor(() => expect(mockFetch).toHaveBeenCalled());
     const [url, opts] = mockFetch.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('/users');
+    expect(url).toBe('/manager/users');
     expect((opts.headers as Record<string, string>)['Authorization']).toBe('Bearer manager-token');
   });
 
@@ -71,6 +72,13 @@ describe('UserManagementView — user list', () => {
     await waitFor(() => screen.getByText('alice'));
     const deleteButtons = screen.getAllByRole('button', { name: /delete/i });
     expect(deleteButtons.length).toBe(USERS.length);
+  });
+
+  it('shows preferred_name value when set', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse(USERS));
+    await renderView();
+    await waitFor(() => screen.getByText('Alice'));
+    expect(screen.getByText('Alice')).toBeInTheDocument();
   });
 });
 
@@ -105,7 +113,7 @@ describe('UserManagementView — delete flow', () => {
     const deleteBtn = within(aliceRow!).getByRole('button', { name: /delete/i });
     await userEvent.click(deleteBtn);
 
-    // mock the DELETE response and the subsequent GET /users refresh
+    // DELETE response + subsequent GET /manager/users refresh
     mockFetch.mockReturnValueOnce(makeResponse(null, true, 204));
     mockFetch.mockReturnValueOnce(makeResponse(USERS.filter((u) => u.username !== 'alice')));
 
@@ -179,7 +187,7 @@ describe('UserManagementView — create form', () => {
     await renderView();
     await waitFor(() => screen.getByText('alice'));
 
-    const newUser = { username: 'newuser', role: 'user', created_at: '2026-01-04T00:00:00Z' };
+    const newUser = { id: 4, username: 'newuser', role: 'user', preferred_name: null, created_at: '2026-01-04T00:00:00Z' };
     mockFetch.mockReturnValueOnce(makeResponse(newUser, true, 201));
     mockFetch.mockReturnValueOnce(makeResponse([...USERS, newUser]));
 
@@ -203,7 +211,7 @@ describe('UserManagementView — create form', () => {
     await renderView();
     await waitFor(() => screen.getByText('alice'));
 
-    const newUser = { username: 'newuser', role: 'user', created_at: '2026-01-04T00:00:00Z' };
+    const newUser = { id: 4, username: 'newuser', role: 'user', preferred_name: null, created_at: '2026-01-04T00:00:00Z' };
     mockFetch.mockReturnValueOnce(makeResponse(newUser, true, 201));
     mockFetch.mockReturnValueOnce(makeResponse([...USERS, newUser]));
 
@@ -232,6 +240,89 @@ describe('UserManagementView — create form', () => {
     await waitFor(() =>
       expect(screen.getByText(/username already taken/i)).toBeInTheDocument(),
     );
+  });
+});
+
+describe('UserManagementView — preferred name editing', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('shows inline name input when preferred_name cell is clicked', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse(USERS));
+    await renderView();
+    await waitFor(() => screen.getByText('bob'));
+
+    const rows = screen.getAllByRole('row');
+    const bobRow = rows.find((r) => within(r).queryByText('bob'));
+    // bob has no preferred name — click the "(none)" cell
+    const nameCell = within(bobRow!).getByRole('button', { hidden: true });
+    await userEvent.click(nameCell);
+
+    expect(screen.getByLabelText(/preferred name/i)).toBeInTheDocument();
+  });
+
+  it('calls PATCH /manager/users/{id} with preferred_name on save', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse(USERS));
+    await renderView();
+    await waitFor(() => screen.getByText('bob'));
+
+    const rows = screen.getAllByRole('row');
+    const bobRow = rows.find((r) => within(r).queryByText('bob'));
+    const nameCell = within(bobRow!).getByRole('button', { hidden: true });
+    await userEvent.click(nameCell);
+
+    const updatedBob = { ...USERS[2], preferred_name: 'Bobby' };
+    mockFetch.mockReturnValueOnce(makeResponse(updatedBob));
+
+    await userEvent.type(screen.getByLabelText(/preferred name/i), 'Bobby');
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => {
+      const patchCall = mockFetch.mock.calls.find(
+        ([url, opts]: [string, RequestInit]) =>
+          url === '/manager/users/3' && opts.method === 'PATCH',
+      );
+      expect(patchCall).toBeDefined();
+      const body = JSON.parse(patchCall![1].body as string);
+      expect(body.preferred_name).toBe('Bobby');
+    });
+  });
+
+  it('shows error when PATCH fails', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse(USERS));
+    await renderView();
+    await waitFor(() => screen.getByText('bob'));
+
+    const rows = screen.getAllByRole('row');
+    const bobRow = rows.find((r) => within(r).queryByText('bob'));
+    const nameCell = within(bobRow!).getByRole('button', { hidden: true });
+    await userEvent.click(nameCell);
+
+    mockFetch.mockReturnValueOnce(makeResponse({ detail: 'error' }, false, 500));
+
+    await userEvent.type(screen.getByLabelText(/preferred name/i), 'Bobby');
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/failed to save name/i)).toBeInTheDocument(),
+    );
+  });
+
+  it('hides the input when Cancel is clicked', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse(USERS));
+    await renderView();
+    await waitFor(() => screen.getByText('bob'));
+
+    const rows = screen.getAllByRole('row');
+    const bobRow = rows.find((r) => within(r).queryByText('bob'));
+    const nameCell = within(bobRow!).getByRole('button', { hidden: true });
+    await userEvent.click(nameCell);
+
+    expect(screen.getByLabelText(/preferred name/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /cancel/i }));
+    expect(screen.queryByLabelText(/preferred name/i)).not.toBeInTheDocument();
   });
 });
 

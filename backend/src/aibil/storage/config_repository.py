@@ -17,6 +17,7 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "pair_coder_model": "claude-haiku-4-5",
     "max_tokens": "1024",
     "allow_registration": "false",
+    "supervisor_personality": "warm",
 }
 
 

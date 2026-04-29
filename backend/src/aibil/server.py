@@ -76,6 +76,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         exercise_repo=exercise_repo,
         config_repo=config_repo,
         profile_repo=profile_repo,
+        user_repo=user_repo,
     )
     ws_handler = WSHandler(chat_service=chat_service, conn_manager=conn_manager)
 

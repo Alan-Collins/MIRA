@@ -10,3 +10,4 @@ class User:
     id: int
     username: str
     role: str
+    preferred_name: str | None = None

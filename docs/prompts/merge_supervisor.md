@@ -55,9 +55,9 @@ Add any new [SUPERVISOR_EXERCISE] entries from the new session with Status: [PEN
 STUDENT PREFERENCES
 - Preferences accumulate. Never remove a [STUDENT_PREFERENCE] entry.
 - If the new session reinforces an existing preference, append:
-  "(reinforced session <new_session_id>)"
+  "(reinforced ×N)" — incrementing N each time.
 - If the new session contradicts an existing preference, append:
-  "[CONTRADICTED: session=<new_session_id>, <brief description of new evidence>]"
+  "[CONTRADICTED: <brief description of new evidence>]"
   Do not remove the original entry.
 - Add new preferences from the new session only if they represent a clear, repeating signal —
   not a single casual comment (those belong in NOTES).
@@ -67,7 +67,7 @@ STUDENT PREFERENCES
 SUPERVISOR ANCHORS
 - Retain all supervisor anchors permanently. Never remove them.
 - If an anchor was explicitly invoked or referenced in the new session, append:
-  "(invoked session <new_session_id>)"
+  "(invoked ×N)" — incrementing N each time.
 - Add any new supervisor anchors from the new session.
 
 ---
@@ -97,11 +97,26 @@ USER ERRORS
 
 ---
 
-ENGAGEMENT TREND
-In the NOTES section, maintain a rolling engagement narrative. Update it with the new
-session's [ENGAGEMENT] signal.
-Format: "Sessions <range>: <level>; Session <id>: <level> (<brief note if relevant>)."
-Example: "Sessions 1–3: HIGH; Session 4: DISENGAGED (exercise backlog may be contributing)."
+SUPERVISOR APPROACH NOTES
+- Retain all existing [APPROACH] entries exactly as written.
+- Add new [APPROACH] entries from the new session.
+- If the new session reinforces an existing approach entry (same label, same outcome),
+  append beneath it: "(reinforced ×N)" — incrementing N each time.
+- If the new session contradicts an existing approach entry, append beneath it:
+  "[CONTRADICTED: <brief description of new evidence>]"
+  Do not remove the original entry — contradictions are useful longitudinal signals.
+
+---
+
+ENGAGEMENT CHARACTERISATION AND NOTES
+- Preserve all existing content in the NOTES section. Do not replace or remove it.
+- Maintain a brief plain-language characterisation of this student's engagement pattern.
+  Update it in-place after each session (replace the previous characterisation — do not
+  append to it; it should always reflect the current picture, not a history).
+  Format: one or two sentences describing the overall pattern and any notable exceptions.
+  Example: "Generally high engagement across sessions. One session showed reduced
+  engagement — exercise backlog may have been a factor."
+- Add any new cross-session observations below the engagement characterisation.
 
 ---
 
@@ -120,7 +135,7 @@ SCENARIO CONTEXT
 [Copied verbatim from the existing record — do not modify]
 
 CONCEPT MAP
-[All concepts with current marker and session tag; note trajectory changes]
+[All concepts with current marker; note trajectory changes]
 
 SUPERVISOR EXERCISES
 [All exercises with current lifecycle status; include any FLAGGED notes beneath entries]
@@ -129,16 +144,19 @@ EXERCISE FEEDBACK
 [All feedback entries; include orphaned entries with FLAGGED notes]
 
 STUDENT PREFERENCES
-[Accumulated preferences with reinforcement/contradiction annotations]
+[Accumulated preferences with reinforcement counts and contradiction annotations]
 
 SUPERVISOR ANCHORS
-[All relational anchors with invocation annotations]
+[All relational anchors with invocation counts]
+
+SUPERVISOR APPROACH NOTES
+[All [APPROACH] entries — accumulated with reinforcement counts and contradiction notes]
 
 SHARED ANCHORS
 [All shared pedagogical anchors]
 
 FOLLOW-UPS
-[All items — open and closed — with status and session tags]
+[All items — open and closed — with status]
 
 USER ERRORS
 [All student errors with current status. Write "None." if none.]
@@ -150,7 +168,8 @@ OPEN THREADS
 [Active [OPEN] items only — closed items remain in FOLLOW-UPS, not here. Write "None." if none.]
 
 NOTES
-[Engagement trend narrative and any other cross-session observations]
+[Engagement characterisation (updated in-place each session) followed by any other
+ cross-session observations. Preserve all content — do not truncate.]
 
 Output the merged record only. No commentary, no preamble.
 

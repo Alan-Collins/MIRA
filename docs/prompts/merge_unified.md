@@ -93,6 +93,10 @@ If a PROFILE — supervisor_standalone section is present:
   inform how the supervisor should engage in future sessions.
 - Extract all [SUPERVISOR_ANCHOR] entries into the SUPERVISOR ANCHORS section. The supervisor
   may invoke any of these in future sessions regardless of which session they first appeared in.
+- Extract the NOTES section (engagement characterisation and all [APPROACH] entries) into a
+  SUPERVISOR SESSION NOTES section. Preserve the engagement characterisation and all
+  [APPROACH] entries exactly as written. These tell the supervisor what has and hasn't worked
+  with this student across sessions, and how to calibrate its approach in the current session.
 - Extract open [FOLLOW_UP] items into OPEN THREADS (attributed to supervisor_standalone).
 - The supervisor_standalone profile has no ERROR LOG section. Do not produce an
   ERROR LOG — supervisor_standalone block.
@@ -126,6 +130,12 @@ SUPERVISOR EXERCISES (completed)
 SUPERVISOR ANCHORS
 [All [SUPERVISOR_ANCHOR] entries from the supervisor_standalone profile.
  The supervisor may invoke any of these in future sessions.
+ Omit this section if no supervisor_standalone profile is present.]
+
+SUPERVISOR SESSION NOTES
+[Engagement characterisation and [APPROACH] entries from the supervisor's longitudinal record.
+ The supervisor uses these to understand what interactional styles have worked or failed with
+ this student, and to calibrate its approach in the current session.
  Omit this section if no supervisor_standalone profile is present.]
 
 ERROR LOG — <persona_name_1>

@@ -3,6 +3,7 @@ CREATE TABLE IF NOT EXISTS users (
     username        TEXT UNIQUE NOT NULL,
     hashed_password TEXT NOT NULL,
     role            TEXT NOT NULL CHECK (role IN ('user', 'manager')),
+    preferred_name  TEXT,
     created_at      TEXT NOT NULL
 );
 

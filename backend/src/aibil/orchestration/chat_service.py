@@ -38,6 +38,24 @@ from ..ws.protocol import (
     TerminalOutput,
 )
 
+SET_STUDENT_NAME_TOOL: dict = {
+    "name": "set_student_name",
+    "description": (
+        "Record the student's preferred name so it is remembered in all future sessions. "
+        "Call this immediately when the student tells you how they'd like to be addressed."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "description": "The student's preferred name or how they'd like to be addressed.",
+            }
+        },
+        "required": ["name"],
+    },
+}
+
 CREATE_EXERCISE_TOOL: dict = {
     "name": "create_exercise",
     "description": (
@@ -122,6 +140,7 @@ class ChatService:
         exercise_repo: ExerciseRepository | None = None,
         config_repo: ConfigRepository | None = None,
         profile_repo: ProfileRepository | None = None,
+        user_repo: Any | None = None,
     ) -> None:
         self._repo = repo
         self._llm = llm
@@ -132,6 +151,7 @@ class ChatService:
         self._exercise_repo = exercise_repo
         self._config_repo = config_repo
         self._profile_repo = profile_repo
+        self._user_repo = user_repo
         # conv_id → (language, content); latest code snapshot per conversation.
         self._code_state: dict[str, tuple[str, str]] = {}
         # conv_id → active exercise at join time (None means use defaults).
@@ -146,6 +166,8 @@ class ChatService:
         self._session_user_id: dict[str, str] = {}
         # conv_ids for which the summarization pipeline has already been started.
         self._pipeline_started: set[str] = set()
+        # conv_id → preferred name fetched at supervisor_standalone join time.
+        self._session_preferred_name: dict[str, str | None] = {}
 
     async def _model_for(self, config_key: str) -> str | None:
         if self._config_repo is None:
@@ -203,6 +225,13 @@ class ChatService:
                 self._unified_profiles[conv_id] = profile
         if kind == "supervisor_standalone" and user_id:
             self._session_user_id[conv_id] = user_id
+            preferred_name = None
+            if self._user_repo is not None:
+                try:
+                    preferred_name = await self._user_repo.get_preferred_name(int(user_id))
+                except Exception:
+                    pass
+            self._session_preferred_name[conv_id] = preferred_name
 
         stored = await self._repo.list_messages(conv_id)
         snapshot = HistorySnapshot(
@@ -319,45 +348,71 @@ class ChatService:
         elif kind == "supervisor_standalone":
             persona = self._personas.resolve(conv_id)
             profile = self._unified_profiles.get(conv_id)
+            personality_block = await self._load_personality_block()
+            preferred_name = self._session_preferred_name.get(conv_id)
+            if preferred_name:
+                name_block = f"You are speaking with {preferred_name}. Address them by name naturally in conversation."
+            else:
+                name_block = (
+                    "You do not yet know this student's preferred name. "
+                    "If it comes up naturally, ask how they'd like to be addressed and call "
+                    "set_student_name immediately when they tell you."
+                )
             system = self._prompts.render(
                 persona.prompt_template,
+                personality_description=personality_block,
+                student_name_block=name_block,
                 learning_profile=profile or "_No learning profile available yet. This will be populated after session summarization._",
             )
             user_id = self._session_user_id.get(conv_id)
 
             async def _exercise_tool_executor(tool_name: str, tool_input: dict) -> str:
-                if tool_name != "create_exercise" or self._exercise_repo is None or not user_id:
-                    return "Error: tool not available."
-                try:
-                    exercise = await self._exercise_repo.create_user_exercise(
-                        kind=tool_input.get("kind", "ta_office_hours"),
-                        title=tool_input.get("title", "Custom Exercise"),
-                        description=tool_input.get("description"),
-                        manager_prompt=tool_input.get("manager_prompt"),
-                        topics=tool_input.get("topics"),
-                        mode=tool_input.get("mode"),
-                        competence=tool_input.get("competence"),
-                        starter_code=tool_input.get("starter_code"),
-                        created_by_user_id=user_id,
-                        target_user_id=user_id,
-                    )
-                    await self._broadcast(
-                        conv_id,
-                        ExerciseCreated(
-                            conv_id=conv_id,
-                            exercise_id=exercise.id,
-                            title=exercise.title,
-                            kind=exercise.kind,
-                        ),
-                    )
-                    return f"Exercise created with ID {exercise.id}."
-                except Exception as exc:
-                    logger.error("Failed to create exercise via tool: %s", exc)
-                    return f"Error: failed to create exercise — {exc}"
+                if tool_name == "create_exercise":
+                    if self._exercise_repo is None or not user_id:
+                        return "Error: tool not available."
+                    try:
+                        exercise = await self._exercise_repo.create_user_exercise(
+                            kind=tool_input.get("kind", "ta_office_hours"),
+                            title=tool_input.get("title", "Custom Exercise"),
+                            description=tool_input.get("description"),
+                            manager_prompt=tool_input.get("manager_prompt"),
+                            topics=tool_input.get("topics"),
+                            mode=tool_input.get("mode"),
+                            competence=tool_input.get("competence"),
+                            starter_code=tool_input.get("starter_code"),
+                            created_by_user_id=user_id,
+                            target_user_id=user_id,
+                        )
+                        await self._broadcast(
+                            conv_id,
+                            ExerciseCreated(
+                                conv_id=conv_id,
+                                exercise_id=exercise.id,
+                                title=exercise.title,
+                                kind=exercise.kind,
+                            ),
+                        )
+                        return f"Exercise created with ID {exercise.id}."
+                    except Exception as exc:
+                        logger.error("Failed to create exercise via tool: %s", exc)
+                        return f"Error: failed to create exercise — {exc}"
+                elif tool_name == "set_student_name":
+                    name = tool_input.get("name", "").strip()
+                    if not name:
+                        return "Error: name cannot be empty."
+                    if self._user_repo is not None and user_id is not None:
+                        try:
+                            await self._user_repo.update_preferred_name(int(user_id), name)
+                            self._session_preferred_name[conv_id] = name
+                        except Exception as exc:
+                            logger.error("Failed to set student name: %s", exc)
+                            return f"Error: failed to save name — {exc}"
+                    return f"Name set to {name}."
+                return "Error: unknown tool."
 
             reply = await self._llm.complete_with_tools(
                 system=system, messages=history,
-                tools=[CREATE_EXERCISE_TOOL],
+                tools=[CREATE_EXERCISE_TOOL, SET_STUDENT_NAME_TOOL],
                 tool_executor=_exercise_tool_executor,
                 model=await self._model_for("supervisor_model"),
                 max_tokens=await self._max_tokens(),
@@ -572,6 +627,20 @@ class ChatService:
         return _format_transcript(messages)
 
     # ---- Helpers -----------------------------------------------------------
+
+    async def _load_personality_block(self) -> str:
+        personality = "warm"
+        if self._config_repo is not None:
+            personality = await self._config_repo.get("supervisor_personality") or "warm"
+        if personality not in {"warm", "formal", "socratic", "mentor"}:
+            personality = "warm"
+        personalities_dir = self._prompts.prompts_dir / "personalities"
+        path = personalities_dir / f"{personality}.md"
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            logger.warning("personality file not found for %r, falling back to warm", personality)
+            return (personalities_dir / "warm.md").read_text(encoding="utf-8")
 
     async def _broadcast(self, conv_id: str, msg: BaseModel) -> None:
         await self._conns.broadcast(conv_id, msg.model_dump())

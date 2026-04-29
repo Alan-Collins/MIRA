@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getToken, getUserRole, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 
@@ -8,6 +8,75 @@ const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'account', label: 'Account' },
   { id: 'data', label: 'Data' },
 ];
+
+function PreferredNameForm() {
+  const [name, setName] = useState('');
+  const [loaded, setLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
+
+  useEffect(() => {
+    const token = getToken();
+    fetch('/auth/me', { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.json())
+      .then((data) => { setName(data.preferred_name ?? ''); setLoaded(true); })
+      .catch(() => setLoaded(true));
+  }, []);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSuccess(false);
+    setSaving(true);
+    try {
+      const token = getToken();
+      const resp = await fetch('/auth/me', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ preferred_name: name }),
+      });
+      if (resp.ok) {
+        setSuccess(true);
+      } else {
+        setError('Failed to save. Please try again.');
+      }
+    } catch {
+      setError('Failed to save. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!loaded) return null;
+
+  return (
+    <form className="change-password-form" onSubmit={handleSubmit}>
+      <h2 className="settings-section-title">Preferred Name</h2>
+      <p className="export-description">
+        How your AI supervisor will address you. Leave blank to have the supervisor ask you directly.
+      </p>
+      <div className="form-field">
+        <label htmlFor="preferred-name">Preferred name</label>
+        <input
+          id="preferred-name"
+          type="text"
+          value={name}
+          onChange={(e) => { setName(e.target.value); setSuccess(false); }}
+          placeholder="e.g. Alex"
+          maxLength={64}
+        />
+      </div>
+      {error && <div className="alert alert--error">{error}</div>}
+      {success && <div className="alert alert--success">Saved.</div>}
+      <div className="form-actions">
+        <button className="btn-primary" type="submit" disabled={saving}>
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+    </form>
+  );
+}
 
 function ChangePasswordForm() {
   const [currentPassword, setCurrentPassword] = useState('');
@@ -220,7 +289,12 @@ export function SettingsView() {
           </ul>
         </nav>
         <main className="settings-main">
-          {activeCategory === 'account' && <ChangePasswordForm />}
+          {activeCategory === 'account' && (
+            <>
+              <PreferredNameForm />
+              <ChangePasswordForm />
+            </>
+          )}
           {activeCategory === 'data' && <ExportSection />}
         </main>
       </div>

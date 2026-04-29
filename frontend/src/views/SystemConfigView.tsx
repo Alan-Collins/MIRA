@@ -17,6 +17,13 @@ const MODEL_OPTIONS = [
   { value: 'claude-opus-4-7', label: 'Claude Opus 4.7' },
 ];
 
+const PERSONALITY_OPTIONS = [
+  { value: 'warm', label: 'Warm — Dr. Avery (collegial, encouraging)' },
+  { value: 'formal', label: 'Formal — Professor Whitfield (precise, professional)' },
+  { value: 'socratic', label: 'Socratic — Dr. Mercer (challenging, question-led)' },
+  { value: 'mentor', label: 'Mentor — Dr. Solis (rigorous, personally invested)' },
+];
+
 const MODEL_KEYS = new Set(['student_model', 'supervisor_model', 'pair_coder_model']);
 
 function authHeaders(): Record<string, string> {
@@ -118,6 +125,18 @@ export function SystemConfigView() {
                   onChange={(e) => setDraftValue(key, e.target.value)}
                 >
                   {MODEL_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              ) : key === 'supervisor_personality' ? (
+                <select
+                  id={`cfg-${key}`}
+                  value={value}
+                  onChange={(e) => setDraftValue(key, e.target.value)}
+                >
+                  {PERSONALITY_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
                     </option>

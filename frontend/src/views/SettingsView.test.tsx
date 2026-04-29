@@ -23,6 +23,10 @@ function makeResponse(body: unknown, ok = true, status = 200): Promise<FetchResp
   return Promise.resolve({ ok, status, json: () => Promise.resolve(body) });
 }
 
+function makeMeResponse(preferred_name: string | null = null, role: 'user' | 'manager' = 'user') {
+  return makeResponse({ username: 'testuser', role, preferred_name });
+}
+
 async function renderView() {
   vi.resetModules();
   const { SettingsView } = await import('./SettingsView');
@@ -33,6 +37,7 @@ describe('SettingsView — layout', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
+    mockFetch.mockReturnValueOnce(makeMeResponse());
   });
 
   it('renders sidebar with Account category', async () => {
@@ -60,11 +65,72 @@ describe('SettingsView — layout', () => {
   });
 });
 
+describe('SettingsView — Account category / Preferred Name form', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockGetUserRole.mockReturnValue('user');
+  });
+
+  it('renders the Preferred Name input in the Account section', async () => {
+    mockFetch.mockReturnValueOnce(makeMeResponse('Alex'));
+    await renderView();
+    await waitFor(() =>
+      expect(screen.getByLabelText(/preferred name/i)).toBeInTheDocument(),
+    );
+  });
+
+  it('pre-populates the input with the current preferred_name', async () => {
+    mockFetch.mockReturnValueOnce(makeMeResponse('Alex'));
+    await renderView();
+    await waitFor(() =>
+      expect((screen.getByLabelText(/preferred name/i) as HTMLInputElement).value).toBe('Alex'),
+    );
+  });
+
+  it('calls PATCH /auth/me with the new name on submit', async () => {
+    mockFetch.mockReturnValueOnce(makeMeResponse(null));
+    mockFetch.mockReturnValueOnce(makeMeResponse('Jordan'));
+    await renderView();
+    await waitFor(() => expect(screen.getByLabelText(/preferred name/i)).toBeInTheDocument());
+    await userEvent.clear(screen.getByLabelText(/preferred name/i));
+    await userEvent.type(screen.getByLabelText(/preferred name/i), 'Jordan');
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
+    const [url, opts] = mockFetch.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe('/auth/me');
+    expect(opts.method).toBe('PATCH');
+    const body = JSON.parse(opts.body as string);
+    expect(body.preferred_name).toBe('Jordan');
+  });
+
+  it('shows Saved confirmation after successful submit', async () => {
+    mockFetch.mockReturnValueOnce(makeMeResponse(null));
+    mockFetch.mockReturnValueOnce(makeMeResponse('Jordan'));
+    await renderView();
+    await waitFor(() => expect(screen.getByLabelText(/preferred name/i)).toBeInTheDocument());
+    await userEvent.type(screen.getByLabelText(/preferred name/i), 'Jordan');
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(screen.getByText(/saved/i)).toBeInTheDocument());
+  });
+
+  it('shows error message when save fails', async () => {
+    mockFetch.mockReturnValueOnce(makeMeResponse(null));
+    mockFetch.mockReturnValueOnce(makeResponse({}, false, 500));
+    await renderView();
+    await waitFor(() => expect(screen.getByLabelText(/preferred name/i)).toBeInTheDocument());
+    await userEvent.type(screen.getByLabelText(/preferred name/i), 'Jordan');
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(screen.getByText(/failed to save/i)).toBeInTheDocument());
+  });
+});
+
 describe('SettingsView — Account category / Change Password form', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
     mockGetUserRole.mockReturnValue('user');
+    mockFetch.mockReturnValueOnce(makeMeResponse());
   });
 
   it('renders the Change Password form when Account is selected', async () => {
@@ -118,8 +184,8 @@ describe('SettingsView — Account category / Change Password form', () => {
     await userEvent.type(screen.getByLabelText(/confirm new password/i), 'newpassword1');
     await userEvent.click(screen.getByRole('button', { name: /change password/i }));
 
-    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
-    const [url, opts] = mockFetch.mock.calls[0] as [string, RequestInit];
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
+    const [url, opts] = mockFetch.mock.calls[1] as [string, RequestInit];
     expect(url).toBe('/auth/change-password');
     expect(opts.method).toBe('POST');
     const body = JSON.parse(opts.body as string);
@@ -175,6 +241,7 @@ describe('SettingsView — Data category', () => {
     mockNavigate.mockReset();
     mockGetUserRole.mockReturnValue('user');
     mockGetUsername.mockReturnValue('testuser');
+    mockFetch.mockReturnValueOnce(makeMeResponse());
   });
 
   it('shows a Data category in the sidebar', async () => {
@@ -209,6 +276,7 @@ describe('SettingsView — Export My Data button', () => {
     mockNavigate.mockReset();
     mockGetUserRole.mockReturnValue('user');
     mockGetUsername.mockReturnValue('testuser');
+    mockFetch.mockReturnValueOnce(makeMeResponse());
     vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:fake'), revokeObjectURL: vi.fn() });
   });
 
@@ -217,8 +285,8 @@ describe('SettingsView — Export My Data button', () => {
     await renderView();
     await userEvent.click(screen.getByText('Data'));
     await userEvent.click(screen.getByRole('button', { name: /export my data/i }));
-    await waitFor(() => expect(mockFetch).toHaveBeenCalledOnce());
-    const [url, opts] = mockFetch.mock.calls[0] as [string, RequestInit];
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
+    const [url, opts] = mockFetch.mock.calls[1] as [string, RequestInit];
     expect(url).toBe('/export/me');
     expect((opts.headers as Record<string, string>)['Authorization']).toBe('Bearer user-token');
   });
@@ -237,6 +305,7 @@ describe('SettingsView — Export All Users button (manager)', () => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
     mockGetUserRole.mockReturnValue('manager');
+    mockFetch.mockReturnValueOnce(makeMeResponse(null, 'manager'));
     vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:fake'), revokeObjectURL: vi.fn() });
   });
 
@@ -245,8 +314,8 @@ describe('SettingsView — Export All Users button (manager)', () => {
     await renderView();
     await userEvent.click(screen.getByText('Data'));
     await userEvent.click(screen.getByRole('button', { name: /export all users/i }));
-    await waitFor(() => expect(mockFetch).toHaveBeenCalledOnce());
-    const [url, opts] = mockFetch.mock.calls[0] as [string, RequestInit];
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
+    const [url, opts] = mockFetch.mock.calls[1] as [string, RequestInit];
     expect(url).toBe('/export/all');
     expect((opts.headers as Record<string, string>)['Authorization']).toBe('Bearer user-token');
   });

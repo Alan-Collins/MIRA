@@ -35,34 +35,54 @@ class UserRepository:
                 username        TEXT UNIQUE NOT NULL,
                 hashed_password TEXT NOT NULL,
                 role            TEXT NOT NULL CHECK (role IN ('user', 'manager')),
+                preferred_name  TEXT,
                 created_at      TEXT NOT NULL
             )
             """
         )
         await self._conn.commit()
+        # Migration: add preferred_name to existing DBs that predate this column.
+        try:
+            await self._conn.execute("ALTER TABLE users ADD COLUMN preferred_name TEXT")
+            await self._conn.commit()
+        except Exception:
+            pass  # column already exists
         existing = await self.get_by_username("admin")
         if existing is None:
             await self.create_user("admin", "changeme", "manager")
 
     async def get_by_username(self, username: str) -> User | None:
         async with self._conn.execute(
-            "SELECT id, username, role FROM users WHERE username = ?",
+            "SELECT id, username, role, preferred_name FROM users WHERE username = ?",
             (username,),
         ) as cur:
             row = await cur.fetchone()
         if row is None:
             return None
-        return User(id=row[0], username=row[1], role=row[2])
+        return User(id=row[0], username=row[1], role=row[2], preferred_name=row[3])
 
     async def get_by_username_with_hash(self, username: str) -> tuple[User, str] | None:
         async with self._conn.execute(
-            "SELECT id, username, role, hashed_password FROM users WHERE username = ?",
+            "SELECT id, username, role, hashed_password, preferred_name FROM users WHERE username = ?",
             (username,),
         ) as cur:
             row = await cur.fetchone()
         if row is None:
             return None
-        return User(id=row[0], username=row[1], role=row[2]), row[3]
+        return User(id=row[0], username=row[1], role=row[2], preferred_name=row[4]), row[3]
+
+    async def get_preferred_name(self, user_id: int) -> str | None:
+        async with self._conn.execute(
+            "SELECT preferred_name FROM users WHERE id = ?", (user_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row is not None else None
+
+    async def update_preferred_name(self, user_id: int, name: str | None) -> None:
+        await self._conn.execute(
+            "UPDATE users SET preferred_name = ? WHERE id = ?", (name, user_id)
+        )
+        await self._conn.commit()
 
     async def create_user(self, username: str, password: str, role: str) -> User:
         hashed = hash_password(password)

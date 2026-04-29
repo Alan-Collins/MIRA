@@ -40,6 +40,16 @@ class ChangePasswordRequest(BaseModel):
         return v
 
 
+class UpdateProfileRequest(BaseModel):
+    preferred_name: str | None = None
+
+
+class MeDetailResponse(BaseModel):
+    username: str
+    role: str
+    preferred_name: str | None = None
+
+
 @router.post("/login", response_model=LoginResponse)
 async def login(body: LoginRequest, request: Request) -> LoginResponse:
     user_repo = request.app.state.user_repo
@@ -50,9 +60,31 @@ async def login(body: LoginRequest, request: Request) -> LoginResponse:
     return LoginResponse(token=token, role=user.role)
 
 
-@router.get("/me", response_model=MeResponse)
-async def me(current_user: User = Depends(require_auth)) -> MeResponse:
-    return MeResponse(username=current_user.username, role=current_user.role)
+@router.get("/me", response_model=MeDetailResponse)
+async def me(current_user: User = Depends(require_auth)) -> MeDetailResponse:
+    return MeDetailResponse(
+        username=current_user.username,
+        role=current_user.role,
+        preferred_name=current_user.preferred_name,
+    )
+
+
+@router.patch("/me", response_model=MeDetailResponse)
+async def update_me(
+    body: UpdateProfileRequest,
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> MeDetailResponse:
+    user_repo = request.app.state.user_repo
+    if body.preferred_name is not None:
+        name = body.preferred_name.strip() or None
+        await user_repo.update_preferred_name(current_user.id, name)
+    updated = await user_repo.get_by_username(current_user.username)
+    return MeDetailResponse(
+        username=updated.username,
+        role=updated.role,
+        preferred_name=updated.preferred_name,
+    )
 
 
 @router.post("/change-password")

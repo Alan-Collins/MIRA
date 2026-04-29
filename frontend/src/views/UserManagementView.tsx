@@ -3,8 +3,10 @@ import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 
 type UserRecord = {
+  id: number;
   username: string;
   role: string;
+  preferred_name: string | null;
   created_at: string;
 };
 
@@ -13,7 +15,7 @@ function authHeaders(): Record<string, string> {
 }
 
 async function fetchUsers(): Promise<UserRecord[]> {
-  const resp = await fetch('/users', { headers: authHeaders() });
+  const resp = await fetch('/manager/users', { headers: authHeaders() });
   if (!resp.ok) throw new Error(`Failed to load users (${resp.status})`);
   return resp.json();
 }
@@ -26,6 +28,12 @@ export function UserManagementView() {
   // delete state
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // preferred name edit state: userId → draft value
+  const [editingNameId, setEditingNameId] = useState<number | null>(null);
+  const [nameDraft, setNameDraft] = useState('');
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [nameSaving, setNameSaving] = useState(false);
 
   // create form state
   const [username, setUsername] = useState('');
@@ -91,6 +99,35 @@ export function UserManagementView() {
     loadUsers();
   }
 
+  function startEditName(user: UserRecord) {
+    setEditingNameId(user.id);
+    setNameDraft(user.preferred_name ?? '');
+    setNameError(null);
+  }
+
+  function cancelEditName() {
+    setEditingNameId(null);
+    setNameError(null);
+  }
+
+  async function savePreferredName(userId: number) {
+    setNameSaving(true);
+    setNameError(null);
+    const resp = await fetch(`/manager/users/${userId}`, {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({ preferred_name: nameDraft }),
+    });
+    setNameSaving(false);
+    if (!resp.ok) {
+      setNameError('Failed to save name');
+      return;
+    }
+    const updated: UserRecord = await resp.json();
+    setUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
+    setEditingNameId(null);
+  }
+
   function formatDate(iso: string) {
     return new Date(iso).toLocaleDateString();
   }
@@ -111,12 +148,14 @@ export function UserManagementView() {
           {loading && <p className="muted">Loading…</p>}
           {error && <p className="alert alert--error">{error}</p>}
           {deleteError && <p className="alert alert--error">{deleteError}</p>}
+          {nameError && <p className="alert alert--error">{nameError}</p>}
           {!loading && !error && (
             <table className="user-table">
               <thead>
                 <tr>
                   <th>Username</th>
                   <th>Role</th>
+                  <th>Preferred Name</th>
                   <th>Created</th>
                   <th>Actions</th>
                 </tr>
@@ -127,6 +166,41 @@ export function UserManagementView() {
                     <td>{u.username}</td>
                     <td>
                       <span className={`badge badge--${u.role}`}>{u.role}</span>
+                    </td>
+                    <td>
+                      {editingNameId === u.id ? (
+                        <div className="inline-name-edit">
+                          <input
+                            type="text"
+                            value={nameDraft}
+                            onChange={(e) => setNameDraft(e.target.value)}
+                            placeholder="e.g. Alex"
+                            maxLength={64}
+                            aria-label="Preferred name"
+                          />
+                          <button
+                            className="btn-primary btn-sm"
+                            onClick={() => savePreferredName(u.id)}
+                            disabled={nameSaving}
+                          >
+                            {nameSaving ? '…' : 'Save'}
+                          </button>
+                          <button className="btn-secondary btn-sm" onClick={cancelEditName}>
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <span
+                          className="preferred-name-display"
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => startEditName(u)}
+                          onKeyDown={(e) => e.key === 'Enter' && startEditName(u)}
+                          title="Click to edit"
+                        >
+                          {u.preferred_name ?? <span className="muted">(none)</span>}
+                        </span>
+                      )}
                     </td>
                     <td>{formatDate(u.created_at)}</td>
                     <td>

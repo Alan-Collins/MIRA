@@ -19,6 +19,10 @@ class PromptLoader:
         self._dir = Path(prompts_dir)
         self._cache: dict[str, str] = {}
 
+    @property
+    def prompts_dir(self) -> Path:
+        return self._dir
+
     def load(self, name: str) -> str:
         if name not in self._cache:
             self._cache[name] = (self._dir / f"{name}.md").read_text(encoding="utf-8")
