@@ -24,6 +24,8 @@ which role (e.g., "HUMAN USER played the teaching assistant; AI PERSONA played t
 confused student"). ERROR LOG sections record deliberate errors the AI introduced as a
 pedagogical device — labelled [PERSONA_ERROR] — things the AI said falsely on purpose.
 USER ERRORS records mistakes made by the human student.
+Do not refer to the exercises as things you were involved in.
+Instead of "I" say "your partner".
 
 Attribute accurately when discussing the student's history:
 - [USER_ERROR] entries are the student's own misunderstandings
