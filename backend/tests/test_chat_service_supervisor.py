@@ -334,3 +334,252 @@ async def test_supervisor_standalone_tool_error_returns_gracefully() -> None:
     # Error was captured in the tool result
     assert llm.tool_result is not None
     assert "error" in llm.tool_result.lower() or "failed" in llm.tool_result.lower()
+
+
+# ---------------------------------------------------------------------------
+# set_student_name tool
+# ---------------------------------------------------------------------------
+
+
+class FakeUserRepo:
+    def __init__(self) -> None:
+        self._names: dict[int, str | None] = {}
+
+    async def get_preferred_name(self, user_id: int) -> str | None:
+        return self._names.get(user_id)
+
+    async def update_preferred_name(self, user_id: int, name: str | None) -> None:
+        self._names[user_id] = name
+
+
+class FakeLLMCallingSetStudentName:
+    def __init__(self, name: str):
+        self.name = name
+        self.complete = AsyncMock(return_value="Got it!")
+
+    async def complete_with_tools(self, *, system, messages, tools, tool_executor,
+                                   model=None, max_tokens=None):
+        await tool_executor("set_student_name", {"name": self.name})
+        return "Got it!"
+
+
+def _make_service_with_user_repo(user_repo, llm=None):
+    repo = FakeRepo()
+    if llm is None:
+        llm = AsyncMock()
+        llm.complete = AsyncMock(return_value="LLM response")
+        llm.complete_with_tools = AsyncMock(return_value="LLM response")
+    conn_manager = ConnectionManager()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        user_repo=user_repo,
+    )
+    ws = FakeWS()
+    return service, repo, ws
+
+
+async def test_set_student_name_persists_to_user_repo() -> None:
+    """set_student_name tool call writes preferred_name to user_repo for the session user."""
+    user_repo = FakeUserRepo()
+    llm = FakeLLMCallingSetStudentName("Jordan")
+    service, repo, ws = _make_service_with_user_repo(user_repo, llm=llm)
+    service._conns.register("supervisor-standalone-name", ws)
+
+    await service.on_join(
+        conv_id="supervisor-standalone-name",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="42",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="supervisor-standalone-name", content="My name is Jordan")
+
+    assert user_repo._names.get(42) == "Jordan"
+    assert service._session_preferred_name.get("supervisor-standalone-name") == "Jordan"
+
+
+async def test_set_student_name_updates_session_cache() -> None:
+    """After set_student_name, the in-memory session cache is updated immediately."""
+    user_repo = FakeUserRepo()
+    llm = FakeLLMCallingSetStudentName("Sam")
+    service, repo, ws = _make_service_with_user_repo(user_repo, llm=llm)
+    service._conns.register("supervisor-standalone-cache", ws)
+
+    await service.on_join(
+        conv_id="supervisor-standalone-cache",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="7",
+        ws=ws,
+    )
+    assert service._session_preferred_name.get("supervisor-standalone-cache") is None
+
+    await service.on_chat_message(conv_id="supervisor-standalone-cache", content="Call me Sam")
+
+    assert service._session_preferred_name.get("supervisor-standalone-cache") == "Sam"
+
+
+# ---------------------------------------------------------------------------
+# Personality loading
+# ---------------------------------------------------------------------------
+
+
+class FakeConfigRepo:
+    def __init__(self, personality: str = "warm") -> None:
+        self._personality = personality
+
+    async def get(self, key: str) -> str | None:
+        if key == "supervisor_personality":
+            return self._personality
+        return None
+
+
+def _make_service_with_config_repo(config_repo) -> tuple[ChatService, FakeWS]:
+    repo = FakeRepo()
+    llm = AsyncMock()
+    llm.complete_with_tools = AsyncMock(return_value="Hello!")
+    conn_manager = ConnectionManager()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        config_repo=config_repo,
+    )
+    ws = FakeWS()
+    return service, ws
+
+
+async def test_personality_warm_injects_dr_avery_name() -> None:
+    """When supervisor_personality=warm, the system prompt contains Dr. Avery."""
+    config_repo = FakeConfigRepo("warm")
+    service, ws = _make_service_with_config_repo(config_repo)
+    service._conns.register("supervisor-standalone-warm", ws)
+
+    await service.on_join(
+        conv_id="supervisor-standalone-warm",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="1",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="supervisor-standalone-warm", content="hello")
+
+    system = service._llm.complete_with_tools.call_args.kwargs["system"]
+    assert "Dr. Avery" in system
+
+
+async def test_personality_formal_injects_professor_whitfield_name() -> None:
+    """When supervisor_personality=formal, the system prompt contains Professor Whitfield."""
+    config_repo = FakeConfigRepo("formal")
+    service, ws = _make_service_with_config_repo(config_repo)
+    service._conns.register("supervisor-standalone-formal", ws)
+
+    await service.on_join(
+        conv_id="supervisor-standalone-formal",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="1",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="supervisor-standalone-formal", content="hello")
+
+    system = service._llm.complete_with_tools.call_args.kwargs["system"]
+    assert "Professor Whitfield" in system
+
+
+async def test_personality_unknown_value_falls_back_to_warm() -> None:
+    """An unrecognised personality value defaults to warm (Dr. Avery)."""
+    config_repo = FakeConfigRepo("nonexistent")
+    service, ws = _make_service_with_config_repo(config_repo)
+    service._conns.register("supervisor-standalone-fallback", ws)
+
+    await service.on_join(
+        conv_id="supervisor-standalone-fallback",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="1",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="supervisor-standalone-fallback", content="hello")
+
+    system = service._llm.complete_with_tools.call_args.kwargs["system"]
+    assert "Dr. Avery" in system
+
+
+async def test_known_preferred_name_injected_into_system_prompt() -> None:
+    """When the user has a preferred_name, it appears in the supervisor standalone system prompt."""
+    user_repo = FakeUserRepo()
+    user_repo._names[5] = "Jordan"
+    config_repo = FakeConfigRepo("warm")
+
+    repo = FakeRepo()
+    llm = AsyncMock()
+    llm.complete_with_tools = AsyncMock(return_value="Hi Jordan!")
+    conn_manager = ConnectionManager()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        user_repo=user_repo,
+        config_repo=config_repo,
+    )
+    ws = FakeWS()
+    service._conns.register("supervisor-standalone-named", ws)
+
+    await service.on_join(
+        conv_id="supervisor-standalone-named",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="5",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="supervisor-standalone-named", content="hello")
+
+    system = service._llm.complete_with_tools.call_args.kwargs["system"]
+    assert "Jordan" in system
+
+
+async def test_unknown_preferred_name_prompts_supervisor_to_ask() -> None:
+    """When preferred_name is None, the prompt tells the supervisor to ask for the name."""
+    user_repo = FakeUserRepo()  # no names set
+    config_repo = FakeConfigRepo("warm")
+
+    repo = FakeRepo()
+    llm = AsyncMock()
+    llm.complete_with_tools = AsyncMock(return_value="Hello!")
+    conn_manager = ConnectionManager()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        user_repo=user_repo,
+        config_repo=config_repo,
+    )
+    ws = FakeWS()
+    service._conns.register("supervisor-standalone-unknown", ws)
+
+    await service.on_join(
+        conv_id="supervisor-standalone-unknown",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="99",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="supervisor-standalone-unknown", content="hello")
+
+    system = service._llm.complete_with_tools.call_args.kwargs["system"]
+    assert "do not yet know" in system.lower() or "preferred name" in system.lower()

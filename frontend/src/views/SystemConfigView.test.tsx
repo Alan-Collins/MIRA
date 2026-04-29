@@ -24,6 +24,7 @@ const CONFIG_RESPONSE = {
     pair_coder_model: 'claude-haiku-4-5',
     max_tokens: '1024',
     allow_registration: 'false',
+    supervisor_personality: 'warm',
   },
 };
 
@@ -155,5 +156,45 @@ describe('SystemConfigView — user management table', () => {
     expect(patchCall).toBeDefined();
     const body = JSON.parse(patchCall[1].body as string);
     expect(body.role).toBe('manager');
+  });
+});
+
+describe('SystemConfigView — supervisor personality selector', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('renders supervisor_personality as a select with personality options', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/manager/config') return makeResponse(CONFIG_RESPONSE);
+      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+      return makeResponse({});
+    });
+    await renderView();
+    await waitFor(() => screen.getByText(/supervisor_personality/i));
+
+    // The personality select should contain the four personality options
+    const selects = screen.getAllByRole('combobox');
+    const personalitySelect = selects.find((s) =>
+      Array.from(s.querySelectorAll('option')).some((o) => o.textContent?.includes('Dr. Avery')),
+    );
+    expect(personalitySelect).toBeDefined();
+    expect(personalitySelect).toHaveValue('warm');
+  });
+
+  it('all four personality options are present', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/manager/config') return makeResponse(CONFIG_RESPONSE);
+      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+      return makeResponse({});
+    });
+    await renderView();
+    await waitFor(() => screen.getByText(/supervisor_personality/i));
+
+    expect(screen.getByText(/Dr\. Avery/)).toBeInTheDocument();
+    expect(screen.getByText(/Professor Whitfield/)).toBeInTheDocument();
+    expect(screen.getByText(/Dr\. Mercer/)).toBeInTheDocument();
+    expect(screen.getByText(/Dr\. Solis/)).toBeInTheDocument();
   });
 });

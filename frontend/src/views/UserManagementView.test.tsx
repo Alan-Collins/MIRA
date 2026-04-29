@@ -254,11 +254,10 @@ describe('UserManagementView — preferred name editing', () => {
     await renderView();
     await waitFor(() => screen.getByText('bob'));
 
+    // bob has no preferred name — scope within his row to click the "(none)" cell
     const rows = screen.getAllByRole('row');
     const bobRow = rows.find((r) => within(r).queryByText('bob'));
-    // bob has no preferred name — click the "(none)" cell
-    const nameCell = within(bobRow!).getByRole('button', { hidden: true });
-    await userEvent.click(nameCell);
+    await userEvent.click(within(bobRow!).getByTitle('Click to edit'));
 
     expect(screen.getByLabelText(/preferred name/i)).toBeInTheDocument();
   });
@@ -268,25 +267,26 @@ describe('UserManagementView — preferred name editing', () => {
     await renderView();
     await waitFor(() => screen.getByText('bob'));
 
-    const rows = screen.getAllByRole('row');
-    const bobRow = rows.find((r) => within(r).queryByText('bob'));
-    const nameCell = within(bobRow!).getByRole('button', { hidden: true });
-    await userEvent.click(nameCell);
+    // alice has preferred_name 'Alice' — click her name cell
+    const aliceName = screen.getByText('Alice');
+    await userEvent.click(aliceName);
 
-    const updatedBob = { ...USERS[2], preferred_name: 'Bobby' };
-    mockFetch.mockReturnValueOnce(makeResponse(updatedBob));
+    const updatedAlice = { ...USERS[1], preferred_name: 'AliceNew' };
+    mockFetch.mockReturnValueOnce(makeResponse(updatedAlice));
 
-    await userEvent.type(screen.getByLabelText(/preferred name/i), 'Bobby');
+    const nameInput = screen.getByLabelText(/preferred name/i);
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, 'AliceNew');
     await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
 
     await waitFor(() => {
       const patchCall = mockFetch.mock.calls.find(
         ([url, opts]: [string, RequestInit]) =>
-          url === '/manager/users/3' && opts.method === 'PATCH',
+          url === '/manager/users/2' && opts.method === 'PATCH',
       );
       expect(patchCall).toBeDefined();
       const body = JSON.parse(patchCall![1].body as string);
-      expect(body.preferred_name).toBe('Bobby');
+      expect(body.preferred_name).toBe('AliceNew');
     });
   });
 
@@ -295,14 +295,10 @@ describe('UserManagementView — preferred name editing', () => {
     await renderView();
     await waitFor(() => screen.getByText('bob'));
 
-    const rows = screen.getAllByRole('row');
-    const bobRow = rows.find((r) => within(r).queryByText('bob'));
-    const nameCell = within(bobRow!).getByRole('button', { hidden: true });
-    await userEvent.click(nameCell);
+    await userEvent.click(screen.getByText('Alice'));
 
     mockFetch.mockReturnValueOnce(makeResponse({ detail: 'error' }, false, 500));
 
-    await userEvent.type(screen.getByLabelText(/preferred name/i), 'Bobby');
     await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
 
     await waitFor(() =>
@@ -315,12 +311,9 @@ describe('UserManagementView — preferred name editing', () => {
     await renderView();
     await waitFor(() => screen.getByText('bob'));
 
-    const rows = screen.getAllByRole('row');
-    const bobRow = rows.find((r) => within(r).queryByText('bob'));
-    const nameCell = within(bobRow!).getByRole('button', { hidden: true });
-    await userEvent.click(nameCell);
-
+    await userEvent.click(screen.getByText('Alice'));
     expect(screen.getByLabelText(/preferred name/i)).toBeInTheDocument();
+
     await userEvent.click(screen.getByRole('button', { name: /cancel/i }));
     expect(screen.queryByLabelText(/preferred name/i)).not.toBeInTheDocument();
   });

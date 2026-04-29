@@ -129,6 +129,28 @@ async def test_user_repo_initialize_idempotent(sqlite_repo: SqliteRepository):
     assert admin_count == 1
 
 
+async def test_user_repo_preferred_name_defaults_none(user_repo: UserRepository):
+    user = await user_repo.create_user("carol", "pw", "user")
+    assert user.preferred_name is None
+    assert await user_repo.get_preferred_name(user.id) is None
+
+
+async def test_user_repo_update_preferred_name(user_repo: UserRepository):
+    user = await user_repo.create_user("dave2", "pw", "user")
+    await user_repo.update_preferred_name(user.id, "Dave")
+    fetched = await user_repo.get_by_username("dave2")
+    assert fetched is not None
+    assert fetched.preferred_name == "Dave"
+    assert await user_repo.get_preferred_name(user.id) == "Dave"
+
+
+async def test_user_repo_update_preferred_name_to_none_clears_it(user_repo: UserRepository):
+    user = await user_repo.create_user("eve", "pw", "user")
+    await user_repo.update_preferred_name(user.id, "Eve")
+    await user_repo.update_preferred_name(user.id, None)
+    assert await user_repo.get_preferred_name(user.id) is None
+
+
 # ---------------------------------------------------------------------------
 # HTTP endpoints
 # ---------------------------------------------------------------------------
@@ -176,6 +198,36 @@ def test_auth_me_valid_token(client: TestClient):
     data = resp.json()
     assert data["username"] == "admin"
     assert data["role"] == "manager"
+    assert "preferred_name" in data
+
+
+def test_patch_me_sets_preferred_name(client: TestClient):
+    login = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    token = login.json()["token"]
+    resp = client.patch(
+        "/auth/me",
+        json={"preferred_name": "Admin McAdmin"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["preferred_name"] == "Admin McAdmin"
+
+
+def test_patch_me_empty_string_clears_preferred_name(client: TestClient):
+    login = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    token = login.json()["token"]
+    client.patch("/auth/me", json={"preferred_name": "Al"}, headers={"Authorization": f"Bearer {token}"})
+    resp = client.patch("/auth/me", json={"preferred_name": ""}, headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    assert resp.json()["preferred_name"] is None
+
+
+def test_get_me_reflects_updated_preferred_name(client: TestClient):
+    login = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    token = login.json()["token"]
+    client.patch("/auth/me", json={"preferred_name": "Al"}, headers={"Authorization": f"Bearer {token}"})
+    resp = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert resp.json()["preferred_name"] == "Al"
 
 
 def test_auth_me_missing_token(client: TestClient):

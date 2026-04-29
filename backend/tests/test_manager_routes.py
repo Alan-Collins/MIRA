@@ -89,3 +89,56 @@ def test_profile_requires_manager_role(client: TestClient):
     token = _user_token(client)
     resp = client.get("/manager/users/1/profile", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# GET /manager/users — preferred_name field
+# ---------------------------------------------------------------------------
+
+def test_list_manager_users_includes_preferred_name(client: TestClient):
+    token = _manager_token(client)
+    resp = client.get("/manager/users", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    users = resp.json()
+    admin = next(u for u in users if u["username"] == "admin")
+    assert "preferred_name" in admin
+    assert admin["preferred_name"] is None
+
+
+# ---------------------------------------------------------------------------
+# PATCH /manager/users/{id} — preferred_name
+# ---------------------------------------------------------------------------
+
+def test_patch_manager_user_sets_preferred_name(client: TestClient):
+    token = _manager_token(client)
+    user_id = _create_user(client)
+    resp = client.patch(
+        f"/manager/users/{user_id}",
+        json={"preferred_name": "Alice"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["preferred_name"] == "Alice"
+
+
+def test_patch_manager_user_role_and_preferred_name_together(client: TestClient):
+    token = _manager_token(client)
+    user_id = _create_user(client)
+    resp = client.patch(
+        f"/manager/users/{user_id}",
+        json={"role": "manager", "preferred_name": "AliceTheManager"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["role"] == "manager"
+    assert data["preferred_name"] == "AliceTheManager"
+
+
+def test_patch_manager_user_role_only_preserves_preferred_name(client: TestClient):
+    token = _manager_token(client)
+    user_id = _create_user(client)
+    client.patch(f"/manager/users/{user_id}", json={"preferred_name": "Alice"}, headers={"Authorization": f"Bearer {token}"})
+    resp = client.patch(f"/manager/users/{user_id}", json={"role": "manager"}, headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    assert resp.json()["preferred_name"] == "Alice"

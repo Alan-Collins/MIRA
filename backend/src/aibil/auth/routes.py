@@ -61,11 +61,15 @@ async def login(body: LoginRequest, request: Request) -> LoginResponse:
 
 
 @router.get("/me", response_model=MeDetailResponse)
-async def me(current_user: User = Depends(require_auth)) -> MeDetailResponse:
+async def me(request: Request, current_user: User = Depends(require_auth)) -> MeDetailResponse:
+    user_repo = request.app.state.user_repo
+    fresh = await user_repo.get_by_username(current_user.username)
+    if fresh is None:
+        raise HTTPException(status_code=404, detail="User not found")
     return MeDetailResponse(
-        username=current_user.username,
-        role=current_user.role,
-        preferred_name=current_user.preferred_name,
+        username=fresh.username,
+        role=fresh.role,
+        preferred_name=fresh.preferred_name,
     )
 
 
