@@ -3,10 +3,10 @@
 Tests cover:
 - Starter code emitted on join when exercise has starter_code
 - No CodeUpdate emitted when starter_code is None/empty
-- on_chat_message driver mode: JSON reply → CodeUpdate + ServerChatMessage
-- on_chat_message navigator mode: plain text reply → ServerChatMessage, no CodeUpdate
+- on_chat_message navigator mode: JSON reply → CodeUpdate + ServerChatMessage
+- on_chat_message driver mode: plain text reply → ServerChatMessage, no CodeUpdate
 - on_run_code: triggers TerminalOutput (code execution)
-- Null code field in driver reply is handled gracefully (no CodeUpdate)
+- Null code field in navigator reply is handled gracefully (no CodeUpdate)
 - Auto greeting sent as hidden first turn on new pair coding session
 """
 
@@ -176,7 +176,7 @@ async def test_join_emits_python_language_when_starter_code_language_is_none():
 
 async def test_reconnect_restores_last_code_snapshot_instead_of_starter_code():
     """After AI writes code, a second on_join should emit the snapshot, not starter code."""
-    ex = _make_exercise(starter_code="# starter", mode="driver")
+    ex = _make_exercise(starter_code="# starter", mode="navigator")
     service, ws, _ = _make_service(ex, llm_reply=json.dumps({
         "response_message": "Here you go",
         "code": {"language": "python", "content": "print('ai code')", "args": ""},
@@ -229,103 +229,103 @@ async def test_join_still_emits_history_snapshot():
 
 
 # ---------------------------------------------------------------------------
-# on_chat_message — driver mode
+# on_chat_message — navigator mode (AI writes code)
 # ---------------------------------------------------------------------------
 
 
-async def test_driver_mode_chat_emits_code_update():
-    ex = _make_exercise(mode="driver")
-    driver_reply = json.dumps({
+async def test_navigator_mode_chat_emits_code_update():
+    ex = _make_exercise(mode="navigator")
+    nav_reply = json.dumps({
         "response_message": "Here is the code",
         "code": {"language": "python", "content": "print('hi')", "args": ""},
     })
-    service, ws, _ = _make_service(ex, llm_reply=driver_reply)
+    service, ws, _ = _make_service(ex, llm_reply=nav_reply)
     # Join first to populate session exercise
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
     ws.sent.clear()
 
     conn_manager = service._conns
-    conn_manager.register("pair-abc", ws)
-    await service.on_chat_message(conv_id="pair-abc", content="Can you write the code?")
+    conn_manager.register("pair-nav", ws)
+    await service.on_chat_message(conv_id="pair-nav", content="Can you write the code?")
 
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
     assert len(code_updates) == 1
     assert code_updates[0]["content"] == "print('hi')"
 
 
-async def test_driver_mode_chat_emits_server_chat_message():
-    ex = _make_exercise(mode="driver")
-    driver_reply = json.dumps({
+async def test_navigator_mode_chat_emits_server_chat_message():
+    ex = _make_exercise(mode="navigator")
+    nav_reply = json.dumps({
         "response_message": "Done!",
         "code": {"language": "python", "content": "pass", "args": ""},
     })
-    service, ws, _ = _make_service(ex, llm_reply=driver_reply)
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    service, ws, _ = _make_service(ex, llm_reply=nav_reply)
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
     ws.sent.clear()
-    service._conns.register("pair-abc", ws)
+    service._conns.register("pair-nav", ws)
 
-    await service.on_chat_message(conv_id="pair-abc", content="Write it please")
+    await service.on_chat_message(conv_id="pair-nav", content="Write it please")
     chat_msgs = [m for m in ws.sent if m.get("type") == "chat_message"]
     assert any(m["content"] == "Done!" for m in chat_msgs)
 
 
-async def test_driver_mode_null_code_skips_code_update():
-    ex = _make_exercise(mode="driver")
-    driver_reply = json.dumps({
+async def test_navigator_mode_null_code_skips_code_update():
+    ex = _make_exercise(mode="navigator")
+    nav_reply = json.dumps({
         "response_message": "I am thinking",
         "code": None,
     })
-    service, ws, _ = _make_service(ex, llm_reply=driver_reply)
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
-    ws.sent.clear()
-    service._conns.register("pair-abc", ws)
-
-    await service.on_chat_message(conv_id="pair-abc", content="Think about it")
-    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
-    assert len(code_updates) == 0
-
-
-async def test_driver_mode_language_none_skips_code_update():
-    ex = _make_exercise(mode="driver")
-    driver_reply = json.dumps({
-        "response_message": "No code needed",
-        "code": {"language": "none", "content": "", "args": ""},
-    })
-    service, ws, _ = _make_service(ex, llm_reply=driver_reply)
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
-    ws.sent.clear()
-    service._conns.register("pair-abc", ws)
-
-    await service.on_chat_message(conv_id="pair-abc", content="Just talk")
-    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
-    assert len(code_updates) == 0
-
-
-# ---------------------------------------------------------------------------
-# on_chat_message — navigator mode
-# ---------------------------------------------------------------------------
-
-
-async def test_navigator_mode_chat_emits_plain_text_message():
-    ex = _make_exercise(mode="navigator")
-    service, ws, _ = _make_service(ex, llm_reply="Try using a for loop instead.")
+    service, ws, _ = _make_service(ex, llm_reply=nav_reply)
     await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
     ws.sent.clear()
     service._conns.register("pair-nav", ws)
 
-    await service.on_chat_message(conv_id="pair-nav", content="Here is my code change")
+    await service.on_chat_message(conv_id="pair-nav", content="Think about it")
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 0
+
+
+async def test_navigator_mode_language_none_skips_code_update():
+    ex = _make_exercise(mode="navigator")
+    nav_reply = json.dumps({
+        "response_message": "No code yet",
+        "code": {"language": "none", "content": "", "args": ""},
+    })
+    service, ws, _ = _make_service(ex, llm_reply=nav_reply)
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    ws.sent.clear()
+    service._conns.register("pair-nav", ws)
+
+    await service.on_chat_message(conv_id="pair-nav", content="Just talk")
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 0
+
+
+# ---------------------------------------------------------------------------
+# on_chat_message — driver mode (AI guides with text, human writes code)
+# ---------------------------------------------------------------------------
+
+
+async def test_driver_mode_chat_emits_plain_text_message():
+    ex = _make_exercise(mode="driver")
+    service, ws, _ = _make_service(ex, llm_reply="Try using a for loop instead.")
+    await service.on_join(conv_id="pair-drv", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    ws.sent.clear()
+    service._conns.register("pair-drv", ws)
+
+    await service.on_chat_message(conv_id="pair-drv", content="Here is my code change")
     chat_msgs = [m for m in ws.sent if m.get("type") == "chat_message"]
     assert any("for loop" in m["content"] for m in chat_msgs)
 
 
-async def test_navigator_mode_does_not_emit_code_update():
-    ex = _make_exercise(mode="navigator")
+async def test_driver_mode_does_not_emit_code_update():
+    ex = _make_exercise(mode="driver")
     service, ws, _ = _make_service(ex, llm_reply="Looks good, but consider edge cases.")
-    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="pair-drv", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
     ws.sent.clear()
-    service._conns.register("pair-nav", ws)
+    service._conns.register("pair-drv", ws)
 
-    await service.on_chat_message(conv_id="pair-nav", content="I updated the loop")
+    await service.on_chat_message(conv_id="pair-drv", content="I updated the loop")
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
     assert len(code_updates) == 0
 
@@ -416,12 +416,12 @@ async def _flush_tasks() -> None:
 
 async def test_auto_greeting_sent_on_new_pair_session():
     """on_join() for a brand-new pair session triggers hidden greeting and AI reply."""
-    driver_reply = json.dumps({
+    nav_reply = json.dumps({
         "response_message": "Let's go!",
         "code": {"language": "none", "content": "", "args": ""},
     })
-    ex = _make_exercise(mode="driver", starter_code=None)
-    service, ws, _ = _make_service(ex, llm_reply=driver_reply)
+    ex = _make_exercise(mode="navigator", starter_code=None)
+    service, ws, _ = _make_service(ex, llm_reply=nav_reply)
     service._conns.register("pair-abc", ws)
 
     await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
@@ -439,7 +439,7 @@ async def test_auto_greeting_sent_on_new_pair_session():
 
 async def test_auto_greeting_not_sent_on_pair_reconnect():
     """on_join() for a session that already has messages does NOT send another greeting."""
-    ex = _make_exercise(mode="driver", starter_code=None)
+    ex = _make_exercise(mode="navigator", starter_code=None)
     service, ws, _ = _make_service(ex)
 
     repo = service._repo
@@ -459,19 +459,19 @@ async def test_auto_greeting_not_sent_on_pair_reconnect():
 
 async def test_auto_greeting_hidden_not_in_history_snapshot():
     """History snapshot sent to client omits the hidden greeting."""
-    driver_reply = json.dumps({
+    nav_reply = json.dumps({
         "response_message": "Ready!",
         "code": {"language": "none", "content": "", "args": ""},
     })
-    ex = _make_exercise(mode="driver", starter_code=None)
-    service, ws, _ = _make_service(ex, llm_reply=driver_reply)
+    ex = _make_exercise(mode="navigator", starter_code=None)
+    service, ws, _ = _make_service(ex, llm_reply=nav_reply)
     service._conns.register("pair-abc", ws)
 
     # Seed with hidden greeting + visible AI reply to simulate second join
     repo = service._repo
     await repo.ensure_session("pair-abc", kind="pair_coder")
     await repo.append_message("pair-abc", "user", "Hi. Let's begin.", hidden=True)
-    await repo.append_message("pair-abc", "assistant", driver_reply)
+    await repo.append_message("pair-abc", "assistant", nav_reply)
 
     await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
 

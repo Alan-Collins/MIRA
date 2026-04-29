@@ -318,7 +318,7 @@ class ChatService:
             )
             raw = await self._llm.complete(
                 system=system, messages=history,
-                output_config=PAIR_OUTPUT_CONFIG if mode == "driver" else None,
+                output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
                 model=await self._model_for("pair_coder_model"),
                 max_tokens=await self._max_tokens(),
             )
@@ -485,12 +485,12 @@ class ChatService:
             )
 
     async def _handle_pair_reply(self, conv_id: str, mode: str, raw: str) -> None:
-        if mode == "navigator":
+        if mode == "driver":
             await self._broadcast(
                 conv_id, ServerChatMessage(conv_id=conv_id, sender="Pair Coder", content=raw)
             )
             return
-        # driver mode: same JSON parsing as student
+        # navigator mode: same JSON parsing as student
         try:
             parsed = json.loads(raw)
         except json.JSONDecodeError:
@@ -607,7 +607,7 @@ class ChatService:
         raw = await self._llm.complete(
             system=system,
             messages=[{"role": "user", "content": greeting}],
-            output_config=PAIR_OUTPUT_CONFIG if mode == "driver" else None,
+            output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
             model=await self._model_for("pair_coder_model"),
             max_tokens=await self._max_tokens(),
         )

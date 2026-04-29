@@ -1,7 +1,7 @@
 """Pair-coder persona.
 
-Driver mode: AI writes code and responds with JSON (same schema as student persona).
-Navigator mode: AI sends text guidance only; code field must be null.
+Navigator mode: AI writes code and responds with JSON (same schema as student persona).
+Driver mode: AI sends text guidance only; code field must be null.
 """
 
 from __future__ import annotations
