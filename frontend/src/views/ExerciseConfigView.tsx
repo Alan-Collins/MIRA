@@ -310,8 +310,8 @@ export function ExerciseConfigView() {
                 <label>
                   Mode
                   <select value={pairForm.mode} onChange={(e) => setPairForm((f) => ({ ...f, mode: e.target.value }))}>
-                    <option value="driver">Driver (AI writes code)</option>
-                    <option value="navigator">Navigator (AI guides)</option>
+                    <option value="driver">Driver (User writes code)</option>
+                    <option value="navigator">Navigator (User guides)</option>
                   </select>
                 </label>
                 <label>
