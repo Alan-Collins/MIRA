@@ -50,6 +50,7 @@ class FakeRepo:
     async def list_conversations(self, kind, user_id): return []
     async def set_conversation_title(self, conv_id, title): pass
     async def update_conversation_title(self, conv_id, title, user_id): return False
+    async def has_any_supervisor_messages(self, user_id: str) -> bool: return True
 
 
 class FakeProfileRepo:

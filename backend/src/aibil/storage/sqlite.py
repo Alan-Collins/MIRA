@@ -131,6 +131,18 @@ class SqliteRepository:
         )
         await self._conn.commit()
 
+    async def has_any_supervisor_messages(self, user_id: str) -> bool:
+        """Return True if this user has any non-hidden messages in any supervisor_standalone session."""
+        async with self._conn.execute(
+            "SELECT 1 FROM messages m"
+            " JOIN sessions s ON m.conv_id = s.conv_id"
+            " WHERE s.user_id = ? AND s.kind = 'supervisor_standalone' AND m.hidden = 0"
+            " LIMIT 1",
+            (user_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return row is not None
+
     async def get_active_sessions_for_exercise(self, exercise_id: int) -> list[Session]:
         async with self._conn.execute(
             "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"

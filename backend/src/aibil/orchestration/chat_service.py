@@ -250,6 +250,11 @@ class ChatService:
         if kind == "pair_coder" and not stored:
             asyncio.create_task(self._send_auto_pair_greeting(conv_id))
 
+        if kind == "supervisor_standalone" and not stored and user_id:
+            has_history = await self._repo.has_any_supervisor_messages(user_id)
+            if not has_history:
+                asyncio.create_task(self._send_auto_supervisor_greeting(conv_id))
+
         if kind == "pair_coder":
             exercise = self._session_exercise.get(conv_id)
             snapshot = await self._repo.get_code_snapshot(conv_id)
@@ -613,6 +618,68 @@ class ChatService:
         )
         await self._repo.append_message(conv_id, "assistant", raw)
         await self._handle_pair_reply(conv_id, mode, raw)
+
+    async def _send_auto_supervisor_greeting(self, conv_id: str) -> None:
+        preferred_name = self._session_preferred_name.get(conv_id)
+        if preferred_name:
+            greeting = (
+                "This is an automatic first user turn. Do not reference its specific language, "
+                "but use it to structure the tone and content of your response.\n\n"
+                "Hello, we haven't met. Please introduce yourself. I'm not sure where to start."
+            )
+        else:
+            greeting = (
+                "This is an automatic first user turn. Do not reference its specific language, "
+                "but use it to structure the tone and content of your response.\n\n"
+                "Hello, we haven't met. Please introduce yourself and ask for my name. "
+                "I'm not sure where to start."
+            )
+        await self._repo.append_message(conv_id, "user", greeting, hidden=True)
+        persona = self._personas.resolve(conv_id)
+        profile = self._unified_profiles.get(conv_id)
+        personality_block = await self._load_personality_block()
+        name_block = (
+            f"You are speaking with {preferred_name}. Address them by name naturally in conversation."
+            if preferred_name
+            else (
+                "You do not yet know this student's preferred name. "
+                "If it comes up naturally, ask how they'd like to be addressed and call "
+                "set_student_name immediately when they tell you."
+            )
+        )
+        system = self._prompts.render(
+            persona.prompt_template,
+            personality_description=personality_block,
+            student_name_block=name_block,
+            learning_profile=profile or "_No learning profile available yet. This will be populated after session summarization._",
+        )
+        user_id = self._session_user_id.get(conv_id)
+
+        async def _tool_executor(tool_name: str, tool_input: dict) -> str:
+            if tool_name == "set_student_name":
+                name = tool_input.get("name", "").strip()
+                if name and self._user_repo and user_id:
+                    try:
+                        await self._user_repo.update_preferred_name(int(user_id), name)
+                        self._session_preferred_name[conv_id] = name
+                    except Exception as exc:
+                        return f"Error: {exc}"
+                return f"Name set to {name}." if name else "Error: name cannot be empty."
+            return "Error: unknown tool."
+
+        reply = await self._llm.complete_with_tools(
+            system=system,
+            messages=[{"role": "user", "content": greeting}],
+            tools=[SET_STUDENT_NAME_TOOL],
+            tool_executor=_tool_executor,
+            model=await self._model_for("supervisor_model"),
+            max_tokens=await self._max_tokens(),
+        )
+        await self._repo.append_message(conv_id, "assistant", reply)
+        await self._broadcast(
+            conv_id,
+            ServerChatMessage(conv_id=conv_id, sender="Supervisor", content=reply),
+        )
 
     # ---- Supervisor transcript ---------------------------------------------
 
