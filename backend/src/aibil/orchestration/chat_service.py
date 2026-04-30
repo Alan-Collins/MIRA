@@ -122,6 +122,41 @@ CREATE_EXERCISE_TOOL: dict = {
     },
 }
 
+LIST_STUDENT_EXERCISES_TOOL: dict = {
+    "name": "list_student_exercises",
+    "description": (
+        "Return a list of exercises this student has session history for, "
+        "including the exercise ID, title, kind, and a brief description. "
+        "Use this at the start of a debrief conversation when the student mentions "
+        "a recent exercise, rather than asking them to describe it from memory."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+    },
+}
+
+GET_EXERCISE_SUMMARY_TOOL: dict = {
+    "name": "get_exercise_summary",
+    "description": (
+        "Return the session summary for a specific exercise, identified by its ID. "
+        "Call list_student_exercises first to find the correct exercise ID. "
+        "The summary is pre-digested from the session transcript and is suitable "
+        "for grounding a debrief discussion."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "exercise_id": {
+                "type": "integer",
+                "description": "The ID of the exercise to retrieve the summary for.",
+            }
+        },
+        "required": ["exercise_id"],
+    },
+}
+
 logger = logging.getLogger(__name__)
 
 _EMPTY_TRANSCRIPT = "_no student conversation yet_"
@@ -413,11 +448,56 @@ class ChatService:
                             logger.error("Failed to set student name: %s", exc)
                             return f"Error: failed to save name — {exc}"
                     return f"Name set to {name}."
+                elif tool_name == "list_student_exercises":
+                    if self._profile_repo is None or not user_id:
+                        return "Error: tool not available."
+                    try:
+                        exercises = await self._profile_repo.list_exercises_with_sessions(user_id)
+                        if not exercises:
+                            return "No exercise history found for this student."
+                        lines = ["Exercises with session history (most recent first):"]
+                        for ex in exercises:
+                            lines.append(
+                                f"- ID {ex['id']}: {ex['title']} ({ex['kind']})"
+                                + (f" — {ex['description']}" if ex['description'] else "")
+                            )
+                        return "\n".join(lines)
+                    except Exception as exc:
+                        logger.error("Failed to list student exercises: %s", exc)
+                        return f"Error: {exc}"
+                elif tool_name == "get_exercise_summary":
+                    if self._profile_repo is None or not user_id:
+                        return "Error: tool not available."
+                    exercise_id = tool_input.get("exercise_id")
+                    if exercise_id is None:
+                        return "Error: exercise_id is required."
+                    try:
+                        summary = await self._profile_repo.get_latest_session_summary_for_exercise(
+                            user_id, int(exercise_id)
+                        )
+                        if summary:
+                            return summary
+                        async with self._repo._conn.execute(  # noqa: SLF001
+                            "SELECT COUNT(*) FROM messages m"
+                            " JOIN sessions s ON m.conv_id = s.conv_id"
+                            " WHERE s.user_id = ? AND s.exercise_id = ? AND m.hidden = 0",
+                            (user_id, int(exercise_id)),
+                        ) as cur:
+                            row = await cur.fetchone()
+                        count = row[0] if row else 0
+                        return (
+                            f"No session summary available yet for exercise {exercise_id}."
+                            f" The session has {count} visible messages."
+                        )
+                    except Exception as exc:
+                        logger.error("Failed to get exercise summary: %s", exc)
+                        return f"Error: {exc}"
                 return "Error: unknown tool."
 
             reply = await self._llm.complete_with_tools(
                 system=system, messages=history,
-                tools=[CREATE_EXERCISE_TOOL, SET_STUDENT_NAME_TOOL],
+                tools=[CREATE_EXERCISE_TOOL, SET_STUDENT_NAME_TOOL,
+                       LIST_STUDENT_EXERCISES_TOOL, GET_EXERCISE_SUMMARY_TOOL],
                 tool_executor=_exercise_tool_executor,
                 model=await self._model_for("supervisor_model"),
                 max_tokens=await self._max_tokens(),
