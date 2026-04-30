@@ -675,7 +675,7 @@ class ChatService:
         await self._handle_student_reply(conv_id, raw)
 
     async def _send_auto_pair_greeting(self, conv_id: str) -> None:
-        greeting = "Hi. Let's begin."
+        greeting = "Hi."
         await self._repo.append_message(conv_id, "user", greeting, hidden=True)
         exercise = self._session_exercise.get(conv_id)
         mode = (exercise.mode or "driver") if exercise else "driver"
