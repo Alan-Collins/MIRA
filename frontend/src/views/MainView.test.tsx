@@ -38,7 +38,7 @@ vi.mock('../lib/convId', () => ({
   getOrCreateConvId: () => 'office_hours-test-id',
   freshConvId: () => 'office_hours-test-id-fresh',
   exerciseWasUpdatedSinceLastSession: (a: unknown, b: unknown) => mockWasUpdated(a, b),
-  getSupervisorConvId: () => 'supervisor-test-id',
+  getMentorConvId: () => 'mentor-test-id',
 }));
 
 vi.mock('../lib/auth', () => ({
@@ -342,10 +342,10 @@ describe('MainView — Leave Exercise', () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
-    window.addEventListener('aibil:navigate', listener);
+    window.addEventListener('mira:navigate', listener);
     await renderMainView();
     await user.click(screen.getByRole('button', { name: /leave exercise/i }));
-    window.removeEventListener('aibil:navigate', listener);
+    window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('user-home');
   });
@@ -355,19 +355,19 @@ describe('MainView — Leave Exercise', () => {
     const exercise = { id: 5, kind: 'ta_office_hours', title: 'My Exercise', topics: 'Topic A', persona_names: 'Alice', updated_at: '2026-01-01T00:00:00Z', allow_student_reset: true };
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
-    window.addEventListener('aibil:navigate', listener);
+    window.addEventListener('mira:navigate', listener);
     const { MainView } = await import('./MainView');
     render(<MainView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicIndex: 0, exercise }} />);
     await waitFor(() => screen.getByRole('textbox'));
     await user.click(screen.getByRole('button', { name: /leave exercise/i }));
-    window.removeEventListener('aibil:navigate', listener);
+    window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('persona-select');
     expect(events[0].detail.state.exercise).toEqual(exercise);
   });
 });
 
-describe('MainView — openSupervisor', () => {
+describe('MainView — openMentor', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -382,13 +382,13 @@ describe('MainView — openSupervisor', () => {
     const mockOpen = vi.fn(() => ({ focus: vi.fn() } as unknown as Window));
     vi.stubGlobal('open', mockOpen);
     await renderMainView();
-    await user.click(screen.getByText('Ask supervisor'));
+    await user.click(screen.getByText('Ask mentor'));
     expect(mockOpen).toHaveBeenCalledWith(
       expect.stringContaining('popup=1'),
       expect.any(String),
       expect.any(String)
     );
-    expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('supervisor-test-id');
+    expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('mentor-test-id');
     expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('office_hours-test-id');
   });
 
@@ -398,7 +398,7 @@ describe('MainView — openSupervisor', () => {
     const mockAlert = vi.fn();
     vi.stubGlobal('alert', mockAlert);
     await renderMainView();
-    await user.click(screen.getByText('Ask supervisor'));
+    await user.click(screen.getByText('Ask mentor'));
     expect(mockAlert).toHaveBeenCalledWith(expect.stringContaining('Popup blocked'));
   });
 });
@@ -589,10 +589,10 @@ describe('MainView — End Session button', () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
-    window.addEventListener('aibil:navigate', listener);
+    window.addEventListener('mira:navigate', listener);
     await renderMainView();
     await user.click(screen.getByRole('button', { name: /end session/i }));
-    window.removeEventListener('aibil:navigate', listener);
+    window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('user-home');
   });
@@ -602,13 +602,13 @@ describe('MainView — End Session button', () => {
     const exercise = { id: 5, kind: 'ta_office_hours', title: 'My Exercise', topics: 'Topic A', persona_names: 'Alice', updated_at: '2026-01-01T00:00:00Z', allow_student_reset: true };
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
-    window.addEventListener('aibil:navigate', listener);
+    window.addEventListener('mira:navigate', listener);
     const { MainView } = await import('./MainView');
     render(<MainView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicIndex: 0, exercise }} />);
     await waitFor(() => screen.getByRole('textbox'));
     mockSend.mockClear();
     await user.click(screen.getByRole('button', { name: /end session/i }));
-    window.removeEventListener('aibil:navigate', listener);
+    window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('persona-select');
     expect(events[0].detail.state.exercise).toEqual(exercise);

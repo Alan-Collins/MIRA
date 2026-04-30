@@ -23,10 +23,10 @@ describe('getToken / setToken / clearToken', () => {
     expect(getToken()).toBeNull();
   });
 
-  it('persists under the key aibil:token', async () => {
+  it('persists under the key mira:token', async () => {
     const { setToken } = await import('./auth');
     setToken('tok123');
-    expect(localStorage.getItem('aibil:token')).toBe('tok123');
+    expect(localStorage.getItem('mira:token')).toBe('tok123');
   });
 });
 
@@ -42,10 +42,10 @@ describe('getUserRole / setUserRole', () => {
     expect(getUserRole()).toBe('manager');
   });
 
-  it('persists under the key aibil:role', async () => {
+  it('persists under the key mira:role', async () => {
     const { setUserRole } = await import('./auth');
     setUserRole('user');
-    expect(localStorage.getItem('aibil:role')).toBe('user');
+    expect(localStorage.getItem('mira:role')).toBe('user');
   });
 });
 
@@ -61,10 +61,10 @@ describe('getUsername / setUsername', () => {
     expect(getUsername()).toBe('alice');
   });
 
-  it('persists under the key aibil:username', async () => {
+  it('persists under the key mira:username', async () => {
     const { setUsername } = await import('./auth');
     setUsername('bob');
-    expect(localStorage.getItem('aibil:username')).toBe('bob');
+    expect(localStorage.getItem('mira:username')).toBe('bob');
   });
 });
 

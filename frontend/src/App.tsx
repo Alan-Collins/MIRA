@@ -5,8 +5,8 @@ import { LoginView } from './views/LoginView';
 import { UserHomeView } from './views/UserHomeView';
 import { ManagerHomeView } from './views/ManagerHomeView';
 import { MainView } from './views/MainView';
-import { SupervisorView } from './views/SupervisorView';
-import { SupervisorStandaloneView } from './views/SupervisorStandaloneView';
+import { MentorView } from './views/MentorView';
+import { MentorStandaloneView } from './views/MentorStandaloneView';
 import { ExerciseConfigView } from './views/ExerciseConfigView';
 import { PairCodingView } from './views/PairCodingView';
 import { UserManagementView } from './views/UserManagementView';
@@ -36,11 +36,11 @@ export default function App() {
       setRoute(detail.route);
       setRouteState(detail.state);
     }
-    window.addEventListener('aibil:navigate', handleNavigate);
-    return () => window.removeEventListener('aibil:navigate', handleNavigate);
+    window.addEventListener('mira:navigate', handleNavigate);
+    return () => window.removeEventListener('mira:navigate', handleNavigate);
   }, []);
 
-  if (isPopup) return <SupervisorView />;
+  if (isPopup) return <MentorView />;
 
   switch (route) {
     case 'login': return <LoginView />;
@@ -65,7 +65,7 @@ export default function App() {
     case 'exercise-config': return <ExerciseConfigView />;
     case 'user-management': return <UserManagementView />;
     case 'settings': return <SettingsView />;
-    case 'supervisor-standalone': return <SupervisorStandaloneView />;
+    case 'mentor-standalone': return <MentorStandaloneView />;
     case 'system-config': return <SystemConfigView />;
     case 'reporting': return <ReportingView />;
     default: return <LoginView />;

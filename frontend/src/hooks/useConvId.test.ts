@@ -3,7 +3,7 @@ import { renderHook } from '@testing-library/react';
 
 // Suppress any imports from convId that tests don't need
 vi.mock('../lib/convId', () => ({
-  getSupervisorConvId: vi.fn(() => 'supervisor-mocked-id'),
+  getMentorConvId: vi.fn(() => 'mentor-mocked-id'),
 }));
 
 function setLocationSearch(search: string) {

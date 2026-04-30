@@ -24,7 +24,7 @@ const PERSONALITY_OPTIONS = [
   { value: 'mentor', label: 'Mentor — Dr. Solis (rigorous, personally invested)' },
 ];
 
-const MODEL_KEYS = new Set(['student_model', 'supervisor_model', 'pair_coder_model']);
+const MODEL_KEYS = new Set(['student_model', 'mentor_model', 'pair_coder_model']);
 
 function authHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
@@ -130,7 +130,7 @@ export function SystemConfigView() {
                     </option>
                   ))}
                 </select>
-              ) : key === 'supervisor_personality' ? (
+              ) : key === 'mentor_personality' ? (
                 <select
                   id={`cfg-${key}`}
                   value={value}

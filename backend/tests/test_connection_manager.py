@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from aibil.ws.connection_manager import ConnectionManager
+from mira.ws.connection_manager import ConnectionManager
 
 
 class FakeWS:

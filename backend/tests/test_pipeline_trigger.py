@@ -9,12 +9,12 @@ from unittest.mock import MagicMock, patch
 
 from unittest.mock import AsyncMock
 
-from aibil.orchestration.chat_service import ChatService
-from aibil.personas.prompt_loader import PromptLoader
-from aibil.personas.registry import build_default_registry
-from aibil.storage.base import Message, Session
-from aibil.ws.connection_manager import ConnectionManager
-from aibil.ws.handler import WSHandler
+from mira.orchestration.chat_service import ChatService
+from mira.personas.prompt_loader import PromptLoader
+from mira.personas.registry import build_default_registry
+from mira.storage.base import Message, Session
+from mira.ws.connection_manager import ConnectionManager
+from mira.ws.handler import WSHandler
 
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
 
@@ -58,7 +58,7 @@ class FakeRepo:
 
 class FakeRunner:
     async def run(self, script, language, args=""):
-        from aibil.execution.types import RunResult
+        from mira.execution.types import RunResult
         return RunResult(stdout="", stderr="", exit_code=0)
 
 
@@ -190,90 +190,90 @@ async def test_maybe_run_pipeline_deduplicated_on_double_call() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Test 5 — supervisor_standalone triggers at 2 user messages
+# Test 5 — mentor_standalone triggers at 2 user messages
 # ---------------------------------------------------------------------------
 
 
-async def test_maybe_run_pipeline_triggers_for_supervisor_standalone() -> None:
-    """supervisor_standalone sessions with ≥2 user messages trigger the pipeline."""
+async def test_maybe_run_pipeline_triggers_for_mentor_standalone() -> None:
+    """mentor_standalone sessions with ≥2 user messages trigger the pipeline."""
     repo = FakeRepo()
     service, _ = _make_service(repo)
     mock_summarizer = MockSummarizer()
 
-    repo._sessions["supervisor-standalone-abc"] = Session(
-        conv_id="supervisor-standalone-abc", kind="supervisor_standalone", created_at="t"
+    repo._sessions["mentor-standalone-abc"] = Session(
+        conv_id="mentor-standalone-abc", kind="mentor_standalone", created_at="t"
     )
-    repo._messages["supervisor-standalone-abc"] = [
+    repo._messages["mentor-standalone-abc"] = [
         Message(role="user", content="msg 1", ts="t"),
         Message(role="assistant", content="reply", ts="t"),
         Message(role="user", content="msg 2", ts="t"),
     ]
 
-    await service.maybe_run_pipeline("supervisor-standalone-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("mentor-standalone-abc", "alice", mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 1
 
 
 # ---------------------------------------------------------------------------
-# Test 6 — supervisor_standalone below threshold is skipped
+# Test 6 — mentor_standalone below threshold is skipped
 # ---------------------------------------------------------------------------
 
 
-async def test_maybe_run_pipeline_skips_supervisor_standalone_below_threshold() -> None:
-    """supervisor_standalone sessions with <2 user messages skip the pipeline."""
+async def test_maybe_run_pipeline_skips_mentor_standalone_below_threshold() -> None:
+    """mentor_standalone sessions with <2 user messages skip the pipeline."""
     repo = FakeRepo()
     service, _ = _make_service(repo)
     mock_summarizer = MockSummarizer()
 
-    repo._messages["supervisor-standalone-abc"] = [
+    repo._messages["mentor-standalone-abc"] = [
         Message(role="user", content="just one", ts="t"),
         Message(role="assistant", content="reply", ts="t"),
     ]
 
-    await service.maybe_run_pipeline("supervisor-standalone-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("mentor-standalone-abc", "alice", mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 0
 
 
 # ---------------------------------------------------------------------------
-# Test 7 — popup supervisor is never eligible
+# Test 7 — popup mentor is never eligible
 # ---------------------------------------------------------------------------
 
 
-async def test_maybe_run_pipeline_skips_supervisor_popup() -> None:
-    """Popup supervisor sessions are never eligible for the pipeline."""
+async def test_maybe_run_pipeline_skips_mentor_popup() -> None:
+    """Popup mentor sessions are never eligible for the pipeline."""
     repo = FakeRepo()
     service, _ = _make_service(repo)
     mock_summarizer = MockSummarizer()
 
-    repo._messages["supervisor-abc"] = [
+    repo._messages["mentor-abc"] = [
         Message(role="user", content=f"msg {i}", ts="t") for i in range(5)
     ]
 
-    await service.maybe_run_pipeline("supervisor-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("mentor-abc", "alice", mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 0
 
 
 # ---------------------------------------------------------------------------
-# Test 8 — supervisor_standalone deduplication
+# Test 8 — mentor_standalone deduplication
 # ---------------------------------------------------------------------------
 
 
-async def test_maybe_run_pipeline_deduplication_supervisor_standalone() -> None:
-    """Calling maybe_run_pipeline twice for the same supervisor-standalone conv_id only runs once."""
+async def test_maybe_run_pipeline_deduplication_mentor_standalone() -> None:
+    """Calling maybe_run_pipeline twice for the same mentor-standalone conv_id only runs once."""
     repo = FakeRepo()
     service, _ = _make_service(repo)
     mock_summarizer = MockSummarizer()
 
-    repo._sessions["supervisor-standalone-abc"] = Session(
-        conv_id="supervisor-standalone-abc", kind="supervisor_standalone", created_at="t"
+    repo._sessions["mentor-standalone-abc"] = Session(
+        conv_id="mentor-standalone-abc", kind="mentor_standalone", created_at="t"
     )
-    repo._messages["supervisor-standalone-abc"] = [
+    repo._messages["mentor-standalone-abc"] = [
         Message(role="user", content=f"msg {i}", ts="t") for i in range(2)
     ]
 
-    await service.maybe_run_pipeline("supervisor-standalone-abc", "alice", mock_summarizer)
-    await service.maybe_run_pipeline("supervisor-standalone-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("mentor-standalone-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("mentor-standalone-abc", "alice", mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 1

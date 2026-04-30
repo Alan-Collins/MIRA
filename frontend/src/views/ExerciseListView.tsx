@@ -4,7 +4,7 @@ import { getOrCreateConvIdForPair } from '../lib/convId';
 import { navigate } from '../lib/navigate';
 import '../styles/exercise-list.css';
 
-const NEW_EXERCISE_BADGE_KEY_PREFIX = 'aibil:new_exercise_badge';
+const NEW_EXERCISE_BADGE_KEY_PREFIX = 'mira:new_exercise_badge';
 
 type Exercise = {
   id: number;

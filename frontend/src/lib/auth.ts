@@ -1,6 +1,6 @@
-const TOKEN_KEY = 'aibil:token';
-const ROLE_KEY = 'aibil:role';
-const USERNAME_KEY = 'aibil:username';
+const TOKEN_KEY = 'mira:token';
+const ROLE_KEY = 'mira:role';
+const USERNAME_KEY = 'mira:username';
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);

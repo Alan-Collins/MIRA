@@ -9,10 +9,10 @@ export type AppRoute =
   | 'exercise-config'
   | 'user-management'
   | 'settings'
-  | 'supervisor-standalone'
+  | 'mentor-standalone'
   | 'system-config'
   | 'reporting';
 
 export function navigate(route: AppRoute, state?: unknown): void {
-  window.dispatchEvent(new CustomEvent('aibil:navigate', { detail: { route, state } }));
+  window.dispatchEvent(new CustomEvent('mira:navigate', { detail: { route, state } }));
 }

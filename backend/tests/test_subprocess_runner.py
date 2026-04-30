@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from aibil.execution.subprocess_runner import SubprocessRunner
+from mira.execution.subprocess_runner import SubprocessRunner
 
 
 async def test_python_stdout() -> None:
@@ -38,7 +38,7 @@ async def test_tempdir_cleaned_up() -> None:
     # Have the script print its cwd so we know where the tempdir was.
     result = await r.run("import os; print(os.getcwd())", "python")
     tmp_path = result.stdout.strip()
-    assert tmp_path.startswith("/") and "aibil-" in tmp_path
+    assert tmp_path.startswith("/") and "mira-" in tmp_path
     assert not os.path.exists(tmp_path), f"tempdir leaked: {tmp_path}"
 
 

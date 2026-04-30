@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from aibil.personas.prompt_loader import PromptLoader
+from mira.personas.prompt_loader import PromptLoader
 
 
 def test_load_returns_file_contents(tmp_path: Path) -> None:
@@ -44,10 +44,10 @@ def test_load_is_cached(tmp_path: Path) -> None:
     assert loader.load("x") == "first"
 
 
-def test_existing_student_and_supervisor_prompts_load() -> None:
+def test_existing_student_and_mentor_prompts_load() -> None:
     # Smoke-test against the real files shipped with the repo.
     loader = PromptLoader(Path(__file__).resolve().parents[2] / "docs" / "prompts")
     rendered = loader.render("student_persona", topics="* a\n* b")
     assert "* a" in rendered and "{topics}" not in rendered
-    rendered = loader.render("supervisor_persona", student_transcript="_none_")
+    rendered = loader.render("mentor_persona", student_transcript="_none_")
     assert "_none_" in rendered and "{student_transcript}" not in rendered

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from aibil.storage.sqlite import SqliteRepository
-from aibil.storage.exercise_repository import ExerciseRepository
+from mira.storage.sqlite import SqliteRepository
+from mira.storage.exercise_repository import ExerciseRepository
 
 
 @pytest.fixture

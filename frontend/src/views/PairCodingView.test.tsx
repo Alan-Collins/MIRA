@@ -24,7 +24,7 @@ vi.mock('../lib/convId', () => ({
   getOrCreateConvId: () => 'pair-test-id',
   freshConvId: () => 'pair-test-id-fresh',
   exerciseWasUpdatedSinceLastSession: () => false,
-  getSupervisorConvId: () => 'supervisor-test-id',
+  getMentorConvId: () => 'mentor-test-id',
 }));
 
 vi.mock('../lib/auth', () => ({
@@ -205,10 +205,10 @@ describe('PairCodingView — Leave Exercise', () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
-    window.addEventListener('aibil:navigate', listener);
+    window.addEventListener('mira:navigate', listener);
     await renderView();
     await user.click(screen.getByRole('button', { name: /leave exercise/i }));
-    window.removeEventListener('aibil:navigate', listener);
+    window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('exercise-list');
     expect(events[0].detail.state).toEqual({ kind: 'pair_coding' });
@@ -459,10 +459,10 @@ describe('PairCodingView — End Session button', () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
-    window.addEventListener('aibil:navigate', listener);
+    window.addEventListener('mira:navigate', listener);
     await renderView();
     await user.click(screen.getByRole('button', { name: /end session/i }));
-    window.removeEventListener('aibil:navigate', listener);
+    window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('exercise-list');
     expect(events[0].detail.state).toEqual({ kind: 'pair_coding' });

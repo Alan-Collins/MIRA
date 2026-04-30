@@ -8,14 +8,14 @@ export function ManagerHomeView() {
   }
 
   function handleViewAsUser() {
-    sessionStorage.setItem('aibil:impersonating', 'true');
+    sessionStorage.setItem('mira:impersonating', 'true');
     navigate('user-home');
   }
 
   return (
     <div className="manager-home-view">
       <header>
-        <h1>AIBiL Learn — Manager</h1>
+        <h1>MIRA — Mentored Interactive Roleplay Assistant (Manager)</h1>
         <div>
           <button className="btn-secondary" onClick={handleViewAsUser}>View as User</button>
           <button className="btn-secondary" onClick={handleLogout}>Log out</button>

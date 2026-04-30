@@ -3,8 +3,8 @@ import { clearToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { ManagerBanner } from '../components/ManagerBanner';
 
-const IMPERSONATING_KEY = 'aibil:impersonating';
-const NEW_EXERCISE_BADGE_KEY = 'aibil:new_exercise_badge';
+const IMPERSONATING_KEY = 'mira:impersonating';
+const NEW_EXERCISE_BADGE_KEY = 'mira:new_exercise_badge';
 
 function readBadge(kind: string): number {
   const raw = localStorage.getItem(`${NEW_EXERCISE_BADGE_KEY}:${kind}`);
@@ -39,7 +39,7 @@ export function UserHomeView() {
         </div>
       )}
       <header>
-        <h1>AIBiL Learn</h1>
+        <h1>MIRA - Mentored Interactive Roleplay Assistant</h1>
         <button className="btn-secondary" onClick={handleLogout}>Log out</button>
       </header>
       <main>
@@ -72,10 +72,10 @@ export function UserHomeView() {
           <div
             className="card card--active"
             role="button"
-            onClick={() => navigate('supervisor-standalone')}
+            onClick={() => navigate('mentor-standalone')}
           >
-            <h3>Supervisor Chat</h3>
-            <p>Review your learning progress with an AI supervisor.</p>
+            <h3>Mentor Chat</h3>
+            <p>Review your learning progress with an AI mentor.</p>
           </div>
 
           <div

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from aibil.storage.sqlite import SqliteRepository
+from mira.storage.sqlite import SqliteRepository
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ async def test_ensure_and_get_session(repo: SqliteRepository) -> None:
 
 async def test_parent_child_sessions(repo: SqliteRepository) -> None:
     await repo.ensure_session("office_hours-a", kind="student", parent_conv_id=None)
-    child = await repo.ensure_session("supervisor-x", kind="supervisor", parent_conv_id="office_hours-a")
+    child = await repo.ensure_session("mentor-x", kind="mentor", parent_conv_id="office_hours-a")
     assert child.parent_conv_id == "office_hours-a"
 
 

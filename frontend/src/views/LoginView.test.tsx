@@ -80,8 +80,8 @@ describe('LoginView — successful login', () => {
     await user.type(screen.getByLabelText(/password/i), 'secret');
     await user.click(screen.getByRole('button', { name: /log in/i }));
     await waitFor(() => {
-      expect(localStorage.getItem('aibil:token')).toBe('jwt-tok');
-      expect(localStorage.getItem('aibil:role')).toBe('user');
+      expect(localStorage.getItem('mira:token')).toBe('jwt-tok');
+      expect(localStorage.getItem('mira:role')).toBe('user');
     });
   });
 

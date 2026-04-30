@@ -18,13 +18,13 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from aibil.execution.types import RunResult
-from aibil.orchestration.chat_service import ChatService
-from aibil.personas.prompt_loader import PromptLoader
-from aibil.personas.registry import build_default_registry
-from aibil.storage.base import ConversationRepository, Message, Session
-from aibil.storage.exercise_repository import Exercise
-from aibil.ws.connection_manager import ConnectionManager
+from mira.execution.types import RunResult
+from mira.orchestration.chat_service import ChatService
+from mira.personas.prompt_loader import PromptLoader
+from mira.personas.registry import build_default_registry
+from mira.storage.base import ConversationRepository, Message, Session
+from mira.storage.exercise_repository import Exercise
+from mira.ws.connection_manager import ConnectionManager
 
 
 # ---------------------------------------------------------------------------
@@ -35,19 +35,19 @@ from aibil.ws.connection_manager import ConnectionManager
 @pytest.fixture
 def client(tmp_path: Path):
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
-    os.environ["AIBIL_JWT_SECRET"] = "test-secret-for-testing-only"
-    os.environ["AIBIL_DB_PATH"] = str(tmp_path / "test.sqlite")
+    os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-only"
+    os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
 
-    from aibil.config import get_settings
+    from mira.config import get_settings
     get_settings.cache_clear()
 
-    from aibil.server import create_app
+    from mira.server import create_app
     app = create_app()
     with TestClient(app, raise_server_exceptions=True) as c:
         yield c
 
     get_settings.cache_clear()
-    del os.environ["AIBIL_DB_PATH"]
+    del os.environ["MIRA_DB_PATH"]
 
 
 def _manager_token(client: TestClient) -> str:
@@ -56,8 +56,8 @@ def _manager_token(client: TestClient) -> str:
 
 
 def _user_token(client: TestClient) -> str:
-    from aibil.auth.tokens import create_access_token
-    from aibil.auth.models import User
+    from mira.auth.tokens import create_access_token
+    from mira.auth.models import User
     user = User(id=99, username="regular", role="user")
     return create_access_token(user)
 

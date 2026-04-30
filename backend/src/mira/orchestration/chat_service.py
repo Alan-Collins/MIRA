@@ -1,0 +1,816 @@
+"""One chat turn: history → LLM → persist → code run → emit."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..summarization.summarizer import Summarizer
+
+from pydantic import BaseModel
+
+from ..execution.base import CodeRunner
+from ..llm.anthropic_client import AnthropicClient
+from ..personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
+from ..personas.pair_coder import build_pair_coder_persona
+from ..personas.prompt_loader import PromptLoader
+from ..personas.registry import PersonaRegistry, kind_for_conv_id
+from ..personas.student import RESPONSE_OUTPUT_CONFIG as STUDENT_OUTPUT_CONFIG
+from ..personas.student import format_topics
+from ..storage.base import ConversationRepository, Message
+from ..storage.config_repository import ConfigRepository
+from ..storage.exercise_repository import Exercise, ExerciseRepository
+from ..storage.profile_repository import ProfileRepository
+from ..ws.connection_manager import ConnectionManager
+from ..ws.protocol import (
+    CodeClear,
+    CodeUpdate,
+    DiffUpdate,
+    ExerciseCreated,
+    HistoryMessage,
+    HistorySnapshot,
+    ServerChatMessage,
+    TerminalClear,
+    TerminalLine,
+    TerminalOutput,
+)
+
+SET_STUDENT_NAME_TOOL: dict = {
+    "name": "set_student_name",
+    "description": (
+        "Record the student's preferred name so it is remembered in all future sessions. "
+        "Call this immediately when the student tells you how they'd like to be addressed."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "description": "The student's preferred name or how they'd like to be addressed.",
+            }
+        },
+        "required": ["name"],
+    },
+}
+
+CREATE_EXERCISE_TOOL: dict = {
+    "name": "create_exercise",
+    "description": (
+        "Create a custom practice exercise tailored to this student's learning needs. "
+        "Use this when the student asks for a practice exercise, or when you identify a "
+        "clear gap that would benefit from hands-on practice. "
+        "Confirm the topic and type with the student before calling this tool if their "
+        "intent is ambiguous."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "kind": {
+                "type": "string",
+                "enum": ["ta_office_hours", "pair_coding"],
+                "description": "ta_office_hours for concept explanation practice; pair_coding for coding exercises.",
+            },
+            "title": {
+                "type": "string",
+                "description": "Short descriptive title for the exercise. Required for pair_coding and ta_office_hours exercises.",
+            },
+            "description": {
+                "type": "string",
+                "description": "short summary that will be visible to users - do not include answers or hints. Required for pair_coding and ta_office_hours exercises.",
+            },
+            "topics": {
+                "type": "string",
+                "description": (
+                    "List of topics. Optionally also specifics of how to pose questions or details that answers must include before the question should be considered answered. "
+                    r"If more than one distinct topic, delimit topics with \n---\n and ensure manager prompt is generic enough to be independently relevant to each topic. "
+                    "Topics separated by the delimiter will be asigned to distinct personas. Group related concepts into single topics and only delimit topics if a separate conversation is warranted. "
+                    "Required for ta_office_hours exercises."
+                ),
+            },
+            "mode": {
+                "type": "string",
+                "enum": ["driver", "navigator"],
+                "description": "Role for the AI in pair_coding. driver: AI guides and human user writes code; navigator: AI writes code.",
+            },
+            "competence": {
+                "type": "string",
+                "enum": ["low", "medium", "high"],
+                "description": (
+                    "Student competence level for pair_coding exercises. "
+                    "Lower competence requires more human input and guidance and is better if the goal is for more user involvement in details. "
+                    "Higher competence is better if the intention is for the user to focus on big picture questions. "
+                    "Required for pair_coding exercises."
+                ),
+            },
+            "starter_code": {
+                "type": "string",
+                "description": "Optional starter code for pair_coding exercises. Only include starter code if necessary for exercise completion or if valuable for teaching purposes. Optional for pair_coding exercises.",
+            },
+            "manager_prompt": {
+                "type": "string",
+                "description": (
+                    "Provide additional guidance for the persona that may be specific to the "
+                    "exercise you are designing. Define the criteria for considering the exercise "
+                    "complete."
+                ),
+            },
+        },
+        "required": ["kind", "title"],
+    },
+}
+
+LIST_STUDENT_EXERCISES_TOOL: dict = {
+    "name": "list_student_exercises",
+    "description": (
+        "Return a list of exercises this student has session history for, "
+        "including the exercise ID, title, kind, and a brief description. "
+        "Use this at the start of a debrief conversation when the student mentions "
+        "a recent exercise, rather than asking them to describe it from memory."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+    },
+}
+
+GET_EXERCISE_SUMMARY_TOOL: dict = {
+    "name": "get_exercise_summary",
+    "description": (
+        "Return the session summary for a specific exercise, identified by its ID. "
+        "Call list_student_exercises first to find the correct exercise ID. "
+        "The summary is pre-digested from the session transcript and is suitable "
+        "for grounding a debrief discussion."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "exercise_id": {
+                "type": "integer",
+                "description": "The ID of the exercise to retrieve the summary for.",
+            }
+        },
+        "required": ["exercise_id"],
+    },
+}
+
+logger = logging.getLogger(__name__)
+
+_EMPTY_TRANSCRIPT = "_no student conversation yet_"
+
+
+class ChatService:
+    def __init__(
+        self,
+        *,
+        repo: ConversationRepository,
+        llm: AnthropicClient,
+        runner: CodeRunner,
+        prompt_loader: PromptLoader,
+        personas: PersonaRegistry,
+        conn_manager: ConnectionManager,
+        exercise_repo: ExerciseRepository | None = None,
+        config_repo: ConfigRepository | None = None,
+        profile_repo: ProfileRepository | None = None,
+        user_repo: Any | None = None,
+    ) -> None:
+        self._repo = repo
+        self._llm = llm
+        self._runner = runner
+        self._prompts = prompt_loader
+        self._personas = personas
+        self._conns = conn_manager
+        self._exercise_repo = exercise_repo
+        self._config_repo = config_repo
+        self._profile_repo = profile_repo
+        self._user_repo = user_repo
+        # conv_id → (language, content); latest code snapshot per conversation.
+        self._code_state: dict[str, tuple[str, str]] = {}
+        # conv_id → active exercise at join time (None means use defaults).
+        self._session_exercise: dict[str, Exercise | None] = {}
+        # conv_id → topic index for student persona (None means all topics).
+        self._session_topic_index: dict[str, int | None] = {}
+        # conv_id → mode override for pair_coder sessions.
+        self._session_mode: dict[str, str | None] = {}
+        # conv_id → unified learning profile fetched at mentor join time.
+        self._unified_profiles: dict[str, str] = {}
+        # conv_id → user_id for mentor_standalone sessions (needed at chat time).
+        self._session_user_id: dict[str, str] = {}
+        # conv_ids for which the summarization pipeline has already been started.
+        self._pipeline_started: set[str] = set()
+        # conv_id → preferred name fetched at mentor_standalone join time.
+        self._session_preferred_name: dict[str, str | None] = {}
+
+    async def _model_for(self, config_key: str) -> str | None:
+        if self._config_repo is None:
+            return None
+        return await self._config_repo.get(config_key)
+
+    async def _max_tokens(self) -> int | None:
+        if self._config_repo is None:
+            return None
+        raw = await self._config_repo.get("max_tokens")
+        if raw is None:
+            return None
+        try:
+            return int(raw)
+        except ValueError:
+            return None
+
+    # ---- WebSocket entry points --------------------------------------------
+
+    async def on_join(
+        self,
+        *,
+        conv_id: str,
+        is_popup: bool,
+        parent_conv_id: str | None,
+        user_id: str | None,
+        ws: Any,
+        exercise_id: int | None = None,
+        topic_index: int | None = None,
+        mode: str | None = None,
+    ) -> None:
+        kind = kind_for_conv_id(conv_id)
+        await self._repo.ensure_session(conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id)
+        if kind == "student" and self._exercise_repo is not None:
+            if exercise_id is not None:
+                exercise = await self._exercise_repo.get(exercise_id)
+            else:
+                exercise = await self._exercise_repo.get_active("ta_office_hours")
+            self._session_exercise[conv_id] = exercise
+            self._session_topic_index[conv_id] = topic_index
+            if exercise is not None:
+                await self._repo.set_session_exercise(conv_id, exercise.id)
+        elif kind == "pair_coder" and self._exercise_repo is not None:
+            if exercise_id is not None:
+                exercise = await self._exercise_repo.get(exercise_id)
+            else:
+                exercise = await self._exercise_repo.get_active("pair_coding")
+            self._session_exercise[conv_id] = exercise
+            self._session_mode[conv_id] = mode
+            if exercise is not None:
+                await self._repo.set_session_exercise(conv_id, exercise.id)
+        if kind in ("mentor", "mentor_standalone") and self._profile_repo and user_id:
+            profile = await self._profile_repo.get_profile(user_id, "unified")
+            if profile:
+                self._unified_profiles[conv_id] = profile
+        if kind == "mentor_standalone" and user_id:
+            self._session_user_id[conv_id] = user_id
+            preferred_name = None
+            if self._user_repo is not None:
+                try:
+                    preferred_name = await self._user_repo.get_preferred_name(int(user_id))
+                except Exception:
+                    pass
+            self._session_preferred_name[conv_id] = preferred_name
+
+        stored = await self._repo.list_messages(conv_id)
+        snapshot = HistorySnapshot(
+            conv_id=conv_id,
+            messages=[
+                HistoryMessage(role=m.role, content=_display_content(kind, m), ts=m.ts)
+                for m in stored
+                if not m.hidden
+            ],
+        )
+        await ws.send_json(snapshot.model_dump())
+
+        if kind == "student" and not stored:
+            asyncio.create_task(self._send_auto_greeting(conv_id))
+
+        if kind == "pair_coder" and not stored:
+            asyncio.create_task(self._send_auto_pair_greeting(conv_id))
+
+        if kind == "mentor_standalone" and not stored and user_id:
+            has_history = await self._repo.has_any_mentor_messages(user_id)
+            if not has_history:
+                asyncio.create_task(self._send_auto_mentor_greeting(conv_id))
+
+        if kind == "pair_coder":
+            exercise = self._session_exercise.get(conv_id)
+            snapshot = await self._repo.get_code_snapshot(conv_id)
+            if snapshot:
+                lang, code = snapshot
+                filename = "solution.py" if lang == "python" else "solution.sh"
+                await ws.send_json(
+                    CodeUpdate(filename=filename, language=lang, content=code).model_dump()
+                )
+            elif exercise and exercise.starter_code:
+                lang = exercise.starter_code_language or "python"
+                filename = "solution.py" if lang == "python" else "solution.sh"
+                await ws.send_json(
+                    CodeUpdate(filename=filename, language=lang, content=exercise.starter_code).model_dump()
+                )
+
+    async def on_chat_cleared(self, *, conv_id: str) -> None:
+        # TODO(step7-roadmap): When session summarization is implemented, trigger an
+        # async summary job here before archiving. See docs/prompts/summarize_session.md.
+        await self._repo.archive_session(conv_id, "student_reset")
+        await self._broadcast(conv_id, TerminalClear())
+        await self._broadcast(conv_id, CodeClear())
+
+    async def on_archive_session(self, conv_id: str, reason: str) -> None:
+        await self._repo.archive_session(conv_id, reason)
+        self._code_state.pop(conv_id, None)
+        self._session_exercise.pop(conv_id, None)
+        # TODO(step7-roadmap): trigger summary job here.
+
+    async def on_chat_message(self, *, conv_id: str, content: str) -> None:
+        kind = kind_for_conv_id(conv_id)
+        await self._repo.append_message(conv_id, "user", content)
+        history = [
+            {"role": m.role, "content": m.content}
+            for m in await self._repo.list_messages(conv_id)
+        ]
+
+        if kind == "student":
+            persona = self._personas.resolve(conv_id)
+            exercise = self._session_exercise.get(conv_id)
+            topic_index = self._session_topic_index.get(conv_id)
+            system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
+            if exercise and exercise.manager_prompt:
+                system += f"\n\n{exercise.manager_prompt}"
+            raw = await self._llm.complete(
+                system=system, messages=history,
+                output_config=STUDENT_OUTPUT_CONFIG,
+                model=await self._model_for("student_model"),
+                max_tokens=await self._max_tokens(),
+            )
+            await self._repo.append_message(conv_id, "assistant", raw)
+            await self._handle_student_reply(conv_id, raw)
+
+        elif kind == "pair_coder":
+            exercise = self._session_exercise.get(conv_id)
+            mode = (exercise.mode or "driver") if exercise else "driver"
+            competence = (exercise.competence or "medium") if exercise else "medium"
+            persona = build_pair_coder_persona(mode)
+            system = self._prompts.render(
+                persona.prompt_template,
+                mode=mode,
+                competence=competence,
+                exercise_description=(exercise.description or "") if exercise else "",
+                manager_prompt=(exercise.manager_prompt or "") if exercise else "",
+                starter_code=(exercise.starter_code or "") if exercise else "",
+            )
+            raw = await self._llm.complete(
+                system=system, messages=history,
+                output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
+                model=await self._model_for("pair_coder_model"),
+                max_tokens=await self._max_tokens(),
+            )
+            await self._repo.append_message(conv_id, "assistant", raw)
+            await self._handle_pair_reply(conv_id, mode, raw)
+
+        elif kind == "mentor":
+            persona = self._personas.resolve(conv_id)
+            transcript = await self._render_student_transcript(conv_id)
+            system = self._prompts.render(
+                persona.prompt_template, student_transcript=transcript
+            )
+            profile = self._unified_profiles.get(conv_id)
+            if profile:
+                system = f"[CONVERSATION MEMORY]\n<summary>\n{profile}\n</summary>\n[END CONVERSATION MEMORY]\n\n" + system
+            reply = await self._llm.complete(
+                system=system, messages=history,
+                model=await self._model_for("mentor_model"),
+                max_tokens=await self._max_tokens(),
+            )
+            await self._repo.append_message(conv_id, "assistant", reply)
+            await self._broadcast(
+                conv_id,
+                ServerChatMessage(conv_id=conv_id, sender="Mentor", content=reply),
+            )
+
+        elif kind == "mentor_standalone":
+            persona = self._personas.resolve(conv_id)
+            profile = self._unified_profiles.get(conv_id)
+            personality_block = await self._load_personality_block()
+            preferred_name = self._session_preferred_name.get(conv_id)
+            if preferred_name:
+                name_block = f"You are speaking with {preferred_name}. Address them by name naturally in conversation."
+            else:
+                name_block = (
+                    "You do not yet know this student's preferred name. "
+                    "If it comes up naturally, ask how they'd like to be addressed and call "
+                    "set_student_name immediately when they tell you."
+                )
+            system = self._prompts.render(
+                persona.prompt_template,
+                personality_description=personality_block,
+                student_name_block=name_block,
+                learning_profile=profile or "_No learning profile available yet. This will be populated after session summarization._",
+            )
+            user_id = self._session_user_id.get(conv_id)
+
+            async def _exercise_tool_executor(tool_name: str, tool_input: dict) -> str:
+                if tool_name == "create_exercise":
+                    if self._exercise_repo is None or not user_id:
+                        return "Error: tool not available."
+                    try:
+                        exercise = await self._exercise_repo.create_user_exercise(
+                            kind=tool_input.get("kind", "ta_office_hours"),
+                            title=tool_input.get("title", "Custom Exercise"),
+                            description=tool_input.get("description"),
+                            manager_prompt=tool_input.get("manager_prompt"),
+                            topics=tool_input.get("topics"),
+                            mode=tool_input.get("mode"),
+                            competence=tool_input.get("competence"),
+                            starter_code=tool_input.get("starter_code"),
+                            created_by_user_id=user_id,
+                            target_user_id=user_id,
+                        )
+                        await self._broadcast(
+                            conv_id,
+                            ExerciseCreated(
+                                conv_id=conv_id,
+                                exercise_id=exercise.id,
+                                title=exercise.title,
+                                kind=exercise.kind,
+                            ),
+                        )
+                        return f"Exercise created with ID {exercise.id}."
+                    except Exception as exc:
+                        logger.error("Failed to create exercise via tool: %s", exc)
+                        return f"Error: failed to create exercise — {exc}"
+                elif tool_name == "set_student_name":
+                    name = tool_input.get("name", "").strip()
+                    if not name:
+                        return "Error: name cannot be empty."
+                    if self._user_repo is not None and user_id is not None:
+                        try:
+                            await self._user_repo.update_preferred_name(int(user_id), name)
+                            self._session_preferred_name[conv_id] = name
+                        except Exception as exc:
+                            logger.error("Failed to set student name: %s", exc)
+                            return f"Error: failed to save name — {exc}"
+                    return f"Name set to {name}."
+                elif tool_name == "list_student_exercises":
+                    if self._profile_repo is None or not user_id:
+                        return "Error: tool not available."
+                    try:
+                        exercises = await self._profile_repo.list_exercises_with_sessions(user_id)
+                        if not exercises:
+                            return "No exercise history found for this student."
+                        lines = ["Exercises with session history (most recent first):"]
+                        for ex in exercises:
+                            lines.append(
+                                f"- ID {ex['id']}: {ex['title']} ({ex['kind']})"
+                                + (f" — {ex['description']}" if ex['description'] else "")
+                            )
+                        return "\n".join(lines)
+                    except Exception as exc:
+                        logger.error("Failed to list student exercises: %s", exc)
+                        return f"Error: {exc}"
+                elif tool_name == "get_exercise_summary":
+                    if self._profile_repo is None or not user_id:
+                        return "Error: tool not available."
+                    exercise_id = tool_input.get("exercise_id")
+                    if exercise_id is None:
+                        return "Error: exercise_id is required."
+                    try:
+                        summary = await self._profile_repo.get_latest_session_summary_for_exercise(
+                            user_id, int(exercise_id)
+                        )
+                        if summary:
+                            return summary
+                        async with self._repo._conn.execute(  # noqa: SLF001
+                            "SELECT COUNT(*) FROM messages m"
+                            " JOIN sessions s ON m.conv_id = s.conv_id"
+                            " WHERE s.user_id = ? AND s.exercise_id = ? AND m.hidden = 0",
+                            (user_id, int(exercise_id)),
+                        ) as cur:
+                            row = await cur.fetchone()
+                        count = row[0] if row else 0
+                        return (
+                            f"No session summary available yet for exercise {exercise_id}."
+                            f" The session has {count} visible messages."
+                        )
+                    except Exception as exc:
+                        logger.error("Failed to get exercise summary: %s", exc)
+                        return f"Error: {exc}"
+                return "Error: unknown tool."
+
+            reply = await self._llm.complete_with_tools(
+                system=system, messages=history,
+                tools=[CREATE_EXERCISE_TOOL, SET_STUDENT_NAME_TOOL,
+                       LIST_STUDENT_EXERCISES_TOOL, GET_EXERCISE_SUMMARY_TOOL],
+                tool_executor=_exercise_tool_executor,
+                model=await self._model_for("mentor_model"),
+                max_tokens=await self._max_tokens(),
+            )
+            await self._repo.append_message(conv_id, "assistant", reply)
+            await self._broadcast(
+                conv_id,
+                ServerChatMessage(conv_id=conv_id, sender="Mentor", content=reply),
+            )
+            # Fire auto-title after the very first exchange (1 user + 1 assistant message).
+            all_messages = await self._repo.list_messages(conv_id)
+            if len(all_messages) == 2:
+                asyncio.create_task(self._generate_auto_title(conv_id, all_messages))
+
+    async def maybe_run_pipeline(
+        self,
+        conv_id: str,
+        user_id: str,
+        summarizer: "Summarizer",
+    ) -> None:
+        """Fire the summarization pipeline if session kind and length are eligible."""
+        if conv_id in self._pipeline_started:
+            return
+        self._pipeline_started.add(conv_id)
+        kind = kind_for_conv_id(conv_id)
+        if kind not in ("student", "pair_coder", "mentor_standalone"):
+            return
+        messages = await self._repo.list_messages(conv_id)
+        user_messages = [m for m in messages if m.role == "user"]
+        min_turns = 2 if kind == "mentor_standalone" else 3
+        if len(user_messages) < min_turns:
+            return
+        persona_name = self._personas.resolve(conv_id).name
+        await summarizer.run_pipeline(conv_id, user_id, persona_name, messages)
+
+    async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "") -> None:
+        await self._handle_code_emission(conv_id, language=language, content=content, args=args)
+
+    async def notify_exercise_reset(self, exercise_id: int) -> None:
+        from ..ws.protocol import ExerciseReset
+        msg = ExerciseReset()
+        for conv_id, exercise in list(self._session_exercise.items()):
+            if exercise is not None and exercise.id == exercise_id:
+                await self._broadcast(conv_id, msg)
+
+    # ---- Student reply handling --------------------------------------------
+
+    async def _handle_student_reply(self, conv_id: str, raw: str) -> None:
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            logger.warning("student reply was not valid JSON on %s; raw=%r", conv_id, raw)
+            parsed = {"response_message": raw, "code": {"language": "none"}}
+
+        message_body = parsed.get("response_message", "")
+        if message_body:
+            await self._broadcast(
+                conv_id,
+                ServerChatMessage(conv_id=conv_id, sender="Student", content=message_body),
+            )
+
+        code = parsed.get("code") or {}
+        language = code.get("language", "none")
+        if language in ("python", "bash"):
+            await self._handle_code_emission(
+                conv_id,
+                language=language,
+                content=code.get("content", "") or "",
+                args=code.get("args", "") or "",
+            )
+
+    async def _handle_pair_reply(self, conv_id: str, mode: str, raw: str) -> None:
+        if mode == "driver":
+            await self._broadcast(
+                conv_id, ServerChatMessage(conv_id=conv_id, sender="Pair Coder", content=raw)
+            )
+            return
+        # navigator mode: same JSON parsing as student
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            logger.warning("pair_coder driver reply was not valid JSON on %s; raw=%r", conv_id, raw)
+            parsed = {"response_message": raw, "code": {"language": "none"}}
+
+        message_body = parsed.get("response_message", "")
+        if message_body:
+            await self._broadcast(
+                conv_id, ServerChatMessage(conv_id=conv_id, sender="Pair Coder", content=message_body)
+            )
+
+        code = parsed.get("code") or {}
+        language = code.get("language", "none")
+        if language in ("python", "bash"):
+            await self._handle_code_emission(
+                conv_id,
+                language=language,
+                content=code.get("content", "") or "",
+                args=code.get("args", "") or "",
+            )
+
+    async def _handle_code_emission(
+        self, conv_id: str, *, language: str, content: str, args: str
+    ) -> None:
+        filename = "solution.py" if language == "python" else "solution.sh"
+        prior = self._code_state.get(conv_id)
+        self._code_state[conv_id] = (language, content)
+        await self._repo.save_code_snapshot(conv_id, language, content)
+
+        if prior is not None and prior[0] == language and prior[1] != content:
+            await self._broadcast(
+                conv_id,
+                DiffUpdate(
+                    filename=filename,
+                    language=language,
+                    old_content=prior[1],
+                    new_content=content,
+                ),
+            )
+
+        await self._broadcast(
+            conv_id, CodeUpdate(filename=filename, language=language, content=content)
+        )
+
+        result = await self._runner.run(content, language, args)
+        interpreter = "python3" if language == "python" else "bash"
+        stdin_line = f"{interpreter} {filename} {args}".rstrip()
+        lines = [TerminalLine(stream="stdin", text=stdin_line)]
+        if result.stdout:
+            lines.append(TerminalLine(stream="stdout", text=result.stdout))
+        if result.stderr:
+            lines.append(TerminalLine(stream="stderr", text=result.stderr))
+        await self._broadcast(conv_id, TerminalOutput(lines=lines))
+
+    # ---- Auto-title --------------------------------------------------------
+
+    async def _generate_auto_title(self, conv_id: str, messages: list[Message]) -> None:
+        try:
+            convo = "\n".join(f"{m.role.upper()}: {m.content}" for m in messages)
+            history = [
+                {
+                    "role": "user", 
+                    "content": f"Conversation:\n{convo}\n\nSummarize the main topic discussed in 5 words or fewer. "
+                        "A reader of your summary should understand what was discussed. Reply with only the title, no punctuation."
+                }
+            ]
+            system = "You are a helpful assistant."
+            title = await self._llm.complete(system=system, messages=history)
+            stripped = title.strip()
+            if stripped:
+                await self._repo.set_conversation_title(conv_id, stripped)
+            else:
+                logger.warning("auto-title returned empty string for %s", conv_id)
+        except Exception:
+            logger.exception("auto-title generation failed for %s", conv_id)
+
+    # ---- Auto-greeting -----------------------------------------------------
+
+    async def _send_auto_greeting(self, conv_id: str) -> None:
+        greeting = "Hi, how can I help?"
+        await self._repo.append_message(conv_id, "user", greeting, hidden=True)
+        persona = self._personas.resolve(conv_id)
+        exercise = self._session_exercise.get(conv_id)
+        topic_index = self._session_topic_index.get(conv_id)
+        system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
+        if exercise and exercise.manager_prompt:
+            system += f"\n\n{exercise.manager_prompt}"
+        raw = await self._llm.complete(
+            system=system,
+            messages=[{"role": "user", "content": greeting}],
+            output_config=STUDENT_OUTPUT_CONFIG,
+            model=await self._model_for("student_model"),
+            max_tokens=await self._max_tokens(),
+        )
+        await self._repo.append_message(conv_id, "assistant", raw)
+        await self._handle_student_reply(conv_id, raw)
+
+    async def _send_auto_pair_greeting(self, conv_id: str) -> None:
+        greeting = "Hi. Let's begin."
+        await self._repo.append_message(conv_id, "user", greeting, hidden=True)
+        exercise = self._session_exercise.get(conv_id)
+        mode = (exercise.mode or "driver") if exercise else "driver"
+        competence = (exercise.competence or "medium") if exercise else "medium"
+        persona = build_pair_coder_persona(mode)
+        system = self._prompts.render(
+            persona.prompt_template,
+            mode=mode,
+            competence=competence,
+            exercise_description=(exercise.description or "") if exercise else "",
+            manager_prompt=(exercise.manager_prompt or "") if exercise else "",
+            starter_code=(exercise.starter_code or "") if exercise else "",
+        )
+        raw = await self._llm.complete(
+            system=system,
+            messages=[{"role": "user", "content": greeting}],
+            output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
+            model=await self._model_for("pair_coder_model"),
+            max_tokens=await self._max_tokens(),
+        )
+        await self._repo.append_message(conv_id, "assistant", raw)
+        await self._handle_pair_reply(conv_id, mode, raw)
+
+    async def _send_auto_mentor_greeting(self, conv_id: str) -> None:
+        preferred_name = self._session_preferred_name.get(conv_id)
+        if preferred_name:
+            greeting = (
+                "This is an automatic first user turn. Do not reference its specific language, "
+                "but use it to structure the tone and content of your response.\n\n"
+                "Hello, we haven't met. Please introduce yourself. I'm not sure where to start."
+            )
+        else:
+            greeting = (
+                "This is an automatic first user turn. Do not reference its specific language, "
+                "but use it to structure the tone and content of your response.\n\n"
+                "Hello, we haven't met. Please introduce yourself and ask for my name. "
+                "I'm not sure where to start."
+            )
+        await self._repo.append_message(conv_id, "user", greeting, hidden=True)
+        persona = self._personas.resolve(conv_id)
+        profile = self._unified_profiles.get(conv_id)
+        personality_block = await self._load_personality_block()
+        name_block = (
+            f"You are speaking with {preferred_name}. Address them by name naturally in conversation."
+            if preferred_name
+            else (
+                "You do not yet know this student's preferred name. "
+                "If it comes up naturally, ask how they'd like to be addressed and call "
+                "set_student_name immediately when they tell you."
+            )
+        )
+        system = self._prompts.render(
+            persona.prompt_template,
+            personality_description=personality_block,
+            student_name_block=name_block,
+            learning_profile=profile or "_No learning profile available yet. This will be populated after session summarization._",
+        )
+        user_id = self._session_user_id.get(conv_id)
+
+        async def _tool_executor(tool_name: str, tool_input: dict) -> str:
+            if tool_name == "set_student_name":
+                name = tool_input.get("name", "").strip()
+                if name and self._user_repo and user_id:
+                    try:
+                        await self._user_repo.update_preferred_name(int(user_id), name)
+                        self._session_preferred_name[conv_id] = name
+                    except Exception as exc:
+                        return f"Error: {exc}"
+                return f"Name set to {name}." if name else "Error: name cannot be empty."
+            return "Error: unknown tool."
+
+        reply = await self._llm.complete_with_tools(
+            system=system,
+            messages=[{"role": "user", "content": greeting}],
+            tools=[SET_STUDENT_NAME_TOOL],
+            tool_executor=_tool_executor,
+            model=await self._model_for("mentor_model"),
+            max_tokens=await self._max_tokens(),
+        )
+        await self._repo.append_message(conv_id, "assistant", reply)
+        await self._broadcast(
+            conv_id,
+            ServerChatMessage(conv_id=conv_id, sender="Mentor", content=reply),
+        )
+
+    # ---- Mentor transcript ---------------------------------------------
+
+    async def _render_student_transcript(self, mentor_conv_id: str) -> str:
+        session = await self._repo.get_session(mentor_conv_id)
+        parent_id = session.parent_conv_id if session else None
+        if not parent_id:
+            return _EMPTY_TRANSCRIPT
+        messages = await self._repo.list_messages(parent_id)
+        if not messages:
+            return _EMPTY_TRANSCRIPT
+        return _format_transcript(messages)
+
+    # ---- Helpers -----------------------------------------------------------
+
+    async def _load_personality_block(self) -> str:
+        personality = "warm"
+        if self._config_repo is not None:
+            personality = await self._config_repo.get("mentor_personality") or "warm"
+        if personality not in {"warm", "formal", "socratic", "mentor"}:
+            personality = "warm"
+        personalities_dir = self._prompts.prompts_dir / "personalities"
+        path = personalities_dir / f"{personality}.md"
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            logger.warning("personality file not found for %r, falling back to warm", personality)
+            return (personalities_dir / "warm.md").read_text(encoding="utf-8")
+
+    async def _broadcast(self, conv_id: str, msg: BaseModel) -> None:
+        await self._conns.broadcast(conv_id, msg.model_dump())
+
+
+def _display_content(kind: str, msg: Message) -> str:
+    """For student/pair_coder assistant turns stored as JSON, surface only response_message."""
+    if kind in ("student", "pair_coder") and msg.role == "assistant":
+        try:
+            return json.loads(msg.content).get("response_message", msg.content)
+        except (json.JSONDecodeError, AttributeError):
+            return msg.content
+    return msg.content
+
+
+def _format_transcript(messages: list[Message]) -> str:
+    blocks: list[str] = []
+    for m in messages:
+        if m.hidden:
+            continue
+        if m.role == "user":
+            blocks.append(f"**Teaching Assistant:** {m.content}")
+        elif m.role == "assistant":
+            body = _display_content("student", m)
+            blocks.append(f"**Student:** {body}")
+    return "\n\n".join(blocks) if blocks else _EMPTY_TRANSCRIPT

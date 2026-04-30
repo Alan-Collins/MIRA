@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from aibil.storage.sqlite import SqliteRepository
-from aibil.storage.config_repository import ConfigRepository, CONFIG_DEFAULTS
+from mira.storage.sqlite import SqliteRepository
+from mira.storage.config_repository import ConfigRepository, CONFIG_DEFAULTS
 
 
 @pytest.fixture
@@ -63,9 +63,9 @@ async def test_list_all_returns_all_entries(repo: ConfigRepository):
 
 
 async def test_set_then_list_reflects_change(repo: ConfigRepository):
-    await repo.set("supervisor_model", "claude-sonnet-4-6")
+    await repo.set("mentor_model", "claude-sonnet-4-6")
     all_config = await repo.list_all()
-    assert all_config["supervisor_model"] == "claude-sonnet-4-6"
+    assert all_config["mentor_model"] == "claude-sonnet-4-6"
 
 
 async def test_defaults_not_overwritten_on_reconnect(tmp_path: Path):

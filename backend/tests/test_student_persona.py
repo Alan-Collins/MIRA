@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from aibil.personas.student import format_topics
-from aibil.storage.exercise_repository import Exercise
+from mira.personas.student import format_topics
+from mira.storage.exercise_repository import Exercise
 
 
 def _ex(topics: str) -> Exercise:

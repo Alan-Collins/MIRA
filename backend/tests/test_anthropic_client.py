@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from aibil.llm.anthropic_client import AnthropicClient
+from mira.llm.anthropic_client import AnthropicClient
 
 
 def _make_mock_response(text: str) -> MagicMock:
@@ -20,7 +20,7 @@ def _make_mock_response(text: str) -> MagicMock:
 
 @pytest.fixture
 def client():
-    with patch("aibil.llm.anthropic_client.AsyncAnthropic") as MockAnthropic:
+    with patch("mira.llm.anthropic_client.AsyncAnthropic") as MockAnthropic:
         mock_api = MockAnthropic.return_value
         mock_api.messages.create = AsyncMock()
         yield AnthropicClient(api_key="test-key", model="claude-test"), mock_api

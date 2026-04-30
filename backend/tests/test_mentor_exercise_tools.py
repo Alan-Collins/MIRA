@@ -1,0 +1,251 @@
+"""Tests for mentor standalone list_student_exercises and get_exercise_summary tools."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+
+from mira.orchestration.chat_service import ChatService
+from mira.personas.prompt_loader import PromptLoader
+from mira.personas.registry import build_default_registry
+from mira.storage.base import Message, Session
+from mira.ws.connection_manager import ConnectionManager
+
+PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+
+
+# ---------------------------------------------------------------------------
+# Fakes
+# ---------------------------------------------------------------------------
+
+
+class FakeRepo:
+    def __init__(self) -> None:
+        self._sessions: dict[str, Session] = {}
+        self._messages: dict[str, list[Message]] = {}
+
+    async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None):
+        s = Session(conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id, created_at="t")
+        self._sessions[conv_id] = s
+        return s
+
+    async def get_session(self, conv_id):
+        return self._sessions.get(conv_id)
+
+    async def list_messages(self, conv_id):
+        return list(self._messages.get(conv_id, []))
+
+    async def append_message(self, conv_id, role, content):
+        m = Message(role=role, content=content, ts="t")
+        self._messages.setdefault(conv_id, []).append(m)
+        return m
+
+    async def clear_messages(self, conv_id): pass
+    async def save_code_snapshot(self, conv_id, language, content): pass
+    async def get_code_snapshot(self, conv_id): return None
+    async def set_session_exercise(self, conv_id, exercise_id): pass
+    async def archive_session(self, conv_id, reason): pass
+    async def get_active_sessions_for_exercise(self, exercise_id): return []
+    async def list_conversations(self, kind, user_id): return []
+    async def set_conversation_title(self, conv_id, title): pass
+    async def update_conversation_title(self, conv_id, title, user_id): return False
+    async def has_any_mentor_messages(self, user_id: str) -> bool: return True
+
+
+class FakeRunner:
+    async def run(self, script, language, args=""):
+        from mira.execution.types import RunResult
+        return RunResult(stdout="", stderr="", exit_code=0)
+
+
+class FakeWS:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
+    async def send_json(self, data: dict[str, Any]) -> None:
+        self.sent.append(data)
+
+
+class FakeProfileRepoWithExercises:
+    def __init__(
+        self,
+        exercises: list[dict] | None = None,
+        summaries: dict[tuple[str, int], str] | None = None,
+    ) -> None:
+        self._exercises = exercises or []
+        self._summaries: dict[tuple[str, int], str] = summaries or {}
+
+    async def get_profile(self, user_id: str, persona_name: str) -> str | None:
+        return None
+
+    async def list_exercises_with_sessions(self, user_id: str) -> list[dict]:
+        return self._exercises
+
+    async def get_latest_session_summary_for_exercise(
+        self, user_id: str, exercise_id: int
+    ) -> str | None:
+        return self._summaries.get((user_id, exercise_id))
+
+
+class FakeLLMCapturingToolResult:
+    """LLM fake that calls the tool executor and stores the result."""
+
+    def __init__(self, tool_name: str, tool_input: dict) -> None:
+        self.tool_name = tool_name
+        self.tool_input = tool_input
+        self.tool_result: str | None = None
+        self.complete = AsyncMock(return_value="ok")
+
+    async def complete_with_tools(self, *, system, messages, tools, tool_executor,
+                                   model=None, max_tokens=None) -> str:
+        self.tool_result = await tool_executor(self.tool_name, self.tool_input)
+        return "ok"
+
+
+def _make_service(profile_repo, llm, repo=None) -> tuple[ChatService, FakeWS]:
+    if repo is None:
+        repo = FakeRepo()
+    conn_manager = ConnectionManager()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        profile_repo=profile_repo,
+    )
+    ws = FakeWS()
+    return service, ws
+
+
+# ---------------------------------------------------------------------------
+# list_student_exercises
+# ---------------------------------------------------------------------------
+
+
+async def test_list_student_exercises_returns_exercises() -> None:
+    """Tool result lists both exercises with their IDs and titles."""
+    exercises = [
+        {"id": 1, "title": "Recursion Deep Dive", "kind": "ta_office_hours", "description": "Explain recursion", "last_session": "2024-02-01"},
+        {"id": 2, "title": "Sorting Algorithms", "kind": "pair_coding", "description": "Implement merge sort", "last_session": "2024-01-15"},
+    ]
+    profile_repo = FakeProfileRepoWithExercises(exercises=exercises)
+    llm = FakeLLMCapturingToolResult("list_student_exercises", {})
+    service, ws = _make_service(profile_repo, llm)
+    service._conns.register("mentor-standalone-list", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-list",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="alice",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="mentor-standalone-list", content="what exercises have I done?")
+
+    result = llm.tool_result
+    assert result is not None
+    assert "Recursion Deep Dive" in result
+    assert "Sorting Algorithms" in result
+    assert "ID 1" in result
+    assert "ID 2" in result
+
+
+async def test_list_student_exercises_empty() -> None:
+    """Tool result indicates no history when user has no exercise sessions."""
+    profile_repo = FakeProfileRepoWithExercises(exercises=[])
+    llm = FakeLLMCapturingToolResult("list_student_exercises", {})
+    service, ws = _make_service(profile_repo, llm)
+    service._conns.register("mentor-standalone-empty", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-empty",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="alice",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="mentor-standalone-empty", content="what exercises have I done?")
+
+    result = llm.tool_result
+    assert result is not None
+    assert "history" in result.lower() or "not found" in result.lower()
+
+
+# ---------------------------------------------------------------------------
+# get_exercise_summary
+# ---------------------------------------------------------------------------
+
+
+async def test_get_exercise_summary_returns_summary() -> None:
+    """Tool result contains the session summary text for the given exercise."""
+    summary_text = "Student demonstrated strong understanding of recursion base cases."
+    profile_repo = FakeProfileRepoWithExercises(
+        summaries={("alice", 3): summary_text}
+    )
+    llm = FakeLLMCapturingToolResult("get_exercise_summary", {"exercise_id": 3})
+    service, ws = _make_service(profile_repo, llm)
+    service._conns.register("mentor-standalone-summary", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-summary",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="alice",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="mentor-standalone-summary", content="what happened in exercise 3?")
+
+    assert llm.tool_result == summary_text
+
+
+async def test_get_exercise_summary_fallback_when_no_summary(tmp_path) -> None:
+    """Falls back to message count when no session summary exists."""
+    from mira.storage.sqlite import SqliteRepository
+
+    real_repo = SqliteRepository(tmp_path / "t.sqlite")
+    await real_repo.connect()
+
+    # Insert exercise and session with 4 visible messages
+    await real_repo._db.execute(
+        "INSERT INTO exercises (kind, title, is_active, created_at, updated_at)"
+        " VALUES ('ta_office_hours', 'Trees', 1, '2024-01-01', '2024-01-01')"
+    )
+    async with real_repo._db.execute("SELECT last_insert_rowid()") as cur:
+        ex_id = (await cur.fetchone())[0]
+
+    await real_repo._db.execute(
+        "INSERT INTO sessions (conv_id, kind, user_id, exercise_id, created_at)"
+        " VALUES ('office-fallback', 'student', '99', ?, '2024-01-01')",
+        (ex_id,),
+    )
+    for _ in range(4):
+        await real_repo._db.execute(
+            "INSERT INTO messages (conv_id, role, content, ts, hidden)"
+            " VALUES ('office-fallback', 'user', 'msg', '2024-01-01', 0)"
+        )
+    await real_repo._db.commit()
+
+    # No summary for this exercise
+    profile_repo = FakeProfileRepoWithExercises(summaries={})
+    llm = FakeLLMCapturingToolResult("get_exercise_summary", {"exercise_id": ex_id})
+    service, ws = _make_service(profile_repo, llm, repo=real_repo)
+    service._conns.register("mentor-standalone-fallback2", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-fallback2",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="99",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="mentor-standalone-fallback2", content="tell me about the exercise")
+
+    result = llm.tool_result
+    assert result is not None
+    assert "4" in result
+    assert "No session summary" in result
+
+    await real_repo.close()

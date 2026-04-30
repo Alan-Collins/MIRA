@@ -42,10 +42,10 @@ describe('getOrCreateConvId — ta_office_hours', () => {
     expect(ex1).not.toBe(ex2);
   });
 
-  it('persists to localStorage under aibil:sessions:ta_office_hours', async () => {
+  it('persists to localStorage under mira:sessions:ta_office_hours', async () => {
     const { getOrCreateConvId } = await import('./convId');
     const id = getOrCreateConvId('ta_office_hours', EX_V1);
-    const stored = JSON.parse(localStorage.getItem('aibil:sessions:ta_office_hours')!);
+    const stored = JSON.parse(localStorage.getItem('mira:sessions:ta_office_hours')!);
     const key = `${EX_V1.id}_${EX_V1.updated_at}`;
     expect(stored[key]).toBe(id);
   });
@@ -62,10 +62,10 @@ describe('getOrCreateConvId — pair_coding', () => {
     expect(getOrCreateConvId('pair_coding', EX_V1)).toMatch(/^pair-/);
   });
 
-  it('uses key aibil:sessions:pair_coding', async () => {
+  it('uses key mira:sessions:pair_coding', async () => {
     const { getOrCreateConvId } = await import('./convId');
     getOrCreateConvId('pair_coding', EX_V1);
-    expect(localStorage.getItem('aibil:sessions:pair_coding')).not.toBeNull();
+    expect(localStorage.getItem('mira:sessions:pair_coding')).not.toBeNull();
   });
 });
 
@@ -278,28 +278,28 @@ describe('freshConvIdForPair', () => {
 });
 
 // ---------------------------------------------------------------------------
-// getSupervisorConvId — unchanged from before
+// getMentorConvId — unchanged from before
 // ---------------------------------------------------------------------------
 
-describe('getSupervisorConvId', () => {
+describe('getMentorConvId', () => {
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
   });
 
-  it('returns a string starting with "supervisor-"', async () => {
-    const { getSupervisorConvId } = await import('./convId');
-    expect(getSupervisorConvId()).toMatch(/^supervisor-/);
+  it('returns a string starting with "mentor-"', async () => {
+    const { getMentorConvId } = await import('./convId');
+    expect(getMentorConvId()).toMatch(/^mentor-/);
   });
 
   it('is stable across repeated calls', async () => {
-    const { getSupervisorConvId } = await import('./convId');
-    expect(getSupervisorConvId()).toBe(getSupervisorConvId());
+    const { getMentorConvId } = await import('./convId');
+    expect(getMentorConvId()).toBe(getMentorConvId());
   });
 
-  it('uses the key "aibil:supervisor:conv_id"', async () => {
-    const { getSupervisorConvId } = await import('./convId');
-    const id = getSupervisorConvId();
-    expect(localStorage.getItem('aibil:supervisor:conv_id')).toBe(id);
+  it('uses the key "mira:mentor:conv_id"', async () => {
+    const { getMentorConvId } = await import('./convId');
+    const id = getMentorConvId();
+    expect(localStorage.getItem('mira:mentor:conv_id')).toBe(id);
   });
 });

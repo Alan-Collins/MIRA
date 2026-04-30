@@ -91,28 +91,28 @@ describe('UserHomeView — new exercise badge', () => {
   });
 
   it('shows a badge on TA Office Hours card when ta_office_hours badge is set', async () => {
-    localStorage.setItem('aibil:new_exercise_badge:ta_office_hours', '1');
+    localStorage.setItem('mira:new_exercise_badge:ta_office_hours', '1');
     await renderView();
     const taCard = screen.getByText('TA Office Hours').closest('.card')!;
     expect(taCard.querySelector('.exercise-badge--new')).toBeInTheDocument();
   });
 
   it('shows a badge on Pair Coding card when pair_coding badge is set', async () => {
-    localStorage.setItem('aibil:new_exercise_badge:pair_coding', '2');
+    localStorage.setItem('mira:new_exercise_badge:pair_coding', '2');
     await renderView();
     const pcCard = screen.getByText('Pair Coding').closest('.card')!;
     expect(pcCard.querySelector('.exercise-badge--new')).toBeInTheDocument();
   });
 
   it('does not show TA badge when only pair_coding badge is set', async () => {
-    localStorage.setItem('aibil:new_exercise_badge:pair_coding', '1');
+    localStorage.setItem('mira:new_exercise_badge:pair_coding', '1');
     await renderView();
     const taCard = screen.getByText('TA Office Hours').closest('.card')!;
     expect(taCard.querySelector('.exercise-badge--new')).not.toBeInTheDocument();
   });
 
   it('does not show Pair Coding badge when only ta_office_hours badge is set', async () => {
-    localStorage.setItem('aibil:new_exercise_badge:ta_office_hours', '1');
+    localStorage.setItem('mira:new_exercise_badge:ta_office_hours', '1');
     await renderView();
     const pcCard = screen.getByText('Pair Coding').closest('.card')!;
     expect(pcCard.querySelector('.exercise-badge--new')).not.toBeInTheDocument();
@@ -138,25 +138,25 @@ describe('UserHomeView — impersonation banner', () => {
   });
 
   it('shows impersonation banner when sessionStorage flag is set', async () => {
-    sessionStorage.setItem('aibil:impersonating', 'true');
+    sessionStorage.setItem('mira:impersonating', 'true');
     mockFetch.mockReturnValue(new Promise(() => {}));
     await renderView();
     expect(screen.getByText(/impersonation mode/i)).toBeInTheDocument();
   });
 
   it('shows "Return to manager view" button when impersonating', async () => {
-    sessionStorage.setItem('aibil:impersonating', 'true');
+    sessionStorage.setItem('mira:impersonating', 'true');
     mockFetch.mockReturnValue(new Promise(() => {}));
     await renderView();
     expect(screen.getByRole('button', { name: /return to manager/i })).toBeInTheDocument();
   });
 
   it('navigates to manager-home and clears flag when Return button is clicked', async () => {
-    sessionStorage.setItem('aibil:impersonating', 'true');
+    sessionStorage.setItem('mira:impersonating', 'true');
     mockFetch.mockReturnValue(new Promise(() => {}));
     await renderView();
     await userEvent.click(screen.getByRole('button', { name: /return to manager/i }));
     expect(mockNavigate).toHaveBeenCalledWith('manager-home');
-    expect(sessionStorage.getItem('aibil:impersonating')).toBeNull();
+    expect(sessionStorage.getItem('mira:impersonating')).toBeNull();
   });
 });

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from aibil.ws.protocol import (
+from mira.ws.protocol import (
     CLIENT_MESSAGE,
     SERVER_MESSAGE,
     ChatCleared,
@@ -28,7 +28,7 @@ from aibil.ws.protocol import (
     "model",
     [
         JoinMessage(conv_id="office_hours-a", is_popup=False),
-        JoinMessage(conv_id="supervisor-x", is_popup=True, parent_conv_id="office_hours-a"),
+        JoinMessage(conv_id="mentor-x", is_popup=True, parent_conv_id="office_hours-a"),
         ClientChatMessage(conv_id="office_hours-a", content="hi"),
         ChatCleared(conv_id="office_hours-a"),
     ],

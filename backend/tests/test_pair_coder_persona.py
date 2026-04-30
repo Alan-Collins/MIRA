@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from aibil.personas.pair_coder import (
+from mira.personas.pair_coder import (
     RESPONSE_OUTPUT_CONFIG,
     build_pair_coder_persona,
 )
-from aibil.personas.registry import build_default_registry
+from mira.personas.registry import build_default_registry
 
 
 # ---------------------------------------------------------------------------

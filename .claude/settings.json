@@ -11,7 +11,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "pkill -f 'uvicorn aibil.server' 2>/dev/null || true; pkill -f 'vite' 2>/dev/null || true",
+            "command": "pkill -f 'uvicorn mira.server' 2>/dev/null || true; pkill -f 'vite' 2>/dev/null || true",
             "statusMessage": "Stopping dev servers..."
           }
         ]

@@ -72,14 +72,14 @@
 
 .term-clear-btn:hover { border-color: #f85149; color: #f85149; }
 
-.supervisor-section {
+.mentor-section {
   padding: 14px 16px;
   border-top: 1px solid var(--border);
   background: var(--surface);
   flex-shrink: 0;
 }
 
-.supervisor-btn {
+.mentor-btn {
   width: 100%;
   display: flex;
   align-items: center;
@@ -98,11 +98,11 @@
   letter-spacing: 0.01em;
 }
 
-.supervisor-btn:hover {
+.mentor-btn:hover {
   background: var(--btn-hover);
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-glow);
   color: var(--accent);
 }
 
-.supervisor-btn svg { flex-shrink: 0; }
+.mentor-btn svg { flex-shrink: 0; }

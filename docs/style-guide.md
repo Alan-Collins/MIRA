@@ -1,6 +1,6 @@
 # Frontend Style Guide
 
-All pages in AIBiL Learn must follow this design system. The source of truth for tokens is `frontend/src/styles/tokens.css`.
+All pages in MIRA must follow this design system. The source of truth for tokens is `frontend/src/styles/tokens.css`.
 
 ---
 

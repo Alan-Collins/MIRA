@@ -20,11 +20,11 @@ function makeResponse(body: unknown, ok = true, status = 200): Promise<Response>
 const CONFIG_RESPONSE = {
   config: {
     student_model: 'claude-haiku-4-5',
-    supervisor_model: 'claude-haiku-4-5',
+    mentor_model: 'claude-haiku-4-5',
     pair_coder_model: 'claude-haiku-4-5',
     max_tokens: '1024',
     allow_registration: 'false',
-    supervisor_personality: 'warm',
+    mentor_personality: 'warm',
   },
 };
 
@@ -53,7 +53,7 @@ describe('SystemConfigView — config loading', () => {
     });
     await renderView();
     await waitFor(() => expect(screen.getByText(/student_model/i)).toBeInTheDocument());
-    expect(screen.getByText(/supervisor_model/i)).toBeInTheDocument();
+    expect(screen.getByText(/mentor_model/i)).toBeInTheDocument();
     expect(screen.getByText(/max_tokens/i)).toBeInTheDocument();
   });
 
@@ -159,20 +159,20 @@ describe('SystemConfigView — user management table', () => {
   });
 });
 
-describe('SystemConfigView — supervisor personality selector', () => {
+describe('SystemConfigView — mentor personality selector', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
   });
 
-  it('renders supervisor_personality as a select with personality options', async () => {
+  it('renders mentor_personality as a select with personality options', async () => {
     mockFetch.mockImplementation((url: string) => {
       if (url === '/manager/config') return makeResponse(CONFIG_RESPONSE);
       if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
       return makeResponse({});
     });
     await renderView();
-    await waitFor(() => screen.getByText(/supervisor_personality/i));
+    await waitFor(() => screen.getByText(/mentor_personality/i));
 
     // The personality select should contain the four personality options
     const selects = screen.getAllByRole('combobox');
@@ -190,7 +190,7 @@ describe('SystemConfigView — supervisor personality selector', () => {
       return makeResponse({});
     });
     await renderView();
-    await waitFor(() => screen.getByText(/supervisor_personality/i));
+    await waitFor(() => screen.getByText(/mentor_personality/i));
 
     expect(screen.getByText(/Dr\. Avery/)).toBeInTheDocument();
     expect(screen.getByText(/Professor Whitfield/)).toBeInTheDocument();

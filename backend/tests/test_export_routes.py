@@ -15,19 +15,19 @@ from fastapi.testclient import TestClient
 @pytest.fixture
 def client(tmp_path: Path):
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
-    os.environ["AIBIL_JWT_SECRET"] = "test-secret-for-testing-only"
-    os.environ["AIBIL_DB_PATH"] = str(tmp_path / "test.sqlite")
+    os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-only"
+    os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
 
-    from aibil.config import get_settings
+    from mira.config import get_settings
     get_settings.cache_clear()
 
-    from aibil.server import create_app
+    from mira.server import create_app
     app = create_app()
     with TestClient(app, raise_server_exceptions=True) as c:
         yield c
 
     get_settings.cache_clear()
-    del os.environ["AIBIL_DB_PATH"]
+    del os.environ["MIRA_DB_PATH"]
 
 
 def _manager_token(client: TestClient) -> str:
@@ -37,8 +37,8 @@ def _manager_token(client: TestClient) -> str:
 
 
 def _user_token(client: TestClient, username: str = "testuser") -> str:
-    from aibil.auth.tokens import create_access_token
-    from aibil.auth.models import User
+    from mira.auth.tokens import create_access_token
+    from mira.auth.models import User
     user = User(id=99, username=username, role="user")
     return create_access_token(user)
 

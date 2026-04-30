@@ -3,8 +3,8 @@ export type ExerciseRef = { id: number; updated_at: string };
 type Kind = 'ta_office_hours' | 'pair_coding';
 
 const STORAGE_KEYS: Record<Kind, string> = {
-  ta_office_hours: 'aibil:sessions:ta_office_hours',
-  pair_coding: 'aibil:sessions:pair_coding',
+  ta_office_hours: 'mira:sessions:ta_office_hours',
+  pair_coding: 'mira:sessions:pair_coding',
 };
 
 const PREFIXES: Record<Kind, string> = {
@@ -12,9 +12,9 @@ const PREFIXES: Record<Kind, string> = {
   pair_coding: 'pair',
 };
 
-const SUPERVISOR_KEY = 'aibil:supervisor:conv_id';
-const PERSONA_SESSIONS_KEY = 'aibil:sessions:persona';
-const PAIR_SESSIONS_KEY = 'aibil:sessions:pair_mode';
+const SUPERVISOR_KEY = 'mira:mentor:conv_id';
+const PERSONA_SESSIONS_KEY = 'mira:sessions:persona';
+const PAIR_SESSIONS_KEY = 'mira:sessions:pair_mode';
 
 function randomSuffix(): string {
   return Math.random().toString(36).slice(2, 9);
@@ -67,26 +67,26 @@ export function exerciseWasUpdatedSinceLastSession(kind: Kind, exercise: Exercis
   });
 }
 
-const SUPERVISOR_STANDALONE_KEY_PREFIX = 'aibil:supervisor_standalone';
+const SUPERVISOR_STANDALONE_KEY_PREFIX = 'mira:mentor_standalone';
 
-export function getSupervisorStandaloneConvId(index: number): string {
+export function getMentorStandaloneConvId(index: number): string {
   const storageKey = `${SUPERVISOR_STANDALONE_KEY_PREFIX}:${index}:conv_id`;
   try {
     const existing = localStorage.getItem(storageKey);
     if (existing) return existing;
   } catch {
-    return `supervisor-standalone-${randomSuffix()}`;
+    return `mentor-standalone-${randomSuffix()}`;
   }
-  const next = `supervisor-standalone-${randomSuffix()}`;
+  const next = `mentor-standalone-${randomSuffix()}`;
   try {
     localStorage.setItem(storageKey, next);
   } catch { /* storage unavailable */ }
   return next;
 }
 
-export function freshSupervisorStandaloneConvId(index: number): string {
+export function freshMentorStandaloneConvId(index: number): string {
   const storageKey = `${SUPERVISOR_STANDALONE_KEY_PREFIX}:${index}:conv_id`;
-  const next = `supervisor-standalone-${randomSuffix()}`;
+  const next = `mentor-standalone-${randomSuffix()}`;
   try {
     localStorage.setItem(storageKey, next);
   } catch { /* storage unavailable */ }
@@ -175,14 +175,14 @@ export function freshConvIdForPair(exerciseId: number, mode: string, updatedAt: 
   return id;
 }
 
-export function getSupervisorConvId(): string {
+export function getMentorConvId(): string {
   try {
     const existing = localStorage.getItem(SUPERVISOR_KEY);
     if (existing) return existing;
   } catch {
-    return `supervisor-${randomSuffix()}`;
+    return `mentor-${randomSuffix()}`;
   }
-  const next = `supervisor-${randomSuffix()}`;
+  const next = `mentor-${randomSuffix()}`;
   try {
     localStorage.setItem(SUPERVISOR_KEY, next);
   } catch { /* storage unavailable */ }

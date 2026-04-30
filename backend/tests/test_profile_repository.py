@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from aibil.storage.profile_repository import ProfileRepository
-from aibil.storage.sqlite import SqliteRepository
+from mira.storage.profile_repository import ProfileRepository
+from mira.storage.sqlite import SqliteRepository
 
 
 @pytest.fixture
@@ -29,8 +29,8 @@ def repo(db):
 # ---------------------------------------------------------------------------
 
 
-async def test_list_exercises_with_sessions_excludes_supervisor(db, repo) -> None:
-    """Sessions with kind like 'supervisor%' are excluded; others are included."""
+async def test_list_exercises_with_sessions_excludes_mentor(db, repo) -> None:
+    """Sessions with kind like 'mentor%' are excluded; others are included."""
     await db.execute(
         "INSERT INTO exercises (kind, title, is_active, created_at, updated_at)"
         " VALUES ('ta_office_hours', 'Linked Lists', 1, '2024-01-01', '2024-01-01')"
@@ -46,10 +46,10 @@ async def test_list_exercises_with_sessions_excludes_supervisor(db, repo) -> Non
         " VALUES ('office-1', 'student', 'alice', ?, '2024-01-02')",
         (ex_id,),
     )
-    # supervisor session for same user (should NOT influence presence)
+    # mentor session for same user (should NOT influence presence)
     await db.execute(
         "INSERT INTO sessions (conv_id, kind, user_id, exercise_id, created_at)"
-        " VALUES ('sup-1', 'supervisor_standalone', 'alice', ?, '2024-01-03')",
+        " VALUES ('sup-1', 'mentor_standalone', 'alice', ?, '2024-01-03')",
         (ex_id,),
     )
     await db.commit()

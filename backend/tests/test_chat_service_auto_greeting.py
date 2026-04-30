@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
-from aibil.orchestration.chat_service import ChatService
-from aibil.personas.prompt_loader import PromptLoader
-from aibil.personas.registry import build_default_registry
-from aibil.storage.base import Message, Session
-from aibil.ws.connection_manager import ConnectionManager
+from mira.orchestration.chat_service import ChatService
+from mira.personas.prompt_loader import PromptLoader
+from mira.personas.registry import build_default_registry
+from mira.storage.base import Message, Session
+from mira.ws.connection_manager import ConnectionManager
 
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
 
@@ -25,7 +25,7 @@ class FakeRepo:
     def __init__(self) -> None:
         self._sessions: dict[str, Session] = {}
         self._messages: dict[str, list[Message]] = {}
-        self._has_supervisor_messages: bool = False
+        self._has_mentor_messages: bool = False
 
     async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None):
         s = Session(conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id, created_at="t")
@@ -43,8 +43,8 @@ class FakeRepo:
         self._messages.setdefault(conv_id, []).append(m)
         return m
 
-    async def has_any_supervisor_messages(self, user_id: str) -> bool:
-        return self._has_supervisor_messages
+    async def has_any_mentor_messages(self, user_id: str) -> bool:
+        return self._has_mentor_messages
 
     async def clear_messages(self, conv_id): pass
     async def save_code_snapshot(self, conv_id, language, content): pass
@@ -59,7 +59,7 @@ class FakeRepo:
 
 class FakeRunner:
     async def run(self, script, language, args=""):
-        from aibil.execution.types import RunResult
+        from mira.execution.types import RunResult
         return RunResult(stdout="", stderr="", exit_code=0)
 
 
@@ -88,13 +88,13 @@ def _make_service(llm_response: str = '{"response_message": "Hi! I need help wit
     return service, repo, ws, llm
 
 
-def _make_supervisor_service(
-    greeting_reply: str = "Hello! I'm your supervisor.",
+def _make_mentor_service(
+    greeting_reply: str = "Hello! I'm your mentor.",
     preferred_name: str | None = None,
     has_prior_messages: bool = False,
 ) -> tuple[ChatService, FakeRepo, FakeWS, AsyncMock]:
     repo = FakeRepo()
-    repo._has_supervisor_messages = has_prior_messages
+    repo._has_mentor_messages = has_prior_messages
     llm = AsyncMock()
     llm.complete_with_tools = AsyncMock(return_value=greeting_reply)
     conn_manager = ConnectionManager()
@@ -180,7 +180,7 @@ async def test_auto_greeting_not_sent_on_reconnect() -> None:
 
 async def test_auto_greeting_uses_topic_index_in_system_prompt() -> None:
     """Auto-greeting must use topic_index so only one topic appears in the LLM prompt."""
-    from aibil.storage.exercise_repository import Exercise
+    from mira.storage.exercise_repository import Exercise
 
     service, repo, ws, llm = _make_service()
     service._conns.register("office_hours-abc", ws)
@@ -226,20 +226,20 @@ async def test_history_snapshot_excludes_hidden_messages() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Supervisor auto-greeting tests
+# Mentor auto-greeting tests
 # ---------------------------------------------------------------------------
 
 
-async def test_supervisor_auto_greeting_fires_on_first_contact() -> None:
-    """First-ever supervisor session for a user triggers a hidden greeting and broadcasts a reply."""
-    service, repo, ws, llm = _make_supervisor_service(
+async def test_mentor_auto_greeting_fires_on_first_contact() -> None:
+    """First-ever mentor session for a user triggers a hidden greeting and broadcasts a reply."""
+    service, repo, ws, llm = _make_mentor_service(
         greeting_reply="Hello! I'm your academic mentor.",
         has_prior_messages=False,
     )
-    service._conns.register("supervisor-standalone-abc", ws)
+    service._conns.register("mentor-standalone-abc", ws)
 
     await service.on_join(
-        conv_id="supervisor-standalone-abc",
+        conv_id="mentor-standalone-abc",
         is_popup=False,
         parent_conv_id=None,
         user_id="42",
@@ -247,7 +247,7 @@ async def test_supervisor_auto_greeting_fires_on_first_contact() -> None:
     )
     await _flush_tasks()
 
-    msgs = await repo.list_messages("supervisor-standalone-abc")
+    msgs = await repo.list_messages("mentor-standalone-abc")
     assert len(msgs) == 2
     assert msgs[0].role == "user"
     assert msgs[0].hidden is True
@@ -259,13 +259,13 @@ async def test_supervisor_auto_greeting_fires_on_first_contact() -> None:
     assert chat_msgs[0]["content"] == "Hello! I'm your academic mentor."
 
 
-async def test_supervisor_auto_greeting_does_not_fire_on_returning_user() -> None:
-    """A user with prior supervisor messages does not receive a greeting on a new session."""
-    service, repo, ws, llm = _make_supervisor_service(has_prior_messages=True)
-    service._conns.register("supervisor-standalone-abc", ws)
+async def test_mentor_auto_greeting_does_not_fire_on_returning_user() -> None:
+    """A user with prior mentor messages does not receive a greeting on a new session."""
+    service, repo, ws, llm = _make_mentor_service(has_prior_messages=True)
+    service._conns.register("mentor-standalone-abc", ws)
 
     await service.on_join(
-        conv_id="supervisor-standalone-abc",
+        conv_id="mentor-standalone-abc",
         is_popup=False,
         parent_conv_id=None,
         user_id="42",
@@ -273,35 +273,35 @@ async def test_supervisor_auto_greeting_does_not_fire_on_returning_user() -> Non
     )
     await _flush_tasks()
 
-    msgs = await repo.list_messages("supervisor-standalone-abc")
+    msgs = await repo.list_messages("mentor-standalone-abc")
     assert msgs == []
     llm.complete_with_tools.assert_not_called()
 
 
-async def test_supervisor_auto_greeting_name_unknown_asks_for_name() -> None:
-    """When preferred_name is None, the hidden greeting asks the supervisor to ask for the name."""
-    service, repo, ws, llm = _make_supervisor_service(preferred_name=None, has_prior_messages=False)
-    service._conns.register("supervisor-standalone-abc", ws)
+async def test_mentor_auto_greeting_name_unknown_asks_for_name() -> None:
+    """When preferred_name is None, the hidden greeting asks the mentor to ask for the name."""
+    service, repo, ws, llm = _make_mentor_service(preferred_name=None, has_prior_messages=False)
+    service._conns.register("mentor-standalone-abc", ws)
 
-    await repo.ensure_session("supervisor-standalone-abc", kind="supervisor_standalone")
-    await service._send_auto_supervisor_greeting("supervisor-standalone-abc")
+    await repo.ensure_session("mentor-standalone-abc", kind="mentor_standalone")
+    await service._send_auto_mentor_greeting("mentor-standalone-abc")
 
-    msgs = await repo.list_messages("supervisor-standalone-abc")
+    msgs = await repo.list_messages("mentor-standalone-abc")
     hidden_msg = next(m for m in msgs if m.hidden)
     assert "ask for my name" in hidden_msg.content
 
 
-async def test_supervisor_auto_greeting_name_known_does_not_ask() -> None:
+async def test_mentor_auto_greeting_name_known_does_not_ask() -> None:
     """When preferred_name is already set, the hidden greeting does not ask for the name."""
-    service, repo, ws, llm = _make_supervisor_service(preferred_name="Alice", has_prior_messages=False)
-    service._conns.register("supervisor-standalone-abc", ws)
+    service, repo, ws, llm = _make_mentor_service(preferred_name="Alice", has_prior_messages=False)
+    service._conns.register("mentor-standalone-abc", ws)
     # Simulate that on_join already populated the preferred name
-    service._session_preferred_name["supervisor-standalone-abc"] = "Alice"
-    service._session_user_id["supervisor-standalone-abc"] = "42"
+    service._session_preferred_name["mentor-standalone-abc"] = "Alice"
+    service._session_user_id["mentor-standalone-abc"] = "42"
 
-    await repo.ensure_session("supervisor-standalone-abc", kind="supervisor_standalone")
-    await service._send_auto_supervisor_greeting("supervisor-standalone-abc")
+    await repo.ensure_session("mentor-standalone-abc", kind="mentor_standalone")
+    await service._send_auto_mentor_greeting("mentor-standalone-abc")
 
-    msgs = await repo.list_messages("supervisor-standalone-abc")
+    msgs = await repo.list_messages("mentor-standalone-abc")
     hidden_msg = next(m for m in msgs if m.hidden)
     assert "ask for my name" not in hidden_msg.content

@@ -7,11 +7,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from aibil.auth.password import hash_password, verify_password
-from aibil.auth.tokens import create_access_token, decode_access_token
-from aibil.auth.models import User
-from aibil.auth.repository import UserRepository
-from aibil.storage.sqlite import SqliteRepository
+from mira.auth.password import hash_password, verify_password
+from mira.auth.tokens import create_access_token, decode_access_token
+from mira.auth.models import User
+from mira.auth.repository import UserRepository
+from mira.storage.sqlite import SqliteRepository
 
 
 # ---------------------------------------------------------------------------
@@ -158,18 +158,20 @@ async def test_user_repo_update_preferred_name_to_none_clears_it(user_repo: User
 @pytest.fixture
 def client(tmp_path: Path):
     import os
-    os.environ.setdefault("ANTHROPIC_API_KEY", "test-key")
-    os.environ.setdefault("AIBIL_JWT_SECRET", "test-secret-for-testing-only")
+    os.environ["ANTHROPIC_API_KEY"] = "test-key"
+    os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-only"
+    os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
 
-    from aibil.config import get_settings
+    from mira.config import get_settings
     get_settings.cache_clear()
 
-    from aibil.server import create_app
+    from mira.server import create_app
     app = create_app()
     with TestClient(app, raise_server_exceptions=True) as c:
         yield c
 
     get_settings.cache_clear()
+    del os.environ["MIRA_DB_PATH"]
 
 
 def test_login_success(client: TestClient):

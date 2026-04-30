@@ -194,7 +194,7 @@ export function PairCodingView({ routeState }: Props) {
   if (loadState === 'no-exercise') return (
     <div className="no-exercise-view">
       <ManagerBanner />
-      <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={() => navigate('user-home')} />
+      <TopBar logoLabel="MIRA" logoSuffix="- Mentored Interactive Roleplay Assistant" status={status} onLeave={() => navigate('user-home')} />
       <div className="no-exercise-message">No active exercise. Ask your manager to activate one.</div>
     </div>
   );
@@ -223,7 +223,7 @@ export function PairCodingView({ routeState }: Props) {
           </div>
         </div>
       )}
-      <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={() => navigate('exercise-list', { kind: 'pair_coding' })}>
+      <TopBar logoLabel="MIRA" logoSuffix="- Mentored Interactive Roleplay Assistant" status={status} onLeave={() => navigate('exercise-list', { kind: 'pair_coding' })}>
         {description && (
           <button className="btn-secondary btn-sm" onClick={() => setShowDescriptionModal(true)}>About</button>
         )}

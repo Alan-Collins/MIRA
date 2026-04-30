@@ -1,4 +1,4 @@
-"""Auto-title generation for supervisor_standalone sessions.
+"""Auto-title generation for mentor_standalone sessions.
 
 Covers:
 - After the first assistant reply, a background task calls the LLM and stores
@@ -13,10 +13,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from aibil.orchestration.chat_service import ChatService
-from aibil.personas.prompt_loader import PromptLoader
-from aibil.personas.registry import build_default_registry
-from aibil.storage.base import Message, Session
+from mira.orchestration.chat_service import ChatService
+from mira.personas.prompt_loader import PromptLoader
+from mira.personas.registry import build_default_registry
+from mira.storage.base import Message, Session
 
 
 # ---------------------------------------------------------------------------
@@ -84,7 +84,7 @@ class FakeRepo:
 
 class FakeRunner:
     async def run(self, code, language, args=""):
-        from aibil.execution.types import RunResult
+        from mira.execution.types import RunResult
         return RunResult(stdout="", stderr="", exit_code=0)
 
 
@@ -120,8 +120,8 @@ def _make_service(repo, llm_mock, conn_manager=None):
 async def test_auto_title_generated_after_first_exchange():
     """After the first user→assistant exchange, set_conversation_title is called."""
     repo = FakeRepo()
-    conv_id = "supervisor-standalone-t1"
-    await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
+    conv_id = "mentor-standalone-t1"
+    await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None)
 
     llm = AsyncMock()
     llm.complete_with_tools = AsyncMock(return_value="Hello, how can I help?")
@@ -143,8 +143,8 @@ async def test_auto_title_generated_after_first_exchange():
 async def test_auto_title_not_regenerated_on_second_exchange():
     """On the second exchange, the title is not overwritten."""
     repo = FakeRepo()
-    conv_id = "supervisor-standalone-t2"
-    await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
+    conv_id = "mentor-standalone-t2"
+    await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None)
 
     llm = AsyncMock()
     # Two chat replies via complete_with_tools; one auto-title via complete
@@ -170,8 +170,8 @@ async def test_auto_title_not_regenerated_on_second_exchange():
 async def test_auto_title_does_not_store_empty_string():
     """When the LLM returns an empty string, set_conversation_title is NOT called."""
     repo = FakeRepo()
-    conv_id = "supervisor-standalone-empty"
-    await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
+    conv_id = "mentor-standalone-empty"
+    await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None)
 
     llm = AsyncMock()
     llm.complete_with_tools = AsyncMock(return_value="Hello!")
@@ -188,8 +188,8 @@ async def test_auto_title_does_not_store_empty_string():
 async def test_auto_title_does_not_store_whitespace_only():
     """When the LLM returns only whitespace, set_conversation_title is NOT called."""
     repo = FakeRepo()
-    conv_id = "supervisor-standalone-ws"
-    await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
+    conv_id = "mentor-standalone-ws"
+    await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None)
 
     llm = AsyncMock()
     llm.complete_with_tools = AsyncMock(return_value="Hello!")
@@ -207,8 +207,8 @@ async def test_auto_title_messages_end_with_user_role():
     """The LLM call for auto-title must have messages ending in 'user' so the model
     generates a fresh response rather than continuing the assistant's previous reply."""
     repo = FakeRepo()
-    conv_id = "supervisor-standalone-t4"
-    await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
+    conv_id = "mentor-standalone-t4"
+    await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None)
 
     captured_title_calls: list[dict] = []
 
@@ -237,8 +237,8 @@ async def test_auto_title_messages_end_with_user_role():
 async def test_auto_title_uses_short_summarize_prompt():
     """The auto-title LLM call uses a short summarize prompt, not the full persona prompt."""
     repo = FakeRepo()
-    conv_id = "supervisor-standalone-t3"
-    await repo.ensure_session(conv_id, kind="supervisor_standalone", parent_conv_id=None)
+    conv_id = "mentor-standalone-t3"
+    await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None)
 
     captured_title_calls: list[dict] = []
 

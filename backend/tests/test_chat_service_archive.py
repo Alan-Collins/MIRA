@@ -13,13 +13,13 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
-from aibil.execution.types import RunResult
-from aibil.orchestration.chat_service import ChatService
-from aibil.personas.prompt_loader import PromptLoader
-from aibil.personas.registry import build_default_registry
-from aibil.storage.base import ConversationRepository, Message, Session
-from aibil.storage.exercise_repository import Exercise
-from aibil.ws.connection_manager import ConnectionManager
+from mira.execution.types import RunResult
+from mira.orchestration.chat_service import ChatService
+from mira.personas.prompt_loader import PromptLoader
+from mira.personas.registry import build_default_registry
+from mira.storage.base import ConversationRepository, Message, Session
+from mira.storage.exercise_repository import Exercise
+from mira.ws.connection_manager import ConnectionManager
 
 
 # ---------------------------------------------------------------------------

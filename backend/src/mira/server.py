@@ -1,0 +1,121 @@
+"""FastAPI app entry point.
+
+Builds the ASGI app, opens the SQLite pool, preloads prompts, mounts the
+``/ws`` route, and (when built) serves the React bundle from
+``frontend/dist``.
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import AsyncIterator
+
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+from .auth.repository import UserRepository
+from .auth.routes import router as auth_router
+from .auth.user_routes import router as user_router
+from .config import get_settings
+from .conversations.routes import router as conversations_router
+from .export.routes import router as export_router
+from .execution.subprocess_runner import SubprocessRunner
+from .exercise.routes import router as exercise_router
+from .llm.anthropic_client import AnthropicClient
+from .logging_setup import configure_logging
+from .manager.config_routes import router as manager_config_router
+from .manager.stats_routes import router as manager_stats_router
+from .manager.user_routes import router as manager_user_router
+from .orchestration.chat_service import ChatService
+from .personas.prompt_loader import PromptLoader
+from .personas.registry import build_default_registry
+from .storage.config_repository import ConfigRepository
+from .storage.exercise_repository import ExerciseRepository
+from .storage.profile_repository import ProfileRepository
+from .storage.sqlite import SqliteRepository
+from .summarization.summarizer import Summarizer
+from .ws.connection_manager import ConnectionManager
+from .ws.handler import WSHandler
+from .ws.routes import router as ws_router
+
+logger = logging.getLogger(__name__)
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    logger.info("starting mira backend — db=%s model=%s", settings.db_path, settings.model)
+
+    repo = SqliteRepository(settings.db_path)
+    await repo.connect()
+
+    user_repo = UserRepository(repo._conn)
+    await user_repo.initialize()
+
+    exercise_repo = ExerciseRepository(repo._conn)
+    config_repo = ConfigRepository(repo._conn)
+    profile_repo = ProfileRepository(repo._conn)
+
+    llm = AnthropicClient(api_key=settings.anthropic_api_key, model=settings.model)
+    summarizer = Summarizer(llm=llm, profile_repo=profile_repo, prompts_dir=settings.prompts_dir)
+
+    conn_manager = ConnectionManager()
+    chat_service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=SubprocessRunner(),
+        prompt_loader=PromptLoader(settings.prompts_dir),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        exercise_repo=exercise_repo,
+        config_repo=config_repo,
+        profile_repo=profile_repo,
+        user_repo=user_repo,
+    )
+    ws_handler = WSHandler(chat_service=chat_service, conn_manager=conn_manager)
+
+    app.state.settings = settings
+    app.state.repo = repo
+    app.state.user_repo = user_repo
+    app.state.exercise_repo = exercise_repo
+    app.state.config_repo = config_repo
+    app.state.conv_repo = repo
+    app.state.profile_repo = profile_repo
+    app.state.summarizer = summarizer
+    app.state.chat_service = chat_service
+    app.state.conn_manager = conn_manager
+    app.state.ws_handler = ws_handler
+
+    try:
+        yield
+    finally:
+        await repo.close()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(lifespan=lifespan)
+    app.include_router(auth_router)
+    app.include_router(user_router)
+    app.include_router(exercise_router)
+    app.include_router(conversations_router)
+    app.include_router(export_router)
+    app.include_router(ws_router)
+    app.include_router(manager_config_router)
+    app.include_router(manager_stats_router)
+    app.include_router(manager_user_router)
+
+    if FRONTEND_DIST.is_dir():
+        app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
+    else:
+        logger.info("frontend/dist not present; skipping static mount (dev mode)")
+
+    return app
+
+
+app = create_app()

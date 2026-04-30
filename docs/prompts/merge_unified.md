@@ -79,31 +79,31 @@ CROSS-PERSONA NOTES
   - Strong anchors from one persona that another persona could leverage
   - If a completed [SUPERVISOR_EXERCISE] targeted a concept that is still [PARTIAL] or
     [MISCONCEPTION] in another persona's record, flag this: the exercise may not have
-    closed the gap, and the supervisor may want to follow up or design a new exercise.
+    closed the gap, and the mentor may want to follow up or design a new exercise.
 
 SUPERVISOR PROFILE — SPECIAL HANDLING
-Only the supervisor reads the unified profile. The following instructions govern how
-supervisor_standalone data flows into the unified record for the supervisor's benefit.
+Only the mentor reads the unified profile. The following instructions govern how
+mentor_standalone data flows into the unified record for the mentor's benefit.
 
-If a PROFILE — supervisor_standalone section is present:
+If a PROFILE — mentor_standalone section is present:
 - Extract all [SUPERVISOR_EXERCISE] entries with Status: [COMPLETED] into the SUPERVISOR
-  EXERCISES section. Pending exercises remain private to the supervisor's per-session record
+  EXERCISES section. Pending exercises remain private to the mentor's per-session record
   and are not surfaced here. Include the goal and a brief feedback summary for each.
 - Extract all [STUDENT_PREFERENCE] entries into the STUDENT PREFERENCES section. These
-  inform how the supervisor should engage in future sessions.
-- Extract all [SUPERVISOR_ANCHOR] entries into the SUPERVISOR ANCHORS section. The supervisor
+  inform how the mentor should engage in future sessions.
+- Extract all [MENTOR_ANCHOR] entries into the MENTOR ANCHORS section. The mentor
   may invoke any of these in future sessions regardless of which session they first appeared in.
 - Extract the NOTES section (engagement characterisation and all [APPROACH] entries) into a
   SUPERVISOR SESSION NOTES section. Preserve the engagement characterisation and all
-  [APPROACH] entries exactly as written. These tell the supervisor what has and hasn't worked
+  [APPROACH] entries exactly as written. These tell the mentor what has and hasn't worked
   with this student across sessions, and how to calibrate its approach in the current session.
-- Extract open [FOLLOW_UP] items into OPEN THREADS (attributed to supervisor_standalone).
-- The supervisor_standalone profile has no ERROR LOG section. Do not produce an
-  ERROR LOG — supervisor_standalone block.
+- Extract open [FOLLOW_UP] items into OPEN THREADS (attributed to mentor_standalone).
+- The mentor_standalone profile has no ERROR LOG section. Do not produce an
+  ERROR LOG — mentor_standalone block.
 
 OPEN THREADS — MERGE INTO A SINGLE LIST
 - Combine all [OPEN] items across all profiles, including open [FOLLOW_UP] items from
-  the supervisor_standalone profile.
+  the mentor_standalone profile.
 - Deduplicate items that refer to the same concept.
 - Attribute each item to the persona whose profile it came from.
 - Add any new open items implied by the cross-persona analysis above.
@@ -118,25 +118,25 @@ SHARED ANCHORS
 [All anchors from all personas, each tagged with source]
 
 STUDENT PREFERENCES
-[All [STUDENT_PREFERENCE] entries from the supervisor_standalone profile.
- These inform the supervisor's approach in future sessions.
- Omit this section if no supervisor_standalone profile is present.]
+[All [STUDENT_PREFERENCE] entries from the mentor_standalone profile.
+ These inform the mentor's approach in future sessions.
+ Omit this section if no mentor_standalone profile is present.]
 
 SUPERVISOR EXERCISES (completed)
-[All [SUPERVISOR_EXERCISE] entries with Status: [COMPLETED] from the supervisor profile.
+[All [MENTOR_EXERCISE] entries with Status: [COMPLETED] from the mentor profile.
  Include the goal addressed and the student's feedback summary.
- Omit this section if no completed supervisor exercises exist.]
+ Omit this section if no completed mentor exercises exist.]
 
-SUPERVISOR ANCHORS
-[All [SUPERVISOR_ANCHOR] entries from the supervisor_standalone profile.
- The supervisor may invoke any of these in future sessions.
- Omit this section if no supervisor_standalone profile is present.]
+MENTOR ANCHORS
+[All [MENTOR_ANCHOR] entries from the mentor_standalone profile.
+ The mentor may invoke any of these in future sessions.
+ Omit this section if no mentor_standalone profile is present.]
 
 SUPERVISOR SESSION NOTES
-[Engagement characterisation and [APPROACH] entries from the supervisor's longitudinal record.
- The supervisor uses these to understand what interactional styles have worked or failed with
+[Engagement characterisation and [APPROACH] entries from the mentor's longitudinal record.
+ The mentor uses these to understand what interactional styles have worked or failed with
  this student, and to calibrate its approach in the current session.
- Omit this section if no supervisor_standalone profile is present.]
+ Omit this section if no mentor_standalone profile is present.]
 
 ERROR LOG — <persona_name_1>
 Scenario: <one-line role mapping from that persona's SCENARIO CONTEXT>
@@ -147,7 +147,7 @@ Scenario: <one-line role mapping from that persona's SCENARIO CONTEXT>
 [That persona's errors only]
 
 (Repeat for each persona that has an ERROR LOG. Do not produce an ERROR LOG section
-for supervisor_standalone — it has no error log.)
+for mentor_standalone — it has no error log.)
 
 USER ERRORS (all sessions)
 [Student mistakes across all contexts]

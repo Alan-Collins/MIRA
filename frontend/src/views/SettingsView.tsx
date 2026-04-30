@@ -54,7 +54,7 @@ function PreferredNameForm() {
     <form className="change-password-form" onSubmit={handleSubmit}>
       <h2 className="settings-section-title">Preferred Name</h2>
       <p className="export-description">
-        How your AI supervisor will address you. Leave blank to have the supervisor ask you directly.
+        How your AI mentor will address you. Leave blank to have the mentor ask you directly.
       </p>
       <div className="form-field">
         <label htmlFor="preferred-name">Preferred name</label>
@@ -213,12 +213,12 @@ function ExportSection() {
   function handleExportMe() {
     const username = getUsername() ?? 'user';
     const today = new Date().toISOString().slice(0, 10);
-    triggerDownload('/export/me', `aibil_export_${username}_${today}.zip`);
+    triggerDownload('/export/me', `mira_export_${username}_${today}.zip`);
   }
 
   function handleExportAll() {
     const today = new Date().toISOString().slice(0, 10);
-    triggerDownload('/export/all', `aibil_export_all_${today}.zip`);
+    triggerDownload('/export/all', `mira_export_all_${today}.zip`);
   }
 
   return (

@@ -7,10 +7,10 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
-from aibil.storage.profile_repository import ProfileRepository
-from aibil.storage.sqlite import SCHEMA_PATH
-from aibil.storage.base import Message
-from aibil.summarization.summarizer import Summarizer
+from mira.storage.profile_repository import ProfileRepository
+from mira.storage.sqlite import SCHEMA_PATH
+from mira.storage.base import Message
+from mira.summarization.summarizer import Summarizer
 
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
 

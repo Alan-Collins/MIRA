@@ -38,7 +38,7 @@ export function LoginView() {
     <div className="login-view">
       <div className="login-card">
         <div className="login-header">
-          <div className="login-logo">AIBiL<span> Learn</span></div>
+          <div className="login-logo">MIRA<span> — Mentored Interactive Roleplay Assistant</span></div>
           <div className="login-tagline">AI-Based Interactive Learning</div>
         </div>
         <form className="login-body" onSubmit={handleSubmit}>

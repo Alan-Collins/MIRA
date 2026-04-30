@@ -12,19 +12,19 @@ from fastapi.testclient import TestClient
 def client(tmp_path: Path):
     import os
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
-    os.environ["AIBIL_JWT_SECRET"] = "test-secret-for-testing-only"
-    os.environ["AIBIL_DB_PATH"] = str(tmp_path / "test.sqlite")
+    os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-only"
+    os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
 
-    from aibil.config import get_settings
+    from mira.config import get_settings
     get_settings.cache_clear()
 
-    from aibil.server import create_app
+    from mira.server import create_app
     app = create_app()
     with TestClient(app, raise_server_exceptions=True) as c:
         yield c
 
     get_settings.cache_clear()
-    del os.environ["AIBIL_DB_PATH"]
+    del os.environ["MIRA_DB_PATH"]
 
 
 def manager_token(client: TestClient) -> str:

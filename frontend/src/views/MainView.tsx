@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
-import { getOrCreateConvId, freshConvId, exerciseWasUpdatedSinceLastSession, getSupervisorConvId } from '../lib/convId';
+import { getOrCreateConvId, freshConvId, exerciseWasUpdatedSinceLastSession, getMentorConvId } from '../lib/convId';
 import { getToken, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
 import { CodePanel, EMPTY_CODE_STATE, type CodeState } from '../components/code/CodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
-import { SupervisorButton } from '../components/supervisor/SupervisorButton';
+import { MentorButton } from '../components/mentor/MentorButton';
 import { ManagerBanner } from '../components/ManagerBanner';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
@@ -188,22 +188,22 @@ export function MainView({ routeState }: Props) {
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
 
-  const openSupervisor = () => {
-    const supConvId = getSupervisorConvId();
+  const openMentor = () => {
+    const supConvId = getMentorConvId();
     const url = `${location.pathname}?popup=1&conv=${supConvId}&parent=${convId}`;
     const popup = window.open(url, supConvId, 'width=480,height=620,resizable=yes,scrollbars=no');
     if (!popup) {
       alert('Popup blocked. Please allow popups for this page.');
       return;
     }
-    history.appendSystem(`Opened supervisor chat (conv: ${supConvId})`);
+    history.appendSystem(`Opened mentor chat (conv: ${supConvId})`);
   };
 
   if (loadState === 'loading') return <div className="loading">Loading exercise…</div>;
   if (loadState === 'no-exercise') return (
     <div className="no-exercise-view">
       <ManagerBanner />
-      <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={() => navigate('user-home')} />
+      <TopBar logoLabel="MIRA" logoSuffix="- Mentored Interactive Roleplay Assistant" status={status} onLeave={() => navigate('user-home')} />
       <div className="no-exercise-message">No active exercise. Ask your manager to activate one.</div>
     </div>
   );
@@ -238,7 +238,7 @@ export function MainView({ routeState }: Props) {
           </div>
         </div>
       )}
-      <TopBar logoLabel="AIBiL" logoSuffix="Learn" status={status} onLeave={handleLeave}>
+      <TopBar logoLabel="MIRA" logoSuffix="- Mentored Interactive Roleplay Assistant" status={status} onLeave={handleLeave}>
         {description && (
           <button className="btn-secondary btn-sm" onClick={() => setShowDescriptionModal(true)}>About</button>
         )}
@@ -257,7 +257,7 @@ export function MainView({ routeState }: Props) {
         <div className="left-col">
           <CodePanel state={codeState} />
           <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={handleClearTerminal} />
-          <SupervisorButton onClick={openSupervisor} />
+          <MentorButton onClick={openMentor} />
         </div>
         <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} />
       </div>

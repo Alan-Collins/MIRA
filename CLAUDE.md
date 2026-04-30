@@ -15,7 +15,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 cd backend
 cp .env.example .env          # set ANTHROPIC_API_KEY
 uv sync
-uv run uvicorn aibil.server:app --host localhost --port 8765 --reload
+uv run uvicorn mira.server:app --host localhost --port 8765 --reload
 
 # Frontend (separate terminal)
 cd frontend
@@ -29,7 +29,7 @@ Dependencies: `uv` for Python (`backend/`), `npm` for Node (`frontend/`). Tests:
 
 ## Architecture
 
-AIBiL Learn is an educational web app where students practice CS concepts by interacting with AI personas in role-playing scenarios. A FastAPI/uvicorn backend mediates between the React frontend and the Claude API over WebSocket.
+MIRA (Mentored Interactive Roleplay Assistant) is an educational web app where students practice CS concepts by interacting with AI personas in role-playing scenarios. A FastAPI/uvicorn backend mediates between the React frontend and the Claude API over WebSocket.
 
 ### Communication Flow
 
@@ -38,19 +38,19 @@ Browser (React/Vite) <-> WebSocket (`/ws`)   <-> FastAPI backend <-> Claude API 
                      <-> HTTP REST endpoints  <-> FastAPI backend <-> SQLite
 ```
 
-WebSocket messages are JSON objects defined in `backend/src/aibil/ws/protocol.py` (Pydantic) and mirrored in `frontend/src/lib/protocol.ts` (TypeScript discriminated unions). Session routing uses `conv_id`; supervisor sessions carry a `parent_conv_id` FK. Conversation history is persisted in SQLite and replayed to the client on reconnect via `history_snapshot`.
+WebSocket messages are JSON objects defined in `backend/src/mira/ws/protocol.py` (Pydantic) and mirrored in `frontend/src/lib/protocol.ts` (TypeScript discriminated unions). Session routing uses `conv_id`; mentor sessions carry a `parent_conv_id` FK. Conversation history is persisted in SQLite and replayed to the client on reconnect via `history_snapshot`.
 
 HTTP endpoints handle auth (JWT tokens), exercise/user CRUD, conversation metadata, manager stats, system config, and data export. The token is passed in the `Authorization` header for HTTP and as a `?token=` query param for WebSocket. Two roles exist: `user` (student) and `manager` (admin).
 
 ### Structure
 
-**Backend** `backend/src/aibil/`
+**Backend** `backend/src/mira/`
 - `server.py` — FastAPI app, lifespan (wires all services into `app.state`), mounts 9 routers
 - `config.py` — Settings (env vars: `ANTHROPIC_API_KEY`, `JWT_SECRET`, `MODEL`, DB path, prompts dir)
 - `auth/` — JWT tokens, bcrypt passwords, `require_auth`/`require_role` deps, user CRUD routes
 - `ws/` — WebSocket route (`/ws`), connection manager (conv_id → sockets), frame dispatcher
 - `orchestration/chat_service.py` — Core turn cycle: history fetch → LLM → persist → emit; handles all four persona kinds and the summarization pipeline trigger
-- `personas/` — `student`, `pair_coder`, `supervisor`, `supervisor_standalone`; `registry.py` maps conv_id prefix → persona kind; `prompt_loader.py` loads and renders `docs/prompts/*.md` templates
+- `personas/` — `student`, `pair_coder`, `mentor`, `mentor_standalone`; `registry.py` maps conv_id prefix → persona kind; `prompt_loader.py` loads and renders `docs/prompts/*.md` templates
 - `exercise/` — Exercise CRUD routes; `GET /exercises/active-list?kind=` (student-facing, includes user-scoped exercises); `GET /exercises/custom-report` (manager); `Exercise` dataclass with `kind`, `mode`, `competence`, `starter_code`, `allow_student_reset`, `is_active`, `topics` (multi-topic text, `\n---\n` separated), `persona_names` (auto-derived from topics), `created_by_user_id`, `target_user_id`
 - `conversations/` — `GET /conversations` (list by kind), `PATCH /conversations/{conv_id}` (title rename)
 - `manager/` — `config_routes.py` (system config key-value store), `stats_routes.py` (usage summary + per-user detail), `user_routes.py` (role updates, learning profile view)
@@ -61,15 +61,15 @@ HTTP endpoints handle auth (JWT tokens), exercise/user CRUD, conversation metada
 - `export/` — ZIP builder; `GET /export/me` (own data), `GET /export/all` (manager, all users)
 
 **Frontend** `frontend/src/`
-- `App.tsx` — Custom event-based router (`aibil:navigate`); no React Router library
-- `views/` — `LoginView`, `UserHomeView`, `ManagerHomeView`, `MainView` (TA office hours), `PairCodingView`, `SupervisorStandaloneView`, `SupervisorView` (popup), `ExerciseConfigView`, `UserManagementView`, `SystemConfigView`, `ReportingView`, `SettingsView`, `ExerciseListView` (exercise selector with custom-exercise badge), `PersonaSelectView` (per-topic TA persona chooser), `ModeSelectView` (driver/navigator chooser)
+- `App.tsx` — Custom event-based router (`mira:navigate`); no React Router library
+- `views/` — `LoginView`, `UserHomeView`, `ManagerHomeView`, `MainView` (TA office hours), `PairCodingView`, `MentorStandaloneView`, `MentorView` (popup), `ExerciseConfigView`, `UserManagementView`, `SystemConfigView`, `ReportingView`, `SettingsView`, `ExerciseListView` (exercise selector with custom-exercise badge), `PersonaSelectView` (per-topic TA persona chooser), `ModeSelectView` (driver/navigator chooser)
 - `hooks/useWebSocket.ts` — WebSocket with 3 s auto-reconnect; token passed as URL query param
 - `hooks/useChatHistory.ts` — Chat message state; `seedFromHistory`, `appendUniqueSystem`
 - `lib/protocol.ts` — TypeScript discriminated unions mirroring `ws/protocol.py`
 - `lib/auth.ts` — localStorage token/role/username helpers
 - `lib/convId.ts` — localStorage session ID management with three keying strategies: per-exercise (`getOrCreateConvId`), per-persona for TA office hours (`getOrCreateConvIdForPersona`, key: exerciseId × topicIndex × updatedAt), per-mode for pair coding (`getOrCreateConvIdForPair`, key: exerciseId × mode × updatedAt); exercise version changes detected via `updatedAt` in the key
-- `lib/navigate.ts` — `navigate(route, state?)` dispatches `aibil:navigate` custom event with optional route state; `App.tsx` reads `routeState` and passes it to views
-- `components/` — `TopBar`, `ManagerBanner`, `code/` (CodePanel, EditableCodePanel, DiffView, SourceView), `chat/` (ChatPanel, MessageList, MessageBubble, ChatInput), `terminal/TerminalPanel`, `supervisor/` (SupervisorButton, ConversationSidebar)
+- `lib/navigate.ts` — `navigate(route, state?)` dispatches `mira:navigate` custom event with optional route state; `App.tsx` reads `routeState` and passes it to views
+- `components/` — `TopBar`, `ManagerBanner`, `code/` (CodePanel, EditableCodePanel, DiffView, SourceView), `chat/` (ChatPanel, MessageList, MessageBubble, ChatInput), `terminal/TerminalPanel`, `mentor/` (MentorButton, ConversationSidebar)
 - `styles/` — Per-view CSS files all imported in `index.css`; design tokens in `tokens.css`
 
 ### Learning Profile Markers
@@ -81,10 +81,10 @@ Prompt templates in `docs/prompts/` (`summarize_session.md`, `merge_persona.md`,
 All planned roadmap items are implemented (335 backend tests, 394 frontend tests passing).
 
 **User components (all implemented):**
-- TA Office Hours — exercise list → persona picker (one per topic) → per-persona session with AI student persona, read-only code panel, popup supervisor
+- TA Office Hours — exercise list → persona picker (one per topic) → per-persona session with AI student persona, read-only code panel, popup mentor
 - Pair Coding — exercise list → mode picker (driver/navigator) → per-mode session with AI pair partner, editable code, run button
-- Supervisor Chat — standalone multi-conversation chat, sidebar with history, auto-title; can create custom user-scoped exercises via tool use
-- Custom exercises — supervisor can create exercises tailored to a student; appear in student's exercise list with "✦ Custom" badge; new-exercise badge shown on home screen cards
+- Mentor Chat — standalone multi-conversation chat, sidebar with history, auto-title; can create custom user-scoped exercises via tool use
+- Custom exercises — mentor can create exercises tailored to a student; appear in student's exercise list with "✦ Custom" badge; new-exercise badge shown on home screen cards
 
 **Manager components (all implemented):**
 - Exercise Configuration — create/edit/activate/deactivate exercises per scenario kind; multi-topic entry (separate textarea per topic, `\n---\n` delimiter, Add/Remove/Move controls); persona names auto-assigned from topic list
@@ -97,7 +97,7 @@ All planned roadmap items are implemented (335 backend tests, 394 frontend tests
 - Learning profile pipeline: summarize session → merge per-persona profile → merge unified profile
 - Session archiving (exercise updates, student reset, end session)
 - Data export (ZIP) for users and managers
-- Claude tool-use loop in `AnthropicClient.complete_with_tools()` (used by supervisor standalone for exercise creation)
+- Claude tool-use loop in `AnthropicClient.complete_with_tools()` (used by mentor standalone for exercise creation)
 
 **Not yet implemented (future work):**
 - Docker-based code execution (currently subprocess; see `docs/open_questions.md`)
