@@ -591,6 +591,75 @@ describe('PairCodingView — allow_student_reset', () => {
   });
 });
 
+describe('PairCodingView — message click to revert code state', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  async function renderInNavigatorMode() {
+    const { PairCodingView } = await import('./PairCodingView');
+    render(<PairCodingView routeState={{ convId: 'pair-nav-id', exerciseId: 1, mode: 'navigator' }} />);
+    await waitFor(() => screen.getByRole('button', { name: /start again/i }));
+  }
+
+  it('clicking a peer message jumps to the associated code state', async () => {
+    const user = userEvent.setup();
+    await renderInNavigatorMode();
+
+    injectMessage(makeCodeUpdate({ content: 'x = 1' }));
+    injectMessage({ type: 'chat_message', conv_id: 'pair-nav-id', sender: 'Pair Coder', content: 'First version', timestamp: '2024-01-01T00:00:01.000Z' });
+    injectMessage(makeCodeUpdate({ content: 'x = 2' }));
+    injectMessage({ type: 'chat_message', conv_id: 'pair-nav-id', sender: 'Pair Coder', content: 'Second version', timestamp: '2024-01-01T00:00:02.000Z' });
+
+    await waitFor(() => expect(screen.getByText('Current')).toBeInTheDocument());
+
+    // Click the first peer message to jump back
+    await user.click(screen.getByText(/First version/i));
+    await waitFor(() => expect(screen.getByText('Step 1 of 2')).toBeInTheDocument());
+  });
+
+  it('new code update clears the message selection (jumps to Current)', async () => {
+    const user = userEvent.setup();
+    await renderInNavigatorMode();
+
+    injectMessage(makeCodeUpdate({ content: 'x = 1' }));
+    injectMessage({ type: 'chat_message', conv_id: 'pair-nav-id', sender: 'Pair Coder', content: 'First version', timestamp: '2024-01-01T00:00:01.000Z' });
+    injectMessage(makeCodeUpdate({ content: 'x = 2' }));
+    injectMessage({ type: 'chat_message', conv_id: 'pair-nav-id', sender: 'Pair Coder', content: 'Second version', timestamp: '2024-01-01T00:00:02.000Z' });
+
+    await waitFor(() => expect(screen.getByText('Current')).toBeInTheDocument());
+    await user.click(screen.getByText(/First version/i));
+    await waitFor(() => expect(screen.getByText('Step 1 of 2')).toBeInTheDocument());
+
+    injectMessage(makeCodeUpdate({ content: 'x = 3' }));
+    await waitFor(() => expect(screen.getByText('Current')).toBeInTheDocument());
+  });
+
+  it('code_history in history_snapshot enables message click navigation', async () => {
+    const user = userEvent.setup();
+    await renderInNavigatorMode();
+
+    injectMessage({
+      type: 'history_snapshot',
+      conv_id: 'pair-nav-id',
+      messages: [
+        makeHistoryMessage({ role: 'assistant', content: 'First version', ts: '2024-01-01T00:00:01.000Z' }),
+        makeHistoryMessage({ role: 'assistant', content: 'Second version', ts: '2024-01-01T00:00:02.000Z' }),
+      ],
+      code_history: [
+        { language: 'python', content: 'x = 1', ts: '2024-01-01T00:00:01.000Z' },
+        { language: 'python', content: 'x = 2', ts: '2024-01-01T00:00:02.000Z' },
+      ],
+    } as any);
+
+    await waitFor(() => expect(screen.getByText('Current')).toBeInTheDocument());
+    await user.click(screen.getByText(/First version/i));
+    await waitFor(() => expect(screen.getByText('Step 1 of 2')).toBeInTheDocument());
+  });
+});
+
 describe('PairCodingView — navigator code history', () => {
   beforeEach(() => {
     mockSend.mockClear();

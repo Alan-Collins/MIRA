@@ -7,16 +7,18 @@ interface ChatPanelProps {
   entries: ChatEntry[];
   onSend: (text: string) => void;
   solo?: boolean;
+  onMessageClick?: (ts: string) => void;
+  selectedTs?: string;
 }
 
-export function ChatPanel({ convId, entries, onSend, solo = false }: ChatPanelProps) {
+export function ChatPanel({ convId, entries, onSend, solo = false, onMessageClick, selectedTs }: ChatPanelProps) {
   return (
     <div className={`chat-panel ${solo ? 'solo' : ''}`}>
       <div className="panel-header">
         <span className="panel-title">Chat</span>
         <span className="conv-id-badge">conv: {convId}</span>
       </div>
-      <MessageList entries={entries} />
+      <MessageList entries={entries} onMessageClick={onMessageClick} selectedTs={selectedTs} />
       <ChatInput onSend={onSend} />
     </div>
   );

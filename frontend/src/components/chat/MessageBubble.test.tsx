@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MessageBubble } from './MessageBubble';
 
 const TS = '2024-06-15T14:30:00.000Z';
@@ -46,6 +47,28 @@ describe('MessageBubble', () => {
       <MessageBubble role="user" senderName="You" text="**bold**" ts={TS} />
     );
     expect(container.querySelector('.msg-bubble strong')).toBeInTheDocument();
+  });
+
+  it('calls onClick when the message row is clicked', async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+    render(<MessageBubble role="peer" senderName="TA" text="hi" ts={TS} onClick={onClick} />);
+    await user.click(screen.getByText('TA'));
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it('applies selected class to msg-row when selected=true', () => {
+    const { container } = render(
+      <MessageBubble role="peer" senderName="TA" text="hi" ts={TS} selected={true} />,
+    );
+    expect(container.querySelector('.msg-row')).toHaveClass('selected');
+  });
+
+  it('does not apply selected class when selected=false', () => {
+    const { container } = render(
+      <MessageBubble role="peer" senderName="TA" text="hi" ts={TS} selected={false} />,
+    );
+    expect(container.querySelector('.msg-row')).not.toHaveClass('selected');
   });
 
   it('does not render raw <script> tags (XSS: sanitized by DOMPurify)', () => {

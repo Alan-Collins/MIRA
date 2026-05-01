@@ -64,6 +64,9 @@ export function PairCodingView({ routeState }: Props) {
   const [historyState, setHistoryState] = useState<{ snapshots: CodeSnapshot[]; index: number }>({ snapshots: [], index: -1 });
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
+  const [msgCodeMap, setMsgCodeMap] = useState<Map<string, number>>(new Map());
+  const [selectedMsgTs, setSelectedMsgTs] = useState<string | null>(null);
+  const pendingCodeIndexRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (hasRouteConvId) return;
@@ -92,19 +95,31 @@ export function PairCodingView({ routeState }: Props) {
           seedFromHistory(displayable);
           if (msg.code_history.length > 0) {
             setHistoryState({ snapshots: msg.code_history, index: msg.code_history.length - 1 });
+            const map = new Map<string, number>();
+            msg.code_history.forEach((snap, i) => map.set(snap.ts, i));
+            setMsgCodeMap(map);
           }
         }
         break;
       case 'chat_message':
-        if (msg.conv_id === convId) appendPeer(msg.sender || 'Pair Coder', msg.content, msg.timestamp);
+        if (msg.conv_id === convId) {
+          appendPeer(msg.sender || 'Pair Coder', msg.content, msg.timestamp);
+          if (pendingCodeIndexRef.current !== null) {
+            const idx = pendingCodeIndexRef.current;
+            pendingCodeIndexRef.current = null;
+            setMsgCodeMap(prev => new Map([...prev, [msg.timestamp, idx]]));
+          }
+        }
         break;
       case 'code_update':
         setCodeValue(msg.content);
         setCodeLanguage(msg.language);
         setHistoryState(prev => {
           const next = [...prev.snapshots, { language: msg.language, content: msg.content, ts: new Date().toISOString() }];
+          pendingCodeIndexRef.current = next.length - 1;
           return { snapshots: next, index: next.length - 1 };
         });
+        setSelectedMsgTs(null);
         break;
       case 'terminal_output':
         setTermLines((prev) => [...prev, ...msg.lines]);
@@ -185,6 +200,8 @@ export function PairCodingView({ routeState }: Props) {
     setCodeLanguage('python');
     setHistoryState({ snapshots: [], index: -1 });
     setTermLines([]);
+    setMsgCodeMap(new Map());
+    setSelectedMsgTs(null);
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
 
@@ -200,12 +217,26 @@ export function PairCodingView({ routeState }: Props) {
     setCodeLanguage('python');
     setHistoryState({ snapshots: [], index: -1 });
     setTermLines([]);
+    setMsgCodeMap(new Map());
+    setSelectedMsgTs(null);
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
 
   const isNavigator = modeRef.current === 'navigator';
-  const handleHistoryBack = () => setHistoryState(prev => ({ ...prev, index: Math.max(0, prev.index - 1) }));
-  const handleHistoryForward = () => setHistoryState(prev => ({ ...prev, index: Math.min(prev.snapshots.length - 1, prev.index + 1) }));
+  const handleHistoryBack = () => {
+    setHistoryState(prev => ({ ...prev, index: Math.max(0, prev.index - 1) }));
+    setSelectedMsgTs(null);
+  };
+  const handleHistoryForward = () => {
+    setHistoryState(prev => ({ ...prev, index: Math.min(prev.snapshots.length - 1, prev.index + 1) }));
+    setSelectedMsgTs(null);
+  };
+  const handleMessageClick = useCallback((ts: string) => {
+    const idx = msgCodeMap.get(ts);
+    if (idx === undefined) return;
+    setHistoryState(prev => ({ ...prev, index: idx }));
+    setSelectedMsgTs(ts);
+  }, [msgCodeMap]);
 
   if (loadState === 'loading') return <div className="loading">Loading exercise…</div>;
   if (loadState === 'no-exercise') return (
@@ -270,7 +301,13 @@ export function PairCodingView({ routeState }: Props) {
           )}
           <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={handleClearTerminal} />
         </div>
-        <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} />
+        <ChatPanel
+          convId={convId}
+          entries={history.entries}
+          onSend={handleSend}
+          onMessageClick={isNavigator ? handleMessageClick : undefined}
+          selectedTs={isNavigator ? selectedMsgTs ?? undefined : undefined}
+        />
       </div>
     </>
   );

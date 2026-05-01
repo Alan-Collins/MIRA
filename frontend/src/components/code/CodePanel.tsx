@@ -23,13 +23,27 @@ export const EMPTY_CODE_STATE: CodeState = {
 
 type Mode = 'source' | 'diff';
 
-export function CodePanel({ state }: { state: CodeState }) {
-  const [mode, setMode] = useState<Mode>('source');
+interface CodePanelProps {
+  state: CodeState;
+  viewMode?: Mode;
+  onViewModeChange?: (mode: Mode) => void;
+}
+
+export function CodePanel({ state, viewMode, onViewModeChange }: CodePanelProps) {
+  const [internalMode, setInternalMode] = useState<Mode>('source');
 
   useEffect(() => {
-    if (state.hasDiff) setMode('diff');
-    else setMode('source');
-  }, [state.hasDiff, state.content]);
+    if (viewMode === undefined) {
+      if (state.hasDiff) setInternalMode('diff');
+      else setInternalMode('source');
+    }
+  }, [state.hasDiff, state.content, viewMode]);
+
+  const mode = viewMode !== undefined ? viewMode : internalMode;
+  const handleModeChange = (m: Mode) => {
+    if (onViewModeChange) onViewModeChange(m);
+    else setInternalMode(m);
+  };
 
   const lang = state.language === 'none' ? 'plaintext' : state.language;
 
@@ -42,13 +56,13 @@ export function CodePanel({ state }: { state: CodeState }) {
           <div className="mode-toggle">
             <button
               className={`mode-btn ${mode === 'source' ? 'active' : ''}`}
-              onClick={() => setMode('source')}
+              onClick={() => handleModeChange('source')}
             >
               Source
             </button>
             <button
               className={`mode-btn ${mode === 'diff' ? 'active' : ''}`}
-              onClick={() => setMode('diff')}
+              onClick={() => handleModeChange('diff')}
             >
               Diff
             </button>

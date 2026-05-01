@@ -125,6 +125,16 @@
   color: var(--text);
 }
 
+.msg-row--clickable, .msg-clickable { cursor: pointer; }
+.msg-row.peer.msg-clickable:hover .msg-bubble {
+  border-color: var(--accent);
+  opacity: 0.92;
+}
+.msg-row.peer.selected .msg-bubble {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
 .msg-system {
   align-self: center;
   font-size: 11px;

@@ -111,3 +111,45 @@ describe('NavigatorCodePanel — diff view', () => {
     expect(screen.queryByRole('button', { name: /diff/i })).toBeNull();
   });
 });
+
+describe('NavigatorCodePanel — view mode persistence', () => {
+  it('auto-switches to Diff when first arriving at a state with a diff', () => {
+    render(<NavigatorCodePanel history={TWO} historyIndex={1} onBack={vi.fn()} onForward={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /diff/i })).toHaveClass('active');
+  });
+
+  it('preserves Source view when navigating between two diff states', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <NavigatorCodePanel history={THREE} historyIndex={2} onBack={vi.fn()} onForward={vi.fn()} />,
+    );
+    await user.click(screen.getByRole('button', { name: /source/i }));
+    expect(screen.getByRole('button', { name: /source/i })).toHaveClass('active');
+
+    rerender(<NavigatorCodePanel history={THREE} historyIndex={1} onBack={vi.fn()} onForward={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /source/i })).toHaveClass('active');
+  });
+
+  it('preserves Diff view when navigating between two diff states', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <NavigatorCodePanel history={THREE} historyIndex={1} onBack={vi.fn()} onForward={vi.fn()} />,
+    );
+    // already on Diff (auto-switched); navigate forward
+    rerender(<NavigatorCodePanel history={THREE} historyIndex={2} onBack={vi.fn()} onForward={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /diff/i })).toHaveClass('active');
+  });
+
+  it('auto-switches to Diff when a new snapshot arrives', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <NavigatorCodePanel history={TWO} historyIndex={1} onBack={vi.fn()} onForward={vi.fn()} />,
+    );
+    await user.click(screen.getByRole('button', { name: /source/i }));
+    expect(screen.getByRole('button', { name: /source/i })).toHaveClass('active');
+
+    const FOUR = [...THREE, makeSnapshot('x = 4', '2024-01-01T00:03:00.000Z')];
+    rerender(<NavigatorCodePanel history={FOUR} historyIndex={3} onBack={vi.fn()} onForward={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /diff/i })).toHaveClass('active');
+  });
+});

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { CodePanel, EMPTY_CODE_STATE } from './CodePanel';
 import type { CodeSnapshot } from '../../lib/protocol';
 
@@ -17,6 +18,19 @@ export function NavigatorCodePanel({ history, historyIndex, onBack, onForward }:
   const isMulti = history.length >= 2;
   const isLatest = historyIndex === history.length - 1;
   const current = history[historyIndex];
+  const hasDiff = historyIndex > 0;
+
+  const [viewMode, setViewMode] = useState<'source' | 'diff'>('source');
+  const prevLengthRef = useRef(0);
+  useEffect(() => {
+    const isNewSnapshot = history.length > prevLengthRef.current;
+    prevLengthRef.current = history.length;
+    if (!hasDiff) {
+      setViewMode('source');
+    } else if (isNewSnapshot) {
+      setViewMode('diff');
+    }
+  }, [history.length, hasDiff]);
 
   const codeState = current
     ? {
@@ -61,7 +75,7 @@ export function NavigatorCodePanel({ history, historyIndex, onBack, onForward }:
           <span className="nav-label">{label}</span>
         </div>
       )}
-      <CodePanel state={codeState} />
+      <CodePanel state={codeState} viewMode={viewMode} onViewModeChange={setViewMode} />
     </div>
   );
 }

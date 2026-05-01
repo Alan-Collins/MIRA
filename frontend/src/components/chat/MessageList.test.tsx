@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MessageList } from './MessageList';
 import type { ChatEntry } from '../../hooks/useChatHistory';
 
@@ -52,6 +53,28 @@ describe('MessageList rendering', () => {
     expect(all[0].textContent).toContain('first chat');
     expect(all[1].textContent).toContain('system notice');
     expect(all[2].textContent).toContain('second chat');
+  });
+});
+
+describe('MessageList — message click', () => {
+  it('calls onMessageClick with the entry ts when a peer message is clicked', async () => {
+    const user = userEvent.setup();
+    const onMessageClick = vi.fn();
+    const entry = chatEntry('1', 'hello');
+    render(<MessageList entries={[entry]} onMessageClick={onMessageClick} />);
+    await user.click(screen.getByText(/hello/i));
+    expect(onMessageClick).toHaveBeenCalledWith('2024-01-01T12:00:00.000Z');
+  });
+
+  it('applies selected class to the bubble whose ts matches selectedTs', () => {
+    const e1: ChatEntry = { kind: 'chat', id: '1', role: 'peer', senderName: 'TA', text: 'hello', ts: '2024-01-01T12:00:00.000Z' };
+    const e2: ChatEntry = { kind: 'chat', id: '2', role: 'peer', senderName: 'TA', text: 'world', ts: '2024-01-01T12:00:01.000Z' };
+    const { container } = render(
+      <MessageList entries={[e1, e2]} selectedTs="2024-01-01T12:00:00.000Z" />,
+    );
+    const rows = container.querySelectorAll('.msg-row');
+    expect(rows[0]).toHaveClass('selected');
+    expect(rows[1]).not.toHaveClass('selected');
   });
 });
 

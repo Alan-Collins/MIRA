@@ -5,6 +5,8 @@ interface MessageBubbleProps {
   senderName: string;
   text: string;
   ts: string;
+  onClick?: () => void;
+  selected?: boolean;
 }
 
 function formatTime(iso: string): string {
@@ -15,9 +17,12 @@ function formatTime(iso: string): string {
   }
 }
 
-export function MessageBubble({ role, senderName, text, ts }: MessageBubbleProps) {
+export function MessageBubble({ role, senderName, text, ts, onClick, selected }: MessageBubbleProps) {
+  const classes = ['msg-row', role, onClick ? 'msg-clickable' : '', selected ? 'selected' : '']
+    .filter(Boolean)
+    .join(' ');
   return (
-    <div className={`msg-row ${role}`}>
+    <div className={classes} onClick={onClick}>
       <div className="msg-label">{senderName}</div>
       <div className="msg-bubble" dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }} />
       <div className="msg-time">{formatTime(ts)}</div>

@@ -3,7 +3,13 @@ import type { ChatEntry } from '../../hooks/useChatHistory';
 import { MessageBubble } from './MessageBubble';
 import { SystemMessage } from './SystemMessage';
 
-export function MessageList({ entries }: { entries: ChatEntry[] }) {
+interface MessageListProps {
+  entries: ChatEntry[];
+  onMessageClick?: (ts: string) => void;
+  selectedTs?: string;
+}
+
+export function MessageList({ entries, onMessageClick, selectedTs }: MessageListProps) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -17,7 +23,15 @@ export function MessageList({ entries }: { entries: ChatEntry[] }) {
         e.kind === 'system' ? (
           <SystemMessage key={e.id} text={e.text} />
         ) : (
-          <MessageBubble key={e.id} role={e.role} senderName={e.senderName} text={e.text} ts={e.ts} />
+          <MessageBubble
+            key={e.id}
+            role={e.role}
+            senderName={e.senderName}
+            text={e.text}
+            ts={e.ts}
+            onClick={e.role === 'peer' && onMessageClick ? () => onMessageClick(e.ts) : undefined}
+            selected={e.role === 'peer' && e.ts === selectedTs}
+          />
         ),
       )}
     </div>
