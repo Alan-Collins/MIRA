@@ -303,3 +303,70 @@ describe('getMentorConvId', () => {
     expect(localStorage.getItem('mira:mentor:conv_id')).toBe(id);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Cross-user isolation: different users must not share conv_ids
+// ---------------------------------------------------------------------------
+
+describe('cross-user isolation', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    localStorage.clear();
+  });
+
+  it('two different users get independent persona conv_ids for the same exercise', async () => {
+    localStorage.setItem('mira:username', 'alice');
+    const { getOrCreateConvIdForPersona: getA } = await import('./convId');
+    const aliceId = getA(2, 0, '2026-01-01T00:00:00Z');
+
+    vi.resetModules();
+    localStorage.setItem('mira:username', 'bob');
+    const { getOrCreateConvIdForPersona: getB } = await import('./convId');
+    const bobId = getB(2, 0, '2026-01-01T00:00:00Z');
+
+    expect(aliceId).not.toBe(bobId);
+  });
+
+  it('bob does not reuse a conv_id stored by alice after she logs out', async () => {
+    localStorage.setItem('mira:username', 'alice');
+    const { getOrCreateConvIdForPersona: getA } = await import('./convId');
+    const aliceId = getA(2, 0, '2026-01-01T00:00:00Z');
+
+    // Alice logs out (clearToken removes mira:username)
+    localStorage.removeItem('mira:username');
+    localStorage.removeItem('mira:token');
+
+    vi.resetModules();
+    localStorage.setItem('mira:username', 'bob');
+    const { getOrCreateConvIdForPersona: getB } = await import('./convId');
+    const bobId = getB(2, 0, '2026-01-01T00:00:00Z');
+
+    expect(bobId).not.toBe(aliceId);
+  });
+
+  it('two different users get independent pair conv_ids', async () => {
+    localStorage.setItem('mira:username', 'alice');
+    const { getOrCreateConvIdForPair: getA } = await import('./convId');
+    const aliceId = getA(1, 'driver', '2026-01-01T00:00:00Z');
+
+    vi.resetModules();
+    localStorage.setItem('mira:username', 'bob');
+    const { getOrCreateConvIdForPair: getB } = await import('./convId');
+    const bobId = getB(1, 'driver', '2026-01-01T00:00:00Z');
+
+    expect(aliceId).not.toBe(bobId);
+  });
+
+  it('two different users get independent mentor conv_ids', async () => {
+    localStorage.setItem('mira:username', 'alice');
+    const { getMentorConvId: getA } = await import('./convId');
+    const aliceId = getA();
+
+    vi.resetModules();
+    localStorage.setItem('mira:username', 'bob');
+    const { getMentorConvId: getB } = await import('./convId');
+    const bobId = getB();
+
+    expect(aliceId).not.toBe(bobId);
+  });
+});

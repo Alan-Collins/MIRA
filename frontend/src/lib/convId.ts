@@ -1,6 +1,13 @@
+import { getUsername } from './auth';
+
 export type ExerciseRef = { id: number; updated_at: string };
 
 type Kind = 'ta_office_hours' | 'pair_coding';
+
+function userKey(base: string): string {
+  const u = getUsername();
+  return u ? `${base}:${u}` : base;
+}
 
 const STORAGE_KEYS: Record<Kind, string> = {
   ta_office_hours: 'mira:sessions:ta_office_hours',
@@ -26,7 +33,7 @@ function exerciseKey(exercise: ExerciseRef): string {
 
 function loadMap(kind: Kind): Record<string, string> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS[kind]);
+    const raw = localStorage.getItem(userKey(STORAGE_KEYS[kind]));
     if (raw) return JSON.parse(raw) as Record<string, string>;
   } catch { /* ignore */ }
   return {};
@@ -34,7 +41,7 @@ function loadMap(kind: Kind): Record<string, string> {
 
 function saveMap(kind: Kind, map: Record<string, string>): void {
   try {
-    localStorage.setItem(STORAGE_KEYS[kind], JSON.stringify(map));
+    localStorage.setItem(userKey(STORAGE_KEYS[kind]), JSON.stringify(map));
   } catch { /* storage unavailable */ }
 }
 
@@ -70,7 +77,7 @@ export function exerciseWasUpdatedSinceLastSession(kind: Kind, exercise: Exercis
 const SUPERVISOR_STANDALONE_KEY_PREFIX = 'mira:mentor_standalone';
 
 export function getMentorStandaloneConvId(index: number): string {
-  const storageKey = `${SUPERVISOR_STANDALONE_KEY_PREFIX}:${index}:conv_id`;
+  const storageKey = userKey(`${SUPERVISOR_STANDALONE_KEY_PREFIX}:${index}:conv_id`);
   try {
     const existing = localStorage.getItem(storageKey);
     if (existing) return existing;
@@ -85,7 +92,7 @@ export function getMentorStandaloneConvId(index: number): string {
 }
 
 export function freshMentorStandaloneConvId(index: number): string {
-  const storageKey = `${SUPERVISOR_STANDALONE_KEY_PREFIX}:${index}:conv_id`;
+  const storageKey = userKey(`${SUPERVISOR_STANDALONE_KEY_PREFIX}:${index}:conv_id`);
   const next = `mentor-standalone-${randomSuffix()}`;
   try {
     localStorage.setItem(storageKey, next);
@@ -103,7 +110,7 @@ function personaKey(exerciseId: number, topicIndex: number, updatedAt: string): 
 
 function loadPersonaMap(): Record<string, string> {
   try {
-    const raw = localStorage.getItem(PERSONA_SESSIONS_KEY);
+    const raw = localStorage.getItem(userKey(PERSONA_SESSIONS_KEY));
     if (raw) return JSON.parse(raw) as Record<string, string>;
   } catch { /* ignore */ }
   return {};
@@ -111,7 +118,7 @@ function loadPersonaMap(): Record<string, string> {
 
 function savePersonaMap(map: Record<string, string>): void {
   try {
-    localStorage.setItem(PERSONA_SESSIONS_KEY, JSON.stringify(map));
+    localStorage.setItem(userKey(PERSONA_SESSIONS_KEY), JSON.stringify(map));
   } catch { /* storage unavailable */ }
 }
 
@@ -144,7 +151,7 @@ function pairKey(exerciseId: number, mode: string, updatedAt: string): string {
 
 function loadPairMap(): Record<string, string> {
   try {
-    const raw = localStorage.getItem(PAIR_SESSIONS_KEY);
+    const raw = localStorage.getItem(userKey(PAIR_SESSIONS_KEY));
     if (raw) return JSON.parse(raw) as Record<string, string>;
   } catch { /* ignore */ }
   return {};
@@ -152,7 +159,7 @@ function loadPairMap(): Record<string, string> {
 
 function savePairMap(map: Record<string, string>): void {
   try {
-    localStorage.setItem(PAIR_SESSIONS_KEY, JSON.stringify(map));
+    localStorage.setItem(userKey(PAIR_SESSIONS_KEY), JSON.stringify(map));
   } catch { /* storage unavailable */ }
 }
 
@@ -176,15 +183,16 @@ export function freshConvIdForPair(exerciseId: number, mode: string, updatedAt: 
 }
 
 export function getMentorConvId(): string {
+  const key = userKey(SUPERVISOR_KEY);
   try {
-    const existing = localStorage.getItem(SUPERVISOR_KEY);
+    const existing = localStorage.getItem(key);
     if (existing) return existing;
   } catch {
     return `mentor-${randomSuffix()}`;
   }
   const next = `mentor-${randomSuffix()}`;
   try {
-    localStorage.setItem(SUPERVISOR_KEY, next);
+    localStorage.setItem(key, next);
   } catch { /* storage unavailable */ }
   return next;
 }
