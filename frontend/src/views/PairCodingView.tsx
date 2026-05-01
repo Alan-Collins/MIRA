@@ -143,8 +143,9 @@ export function PairCodingView({ routeState }: Props) {
   }, [status, appendSystem]);
 
   const handleSend = (text: string) => {
+    const isDriver = modeRef.current !== 'navigator';
     let content = text;
-    if (codeValue.trim()) {
+    if (isDriver && codeValue.trim()) {
       content = `[CODE CHANGE]\n${text}\n\n\`\`\`${codeLanguage}\n${codeValue}\n\`\`\``;
     }
     history.appendUser(text);
@@ -241,7 +242,7 @@ export function PairCodingView({ routeState }: Props) {
       </TopBar>
       <div className="main">
         <div className="left-col">
-          <EditableCodePanel language={codeLanguage} value={codeValue} onChange={setCodeValue} />
+          <EditableCodePanel language={codeLanguage} value={codeValue} onChange={setCodeValue} readOnly={modeRef.current === 'navigator'} />
           <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={handleClearTerminal} />
         </div>
         <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} />

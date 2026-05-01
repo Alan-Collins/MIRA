@@ -41,4 +41,22 @@ describe('EditableCodePanel', () => {
     const textarea = screen.getByRole('textbox');
     expect(textarea).toHaveAttribute('spellcheck', 'false');
   });
+
+  it('textarea is not readOnly by default', () => {
+    render(<EditableCodePanel language="python" value="code" onChange={() => {}} />);
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('readonly');
+  });
+
+  it('textarea is readOnly when readOnly prop is true', () => {
+    render(<EditableCodePanel language="python" value="code" onChange={() => {}} readOnly />);
+    expect(screen.getByRole('textbox')).toHaveAttribute('readonly');
+  });
+
+  it('does not call onChange when readOnly and user tries to type', async () => {
+    const user = userEvent.setup();
+    const handleChange = vi.fn();
+    render(<EditableCodePanel language="python" value="x = 1" onChange={handleChange} readOnly />);
+    await user.type(screen.getByRole('textbox'), 'abc');
+    expect(handleChange).not.toHaveBeenCalled();
+  });
 });

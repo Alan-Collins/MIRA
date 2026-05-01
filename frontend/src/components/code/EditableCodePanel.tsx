@@ -4,6 +4,7 @@ interface EditableCodePanelProps {
   language: Language;
   value: string;
   onChange: (newCode: string) => void;
+  readOnly?: boolean;
 }
 
 function filenameFor(language: Language): string {
@@ -12,7 +13,7 @@ function filenameFor(language: Language): string {
   return 'solution.txt';
 }
 
-export function EditableCodePanel({ language, value, onChange }: EditableCodePanelProps) {
+export function EditableCodePanel({ language, value, onChange, readOnly = false }: EditableCodePanelProps) {
   return (
     <div className="code-panel">
       <div className="panel-header">
@@ -24,7 +25,8 @@ export function EditableCodePanel({ language, value, onChange }: EditableCodePan
           className="editable-code"
           aria-label="code editor"
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => { if (!readOnly) onChange(e.target.value); }}
+          readOnly={readOnly}
           spellCheck={false}
         />
       </div>

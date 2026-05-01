@@ -469,6 +469,40 @@ describe('PairCodingView — End Session button', () => {
   });
 });
 
+describe('PairCodingView — navigator mode', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  async function renderInNavigatorMode() {
+    const { PairCodingView } = await import('./PairCodingView');
+    render(<PairCodingView routeState={{ convId: 'pair-nav-id', exerciseId: 1, mode: 'navigator' }} />);
+    await waitFor(() => screen.getByRole('textbox', { name: /code/i }));
+  }
+
+  it('code panel textarea is readOnly in navigator mode', async () => {
+    await renderInNavigatorMode();
+    expect(screen.getByRole('textbox', { name: /code/i })).toHaveAttribute('readonly');
+  });
+
+  it('does not include code block in message sent in navigator mode', async () => {
+    const user = userEvent.setup();
+    await renderInNavigatorMode();
+    injectMessage(makeCodeUpdate({ content: 'x = 1', language: 'python' }));
+    mockSend.mockClear();
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'looks good{Enter}');
+
+    const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chatCalls.length).toBe(1);
+    expect(chatCalls[0][0].content).not.toContain('[CODE CHANGE]');
+    expect(chatCalls[0][0].content).toBe('looks good');
+  });
+});
+
 describe('PairCodingView — no active exercise', () => {
   beforeEach(() => {
     mockFetch.mockClear();
