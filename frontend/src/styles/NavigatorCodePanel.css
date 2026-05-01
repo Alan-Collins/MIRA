@@ -1,0 +1,69 @@
+.navigator-code-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--radius);
+  transition: box-shadow 0.15s ease;
+}
+
+.navigator-code-panel.historical {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.nav-history-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  font-size: 12px;
+  font-family: var(--font-ui);
+}
+
+.nav-history-bar--single {
+  justify-content: flex-end;
+}
+
+.nav-history-bar .nav-label {
+  flex: 1;
+  text-align: center;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.navigator-code-panel.historical .nav-history-bar .nav-label {
+  color: var(--accent);
+}
+
+.nav-arrow-btn {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 8px;
+  transition: background 0.1s, color 0.1s;
+}
+
+.nav-arrow-btn:hover:not(:disabled) {
+  background: var(--btn-hover);
+}
+
+.nav-arrow-btn:disabled {
+  color: var(--text-muted);
+  cursor: default;
+  opacity: 0.4;
+}
+
+/* Remove top border-radius from the CodePanel below so bars connect cleanly */
+.navigator-code-panel .code-panel {
+  flex: 1;
+  min-height: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
+}

@@ -55,10 +55,17 @@ export interface HistoryMessage {
   ts: string;
 }
 
+export interface CodeSnapshot {
+  language: Language;
+  content: string;
+  ts: string;
+}
+
 export interface HistorySnapshot {
   type: 'history_snapshot';
   conv_id: string;
   messages: HistoryMessage[];
+  code_history: CodeSnapshot[];
 }
 
 export interface ServerChatMessage {

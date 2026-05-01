@@ -1,6 +1,7 @@
 import type {
   HistoryMessage,
   HistorySnapshot,
+  CodeSnapshot,
   ServerChatMessage,
   CodeUpdate,
   DiffUpdate,
@@ -15,8 +16,8 @@ export function makeHistoryMessage(overrides: Partial<HistoryMessage> = {}): His
   return { role: 'assistant', content: 'Hello', ts: '2024-01-01T12:00:00.000Z', ...overrides };
 }
 
-export function makeHistorySnapshot(convId: string, messages: HistoryMessage[] = []): HistorySnapshot {
-  return { type: 'history_snapshot', conv_id: convId, messages };
+export function makeHistorySnapshot(convId: string, messages: HistoryMessage[] = [], code_history: CodeSnapshot[] = []): HistorySnapshot {
+  return { type: 'history_snapshot', conv_id: convId, messages, code_history };
 }
 
 export function makeServerChatMessage(overrides: Partial<ServerChatMessage> = {}): ServerChatMessage {

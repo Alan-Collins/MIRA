@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Language, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
+import type { CodeSnapshot, Language, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { getOrCreateConvId, freshConvId, exerciseWasUpdatedSinceLastSession } from '../lib/convId';
@@ -7,6 +7,7 @@ import { getToken, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
 import { EditableCodePanel } from '../components/code/EditableCodePanel';
+import { NavigatorCodePanel } from '../components/code/NavigatorCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ManagerBanner } from '../components/ManagerBanner';
@@ -60,6 +61,7 @@ export function PairCodingView({ routeState }: Props) {
   const history = useChatHistory({ peerLabel: 'Pair Coder' });
   const [codeValue, setCodeValue] = useState('');
   const [codeLanguage, setCodeLanguage] = useState<Language>('python');
+  const [historyState, setHistoryState] = useState<{ snapshots: CodeSnapshot[]; index: number }>({ snapshots: [], index: -1 });
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
 
@@ -88,6 +90,9 @@ export function PairCodingView({ routeState }: Props) {
             .map(m => isCodeChangeMessage(m.content) ? { ...m, content: extractCodeChangeText(m.content) } : m)
             .filter(m => m.content.trim() !== '');
           seedFromHistory(displayable);
+          if (msg.code_history.length > 0) {
+            setHistoryState({ snapshots: msg.code_history, index: msg.code_history.length - 1 });
+          }
         }
         break;
       case 'chat_message':
@@ -96,6 +101,10 @@ export function PairCodingView({ routeState }: Props) {
       case 'code_update':
         setCodeValue(msg.content);
         setCodeLanguage(msg.language);
+        setHistoryState(prev => {
+          const next = [...prev.snapshots, { language: msg.language, content: msg.content, ts: new Date().toISOString() }];
+          return { snapshots: next, index: next.length - 1 };
+        });
         break;
       case 'terminal_output':
         setTermLines((prev) => [...prev, ...msg.lines]);
@@ -108,6 +117,7 @@ export function PairCodingView({ routeState }: Props) {
       case 'code_clear':
         setCodeValue('');
         setCodeLanguage('python');
+        setHistoryState({ snapshots: [], index: -1 });
         break;
       case 'system':
         appendSystem(msg.content);
@@ -173,6 +183,7 @@ export function PairCodingView({ routeState }: Props) {
     history.clear();
     setCodeValue('');
     setCodeLanguage('python');
+    setHistoryState({ snapshots: [], index: -1 });
     setTermLines([]);
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
@@ -187,9 +198,14 @@ export function PairCodingView({ routeState }: Props) {
     history.clear();
     setCodeValue('');
     setCodeLanguage('python');
+    setHistoryState({ snapshots: [], index: -1 });
     setTermLines([]);
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
+
+  const isNavigator = modeRef.current === 'navigator';
+  const handleHistoryBack = () => setHistoryState(prev => ({ ...prev, index: Math.max(0, prev.index - 1) }));
+  const handleHistoryForward = () => setHistoryState(prev => ({ ...prev, index: Math.min(prev.snapshots.length - 1, prev.index + 1) }));
 
   if (loadState === 'loading') return <div className="loading">Loading exercise…</div>;
   if (loadState === 'no-exercise') return (
@@ -242,7 +258,16 @@ export function PairCodingView({ routeState }: Props) {
       </TopBar>
       <div className="main">
         <div className="left-col">
-          <EditableCodePanel language={codeLanguage} value={codeValue} onChange={setCodeValue} readOnly={modeRef.current === 'navigator'} />
+          {isNavigator ? (
+            <NavigatorCodePanel
+              history={historyState.snapshots}
+              historyIndex={Math.max(0, historyState.index)}
+              onBack={handleHistoryBack}
+              onForward={handleHistoryForward}
+            />
+          ) : (
+            <EditableCodePanel language={codeLanguage} value={codeValue} onChange={setCodeValue} />
+          )}
           <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={handleClearTerminal} />
         </div>
         <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} />

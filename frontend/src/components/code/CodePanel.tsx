@@ -38,20 +38,22 @@ export function CodePanel({ state }: { state: CodeState }) {
       <div className="panel-header">
         <span className="panel-title">Code</span>
         <span className="filename-badge">{state.filename}</span>
-        <div className="mode-toggle">
-          <button
-            className={`mode-btn ${mode === 'source' ? 'active' : ''}`}
-            onClick={() => setMode('source')}
-          >
-            Source
-          </button>
-          <button
-            className={`mode-btn ${mode === 'diff' ? 'active' : ''}`}
-            onClick={() => setMode('diff')}
-          >
-            Diff
-          </button>
-        </div>
+        {state.hasDiff && (
+          <div className="mode-toggle">
+            <button
+              className={`mode-btn ${mode === 'source' ? 'active' : ''}`}
+              onClick={() => setMode('source')}
+            >
+              Source
+            </button>
+            <button
+              className={`mode-btn ${mode === 'diff' ? 'active' : ''}`}
+              onClick={() => setMode('diff')}
+            >
+              Diff
+            </button>
+          </div>
+        )}
       </div>
       <div className="code-scroll">
         {mode === 'source' ? (

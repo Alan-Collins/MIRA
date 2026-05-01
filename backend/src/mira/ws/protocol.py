@@ -79,10 +79,17 @@ class HistoryMessage(BaseModel):
     ts: str
 
 
+class CodeSnapshot(BaseModel):
+    language: Language
+    content: str
+    ts: str
+
+
 class HistorySnapshot(BaseModel):
     type: Literal["history_snapshot"] = "history_snapshot"
     conv_id: str
     messages: list[HistoryMessage]
+    code_history: list[CodeSnapshot] = []
 
 
 class ServerChatMessage(BaseModel):

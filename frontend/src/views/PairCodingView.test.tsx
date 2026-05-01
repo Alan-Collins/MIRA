@@ -108,7 +108,8 @@ describe('PairCodingView — routeState', () => {
   }) {
     const { PairCodingView } = await import('./PairCodingView');
     const result = render(<PairCodingView routeState={routeState} />);
-    await waitFor(() => screen.getByRole('textbox', { name: /code/i }));
+    // Navigator mode uses NavigatorCodePanel (no textarea); wait for the TopBar instead
+    await waitFor(() => screen.getByRole('button', { name: /start again/i }));
     return result;
   }
 
@@ -479,12 +480,13 @@ describe('PairCodingView — navigator mode', () => {
   async function renderInNavigatorMode() {
     const { PairCodingView } = await import('./PairCodingView');
     render(<PairCodingView routeState={{ convId: 'pair-nav-id', exerciseId: 1, mode: 'navigator' }} />);
-    await waitFor(() => screen.getByRole('textbox', { name: /code/i }));
+    // Navigator mode uses NavigatorCodePanel (no textarea); wait for the TopBar to appear
+    await waitFor(() => screen.getByRole('button', { name: /start again/i }));
   }
 
-  it('code panel textarea is readOnly in navigator mode', async () => {
+  it('navigator mode does not render an editable code textarea', async () => {
     await renderInNavigatorMode();
-    expect(screen.getByRole('textbox', { name: /code/i })).toHaveAttribute('readonly');
+    expect(screen.queryByRole('textbox', { name: /code/i })).toBeNull();
   });
 
   it('does not include code block in message sent in navigator mode', async () => {
@@ -586,5 +588,71 @@ describe('PairCodingView — allow_student_reset', () => {
     await renderWithReset(true);
     const btn = screen.getByRole('button', { name: /start again/i });
     expect(btn).not.toHaveAttribute('title');
+  });
+});
+
+describe('PairCodingView — navigator code history', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  async function renderInNavigatorMode() {
+    const { PairCodingView } = await import('./PairCodingView');
+    render(<PairCodingView routeState={{ convId: 'pair-nav-id', exerciseId: 1, mode: 'navigator' }} />);
+    await waitFor(() => screen.getByRole('button', { name: /start again/i }));
+  }
+
+  it('navigation arrows appear after two code updates arrive', async () => {
+    await renderInNavigatorMode();
+    injectMessage(makeCodeUpdate({ content: 'x = 1' }));
+    injectMessage(makeCodeUpdate({ content: 'x = 2' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /back/i })).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /forward/i })).toBeInTheDocument();
+  });
+
+  it('no navigation arrows after only one code update', async () => {
+    await renderInNavigatorMode();
+    injectMessage(makeCodeUpdate({ content: 'x = 1' }));
+    await waitFor(() => screen.getByText('Current'));
+    expect(screen.queryByRole('button', { name: /back/i })).toBeNull();
+  });
+
+  it('history_snapshot with code_history seeds navigation controls', async () => {
+    await renderInNavigatorMode();
+    injectMessage({
+      type: 'history_snapshot',
+      conv_id: 'pair-nav-id',
+      messages: [],
+      code_history: [
+        { language: 'python', content: 'x = 1', ts: '2024-01-01T00:00:00.000Z' },
+        { language: 'python', content: 'x = 2', ts: '2024-01-01T00:01:00.000Z' },
+      ],
+    } as any);
+    await waitFor(() => expect(screen.getByRole('button', { name: /back/i })).toBeInTheDocument());
+  });
+
+  it('new code_update while viewing history auto-advances to Current', async () => {
+    const user = userEvent.setup();
+    await renderInNavigatorMode();
+    injectMessage(makeCodeUpdate({ content: 'x = 1' }));
+    injectMessage(makeCodeUpdate({ content: 'x = 2' }));
+    await waitFor(() => screen.getByRole('button', { name: /back/i }));
+
+    // Navigate back to step 1
+    await user.click(screen.getByRole('button', { name: /back/i }));
+    await waitFor(() => expect(screen.getByText('Step 1 of 2')).toBeInTheDocument());
+
+    // New code arrives → should snap to Current
+    injectMessage(makeCodeUpdate({ content: 'x = 3' }));
+    await waitFor(() => expect(screen.getByText('Current')).toBeInTheDocument());
+  });
+
+  it('driver mode still renders an editable textarea', async () => {
+    const { PairCodingView } = await import('./PairCodingView');
+    render(<PairCodingView routeState={{ convId: 'pair-drv-id', exerciseId: 1, mode: 'driver' }} />);
+    await waitFor(() => screen.getByRole('textbox', { name: /code/i }));
+    expect(screen.getByRole('textbox', { name: /code/i })).toBeInTheDocument();
   });
 });

@@ -431,7 +431,7 @@ async def test_auto_greeting_sent_on_new_pair_session():
     msgs = await repo.list_messages("pair-abc")
     assert len(msgs) == 2
     assert msgs[0].role == "user"
-    assert msgs[0].content == "Hi. Let's begin."
+    assert msgs[0].content == "Hi."
     assert msgs[0].hidden is True
     assert msgs[1].role == "assistant"
     assert msgs[1].hidden is False

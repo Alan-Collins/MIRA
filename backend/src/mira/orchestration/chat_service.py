@@ -27,6 +27,7 @@ from ..storage.profile_repository import ProfileRepository
 from ..ws.connection_manager import ConnectionManager
 from ..ws.protocol import (
     CodeClear,
+    CodeSnapshot,
     CodeUpdate,
     DiffUpdate,
     ExerciseCreated,
@@ -269,6 +270,24 @@ class ChatService:
             self._session_preferred_name[conv_id] = preferred_name
 
         stored = await self._repo.list_messages(conv_id)
+
+        code_history: list[CodeSnapshot] = []
+        if kind == "pair_coder":
+            for m in stored:
+                if m.role != "assistant":
+                    continue
+                try:
+                    data = json.loads(m.content)
+                    code = data.get("code")
+                    if code and code.get("language") in ("python", "bash"):
+                        code_history.append(CodeSnapshot(
+                            language=code["language"],
+                            content=code["content"],
+                            ts=m.ts,
+                        ))
+                except (json.JSONDecodeError, AttributeError, KeyError, TypeError):
+                    pass
+
         snapshot = HistorySnapshot(
             conv_id=conv_id,
             messages=[
@@ -276,6 +295,7 @@ class ChatService:
                 for m in stored
                 if not m.hidden
             ],
+            code_history=code_history,
         )
         await ws.send_json(snapshot.model_dump())
 
