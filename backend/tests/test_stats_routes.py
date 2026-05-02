@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 def client(tmp_path: Path):
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
     os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-purposes-only"
+    os.environ["MIRA_ADMIN_PASSWORD"] = "StrongAdminPass1"
     os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
 
     from mira.config import get_settings
@@ -28,7 +29,7 @@ def client(tmp_path: Path):
 
 
 def _manager_token(client: TestClient) -> str:
-    resp = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    resp = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"})
     return resp.json()["token"]
 
 
@@ -47,7 +48,7 @@ def _seed_data(client: TestClient, token: str) -> dict:
     import asyncio
 
     async def _setup():
-        user = await user_repo.create_user("alice", "password123", "user")
+        user = await user_repo.create_user("alice", "securepass12345", "user")
         await repo.ensure_session("student-conv-1", kind="student", user_id=str(user.id))
         await repo.append_message("student-conv-1", "user", "hello")
         await repo.append_message("student-conv-1", "assistant", "hi there")

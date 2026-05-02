@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await repo.connect()
 
     user_repo = UserRepository(repo._conn)
-    await user_repo.initialize()
+    await user_repo.initialize(admin_password=settings.admin_password)
 
     exercise_repo = ExerciseRepository(repo._conn)
     config_repo = ConfigRepository(repo._conn)

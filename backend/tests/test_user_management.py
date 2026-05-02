@@ -13,6 +13,7 @@ def client(tmp_path: Path):
     import os
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
     os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-purposes-only"
+    os.environ["MIRA_ADMIN_PASSWORD"] = "StrongAdminPass1"
     os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
 
     from mira.config import get_settings
@@ -28,7 +29,7 @@ def client(tmp_path: Path):
 
 
 def manager_token(client: TestClient) -> str:
-    resp = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    resp = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"})
     return resp.json()["token"]
 
 
@@ -40,10 +41,10 @@ def create_user_headers(client: TestClient) -> dict:
     """Create a regular user and return auth headers for that user."""
     client.post(
         "/users",
-        json={"username": "testuser", "password": "testpass1", "role": "user"},
+        json={"username": "testuser", "password": "securepass12345", "role": "user"},
         headers=manager_headers(client),
     )
-    resp = client.post("/auth/login", json={"username": "testuser", "password": "testpass1"})
+    resp = client.post("/auth/login", json={"username": "testuser", "password": "securepass12345"})
     token = resp.json()["token"]
     return {"Authorization": f"Bearer {token}"}
 
@@ -55,8 +56,8 @@ def create_user_headers(client: TestClient) -> dict:
 def test_list_users_returns_all_users(client: TestClient):
     hdrs = manager_headers(client)
     # create a couple of users
-    client.post("/users", json={"username": "alice", "password": "password1", "role": "user"}, headers=hdrs)
-    client.post("/users", json={"username": "bob", "password": "password2", "role": "manager"}, headers=hdrs)
+    client.post("/users", json={"username": "alice", "password": "securepass12345", "role": "user"}, headers=hdrs)
+    client.post("/users", json={"username": "bob", "password": "securepass12345", "role": "manager"}, headers=hdrs)
 
     resp = client.get("/users", headers=hdrs)
     assert resp.status_code == 200
@@ -105,7 +106,7 @@ def test_create_user_success(client: TestClient):
     hdrs = manager_headers(client)
     resp = client.post(
         "/users",
-        json={"username": "newuser", "password": "securepass", "role": "user"},
+        json={"username": "newuser", "password": "securepass12345", "role": "user"},
         headers=hdrs,
     )
     assert resp.status_code == 201
@@ -121,7 +122,7 @@ def test_create_user_default_role_is_user(client: TestClient):
     hdrs = manager_headers(client)
     resp = client.post(
         "/users",
-        json={"username": "noroler", "password": "securepass"},
+        json={"username": "noroler", "password": "securepass12345"},
         headers=hdrs,
     )
     assert resp.status_code == 201
@@ -132,7 +133,7 @@ def test_create_user_can_set_manager_role(client: TestClient):
     hdrs = manager_headers(client)
     resp = client.post(
         "/users",
-        json={"username": "mgr2", "password": "securepass", "role": "manager"},
+        json={"username": "mgr2", "password": "securepass12345", "role": "manager"},
         headers=hdrs,
     )
     assert resp.status_code == 201
@@ -141,8 +142,8 @@ def test_create_user_can_set_manager_role(client: TestClient):
 
 def test_create_user_duplicate_returns_409(client: TestClient):
     hdrs = manager_headers(client)
-    client.post("/users", json={"username": "dupuser", "password": "password1"}, headers=hdrs)
-    resp = client.post("/users", json={"username": "dupuser", "password": "password2"}, headers=hdrs)
+    client.post("/users", json={"username": "dupuser", "password": "securepass12345"}, headers=hdrs)
+    resp = client.post("/users", json={"username": "dupuser", "password": "securepass12345"}, headers=hdrs)
     assert resp.status_code == 409
     assert "already taken" in resp.json()["detail"]
 
@@ -151,7 +152,7 @@ def test_create_user_short_username_returns_422(client: TestClient):
     hdrs = manager_headers(client)
     resp = client.post(
         "/users",
-        json={"username": "ab", "password": "securepass"},
+        json={"username": "ab", "password": "securepass12345"},
         headers=hdrs,
     )
     assert resp.status_code == 422
@@ -171,7 +172,7 @@ def test_create_user_invalid_username_chars_returns_422(client: TestClient):
     hdrs = manager_headers(client)
     resp = client.post(
         "/users",
-        json={"username": "bad user!", "password": "securepass"},
+        json={"username": "bad user!", "password": "securepass12345"},
         headers=hdrs,
     )
     assert resp.status_code == 422
@@ -181,7 +182,7 @@ def test_create_user_invalid_role_returns_422(client: TestClient):
     hdrs = manager_headers(client)
     resp = client.post(
         "/users",
-        json={"username": "validuser", "password": "securepass", "role": "admin"},
+        json={"username": "validuser", "password": "securepass12345", "role": "admin"},
         headers=hdrs,
     )
     assert resp.status_code == 422
@@ -191,14 +192,14 @@ def test_create_user_requires_manager_role(client: TestClient):
     hdrs = create_user_headers(client)
     resp = client.post(
         "/users",
-        json={"username": "anothernew", "password": "securepass"},
+        json={"username": "anothernew", "password": "securepass12345"},
         headers=hdrs,
     )
     assert resp.status_code == 403
 
 
 def test_create_user_requires_auth(client: TestClient):
-    resp = client.post("/users", json={"username": "noauth", "password": "securepass"})
+    resp = client.post("/users", json={"username": "noauth", "password": "securepass12345"})
     assert resp.status_code == 401
 
 
@@ -208,14 +209,14 @@ def test_create_user_requires_auth(client: TestClient):
 
 def test_delete_user_success(client: TestClient):
     hdrs = manager_headers(client)
-    client.post("/users", json={"username": "todelete", "password": "password1"}, headers=hdrs)
+    client.post("/users", json={"username": "todelete", "password": "securepass12345"}, headers=hdrs)
     resp = client.delete("/users/todelete", headers=hdrs)
     assert resp.status_code == 204
 
 
 def test_delete_user_removes_from_list(client: TestClient):
     hdrs = manager_headers(client)
-    client.post("/users", json={"username": "removeme", "password": "password1"}, headers=hdrs)
+    client.post("/users", json={"username": "removeme", "password": "securepass12345"}, headers=hdrs)
     client.delete("/users/removeme", headers=hdrs)
     users = client.get("/users", headers=hdrs).json()
     assert not any(u["username"] == "removeme" for u in users)

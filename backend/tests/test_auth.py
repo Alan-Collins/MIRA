@@ -76,12 +76,12 @@ async def sqlite_repo(tmp_path: Path):
 @pytest.fixture
 async def user_repo(sqlite_repo: SqliteRepository):
     repo = UserRepository(sqlite_repo._conn)
-    await repo.initialize()
+    await repo.initialize(admin_password="StrongAdminPass1")
     return repo
 
 
 async def test_user_repo_create_and_get(user_repo: UserRepository):
-    user = await user_repo.create_user("bob", "pass123", "user")
+    user = await user_repo.create_user("bob", "securepass12345", "user")
     assert user.username == "bob"
     assert user.role == "user"
     assert user.id is not None
@@ -97,8 +97,8 @@ async def test_user_repo_get_missing_returns_none(user_repo: UserRepository):
 
 
 async def test_user_repo_list_users(user_repo: UserRepository):
-    await user_repo.create_user("alice", "pw", "user")
-    await user_repo.create_user("charlie", "pw", "manager")
+    await user_repo.create_user("alice", "securepass12345", "user")
+    await user_repo.create_user("charlie", "securepass12345", "manager")
     users = await user_repo.list_users()
     usernames = {u.username for u in users}
     # admin seeded + alice + charlie
@@ -107,7 +107,7 @@ async def test_user_repo_list_users(user_repo: UserRepository):
 
 
 async def test_user_repo_update_role(user_repo: UserRepository):
-    user = await user_repo.create_user("dave", "pw", "user")
+    user = await user_repo.create_user("dave", "securepass12345", "user")
     await user_repo.update_role(user.id, "manager")
     updated = await user_repo.get_by_username("dave")
     assert updated is not None
@@ -122,21 +122,21 @@ async def test_user_repo_seeds_admin_on_initialize(user_repo: UserRepository):
 
 async def test_user_repo_initialize_idempotent(sqlite_repo: SqliteRepository):
     repo = UserRepository(sqlite_repo._conn)
-    await repo.initialize()
-    await repo.initialize()  # second call should not raise or duplicate
+    await repo.initialize(admin_password="StrongAdminPass1")
+    await repo.initialize()  # second call without password should not raise or duplicate
     users = await repo.list_users()
     admin_count = sum(1 for u in users if u.username == "admin")
     assert admin_count == 1
 
 
 async def test_user_repo_preferred_name_defaults_none(user_repo: UserRepository):
-    user = await user_repo.create_user("carol", "pw", "user")
+    user = await user_repo.create_user("carol", "securepass12345", "user")
     assert user.preferred_name is None
     assert await user_repo.get_preferred_name(user.id) is None
 
 
 async def test_user_repo_update_preferred_name(user_repo: UserRepository):
-    user = await user_repo.create_user("dave2", "pw", "user")
+    user = await user_repo.create_user("dave2", "securepass12345", "user")
     await user_repo.update_preferred_name(user.id, "Dave")
     fetched = await user_repo.get_by_username("dave2")
     assert fetched is not None
@@ -145,7 +145,7 @@ async def test_user_repo_update_preferred_name(user_repo: UserRepository):
 
 
 async def test_user_repo_update_preferred_name_to_none_clears_it(user_repo: UserRepository):
-    user = await user_repo.create_user("eve", "pw", "user")
+    user = await user_repo.create_user("eve", "securepass12345", "user")
     await user_repo.update_preferred_name(user.id, "Eve")
     await user_repo.update_preferred_name(user.id, None)
     assert await user_repo.get_preferred_name(user.id) is None
@@ -155,11 +155,15 @@ async def test_user_repo_update_preferred_name_to_none_clears_it(user_repo: User
 # HTTP endpoints
 # ---------------------------------------------------------------------------
 
+TEST_ADMIN_PASSWORD = "StrongAdminPass1"
+
+
 @pytest.fixture
 def client(tmp_path: Path):
     import os
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
     os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-purposes-only"
+    os.environ["MIRA_ADMIN_PASSWORD"] = TEST_ADMIN_PASSWORD
     os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
 
     from mira.config import get_settings
@@ -175,7 +179,7 @@ def client(tmp_path: Path):
 
 
 def test_login_success(client: TestClient):
-    resp = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    resp = client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
     assert resp.status_code == 200
     data = resp.json()
     assert "token" in data
@@ -193,7 +197,7 @@ def test_login_unknown_user(client: TestClient):
 
 
 def test_auth_me_valid_token(client: TestClient):
-    login = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    login = client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
     token = login.json()["token"]
     resp = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
@@ -204,7 +208,7 @@ def test_auth_me_valid_token(client: TestClient):
 
 
 def test_patch_me_sets_preferred_name(client: TestClient):
-    login = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    login = client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
     token = login.json()["token"]
     resp = client.patch(
         "/auth/me",
@@ -216,7 +220,7 @@ def test_patch_me_sets_preferred_name(client: TestClient):
 
 
 def test_patch_me_empty_string_clears_preferred_name(client: TestClient):
-    login = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    login = client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
     token = login.json()["token"]
     client.patch("/auth/me", json={"preferred_name": "Al"}, headers={"Authorization": f"Bearer {token}"})
     resp = client.patch("/auth/me", json={"preferred_name": ""}, headers={"Authorization": f"Bearer {token}"})
@@ -225,7 +229,7 @@ def test_patch_me_empty_string_clears_preferred_name(client: TestClient):
 
 
 def test_get_me_reflects_updated_preferred_name(client: TestClient):
-    login = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    login = client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
     token = login.json()["token"]
     client.patch("/auth/me", json={"preferred_name": "Al"}, headers={"Authorization": f"Bearer {token}"})
     resp = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
@@ -259,7 +263,7 @@ def test_websocket_rejected_with_invalid_token(client: TestClient):
 
 
 def test_websocket_accepted_with_valid_token(client: TestClient):
-    login = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    login = client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
     token = login.json()["token"]
     # Should connect without raising (we close immediately after)
     with client.websocket_connect(f"/ws?token={token}"):

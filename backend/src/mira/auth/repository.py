@@ -26,8 +26,12 @@ class UserRepository:
     def __init__(self, conn: aiosqlite.Connection) -> None:
         self._conn = conn
 
-    async def initialize(self) -> None:
-        """Create the users table and seed the default admin account."""
+    async def initialize(self, admin_password: str | None = None) -> None:
+        """Create the users table and seed the default admin account.
+
+        admin_password is required only when no admin row exists yet (first run).
+        On subsequent startups the argument is ignored.
+        """
         await self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -49,7 +53,13 @@ class UserRepository:
             pass  # column already exists
         existing = await self.get_by_username("admin")
         if existing is None:
-            await self.create_user("admin", "changeme", "manager")
+            if not admin_password or len(admin_password) < 12:
+                raise RuntimeError(
+                    "MIRA_ADMIN_PASSWORD must be set on first run to create the admin account "
+                    "(minimum 12 characters). Set it in your .env file. "
+                    "On subsequent startups this variable is not required."
+                )
+            await self.create_user("admin", admin_password, "manager")
 
     async def get_by_username(self, username: str) -> User | None:
         async with self._conn.execute(
@@ -85,6 +95,8 @@ class UserRepository:
         await self._conn.commit()
 
     async def create_user(self, username: str, password: str, role: str) -> User:
+        if len(password) < 12:
+            raise ValueError("Password must be at least 12 characters")
         hashed = hash_password(password)
         created_at = _now_iso()
         async with self._conn.execute(

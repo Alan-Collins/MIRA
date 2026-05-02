@@ -68,3 +68,12 @@ CREATE TABLE IF NOT EXISTS session_summaries (
 
 CREATE INDEX IF NOT EXISTS idx_session_summaries_user_persona
     ON session_summaries(user_id, persona_name);
+
+CREATE TABLE IF NOT EXISTS registration_tokens (
+    token       TEXT PRIMARY KEY,
+    created_by  INTEGER NOT NULL REFERENCES users(id),
+    role        TEXT NOT NULL CHECK (role IN ('user', 'manager')),
+    expires_at  TEXT NOT NULL,
+    used_at     TEXT,
+    created_at  TEXT NOT NULL
+);

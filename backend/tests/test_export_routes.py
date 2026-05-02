@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 def client(tmp_path: Path):
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
     os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-purposes-only"
+    os.environ["MIRA_ADMIN_PASSWORD"] = "StrongAdminPass1"
     os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
 
     from mira.config import get_settings
@@ -31,7 +32,7 @@ def client(tmp_path: Path):
 
 
 def _manager_token(client: TestClient) -> str:
-    resp = client.post("/auth/login", json={"username": "admin", "password": "changeme"})
+    resp = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"})
     assert resp.status_code == 200
     return resp.json()["token"]
 

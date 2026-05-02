@@ -98,6 +98,25 @@ Any attacker could forge arbitrary JWTs offline and gain full access.
 
 **Tests: 389 backend passing (19 pre-existing failures on this branch, unrelated to this change)**
 
+### Default admin password & minimum password length (security fix, Issue 3)
+
+**Problem**: Fresh installs seeded a hardcoded `admin`/`changeme` account. No minimum password length enforced anywhere.
+
+**Backend**
+- `config.py` — added `admin_password: str | None` field (`MIRA_ADMIN_PASSWORD` env var)
+- `auth/repository.py` — `initialize(admin_password)`: raises `RuntimeError` on first run if password is missing or < 12 chars; the check is skipped if admin already exists. `create_user()`: raises `ValueError` if password is < 12 characters
+- `auth/routes.py` — `ChangePasswordRequest.new_password_min_length` raised from 8 to 12 characters
+- `auth/user_routes.py` — `CreateUserRequest.validate_password` raised from 8 to 12 characters
+- `server.py` — passes `settings.admin_password` to `user_repo.initialize()`
+- `storage/schema.sql` — added `registration_tokens` table (schema groundwork for future one-time registration token flow; no routes implemented)
+- `.env.example` — documents `MIRA_ADMIN_PASSWORD` with generation hint
+
+**Tests**
+- `tests/test_admin_password.py` — 6 new TDD tests: `initialize()` requires password on first run, enforces 12-char minimum, succeeds with strong password, skips check when admin exists; `create_user()` rejects < 12 chars, accepts exactly 12
+- Updated 9 test fixture files: added `MIRA_ADMIN_PASSWORD` env var to all `client` fixtures; replaced `"changeme"` with `"StrongAdminPass1"`; replaced all short user passwords (< 12 chars) with `"securepass12345"` or `"securepass12345"` throughout
+
+**Tests: 395 backend passing (19 pre-existing failures on this branch, unrelated to this change)**
+
 ## Current task 🔄
 
 None — session complete.
@@ -107,4 +126,4 @@ None — session complete.
 - Try out the four personality variants and tune if needed
 - Consider adding CSS for the inline preferred-name edit field in the user management table
 - Address pre-existing test failures in `test_auto_title.py`, `test_chat_service_mentor.py`, `test_mentor_exercise_tools.py`, `test_exercise_session_lifecycle.py`
-- See `docs/open_questions.md` for other unresolved design decisions
+- See `.scratch/open_questions.md` for other unresolved design decisions

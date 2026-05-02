@@ -29,6 +29,7 @@ class Settings(BaseSettings):
                 "Generate one with: python3 -c \"import secrets; print(secrets.token_hex(32))\""
             )
         return v
+    admin_password: str | None = Field(default=None, alias="MIRA_ADMIN_PASSWORD")
     model: str = Field(default="claude-haiku-4-5", alias="MIRA_MODEL")
     db_path: Path = Field(default=Path("mira.sqlite"), alias="MIRA_DB_PATH")
     host: str = Field(default="localhost", alias="MIRA_HOST")
