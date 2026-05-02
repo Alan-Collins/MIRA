@@ -174,13 +174,33 @@ Isolation is enforced by network, memory, PID, and user controls; the overlay la
 
 **Tests: 374 backend passing + 15 Docker-specific tests (9 runner + 6 pool)**
 
+### Docker socket security (Issue 4d)
+
+**Problem**: The Docker socket (`/var/run/docker.sock`) grants full Docker API access (host-root
+equivalent). A container escape or bug in MIRA's runner code could allow an attacker to run
+privileged containers or mount host filesystems.
+
+**Changes**
+- `execution/docker_runner.py` — added `logger.info("docker runner connecting to: %s", ...)` in
+  `__init__` so the effective socket is visible in startup logs
+- `backend/.env.example` — documented all Docker settings (`MIRA_DOCKER_IMAGE`, pool/queue tuning)
+  and added a commented `DOCKER_HOST` block explaining both mitigation options:
+  - **Rootless Docker (recommended):** `DOCKER_HOST=unix:///run/user/1000/docker.sock` — daemon
+    runs as non-root so container escapes cannot escalate to host root; setup via
+    `dockerd-rootless-setuptool.sh install`
+  - **Socket proxy (fallback):** `DOCKER_HOST=tcp://127.0.0.1:2375` — `tecnativa/docker-socket-proxy`
+    whitelists only the API calls MIRA needs (`CONTAINERS=1 POST=1 IMAGES=1`)
+- `.scratch/open_questions.md` — marked Docker socket security as resolved, noted both options
+
+No automated tests required (operational configuration only). No code logic changed.
+
+**Tests: 374 backend passing (unchanged)**
+
 ## Current task 🔄
 
 None — session complete.
 
 ## Next tasks 📋
-
-- Issue 4d (next Docker sub-task, if planned)
 - Try out the four personality variants and tune if needed
 - Consider adding CSS for the inline preferred-name edit field in the user management table
 - Address pre-existing test failures in `test_auto_title.py`, `test_chat_service_mentor.py`, `test_mentor_exercise_tools.py`, `test_exercise_session_lifecycle.py`

@@ -54,6 +54,8 @@ class DockerCodeRunner:
         self._client = (
             docker.DockerClient(base_url=docker_host) if docker_host else docker.from_env()
         )
+        effective_host = docker_host or "default (system socket)"
+        logger.info("docker runner connecting to: %s", effective_host)
         self._pool: asyncio.Queue = asyncio.Queue()
         self._waiters = 0
         self._waiters_lock = asyncio.Lock()
