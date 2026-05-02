@@ -194,7 +194,7 @@ class FakeLLMWithToolCall:
         self.complete = AsyncMock(return_value=reply)
 
     async def complete_with_tools(self, *, system, messages, tools, tool_executor,
-                                   model=None, max_tokens=None, cache=False):
+                                   model=None, max_tokens=None, cache=False, **kwargs):
         await tool_executor(self.tool_name, self.tool_input)
         return self.reply
 
@@ -254,7 +254,7 @@ async def test_mentor_standalone_forwards_manager_prompt() -> None:
             self.complete = AsyncMock(return_value="done")
 
         async def complete_with_tools(self, *, system, messages, tools, tool_executor,
-                                       model=None, max_tokens=None, cache=False):
+                                       model=None, max_tokens=None, cache=False, **kwargs):
             await tool_executor("create_exercise", {
                 "kind": "ta_office_hours",
                 "title": "Recursion Practice",
@@ -305,7 +305,7 @@ async def test_mentor_standalone_tool_error_returns_gracefully() -> None:
             self.complete = AsyncMock(return_value="fallback")
 
         async def complete_with_tools(self, *, system, messages, tools, tool_executor,
-                                       model=None, max_tokens=None, cache=False):
+                                       model=None, max_tokens=None, cache=False, **kwargs):
             self.tool_result = await tool_executor("create_exercise", {"kind": "ta_office_hours", "title": "Fail"})
             return "I couldn't create the exercise due to an error."
 
@@ -362,7 +362,7 @@ class FakeLLMCallingSetStudentName:
         self.complete = AsyncMock(return_value="Got it!")
 
     async def complete_with_tools(self, *, system, messages, tools, tool_executor,
-                                   model=None, max_tokens=None, cache=False):
+                                   model=None, max_tokens=None, cache=False, **kwargs):
         await tool_executor("set_student_name", {"name": self.name})
         return "Got it!"
 

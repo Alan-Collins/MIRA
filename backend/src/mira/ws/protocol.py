@@ -151,6 +151,12 @@ class ExerciseCreated(BaseModel):
     kind: str
 
 
+class RateLimitedMessage(BaseModel):
+    type: Literal["rate_limited"] = "rate_limited"
+    reason: Literal["too_fast", "daily_cap"] = "too_fast"
+    retry_after_seconds: float | None = None
+
+
 ServerMessage = Annotated[
     Union[
         HistorySnapshot,
@@ -163,6 +169,7 @@ ServerMessage = Annotated[
         SystemMessage,
         ExerciseReset,
         ExerciseCreated,
+        RateLimitedMessage,
     ],
     Field(discriminator="type"),
 ]

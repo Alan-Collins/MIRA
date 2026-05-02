@@ -127,6 +127,12 @@ export interface ExerciseCreated {
   kind: string;
 }
 
+export interface RateLimitedMessage {
+  type: 'rate_limited';
+  reason: 'too_fast' | 'daily_cap';
+  retry_after_seconds: number | null;
+}
+
 export type ServerMessage =
   | HistorySnapshot
   | ServerChatMessage
@@ -137,4 +143,5 @@ export type ServerMessage =
   | CodeClear
   | SystemMessage
   | ExerciseReset
-  | ExerciseCreated;
+  | ExerciseCreated
+  | RateLimitedMessage;

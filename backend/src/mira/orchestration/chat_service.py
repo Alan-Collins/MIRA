@@ -25,6 +25,7 @@ from ..storage.config_repository import ConfigRepository
 from ..storage.exercise_repository import Exercise, ExerciseRepository
 from ..storage.profile_repository import ProfileRepository
 from ..ws.connection_manager import ConnectionManager
+from ..llm.anthropic_client import DailyCapExceededError
 from ..ws.protocol import (
     CodeClear,
     CodeSnapshot,
@@ -33,6 +34,7 @@ from ..ws.protocol import (
     ExerciseCreated,
     HistoryMessage,
     HistorySnapshot,
+    RateLimitedMessage,
     ServerChatMessage,
     SystemMessage,
     TerminalClear,
@@ -363,7 +365,14 @@ class ChatService:
         self._session_exercise.pop(conv_id, None)
         # TODO(step7-roadmap): trigger summary job here.
 
-    async def on_chat_message(self, *, conv_id: str, content: str, user_id: str | None = None) -> None:
+    async def on_chat_message(
+        self,
+        *,
+        conv_id: str,
+        content: str,
+        user_id: str | None = None,
+        numeric_user_id: int | None = None,
+    ) -> None:
         if not await self._require_owner(conv_id, user_id):
             return
         kind = kind_for_conv_id(conv_id)
@@ -373,6 +382,26 @@ class ChatService:
             for m in await self._repo.list_messages(conv_id)
         ]
 
+        try:
+            await self._dispatch_llm(
+                conv_id=conv_id,
+                kind=kind,
+                history=history,
+                user_id=user_id,
+                numeric_user_id=numeric_user_id,
+            )
+        except DailyCapExceededError:
+            await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
+
+    async def _dispatch_llm(
+        self,
+        *,
+        conv_id: str,
+        kind: str,
+        history: list[dict],
+        user_id: str | None,
+        numeric_user_id: int | None,
+    ) -> None:
         if kind == "student":
             persona = self._personas.resolve(conv_id)
             exercise = self._session_exercise.get(conv_id)
@@ -386,6 +415,7 @@ class ChatService:
                 model=await self._model_for("student_model"),
                 max_tokens=await self._max_tokens(),
                 cache=True,
+                user_id=numeric_user_id,
             )
             await self._repo.append_message(conv_id, "assistant", raw)
             await self._handle_student_reply(conv_id, raw)
@@ -409,6 +439,7 @@ class ChatService:
                 model=await self._model_for("pair_coder_model"),
                 max_tokens=await self._max_tokens(),
                 cache=True,
+                user_id=numeric_user_id,
             )
             await self._repo.append_message(conv_id, "assistant", raw)
             await self._handle_pair_reply(conv_id, mode, raw)
@@ -427,6 +458,7 @@ class ChatService:
                 model=await self._model_for("mentor_model"),
                 max_tokens=await self._max_tokens(),
                 cache=True,
+                user_id=numeric_user_id,
             )
             await self._repo.append_message(conv_id, "assistant", reply)
             await self._broadcast(
@@ -551,6 +583,7 @@ class ChatService:
                 model=await self._model_for("mentor_model"),
                 max_tokens=await self._max_tokens(),
                 cache=True,
+                user_id=numeric_user_id,
             )
             await self._repo.append_message(conv_id, "assistant", reply)
             await self._broadcast(

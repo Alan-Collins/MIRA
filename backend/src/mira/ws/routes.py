@@ -8,9 +8,24 @@ import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from ..auth.tokens import decode_access_token
+from ..ws import rate_limiter
+from ..ws.protocol import RateLimitedMessage
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+MIN_INTERVAL_DEFAULT = 3.0
+
+
+async def _get_min_interval(app: object) -> float:
+    try:
+        config_repo = app.state.config_repo  # type: ignore[attr-defined]
+        val = await config_repo.get("ws_min_message_interval")
+        if val is not None:
+            return float(val)
+    except Exception:
+        pass
+    return MIN_INTERVAL_DEFAULT
 
 
 @router.websocket("/ws")
@@ -27,7 +42,19 @@ async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
     try:
         while True:
             raw = await ws.receive_json()
-            conv_id = await handler.dispatch(ws, raw, user_id=user.username)
+            msg_type = raw.get("type") if isinstance(raw, dict) else None
+            if msg_type in ("chat_message", "run_code"):
+                min_interval = await _get_min_interval(ws.app)
+                allowed, retry_after = rate_limiter.check_and_update(user.id, min_interval)
+                if not allowed:
+                    await ws.send_text(
+                        RateLimitedMessage(
+                            reason="too_fast",
+                            retry_after_seconds=retry_after,
+                        ).model_dump_json()
+                    )
+                    continue
+            conv_id = await handler.dispatch(ws, raw, user_id=user.username, numeric_user_id=user.id)
             if conv_id is not None:
                 joined.add(conv_id)
     except WebSocketDisconnect:

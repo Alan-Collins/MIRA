@@ -21,3 +21,12 @@ def _reset_backoff_state():
     reset_for_testing()
     yield
     reset_for_testing()
+
+
+@pytest.fixture(autouse=True)
+def _reset_ws_rate_limit_state():
+    """Reset per-user WebSocket rate limit timestamps before and after every test."""
+    from mira.ws.rate_limiter import reset_for_testing
+    reset_for_testing()
+    yield
+    reset_for_testing()

@@ -61,6 +61,13 @@ export function MentorStandaloneView() {
       case 'system':
         history.appendSystem(msg.content);
         break;
+      case 'rate_limited':
+        history.appendSystem(
+          msg.reason === 'daily_cap'
+            ? "You've reached your daily usage limit. Access resets at midnight UTC."
+            : 'Please wait a moment before sending another message.'
+        );
+        break;
       case 'exercise_created': {
         const kindKey = `${NEW_EXERCISE_BADGE_KEY}:${msg.kind}`;
         const prev = parseInt(localStorage.getItem(kindKey) ?? '0', 10);

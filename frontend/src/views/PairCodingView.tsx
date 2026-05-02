@@ -140,6 +140,13 @@ export function PairCodingView({ routeState }: Props) {
       case 'exercise_reset':
         setShowResetModal(true);
         break;
+      case 'rate_limited':
+        appendSystem(
+          msg.reason === 'daily_cap'
+            ? "You've reached your daily usage limit. Access resets at midnight UTC."
+            : 'Please wait a moment before sending another message.'
+        );
+        break;
     }
   }, [convId, seedFromHistory, appendPeer, appendSystem]);
 

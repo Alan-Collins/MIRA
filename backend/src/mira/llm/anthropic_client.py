@@ -4,10 +4,22 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
 from anthropic import AsyncAnthropic
 
+if TYPE_CHECKING:
+    from ..storage.config_repository import ConfigRepository
+    from ..storage.usage_repository import UsageRepository
+
 logger = logging.getLogger(__name__)
+
+MAX_TOOL_ITERATIONS_DEFAULT = 10
+
+
+class DailyCapExceededError(Exception):
+    """Raised when a user has exhausted their daily token budget."""
 
 
 class AnthropicClient:
@@ -18,10 +30,55 @@ class AnthropicClient:
     caller gets back a complete, well-formed string.
     """
 
-    def __init__(self, *, api_key: str, model: str, max_tokens: int = 1024) -> None:
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model: str,
+        max_tokens: int = 1024,
+        config_repo: "ConfigRepository | None" = None,
+        usage_repo: "UsageRepository | None" = None,
+    ) -> None:
         self._client = AsyncAnthropic(api_key=api_key)
         self._model = model
         self._max_tokens = max_tokens
+        self._config_repo = config_repo
+        self._usage_repo = usage_repo
+
+    # ---- Config helpers ----------------------------------------------------
+
+    async def _get_config_int(self, key: str, default: int) -> int:
+        if self._config_repo is None:
+            return default
+        val = await self._config_repo.get(key)
+        if val is None:
+            return default
+        try:
+            return int(val)
+        except ValueError:
+            return default
+
+    # ---- Usage helpers (Layer C) -------------------------------------------
+
+    async def _is_over_cap(self, user_id: int) -> bool:
+        if self._usage_repo is None:
+            return False
+        today = datetime.now(timezone.utc).date().isoformat()
+        inp, out = await self._usage_repo.get_usage(user_id, today)
+        input_cap = await self._get_config_int("daily_input_token_cap", 200_000)
+        output_cap = await self._get_config_int("daily_output_token_cap", 50_000)
+        return inp >= input_cap or out >= output_cap
+
+    async def _record_usage(self, user_id: int, response: object) -> None:
+        if self._usage_repo is None:
+            return
+        usage = response.usage  # type: ignore[attr-defined]
+        today = datetime.now(timezone.utc).date().isoformat()
+        await self._usage_repo.increment_usage(
+            user_id, today, usage.input_tokens, usage.output_tokens
+        )
+
+    # ---- Public API --------------------------------------------------------
 
     async def complete(
         self,
@@ -32,7 +89,11 @@ class AnthropicClient:
         model: str | None = None,
         max_tokens: int | None = None,
         cache: bool = False,
+        user_id: int | None = None,
     ) -> str:
+        if user_id is not None and await self._is_over_cap(user_id):
+            raise DailyCapExceededError()
+
         kwargs: dict = {}
         if output_config is not None:
             kwargs["output_config"] = output_config
@@ -46,6 +107,9 @@ class AnthropicClient:
             messages=messages,
             **kwargs,
         )
+
+        if user_id is not None:
+            await self._record_usage(user_id, response)
 
         return "".join(
             block.text for block in response.content if getattr(block, "type", None) == "text"
@@ -61,13 +125,28 @@ class AnthropicClient:
         model: str | None = None,
         max_tokens: int | None = None,
         cache: bool = False,
+        user_id: int | None = None,
     ) -> str:
         """Complete with tool use support, executing tools until a final text response."""
+        max_iterations = await self._get_config_int(
+            "tool_use_loop_cap", MAX_TOOL_ITERATIONS_DEFAULT
+        )
         kwargs: dict = {}
         if cache:
             kwargs["cache_control"] = {"type": "ephemeral"}
         msgs = list(messages)
+        iterations = 0
+        last_text = ""
+
         while True:
+            if user_id is not None and await self._is_over_cap(user_id):
+                raise DailyCapExceededError()
+
+            iterations += 1
+            if iterations > max_iterations:
+                logger.warning("tool-use loop cap reached (%d iterations)", max_iterations)
+                return (last_text or "") + "\n\n[Response truncated: tool-use loop safety limit reached]"
+
             response = await self._client.messages.create(
                 model=model or self._model,
                 max_tokens=max_tokens or self._max_tokens,
@@ -77,11 +156,18 @@ class AnthropicClient:
                 **kwargs,
             )
 
+            if user_id is not None:
+                await self._record_usage(user_id, response)
+
             tool_use_blocks = [b for b in response.content if getattr(b, "type", None) == "tool_use"]
             if not tool_use_blocks:
                 return "".join(
                     b.text for b in response.content if getattr(b, "type", None) == "text"
                 )
+
+            last_text = "".join(
+                b.text for b in response.content if getattr(b, "type", None) == "text"
+            )
 
             tool_results = []
             for block in tool_use_blocks:

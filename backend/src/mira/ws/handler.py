@@ -33,7 +33,13 @@ class WSHandler:
         self._chat = chat_service
         self._conns = conn_manager
 
-    async def dispatch(self, ws: Any, raw: dict[str, Any], user_id: str | None = None) -> str | None:
+    async def dispatch(
+        self,
+        ws: Any,
+        raw: dict[str, Any],
+        user_id: str | None = None,
+        numeric_user_id: int | None = None,
+    ) -> str | None:
         """Route one incoming frame. Returns the conv_id the socket joined, if any."""
         msg = CLIENT_MESSAGE.validate_python(raw)
 
@@ -52,7 +58,12 @@ class WSHandler:
             return msg.conv_id
 
         if isinstance(msg, ClientChatMessage):
-            await self._chat.on_chat_message(conv_id=msg.conv_id, content=msg.content, user_id=user_id)
+            await self._chat.on_chat_message(
+                conv_id=msg.conv_id,
+                content=msg.content,
+                user_id=user_id,
+                numeric_user_id=numeric_user_id,
+            )
             return None
 
         if isinstance(msg, ChatCleared):

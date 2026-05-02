@@ -38,6 +38,7 @@ from .storage.config_repository import ConfigRepository
 from .storage.exercise_repository import ExerciseRepository
 from .storage.profile_repository import ProfileRepository
 from .storage.sqlite import SqliteRepository
+from .storage.usage_repository import UsageRepository
 from .summarization.summarizer import Summarizer
 from .ws.connection_manager import ConnectionManager
 from .ws.handler import WSHandler
@@ -64,8 +65,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     exercise_repo = ExerciseRepository(repo._conn)
     config_repo = ConfigRepository(repo._conn)
     profile_repo = ProfileRepository(repo._conn)
+    usage_repo = UsageRepository(repo._conn)
 
-    llm = AnthropicClient(api_key=settings.anthropic_api_key, model=settings.model)
+    llm = AnthropicClient(
+        api_key=settings.anthropic_api_key,
+        model=settings.model,
+        config_repo=config_repo,
+        usage_repo=usage_repo,
+    )
     summarizer = Summarizer(llm=llm, profile_repo=profile_repo, prompts_dir=settings.prompts_dir)
 
     try:

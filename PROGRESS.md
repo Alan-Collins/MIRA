@@ -228,12 +228,48 @@ test thousands of passwords per hour against any known username; bcrypt slowness
 
 **Tests: 441 backend passing (4 new, rest pre-existing; Docker tests pass in isolation)**
 
+### WebSocket rate limiting and daily spend cap (Issue 6)
+
+**Problem**: Every chat message triggers one or more Anthropic API calls with no throttle on
+message frequency, no limit on the tool-use loop iteration count, and no daily per-user spend cap.
+
+**Layer A — Per-user inter-message floor**
+- `ws/rate_limiter.py` — new module: `check_and_update(user_id, min_interval)` returns `(allowed, retry_after)`; module-level `OrderedDict` with 10,000-entry LRU cap; `reset_for_testing()` helper
+- `ws/routes.py` — checks rate limit for `chat_message` and `run_code` frames before dispatch; sends `RateLimitedMessage(reason="too_fast", retry_after_seconds=...)` and `continue`s the loop on throttle; reads `ws_min_message_interval` from `system_config` (default 3.0 s); threads `numeric_user_id=user.id` (integer) to handler
+- `ws/handler.py` — `dispatch()` accepts new `numeric_user_id: int | None` kwarg and threads it to `on_chat_message()`
+- `tests/conftest.py` — added `_reset_ws_rate_limit_state` autouse fixture
+
+**Layer B — Per-turn LLM call cap**
+- `llm/anthropic_client.py` — `complete_with_tools()` now reads `tool_use_loop_cap` from `system_config` (default 10); terminates loop after `max_iterations` with truncation notice in response text; logs a warning at cap
+
+**Layer C — Per-user daily spend cap**
+- `storage/schema.sql` — added `llm_usage (user_id INTEGER FK, date TEXT, input_tokens, output_tokens, PRIMARY KEY(user_id, date))`
+- `storage/usage_repository.py` — new `UsageRepository`: `increment_usage()` (upsert), `get_usage()` (returns (0,0) if absent)
+- `llm/anthropic_client.py` — constructor accepts `config_repo` and `usage_repo`; `_is_over_cap()` checks `daily_input_token_cap` / `daily_output_token_cap` from config; `_record_usage()` increments after each API response; both `complete()` and `complete_with_tools()` accept `user_id: int | None`; raises `DailyCapExceededError` when over cap (skipped when `user_id` is None)
+- `orchestration/chat_service.py` — `on_chat_message()` accepts `numeric_user_id`; passes it to all LLM calls; catches `DailyCapExceededError` and broadcasts `RateLimitedMessage(reason="daily_cap")` to the conv_id
+- `server.py` — `UsageRepository` wired into `AnthropicClient` constructor
+
+**Protocol + config**
+- `ws/protocol.py` — added `RateLimitedMessage(type, reason, retry_after_seconds)` to `ServerMessage` union
+- `frontend/src/lib/protocol.ts` — mirrored `RateLimitedMessage` interface
+- `frontend/src/views/MainView.tsx`, `PairCodingView.tsx`, `MentorStandaloneView.tsx` — handle `rate_limited` messages with friendly `appendSystem()` notices for `too_fast` and `daily_cap` reasons
+- `storage/config_repository.py` — added four new defaults: `ws_min_message_interval=3.0`, `daily_input_token_cap=200000`, `daily_output_token_cap=50000`, `tool_use_loop_cap=10`
+
+**Tests** (14 new):
+- `tests/test_ws_rate_limit.py` — 5 tests: too-fast rejection, allowed after interval, per-user isolation, LRU eviction, route-level `rate_limited` frame emitted
+- `tests/test_daily_cap.py` — 9 tests: input/output cap blocks call, usage incremented after call, no tracking without user_id, cap not enforced without user_id, tool loop cap terminates at 3 iterations, default cap is 10
+
+**Caveats**
+- `_last_message` is process-local; multi-instance deployments can bypass via parallel connections
+- Daily cap is checked before each call — a single call can overshoot the cap by one call's tokens
+
+**Tests: 97 directly-affected tests passing (16 new)**
+
 ## Current task 🔄
 
 None — session complete.
 
 ## Next tasks 📋
+- Issue 19: Whitelist and validate the new config keys (`ws_min_message_interval`, `daily_input_token_cap`, `daily_output_token_cap`, `tool_use_loop_cap`) in the config endpoint
 - Try out the four personality variants and tune if needed
-- Consider adding CSS for the inline preferred-name edit field in the user management table
-- Address pre-existing test failures in `test_auto_title.py`, `test_chat_service_mentor.py`, `test_mentor_exercise_tools.py`, `test_exercise_session_lifecycle.py`
 - See `.scratch/open_questions.md` for other unresolved design decisions
