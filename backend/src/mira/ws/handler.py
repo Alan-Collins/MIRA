@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 from ..orchestration.chat_service import ChatService
+from ..personas.registry import kind_for_conv_id
 from .connection_manager import ConnectionManager
 from .protocol import (
     CLIENT_MESSAGE,
@@ -16,6 +17,7 @@ from .protocol import (
     EndSession,
     JoinMessage,
     RunCodeRequest,
+    SystemMessage,
 )
 
 logger = logging.getLogger(__name__)
@@ -58,6 +60,13 @@ class WSHandler:
             return None
 
         if isinstance(msg, RunCodeRequest):
+            if kind_for_conv_id(msg.conv_id) != "pair_coder":
+                await ws.send_json(
+                    SystemMessage(content="Code execution is not available in this session type.").model_dump()
+                )
+                return None
+            # TODO: also reject navigator-mode pair_coder sessions (requires DB lookup for mode field;
+            # deferred until Docker sandboxing in Issue 4b/4c makes misfired runs safe)
             await self._chat.on_run_code(
                 conv_id=msg.conv_id,
                 language=msg.code.language,

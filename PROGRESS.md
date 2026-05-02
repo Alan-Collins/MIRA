@@ -117,6 +117,24 @@ Any attacker could forge arbitrary JWTs offline and gain full access.
 
 **Tests: 395 backend passing (19 pre-existing failures on this branch, unrelated to this change)**
 
+### Gate `run_code` frames by conversation kind (security fix, Issue 4a)
+
+**Problem**: Any authenticated WebSocket client could send `run_code` frames regardless of
+conversation kind, triggering subprocess code execution in sessions that should never run code
+(student TA office hours, mentor popup, mentor standalone).
+
+**Backend**
+- `ws/handler.py` — `RunCodeRequest` dispatch now calls `kind_for_conv_id()` first; rejects with
+  a `SystemMessage("Code execution is not available in this session type.")` for any kind other
+  than `pair_coder`; imports `kind_for_conv_id` from `personas/registry` and `SystemMessage` from
+  `ws/protocol`
+- Left a TODO comment for navigator-mode gating (requires DB lookup for `mode` field; deferred to
+  Issue 4b/4c Docker sandboxing work)
+- `tests/test_run_code_gate.py` — 6 new TDD tests: rejected in student/mentor-standalone/mentor-popup,
+  allowed in pair-coder, system message content verified, no spurious system message when allowed
+
+**Tests: 374 backend passing**
+
 ## Current task 🔄
 
 None — session complete.
