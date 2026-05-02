@@ -265,6 +265,22 @@ message frequency, no limit on the tool-use loop iteration count, and no daily p
 
 **Tests: 97 directly-affected tests passing (16 new)**
 
+### Authentication timing side-channel fix (Issue 7)
+
+**Problem**: `authenticate()` returned immediately on a missing username (no bcrypt call), while a
+wrong-password attempt ran bcrypt (~150–300 ms). An attacker could measure this difference to
+enumerate valid usernames without triggering per-account lockout.
+
+**Backend**
+- `auth/repository.py` — added module-level `_DUMMY_HASH: str = hash_password("dummy-timing-constant-value-not-a-real-password")` computed once at import time; updated `authenticate()` to call `verify_password(password, _DUMMY_HASH)` (result discarded) on a username miss, burning the same time as a real verification
+- `tests/test_auth.py` — 4 new TDD tests: `test_authenticate_nonexistent_user_calls_verify` (mocks `verify_password`, asserts called once with `_DUMMY_HASH`), `test_authenticate_nonexistent_user_returns_none`, `test_authenticate_wrong_password_still_returns_none`, `test_authenticate_correct_password_returns_user`
+
+**Caveats**: bcrypt timing varies with system load; a sophisticated attacker with many samples and
+statistical methods can still distinguish the two paths. This eliminates the obvious first-order
+difference only.
+
+**Tests: 374 backend passing**
+
 ## Current task 🔄
 
 None — session complete.

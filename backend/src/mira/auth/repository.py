@@ -10,6 +10,8 @@ import aiosqlite
 from .models import User
 from .password import hash_password, verify_password
 
+_DUMMY_HASH: str = hash_password("dummy-timing-constant-value-not-a-real-password")
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -110,6 +112,7 @@ class UserRepository:
     async def authenticate(self, username: str, password: str) -> User | None:
         result = await self.get_by_username_with_hash(username)
         if result is None:
+            verify_password(password, _DUMMY_HASH)  # constant-time dummy; result discarded
             return None
         user, hashed = result
         if not verify_password(password, hashed):

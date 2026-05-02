@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 from mira.auth.password import hash_password, verify_password
 from mira.auth.tokens import create_access_token, decode_access_token
 from mira.auth.models import User
-from mira.auth.repository import UserRepository
+from mira.auth.repository import UserRepository, _DUMMY_HASH
 from mira.storage.sqlite import SqliteRepository
 
 
@@ -127,6 +128,31 @@ async def test_user_repo_initialize_idempotent(sqlite_repo: SqliteRepository):
     users = await repo.list_users()
     admin_count = sum(1 for u in users if u.username == "admin")
     assert admin_count == 1
+
+
+async def test_authenticate_nonexistent_user_calls_verify(user_repo: UserRepository):
+    with patch("mira.auth.repository.verify_password", return_value=False) as mock_verify:
+        result = await user_repo.authenticate("nonexistent", "anypassword")
+    assert result is None
+    mock_verify.assert_called_once_with("anypassword", _DUMMY_HASH)
+
+
+async def test_authenticate_nonexistent_user_returns_none(user_repo: UserRepository):
+    result = await user_repo.authenticate("nonexistent", "anypassword")
+    assert result is None
+
+
+async def test_authenticate_wrong_password_still_returns_none(user_repo: UserRepository):
+    await user_repo.create_user("testuser", "correctpassword123", "user")
+    result = await user_repo.authenticate("testuser", "wrongpassword")
+    assert result is None
+
+
+async def test_authenticate_correct_password_returns_user(user_repo: UserRepository):
+    await user_repo.create_user("testuser2", "correctpassword123", "user")
+    result = await user_repo.authenticate("testuser2", "correctpassword123")
+    assert result is not None
+    assert result.username == "testuser2"
 
 
 async def test_user_repo_preferred_name_defaults_none(user_repo: UserRepository):
