@@ -31,10 +31,13 @@ class AnthropicClient:
         output_config: dict | None = None,
         model: str | None = None,
         max_tokens: int | None = None,
+        cache: bool = False,
     ) -> str:
         kwargs: dict = {}
         if output_config is not None:
             kwargs["output_config"] = output_config
+        if cache:
+            kwargs["cache_control"] = {"type": "ephemeral"}
 
         response = await self._client.messages.create(
             model=model or self._model,
@@ -57,8 +60,12 @@ class AnthropicClient:
         tool_executor: Callable[[str, dict], Awaitable[str]],
         model: str | None = None,
         max_tokens: int | None = None,
+        cache: bool = False,
     ) -> str:
         """Complete with tool use support, executing tools until a final text response."""
+        kwargs: dict = {}
+        if cache:
+            kwargs["cache_control"] = {"type": "ephemeral"}
         msgs = list(messages)
         while True:
             response = await self._client.messages.create(
@@ -67,6 +74,7 @@ class AnthropicClient:
                 system=system,
                 messages=msgs,
                 tools=tools,
+                **kwargs,
             )
 
             tool_use_blocks = [b for b in response.content if getattr(b, "type", None) == "tool_use"]

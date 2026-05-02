@@ -101,7 +101,7 @@ class FakeLLMCapturingToolResult:
         self.complete = AsyncMock(return_value="ok")
 
     async def complete_with_tools(self, *, system, messages, tools, tool_executor,
-                                   model=None, max_tokens=None) -> str:
+                                   model=None, max_tokens=None, cache=False) -> str:
         self.tool_result = await tool_executor(self.tool_name, self.tool_input)
         return "ok"
 

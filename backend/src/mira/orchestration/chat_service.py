@@ -385,6 +385,7 @@ class ChatService:
                 output_config=STUDENT_OUTPUT_CONFIG,
                 model=await self._model_for("student_model"),
                 max_tokens=await self._max_tokens(),
+                cache=True,
             )
             await self._repo.append_message(conv_id, "assistant", raw)
             await self._handle_student_reply(conv_id, raw)
@@ -407,6 +408,7 @@ class ChatService:
                 output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
                 model=await self._model_for("pair_coder_model"),
                 max_tokens=await self._max_tokens(),
+                cache=True,
             )
             await self._repo.append_message(conv_id, "assistant", raw)
             await self._handle_pair_reply(conv_id, mode, raw)
@@ -424,6 +426,7 @@ class ChatService:
                 system=system, messages=history,
                 model=await self._model_for("mentor_model"),
                 max_tokens=await self._max_tokens(),
+                cache=True,
             )
             await self._repo.append_message(conv_id, "assistant", reply)
             await self._broadcast(
@@ -547,6 +550,7 @@ class ChatService:
                 tool_executor=_exercise_tool_executor,
                 model=await self._model_for("mentor_model"),
                 max_tokens=await self._max_tokens(),
+                cache=True,
             )
             await self._repo.append_message(conv_id, "assistant", reply)
             await self._broadcast(
@@ -726,6 +730,7 @@ class ChatService:
             output_config=STUDENT_OUTPUT_CONFIG,
             model=await self._model_for("student_model"),
             max_tokens=await self._max_tokens(),
+            cache=True,
         )
         await self._repo.append_message(conv_id, "assistant", raw)
         await self._handle_student_reply(conv_id, raw)
@@ -751,6 +756,7 @@ class ChatService:
             output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
             model=await self._model_for("pair_coder_model"),
             max_tokens=await self._max_tokens(),
+            cache=True,
         )
         await self._repo.append_message(conv_id, "assistant", raw)
         await self._handle_pair_reply(conv_id, mode, raw)
@@ -810,6 +816,7 @@ class ChatService:
             tool_executor=_tool_executor,
             model=await self._model_for("mentor_model"),
             max_tokens=await self._max_tokens(),
+            cache=True,
         )
         await self._repo.append_message(conv_id, "assistant", reply)
         await self._broadcast(
