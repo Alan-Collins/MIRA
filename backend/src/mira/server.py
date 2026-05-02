@@ -21,7 +21,7 @@ from .auth.user_routes import router as user_router
 from .config import get_settings
 from .conversations.routes import router as conversations_router
 from .export.routes import router as export_router
-from .execution.subprocess_runner import SubprocessRunner
+from .execution.docker_runner import DockerCodeRunner
 from .exercise.routes import router as exercise_router
 from .llm.anthropic_client import AnthropicClient
 from .logging_setup import configure_logging
@@ -65,11 +65,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     llm = AnthropicClient(api_key=settings.anthropic_api_key, model=settings.model)
     summarizer = Summarizer(llm=llm, profile_repo=profile_repo, prompts_dir=settings.prompts_dir)
 
+    try:
+        runner = DockerCodeRunner(
+            image=settings.docker_runner_image,
+            docker_host=settings.docker_host,
+        )
+        runner._client.images.get(settings.docker_runner_image)
+        logger.info("using Docker code runner with image %s", settings.docker_runner_image)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Docker code runner unavailable: {exc}. "
+            "Build the runner image with: docker build -t mira-runner:1 backend/docker/mira-runner/"
+        ) from exc
+
     conn_manager = ConnectionManager()
     chat_service = ChatService(
         repo=repo,
         llm=llm,
-        runner=SubprocessRunner(),
+        runner=runner,
         prompt_loader=PromptLoader(settings.prompts_dir),
         personas=build_default_registry(),
         conn_manager=conn_manager,

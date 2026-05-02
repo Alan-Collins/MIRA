@@ -135,6 +135,35 @@ conversation kind, triggering subprocess code execution in sessions that should 
 
 **Tests: 374 backend passing**
 
+### Docker-based code runner (Issue 4b)
+
+**Problem**: Subprocess runner executes user code directly on the host with no network isolation,
+memory limits, or process isolation — any code submitted via pair_coder runs as the backend user.
+
+**Backend**
+- `backend/docker/mira-runner/Dockerfile` — minimal `python:3.12-slim` + bash image, runs as nobody
+- `backend/src/mira/execution/docker_runner.py` — `DockerCodeRunner`: one container per execution;
+  `network_disabled=True`, `mem_limit=64m`, `nano_cpus=0.5`, `pids_limit=32`, `user=nobody`;
+  script injected via `put_archive` into stopped container overlay, then start/wait/logs/remove;
+  12 s timeout via `container.wait(timeout=12)` + `container.kill()` on exception;
+  runs blocking Docker calls in a `ThreadPoolExecutor` to keep the async event loop free
+- `config.py` — added `docker_runner_image` (`MIRA_DOCKER_IMAGE`, default `mira-runner:1`) and
+  `docker_host` (`DOCKER_HOST`, default None) settings
+- `server.py` — replaced `SubprocessRunner` with `DockerCodeRunner`; fails fast at startup if
+  Docker is unavailable or the image is not built (no silent subprocess fallback)
+- `pyproject.toml` — added `docker` SDK dependency
+
+**Note on `read_only=True`**: The Docker daemon rejects `PUT /archive` for read-only containers
+at the API level (`daemon/archive.go`) regardless of tmpfs mounts, so `read_only=True` is omitted.
+Isolation is enforced by network, memory, PID, and user controls; the overlay layer is ephemeral.
+
+**Tests**
+- `tests/test_docker_runner.py` — 9 tests (require Docker + `mira-runner:1` image; auto-skipped otherwise):
+  Python exec, Bash exec, stdout/stderr separation, unsupported language, timeout, no-network,
+  memory limit, container cleanup after run, container cleanup after timeout
+
+**Tests: 374 backend passing + 9 Docker-specific tests**
+
 ## Current task 🔄
 
 None — session complete.
