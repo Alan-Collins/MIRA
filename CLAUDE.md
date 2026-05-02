@@ -100,8 +100,8 @@ All planned roadmap items are implemented (335 backend tests, 394 frontend tests
 - Claude tool-use loop in `AnthropicClient.complete_with_tools()` (used by mentor standalone for exercise creation)
 
 **Not yet implemented (future work):**
-- Docker-based code execution (currently subprocess; see `docs/open_questions.md`)
-- See `docs/open_questions.md` for other unresolved design decisions (container strategy, summary compression, SLM vs LLM trade-offs, etc.)
+- Docker-based code execution (currently subprocess; see `.scratch/open_questions.md`)
+- See `.scratch/open_questions.md` for other unresolved design decisions (container strategy, summary compression, SLM vs LLM trade-offs, etc.)
 
 See `docs/plan.md` for the original design spec.
 
