@@ -164,12 +164,23 @@ Isolation is enforced by network, memory, PID, and user controls; the overlay la
 
 **Tests: 374 backend passing + 9 Docker-specific tests**
 
+### Pre-warmed container pool (Issue 4c)
+
+- `config.py` — added `docker_pool_size` (`MIRA_DOCKER_POOL_SIZE`, default 3), `docker_queue_max` (`MIRA_DOCKER_QUEUE_MAX`, default 8), `docker_queue_timeout` (`MIRA_DOCKER_QUEUE_TIMEOUT`, default 5.0)
+- `execution/docker_runner.py` — full refactor: `DockerCodeRunner` now maintains a pool of idle created-but-not-started containers; `start()` reaps orphans and fills pool; `stop()` drains and removes all idle containers; `_acquire_container()` enforces queue depth limit (`queue_max`) and wait timeout (`queue_timeout`); after each run a replacement container is created asynchronously via `asyncio.create_task(_add_to_pool())`; falls back to on-demand creation when `start()` has not been called (e.g. in unit tests bypassing lifespan); idle containers use `command=["sh", "/tmp/run.sh"]` and have the script injected at run time via `put_archive`
+- `server.py` — lifespan now calls `await runner.start()` after wiring services and `await runner.stop()` during shutdown; passes pool config fields from settings to constructor
+- `orchestration/chat_service.py` — `_handle_code_emission` detects "code runner busy" in runner result and broadcasts a `SystemMessage` to the client instead of a terminal output line
+- `tests/test_docker_pool.py` — 6 new Docker-gated tests: `test_pool_fills_on_startup`, `test_orphan_reap_on_startup`, `test_pool_replenishes_after_run`, `test_queue_full_returns_error`, `test_pool_drains_on_shutdown`, `test_used_container_not_reused`
+
+**Tests: 374 backend passing + 15 Docker-specific tests (9 runner + 6 pool)**
+
 ## Current task 🔄
 
 None — session complete.
 
 ## Next tasks 📋
 
+- Issue 4d (next Docker sub-task, if planned)
 - Try out the four personality variants and tune if needed
 - Consider adding CSS for the inline preferred-name edit field in the user management table
 - Address pre-existing test failures in `test_auto_title.py`, `test_chat_service_mentor.py`, `test_mentor_exercise_tools.py`, `test_exercise_session_lifecycle.py`

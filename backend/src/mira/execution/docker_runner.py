@@ -1,14 +1,17 @@
-"""Docker-based code runner: one container per execution, no network, memory-capped.
+"""Docker-based code runner: pre-warmed container pool, one container per execution.
 
 Build the runner image before starting the backend:
     docker build -t mira-runner:1 backend/docker/mira-runner/
 
-Strategy: inject the script into the container's overlay via put_archive before
-starting it, then start/wait/logs/remove. The read-only rootfs flag is omitted
-because the Docker daemon rejects put_archive for read-only containers at the
-API level (daemon/archive.go). Isolation is enforced by network_disabled,
-mem_limit, pids_limit, and running as nobody — the overlay layer is ephemeral
-and discarded on container removal.
+Strategy: maintain a pool of idle created-but-not-started containers. On each
+run request, acquire one container from the pool, inject the script via
+put_archive, start the container, collect output, then destroy it. A
+replacement is created asynchronously to keep the pool full.
+
+The read-only rootfs flag is omitted because the Docker daemon rejects
+put_archive for read-only containers at the API level (daemon/archive.go).
+Isolation is enforced by network_disabled, mem_limit, pids_limit, and running
+as nobody.
 """
 
 from __future__ import annotations
@@ -36,60 +39,169 @@ _executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="docker-runner"
 
 
 class DockerCodeRunner:
-    def __init__(self, image: str, docker_host: str | None = None) -> None:
+    def __init__(
+        self,
+        image: str,
+        pool_size: int = 3,
+        queue_max: int = 8,
+        queue_timeout: float = 5.0,
+        docker_host: str | None = None,
+    ) -> None:
         self._image = image
+        self._pool_size = pool_size
+        self._queue_max = queue_max
+        self._queue_timeout = queue_timeout
         self._client = (
             docker.DockerClient(base_url=docker_host) if docker_host else docker.from_env()
         )
+        self._pool: asyncio.Queue = asyncio.Queue()
+        self._waiters = 0
+        self._waiters_lock = asyncio.Lock()
+        self._started = False
 
-    async def run(self, script: str, language: str, args: str = "") -> RunResult:
-        if language not in _INTERPRETER:
-            return RunResult(stdout="", stderr=f"Unsupported language: {language}", exit_code=1)
+    async def start(self) -> None:
+        """Reap orphaned containers from prior crashes, then fill the idle pool."""
+        await asyncio.get_event_loop().run_in_executor(None, self._reap_orphans)
+        self._started = True
+        await asyncio.gather(*[self._add_to_pool() for _ in range(self._pool_size)])
+        logger.info("docker pool ready with %d containers", self._pool.qsize())
 
-        interpreter = _INTERPRETER[language]
-        script_name = f"script{_SUFFIX[language]}"
-        cmd = [interpreter, f"/tmp/{script_name}"] + (args.split() if args.strip() else [])
-
-        try:
-            loop = asyncio.get_event_loop()
-            return await loop.run_in_executor(
-                _executor, self._run_sync, script, script_name, cmd
+    async def stop(self) -> None:
+        """Drain and remove all idle containers from the pool."""
+        while not self._pool.empty():
+            try:
+                container = self._pool.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            await asyncio.get_event_loop().run_in_executor(
+                None, lambda c=container: c.remove(force=True)
             )
-        except Exception as exc:
-            logger.error("docker runner error: %s", exc)
-            return RunResult(stdout="", stderr=f"Runner error: {exc}", exit_code=1)
+        logger.info("docker pool shut down")
 
-    def _run_sync(self, code: str, script_name: str, command: list[str]) -> RunResult:
-        """Synchronous container run — called from the thread pool executor.
-
-        Injects the script into the stopped container's overlay via put_archive,
-        then starts the container and waits for it to exit.
-        """
-        container = None
+    def _reap_orphans(self) -> None:
+        """Remove containers with the mira-runner label left from previous crashes."""
         try:
-            container = self._client.containers.create(
+            orphans = self._client.containers.list(
+                all=True, filters={"label": f"{_MIRA_LABEL}=1"}
+            )
+            for c in orphans:
+                try:
+                    c.remove(force=True)
+                    logger.info("reaped orphan container %s", c.short_id)
+                except Exception:
+                    pass
+        except Exception as exc:
+            logger.warning("orphan reap failed: %s", exc)
+
+    async def _create_idle_container(self):
+        """Create one idle (not yet started) container in the thread pool."""
+        def _sync():
+            return self._client.containers.create(
                 self._image,
-                command=command,
+                command=["sh", "/tmp/run.sh"],
                 network_disabled=True,
                 mem_limit="64m",
-                nano_cpus=500_000_000,  # 0.5 CPUs
+                nano_cpus=500_000_000,
                 pids_limit=32,
                 labels={_MIRA_LABEL: "1"},
                 user="nobody",
                 detach=True,
             )
+        return await asyncio.get_event_loop().run_in_executor(None, _sync)
 
+    async def _add_to_pool(self) -> None:
+        try:
+            container = await self._create_idle_container()
+            await self._pool.put(container)
+        except Exception as exc:
+            logger.error("failed to add container to pool: %s", exc)
+
+    async def _acquire_container(self):
+        """Return an idle container, respecting queue_max and queue_timeout."""
+        async with self._waiters_lock:
+            if self._waiters >= self._queue_max:
+                raise RuntimeError("code runner busy — queue full")
+            self._waiters += 1
+        try:
+            # Fast path: pool already has a container.
+            try:
+                return self._pool.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+
+            if not self._started:
+                # Degraded mode (e.g. tests that skip lifespan): create on-demand.
+                return await self._create_idle_container()
+
+            try:
+                return await asyncio.wait_for(
+                    self._pool.get(), timeout=self._queue_timeout
+                )
+            except asyncio.TimeoutError:
+                raise RuntimeError("code runner busy — queue full")
+        finally:
+            async with self._waiters_lock:
+                self._waiters -= 1
+
+    async def run(self, script: str, language: str, args: str = "") -> RunResult:
+        if language not in _INTERPRETER:
+            return RunResult(stdout="", stderr=f"Unsupported language: {language}", exit_code=1)
+
+        try:
+            container = await self._acquire_container()
+        except RuntimeError as exc:
+            return RunResult(stdout="", stderr=str(exc), exit_code=1)
+
+        if self._started:
+            asyncio.create_task(self._add_to_pool())
+
+        interpreter = _INTERPRETER[language]
+        script_name = f"script{_SUFFIX[language]}"
+        cmd_args = args.split() if args.strip() else []
+
+        try:
+            loop = asyncio.get_event_loop()
+            return await loop.run_in_executor(
+                _executor,
+                self._run_in_container,
+                container, script, script_name, interpreter, cmd_args,
+            )
+        except Exception as exc:
+            logger.error("docker runner error: %s", exc)
+            return RunResult(stdout="", stderr=f"Runner error: {exc}", exit_code=1)
+
+    def _run_in_container(
+        self,
+        container,
+        code: str,
+        script_name: str,
+        interpreter: str,
+        args: list[str],
+    ) -> RunResult:
+        """Inject script, start container, collect output. Always removes container."""
+        try:
             buf = io.BytesIO()
             with tarfile.open(fileobj=buf, mode="w") as tar:
-                data = code.encode()
-                info = tarfile.TarInfo(name=script_name)
-                info.size = len(data)
-                info.mode = 0o755
-                tar.addfile(info, io.BytesIO(data))
+                script_data = code.encode()
+                script_info = tarfile.TarInfo(name=script_name)
+                script_info.size = len(script_data)
+                script_info.mode = 0o755
+                tar.addfile(script_info, io.BytesIO(script_data))
+
+                run_sh = f"#!/bin/sh\nexec {interpreter} /tmp/{script_name}"
+                if args:
+                    run_sh += " " + " ".join(args)
+                run_sh += "\n"
+                run_sh_data = run_sh.encode()
+                run_sh_info = tarfile.TarInfo(name="run.sh")
+                run_sh_info.size = len(run_sh_data)
+                run_sh_info.mode = 0o755
+                tar.addfile(run_sh_info, io.BytesIO(run_sh_data))
+
             buf.seek(0)
             container.put_archive("/tmp", buf)
-
             container.start()
+
             try:
                 result = container.wait(timeout=_TIMEOUT_S)
             except Exception:
@@ -104,8 +216,7 @@ class DockerCodeRunner:
             logger.error("docker runner error: %s", exc)
             return RunResult(stdout="", stderr=f"Runner error: {exc}", exit_code=1)
         finally:
-            if container is not None:
-                try:
-                    container.remove(force=True)
-                except docker.errors.NotFound:
-                    pass
+            try:
+                container.remove(force=True)
+            except docker.errors.NotFound:
+                pass

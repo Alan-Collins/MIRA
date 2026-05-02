@@ -34,6 +34,7 @@ from ..ws.protocol import (
     HistoryMessage,
     HistorySnapshot,
     ServerChatMessage,
+    SystemMessage,
     TerminalClear,
     TerminalLine,
     TerminalOutput,
@@ -669,6 +670,14 @@ class ChatService:
         )
 
         result = await self._runner.run(content, language, args)
+        if result.exit_code != 0 and "code runner busy" in result.stderr:
+            await self._broadcast(
+                conv_id,
+                SystemMessage(
+                    content="The code runner is currently busy. Please try again in a moment."
+                ),
+            )
+            return
         interpreter = "python3" if language == "python" else "bash"
         stdin_line = f"{interpreter} {filename} {args}".rstrip()
         lines = [TerminalLine(stream="stdin", text=stdin_line)]

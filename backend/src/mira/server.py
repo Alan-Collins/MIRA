@@ -69,6 +69,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         runner = DockerCodeRunner(
             image=settings.docker_runner_image,
             docker_host=settings.docker_host,
+            pool_size=settings.docker_pool_size,
+            queue_max=settings.docker_queue_max,
+            queue_timeout=settings.docker_queue_timeout,
         )
         runner._client.images.get(settings.docker_runner_image)
         logger.info("using Docker code runner with image %s", settings.docker_runner_image)
@@ -105,9 +108,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.conn_manager = conn_manager
     app.state.ws_handler = ws_handler
 
+    await runner.start()
+
     try:
         yield
     finally:
+        await runner.stop()
         await repo.close()
 
 
