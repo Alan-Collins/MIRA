@@ -80,6 +80,24 @@ belonging to other users by guessing conv_ids. Conv_ids were client-generated vi
 
 **Tests: 374 backend passing, 452 frontend passing**
 
+### Reject weak JWT secret at startup (security fix)
+
+**Problem**: `MIRA_JWT_SECRET` defaulted to `"change-me-in-production"` — a publicly known string.
+Any attacker could forge arbitrary JWTs offline and gain full access.
+
+**Backend**
+- `config.py` — added `@field_validator("jwt_secret")` that raises `ValidationError` at startup
+  if the secret equals the default placeholder or is fewer than 32 characters; error message
+  includes the `secrets.token_hex(32)` generation command
+- `.env.example` — replaced default placeholder with `<paste-generated-value-here>` and generation instruction
+- `.env` — updated with a freshly generated 64-hex-char secret (gitignored)
+- `tests/test_settings_validation.py` — 5 new tests: default rejected, too-short rejected,
+  empty rejected, exactly-32 accepted, longer-than-32 accepted
+- 11 test fixture files — bumped test secret from 28-char `"test-secret-for-testing-only"`
+  to 37-char `"test-secret-for-testing-purposes-only"` to satisfy the new minimum
+
+**Tests: 389 backend passing (19 pre-existing failures on this branch, unrelated to this change)**
+
 ## Current task 🔄
 
 None — session complete.
@@ -88,4 +106,5 @@ None — session complete.
 
 - Try out the four personality variants and tune if needed
 - Consider adding CSS for the inline preferred-name edit field in the user management table
+- Address pre-existing test failures in `test_auto_title.py`, `test_chat_service_mentor.py`, `test_mentor_exercise_tools.py`, `test_exercise_session_lifecycle.py`
 - See `docs/open_questions.md` for other unresolved design decisions
