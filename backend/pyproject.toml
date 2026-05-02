@@ -13,6 +13,7 @@ dependencies = [
     "bcrypt",
     "python-jose[cryptography]",
     "docker>=7.1.0",
+    "slowapi>=0.1.9",
 ]
 
 [build-system]

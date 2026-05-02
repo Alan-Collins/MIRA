@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator
 
+from ..rate_limit import limiter
+from .backoff import get_backoff_delay, record_failure, record_success
 from .middleware import require_auth
 from .models import User
 from .password import hash_password, verify_password
@@ -51,11 +55,19 @@ class MeDetailResponse(BaseModel):
 
 
 @router.post("/login", response_model=LoginResponse)
+@limiter.limit("10/minute")
 async def login(body: LoginRequest, request: Request) -> LoginResponse:
+    delay = get_backoff_delay(body.username)
+    if delay > 0:
+        await asyncio.sleep(delay)
+
     user_repo = request.app.state.user_repo
     user = await user_repo.authenticate(body.username, body.password)
     if user is None:
+        record_failure(body.username)
         raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    record_success(body.username)
     token = create_access_token(user)
     return LoginResponse(token=token, role=user.role)
 

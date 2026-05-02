@@ -196,6 +196,38 @@ No automated tests required (operational configuration only). No code logic chan
 
 **Tests: 374 backend passing (unchanged)**
 
+### Login rate limiting and per-username backoff (Issue 5)
+
+**Problem**: `POST /auth/login` accepted unlimited attempts with no throttling. An attacker could
+test thousands of passwords per hour against any known username; bcrypt slowness alone is insufficient.
+
+**Backend**
+- `pyproject.toml` — added `slowapi>=0.1.9` dependency
+- `src/mira/rate_limit.py` — new module: module-level `Limiter(key_func=get_remote_address)`
+  singleton; `reset_for_testing()` helper for test fixtures
+- `src/mira/auth/backoff.py` — new module: per-username exponential backoff;
+  `_BACKOFF_DELAYS = [0,0,0,0,0,2,4,8,16,30]` (indexed by consecutive failure count, seconds);
+  `get_backoff_delay()`, `record_failure()`, `record_success()`, `reset_for_testing()`
+- `src/mira/server.py` — `create_app()` adds `SlowAPIMiddleware`, wires `app.state.limiter`,
+  and registers `_rate_limit_exceeded_handler` for HTTP 429 responses
+- `src/mira/auth/routes.py` — login endpoint decorated with `@limiter.limit("10/minute")`;
+  applies backoff delay (before auth) and records failure/success
+- `tests/conftest.py` — two new `autouse=True` fixtures that reset rate-limit counters and
+  backoff state before/after every test to prevent inter-test interference
+- `tests/test_login_rate_limit.py` — 4 new TDD tests: 429 after 10 attempts, backoff delay
+  ≥1.5 s after 5 failures, backoff resets on success, valid login still works
+
+**Key implementation notes**
+- `SlowAPIMiddleware` is required (not decorator-only): FastAPI 0.136 + slowapi 0.1.9 enforce
+  per-route limits via `async_wrapper`; the middleware handles the `RateLimitExceeded` → 429
+  conversion in the request pipeline
+- Unique usernames used in warm-up requests for the rate-limit test: backoff delays (2–30 s) on
+  repeated failures for a single username would otherwise consume the 1-minute window and cause
+  the counter to reset before request 11 arrives
+- In-memory storage only; see `.scratch/open_questions.md` for Redis scaling caveat
+
+**Tests: 441 backend passing (4 new, rest pre-existing; Docker tests pass in isolation)**
+
 ## Current task 🔄
 
 None — session complete.
