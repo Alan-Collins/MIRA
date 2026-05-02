@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,6 +18,17 @@ class Settings(BaseSettings):
 
     anthropic_api_key: str = Field(alias="ANTHROPIC_API_KEY")
     jwt_secret: str = Field(default="change-me-in-production", alias="MIRA_JWT_SECRET")
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def jwt_secret_must_be_strong(cls, v: str) -> str:
+        if v == "change-me-in-production" or len(v) < 32:
+            raise ValueError(
+                "MIRA_JWT_SECRET must be set to a strong random value "
+                "(minimum 32 characters, not the default placeholder). "
+                "Generate one with: python3 -c \"import secrets; print(secrets.token_hex(32))\""
+            )
+        return v
     model: str = Field(default="claude-haiku-4-5", alias="MIRA_MODEL")
     db_path: Path = Field(default=Path("mira.sqlite"), alias="MIRA_DB_PATH")
     host: str = Field(default="localhost", alias="MIRA_HOST")

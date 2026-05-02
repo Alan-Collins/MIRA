@@ -159,7 +159,7 @@ async def test_user_repo_update_preferred_name_to_none_clears_it(user_repo: User
 def client(tmp_path: Path):
     import os
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
-    os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-only"
+    os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-purposes-only"
     os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
 
     from mira.config import get_settings
