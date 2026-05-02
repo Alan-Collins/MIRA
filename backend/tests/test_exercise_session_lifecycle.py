@@ -137,6 +137,10 @@ def test_session_count_excludes_archived_sessions(client: TestClient):
         ws.send_json({"type": "join", "conv_id": "office_hours-archived", "is_popup": False})
         ws.receive_json()  # history_snapshot
         ws.send_json({"type": "archive_session", "conv_id": "office_hours-archived", "reason": "test"})
+        # Re-join to flush the event loop: the server processes messages in order,
+        # so when history_snapshot arrives the archive DB write has already committed.
+        ws.send_json({"type": "join", "conv_id": "office_hours-archived", "is_popup": False})
+        ws.receive_json()  # history_snapshot — synchronisation point
 
     resp = client.get(
         f"/exercises/{ex['id']}/session-count",

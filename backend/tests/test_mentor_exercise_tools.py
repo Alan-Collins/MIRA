@@ -33,6 +33,9 @@ class FakeRepo:
     async def get_session(self, conv_id):
         return self._sessions.get(conv_id)
 
+    async def get_session_owner(self, conv_id):
+        return None
+
     async def list_messages(self, conv_id):
         return list(self._messages.get(conv_id, []))
 
@@ -241,7 +244,7 @@ async def test_get_exercise_summary_fallback_when_no_summary(tmp_path) -> None:
         user_id="99",
         ws=ws,
     )
-    await service.on_chat_message(conv_id="mentor-standalone-fallback2", content="tell me about the exercise")
+    await service.on_chat_message(conv_id="mentor-standalone-fallback2", content="tell me about the exercise", user_id="99")
 
     result = llm.tool_result
     assert result is not None

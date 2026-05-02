@@ -48,6 +48,9 @@ class FakeRepo:
     async def get_session(self, conv_id):
         return self._sessions.get(conv_id)
 
+    async def get_session_owner(self, conv_id):
+        return None
+
     async def list_messages(self, conv_id):
         return list(self._messages.get(conv_id, []))
 
