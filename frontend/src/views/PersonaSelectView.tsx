@@ -24,8 +24,8 @@ export function PersonaSelectView({ exercise }: Props) {
     ? exercise.persona_names.split('\n').map((n) => n.trim()).filter(Boolean)
     : [];
 
-  function handlePersonaClick(topicIndex: number) {
-    const convId = getOrCreateConvIdForPersona(exercise.id, topicIndex, exercise.updated_at);
+  async function handlePersonaClick(topicIndex: number) {
+    const convId = await getOrCreateConvIdForPersona(exercise.id, topicIndex, exercise.updated_at);
     navigate('ta-office-hours', {
       exerciseId: exercise.id,
       topicIndex,

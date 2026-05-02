@@ -66,10 +66,10 @@ export function MainView({ routeState }: Props) {
 
   useEffect(() => {
     if (hasRouteConvId) return;
-    fetchActiveExercise().then((ex) => {
+    fetchActiveExercise().then(async (ex) => {
       if (!ex) { setLoadState('no-exercise'); return; }
       const wasUpdated = exerciseWasUpdatedSinceLastSession('ta_office_hours', ex);
-      const cid = getOrCreateConvId('ta_office_hours', ex);
+      const cid = await getOrCreateConvId('ta_office_hours', ex);
       setConvId(cid);
       setExercise(ex);
       if (wasUpdated) setShowUpdateBanner(true);
@@ -164,7 +164,7 @@ export function MainView({ routeState }: Props) {
     send({ type: 'archive_session', conv_id: convId, reason: 'student_reset' });
     const freshEx = await fetchActiveExercise();
     if (!freshEx) return;
-    const newConvId = freshConvId('ta_office_hours', freshEx);
+    const newConvId = await freshConvId('ta_office_hours', freshEx);
     setConvId(newConvId);
     setExercise(freshEx);
     history.clear();
@@ -178,7 +178,7 @@ export function MainView({ routeState }: Props) {
   const handleStartNewSession = async () => {
     const freshEx = await fetchActiveExercise();
     if (!freshEx) return;
-    const newConvId = freshConvId('ta_office_hours', freshEx);
+    const newConvId = await freshConvId('ta_office_hours', freshEx);
     setConvId(newConvId);
     setExercise(freshEx);
     setShowResetModal(false);
@@ -188,8 +188,8 @@ export function MainView({ routeState }: Props) {
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
 
-  const openMentor = () => {
-    const supConvId = getMentorConvId();
+  const openMentor = async () => {
+    const supConvId = await getMentorConvId();
     const url = `${location.pathname}?popup=1&conv=${supConvId}&parent=${convId}`;
     const popup = window.open(url, supConvId, 'width=480,height=620,resizable=yes,scrollbars=no');
     if (!popup) {

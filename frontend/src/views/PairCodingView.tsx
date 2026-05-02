@@ -70,10 +70,10 @@ export function PairCodingView({ routeState }: Props) {
 
   useEffect(() => {
     if (hasRouteConvId) return;
-    fetchActiveExercise().then((ex) => {
+    fetchActiveExercise().then(async (ex) => {
       if (!ex) { setLoadState('no-exercise'); return; }
       const wasUpdated = exerciseWasUpdatedSinceLastSession('pair_coding', ex);
-      const cid = getOrCreateConvId('pair_coding', ex);
+      const cid = await getOrCreateConvId('pair_coding', ex);
       setConvId(cid);
       setExercise(ex);
       if (wasUpdated) {
@@ -192,7 +192,7 @@ export function PairCodingView({ routeState }: Props) {
     send({ type: 'archive_session', conv_id: convId, reason: 'student_reset' });
     const freshEx = await fetchActiveExercise();
     if (!freshEx) return;
-    const newConvId = freshConvId('pair_coding', freshEx);
+    const newConvId = await freshConvId('pair_coding', freshEx);
     setConvId(newConvId);
     setExercise(freshEx);
     history.clear();
@@ -208,7 +208,7 @@ export function PairCodingView({ routeState }: Props) {
   const handleStartNewSession = async () => {
     const freshEx = await fetchActiveExercise();
     if (!freshEx) return;
-    const newConvId = freshConvId('pair_coding', freshEx);
+    const newConvId = await freshConvId('pair_coding', freshEx);
     setConvId(newConvId);
     setExercise(freshEx);
     setShowResetModal(false);

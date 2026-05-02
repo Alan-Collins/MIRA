@@ -1,6 +1,9 @@
-"""Conversation list and title-update endpoints."""
+"""Conversation list, create, and title-update endpoints."""
 
 from __future__ import annotations
+
+import secrets
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -9,6 +12,41 @@ from ..auth.middleware import require_auth
 from ..auth.models import User
 
 router = APIRouter(prefix="/conversations")
+
+# Maps frontend-facing kind names to (session_kind, conv_id_prefix)
+_KIND_MAP: dict[str, tuple[str, str]] = {
+    "ta_office_hours": ("student", "office_hours"),
+    "pair_coding": ("pair_coder", "pair"),
+    "mentor_standalone": ("mentor_standalone", "mentor-standalone"),
+    "mentor": ("mentor", "mentor"),
+}
+
+
+class CreateConversationRequest(BaseModel):
+    kind: Literal["ta_office_hours", "pair_coding", "mentor_standalone", "mentor"]
+    parent_conv_id: str | None = None
+
+
+class CreateConversationResponse(BaseModel):
+    conv_id: str
+
+
+@router.post("", response_model=CreateConversationResponse)
+async def create_conversation(
+    body: CreateConversationRequest,
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> CreateConversationResponse:
+    session_kind, prefix = _KIND_MAP[body.kind]
+    conv_id = f"{prefix}-{secrets.token_urlsafe(16)}"
+    repo = request.app.state.conv_repo
+    await repo.ensure_session(
+        conv_id,
+        kind=session_kind,
+        parent_conv_id=body.parent_conv_id,
+        user_id=current_user.username,
+    )
+    return CreateConversationResponse(conv_id=conv_id)
 
 
 class ConversationMetaResponse(BaseModel):

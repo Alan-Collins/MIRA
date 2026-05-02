@@ -7,6 +7,30 @@ const EX_V2: ExerciseRef = { id: 1, updated_at: '2026-02-01T00:00:00Z' };
 const EX_OTHER: ExerciseRef = { id: 2, updated_at: '2026-01-01T00:00:00Z' };
 
 // ---------------------------------------------------------------------------
+// Shared fetch mock: returns a unique server-generated conv_id per call.
+// Uses Math.random() so ids are unique across test runs without fragile counters.
+// ---------------------------------------------------------------------------
+
+function mockFetch() {
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, _opts: unknown) => {
+    // Parse the prefix from the request body to generate a realistic conv_id.
+    const body = JSON.parse((_opts as { body: string }).body ?? '{}') as { kind: string };
+    const prefixMap: Record<string, string> = {
+      ta_office_hours: 'office_hours',
+      pair_coding: 'pair',
+      mentor_standalone: 'mentor-standalone',
+      mentor: 'mentor',
+    };
+    const prefix = prefixMap[body.kind] ?? 'conv';
+    const conv_id = `${prefix}-${Math.random().toString(36).slice(2)}`;
+    return {
+      ok: true,
+      json: async () => ({ conv_id }),
+    };
+  }));
+}
+
+// ---------------------------------------------------------------------------
 // getOrCreateConvId
 // ---------------------------------------------------------------------------
 
@@ -14,37 +38,42 @@ describe('getOrCreateConvId — ta_office_hours', () => {
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
+    mockFetch();
   });
 
-  it('returns a string starting with "office_hours-"', async () => {
+  it('calls POST /conversations and returns a server conv_id starting with "office_hours-"', async () => {
     const { getOrCreateConvId } = await import('./convId');
-    expect(getOrCreateConvId('ta_office_hours', EX_V1)).toMatch(/^office_hours-/);
+    const id = await getOrCreateConvId('ta_office_hours', EX_V1);
+    expect(id).toMatch(/^office_hours-/);
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it('returns the same conv_id on repeated calls for the same exercise version', async () => {
+  it('returns the cached conv_id on repeated calls without a network request', async () => {
     const { getOrCreateConvId } = await import('./convId');
-    const first = getOrCreateConvId('ta_office_hours', EX_V1);
-    const second = getOrCreateConvId('ta_office_hours', EX_V1);
+    const first = await getOrCreateConvId('ta_office_hours', EX_V1);
+    const second = await getOrCreateConvId('ta_office_hours', EX_V1);
     expect(first).toBe(second);
+    expect(fetch).toHaveBeenCalledOnce(); // cache hit on second call
   });
 
-  it('returns a different conv_id for a different updated_at of the same exercise', async () => {
+  it('calls the server again for a different exercise version', async () => {
     const { getOrCreateConvId } = await import('./convId');
-    const v1 = getOrCreateConvId('ta_office_hours', EX_V1);
-    const v2 = getOrCreateConvId('ta_office_hours', EX_V2);
+    const v1 = await getOrCreateConvId('ta_office_hours', EX_V1);
+    const v2 = await getOrCreateConvId('ta_office_hours', EX_V2);
     expect(v1).not.toBe(v2);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it('returns a different conv_id for a different exercise id', async () => {
+  it('calls the server again for a different exercise id', async () => {
     const { getOrCreateConvId } = await import('./convId');
-    const ex1 = getOrCreateConvId('ta_office_hours', EX_V1);
-    const ex2 = getOrCreateConvId('ta_office_hours', EX_OTHER);
+    const ex1 = await getOrCreateConvId('ta_office_hours', EX_V1);
+    const ex2 = await getOrCreateConvId('ta_office_hours', EX_OTHER);
     expect(ex1).not.toBe(ex2);
   });
 
   it('persists to localStorage under mira:sessions:ta_office_hours', async () => {
     const { getOrCreateConvId } = await import('./convId');
-    const id = getOrCreateConvId('ta_office_hours', EX_V1);
+    const id = await getOrCreateConvId('ta_office_hours', EX_V1);
     const stored = JSON.parse(localStorage.getItem('mira:sessions:ta_office_hours')!);
     const key = `${EX_V1.id}_${EX_V1.updated_at}`;
     expect(stored[key]).toBe(id);
@@ -55,16 +84,18 @@ describe('getOrCreateConvId — pair_coding', () => {
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
+    mockFetch();
   });
 
-  it('returns a string starting with "pair-"', async () => {
+  it('returns a server-generated conv_id starting with "pair-"', async () => {
     const { getOrCreateConvId } = await import('./convId');
-    expect(getOrCreateConvId('pair_coding', EX_V1)).toMatch(/^pair-/);
+    const id = await getOrCreateConvId('pair_coding', EX_V1);
+    expect(id).toMatch(/^pair-/);
   });
 
-  it('uses key mira:sessions:pair_coding', async () => {
+  it('persists under mira:sessions:pair_coding', async () => {
     const { getOrCreateConvId } = await import('./convId');
-    getOrCreateConvId('pair_coding', EX_V1);
+    await getOrCreateConvId('pair_coding', EX_V1);
     expect(localStorage.getItem('mira:sessions:pair_coding')).not.toBeNull();
   });
 });
@@ -77,43 +108,35 @@ describe('freshConvId', () => {
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
+    mockFetch();
   });
 
-  it('generates a new conv_id each call', async () => {
+  it('always calls the server (no cache hit)', async () => {
     const { freshConvId } = await import('./convId');
-    const a = freshConvId('ta_office_hours', EX_V1);
-    const b = freshConvId('ta_office_hours', EX_V1);
+    const a = await freshConvId('ta_office_hours', EX_V1);
+    const b = await freshConvId('ta_office_hours', EX_V1);
     expect(a).not.toBe(b);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it('overwrites the stored conv_id for that exercise version', async () => {
+  it('overwrites the stored conv_id so getOrCreateConvId returns the fresh one', async () => {
     const { getOrCreateConvId, freshConvId } = await import('./convId');
-    const original = getOrCreateConvId('ta_office_hours', EX_V1);
-    const fresh = freshConvId('ta_office_hours', EX_V1);
-    const restored = getOrCreateConvId('ta_office_hours', EX_V1);
-    expect(fresh).not.toBe(original);
+    await getOrCreateConvId('ta_office_hours', EX_V1);
+    const fresh = await freshConvId('ta_office_hours', EX_V1);
+    const restored = await getOrCreateConvId('ta_office_hours', EX_V1);
     expect(restored).toBe(fresh);
-  });
-
-  it('returns a string starting with "office_hours-" for ta_office_hours', async () => {
-    const { freshConvId } = await import('./convId');
-    expect(freshConvId('ta_office_hours', EX_V1)).toMatch(/^office_hours-/);
-  });
-
-  it('returns a string starting with "pair-" for pair_coding', async () => {
-    const { freshConvId } = await import('./convId');
-    expect(freshConvId('pair_coding', EX_V1)).toMatch(/^pair-/);
   });
 });
 
 // ---------------------------------------------------------------------------
-// exerciseWasUpdatedSinceLastSession
+// exerciseWasUpdatedSinceLastSession  (synchronous, no fetch needed)
 // ---------------------------------------------------------------------------
 
 describe('exerciseWasUpdatedSinceLastSession', () => {
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
+    mockFetch();
   });
 
   it('returns false for a brand-new exercise (no stored session)', async () => {
@@ -123,22 +146,19 @@ describe('exerciseWasUpdatedSinceLastSession', () => {
 
   it('returns false when the stored session matches the current version', async () => {
     const { getOrCreateConvId, exerciseWasUpdatedSinceLastSession } = await import('./convId');
-    getOrCreateConvId('ta_office_hours', EX_V1);
+    await getOrCreateConvId('ta_office_hours', EX_V1);
     expect(exerciseWasUpdatedSinceLastSession('ta_office_hours', EX_V1)).toBe(false);
   });
 
-  it('returns true when there is a stored session for the same exercise id but a different updated_at', async () => {
+  it('returns true when the exercise has a newer version than the stored session', async () => {
     const { getOrCreateConvId, exerciseWasUpdatedSinceLastSession } = await import('./convId');
-    // User had a session for v1
-    getOrCreateConvId('ta_office_hours', EX_V1);
-    // Manager updated the exercise → now v2 is the current version
+    await getOrCreateConvId('ta_office_hours', EX_V1);
     expect(exerciseWasUpdatedSinceLastSession('ta_office_hours', EX_V2)).toBe(true);
   });
 
   it('returns false for a completely different exercise id (no prior session)', async () => {
     const { getOrCreateConvId, exerciseWasUpdatedSinceLastSession } = await import('./convId');
-    getOrCreateConvId('ta_office_hours', EX_V1);
-    // EX_OTHER has a different id — no prior session for it
+    await getOrCreateConvId('ta_office_hours', EX_V1);
     expect(exerciseWasUpdatedSinceLastSession('ta_office_hours', EX_OTHER)).toBe(false);
   });
 });
@@ -151,38 +171,41 @@ describe('getOrCreateConvIdForPersona', () => {
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
+    mockFetch();
   });
 
-  it('returns a string starting with "office_hours_"', async () => {
+  it('returns a server conv_id on first call starting with "office_hours-"', async () => {
     const { getOrCreateConvIdForPersona } = await import('./convId');
-    expect(getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z')).toMatch(/^office_hours_/);
+    const id = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    expect(id).toMatch(/^office_hours-/);
   });
 
   it('is stable on repeated calls for same exerciseId+topicIndex+updatedAt', async () => {
     const { getOrCreateConvIdForPersona } = await import('./convId');
-    const a = getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const b = getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const a = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const b = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
     expect(a).toBe(b);
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it('returns a different conv_id for a different topicIndex', async () => {
     const { getOrCreateConvIdForPersona } = await import('./convId');
-    const t0 = getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const t1 = getOrCreateConvIdForPersona(1, 1, '2026-01-01T00:00:00Z');
+    const t0 = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const t1 = await getOrCreateConvIdForPersona(1, 1, '2026-01-01T00:00:00Z');
     expect(t0).not.toBe(t1);
   });
 
   it('returns a different conv_id for a different exerciseId', async () => {
     const { getOrCreateConvIdForPersona } = await import('./convId');
-    const ex1 = getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const ex2 = getOrCreateConvIdForPersona(2, 0, '2026-01-01T00:00:00Z');
+    const ex1 = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const ex2 = await getOrCreateConvIdForPersona(2, 0, '2026-01-01T00:00:00Z');
     expect(ex1).not.toBe(ex2);
   });
 
   it('returns a different conv_id for a different updatedAt (exercise updated)', async () => {
     const { getOrCreateConvIdForPersona } = await import('./convId');
-    const v1 = getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const v2 = getOrCreateConvIdForPersona(1, 0, '2026-02-01T00:00:00Z');
+    const v1 = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const v2 = await getOrCreateConvIdForPersona(1, 0, '2026-02-01T00:00:00Z');
     expect(v1).not.toBe(v2);
   });
 });
@@ -191,26 +214,23 @@ describe('freshConvIdForPersona', () => {
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
+    mockFetch();
   });
 
-  it('generates a new id on each call', async () => {
+  it('always calls the server (generates a new id each call)', async () => {
     const { freshConvIdForPersona } = await import('./convId');
-    const a = freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const b = freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const a = await freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const b = await freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
     expect(a).not.toBe(b);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it('overwrites stored id so getOrCreateConvIdForPersona returns the fresh one', async () => {
     const { getOrCreateConvIdForPersona, freshConvIdForPersona } = await import('./convId');
-    getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const fresh = freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const restored = getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const fresh = await freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const restored = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
     expect(restored).toBe(fresh);
-  });
-
-  it('starts with "office_hours_"', async () => {
-    const { freshConvIdForPersona } = await import('./convId');
-    expect(freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z')).toMatch(/^office_hours_/);
   });
 });
 
@@ -222,38 +242,41 @@ describe('getOrCreateConvIdForPair', () => {
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
+    mockFetch();
   });
 
-  it('returns a string starting with "pair_"', async () => {
+  it('returns a server conv_id on first call starting with "pair-"', async () => {
     const { getOrCreateConvIdForPair } = await import('./convId');
-    expect(getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z')).toMatch(/^pair_/);
+    const id = await getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    expect(id).toMatch(/^pair-/);
   });
 
   it('is stable on repeated calls for same exerciseId+mode+updatedAt', async () => {
     const { getOrCreateConvIdForPair } = await import('./convId');
-    const a = getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
-    const b = getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    const a = await getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    const b = await getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
     expect(a).toBe(b);
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it('returns a different conv_id for a different mode', async () => {
     const { getOrCreateConvIdForPair } = await import('./convId');
-    const driver = getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
-    const nav = getOrCreateConvIdForPair(1, 'navigator', '2026-01-01T00:00:00Z');
+    const driver = await getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    const nav = await getOrCreateConvIdForPair(1, 'navigator', '2026-01-01T00:00:00Z');
     expect(driver).not.toBe(nav);
   });
 
   it('returns a different conv_id for a different exerciseId', async () => {
     const { getOrCreateConvIdForPair } = await import('./convId');
-    const ex1 = getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
-    const ex2 = getOrCreateConvIdForPair(2, 'driver', '2026-01-01T00:00:00Z');
+    const ex1 = await getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    const ex2 = await getOrCreateConvIdForPair(2, 'driver', '2026-01-01T00:00:00Z');
     expect(ex1).not.toBe(ex2);
   });
 
   it('returns a different conv_id when updatedAt changes', async () => {
     const { getOrCreateConvIdForPair } = await import('./convId');
-    const v1 = getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
-    const v2 = getOrCreateConvIdForPair(1, 'driver', '2026-02-01T00:00:00Z');
+    const v1 = await getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    const v2 = await getOrCreateConvIdForPair(1, 'driver', '2026-02-01T00:00:00Z');
     expect(v1).not.toBe(v2);
   });
 });
@@ -262,44 +285,46 @@ describe('freshConvIdForPair', () => {
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
+    mockFetch();
   });
 
-  it('generates a new id on each call', async () => {
+  it('always calls the server (generates a new id each call)', async () => {
     const { freshConvIdForPair } = await import('./convId');
-    const a = freshConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
-    const b = freshConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    const a = await freshConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    const b = await freshConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
     expect(a).not.toBe(b);
-  });
-
-  it('starts with "pair_"', async () => {
-    const { freshConvIdForPair } = await import('./convId');
-    expect(freshConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z')).toMatch(/^pair_/);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
 
 // ---------------------------------------------------------------------------
-// getMentorConvId — unchanged from before
+// getMentorConvId — now async, calls server on cache miss
 // ---------------------------------------------------------------------------
 
 describe('getMentorConvId', () => {
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
+    mockFetch();
   });
 
-  it('returns a string starting with "mentor-"', async () => {
+  it('returns a server-generated id starting with "mentor-"', async () => {
     const { getMentorConvId } = await import('./convId');
-    expect(getMentorConvId()).toMatch(/^mentor-/);
+    const id = await getMentorConvId();
+    expect(id).toMatch(/^mentor-/);
   });
 
-  it('is stable across repeated calls', async () => {
+  it('is stable across repeated calls (cache hit)', async () => {
     const { getMentorConvId } = await import('./convId');
-    expect(getMentorConvId()).toBe(getMentorConvId());
+    const a = await getMentorConvId();
+    const b = await getMentorConvId();
+    expect(a).toBe(b);
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it('uses the key "mira:mentor:conv_id"', async () => {
+  it('persists under "mira:mentor:conv_id"', async () => {
     const { getMentorConvId } = await import('./convId');
-    const id = getMentorConvId();
+    const id = await getMentorConvId();
     expect(localStorage.getItem('mira:mentor:conv_id')).toBe(id);
   });
 });
@@ -312,17 +337,19 @@ describe('cross-user isolation', () => {
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
+    mockFetch();
   });
 
   it('two different users get independent persona conv_ids for the same exercise', async () => {
     localStorage.setItem('mira:username', 'alice');
     const { getOrCreateConvIdForPersona: getA } = await import('./convId');
-    const aliceId = getA(2, 0, '2026-01-01T00:00:00Z');
+    const aliceId = await getA(2, 0, '2026-01-01T00:00:00Z');
 
     vi.resetModules();
+    mockFetch();
     localStorage.setItem('mira:username', 'bob');
     const { getOrCreateConvIdForPersona: getB } = await import('./convId');
-    const bobId = getB(2, 0, '2026-01-01T00:00:00Z');
+    const bobId = await getB(2, 0, '2026-01-01T00:00:00Z');
 
     expect(aliceId).not.toBe(bobId);
   });
@@ -330,16 +357,16 @@ describe('cross-user isolation', () => {
   it('bob does not reuse a conv_id stored by alice after she logs out', async () => {
     localStorage.setItem('mira:username', 'alice');
     const { getOrCreateConvIdForPersona: getA } = await import('./convId');
-    const aliceId = getA(2, 0, '2026-01-01T00:00:00Z');
+    const aliceId = await getA(2, 0, '2026-01-01T00:00:00Z');
 
-    // Alice logs out (clearToken removes mira:username)
     localStorage.removeItem('mira:username');
     localStorage.removeItem('mira:token');
 
     vi.resetModules();
+    mockFetch();
     localStorage.setItem('mira:username', 'bob');
     const { getOrCreateConvIdForPersona: getB } = await import('./convId');
-    const bobId = getB(2, 0, '2026-01-01T00:00:00Z');
+    const bobId = await getB(2, 0, '2026-01-01T00:00:00Z');
 
     expect(bobId).not.toBe(aliceId);
   });
@@ -347,12 +374,13 @@ describe('cross-user isolation', () => {
   it('two different users get independent pair conv_ids', async () => {
     localStorage.setItem('mira:username', 'alice');
     const { getOrCreateConvIdForPair: getA } = await import('./convId');
-    const aliceId = getA(1, 'driver', '2026-01-01T00:00:00Z');
+    const aliceId = await getA(1, 'driver', '2026-01-01T00:00:00Z');
 
     vi.resetModules();
+    mockFetch();
     localStorage.setItem('mira:username', 'bob');
     const { getOrCreateConvIdForPair: getB } = await import('./convId');
-    const bobId = getB(1, 'driver', '2026-01-01T00:00:00Z');
+    const bobId = await getB(1, 'driver', '2026-01-01T00:00:00Z');
 
     expect(aliceId).not.toBe(bobId);
   });
@@ -360,12 +388,13 @@ describe('cross-user isolation', () => {
   it('two different users get independent mentor conv_ids', async () => {
     localStorage.setItem('mira:username', 'alice');
     const { getMentorConvId: getA } = await import('./convId');
-    const aliceId = getA();
+    const aliceId = await getA();
 
     vi.resetModules();
+    mockFetch();
     localStorage.setItem('mira:username', 'bob');
     const { getMentorConvId: getB } = await import('./convId');
-    const bobId = getB();
+    const bobId = await getB();
 
     expect(aliceId).not.toBe(bobId);
   });

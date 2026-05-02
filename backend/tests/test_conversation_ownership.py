@@ -1,0 +1,334 @@
+"""Tests for WebSocket conv_id ownership enforcement and POST /conversations endpoint.
+
+Covers:
+- POST /conversations returns a server-generated conv_id with correct prefix
+- POST /conversations requires authentication
+- chat_message on a foreign conv_id is silently dropped (no message appended)
+- run_code on a foreign conv_id is silently dropped (no execution)
+- Mentor popup with a foreign parent_conv_id is rejected
+- get_session_owner returns the stored username
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mira.auth.models import User
+from mira.auth.tokens import create_access_token
+from mira.orchestration.chat_service import ChatService
+from mira.personas.prompt_loader import PromptLoader
+from mira.personas.registry import build_default_registry
+from mira.storage.base import Message, Session
+from mira.storage.sqlite import SqliteRepository
+from mira.ws.connection_manager import ConnectionManager
+
+PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+
+
+# ---------------------------------------------------------------------------
+# Shared fakes for unit tests
+# ---------------------------------------------------------------------------
+
+
+class FakeRepo:
+    """In-memory repository with ownership tracking."""
+
+    def __init__(self) -> None:
+        self._sessions: dict[str, Session] = {}
+        self._messages: dict[str, list[Message]] = {}
+
+    def seed_session(self, conv_id: str, kind: str, user_id: str | None) -> None:
+        self._sessions[conv_id] = Session(
+            conv_id=conv_id, kind=kind, user_id=user_id, created_at="t"
+        )
+
+    async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None):
+        if conv_id not in self._sessions:
+            s = Session(
+                conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id,
+                user_id=user_id, created_at="t",
+            )
+            self._sessions[conv_id] = s
+        return self._sessions[conv_id]
+
+    async def get_session(self, conv_id):
+        return self._sessions.get(conv_id)
+
+    async def get_session_owner(self, conv_id: str) -> str | None:
+        session = self._sessions.get(conv_id)
+        return session.user_id if session else None
+
+    async def list_messages(self, conv_id):
+        return list(self._messages.get(conv_id, []))
+
+    async def append_message(self, conv_id, role, content, hidden=False):
+        m = Message(role=role, content=content, ts="t", hidden=hidden)
+        self._messages.setdefault(conv_id, []).append(m)
+        return m
+
+    async def clear_messages(self, conv_id):
+        self._messages.pop(conv_id, None)
+
+    async def save_code_snapshot(self, conv_id, language, content): pass
+    async def get_code_snapshot(self, conv_id): return None
+    async def set_session_exercise(self, conv_id, exercise_id): pass
+    async def archive_session(self, conv_id, reason): pass
+    async def get_active_sessions_for_exercise(self, exercise_id): return []
+    async def list_conversations(self, kind, user_id): return []
+    async def set_conversation_title(self, conv_id, title): pass
+    async def update_conversation_title(self, conv_id, title, user_id): return False
+    async def has_any_mentor_messages(self, user_id): return False
+
+
+class FakeRunner:
+    def __init__(self) -> None:
+        self.run_calls: list[tuple] = []
+
+    async def run(self, script, language, args=""):
+        from mira.execution.types import RunResult
+        self.run_calls.append((script, language))
+        return RunResult(stdout="ok", stderr="", exit_code=0)
+
+
+class FakeWS:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+        from unittest.mock import MagicMock
+        self.app = MagicMock()
+        self.app.state.summarizer = None
+
+    async def send_json(self, data: dict[str, Any]) -> None:
+        self.sent.append(data)
+
+
+def _make_service(repo: FakeRepo) -> ChatService:
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value='{"response_message": "hi", "code": {}}')
+    llm.complete_with_tools = AsyncMock(return_value="Hello!")
+    runner = FakeRunner()
+    return ChatService(
+        repo=repo,
+        llm=llm,
+        runner=runner,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Unit tests: ownership enforcement in ChatService
+# ---------------------------------------------------------------------------
+
+
+async def test_chat_message_blocked_for_non_owner():
+    """on_chat_message must silently drop the frame if the caller is not the owner."""
+    repo = FakeRepo()
+    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id="alice")
+    svc = _make_service(repo)
+
+    # Bob tries to chat on alice's session
+    await svc.on_chat_message(conv_id="mentor-standalone-alice", content="hi", user_id="bob")
+
+    messages = await repo.list_messages("mentor-standalone-alice")
+    assert messages == [], "no message should be appended when ownership check fails"
+
+
+async def test_chat_message_allowed_for_owner():
+    """on_chat_message must proceed when the caller is the owner."""
+    repo = FakeRepo()
+    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id="alice")
+    svc = _make_service(repo)
+
+    await svc.on_chat_message(conv_id="mentor-standalone-alice", content="hello", user_id="alice")
+
+    messages = await repo.list_messages("mentor-standalone-alice")
+    user_msgs = [m for m in messages if m.role == "user"]
+    assert len(user_msgs) == 1
+    assert user_msgs[0].content == "hello"
+
+
+async def test_run_code_blocked_for_non_owner():
+    """on_run_code must silently drop the frame if the caller is not the owner."""
+    repo = FakeRepo()
+    repo.seed_session("pair-alice", "pair_coder", user_id="alice")
+    runner = FakeRunner()
+    svc = ChatService(
+        repo=repo,
+        llm=AsyncMock(),
+        runner=runner,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+    )
+
+    await svc.on_run_code(conv_id="pair-alice", language="python", content="print(1)", user_id="bob")
+
+    assert runner.run_calls == [], "code runner must not be invoked when ownership check fails"
+
+
+async def test_ownership_check_mentor_popup_blocked_on_foreign_parent():
+    """on_chat_message on a mentor popup whose parent is owned by another user must be blocked."""
+    repo = FakeRepo()
+    # alice's student session
+    repo.seed_session("office_hours-alice", "student", user_id="alice")
+    # bob creates a mentor popup whose parent is alice's student session
+    repo.seed_session("mentor-bob", "mentor", user_id="bob")
+    repo._sessions["mentor-bob"] = Session(
+        conv_id="mentor-bob", kind="mentor", parent_conv_id="office_hours-alice",
+        user_id="bob", created_at="t",
+    )
+    svc = _make_service(repo)
+
+    # Bob sends a chat message on his mentor popup, but the parent belongs to alice
+    await svc.on_chat_message(conv_id="mentor-bob", content="hi", user_id="bob")
+
+    messages = await repo.list_messages("mentor-bob")
+    assert messages == [], "message should be blocked when parent is owned by a different user"
+
+
+# ---------------------------------------------------------------------------
+# Unit test: SqliteRepository.get_session_owner
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def repo(tmp_path: Path):
+    r = SqliteRepository(tmp_path / "t.sqlite")
+    await r.connect()
+    try:
+        yield r
+    finally:
+        await r.close()
+
+
+async def test_get_session_owner_returns_stored_user_id(repo: SqliteRepository):
+    await repo.ensure_session("mentor-standalone-x", "mentor_standalone", user_id="alice")
+    owner = await repo.get_session_owner("mentor-standalone-x")
+    assert owner == "alice"
+
+
+async def test_get_session_owner_returns_none_for_missing_session(repo: SqliteRepository):
+    owner = await repo.get_session_owner("nonexistent-conv")
+    assert owner is None
+
+
+async def test_get_session_owner_returns_none_when_no_user_id(repo: SqliteRepository):
+    await repo.ensure_session("office_hours-noowner", "student")
+    owner = await repo.get_session_owner("office_hours-noowner")
+    assert owner is None
+
+
+# ---------------------------------------------------------------------------
+# Integration test: POST /conversations endpoint
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def client(tmp_path: Path):
+    os.environ["ANTHROPIC_API_KEY"] = "test-key"
+    os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-only"
+    os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
+
+    from mira.config import get_settings
+    get_settings.cache_clear()
+
+    from mira.server import create_app
+    app = create_app()
+    with TestClient(app, raise_server_exceptions=True) as c:
+        yield c
+
+    get_settings.cache_clear()
+    del os.environ["MIRA_DB_PATH"]
+
+
+def _token(username: str = "alice", user_id: int = 1, role: str = "user") -> str:
+    return create_access_token(User(id=user_id, username=username, role=role))
+
+
+def test_create_conversation_unauthenticated(client: TestClient):
+    resp = client.post("/conversations", json={"kind": "mentor_standalone"})
+    assert resp.status_code == 401
+
+
+def test_create_conversation_returns_conv_id(client: TestClient):
+    token = _token()
+    resp = client.post(
+        "/conversations",
+        json={"kind": "mentor_standalone"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "conv_id" in data
+    assert data["conv_id"].startswith("mentor-standalone-")
+
+
+def test_create_conversation_ta_office_hours(client: TestClient):
+    token = _token()
+    resp = client.post(
+        "/conversations",
+        json={"kind": "ta_office_hours"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["conv_id"].startswith("office_hours-")
+
+
+def test_create_conversation_pair_coding(client: TestClient):
+    token = _token()
+    resp = client.post(
+        "/conversations",
+        json={"kind": "pair_coding"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["conv_id"].startswith("pair-")
+
+
+def test_create_conversation_conv_id_has_entropy(client: TestClient):
+    """Two calls must produce different conv_ids (server-generated randomness)."""
+    token = _token()
+    headers = {"Authorization": f"Bearer {token}"}
+    id1 = client.post("/conversations", json={"kind": "mentor_standalone"}, headers=headers).json()["conv_id"]
+    id2 = client.post("/conversations", json={"kind": "mentor_standalone"}, headers=headers).json()["conv_id"]
+    assert id1 != id2
+
+
+def test_create_conversation_invalid_kind(client: TestClient):
+    token = _token()
+    resp = client.post(
+        "/conversations",
+        json={"kind": "unknown_kind"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_create_conversation_seeds_session_in_db(client: TestClient):
+    """The created conv_id should correspond to a session row owned by the caller."""
+    db_path = os.environ["MIRA_DB_PATH"]
+    token = _token("alice")
+    resp = client.post(
+        "/conversations",
+        json={"kind": "mentor_standalone"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    conv_id = resp.json()["conv_id"]
+
+    async def _check():
+        r = SqliteRepository(db_path)
+        await r.connect()
+        owner = await r.get_session_owner(conv_id)
+        await r.close()
+        return owner
+
+    owner = asyncio.get_event_loop().run_until_complete(_check())
+    assert owner == "alice"

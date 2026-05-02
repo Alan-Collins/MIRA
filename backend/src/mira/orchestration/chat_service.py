@@ -326,20 +326,45 @@ class ChatService:
                     CodeUpdate(filename=filename, language=lang, content=exercise.starter_code).model_dump()
                 )
 
-    async def on_chat_cleared(self, *, conv_id: str) -> None:
+    async def _require_owner(self, conv_id: str, user_id: str | None) -> bool:
+        """Return True iff user_id is the recorded owner of conv_id.
+
+        For mentor popup sessions, also checks that the parent conv_id is owned
+        by the same user.  Silently returns False (do not log) to avoid leaking
+        whether a conv_id exists.
+        """
+        owner = await self._repo.get_session_owner(conv_id)
+        if owner is None:
+            return True  # unowned session — allow (legacy / no-auth paths)
+        if user_id is None or owner != user_id:
+            return False
+        session = await self._repo.get_session(conv_id)
+        if session and session.parent_conv_id:
+            parent_owner = await self._repo.get_session_owner(session.parent_conv_id)
+            if parent_owner is not None and parent_owner != user_id:
+                return False
+        return True
+
+    async def on_chat_cleared(self, *, conv_id: str, user_id: str | None = None) -> None:
+        if not await self._require_owner(conv_id, user_id):
+            return
         # TODO(step7-roadmap): When session summarization is implemented, trigger an
         # async summary job here before archiving. See docs/prompts/summarize_session.md.
         await self._repo.archive_session(conv_id, "student_reset")
         await self._broadcast(conv_id, TerminalClear())
         await self._broadcast(conv_id, CodeClear())
 
-    async def on_archive_session(self, conv_id: str, reason: str) -> None:
+    async def on_archive_session(self, conv_id: str, reason: str, user_id: str | None = None) -> None:
+        if not await self._require_owner(conv_id, user_id):
+            return
         await self._repo.archive_session(conv_id, reason)
         self._code_state.pop(conv_id, None)
         self._session_exercise.pop(conv_id, None)
         # TODO(step7-roadmap): trigger summary job here.
 
-    async def on_chat_message(self, *, conv_id: str, content: str) -> None:
+    async def on_chat_message(self, *, conv_id: str, content: str, user_id: str | None = None) -> None:
+        if not await self._require_owner(conv_id, user_id):
+            return
         kind = kind_for_conv_id(conv_id)
         await self._repo.append_message(conv_id, "user", content)
         history = [
@@ -553,7 +578,9 @@ class ChatService:
         persona_name = self._personas.resolve(conv_id).name
         await summarizer.run_pipeline(conv_id, user_id, persona_name, messages)
 
-    async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "") -> None:
+    async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "", user_id: str | None = None) -> None:
+        if not await self._require_owner(conv_id, user_id):
+            return
         await self._handle_code_emission(conv_id, language=language, content=content, args=args)
 
     async def notify_exercise_reset(self, exercise_id: int) -> None:

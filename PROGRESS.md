@@ -55,6 +55,31 @@
 - Backend: 374 passing (up from 335)
 - Frontend: 415 passing (up from 394)
 
+### WebSocket conv_id ownership enforcement (security fix)
+
+**Problem**: Any authenticated user could send chat messages, run code, or destroy sessions
+belonging to other users by guessing conv_ids. Conv_ids were client-generated via `Math.random()`.
+
+**Backend**
+- `storage/base.py` — added `get_session_owner(conv_id)` to `ConversationRepository` protocol
+- `storage/sqlite.py` — implemented `get_session_owner` (SELECT user_id FROM sessions)
+- `conversations/routes.py` — `POST /conversations` endpoint: server-generates conv_id with
+  `secrets.token_urlsafe(16)`, seeds session row with `user_id=current_user.username`, returns `{conv_id}`
+- `orchestration/chat_service.py` — `_require_owner()` helper: blocks if session has an owner
+  that doesn't match caller; also checks parent_conv_id owner for mentor popup sessions; unowned
+  sessions (legacy/no-auth) are allowed through
+- `ws/handler.py` — passes `user_id` to all state-mutating ChatService methods
+- `tests/test_conversation_ownership.py` — 14 new tests covering all ownership rules
+
+**Frontend**
+- `lib/convId.ts` — all functions now async; on cache miss, calls `POST /conversations`
+  instead of generating a random client-side ID
+- `lib/convId.test.ts` — rewritten for async API; mock fetch parses kind to derive prefix
+- `views/ExerciseListView.tsx`, `PersonaSelectView.tsx`, `MainView.tsx`, `PairCodingView.tsx`,
+  `MentorStandaloneView.tsx` — all convId call sites made async with `await`
+
+**Tests: 374 backend passing, 452 frontend passing**
+
 ## Current task 🔄
 
 None — session complete.

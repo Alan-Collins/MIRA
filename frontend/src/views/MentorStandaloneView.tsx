@@ -33,18 +33,18 @@ export function MentorStandaloneView() {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((r) => r.json())
-      .then((data: ConversationMeta[]) => {
+      .then(async (data: ConversationMeta[]) => {
         setConversations(data);
         if (data.length > 0) {
           setActiveConvId(data[0].conv_id);
         } else {
-          const newId = getMentorStandaloneConvId(0);
+          const newId = await getMentorStandaloneConvId(0);
           setActiveConvId(newId);
           setNextIndex(1);
         }
       })
-      .catch(() => {
-        const newId = getMentorStandaloneConvId(0);
+      .catch(async () => {
+        const newId = await getMentorStandaloneConvId(0);
         setActiveConvId(newId);
         setNextIndex(1);
       });
@@ -107,8 +107,8 @@ export function MentorStandaloneView() {
     setActiveConvId(convId);
   }
 
-  function handleNew() {
-    const newId = freshMentorStandaloneConvId(nextIndex);
+  async function handleNew() {
+    const newId = await freshMentorStandaloneConvId(nextIndex);
     setNextIndex((n) => n + 1);
     history.clear();
     setActiveConvId(newId);

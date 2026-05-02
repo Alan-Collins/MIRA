@@ -41,12 +41,12 @@ export function ExerciseListView({ kind }: Props) {
       .catch(() => setExercises([]));
   }, [kind]);
 
-  function handleExerciseClick(exercise: Exercise) {
+  async function handleExerciseClick(exercise: Exercise) {
     if (kind === 'ta_office_hours') {
       navigate('persona-select', { exercise });
     } else {
       const mode = exercise.mode ?? 'driver';
-      const convId = getOrCreateConvIdForPair(exercise.id, mode, exercise.updated_at);
+      const convId = await getOrCreateConvIdForPair(exercise.id, mode, exercise.updated_at);
       navigate('pair-coding', { exerciseId: exercise.id, mode, convId, exercise });
     }
   }

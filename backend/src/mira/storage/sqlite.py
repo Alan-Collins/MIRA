@@ -101,6 +101,15 @@ class SqliteRepository:
         await self._conn.commit()
         return Session(conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id, created_at=created_at)
 
+    async def get_session_owner(self, conv_id: str) -> str | None:
+        async with self._conn.execute(
+            "SELECT user_id FROM sessions WHERE conv_id = ?", (conv_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return row[0]  # may be None if user_id was not set
+
     async def get_session(self, conv_id: str) -> Session | None:
         async with self._conn.execute(
             "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"

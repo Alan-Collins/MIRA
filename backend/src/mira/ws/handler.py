@@ -50,11 +50,11 @@ class WSHandler:
             return msg.conv_id
 
         if isinstance(msg, ClientChatMessage):
-            await self._chat.on_chat_message(conv_id=msg.conv_id, content=msg.content)
+            await self._chat.on_chat_message(conv_id=msg.conv_id, content=msg.content, user_id=user_id)
             return None
 
         if isinstance(msg, ChatCleared):
-            await self._chat.on_chat_cleared(conv_id=msg.conv_id)
+            await self._chat.on_chat_cleared(conv_id=msg.conv_id, user_id=user_id)
             return None
 
         if isinstance(msg, RunCodeRequest):
@@ -63,11 +63,12 @@ class WSHandler:
                 language=msg.code.language,
                 content=msg.code.content,
                 args=msg.code.args,
+                user_id=user_id,
             )
             return None
 
         if isinstance(msg, ArchiveSession):
-            await self._chat.on_archive_session(msg.conv_id, msg.reason)
+            await self._chat.on_archive_session(msg.conv_id, msg.reason, user_id=user_id)
             return None
 
         if isinstance(msg, EndSession):

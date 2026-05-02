@@ -1,4 +1,4 @@
-import { getUsername } from './auth';
+import { getToken, getUsername } from './auth';
 
 export type ExerciseRef = { id: number; updated_at: string };
 
@@ -14,18 +14,9 @@ const STORAGE_KEYS: Record<Kind, string> = {
   pair_coding: 'mira:sessions:pair_coding',
 };
 
-const PREFIXES: Record<Kind, string> = {
-  ta_office_hours: 'office_hours',
-  pair_coding: 'pair',
-};
-
 const SUPERVISOR_KEY = 'mira:mentor:conv_id';
 const PERSONA_SESSIONS_KEY = 'mira:sessions:persona';
 const PAIR_SESSIONS_KEY = 'mira:sessions:pair_mode';
-
-function randomSuffix(): string {
-  return Math.random().toString(36).slice(2, 9);
-}
 
 function exerciseKey(exercise: ExerciseRef): string {
   return `${exercise.id}_${exercise.updated_at}`;
@@ -45,20 +36,47 @@ function saveMap(kind: Kind, map: Record<string, string>): void {
   } catch { /* storage unavailable */ }
 }
 
-export function getOrCreateConvId(kind: Kind, exercise: ExerciseRef): string {
+// ---------------------------------------------------------------------------
+// Server-side conv_id generation
+// ---------------------------------------------------------------------------
+
+type ConvKind = 'ta_office_hours' | 'pair_coding' | 'mentor_standalone' | 'mentor';
+
+async function createConversation(kind: ConvKind, parentConvId?: string): Promise<string> {
+  const token = getToken();
+  const resp = await fetch('/conversations', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ kind, parent_conv_id: parentConvId ?? null }),
+  });
+  if (!resp.ok) {
+    throw new Error(`Failed to create conversation: ${resp.status}`);
+  }
+  const data = await resp.json() as { conv_id: string };
+  return data.conv_id;
+}
+
+// ---------------------------------------------------------------------------
+// getOrCreateConvId / freshConvId (exercise-level, legacy interface)
+// ---------------------------------------------------------------------------
+
+export async function getOrCreateConvId(kind: Kind, exercise: ExerciseRef): Promise<string> {
   const map = loadMap(kind);
   const key = exerciseKey(exercise);
   if (map[key]) return map[key];
-  const id = `${PREFIXES[kind]}-${randomSuffix()}`;
+  const id = await createConversation(kind);
   map[key] = id;
   saveMap(kind, map);
   return id;
 }
 
-export function freshConvId(kind: Kind, exercise: ExerciseRef): string {
+export async function freshConvId(kind: Kind, exercise: ExerciseRef): Promise<string> {
   const map = loadMap(kind);
   const key = exerciseKey(exercise);
-  const id = `${PREFIXES[kind]}-${randomSuffix()}`;
+  const id = await createConversation(kind);
   map[key] = id;
   saveMap(kind, map);
   return id;
@@ -74,26 +92,30 @@ export function exerciseWasUpdatedSinceLastSession(kind: Kind, exercise: Exercis
   });
 }
 
+// ---------------------------------------------------------------------------
+// getMentorStandaloneConvId
+// ---------------------------------------------------------------------------
+
 const SUPERVISOR_STANDALONE_KEY_PREFIX = 'mira:mentor_standalone';
 
-export function getMentorStandaloneConvId(index: number): string {
+export async function getMentorStandaloneConvId(index: number): Promise<string> {
   const storageKey = userKey(`${SUPERVISOR_STANDALONE_KEY_PREFIX}:${index}:conv_id`);
   try {
     const existing = localStorage.getItem(storageKey);
     if (existing) return existing;
   } catch {
-    return `mentor-standalone-${randomSuffix()}`;
+    return createConversation('mentor_standalone');
   }
-  const next = `mentor-standalone-${randomSuffix()}`;
+  const next = await createConversation('mentor_standalone');
   try {
     localStorage.setItem(storageKey, next);
   } catch { /* storage unavailable */ }
   return next;
 }
 
-export function freshMentorStandaloneConvId(index: number): string {
+export async function freshMentorStandaloneConvId(index: number): Promise<string> {
   const storageKey = userKey(`${SUPERVISOR_STANDALONE_KEY_PREFIX}:${index}:conv_id`);
-  const next = `mentor-standalone-${randomSuffix()}`;
+  const next = await createConversation('mentor_standalone');
   try {
     localStorage.setItem(storageKey, next);
   } catch { /* storage unavailable */ }
@@ -122,20 +144,20 @@ function savePersonaMap(map: Record<string, string>): void {
   } catch { /* storage unavailable */ }
 }
 
-export function getOrCreateConvIdForPersona(exerciseId: number, topicIndex: number, updatedAt: string): string {
+export async function getOrCreateConvIdForPersona(exerciseId: number, topicIndex: number, updatedAt: string): Promise<string> {
   const map = loadPersonaMap();
   const key = personaKey(exerciseId, topicIndex, updatedAt);
   if (map[key]) return map[key];
-  const id = `office_hours_${exerciseId}_${topicIndex}-${randomSuffix()}`;
+  const id = await createConversation('ta_office_hours');
   map[key] = id;
   savePersonaMap(map);
   return id;
 }
 
-export function freshConvIdForPersona(exerciseId: number, topicIndex: number, updatedAt: string): string {
+export async function freshConvIdForPersona(exerciseId: number, topicIndex: number, updatedAt: string): Promise<string> {
   const map = loadPersonaMap();
   const key = personaKey(exerciseId, topicIndex, updatedAt);
-  const id = `office_hours_${exerciseId}_${topicIndex}-${randomSuffix()}`;
+  const id = await createConversation('ta_office_hours');
   map[key] = id;
   savePersonaMap(map);
   return id;
@@ -163,34 +185,38 @@ function savePairMap(map: Record<string, string>): void {
   } catch { /* storage unavailable */ }
 }
 
-export function getOrCreateConvIdForPair(exerciseId: number, mode: string, updatedAt: string): string {
+export async function getOrCreateConvIdForPair(exerciseId: number, mode: string, updatedAt: string): Promise<string> {
   const map = loadPairMap();
   const key = pairKey(exerciseId, mode, updatedAt);
   if (map[key]) return map[key];
-  const id = `pair_${exerciseId}_${mode}-${randomSuffix()}`;
+  const id = await createConversation('pair_coding');
   map[key] = id;
   savePairMap(map);
   return id;
 }
 
-export function freshConvIdForPair(exerciseId: number, mode: string, updatedAt: string): string {
+export async function freshConvIdForPair(exerciseId: number, mode: string, updatedAt: string): Promise<string> {
   const map = loadPairMap();
   const key = pairKey(exerciseId, mode, updatedAt);
-  const id = `pair_${exerciseId}_${mode}-${randomSuffix()}`;
+  const id = await createConversation('pair_coding');
   map[key] = id;
   savePairMap(map);
   return id;
 }
 
-export function getMentorConvId(): string {
+// ---------------------------------------------------------------------------
+// getMentorConvId (popup mentor in TA office hours)
+// ---------------------------------------------------------------------------
+
+export async function getMentorConvId(): Promise<string> {
   const key = userKey(SUPERVISOR_KEY);
   try {
     const existing = localStorage.getItem(key);
     if (existing) return existing;
   } catch {
-    return `mentor-${randomSuffix()}`;
+    return createConversation('mentor');
   }
-  const next = `mentor-${randomSuffix()}`;
+  const next = await createConversation('mentor');
   try {
     localStorage.setItem(key, next);
   } catch { /* storage unavailable */ }
