@@ -47,9 +47,13 @@ class UserRepository:
             """
         )
         await self._conn.commit()
-        # Migration: add preferred_name to existing DBs that predate this column.
         try:
             await self._conn.execute("ALTER TABLE users ADD COLUMN preferred_name TEXT")
+            await self._conn.commit()
+        except Exception:
+            pass  # column already exists
+        try:
+            await self._conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0")
             await self._conn.commit()
         except Exception:
             pass  # column already exists
@@ -65,23 +69,33 @@ class UserRepository:
 
     async def get_by_username(self, username: str) -> User | None:
         async with self._conn.execute(
-            "SELECT id, username, role, preferred_name FROM users WHERE username = ?",
+            "SELECT id, username, role, preferred_name, token_version FROM users WHERE username = ?",
             (username,),
         ) as cur:
             row = await cur.fetchone()
         if row is None:
             return None
-        return User(id=row[0], username=row[1], role=row[2], preferred_name=row[3])
+        return User(id=row[0], username=row[1], role=row[2], preferred_name=row[3], token_version=row[4])
+
+    async def get_by_id(self, user_id: int) -> User | None:
+        async with self._conn.execute(
+            "SELECT id, username, role, preferred_name, token_version FROM users WHERE id = ?",
+            (user_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return User(id=row[0], username=row[1], role=row[2], preferred_name=row[3], token_version=row[4])
 
     async def get_by_username_with_hash(self, username: str) -> tuple[User, str] | None:
         async with self._conn.execute(
-            "SELECT id, username, role, hashed_password, preferred_name FROM users WHERE username = ?",
+            "SELECT id, username, role, hashed_password, preferred_name, token_version FROM users WHERE username = ?",
             (username,),
         ) as cur:
             row = await cur.fetchone()
         if row is None:
             return None
-        return User(id=row[0], username=row[1], role=row[2], preferred_name=row[4]), row[3]
+        return User(id=row[0], username=row[1], role=row[2], preferred_name=row[4], token_version=row[5]), row[3]
 
     async def get_preferred_name(self, user_id: int) -> str | None:
         async with self._conn.execute(
@@ -163,5 +177,12 @@ class UserRepository:
         await self._conn.execute(
             "UPDATE users SET hashed_password = ? WHERE id = ?",
             (new_hashed_password, user_id),
+        )
+        await self._conn.commit()
+
+    async def bump_token_version(self, user_id: int) -> None:
+        await self._conn.execute(
+            "UPDATE users SET token_version = token_version + 1 WHERE id = ?",
+            (user_id,),
         )
         await self._conn.commit()

@@ -20,8 +20,6 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from mira.auth.models import User
-from mira.auth.tokens import create_access_token
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -235,6 +233,7 @@ async def test_get_session_owner_returns_none_when_no_user_id(repo: SqliteReposi
 def client(tmp_path: Path):
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
     os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-purposes-only"
+    os.environ["MIRA_ADMIN_PASSWORD"] = "StrongAdminPass1"
     os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
 
     from mira.config import get_settings
@@ -249,8 +248,12 @@ def client(tmp_path: Path):
     del os.environ["MIRA_DB_PATH"]
 
 
-def _token(username: str = "alice", user_id: int = 1, role: str = "user") -> str:
-    return create_access_token(User(id=user_id, username=username, role=role))
+def _token(client: TestClient, username: str = "alice", role: str = "user") -> str:
+    mgr_token = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"}).json()["token"]
+    if role == "user":
+        client.post("/users", json={"username": username, "password": "securepass12345", "role": "user"}, headers={"Authorization": f"Bearer {mgr_token}"})
+        return client.post("/auth/login", json={"username": username, "password": "securepass12345"}).json()["token"]
+    return mgr_token
 
 
 def test_create_conversation_unauthenticated(client: TestClient):
@@ -259,7 +262,7 @@ def test_create_conversation_unauthenticated(client: TestClient):
 
 
 def test_create_conversation_returns_conv_id(client: TestClient):
-    token = _token()
+    token = _token(client)
     resp = client.post(
         "/conversations",
         json={"kind": "mentor_standalone"},
@@ -272,7 +275,7 @@ def test_create_conversation_returns_conv_id(client: TestClient):
 
 
 def test_create_conversation_ta_office_hours(client: TestClient):
-    token = _token()
+    token = _token(client)
     resp = client.post(
         "/conversations",
         json={"kind": "ta_office_hours"},
@@ -283,7 +286,7 @@ def test_create_conversation_ta_office_hours(client: TestClient):
 
 
 def test_create_conversation_pair_coding(client: TestClient):
-    token = _token()
+    token = _token(client)
     resp = client.post(
         "/conversations",
         json={"kind": "pair_coding"},
@@ -295,7 +298,7 @@ def test_create_conversation_pair_coding(client: TestClient):
 
 def test_create_conversation_conv_id_has_entropy(client: TestClient):
     """Two calls must produce different conv_ids (server-generated randomness)."""
-    token = _token()
+    token = _token(client)
     headers = {"Authorization": f"Bearer {token}"}
     id1 = client.post("/conversations", json={"kind": "mentor_standalone"}, headers=headers).json()["conv_id"]
     id2 = client.post("/conversations", json={"kind": "mentor_standalone"}, headers=headers).json()["conv_id"]
@@ -303,7 +306,7 @@ def test_create_conversation_conv_id_has_entropy(client: TestClient):
 
 
 def test_create_conversation_invalid_kind(client: TestClient):
-    token = _token()
+    token = _token(client)
     resp = client.post(
         "/conversations",
         json={"kind": "unknown_kind"},
@@ -315,7 +318,7 @@ def test_create_conversation_invalid_kind(client: TestClient):
 def test_create_conversation_seeds_session_in_db(client: TestClient):
     """The created conv_id should correspond to a session row owned by the caller."""
     db_path = os.environ["MIRA_DB_PATH"]
-    token = _token("alice")
+    token = _token(client, "alice")
     resp = client.post(
         "/conversations",
         json={"kind": "mentor_standalone"},

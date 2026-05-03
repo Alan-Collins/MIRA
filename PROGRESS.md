@@ -281,11 +281,48 @@ difference only.
 
 **Tests: 374 backend passing**
 
+### JWT revocation via token_version (Issue 8)
+
+**Problem**: JWTs had an 8-hour TTL with no server-side invalidation. Deleting a user, changing
+their password, or changing their role had no immediate effect — the old token stayed valid for up
+to 8 hours. No logout endpoint existed.
+
+**Backend**
+- `storage/schema.sql` — added `token_version INTEGER NOT NULL DEFAULT 0` column to `users`
+- `auth/models.py` — added `token_version: int = 0` field to `User` dataclass
+- `auth/repository.py` — migration (`ALTER TABLE users ADD COLUMN token_version`) for existing DBs;
+  added `get_by_id(user_id)` method; added `bump_token_version(user_id)` method; updated
+  `get_by_username` and `get_by_username_with_hash` SELECTs to include `token_version`
+- `auth/tokens.py` — `EXPIRY_HOURS` reduced from 8 to 2; `create_access_token` includes `"tv": user.token_version` claim; `decode_access_token` made async — now looks up user by id in DB and rejects if `token_version` doesn't match claimed `tv`
+- `auth/middleware.py` — `require_auth` injects `Request` to access `app.state.user_repo`; passes `user_repo` to async `decode_access_token`
+- `ws/routes.py` — updated to `await decode_access_token(token, ws.app.state.user_repo)`
+- `auth/routes.py` — `POST /auth/change-password` now calls `bump_token_version` after successful change; new `POST /auth/logout` endpoint bumps `token_version` and returns `{"detail": "Logged out successfully"}`
+- `auth/user_routes.py` — `DELETE /users/{username}` bumps `token_version` before deletion
+- `manager/user_routes.py` — `PATCH /manager/users/{user_id}` bumps `token_version` after a role change
+
+**Frontend**
+- `lib/auth.ts` — added `logout()` async function: calls `POST /auth/logout` with Bearer token, then calls `clearToken()` regardless of network outcome
+- `views/UserHomeView.tsx`, `views/ManagerHomeView.tsx` — `handleLogout` made async; calls `logout()` instead of `clearToken()` directly
+
+**Tests**
+- `tests/test_token_version.py` — 11 new tests: `tv` claim in JWT, 2h TTL constant, decode accepts/rejects current/old version, invalid/tampered token, logout endpoint invalidates token, password change invalidates token, role change invalidates token, user deletion invalidates token
+- `tests/test_auth.py` — updated 3 direct `decode_access_token` tests to be async with real `user_repo`
+- `tests/test_ws_rate_limit.py` — updated mock from `return_value=` to `AsyncMock(return_value=)` for the now-async `decode_access_token`
+- 8 test files (`test_allow_student_reset.py`, `test_stats_routes.py`, `test_manager_routes.py`, `test_conversation_list.py`, `test_exercise_routes.py`, `test_export_routes.py`, `test_exercise_session_lifecycle.py`, `test_conversation_ownership.py`) — updated `_user_token` / `_token` helpers from synthetic `create_access_token(User(id=99, ...))` to real user creation + login; added `MIRA_ADMIN_PASSWORD` to fixtures that were missing it
+- `lib/auth.test.ts` — 3 new tests for `logout()`: calls `POST /auth/logout` with token, clears state on network error, skips fetch when no token
+
+**Caveats**
+- Every authenticated HTTP request now does a DB lookup to check `token_version`. Acceptable at current scale; see `.scratch/open_questions.md` for Redis caching note if scale grows.
+- 2-hour TTL means active users are re-prompted for login every 2 hours. A future `POST /auth/refresh` endpoint can extend sessions if needed.
+
+**Tests: 457 backend passing (excluding Docker infrastructure tests), 455 frontend passing**
+
 ## Current task 🔄
 
 None — session complete.
 
 ## Next tasks 📋
+- Issue 9 (or next in queue)
 - Issue 19: Whitelist and validate the new config keys (`ws_min_message_interval`, `daily_input_token_cap`, `daily_output_token_cap`, `tool_use_loop_cap`) in the config endpoint
 - Try out the four personality variants and tune if needed
 - See `.scratch/open_questions.md` for other unresolved design decisions

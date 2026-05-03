@@ -38,10 +38,9 @@ def _manager_token(client: TestClient) -> str:
 
 
 def _user_token(client: TestClient, username: str = "testuser") -> str:
-    from mira.auth.tokens import create_access_token
-    from mira.auth.models import User
-    user = User(id=99, username=username, role="user")
-    return create_access_token(user)
+    mgr_token = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"}).json()["token"]
+    client.post("/users", json={"username": username, "password": "securepass12345", "role": "user"}, headers={"Authorization": f"Bearer {mgr_token}"})
+    return client.post("/auth/login", json={"username": username, "password": "securepass12345"}).json()["token"]
 
 
 def _seed_user_data(client: TestClient, username: str = "testuser") -> None:

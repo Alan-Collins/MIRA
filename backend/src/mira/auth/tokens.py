@@ -9,7 +9,7 @@ from jose import JWTError, jwt
 from .models import User
 
 ALGORITHM = "HS256"
-EXPIRY_HOURS = 8
+EXPIRY_HOURS = 2
 
 
 def _secret() -> str:
@@ -22,18 +22,25 @@ def create_access_token(user: User) -> str:
         "sub": str(user.id),
         "username": user.username,
         "role": user.role,
+        "tv": user.token_version,
         "exp": datetime.now(timezone.utc) + timedelta(hours=EXPIRY_HOURS),
     }
     return jwt.encode(payload, _secret(), algorithm=ALGORITHM)
 
 
-def decode_access_token(token: str) -> User | None:
+async def decode_access_token(token: str, user_repo) -> User | None:
     try:
         payload = jwt.decode(token, _secret(), algorithms=[ALGORITHM])
-        return User(
-            id=int(payload["sub"]),
-            username=payload["username"],
-            role=payload["role"],
-        )
-    except (JWTError, KeyError, ValueError):
+    except JWTError:
         return None
+    try:
+        user_id = int(payload["sub"])
+        claimed_tv = int(payload.get("tv", 0))
+    except (KeyError, ValueError):
+        return None
+    user = await user_repo.get_by_id(user_id)
+    if user is None:
+        return None
+    if user.token_version != claimed_tv:
+        return None
+    return user

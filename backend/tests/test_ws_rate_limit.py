@@ -128,7 +128,7 @@ async def test_ws_route_sends_rate_limited_frame_on_too_fast():
     ws = _FakeWS(messages)
 
     token_user = _FakeUser()
-    with patch("mira.ws.routes.decode_access_token", return_value=token_user):
+    with patch("mira.ws.routes.decode_access_token", new=AsyncMock(return_value=token_user)):
         await websocket_endpoint(ws, token="dummy")
 
     rate_limited_frames = [

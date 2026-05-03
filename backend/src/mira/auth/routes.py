@@ -118,4 +118,15 @@ async def change_password(
         raise HTTPException(status_code=400, detail="Current password is incorrect")
     new_hashed = hash_password(body.new_password)
     await user_repo.update_password(current_user.id, new_hashed)
+    await user_repo.bump_token_version(current_user.id)
     return {"message": "Password changed successfully"}
+
+
+@router.post("/logout")
+async def logout(
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> dict:
+    user_repo = request.app.state.user_repo
+    await user_repo.bump_token_version(current_user.id)
+    return {"detail": "Logged out successfully"}

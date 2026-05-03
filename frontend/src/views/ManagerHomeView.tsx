@@ -1,9 +1,9 @@
-import { clearToken } from '../lib/auth';
+import { logout } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 
 export function ManagerHomeView() {
-  function handleLogout() {
-    clearToken();
+  async function handleLogout() {
+    await logout();
     navigate('login');
   }
 

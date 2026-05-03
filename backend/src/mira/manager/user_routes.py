@@ -73,6 +73,7 @@ async def update_user(
         if row[0] == current_user.id:
             raise HTTPException(status_code=400, detail="Cannot change your own role")
         await user_repo.update_role(user_id, body.role)
+        await user_repo.bump_token_version(user_id)
     if "preferred_name" in body.model_fields_set:
         name = body.preferred_name.strip() if body.preferred_name else None
         await user_repo.update_preferred_name(user_id, name)

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 beforeEach(() => {
   localStorage.clear();
@@ -78,5 +78,53 @@ describe('clearToken clears all auth state', () => {
     expect(getToken()).toBeNull();
     expect(getUserRole()).toBeNull();
     expect(getUsername()).toBeNull();
+  });
+});
+
+describe('logout', () => {
+  it('calls POST /auth/logout with the stored token then clears auth state', async () => {
+    const { setToken, setUserRole, setUsername, logout, getToken } = await import('./auth');
+    setToken('my-token');
+    setUserRole('user');
+    setUsername('alice');
+
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await logout();
+
+    expect(fetchMock).toHaveBeenCalledWith('/auth/logout', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer my-token' },
+    });
+    expect(getToken()).toBeNull();
+
+    vi.unstubAllGlobals();
+  });
+
+  it('clears auth state even if fetch throws', async () => {
+    const { setToken, logout, getToken } = await import('./auth');
+    setToken('bad-token');
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network error')));
+
+    await logout();
+
+    expect(getToken()).toBeNull();
+
+    vi.unstubAllGlobals();
+  });
+
+  it('clears auth state without calling fetch when no token is stored', async () => {
+    const { logout, getToken } = await import('./auth');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await logout();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getToken()).toBeNull();
+
+    vi.unstubAllGlobals();
   });
 });

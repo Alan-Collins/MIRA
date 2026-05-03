@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 
 from mira.auth.password import hash_password, verify_password
 from mira.auth.tokens import create_access_token, decode_access_token
-from mira.auth.models import User
 from mira.auth.repository import UserRepository, _DUMMY_HASH
 from mira.storage.sqlite import SqliteRepository
 
@@ -39,25 +38,25 @@ def test_verify_password_wrong():
 # tokens
 # ---------------------------------------------------------------------------
 
-def test_create_and_decode_token_roundtrip():
-    user = User(id=1, username="alice", role="user")
+async def test_create_and_decode_token_roundtrip(user_repo: UserRepository):
+    user = await user_repo.create_user("alice", "securepass12345", "user")
     token = create_access_token(user)
-    decoded = decode_access_token(token)
+    decoded = await decode_access_token(token, user_repo)
     assert decoded is not None
-    assert decoded.id == 1
+    assert decoded.id == user.id
     assert decoded.username == "alice"
     assert decoded.role == "user"
 
 
-def test_decode_invalid_token_returns_none():
-    assert decode_access_token("not.a.valid.token") is None
+async def test_decode_invalid_token_returns_none(user_repo: UserRepository):
+    assert await decode_access_token("not.a.valid.token", user_repo) is None
 
 
-def test_decode_tampered_token_returns_none():
-    user = User(id=1, username="alice", role="user")
+async def test_decode_tampered_token_returns_none(user_repo: UserRepository):
+    user = await user_repo.create_user("alice2", "securepass12345", "user")
     token = create_access_token(user)
     tampered = token[:-5] + "XXXXX"
-    assert decode_access_token(tampered) is None
+    assert await decode_access_token(tampered, user_repo) is None
 
 
 # ---------------------------------------------------------------------------

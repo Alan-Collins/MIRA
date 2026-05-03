@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { clearToken } from '../lib/auth';
+import { logout } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { ManagerBanner } from '../components/ManagerBanner';
 
@@ -22,8 +22,8 @@ export function UserHomeView() {
     navigate('manager-home');
   }
 
-  function handleLogout() {
-    clearToken();
+  async function handleLogout() {
+    await logout();
     navigate('login');
   }
 

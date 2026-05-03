@@ -82,6 +82,10 @@ async def delete_user(
     if username == current_user.username:
         raise HTTPException(status_code=400, detail="Cannot delete your own account")
     user_repo = request.app.state.user_repo
+    target = await user_repo.get_by_username(username)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    await user_repo.bump_token_version(target.id)
     deleted = await user_repo.delete_user(username)
     if not deleted:
         raise HTTPException(status_code=404, detail="User not found")

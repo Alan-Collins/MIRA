@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 def client(tmp_path: Path):
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
     os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-purposes-only"
+    os.environ["MIRA_ADMIN_PASSWORD"] = "StrongAdminPass1"
     os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
 
     from mira.config import get_settings
@@ -38,17 +39,13 @@ def client(tmp_path: Path):
 
 
 def _user_token(client: TestClient, username: str = "alice") -> str:
-    from mira.auth.tokens import create_access_token
-    from mira.auth.models import User
-    user = User(id=1, username=username, role="user")
-    return create_access_token(user)
+    mgr_token = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"}).json()["token"]
+    client.post("/users", json={"username": username, "password": "securepass12345", "role": "user"}, headers={"Authorization": f"Bearer {mgr_token}"})
+    return client.post("/auth/login", json={"username": username, "password": "securepass12345"}).json()["token"]
 
 
 def _other_token(client: TestClient) -> str:
-    from mira.auth.tokens import create_access_token
-    from mira.auth.models import User
-    user = User(id=2, username="bob", role="user")
-    return create_access_token(user)
+    return _user_token(client, "bob")
 
 
 def _seed_session(client: TestClient, conv_id: str, user_id: str = "alice") -> None:

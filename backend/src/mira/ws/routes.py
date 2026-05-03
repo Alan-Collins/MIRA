@@ -30,7 +30,7 @@ async def _get_min_interval(app: object) -> float:
 
 @router.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
-    user = None if token is None else decode_access_token(token)
+    user = None if token is None else await decode_access_token(token, ws.app.state.user_repo)
     if user is None:
         await ws.close(code=4001)
         return

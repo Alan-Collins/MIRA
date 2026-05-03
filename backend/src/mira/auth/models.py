@@ -11,3 +11,4 @@ class User:
     username: str
     role: str
     preferred_name: str | None = None
+    token_version: int = 0
