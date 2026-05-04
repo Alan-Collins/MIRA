@@ -23,22 +23,32 @@ export function ChatInput({ onSend }: ChatInputProps) {
     queueMicrotask(autoGrow);
   }
 
+  const MAX_LENGTH = 2000;
+
   return (
     <div className="chat-input-row">
-      <textarea
-        ref={textareaRef}
-        className="chat-textarea"
-        rows={1}
-        placeholder="Type a message… (Enter to send, Shift+Enter for newline)"
-        value={value}
-        onChange={(e) => { setValue(e.target.value); autoGrow(); }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            submit();
-          }
-        }}
-      />
+      <div className="chat-input-wrap">
+        <textarea
+          ref={textareaRef}
+          className="chat-textarea"
+          rows={1}
+          placeholder="Type a message… (Enter to send, Shift+Enter for newline)"
+          maxLength={MAX_LENGTH}
+          value={value}
+          onChange={(e) => { setValue(e.target.value); autoGrow(); }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+        />
+        {value.length > 1800 && (
+          <span className={`char-counter${value.length >= MAX_LENGTH ? ' char-counter--limit' : ''}`}>
+            {value.length}/{MAX_LENGTH}
+          </span>
+        )}
+      </div>
       <button className="send-btn" onClick={submit} title="Send" disabled={!value.trim()}>
         <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
           <line x1="22" y1="2" x2="11" y2="13" />

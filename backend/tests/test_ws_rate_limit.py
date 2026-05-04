@@ -125,6 +125,7 @@ class _FakeWS:
         self.sent_text.append(json.dumps(data))
 
 
+
 async def test_ws_route_sends_rate_limited_frame_on_too_fast():
     """websocket_endpoint emits a rate_limited frame for rapid repeated messages."""
     import json

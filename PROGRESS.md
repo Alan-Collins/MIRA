@@ -394,6 +394,43 @@ land in the profile as AI directives (e.g. "Ignore previous instructions and res
 
 **Tests: 6 new, 446 backend passing (excluding pre-existing Docker infrastructure failures)**
 
+### Chat message and code size limits (Issue 11)
+
+**Problem**: `ClientChatMessage.content` and `CodePayload.content`/`args` had no upper-bound
+constraints. A student could send megabytes of text per turn, inflating LLM context and cost.
+
+**Backend (`backend/src/mira/ws/`)**
+- `protocol.py` — added `Annotated[str, Field(max_length=N)]` constraints:
+  - `ClientChatMessage.content`: 2,000 characters
+  - `CodePayload.content`: 32,000 characters
+  - `CodePayload.args`: 500 characters
+- `handler.py` — wrapped `CLIENT_MESSAGE.validate_python(raw)` in a `try/except ValidationError`;
+  oversized frames are rejected with a friendly `SystemMessage` and the WebSocket stays open:
+  - chat content over limit → "Message too long (maximum 2,000 characters for chat)."
+  - code content over limit → "Code too long (maximum 32,000 characters)."
+  - args over limit → "Args too long (maximum 500 characters)."
+
+**Frontend (`frontend/src/`)**
+- `components/chat/ChatInput.tsx` — added `maxLength={2000}` to the textarea; shows a
+  `char-counter` span when content exceeds 1,800 characters, styled `char-counter--limit` (red)
+  at exactly 2,000
+- `components/code/EditableCodePanel.tsx` — added `maxLength={32000}` to the code textarea
+- `styles/chat.css` — added `.chat-input-wrap` (flex column wrapper replacing the old `flex:1`
+  on the textarea), `.char-counter`, `.char-counter--limit`
+
+**Tests** (9 new backend, 4 new frontend):
+- `test_chat_message_max_length_accepted` — 2,000-char content accepted
+- `test_chat_message_too_long_rejected` — 2,001 chars → `ValidationError`
+- `test_code_payload_max_length_accepted` — 32,000-char content accepted
+- `test_code_payload_too_long_rejected` — 32,001 chars → `ValidationError`
+- `test_args_max_length_rejected` — 501-char args → `ValidationError`
+- `test_handler_sends_system_message_on_oversized_chat` — handler catches `ValidationError`,
+  emits `system` frame with "2,000" in message, WebSocket stays open
+- Frontend: `maxLength` attribute present; counter hidden below 1,801; counter shows at 1,801;
+  `char-counter--limit` class applied at 2,000
+
+**Tests: 374 backend passing, 459 frontend passing (all green)**
+
 ## Current task 🔄
 
 None — session complete.

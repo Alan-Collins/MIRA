@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import pytest
 from pydantic import ValidationError
+from unittest.mock import MagicMock
+
+from mira.ws.handler import WSHandler
 
 from mira.ws.protocol import (
     CLIENT_MESSAGE,
@@ -11,6 +14,7 @@ from mira.ws.protocol import (
     ChatCleared,
     ClientChatMessage,
     CodeClear,
+    CodePayload,
     CodeUpdate,
     DiffUpdate,
     HistoryMessage,
@@ -76,3 +80,56 @@ def test_code_update_requires_language() -> None:
         SERVER_MESSAGE.validate_python(
             {"type": "code_update", "filename": "q.py", "content": ""}
         )
+
+
+# ---------------------------------------------------------------------------
+# max_length constraints
+# ---------------------------------------------------------------------------
+
+
+def test_chat_message_max_length_accepted() -> None:
+    msg = ClientChatMessage(conv_id="office_hours-a", content="x" * 2000)
+    assert len(msg.content) == 2000
+
+
+def test_chat_message_too_long_rejected() -> None:
+    with pytest.raises(ValidationError):
+        ClientChatMessage(conv_id="office_hours-a", content="x" * 2001)
+
+
+def test_code_payload_max_length_accepted() -> None:
+    payload = CodePayload(language="python", content="x" * 32000)
+    assert len(payload.content) == 32000
+
+
+def test_code_payload_too_long_rejected() -> None:
+    with pytest.raises(ValidationError):
+        CodePayload(language="python", content="x" * 32001)
+
+
+def test_args_max_length_rejected() -> None:
+    with pytest.raises(ValidationError):
+        CodePayload(language="python", content="", args="x" * 501)
+
+
+# ---------------------------------------------------------------------------
+# Handler ValidationError → SystemMessage
+# ---------------------------------------------------------------------------
+
+
+class _MinimalWS:
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    async def send_json(self, data: dict) -> None:
+        self.sent.append(data)
+
+
+async def test_handler_sends_system_message_on_oversized_chat() -> None:
+    handler = WSHandler(chat_service=MagicMock(), conn_manager=MagicMock())
+    ws = _MinimalWS()
+    raw = {"type": "chat_message", "conv_id": "office_hours-u", "content": "x" * 2001}
+    await handler.dispatch(ws, raw)
+    assert ws.sent, "expected a system frame"
+    assert ws.sent[0]["type"] == "system"
+    assert "2,000" in ws.sent[0]["content"]

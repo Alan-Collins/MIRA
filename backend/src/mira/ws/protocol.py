@@ -32,7 +32,7 @@ class JoinMessage(BaseModel):
 class ClientChatMessage(BaseModel):
     type: Literal["chat_message"] = "chat_message"
     conv_id: str
-    content: str
+    content: Annotated[str, Field(max_length=2000)]
 
 
 class ChatCleared(BaseModel):
@@ -42,8 +42,8 @@ class ChatCleared(BaseModel):
 
 class CodePayload(BaseModel):
     language: Language
-    content: str
-    args: str = ""
+    content: Annotated[str, Field(max_length=32000)]
+    args: Annotated[str, Field(max_length=500)] = ""
 
 
 class RunCodeRequest(BaseModel):

@@ -24,6 +24,7 @@ export function EditableCodePanel({ language, value, onChange, readOnly = false 
         <textarea
           className="editable-code"
           aria-label="code editor"
+          maxLength={32000}
           value={value}
           onChange={(e) => { if (!readOnly) onChange(e.target.value); }}
           readOnly={readOnly}

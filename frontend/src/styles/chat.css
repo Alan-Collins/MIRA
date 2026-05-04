@@ -157,8 +157,26 @@
   align-items: flex-end;
 }
 
-.chat-textarea {
+.chat-input-wrap {
   flex: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.char-counter {
+  align-self: flex-end;
+  font-size: 11px;
+  font-family: var(--font-code);
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.char-counter--limit {
+  color: var(--error, #f85149);
+}
+
+.chat-textarea {
   background: var(--surface2);
   border: 1px solid var(--border);
   border-radius: var(--radius);

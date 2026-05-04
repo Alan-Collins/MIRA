@@ -77,4 +77,33 @@ describe('ChatInput', () => {
     await user.type(screen.getByRole('textbox'), '   ');
     expect(screen.getByRole('button')).toBeDisabled();
   });
+
+  it('textarea has maxLength of 2000', () => {
+    render(<ChatInput onSend={vi.fn()} />);
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).maxLength).toBe(2000);
+  });
+
+  it('does not show character counter when content is short', async () => {
+    const user = userEvent.setup();
+    render(<ChatInput onSend={vi.fn()} />);
+    await user.type(screen.getByRole('textbox'), 'hello');
+    expect(screen.queryByText(/\/2000/)).not.toBeInTheDocument();
+  });
+
+  it('shows character counter when content exceeds 1800 characters', async () => {
+    const user = userEvent.setup();
+    render(<ChatInput onSend={vi.fn()} />);
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    await user.type(textarea, 'x'.repeat(1801));
+    expect(screen.getByText('1801/2000')).toBeInTheDocument();
+  });
+
+  it('adds limit CSS class on counter when content reaches 2000 characters', async () => {
+    const user = userEvent.setup();
+    render(<ChatInput onSend={vi.fn()} />);
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    await user.type(textarea, 'x'.repeat(2000));
+    const counter = screen.getByText('2000/2000');
+    expect(counter).toHaveClass('char-counter--limit');
+  });
 });
