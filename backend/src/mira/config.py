@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     anthropic_api_key: str = Field(alias="ANTHROPIC_API_KEY")
     jwt_secret: str = Field(default="change-me-in-production", alias="MIRA_JWT_SECRET")
 
+    @property
+    def allowed_origins_set(self) -> frozenset[str]:
+        return frozenset(s.strip() for s in self.allowed_origins.split(",") if s.strip())
+
     @field_validator("jwt_secret")
     @classmethod
     def jwt_secret_must_be_strong(cls, v: str) -> str:
@@ -35,6 +39,10 @@ class Settings(BaseSettings):
     docker_pool_size: int = Field(default=3, alias="MIRA_DOCKER_POOL_SIZE")
     docker_queue_max: int = Field(default=8, alias="MIRA_DOCKER_QUEUE_MAX")
     docker_queue_timeout: float = Field(default=5.0, alias="MIRA_DOCKER_QUEUE_TIMEOUT")
+    allowed_origins: str = Field(
+        default="http://localhost:5173,http://localhost:8765",
+        alias="MIRA_ALLOWED_ORIGINS",
+    )
     model: str = Field(default="claude-haiku-4-5", alias="MIRA_MODEL")
     db_path: Path = Field(default=Path("mira.sqlite"), alias="MIRA_DB_PATH")
     host: str = Field(default="localhost", alias="MIRA_HOST")

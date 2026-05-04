@@ -8,6 +8,7 @@ import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from ..auth.tokens import decode_access_token
+from ..config import get_settings
 from ..ws import rate_limiter
 from ..ws.protocol import RateLimitedMessage
 
@@ -30,6 +31,14 @@ async def _get_min_interval(app: object) -> float:
 
 @router.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
+    # Origin validation — must run before ws.accept().
+    # Preserved verbatim for Issue 14 (ticket-based auth refactor).
+    settings = get_settings()
+    origin = ws.headers.get("origin")
+    if origin not in settings.allowed_origins_set:
+        await ws.close(code=4003)
+        return
+
     user = None if token is None else await decode_access_token(token, ws.app.state.user_repo)
     if user is None:
         await ws.close(code=4001)

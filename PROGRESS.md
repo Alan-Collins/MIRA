@@ -317,12 +317,42 @@ to 8 hours. No logout endpoint existed.
 
 **Tests: 457 backend passing (excluding Docker infrastructure tests), 455 frontend passing**
 
+### WebSocket Origin validation / CSWSH prevention (Issue 9)
+
+**Problem**: The `/ws` WebSocket endpoint accepted upgrade requests from any origin. An attacker
+page visited by a logged-in MIRA user could open a WebSocket connection and issue frames on their
+behalf (cross-site WebSocket hijacking).
+
+**Backend**
+- `config.py` — added `allowed_origins: str` field (`MIRA_ALLOWED_ORIGINS` env var, default
+  `"http://localhost:5173,http://localhost:8765"`); added `allowed_origins_set` property that
+  parses the comma-separated string into a `frozenset[str]`, stripping whitespace and empty segments
+- `ws/routes.py` — added Origin check block at the very top of `websocket_endpoint`, before
+  `ws.accept()`: reads `origin` from request headers, closes with code 4003 if not in
+  `allowed_origins_set` (missing Origin treated as unrecognised); block is marked for preservation
+  through the Issue 14 ticket-based auth refactor
+- `.env.example` — documented `MIRA_ALLOWED_ORIGINS` with production guidance
+
+**Tests**
+- `tests/test_ws_origin.py` — 9 new TDD tests:
+  - `test_ws_rejects_unknown_origin` — evil origin → close(4003), not accepted
+  - `test_ws_rejects_missing_origin` — no Origin header → close(4003), not accepted
+  - `test_ws_accepts_allowed_origin` — `http://localhost:5173` → accepted
+  - `test_ws_accepts_second_allowed_origin` — `http://localhost:8765` → accepted
+  - `TestAllowedOriginsParsing` — 5 unit tests for `allowed_origins_set` parsing
+
+**Caveats**
+- Defends against in-browser CSWSH only; non-browser clients can set arbitrary Origin headers
+- `MIRA_ALLOWED_ORIGINS` is shared with Issue 15 (CSP `connect-src` directive)
+
+**Tests: 9 new, full suite green**
+
 ## Current task 🔄
 
 None — session complete.
 
 ## Next tasks 📋
-- Issue 9 (or next in queue)
+- Issue 10 (or next in queue)
 - Issue 19: Whitelist and validate the new config keys (`ws_min_message_interval`, `daily_input_token_cap`, `daily_output_token_cap`, `tool_use_loop_cap`) in the config endpoint
 - Try out the four personality variants and tune if needed
 - See `.scratch/open_questions.md` for other unresolved design decisions
