@@ -291,5 +291,5 @@ def test_websocket_accepted_with_valid_token(client: TestClient):
     login = client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
     token = login.json()["token"]
     # Should connect without raising (we close immediately after)
-    with client.websocket_connect(f"/ws?token={token}"):
+    with client.websocket_connect(f"/ws?token={token}", headers={"Origin": "http://localhost:5173"}):
         pass  # connected successfully

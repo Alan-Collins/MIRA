@@ -1,8 +1,41 @@
 """Shared pytest fixtures."""
 
 from __future__ import annotations
+from unittest.mock import AsyncMock, patch
 
 import pytest
+
+
+def _docker_available() -> bool:
+    try:
+        import docker
+        docker.from_env().ping()
+        return True
+    except Exception:
+        return False
+
+
+_DOCKER_AVAILABLE = _docker_available()
+
+
+@pytest.fixture(autouse=True)
+def _stub_docker_runner_when_unavailable():
+    """Patch DockerCodeRunner.start/stop to no-ops when Docker is not present.
+
+    Tests that create the full app via TestClient call the lifespan which runs
+    runner.start(). If Docker is absent the lifespan raises and the test errors
+    before it can test anything. This fixture makes those tests work without
+    Docker while leaving Docker-specific tests to their own skip guards.
+    """
+    if _DOCKER_AVAILABLE:
+        yield
+        return
+    with patch(
+        "mira.execution.docker_runner.DockerCodeRunner.start", new=AsyncMock()
+    ), patch(
+        "mira.execution.docker_runner.DockerCodeRunner.stop", new=AsyncMock()
+    ):
+        yield
 
 
 @pytest.fixture(autouse=True)

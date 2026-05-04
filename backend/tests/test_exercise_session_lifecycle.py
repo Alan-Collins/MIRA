@@ -82,7 +82,7 @@ def _activate_exercise(client: TestClient, token: str, ex_id: int) -> None:
 
 def _join_ws(client: TestClient, conv_id: str, user_token: str) -> None:
     """Join via WebSocket, which creates a session with the active exercise_id."""
-    with client.websocket_connect(f"/ws?token={user_token}") as ws:
+    with client.websocket_connect(f"/ws?token={user_token}", headers={"Origin": "http://localhost:5173"}) as ws:
         ws.send_json({"type": "join", "conv_id": conv_id, "is_popup": False})
         # Read the history_snapshot response to confirm session was created
         data = ws.receive_json()
@@ -132,7 +132,7 @@ def test_session_count_excludes_archived_sessions(client: TestClient):
     _join_ws(client, "office_hours-archived", user_token)
 
     # Archive the session directly via WS
-    with client.websocket_connect(f"/ws?token={user_token}") as ws:
+    with client.websocket_connect(f"/ws?token={user_token}", headers={"Origin": "http://localhost:5173"}) as ws:
         ws.send_json({"type": "join", "conv_id": "office_hours-archived", "is_popup": False})
         ws.receive_json()  # history_snapshot
         ws.send_json({"type": "archive_session", "conv_id": "office_hours-archived", "reason": "test"})

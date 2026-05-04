@@ -72,6 +72,14 @@ class _FakeUser:
     username = "testuser"
 
 
+class _FakeHeaders:
+    def __init__(self, headers: dict[str, str]) -> None:
+        self._headers = {k.lower(): v for k, v in headers.items()}
+
+    def get(self, key: str, default: str | None = None) -> str | None:
+        return self._headers.get(key.lower(), default)
+
+
 class _FakeWS:
     """Minimal WebSocket stub for testing the route directly."""
 
@@ -79,6 +87,7 @@ class _FakeWS:
         self._inbox = list(messages)
         self.sent_text: list[str] = []
         self.closed = False
+        self.headers = _FakeHeaders({"origin": "http://localhost:5173"})
 
         app_mock = MagicMock()
         # Config repo returns a 60-second interval so the second message is throttled.
@@ -119,6 +128,7 @@ class _FakeWS:
 async def test_ws_route_sends_rate_limited_frame_on_too_fast():
     """websocket_endpoint emits a rate_limited frame for rapid repeated messages."""
     import json
+    from mira.config import Settings
     from mira.ws.routes import websocket_endpoint
 
     messages = [
@@ -126,9 +136,15 @@ async def test_ws_route_sends_rate_limited_frame_on_too_fast():
         {"type": "chat_message", "conv_id": "office_hours-u", "content": "too fast"},
     ]
     ws = _FakeWS(messages)
+    settings = Settings(
+        ANTHROPIC_API_KEY="test-key",
+        MIRA_JWT_SECRET="a" * 32,
+        MIRA_ALLOWED_ORIGINS="http://localhost:5173",
+    )
 
     token_user = _FakeUser()
-    with patch("mira.ws.routes.decode_access_token", new=AsyncMock(return_value=token_user)):
+    with patch("mira.ws.routes.get_settings", return_value=settings), \
+         patch("mira.ws.routes.decode_access_token", new=AsyncMock(return_value=token_user)):
         await websocket_endpoint(ws, token="dummy")
 
     rate_limited_frames = [
