@@ -42,22 +42,30 @@ WebSocket messages are JSON objects defined in `backend/src/mira/ws/protocol.py`
 
 HTTP endpoints handle auth (JWT tokens), exercise/user CRUD, conversation metadata, manager stats, system config, and data export. The token is passed in the `Authorization` header for HTTP and as a `?token=` query param for WebSocket. Two roles exist: `user` (student) and `manager` (admin).
 
+### LLM Roles
+
+Two categories of LLM calls exist in the backend:
+
+- **Conversation personas** — `student`, `pair_coder`, `mentor`, `mentor_standalone`: interactive AI characters that drive live multi-turn sessions. Their message list grows with each turn.
+- **Pipeline workers** — `summarizer`, `profile_screener`: single-shot background LLM calls that process data between sessions; not part of a live conversation turn cycle.
+
 ### Structure
 
 **Backend** `backend/src/mira/`
-- `server.py` — FastAPI app, lifespan (wires all services into `app.state`), mounts 9 routers
-- `config.py` — Settings (env vars: `ANTHROPIC_API_KEY`, `JWT_SECRET`, `MODEL`, DB path, prompts dir)
-- `auth/` — JWT tokens, bcrypt passwords, `require_auth`/`require_role` deps, user CRUD routes
-- `ws/` — WebSocket route (`/ws`), connection manager (conv_id → sockets), frame dispatcher
-- `orchestration/chat_service.py` — Core turn cycle: history fetch → LLM → persist → emit; handles all four persona kinds and the summarization pipeline trigger
+- `server.py` — FastAPI app, lifespan (wires all services into `app.state`), mounts routers
+- `config.py` — Settings (env vars: `ANTHROPIC_API_KEY`, `JWT_SECRET`, `MODEL`, DB path, prompts dir, `MIRA_ALLOWED_ORIGINS`, Docker settings)
+- `rate_limit.py` — SlowAPI limiter singleton; login rate limit (10/min) + per-username exponential backoff (`auth/backoff.py`)
+- `auth/` — JWT tokens (2h TTL, `token_version` revocation), bcrypt passwords, `require_auth`/`require_role` deps, user CRUD routes; `backoff.py` per-username delay state
+- `ws/` — WebSocket route (`/ws`) with Origin allowlist check; connection manager (conv_id → sockets); frame dispatcher; `rate_limiter.py` per-user inter-message floor
+- `orchestration/chat_service.py` — Core turn cycle: history fetch → LLM → persist → emit; handles all four conversation personas and the summarization pipeline trigger
 - `personas/` — `student`, `pair_coder`, `mentor`, `mentor_standalone`; `registry.py` maps conv_id prefix → persona kind; `prompt_loader.py` loads and renders `docs/prompts/*.md` templates
 - `exercise/` — Exercise CRUD routes; `GET /exercises/active-list?kind=` (student-facing, includes user-scoped exercises); `GET /exercises/custom-report` (manager); `Exercise` dataclass with `kind`, `mode`, `competence`, `starter_code`, `allow_student_reset`, `is_active`, `topics` (multi-topic text, `\n---\n` separated), `persona_names` (auto-derived from topics), `created_by_user_id`, `target_user_id`
 - `conversations/` — `GET /conversations` (list by kind), `PATCH /conversations/{conv_id}` (title rename)
 - `manager/` — `config_routes.py` (system config key-value store), `stats_routes.py` (usage summary + per-user detail), `user_routes.py` (role updates, learning profile view)
-- `summarization/summarizer.py` — Three-step pipeline: summarize session → merge per-persona profile → rebuild unified profile
-- `storage/` — `sqlite.py` (async SQLite repo), `schema.sql` (auto-created on first connect), `exercise_repository.py`, `config_repository.py`, `profile_repository.py` (learning profiles + session summaries)
-- `llm/anthropic_client.py` — Thin `AsyncAnthropic` wrapper; per-call model/max_tokens overrides driven by system config; `complete_with_tools()` implements the Claude tool-use loop (call → execute tools → repeat until text response)
-- `execution/subprocess_runner.py` — Python/Bash code runner in a temp dir, 10 s timeout
+- `summarization/summarizer.py` — Three-step pipeline worker: summarize session → merge per-persona profile → rebuild unified profile; includes LLM screening pass before profile persistence
+- `storage/` — `sqlite.py` (async SQLite repo), `schema.sql` (auto-created on first connect), `exercise_repository.py`, `config_repository.py`, `profile_repository.py` (learning profiles + session summaries), `usage_repository.py` (daily per-user token tracking)
+- `llm/anthropic_client.py` — Thin `AsyncAnthropic` wrapper; per-call model/max_tokens overrides driven by system config; daily spend cap enforcement and per-user usage tracking; tool-use loop cap; `complete_with_tools()` implements the Claude tool-use loop (call → execute tools → repeat until text response); both methods accept `cache=True` (sets ephemeral `cache_control`) and `user_id` for cap checking
+- `execution/docker_runner.py` — Docker-based Python/Bash code runner with pre-warmed container pool; network-disabled, memory/CPU/PID limited, runs as nobody; 12 s timeout
 - `export/` — ZIP builder; `GET /export/me` (own data), `GET /export/all` (manager, all users)
 
 **Frontend** `frontend/src/`
@@ -78,7 +86,7 @@ Prompt templates in `docs/prompts/` (`summarize_session.md`, `merge_persona.md`,
 
 ## Current State
 
-All planned roadmap items are implemented (335 backend tests, 394 frontend tests passing).
+All planned roadmap items are implemented.
 
 **User components (all implemented):**
 - TA Office Hours — exercise list → persona picker (one per topic) → per-persona session with AI student persona, read-only code panel, popup mentor
@@ -98,10 +106,12 @@ All planned roadmap items are implemented (335 backend tests, 394 frontend tests
 - Session archiving (exercise updates, student reset, end session)
 - Data export (ZIP) for users and managers
 - Claude tool-use loop in `AnthropicClient.complete_with_tools()` (used by mentor standalone for exercise creation)
-
-**Not yet implemented (future work):**
-- Docker-based code execution (currently subprocess; see `.scratch/open_questions.md`)
-- See `.scratch/open_questions.md` for other unresolved design decisions (container strategy, summary compression, SLM vs LLM trade-offs, etc.)
+- Docker-based code execution with pre-warmed container pool — `execution/docker_runner.py`
+- Login rate limiting (slowapi, 10/min) + per-username exponential backoff — `rate_limit.py`, `auth/backoff.py`
+- WebSocket rate limiting (per-user inter-message floor) + daily per-user spend cap — `ws/rate_limiter.py`, `storage/usage_repository.py`
+- JWT revocation via `token_version` with 2h TTL; `POST /auth/logout`
+- WebSocket Origin allowlist (CSWSH prevention)
+- Prompt injection defence: `<student_profile>` delimited wrapping + LLM screening pass before profile persistence
 
 See `docs/plan.md` for the original design spec.
 
@@ -183,8 +193,22 @@ All pages must follow the design system documented in `docs/style-guide.md`. Key
 - New page CSS files go in `frontend/src/styles/` and must be imported in `index.css`
 - Use the component patterns from the style guide (cards, badges, buttons, alerts, modals, tables, sidebar) rather than inventing new ones
 
+## LLM API Conventions
+
+### Prompt caching
+
+All **conversation personas** (`student`, `pair_coder`, `mentor`, `mentor_standalone`) and any future conversation personas **must** pass `cache=True` to `AnthropicClient.complete()` or `complete_with_tools()`. Conversation message lists grow with each turn, making them the primary beneficiaries of caching.
+
+**Pipeline workers** (summarizer, profile_screener) **must not** use `cache=True` — system-prompt caching uses a different API mechanism and the 5-minute TTL is unlikely to yield savings at current usage levels.
+
+If `complete()`/`complete_with_tools()` signatures change, the underlying mechanism (`cache_control={"type": "ephemeral"}` as a top-level argument to `messages.create`) must still be applied for conversation persona calls.
+
+### Structured output
+
+Whenever an LLM call must return a specific format (JSON, schema-constrained), pass the schema via the `output_config` parameter — do **not** rely on prompt instructions alone. `output_config` enforces the format at the Anthropic API level and guarantees correct structure. See `backend/src/mira/personas/pair_coder.py` `RESPONSE_OUTPUT_CONFIG` for a reference example. Docs: https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+
 ## Key Conventions
 
 - AI persona configs go in dedicated prompt files (`docs/prompts/`), not inline in code
 - Real-time chat and code execution use WebSocket; auth, exercise/user CRUD, stats, and export use HTTP REST
-- Code execution currently uses subprocess (`execution/subprocess_runner.py`); Docker migration is planned but not yet implemented
+- Code execution uses Docker (`execution/docker_runner.py`) with a pre-warmed container pool

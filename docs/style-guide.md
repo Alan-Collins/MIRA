@@ -225,6 +225,47 @@ input::placeholder, textarea::placeholder { color: var(--text-muted); }
 .btn-secondary:hover { background: var(--btn-hover); }
 ```
 
+### Danger Button
+
+```css
+.btn-danger {
+  background: #2e1a1a;
+  color: #f85149;
+  border: 1px solid #f8514944;
+  border-radius: 6px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.btn-danger:hover { background: #3d2020; }
+```
+
+### Small Button Modifier
+
+Combine with `.btn-secondary` or `.btn-danger` for inline actions in tables or dense lists:
+
+```css
+.btn-sm {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+```
+
+### Button Semantics
+
+| Class | When to use |
+|-------|-------------|
+| `.btn-primary` | The main call-to-action on a page or panel (e.g., Run, Start Again, Save) |
+| `.btn-secondary` | Navigation, neutral, or supporting actions (e.g., About, Leave Exercise, Cancel) |
+| `.btn-danger` | Destructive or session-ending actions (e.g., End Session, Delete) |
+| `.btn-sm` | Modifier for inline actions inside tables or dense lists |
+
+When multiple actions appear together in an action bar or modal footer, use `display: flex; gap: 8px;`. Right-align modal footers with `justify-content: flex-end;`. The primary or most-destructive action goes last (rightmost).
+
 ### Alert / Message Banners
 
 Use `.alert` plus one state modifier:
