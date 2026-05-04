@@ -577,3 +577,62 @@ def test_update_exercise_can_clear_manager_prompt(client: TestClient):
     )
     assert resp.status_code == 200
     assert resp.json()["manager_prompt"] is None
+
+
+# ---------------------------------------------------------------------------
+# Field length validation — Issue 12
+# ---------------------------------------------------------------------------
+
+def test_create_exercise_title_too_long(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "x" * 201},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_create_exercise_manager_prompt_too_long(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "T", "manager_prompt": "x" * 4001},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_create_exercise_topics_too_long(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "T", "topics": "x" * 8001},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_create_exercise_starter_code_too_long(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={"kind": "pair_coding", "title": "T", "starter_code": "x" * 32001},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_update_exercise_limits_enforced(client: TestClient):
+    token = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "T"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["id"]
+    resp = client.put(
+        f"/exercises/{ex_id}",
+        json={"manager_prompt": "x" * 4001},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422

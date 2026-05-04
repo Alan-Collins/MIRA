@@ -79,14 +79,17 @@ CREATE_EXERCISE_TOOL: dict = {
             },
             "title": {
                 "type": "string",
+                "maxLength": 200,
                 "description": "Short descriptive title for the exercise. Required for pair_coding and ta_office_hours exercises.",
             },
             "description": {
                 "type": "string",
+                "maxLength": 2000,
                 "description": "short summary that will be visible to users - do not include answers or hints. Required for pair_coding and ta_office_hours exercises.",
             },
             "topics": {
                 "type": "string",
+                "maxLength": 8000,
                 "description": (
                     "List of topics. Optionally also specifics of how to pose questions or details that answers must include before the question should be considered answered. "
                     r"If more than one distinct topic, delimit topics with \n---\n and ensure manager prompt is generic enough to be independently relevant to each topic. "
@@ -111,10 +114,12 @@ CREATE_EXERCISE_TOOL: dict = {
             },
             "starter_code": {
                 "type": "string",
+                "maxLength": 32000,
                 "description": "Optional starter code for pair_coding exercises. Only include starter code if necessary for exercise completion or if valuable for teaching purposes. Optional for pair_coding exercises.",
             },
             "manager_prompt": {
                 "type": "string",
+                "maxLength": 4000,
                 "description": (
                     "Provide additional guidance for the persona that may be specific to the "
                     "exercise you are designing. Define the criteria for considering the exercise "
@@ -487,10 +492,22 @@ class ChatService:
             )
             user_id = self._session_user_id.get(conv_id)
 
+            _EXERCISE_FIELD_LIMITS: dict[str, int] = {
+                "title": 200,
+                "description": 2000,
+                "manager_prompt": 4000,
+                "topics": 8000,
+                "starter_code": 32000,
+            }
+
             async def _exercise_tool_executor(tool_name: str, tool_input: dict) -> str:
                 if tool_name == "create_exercise":
                     if self._exercise_repo is None or not user_id:
                         return "Error: tool not available."
+                    for field, limit in _EXERCISE_FIELD_LIMITS.items():
+                        value = tool_input.get(field)
+                        if isinstance(value, str) and len(value) > limit:
+                            return f"Error: {field} exceeds maximum length of {limit} characters."
                     try:
                         exercise = await self._exercise_repo.create_user_exercise(
                             kind=tool_input.get("kind", "ta_office_hours"),

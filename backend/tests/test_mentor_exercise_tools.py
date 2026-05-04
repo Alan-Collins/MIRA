@@ -252,3 +252,69 @@ async def test_get_exercise_summary_fallback_when_no_summary(tmp_path) -> None:
     assert "No session summary" in result
 
     await real_repo.close()
+
+
+# ---------------------------------------------------------------------------
+# create_exercise tool — field length validation (Issue 12)
+# ---------------------------------------------------------------------------
+
+
+class FakeExerciseRepo:
+    """Tracks whether create_user_exercise was called."""
+
+    def __init__(self) -> None:
+        self.created: list[dict] = []
+
+    async def create_user_exercise(self, **kwargs):
+        from mira.storage.exercise_repository import Exercise
+        self.created.append(kwargs)
+        return Exercise(
+            id=1, kind=kwargs.get("kind", "ta_office_hours"),
+            title=kwargs.get("title", ""), description=None, manager_prompt=None,
+            topics=None, is_active=False, created_at="t", updated_at="t",
+        )
+
+
+def _make_service_with_exercise_repo(llm, exercise_repo) -> tuple[ChatService, FakeWS]:
+    repo = FakeRepo()
+    conn_manager = ConnectionManager()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        exercise_repo=exercise_repo,
+        profile_repo=FakeProfileRepoWithExercises(),
+    )
+    ws = FakeWS()
+    return service, ws
+
+
+async def test_create_exercise_tool_validates_limits() -> None:
+    """Tool executor returns an error and does not persist when manager_prompt exceeds 4000 chars."""
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "ta_office_hours",
+            "title": "Test Exercise",
+            "manager_prompt": "x" * 4001,
+        },
+    )
+    service, ws = _make_service_with_exercise_repo(llm, exercise_repo)
+    service._conns.register("mentor-standalone-toolval", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-toolval",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="42",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="mentor-standalone-toolval", content="make me an exercise", user_id="42")
+
+    assert llm.tool_result is not None
+    assert "error" in llm.tool_result.lower()
+    assert len(exercise_repo.created) == 0

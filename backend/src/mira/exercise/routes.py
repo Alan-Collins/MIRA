@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
@@ -73,25 +75,25 @@ class CustomExerciseReportItem(BaseModel):
 
 class CreateExerciseRequest(BaseModel):
     kind: str
-    title: str
-    description: str | None = None
-    manager_prompt: str | None = None
-    topics: str | None = None
+    title: Annotated[str, Field(max_length=200)]
+    description: Annotated[str | None, Field(max_length=2000)] = None
+    manager_prompt: Annotated[str | None, Field(max_length=4000)] = None
+    topics: Annotated[str | None, Field(max_length=8000)] = None
     mode: str | None = None
     competence: str | None = None
-    starter_code: str | None = None
+    starter_code: Annotated[str | None, Field(max_length=32000)] = None
     starter_code_language: str | None = None
     allow_student_reset: bool = True
 
 
 class UpdateExerciseRequest(BaseModel):
-    title: str | None = None
-    description: str | None = None
-    manager_prompt: str | None = None
-    topics: str | None = None
+    title: Annotated[str | None, Field(max_length=200)] = None
+    description: Annotated[str | None, Field(max_length=2000)] = None
+    manager_prompt: Annotated[str | None, Field(max_length=4000)] = None
+    topics: Annotated[str | None, Field(max_length=8000)] = None
     mode: str | None = None
     competence: str | None = None
-    starter_code: str | None = None
+    starter_code: Annotated[str | None, Field(max_length=32000)] = None
     starter_code_language: str | None = None
     allow_student_reset: bool | None = None
 

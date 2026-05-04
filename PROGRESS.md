@@ -431,6 +431,38 @@ constraints. A student could send megabytes of text per turn, inflating LLM cont
 
 **Tests: 374 backend passing, 459 frontend passing (all green)**
 
+### Exercise field length validation (Issue 12)
+
+**Problem**: Exercise fields (`title`, `description`, `manager_prompt`, `topics`, `starter_code`) had
+no upper-bound constraints. `manager_prompt` and `topics` are interpolated into LLM system prompts on
+every student session turn, inflating context and cost with no limit.
+
+**Backend**
+- `exercise/routes.py` — added `from typing import Annotated` and `from pydantic import Field`;
+  applied `Annotated[str | None, Field(max_length=N)]` to `CreateExerciseRequest` and
+  `UpdateExerciseRequest`:
+  - `title`: 200 chars
+  - `description`: 2,000 chars
+  - `manager_prompt`: 4,000 chars
+  - `topics`: 8,000 chars
+  - `starter_code`: 32,000 chars (consistent with code panel limit, Issue 11)
+  Pydantic v2 returns HTTP 422 automatically on violation.
+- `orchestration/chat_service.py` — mirrored limits in `CREATE_EXERCISE_TOOL` JSON Schema as
+  `maxLength` properties (advisory for the LLM); added `_EXERCISE_FIELD_LIMITS` dict and an explicit
+  per-field length check in `_exercise_tool_executor` before calling `create_user_exercise` — returns
+  a tool error string and skips the DB write if any field exceeds its limit.
+
+**Tests** (6 new):
+- `test_create_exercise_title_too_long` — POST with 201-char title → HTTP 422
+- `test_create_exercise_manager_prompt_too_long` — POST with >4,000-char `manager_prompt` → HTTP 422
+- `test_create_exercise_topics_too_long` — POST with >8,000-char `topics` → HTTP 422
+- `test_create_exercise_starter_code_too_long` — POST with >32,000-char `starter_code` → HTTP 422
+- `test_update_exercise_limits_enforced` — PUT with too-long field → HTTP 422
+- `test_create_exercise_tool_validates_limits` — mentor tool call with >4,000-char `manager_prompt`
+  → tool returns error, `create_user_exercise` not called
+
+**Tests: 374 backend passing (all 6 new tests green)**
+
 ## Current task 🔄
 
 None — session complete.
