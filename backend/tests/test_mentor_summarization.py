@@ -94,11 +94,13 @@ _UNIFIED = (
 # ---------------------------------------------------------------------------
 
 
+_SCREEN_SAFE = '{"is_safe": true}'
+
 async def test_run_pipeline_mentor_standalone_uses_summarize_mentor_template(
     make_summarizer,
 ) -> None:
     """run_pipeline for mentor_standalone loads summarize_mentor_session.md."""
-    summarizer, llm = make_summarizer([_SUPERVISOR_SUMMARY, _UNIFIED])
+    summarizer, llm = make_summarizer([_SUPERVISOR_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
 
     await summarizer.run_pipeline(
         "mentor-standalone-1", "alice", "mentor_standalone", _MESSAGES
@@ -117,7 +119,7 @@ async def test_run_pipeline_mentor_standalone_no_persona_error_in_summary_prompt
     make_summarizer,
 ) -> None:
     """summarize_mentor_session.md must not contain [PERSONA_ERROR] instructions."""
-    summarizer, llm = make_summarizer([_SUPERVISOR_SUMMARY, _UNIFIED])
+    summarizer, llm = make_summarizer([_SUPERVISOR_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
 
     await summarizer.run_pipeline(
         "mentor-standalone-1", "alice", "mentor_standalone", _MESSAGES
@@ -135,7 +137,7 @@ async def test_run_pipeline_mentor_standalone_scenario_description_no_deliberate
     make_summarizer,
 ) -> None:
     """Mentor scenario description must state there are no deliberate errors."""
-    summarizer, llm = make_summarizer([_SUPERVISOR_SUMMARY, _UNIFIED])
+    summarizer, llm = make_summarizer([_SUPERVISOR_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
 
     await summarizer.run_pipeline(
         "mentor-standalone-1", "alice", "mentor_standalone", _MESSAGES
@@ -162,13 +164,15 @@ async def test_run_pipeline_mentor_standalone_uses_merge_mentor_template(
         summary_text=_SUPERVISOR_SUMMARY,
     )
 
-    summarizer, llm = make_summarizer([_SUPERVISOR_SUMMARY, _MERGED_SUPERVISOR, _UNIFIED])
+    summarizer, llm = make_summarizer(
+        [_SUPERVISOR_SUMMARY, _MERGED_SUPERVISOR, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE]
+    )
 
     await summarizer.run_pipeline(
         "mentor-standalone-2", "alice", "mentor_standalone", _MESSAGES
     )
 
-    # Second LLM call is the merge — must come from merge_mentor.md
+    # Second LLM call is the persona merge — must come from merge_mentor.md
     assert "[FOLLOW_UP]" in llm.calls[1]
 
 

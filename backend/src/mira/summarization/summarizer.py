@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
@@ -106,13 +107,21 @@ class Summarizer:
                 template_name=merge_template,
             )
 
-        await self._profile_repo.upsert_profile(user_id, persona_name, updated_persona_profile)
+        if await self._screen_profile(updated_persona_profile):
+            await self._profile_repo.upsert_profile(user_id, persona_name, updated_persona_profile)
+        else:
+            logger.info(
+                "persona profile update suppressed for user %s, persona %s", user_id, persona_name
+            )
 
         # 5. Rebuild unified profile from all per-persona profiles.
         all_profiles = await self._profile_repo.get_all_persona_profiles(user_id)
         if all_profiles:
             unified = await self.merge_unified_profile(persona_profiles=all_profiles)
-            await self._profile_repo.upsert_profile(user_id, "unified", unified)
+            if await self._screen_profile(unified):
+                await self._profile_repo.upsert_profile(user_id, "unified", unified)
+            else:
+                logger.info("unified profile update suppressed for user %s", user_id)
 
     async def summarize_session(
         self,
@@ -176,6 +185,25 @@ class Summarizer:
             messages=[{"role": "user", "content": _USER_TURN}],
             max_tokens=_MERGE_MAX_TOKENS,
         )
+
+    async def _screen_profile(self, profile_text: str) -> bool:
+        """Return True if the profile is safe to persist, False if it should be rejected."""
+        try:
+            prompt = self._loader.render("screen_profile_update", profile_text=profile_text)
+            response = await self._llm.complete(
+                system="",
+                messages=[{"role": "user", "content": prompt}],
+                model="claude-haiku-4-5-20251001",
+                max_tokens=128,
+            )
+            result = json.loads(response.strip())
+            if not result.get("is_safe", True):
+                logger.warning("profile update rejected by screen: %s", result.get("reason"))
+                return False
+            return True
+        except Exception as exc:
+            logger.error("profile screening failed (allowing update): %s", exc)
+            return True
 
     # ------------------------------------------------------------------
     # Helpers
