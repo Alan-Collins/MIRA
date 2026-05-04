@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 
 from mira.llm.anthropic_client import AnthropicClient
+from mira.personas.profile_screener import RESPONSE_OUTPUT_CONFIG as _SCREEN_OUTPUT_CONFIG
 from mira.personas.prompt_loader import PromptLoader
 from mira.storage.base import Message
 from mira.storage.profile_repository import ProfileRepository
@@ -193,6 +194,7 @@ class Summarizer:
             response = await self._llm.complete(
                 system="",
                 messages=[{"role": "user", "content": prompt}],
+                output_config=_SCREEN_OUTPUT_CONFIG,
                 model="claude-haiku-4-5-20251001",
                 max_tokens=128,
             )
