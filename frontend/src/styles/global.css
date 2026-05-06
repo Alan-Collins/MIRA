@@ -31,8 +31,6 @@ body {
 .left-col {
   display: flex;
   flex-direction: column;
-  width: 52%;
-  border-right: 1px solid var(--border);
   overflow: hidden;
 }
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ResizeHandle } from '../components/ResizeHandle';
 import type { ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
@@ -58,6 +59,29 @@ export function MainView({ routeState }: Props) {
   const [showDescriptionModal, setShowDescriptionModal] = useState(false);
 
   const description = routeState?.exercise?.description ?? activeExercise?.description ?? null;
+
+  const [leftPct, setLeftPct] = useState(() =>
+    Number(localStorage.getItem('mira_layout_left_pct')) || 52
+  );
+  const [termHeight, setTermHeight] = useState(() =>
+    Number(localStorage.getItem('mira_layout_term_px')) || 180
+  );
+  const containerRef = useRef<HTMLDivElement>(null);
+  const startLeftPctRef = useRef(leftPct);
+  const startTermHeightRef = useRef(termHeight);
+
+  const handleHorizontalResize = (delta: number) => {
+    const containerWidth = containerRef.current?.clientWidth ?? 1;
+    const newPct = Math.max(25, Math.min(75, startLeftPctRef.current + (delta / containerWidth) * 100));
+    setLeftPct(newPct);
+    localStorage.setItem('mira_layout_left_pct', String(newPct));
+  };
+
+  const handleVerticalResize = (delta: number) => {
+    const newH = Math.max(80, Math.min(window.innerHeight * 0.5, startTermHeightRef.current - delta));
+    setTermHeight(newH);
+    localStorage.setItem('mira_layout_term_px', String(newH));
+  };
 
   const history = useChatHistory({ peerLabel: 'Student' });
   const [codeState, setCodeState] = useState<CodeState>(EMPTY_CODE_STATE);
@@ -261,12 +285,22 @@ export function MainView({ routeState }: Props) {
           onClick={() => { send({ type: 'end_session', conv_id: convId }); handleLeave(); }}
         >End Session</button>
       </TopBar>
-      <div className="main">
-        <div className="left-col">
+      <div className="main" ref={containerRef}>
+        <div className="left-col" style={{ width: `${leftPct}%` }}>
           <CodePanel state={codeState} />
-          <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={handleClearTerminal} />
+          <ResizeHandle
+            direction="vertical"
+            onDragStart={() => { startTermHeightRef.current = termHeight; }}
+            onResize={handleVerticalResize}
+          />
+          <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={handleClearTerminal} style={{ height: termHeight }} />
           <MentorButton onClick={openMentor} />
         </div>
+        <ResizeHandle
+          direction="horizontal"
+          onDragStart={() => { startLeftPctRef.current = leftPct; }}
+          onResize={handleHorizontalResize}
+        />
         <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} />
       </div>
     </>

@@ -771,3 +771,27 @@ Four changes to make TopBar buttons consistent across `MainView` and `PairCoding
 The `lastSentCodeRef` is structured for easy extension by Task 8 (driver history navigation), which will push snapshots into a history list on the same code-change event.
 
 **Tests: 470 frontend passing (3 new)**
+
+## Resizable panels (Task 6)
+
+**Goal**: Replace the fixed 52%/48% left/right split and fixed 180px terminal height with draggable resize handles, persisted to `localStorage`.
+
+**Files changed:**
+
+- `frontend/src/components/ResizeHandle.tsx` — new component; accepts `direction` ('horizontal'|'vertical'), `onResize(delta)` (delta from drag-start origin), and optional `onDragStart` callback (called at mousedown so parents can capture start values); adds/removes `mousemove`/`mouseup` listeners on `window`
+
+- `frontend/src/styles/ResizeHandle.css` — new CSS; `.resize-handle--horizontal` is 5px wide with `ew-resize` cursor; `.resize-handle--vertical` is 5px tall with `ns-resize`; accent colour on hover
+
+- `frontend/src/styles/index.css` — added `@import './ResizeHandle.css'`
+
+- `frontend/src/components/terminal/TerminalPanel.tsx` — added `style?: React.CSSProperties` prop, applied to the `.terminal-panel` div
+
+- `frontend/src/views/MainView.tsx` — added `leftPct`/`termHeight` state (initialised from `localStorage`, fallback 52%/180px); `containerRef` for width measurement; `startLeftPctRef`/`startTermHeightRef` capture values at drag start via `onDragStart`; `handleHorizontalResize` clamps 25–75%, `handleVerticalResize` clamps 80px–50vh; `ResizeHandle` components inserted between code and terminal (vertical) and between left-col and chat panel (horizontal)
+
+- `frontend/src/views/PairCodingView.tsx` — same resize wiring as MainView
+
+- `frontend/src/styles/global.css` — removed `width: 52%` and `border-right` from `.left-col` (now controlled by inline style and ResizeHandle)
+
+- `frontend/src/styles/terminal.css` — removed `height: 180px` from `.terminal-panel` (now controlled by inline style)
+
+**Tests: 477 frontend passing (7 new in ResizeHandle.test.tsx)**

@@ -1,7 +1,6 @@
 .terminal-panel {
   display: flex;
   flex-direction: column;
-  height: 180px;
   flex-shrink: 0;
   border-top: 1px solid var(--border);
   background: #0a0c10;

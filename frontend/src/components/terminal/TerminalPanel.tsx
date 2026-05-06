@@ -1,3 +1,4 @@
+import type React from 'react';
 import { useEffect, useRef } from 'react';
 import type { TerminalLine as TerminalLineData } from '../../lib/protocol';
 import { TerminalLine } from './TerminalLine';
@@ -6,9 +7,10 @@ interface TerminalPanelProps {
   lines: TerminalLineData[];
   lastRunAt: string | null;
   onClear: () => void;
+  style?: React.CSSProperties;
 }
 
-export function TerminalPanel({ lines, lastRunAt, onClear }: TerminalPanelProps) {
+export function TerminalPanel({ lines, lastRunAt, onClear, style }: TerminalPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -17,7 +19,7 @@ export function TerminalPanel({ lines, lastRunAt, onClear }: TerminalPanelProps)
   }, [lines]);
 
   return (
-    <div className="terminal-panel">
+    <div className="terminal-panel" style={style}>
       <div className="panel-header">
         <span className="panel-title">Output</span>
         {lastRunAt && <span className="term-status">last run {lastRunAt}</span>}

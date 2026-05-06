@@ -1,0 +1,22 @@
+.resize-handle {
+  flex-shrink: 0;
+  background: var(--border);
+  transition: background 0.15s;
+}
+
+.resize-handle:hover,
+.resize-handle--dragging {
+  background: var(--accent);
+}
+
+.resize-handle--horizontal {
+  width: 5px;
+  cursor: ew-resize;
+  align-self: stretch;
+}
+
+.resize-handle--vertical {
+  height: 5px;
+  cursor: ns-resize;
+  width: 100%;
+}
