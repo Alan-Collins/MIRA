@@ -1,8 +1,6 @@
 # Progress
 
-## Completed ✅
-
-### RENAME: AIBiL → MIRA and supervisor → mentor
+## RENAME: AIBiL → MIRA and supervisor → mentor
 
 **Package rename**
 - Renamed Python package `backend/src/aibil/` → `backend/src/mira/`
@@ -23,7 +21,9 @@
 
 **Tests: 387 backend passing, 415 frontend passing**
 
-### Mentor persona pipeline improvements (this session)
+## Pipeline improvements
+
+### Add multiple mentor persona options
 
 **Prompt templates**
 - `docs/prompts/summarize_mentor_session.md` — added structured `MENTOR APPROACH NOTES` section with `[APPROACH:]` entries (label, what was tried, student response, assessment)
@@ -55,7 +55,35 @@
 - Backend: 374 passing (up from 335)
 - Frontend: 415 passing (up from 394)
 
-### WebSocket conv_id ownership enforcement (security fix)
+## Security improvements
+
+### Plan
+
+| # | Issue | Priority | Effort |
+|---|-------|----------|--------|
+| 1 | WebSocket conv_id ownership not verified | P0 — immediate | Medium |
+| 2 | Default JWT secret not validated at startup | P0 — immediate | Low |
+| 3 | Default admin password "changeme" | P0 — immediate | Low |
+| 4 | Arbitrary code execution without sandboxing | P1 — before beta | High |
+| 5 | No rate limiting on login (brute force) | P1 — before beta | Medium |
+| 6 | No rate limiting or spend cap on WebSocket messages | P1 — before beta | Medium |
+| 7 | Auth timing side-channel (username enumeration) | P1 — before beta | Low |
+| 8 | No JWT revocation mechanism | P1 — before beta | Medium |
+| 9 | Missing WebSocket Origin validation (CSWSH) | P1 — before beta | Low |
+| 10 | Student-driven prompt injection via learning profiles | P1 — before beta | Medium |
+| 11 | Chat message and code panel size limits absent | P2 — early beta | Low |
+| 12 | Exercise field length limits absent | P2 — early beta | Low |
+| 13 | Prompt injection via exercise manager_prompt and mentor tool-use | P2 — early beta | Medium |
+| 14 | JWT token exposed in WebSocket URL | P2 — early beta | Medium |
+| 15 | Missing HTTP security headers | P2 — early beta | Low |
+| 16 | Unbounded conversation history replay | P2 — early beta | Low |
+| 17 | SQLite database file permissions | P2 — early beta | Low |
+| 18 | Logging hygiene (sensitive data in logs) | P2 — early beta | Low |
+| 19 | Config endpoint accepts unrestricted keys | P3 — nice to have | Low |
+| 20 | No rate limit on conversation/exercise creation | P3 — nice to have | Low |
+| 21 | JWT stored in localStorage (XSS-readable) | P3 — DEFERRED post-launch | High |
+
+### WebSocket conv_id ownership enforcement (Issue 1)
 
 **Problem**: Any authenticated user could send chat messages, run code, or destroy sessions
 belonging to other users by guessing conv_ids. Conv_ids were client-generated via `Math.random()`.
@@ -80,7 +108,7 @@ belonging to other users by guessing conv_ids. Conv_ids were client-generated vi
 
 **Tests: 374 backend passing, 452 frontend passing**
 
-### Reject weak JWT secret at startup (security fix)
+### Reject weak JWT secret at startup (Issue 2)
 
 **Problem**: `MIRA_JWT_SECRET` defaulted to `"change-me-in-production"` — a publicly known string.
 Any attacker could forge arbitrary JWTs offline and gain full access.
@@ -98,7 +126,7 @@ Any attacker could forge arbitrary JWTs offline and gain full access.
 
 **Tests: 389 backend passing (19 pre-existing failures on this branch, unrelated to this change)**
 
-### Default admin password & minimum password length (security fix, Issue 3)
+### Default admin password & minimum password length (Issue 3)
 
 **Problem**: Fresh installs seeded a hardcoded `admin`/`changeme` account. No minimum password length enforced anywhere.
 
@@ -117,7 +145,7 @@ Any attacker could forge arbitrary JWTs offline and gain full access.
 
 **Tests: 395 backend passing (19 pre-existing failures on this branch, unrelated to this change)**
 
-### Gate `run_code` frames by conversation kind (security fix, Issue 4a)
+### Gate `run_code` frames by conversation kind (Issue 4a)
 
 **Problem**: Any authenticated WebSocket client could send `run_code` frames regardless of
 conversation kind, triggering subprocess code execution in sessions that should never run code
@@ -463,12 +491,4 @@ every student session turn, inflating context and cost with no limit.
 
 **Tests: 374 backend passing (all 6 new tests green)**
 
-## Current task 🔄
-
-None — session complete.
-
-## Next tasks 📋
-- Issue 13: Apply delimited-wrapping pattern to `manager_prompt` content (follow the `<student_profile>` pattern from Issue 10)
-- Issue 19: Whitelist and validate the new config keys (`ws_min_message_interval`, `daily_input_token_cap`, `daily_output_token_cap`, `tool_use_loop_cap`) in the config endpoint
-- Try out the four personality variants and tune if needed
-- See `.scratch/open_questions.md` for other unresolved design decisions
+## Bug/Issue fixing
