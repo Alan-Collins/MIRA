@@ -438,6 +438,19 @@ async def test_create_user_exercise_without_topics_leaves_persona_names_none(rep
 
 
 # ---------------------------------------------------------------------------
+# starter_code_language in update
+# ---------------------------------------------------------------------------
+
+async def test_update_persists_starter_code_language(repo: ExerciseRepository):
+    ex = await repo.create(kind="pair_coding", title="Lang Test", starter_code_language="python")
+    updated = await repo.update(ex.id, starter_code_language="bash")
+    assert updated.starter_code_language == "bash"
+    fetched = await repo.get(ex.id)
+    assert fetched is not None
+    assert fetched.starter_code_language == "bash"
+
+
+# ---------------------------------------------------------------------------
 # list_by_kind excludes user-scoped exercises (manager config view)
 # ---------------------------------------------------------------------------
 

@@ -13,6 +13,7 @@ type Exercise = {
   mode: string | null;
   competence: string | null;
   starter_code: string | null;
+  starter_code_language: string | null;
   is_active: boolean;
   allow_student_reset: boolean;
   created_at: string;
@@ -36,13 +37,14 @@ type PairFormState = {
   mode: string;
   competence: string;
   starter_code: string;
+  starter_code_language: string;
   allow_student_reset: boolean;
 };
 
 const EMPTY_TA_FORM: TaFormState = { title: '', description: '', topics: [''], manager_prompt: '', allow_student_reset: true };
 const EMPTY_PAIR_FORM: PairFormState = {
   title: '', description: '', manager_prompt: '',
-  mode: 'driver', competence: 'medium', starter_code: '', allow_student_reset: true,
+  mode: 'driver', competence: 'medium', starter_code: '', starter_code_language: 'python', allow_student_reset: true,
 };
 
 function authHeaders(): Record<string, string> {
@@ -101,6 +103,7 @@ export function ExerciseConfigView() {
         mode: ex.mode ?? 'driver',
         competence: ex.competence ?? 'medium',
         starter_code: ex.starter_code ?? '',
+        starter_code_language: ex.starter_code_language ?? 'python',
         allow_student_reset: ex.allow_student_reset ?? true,
       });
     }
@@ -125,7 +128,7 @@ export function ExerciseConfigView() {
   async function doSave() {
     const shared = activeTab === 'ta_office_hours'
       ? { kind: activeTab, title: taForm.title, description: taForm.description || null, topics: taForm.topics.filter(Boolean).join('\n---\n') || null, manager_prompt: taForm.manager_prompt || null, allow_student_reset: taForm.allow_student_reset }
-      : { kind: activeTab, title: pairForm.title, description: pairForm.description || null, manager_prompt: pairForm.manager_prompt || null, mode: pairForm.mode, competence: pairForm.competence, starter_code: pairForm.starter_code || null, allow_student_reset: pairForm.allow_student_reset };
+      : { kind: activeTab, title: pairForm.title, description: pairForm.description || null, manager_prompt: pairForm.manager_prompt || null, mode: pairForm.mode, competence: pairForm.competence, starter_code: pairForm.starter_code || null, starter_code_language: pairForm.starter_code_language, allow_student_reset: pairForm.allow_student_reset };
 
     const url = editingId === null ? '/exercises' : `/exercises/${editingId}`;
     const method = editingId === null ? 'POST' : 'PUT';
@@ -325,6 +328,13 @@ export function ExerciseConfigView() {
                 <label>
                   Starter code
                   <textarea value={pairForm.starter_code} onChange={(e) => setPairForm((f) => ({ ...f, starter_code: e.target.value }))} placeholder="Initial code shown to students" />
+                </label>
+                <label>
+                  Language
+                  <select value={pairForm.starter_code_language} onChange={(e) => setPairForm((f) => ({ ...f, starter_code_language: e.target.value }))}>
+                    <option value="python">Python</option>
+                    <option value="bash">Bash</option>
+                  </select>
                 </label>
                 <label>
                   Manager prompt

@@ -729,3 +729,24 @@ Four changes to make TopBar buttons consistent across `MainView` and `PairCoding
 - Updated describe/test description strings
 
 **Tests: 509 backend passing (29 pre-existing Docker errors), 467 frontend passing**
+
+## Language setting for pair coding exercises (Task 4)
+
+**Goal**: Wire up `starter_code_language` end-to-end so managers can select Python or Bash per pair coding exercise.
+
+**Backend** — already fully implemented:
+- `storage/exercise_repository.py` — `update()` already includes `starter_code_language` in the `allowed` set
+- `exercise/routes.py` — `CreateExerciseRequest` and `UpdateExerciseRequest` already include `starter_code_language`
+
+**Backend test added** (`backend/tests/test_exercise_repository.py`):
+- `test_update_persists_starter_code_language` — creates with `python`, updates to `bash`, asserts fetched value is `bash`
+
+**Frontend** (`frontend/src/views/ExerciseConfigView.tsx`):
+- Added `starter_code_language: string | null` to `Exercise` type
+- Added `starter_code_language: string` to `PairFormState`
+- Added `starter_code_language: 'python'` to `EMPTY_PAIR_FORM`
+- `openEdit()` reads `ex.starter_code_language ?? 'python'` into `pairForm`
+- Added Language dropdown (Python / Bash) after the Starter code field in the pair coding form
+- `doSave()` includes `starter_code_language` in the save payload
+
+**Tests: 83 backend passing (1 new), 467 frontend passing**
