@@ -19,8 +19,8 @@ const SUMMARY_RESPONSE = {
     { kind: 'pair_coder', session_count: 1, message_count: 4 },
   ],
   by_user: [
-    { user_id: '2', total_sessions: 3, total_messages: 12, last_active: '2024-03-01T10:00:00Z' },
-    { user_id: '3', total_sessions: 1, total_messages: 2, last_active: '2024-02-15T08:00:00Z' },
+    { user_id: '2', total_sessions: 3, total_messages: 12, last_active: '2024-03-01T10:00:00Z', input_tokens: 1000, output_tokens: 500, cache_read_tokens: 200 },
+    { user_id: '3', total_sessions: 1, total_messages: 2, last_active: '2024-02-15T08:00:00Z', input_tokens: 300, output_tokens: 150, cache_read_tokens: 0 },
   ],
 };
 
