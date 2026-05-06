@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -207,3 +208,37 @@ async def test_complete_does_not_raise_when_stop_reason_is_end_turn(client):
     )
 
     assert result == "full response"
+
+
+# ---------------------------------------------------------------------------
+# label logging
+# ---------------------------------------------------------------------------
+
+
+async def test_complete_logs_call_with_label(caplog):
+    fake_repo = AsyncMock()
+    fake_repo.increment_usage = AsyncMock()
+    fake_repo.get_usage = AsyncMock(return_value=(0, 0))
+
+    fake_response = MagicMock()
+    fake_response.content = [MagicMock(type="text", text="hello")]
+    fake_response.model = "claude-test"
+    fake_response.usage.input_tokens = 10
+    fake_response.usage.output_tokens = 5
+    fake_response.usage.cache_read_input_tokens = 3
+    fake_response.usage.cache_creation_input_tokens = 0
+
+    fake_anthropic = MagicMock()
+    fake_anthropic.messages.create = AsyncMock(return_value=fake_response)
+
+    client = AnthropicClient.__new__(AnthropicClient)
+    client._client = fake_anthropic
+    client._model = "claude-test"
+    client._max_tokens = 8096
+    client._usage_repo = fake_repo
+    client._config_repo = None
+
+    with caplog.at_level(logging.INFO, logger="mira.llm.anthropic_client"):
+        await client.complete(system="sys", messages=[], user_id=42, label="test_label")
+
+    assert any("test_label" in r.message for r in caplog.records)

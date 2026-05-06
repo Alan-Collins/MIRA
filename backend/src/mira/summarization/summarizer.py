@@ -145,6 +145,7 @@ class Summarizer:
             system=system,
             messages=[{"role": "user", "content": _USER_TURN}],
             max_tokens=_SUMMARIZE_MAX_TOKENS,
+            label="summarizer",
         )
 
     async def merge_persona_profile(
@@ -171,6 +172,7 @@ class Summarizer:
             system=system,
             messages=[{"role": "user", "content": _USER_TURN}],
             max_tokens=_MERGE_MAX_TOKENS,
+            label="merge_persona",
         )
 
     async def merge_unified_profile(self, *, persona_profiles: dict[str, str]) -> str:
@@ -185,6 +187,7 @@ class Summarizer:
             system=system,
             messages=[{"role": "user", "content": _USER_TURN}],
             max_tokens=_MERGE_MAX_TOKENS,
+            label="merge_unified",
         )
 
     async def _screen_profile(self, profile_text: str) -> bool:
@@ -197,6 +200,7 @@ class Summarizer:
                 output_config=_SCREEN_OUTPUT_CONFIG,
                 model="claude-haiku-4-5-20251001",
                 max_tokens=128,
+                label="screener",
             )
             result = json.loads(response.strip())
             if not result.get("is_safe", True):

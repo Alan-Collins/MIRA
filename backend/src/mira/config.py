@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     host: str = Field(default="localhost", alias="MIRA_HOST")
     port: int = Field(default=8765, alias="MIRA_PORT")
     log_level: str = Field(default="INFO", alias="MIRA_LOG_LEVEL")
+    log_file: str | None = Field(default=None, alias="MIRA_LOG_FILE")
     prompts_dir: Path = Field(default=Path("../docs/prompts"), alias="MIRA_PROMPTS_DIR")
 
 

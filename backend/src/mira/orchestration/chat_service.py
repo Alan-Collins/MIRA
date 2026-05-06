@@ -415,6 +415,7 @@ class ChatService:
                     model=await self._model_for("student_model"),
                     cache=True,
                     user_id=numeric_user_id,
+                    label="student",
                 )
             except MaxTokensExceededError:
                 await self._broadcast(conv_id, SystemMessage(
@@ -445,6 +446,7 @@ class ChatService:
                     model=await self._model_for("pair_coder_model"),
                     cache=True,
                     user_id=numeric_user_id,
+                    label="pair_coder",
                 )
             except MaxTokensExceededError as exc:
                 if mode != "navigator":
@@ -467,6 +469,7 @@ class ChatService:
                         model=await self._model_for("pair_coder_model"),
                         cache=True,
                         user_id=numeric_user_id,
+                        label="pair_coder",
                     )
                 except MaxTokensExceededError:
                     await self._broadcast(conv_id, SystemMessage(
@@ -491,6 +494,7 @@ class ChatService:
                     model=await self._model_for("mentor_model"),
                     cache=True,
                     user_id=numeric_user_id,
+                    label="mentor",
                 )
             except MaxTokensExceededError:
                 await self._broadcast(conv_id, SystemMessage(
@@ -634,6 +638,7 @@ class ChatService:
                     model=await self._model_for("mentor_model"),
                     cache=True,
                     user_id=numeric_user_id,
+                    label="mentor_standalone",
                 )
             except MaxTokensExceededError:
                 await self._broadcast(conv_id, SystemMessage(
@@ -802,7 +807,7 @@ class ChatService:
                 }
             ]
             system = "You are a helpful assistant."
-            title = await self._llm.complete(system=system, messages=history)
+            title = await self._llm.complete(system=system, messages=history, label="auto_title")
             stripped = title.strip()
             if stripped:
                 await self._repo.set_conversation_title(conv_id, stripped)
@@ -829,6 +834,7 @@ class ChatService:
                 output_config=STUDENT_OUTPUT_CONFIG,
                 model=await self._model_for("student_model"),
                 cache=True,
+                label="student",
             )
         except MaxTokensExceededError:
             logger.warning("auto-greeting truncated for %s; skipping", conv_id)
@@ -858,6 +864,7 @@ class ChatService:
                 output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
                 model=await self._model_for("pair_coder_model"),
                 cache=True,
+                label="pair_coder",
             )
         except MaxTokensExceededError:
             logger.warning("pair auto-greeting truncated for %s; skipping", conv_id)
@@ -920,6 +927,7 @@ class ChatService:
                 tool_executor=_tool_executor,
                 model=await self._model_for("mentor_model"),
                 cache=True,
+                label="mentor_standalone",
             )
         except MaxTokensExceededError:
             logger.warning("mentor auto-greeting truncated for %s; skipping", conv_id)

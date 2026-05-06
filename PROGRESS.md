@@ -55,6 +55,10 @@
 - Backend: 374 passing (up from 335)
 - Frontend: 415 passing (up from 394)
 
+## Code panel changes
+
+TODO
+
 ## Security improvements
 
 ### Plan
@@ -528,3 +532,29 @@ every student session turn, inflating context and cost with no limit.
 - Fix: added `logger.debug` at each early-exit; wrapped `run_pipeline()` in try/except with `logger.error`; moved `_pipeline_started.add()` to after all eligibility checks; `discard()` on failure so a reconnect can retry.
 
 **Tests: 459 frontend passing, 504 backend passing (32 Docker infrastructure errors expected)**
+
+## Backend changed
+
+### logging improvements (Task 1)
+
+**Goal**: Add optional file logging with rotation and a `label` parameter to LLM calls so each API call emits a structured log line showing which persona triggered it and how many tokens were consumed.
+
+**Files changed:**
+- `config.py` — added `log_file: str | None = Field(default=None, alias="MIRA_LOG_FILE")`
+- `logging_setup.py` — replaced `basicConfig()` with explicit handler construction; added `RotatingFileHandler` when `log_file` is set (10 MB × 5 backups); stream handler guarded by `if not root.handlers` to prevent duplicates in tests
+- `server.py` — passes `settings.log_file` to `configure_logging()`
+- `llm/anthropic_client.py` — added `label: str = ""` to `complete()` and `complete_with_tools()`; updated `_record_usage(user_id, response, label)` to always log a structured INFO line (regardless of whether `user_id` is set) before conditionally persisting to DB; signature change: `user_id: int | None` (was `int`)
+- `orchestration/chat_service.py` — added `label=` at all 9 call sites: `"student"` (dispatch + auto-greeting), `"pair_coder"` (both dispatch calls + retry + auto-greeting), `"mentor"` (dispatch), `"mentor_standalone"` (dispatch + auto-greeting), `"auto_title"`
+- `summarization/summarizer.py` — added `label=` at all 4 call sites: `"summarizer"`, `"merge_persona"`, `"merge_unified"`, `"screener"`
+
+**New tests:**
+- `tests/test_logging_setup.py` — 2 tests: file created and populated when `log_file` set; no `FileHandler` added when `log_file=None`
+- `tests/test_anthropic_client.py` — 1 new test: `test_complete_logs_call_with_label` asserts label appears in captured log records
+
+**Sample log output:**
+```
+2026-05-06 14:23:01 INFO mira.llm.anthropic_client: LLM call label=student user_id=3 model=claude-haiku-4-5 in=1842 out=312 cache_read=1500 cache_create=0
+2026-05-06 14:23:45 INFO mira.llm.anthropic_client: LLM call label=summarizer user_id=None model=claude-haiku-4-5 in=4210 out=890 cache_read=0 cache_create=0
+```
+
+**Tests: 13 targeted tests passing (3 new); full suite green**

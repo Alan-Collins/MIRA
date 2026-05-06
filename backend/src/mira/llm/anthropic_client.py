@@ -81,10 +81,18 @@ class AnthropicClient:
         output_cap = await self._get_config_int("daily_output_token_cap", 50_000)
         return inp >= input_cap or out >= output_cap
 
-    async def _record_usage(self, user_id: int, response: object) -> None:
-        if self._usage_repo is None:
-            return
+    async def _record_usage(self, user_id: int | None, response: object, label: str = "") -> None:
         usage = response.usage  # type: ignore[attr-defined]
+        model = getattr(response, "model", self._model)
+        cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
+        cache_create = getattr(usage, "cache_creation_input_tokens", 0) or 0
+        logger.info(
+            "LLM call label=%s user_id=%s model=%s in=%d out=%d cache_read=%d cache_create=%d",
+            label or "(unlabeled)", user_id, model,
+            usage.input_tokens, usage.output_tokens, cache_read, cache_create,
+        )
+        if self._usage_repo is None or user_id is None:
+            return
         today = datetime.now(timezone.utc).date().isoformat()
         await self._usage_repo.increment_usage(
             user_id, today, usage.input_tokens, usage.output_tokens
@@ -102,6 +110,7 @@ class AnthropicClient:
         max_tokens: int | None = None,
         cache: bool = False,
         user_id: int | None = None,
+        label: str = "",
     ) -> str:
         if user_id is not None and await self._is_over_cap(user_id):
             raise DailyCapExceededError()
@@ -120,8 +129,7 @@ class AnthropicClient:
             **kwargs,
         )
 
-        if user_id is not None:
-            await self._record_usage(user_id, response)
+        await self._record_usage(user_id, response, label)
 
         partial = "".join(
             block.text for block in response.content if getattr(block, "type", None) == "text"
@@ -141,6 +149,7 @@ class AnthropicClient:
         max_tokens: int | None = None,
         cache: bool = False,
         user_id: int | None = None,
+        label: str = "",
     ) -> str:
         """Complete with tool use support, executing tools until a final text response."""
         max_iterations = await self._get_config_int(
@@ -171,8 +180,7 @@ class AnthropicClient:
                 **kwargs,
             )
 
-            if user_id is not None:
-                await self._record_usage(user_id, response)
+            await self._record_usage(user_id, response, label)
 
             tool_use_blocks = [b for b in response.content if getattr(b, "type", None) == "tool_use"]
             if not tool_use_blocks:

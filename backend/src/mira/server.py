@@ -53,7 +53,7 @@ FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    configure_logging(settings.log_level)
+    configure_logging(settings.log_level, settings.log_file)
     logger.info("starting mira backend — db=%s model=%s", settings.db_path, settings.model)
 
     repo = SqliteRepository(settings.db_path)
