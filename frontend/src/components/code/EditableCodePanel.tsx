@@ -45,12 +45,6 @@ export interface EditableCodePanelProps {
   readOnly?: boolean;
 }
 
-function filenameFor(language: Language): string {
-  if (language === 'python') return 'solution.py';
-  if (language === 'bash') return 'solution.sh';
-  return 'solution.txt';
-}
-
 export function EditableCodePanel({
   language,
   value,
@@ -61,7 +55,6 @@ export function EditableCodePanel({
     <div className="code-panel">
       <div className="panel-header">
         <span className="panel-title">Code</span>
-        <span className="filename-badge">{filenameFor(language)}</span>
       </div>
       <div className="code-scroll code-scroll--cm">
         <CodeMirror

@@ -299,6 +299,20 @@ describe('PairCodingView — Run Code button', () => {
     injectMessage(makeTerminalOutput([{ stream: 'stdout', text: '42' }]));
     expect(screen.getByText('42')).toBeInTheDocument();
   });
+
+  it('shows Run button in driver mode', async () => {
+    const { PairCodingView } = await import('./PairCodingView');
+    render(<PairCodingView routeState={{ convId: 'pair-drv-id', exerciseId: 1, mode: 'driver' }} />);
+    await waitFor(() => screen.getByRole('textbox', { name: /code/i }));
+    expect(screen.getByRole('button', { name: /^run$/i })).toBeInTheDocument();
+  });
+
+  it('hides Run button in navigator mode', async () => {
+    const { PairCodingView } = await import('./PairCodingView');
+    render(<PairCodingView routeState={{ convId: 'pair-nav-id', exerciseId: 1, mode: 'navigator' }} />);
+    await waitFor(() => screen.getByRole('button', { name: /start again/i }));
+    expect(screen.queryByRole('button', { name: /^run$/i })).toBeNull();
+  });
 });
 
 describe('PairCodingView — Start Again', () => {

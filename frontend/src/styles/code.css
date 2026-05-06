@@ -66,10 +66,13 @@
   font-family: var(--font-code);
 }
 
-/* Suppress ligature rendering inside the editor for predictable column layout */
-.code-scroll--cm .cm-content,
-.code-scroll--cm .cm-line {
+/* Suppress ligature rendering in all code-displaying elements */
+.code-table,
+.filename-badge,
+.cm-content,
+.cm-line {
   font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
 }
 
 .code-empty {
@@ -80,6 +83,7 @@
 }
 
 .code-table {
+  table-layout: fixed;
   width: 100%;
   border-collapse: collapse;
   font-family: var(--font-code);
@@ -94,7 +98,7 @@
   text-align: right;
   padding: 0 12px 0 16px;
   color: var(--text-muted);
-  min-width: 44px;
+  width: 52px;
   border-right: 1px solid var(--border);
   font-size: 12px;
 }
@@ -110,7 +114,7 @@
 .diff-del .line-num  { color: var(--del-text); border-color: #f8514944; }
 .diff-add .line-code { color: var(--add-text); }
 .diff-del .line-code { color: var(--del-text); }
-.diff-marker { padding: 0 6px; user-select: none; }
+.diff-marker { width: 24px; padding: 0 6px; user-select: none; }
 .diff-add .diff-marker { color: var(--add-text); }
 .diff-del .diff-marker { color: var(--del-text); }
 

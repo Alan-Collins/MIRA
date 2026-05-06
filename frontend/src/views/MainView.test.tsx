@@ -124,18 +124,6 @@ describe('MainView — protocol dispatch', () => {
     expect(screen.queryByText('Ignored message')).toBeNull();
   });
 
-  it('code_update populates the filename badge', async () => {
-    await renderMainView();
-    injectMessage(makeCodeUpdate({ filename: 'solution.py' }));
-    expect(screen.getByText('solution.py')).toBeInTheDocument();
-  });
-
-  it('diff_update populates the filename badge', async () => {
-    await renderMainView();
-    injectMessage(makeDiffUpdate({ filename: 'changed.py' }));
-    expect(screen.getByText('changed.py')).toBeInTheDocument();
-  });
-
   it('terminal_output appends lines to the terminal panel', async () => {
     await renderMainView();
     injectMessage(makeTerminalOutput([{ stream: 'stdout', text: 'Hello stdout' }]));

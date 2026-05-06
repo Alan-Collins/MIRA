@@ -42,6 +42,9 @@ export function ChatInput({ onSend }: ChatInputProps) {
               submit();
             }
           }}
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
         />
         {value.length > 1800 && (
           <span className={`char-counter${value.length >= MAX_LENGTH ? ' char-counter--limit' : ''}`}>

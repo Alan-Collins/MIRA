@@ -51,7 +51,6 @@ export function CodePanel({ state, viewMode, onViewModeChange }: CodePanelProps)
     <div className="code-panel">
       <div className="panel-header">
         <span className="panel-title">Code</span>
-        <span className="filename-badge">{state.filename}</span>
         {state.hasDiff && (
           <div className="mode-toggle">
             <button

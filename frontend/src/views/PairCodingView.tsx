@@ -288,7 +288,9 @@ export function PairCodingView({ routeState }: Props) {
           disabled={activeExercise?.allow_student_reset === false}
           title={activeExercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
         >Start Again</button>
-        <button className="btn-primary run-code-btn" onClick={handleRunCode}>Run</button>
+        {!isNavigator && (
+          <button className="btn-primary run-code-btn" onClick={handleRunCode}>Run</button>
+        )}
         <button
           className="btn-danger"
           onClick={() => { send({ type: 'end_session', conv_id: convId }); navigate('exercise-list', { kind: 'pair_coding' }); }}

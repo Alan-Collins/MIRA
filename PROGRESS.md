@@ -648,3 +648,48 @@ every student session turn, inflating context and cost with no limit.
 - `frontend/src/components/charts/HourlyActiveBar.test.tsx` — 3 new: SVG rendered, non-zero bars for hours with data, no visible bars when all-zero
 
 **Tests: 509 backend passing (29 pre-existing Docker errors), 462 frontend passing**
+
+## Visual fixes (Task 2)
+
+Four independent cosmetic fixes to code panels and chat input.
+
+### 2a. Code column horizontal jitter fix
+
+`frontend/src/styles/code.css`:
+- Added `table-layout: fixed` to `.code-table` — prevents column-width redistribution as content changes
+- Changed `.line-num` from `min-width: 44px` → `width: 52px` — locks line-number column to exact pixel width
+- Added `width: 24px` to `.diff-marker` — locks diff marker column in DiffView
+
+### 2b. Font ligature suppression
+
+`frontend/src/styles/code.css`:
+- Replaced the CodeMirror-only `font-variant-ligatures: none` rule with a broader rule covering `.code-table`, `.filename-badge`, `.cm-content`, `.cm-line` — all with both `font-variant-ligatures: none` and `font-feature-settings: "liga" 0, "calt" 0`
+
+`frontend/src/styles/chat.css`:
+- Added `font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0` to `.msg-bubble code`, `.msg-bubble pre`, and `.chat-textarea`
+
+`frontend/src/components/chat/ChatInput.tsx`:
+- Added `autoCorrect="off" autoCapitalize="off" spellCheck={false}` to the textarea
+
+### 2c. Remove filename badge from code panels
+
+`frontend/src/components/code/CodePanel.tsx`:
+- Removed `<span className="filename-badge">{state.filename}</span>`
+
+`frontend/src/components/code/EditableCodePanel.tsx`:
+- Removed `<span className="filename-badge">{filenameFor(language)}</span>` and the now-unused `filenameFor()` helper function
+
+Updated tests:
+- `EditableCodePanel.test.tsx` — removed two filename badge tests (tested removed behavior)
+- `MainView.test.tsx` — removed the `code_update populates the filename badge` test and the `diff_update populates the filename badge` test
+
+### 2d. Hide Run button in navigator mode
+
+`frontend/src/views/PairCodingView.tsx`:
+- Wrapped the Run button with `{!isNavigator && (...)}` — `isNavigator` was already computed at line 232
+
+New tests in `PairCodingView.test.tsx`:
+- `shows Run button in driver mode` — asserts Run button present when mode=driver
+- `hides Run button in navigator mode` — asserts Run button absent when mode=navigator
+
+**Tests: 509 backend passing (29 pre-existing Docker errors), 467 frontend passing**

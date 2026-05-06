@@ -37,20 +37,6 @@ describe('EditableCodePanel', () => {
     expect(getByText('Code')).toBeInTheDocument();
   });
 
-  it('shows python filename badge for python language', () => {
-    const { getByText } = render(
-      <EditableCodePanel language="python" value="" onChange={() => {}} />
-    );
-    expect(getByText('solution.py')).toBeInTheDocument();
-  });
-
-  it('shows bash filename badge for bash language', () => {
-    const { getByText } = render(
-      <EditableCodePanel language="bash" value="" onChange={() => {}} />
-    );
-    expect(getByText('solution.sh')).toBeInTheDocument();
-  });
-
   it('renders a CodeMirror editor', () => {
     const { container } = render(
       <EditableCodePanel language="python" value="x = 1" onChange={() => {}} />
