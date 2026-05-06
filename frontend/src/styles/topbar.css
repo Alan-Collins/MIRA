@@ -40,19 +40,11 @@
 
 @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
 
-.clear-chat-btn {
-  margin-left: 12px;
-  padding: 3px 10px;
-  font-size: 11px;
-  font-family: var(--font-code);
-  background: var(--btn-bg);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.clear-chat-btn:hover {
-  border-color: #f85149;
-  color: #f85149;
+.topbar .btn-primary,
+.topbar .btn-secondary,
+.topbar .btn-danger {
+  min-height: 32px;
+  padding: 0 14px;
+  font-size: 13px;
+  line-height: 1;
 }

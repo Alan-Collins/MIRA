@@ -215,12 +215,12 @@ describe('MainView — routeState', () => {
     );
   });
 
-  it('disables Clear Chat when routeState.exercise.allow_student_reset is false', async () => {
+  it('disables Start Again when routeState.exercise.allow_student_reset is false', async () => {
     await renderWithRouteState({
       convId: 'office_hours-route-id',
       exercise: { allow_student_reset: false },
     });
-    expect(screen.getByRole('button', { name: /clear chat/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /start again/i })).toBeDisabled();
   });
 });
 
@@ -263,7 +263,7 @@ describe('MainView — handleClearChat', () => {
     mockFetch.mockReturnValueOnce(makeExerciseResponse());
     injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'some message' }));
     mockSend.mockClear();
-    await user.click(screen.getByText('Clear chat'));
+    await user.click(screen.getByText('Start Again'));
     await waitFor(() =>
       expect(mockSend).toHaveBeenCalledWith(
         expect.objectContaining({ type: 'archive_session', conv_id: 'office_hours-test-id', reason: 'student_reset' })
@@ -278,7 +278,7 @@ describe('MainView — handleClearChat', () => {
     await renderMainView();
     mockFetch.mockReturnValueOnce(makeExerciseResponse());
     mockSend.mockClear();
-    await user.click(screen.getByText('Clear chat'));
+    await user.click(screen.getByText('Start Again'));
     await waitFor(() =>
       expect(mockSend).toHaveBeenCalledWith(
         expect.objectContaining({ type: 'join', conv_id: 'office_hours-test-id-fresh' })
@@ -287,14 +287,14 @@ describe('MainView — handleClearChat', () => {
     vi.unstubAllGlobals();
   });
 
-  it('clears chat panel after confirming Clear Chat', async () => {
+  it('clears chat panel after confirming Start Again', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('confirm', () => true);
     await renderMainView();
     mockFetch.mockReturnValueOnce(makeExerciseResponse());
     injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'should be gone' }));
     expect(screen.getByText('should be gone')).toBeInTheDocument();
-    await user.click(screen.getByText('Clear chat'));
+    await user.click(screen.getByText('Start Again'));
     await waitFor(() =>
       expect(screen.queryByText('should be gone')).toBeNull()
     );
@@ -307,7 +307,7 @@ describe('MainView — handleClearChat', () => {
     await renderMainView();
     injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'keep this' }));
     mockSend.mockClear();
-    await user.click(screen.getByText('Clear chat'));
+    await user.click(screen.getByText('Start Again'));
     expect(mockSend).not.toHaveBeenCalled();
     expect(screen.getByText('keep this')).toBeInTheDocument();
     vi.unstubAllGlobals();
@@ -485,30 +485,30 @@ describe('MainView — allow_student_reset', () => {
     await waitFor(() => screen.getByRole('textbox'));
   }
 
-  it('Clear Chat button is enabled when allow_student_reset is true', async () => {
+  it('Start Again button is enabled when allow_student_reset is true', async () => {
     await renderWithReset(true);
-    const btn = screen.getByRole('button', { name: /clear chat/i });
+    const btn = screen.getByRole('button', { name: /start again/i });
     expect(btn).not.toBeDisabled();
   });
 
-  it('Clear Chat button is disabled when allow_student_reset is false', async () => {
+  it('Start Again button is disabled when allow_student_reset is false', async () => {
     await renderWithReset(false);
-    const btn = screen.getByRole('button', { name: /clear chat/i });
+    const btn = screen.getByRole('button', { name: /start again/i });
     expect(btn).toBeDisabled();
   });
 
-  it('disabled Clear Chat button has the manager tooltip as title', async () => {
+  it('disabled Start Again button has the manager tooltip as title', async () => {
     await renderWithReset(false);
-    const btn = screen.getByRole('button', { name: /clear chat/i });
+    const btn = screen.getByRole('button', { name: /start again/i });
     expect(btn).toHaveAttribute(
       'title',
       'This option has been turned off for this exercise by the exercise manager.'
     );
   });
 
-  it('enabled Clear Chat button has no title attribute', async () => {
+  it('enabled Start Again button has no title attribute', async () => {
     await renderWithReset(true);
-    const btn = screen.getByRole('button', { name: /clear chat/i });
+    const btn = screen.getByRole('button', { name: /start again/i });
     expect(btn).not.toHaveAttribute('title');
   });
 });

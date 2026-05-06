@@ -247,14 +247,15 @@ export function MainView({ routeState }: Props) {
       )}
       <TopBar logoLabel="MIRA" logoSuffix="- Mentored Interactive Roleplay Assistant" status={status} onLeave={handleLeave}>
         {description && (
-          <button className="btn-secondary btn-sm" onClick={() => setShowDescriptionModal(true)}>About</button>
+          <button className="btn-secondary" onClick={() => setShowDescriptionModal(true)}>About</button>
         )}
         <button
-          className="clear-chat-btn"
+          className="btn-secondary"
           onClick={handleClearChat}
           disabled={(routeState?.exercise?.allow_student_reset ?? activeExercise?.allow_student_reset) === false}
           title={(routeState?.exercise?.allow_student_reset ?? activeExercise?.allow_student_reset) === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
-        >Clear chat</button>
+        >Start Again</button>
+        <div style={{ flex: 1 }} />
         <button
           className="btn-danger"
           onClick={() => { send({ type: 'end_session', conv_id: convId }); handleLeave(); }}

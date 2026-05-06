@@ -693,3 +693,39 @@ New tests in `PairCodingView.test.tsx`:
 - `hides Run button in navigator mode` — asserts Run button absent when mode=navigator
 
 **Tests: 509 backend passing (29 pre-existing Docker errors), 467 frontend passing**
+
+## Button layout & consistency (Task 3)
+
+Four changes to make TopBar buttons consistent across `MainView` and `PairCodingView`.
+
+### 3a. Consistent button sizing in TopBar
+
+`frontend/src/styles/topbar.css`:
+- Removed the `.clear-chat-btn` custom rule (ad-hoc styling replaced by standard classes)
+- Added `.topbar .btn-primary, .topbar .btn-secondary, .topbar .btn-danger { min-height: 32px; padding: 0 14px; font-size: 13px; line-height: 1; }` — uniform height for all TopBar buttons
+
+### 3b. "End Session" pushed to right with flex spacer
+
+`frontend/src/views/PairCodingView.tsx` and `MainView.tsx`:
+- Added `<div style={{ flex: 1 }} />` before the End Session button in both views — works because `.topbar` is a flex container
+
+### 3c. "Clear chat" renamed to "Start Again" in MainView
+
+`frontend/src/views/MainView.tsx`:
+- Button label changed from "Clear chat" to "Start Again" (handler unchanged)
+- Class changed from custom `clear-chat-btn` to standard `btn-secondary`
+
+### 3d. `btn-sm` and extra class names removed
+
+`frontend/src/views/PairCodingView.tsx` and `MainView.tsx`:
+- Removed `btn-sm` from "About" buttons (now sized by the TopBar rule)
+- Removed `start-again-btn` and `run-code-btn` extra class names (no longer needed)
+
+### Tests updated
+
+`frontend/src/views/MainView.test.tsx`:
+- Updated all 4 `getByText('Clear chat')` calls → `'Start Again'`
+- Updated all `getByRole('button', { name: /clear chat/i })` → `/start again/i`
+- Updated describe/test description strings
+
+**Tests: 509 backend passing (29 pre-existing Docker errors), 467 frontend passing**
