@@ -80,9 +80,12 @@ CREATE TABLE IF NOT EXISTS registration_tokens (
 );
 
 CREATE TABLE IF NOT EXISTS llm_usage (
-    user_id       INTEGER NOT NULL REFERENCES users(id),
-    date          TEXT NOT NULL,
-    input_tokens  INTEGER NOT NULL DEFAULT 0,
-    output_tokens INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (user_id, date)
+    user_id               INTEGER NOT NULL REFERENCES users(id),
+    date                  TEXT NOT NULL,
+    model                 TEXT NOT NULL DEFAULT '',
+    input_tokens          INTEGER NOT NULL DEFAULT 0,
+    output_tokens         INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens     INTEGER NOT NULL DEFAULT 0,
+    cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, date, model)
 );

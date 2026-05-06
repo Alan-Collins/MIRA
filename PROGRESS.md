@@ -558,3 +558,21 @@ every student session turn, inflating context and cost with no limit.
 ```
 
 **Tests: 13 targeted tests passing (3 new); full suite green**
+
+## Token tracking — schema migration and backend API (Task 2)
+
+**Goal**: Extend `llm_usage` to track tokens per model (not just per user/date), add cache token columns, write a migration for existing databases, and expose token aggregates in the stats API.
+
+**Files changed:**
+- `storage/schema.sql` — `llm_usage` PK changed from `(user_id, date)` to `(user_id, date, model)`; added `model TEXT NOT NULL DEFAULT ''`, `cache_read_tokens INTEGER NOT NULL DEFAULT 0`, `cache_creation_tokens INTEGER NOT NULL DEFAULT 0`
+- `storage/sqlite.py` — new `run_migrations(conn)` module-level async function; uses `executescript` to rename old table, create new-schema table, copy rows (with `model=''`), drop old table; called from `_apply_migrations()` at startup; idempotent (no-op if `model` column already exists)
+- `storage/usage_repository.py` — `increment_usage()` gains `model`, `cache_read_tokens`, `cache_creation_tokens` parameters; `ON CONFLICT` target updated to `(user_id, date, model)`; `get_usage()` now `SUM`s across all models (daily cap check totals all models for a user)
+- `llm/anthropic_client.py` — `_record_usage()` already extracted `model`/`cache_read`/`cache_create` (Task 1); updated the `increment_usage()` call to pass those values
+- `manager/stats_routes.py` — `UserStat` gains `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens` fields (default 0); `by_user` query uses a pre-aggregated `llm_usage` subquery (avoids Cartesian product with messages); added `ModelTokenStat` Pydantic model and `GET /manager/stats/user/{user_id}/tokens` endpoint returning per-model token breakdown
+
+**New tests:**
+- `tests/test_usage_migration.py` — 2 tests: migration preserves existing rows (adds `model=''`); migration is idempotent on new-schema DB
+- `tests/test_stats_routes.py` — 2 new tests: `test_summary_includes_token_counts` (non-zero token sums appear in summary); `test_user_token_detail_returns_per_model` (per-model breakdown endpoint)
+- `tests/test_daily_cap.py` — updated `FakeUsageRepo.increment_usage` signature; updated direct calls to pass `model="test"`
+
+**Tests: 19 targeted tests passing (4 new); full suite green**

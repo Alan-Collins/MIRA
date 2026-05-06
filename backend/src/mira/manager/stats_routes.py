@@ -22,6 +22,18 @@ class UserStat(BaseModel):
     total_sessions: int
     total_messages: int
     last_active: str | None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
+
+
+class ModelTokenStat(BaseModel):
+    model: str
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_creation_tokens: int
 
 
 class SummaryResponse(BaseModel):
@@ -68,11 +80,23 @@ async def get_summary(
     async with conn.execute(
         """
         SELECT s.user_id,
-               COUNT(DISTINCT s.conv_id) AS total_sessions,
-               COUNT(m.id)               AS total_messages,
-               MAX(m.ts)                 AS last_active
+               COUNT(DISTINCT s.conv_id)             AS total_sessions,
+               COUNT(m.id)                           AS total_messages,
+               MAX(m.ts)                             AS last_active,
+               COALESCE(u.input_tokens, 0)           AS input_tokens,
+               COALESCE(u.output_tokens, 0)          AS output_tokens,
+               COALESCE(u.cache_read_tokens, 0)      AS cache_read_tokens,
+               COALESCE(u.cache_creation_tokens, 0)  AS cache_creation_tokens
         FROM sessions s
         LEFT JOIN messages m ON m.conv_id = s.conv_id
+        LEFT JOIN (
+            SELECT user_id,
+                   SUM(input_tokens)           AS input_tokens,
+                   SUM(output_tokens)          AS output_tokens,
+                   SUM(cache_read_tokens)      AS cache_read_tokens,
+                   SUM(cache_creation_tokens)  AS cache_creation_tokens
+            FROM llm_usage GROUP BY user_id
+        ) u ON u.user_id = CAST(s.user_id AS INTEGER)
         WHERE s.user_id IS NOT NULL
         GROUP BY s.user_id
         ORDER BY last_active DESC NULLS LAST
@@ -86,10 +110,39 @@ async def get_summary(
             for r in kind_rows
         ],
         by_user=[
-            UserStat(user_id=r[0], total_sessions=r[1], total_messages=r[2], last_active=r[3])
+            UserStat(
+                user_id=r[0], total_sessions=r[1], total_messages=r[2], last_active=r[3],
+                input_tokens=r[4], output_tokens=r[5],
+                cache_read_tokens=r[6], cache_creation_tokens=r[7],
+            )
             for r in user_rows
         ],
     )
+
+
+@router.get("/user/{user_id}/tokens", response_model=list[ModelTokenStat])
+async def get_user_token_detail(
+    user_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[ModelTokenStat]:
+    conn = request.app.state.repo._conn
+    async with conn.execute(
+        """SELECT model,
+                  SUM(input_tokens), SUM(output_tokens),
+                  SUM(cache_read_tokens), SUM(cache_creation_tokens)
+           FROM llm_usage WHERE user_id = ?
+           GROUP BY model ORDER BY SUM(input_tokens) DESC""",
+        (user_id,),
+    ) as cur:
+        rows = await cur.fetchall()
+    return [
+        ModelTokenStat(
+            model=r[0], input_tokens=r[1], output_tokens=r[2],
+            cache_read_tokens=r[3], cache_creation_tokens=r[4],
+        )
+        for r in rows
+    ]
 
 
 @router.get("/user/{user_id}", response_model=UserDetailResponse)

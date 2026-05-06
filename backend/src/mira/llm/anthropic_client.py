@@ -95,7 +95,9 @@ class AnthropicClient:
             return
         today = datetime.now(timezone.utc).date().isoformat()
         await self._usage_repo.increment_usage(
-            user_id, today, usage.input_tokens, usage.output_tokens
+            user_id, today, model,
+            usage.input_tokens, usage.output_tokens,
+            cache_read, cache_create,
         )
 
     # ---- Public API --------------------------------------------------------

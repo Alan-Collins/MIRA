@@ -30,7 +30,16 @@ class FakeUsageRepo:
     def __init__(self) -> None:
         self._data: dict[tuple[int, str], tuple[int, int]] = {}
 
-    async def increment_usage(self, user_id: int, date: str, input_tokens: int, output_tokens: int) -> None:
+    async def increment_usage(
+        self,
+        user_id: int,
+        date: str,
+        model: str,
+        input_tokens: int,
+        output_tokens: int,
+        cache_read_tokens: int = 0,
+        cache_creation_tokens: int = 0,
+    ) -> None:
         existing = self._data.get((user_id, date), (0, 0))
         self._data[(user_id, date)] = (
             existing[0] + input_tokens,
@@ -81,7 +90,7 @@ async def test_daily_cap_blocks_after_limit(client_with_repos):
     # Seed usage at exactly the input cap
     from datetime import datetime, timezone
     today = datetime.now(timezone.utc).date().isoformat()
-    await usage_repo.increment_usage(user_id=1, date=today, input_tokens=500, output_tokens=0)
+    await usage_repo.increment_usage(user_id=1, date=today, model="test", input_tokens=500, output_tokens=0)
 
     with pytest.raises(DailyCapExceededError):
         await svc.complete(
@@ -99,7 +108,7 @@ async def test_daily_cap_blocks_on_output_cap(client_with_repos):
 
     from datetime import datetime, timezone
     today = datetime.now(timezone.utc).date().isoformat()
-    await usage_repo.increment_usage(user_id=2, date=today, input_tokens=0, output_tokens=200)
+    await usage_repo.increment_usage(user_id=2, date=today, model="test", input_tokens=0, output_tokens=200)
 
     with pytest.raises(DailyCapExceededError):
         await svc.complete(

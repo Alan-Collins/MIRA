@@ -13,6 +13,31 @@ from .base import ConversationMeta, Message, Session
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
 
+async def run_migrations(conn: aiosqlite.Connection) -> None:
+    """Migrate llm_usage to the per-model schema if needed. Idempotent."""
+    async with conn.execute("PRAGMA table_info(llm_usage)") as cur:
+        cols = {row[1] for row in await cur.fetchall()}
+    if "model" not in cols:
+        await conn.executescript("""
+            BEGIN;
+            CREATE TABLE llm_usage_new (
+                user_id               INTEGER NOT NULL REFERENCES users(id),
+                date                  TEXT NOT NULL,
+                model                 TEXT NOT NULL DEFAULT '',
+                input_tokens          INTEGER NOT NULL DEFAULT 0,
+                output_tokens         INTEGER NOT NULL DEFAULT 0,
+                cache_read_tokens     INTEGER NOT NULL DEFAULT 0,
+                cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (user_id, date, model)
+            );
+            INSERT INTO llm_usage_new (user_id, date, model, input_tokens, output_tokens)
+                SELECT user_id, date, '', input_tokens, output_tokens FROM llm_usage;
+            DROP TABLE llm_usage;
+            ALTER TABLE llm_usage_new RENAME TO llm_usage;
+            COMMIT;
+        """)
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -37,6 +62,7 @@ class SqliteRepository:
         await self._apply_migrations()
 
     async def _apply_migrations(self) -> None:
+        await run_migrations(self._db)
         for stmt in [
             "ALTER TABLE sessions ADD COLUMN user_id TEXT",
             "ALTER TABLE sessions ADD COLUMN code_snapshot_language TEXT",

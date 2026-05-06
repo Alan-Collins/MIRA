@@ -110,6 +110,10 @@ def test_summary_returns_correct_aggregates(client: TestClient):
     alice = by_user[str(ids["user_id"])]
     assert alice["total_sessions"] == 3
     assert alice["total_messages"] == 4  # 2 + 1 + 1
+    assert alice["input_tokens"] == 0
+    assert alice["output_tokens"] == 0
+    assert alice["cache_read_tokens"] == 0
+    assert alice["cache_creation_tokens"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -157,3 +161,107 @@ def test_user_detail_returns_correct_data(client: TestClient):
     assert session_map["student-conv-1"]["kind"] == "student"
     assert "pair-conv-1" in session_map
     assert session_map["pair-conv-1"]["message_count"] == 1
+
+
+def test_summary_includes_token_counts(client: TestClient):
+    """by_user rows include non-zero token counts when llm_usage is seeded."""
+    token = _manager_token(client)
+    ids = _seed_data(client, token)
+    user_id = ids["user_id"]
+
+    # Seed llm_usage directly
+    repo = client.app.state.repo
+    import asyncio
+
+    async def _seed_usage():
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, "2025-01-01", "claude-test", 1000, 400, 200, 50),
+        )
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, "2025-01-02", "claude-test", 500, 100, 0, 0),
+        )
+        await repo._conn.commit()
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_seed_usage())
+    loop.close()
+
+    resp = client.get("/manager/stats/summary", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    data = resp.json()
+
+    by_user = {row["user_id"]: row for row in data["by_user"]}
+    alice = by_user[str(user_id)]
+    assert alice["input_tokens"] == 1500
+    assert alice["output_tokens"] == 500
+    assert alice["cache_read_tokens"] == 200
+    assert alice["cache_creation_tokens"] == 50
+
+
+def test_user_token_detail_returns_per_model(client: TestClient):
+    """GET /manager/stats/user/{user_id}/tokens returns per-model token breakdown."""
+    token = _manager_token(client)
+    ids = _seed_data(client, token)
+    user_id = ids["user_id"]
+
+    repo = client.app.state.repo
+    import asyncio
+
+    async def _seed_usage():
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, "2025-01-01", "claude-sonnet-4", 800, 300, 100, 25),
+        )
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, "2025-01-01", "claude-haiku-4", 200, 50, 0, 0),
+        )
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, "2025-01-02", "claude-sonnet-4", 400, 100, 50, 10),
+        )
+        await repo._conn.commit()
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_seed_usage())
+    loop.close()
+
+    resp = client.get(
+        f"/manager/stats/user/{user_id}/tokens",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+
+    by_model = {row["model"]: row for row in data}
+    assert "claude-sonnet-4" in by_model
+    assert "claude-haiku-4" in by_model
+
+    sonnet = by_model["claude-sonnet-4"]
+    assert sonnet["input_tokens"] == 1200  # 800 + 400
+    assert sonnet["output_tokens"] == 400   # 300 + 100
+    assert sonnet["cache_read_tokens"] == 150   # 100 + 50
+    assert sonnet["cache_creation_tokens"] == 35  # 25 + 10
+
+    haiku = by_model["claude-haiku-4"]
+    assert haiku["input_tokens"] == 200
+    assert haiku["output_tokens"] == 50
+    assert haiku["cache_read_tokens"] == 0
+    assert haiku["cache_creation_tokens"] == 0
