@@ -674,6 +674,80 @@ describe('PairCodingView — message click to revert code state', () => {
   });
 });
 
+describe('PairCodingView — skip unchanged code', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  it('sends code with message when code changed since last send', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage(makeCodeUpdate({ content: 'x = 1', language: 'python' }));
+    mockSend.mockClear();
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'first message{Enter}');
+
+    const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chatCalls.length).toBe(1);
+    expect(chatCalls[0][0].content).toContain('[CODE CHANGE]');
+    expect(chatCalls[0][0].content).toContain('x = 1');
+  });
+
+  it('omits code when code unchanged since last send', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage(makeCodeUpdate({ content: 'x = 1', language: 'python' }));
+    mockSend.mockClear();
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'first message{Enter}');
+    mockSend.mockClear();
+
+    // Second send without changing the code
+    await user.type(chatInput, 'second message{Enter}');
+
+    const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chatCalls.length).toBe(1);
+    expect(chatCalls[0][0].content).not.toContain('[CODE CHANGE]');
+    expect(chatCalls[0][0].content).toBe('second message');
+  });
+
+  it('resends code after session reset', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('confirm', () => true);
+    mockFetch.mockReturnValueOnce(makeExerciseResponse());
+    await renderView();
+    injectMessage(makeCodeUpdate({ content: 'x = 1', language: 'python' }));
+    mockSend.mockClear();
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'first message{Enter}');
+    mockSend.mockClear();
+
+    await user.click(screen.getByRole('button', { name: /start again/i }));
+    await waitFor(() =>
+      expect(mockSend).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'join', conv_id: 'pair-test-id-fresh' })
+      )
+    );
+    mockSend.mockClear();
+
+    // Set code to the same value again (reset cleared the code panel)
+    injectMessage(makeCodeUpdate({ content: 'x = 1', language: 'python' }));
+
+    await user.type(chatInput, 'second message{Enter}');
+
+    const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chatCalls.length).toBe(1);
+    expect(chatCalls[0][0].content).toContain('[CODE CHANGE]');
+    expect(chatCalls[0][0].content).toContain('x = 1');
+    vi.unstubAllGlobals();
+  });
+});
+
 describe('PairCodingView — navigator code history', () => {
   beforeEach(() => {
     mockSend.mockClear();

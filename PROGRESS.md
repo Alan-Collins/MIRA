@@ -750,3 +750,24 @@ Four changes to make TopBar buttons consistent across `MainView` and `PairCoding
 - `doSave()` includes `starter_code_language` in the save payload
 
 **Tests: 83 backend passing (1 new), 467 frontend passing**
+
+## Skip unchanged code in driver mode (Task 5)
+
+**Goal**: Only include the `[CODE CHANGE]` block in driver-mode messages when the code has actually changed since the last send, to avoid bloating LLM context with identical code on every turn.
+
+**Files changed:**
+
+- `frontend/src/views/PairCodingView.tsx`:
+  - Added `lastSentCodeRef = useRef<string>('')` alongside the existing refs
+  - Modified `handleSend`: guarded code-block insertion with `codeValue !== lastSentCodeRef.current`; updates `lastSentCodeRef.current = codeValue` when code is included
+  - Added `lastSentCodeRef.current = ''` reset in both `handleStartAgain` and `handleStartNewSession` so the first send after a session reset always includes the code
+
+- `frontend/src/views/PairCodingView.test.tsx`:
+  - New describe block `PairCodingView — skip unchanged code` with 3 tests:
+    - `sends code with message when code changed since last send`
+    - `omits code when code unchanged since last send`
+    - `resends code after session reset`
+
+The `lastSentCodeRef` is structured for easy extension by Task 8 (driver history navigation), which will push snapshots into a history list on the same code-change event.
+
+**Tests: 470 frontend passing (3 new)**

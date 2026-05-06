@@ -67,6 +67,7 @@ export function PairCodingView({ routeState }: Props) {
   const [msgCodeMap, setMsgCodeMap] = useState<Map<string, number>>(new Map());
   const [selectedMsgTs, setSelectedMsgTs] = useState<string | null>(null);
   const pendingCodeIndexRef = useRef<number | null>(null);
+  const lastSentCodeRef = useRef<string>('');
 
   useEffect(() => {
     if (hasRouteConvId) return;
@@ -177,8 +178,9 @@ export function PairCodingView({ routeState }: Props) {
   const handleSend = (text: string) => {
     const isDriver = modeRef.current !== 'navigator';
     let content = text;
-    if (isDriver && codeValue.trim()) {
+    if (isDriver && codeValue.trim() && codeValue !== lastSentCodeRef.current) {
       content = `[CODE CHANGE]\n${text}\n\n\`\`\`${codeLanguage}\n${codeValue}\n\`\`\``;
+      lastSentCodeRef.current = codeValue;
     }
     history.appendUser(text);
     send({ type: 'chat_message', conv_id: convId, content });
@@ -209,6 +211,7 @@ export function PairCodingView({ routeState }: Props) {
     setTermLines([]);
     setMsgCodeMap(new Map());
     setSelectedMsgTs(null);
+    lastSentCodeRef.current = '';
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
 
@@ -226,6 +229,7 @@ export function PairCodingView({ routeState }: Props) {
     setTermLines([]);
     setMsgCodeMap(new Map());
     setSelectedMsgTs(null);
+    lastSentCodeRef.current = '';
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
 
