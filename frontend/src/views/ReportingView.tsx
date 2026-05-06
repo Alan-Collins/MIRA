@@ -3,7 +3,23 @@ import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 
 type KindStat = { kind: string; session_count: number; message_count: number };
-type UserStat = { user_id: string; total_sessions: number; total_messages: number; last_active: string | null };
+type UserStat = {
+  user_id: string;
+  total_sessions: number;
+  total_messages: number;
+  last_active: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+};
+type ModelTokenStat = {
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+};
 type SessionDetail = { conv_id: string; kind: string; created_at: string; message_count: number };
 type UserDetailResponse = {
   user_id: string;
@@ -14,7 +30,7 @@ type UserDetailResponse = {
   sessions: SessionDetail[];
 };
 type UserRecord = { id: number; username: string; role: string };
-type DetailTab = 'sessions' | 'profile';
+type DetailTab = 'sessions' | 'profile' | 'tokens';
 type CustomExerciseItem = {
   exercise_id: number;
   created_at: string;
@@ -52,6 +68,7 @@ export function ReportingView() {
   const [detailTab, setDetailTab] = useState<DetailTab>('sessions');
   const [profileText, setProfileText] = useState<string | null | undefined>(undefined);
   const [profileLoading, setProfileLoading] = useState(false);
+  const [tokenDetail, setTokenDetail] = useState<ModelTokenStat[] | null>(null);
   const [customExercises, setCustomExercises] = useState<CustomExerciseItem[]>([]);
   const [selectedExercise, setSelectedExercise] = useState<CustomExerciseItem | null>(null);
 
@@ -85,6 +102,7 @@ export function ReportingView() {
     setSelectedUserId(stat.user_id);
     setDetailTab('sessions');
     setProfileText(undefined);
+    setTokenDetail(null);
     setDetailLoading(true);
     try {
       const resp = await fetch(`/manager/stats/user/${stat.user_id}`, { headers: authHeaders() });
@@ -111,6 +129,16 @@ export function ReportingView() {
         setProfileLoading(false);
       }
     }
+  }
+
+  async function handleTokenTabClick(userId: string) {
+    setDetailTab('tokens');
+    if (tokenDetail !== null) return;
+    const data = await fetch(
+      `/manager/stats/user/${userId}/tokens`,
+      { headers: authHeaders() }
+    ).then(r => r.json());
+    setTokenDetail(data);
   }
 
   function usernameFor(userId: string): string {
@@ -233,6 +261,9 @@ export function ReportingView() {
                 <th>Sessions</th>
                 <th>Messages</th>
                 <th>Last Active</th>
+                <th>Input Tokens</th>
+                <th>Output Tokens</th>
+                <th>Cache Read</th>
               </tr>
             </thead>
             <tbody>
@@ -246,10 +277,13 @@ export function ReportingView() {
                     <td>{row.total_sessions}</td>
                     <td>{row.total_messages}</td>
                     <td>{formatDate(row.last_active)}</td>
+                    <td>{row.input_tokens.toLocaleString()}</td>
+                    <td>{row.output_tokens.toLocaleString()}</td>
+                    <td>{row.cache_read_tokens.toLocaleString()}</td>
                   </tr>
                   {selectedUserId === row.user_id && (
                     <tr className="reporting-detail-row">
-                      <td colSpan={4}>
+                      <td colSpan={7}>
                         <div className="detail-tabs">
                           <button
                             className={`detail-tab${detailTab === 'sessions' ? ' detail-tab--active' : ''}`}
@@ -259,6 +293,10 @@ export function ReportingView() {
                             className={`detail-tab${detailTab === 'profile' ? ' detail-tab--active' : ''}`}
                             onClick={() => handleTabChange('profile', row.user_id)}
                           >Learning Profile</button>
+                          <button
+                            className={`detail-tab${detailTab === 'tokens' ? ' detail-tab--active' : ''}`}
+                            onClick={() => handleTokenTabClick(row.user_id)}
+                          >Tokens</button>
                         </div>
                         {detailTab === 'sessions' && (
                           detailLoading ? (
@@ -295,6 +333,38 @@ export function ReportingView() {
                             <p>No profile yet.</p>
                           )
                         )}
+                        {detailTab === 'tokens' && (
+                          <div className="token-detail">
+                            {tokenDetail === null ? (
+                              <p>Loading…</p>
+                            ) : tokenDetail.length === 0 ? (
+                              <p>No token usage recorded for this user.</p>
+                            ) : (
+                              <table className="reporting-table">
+                                <thead>
+                                  <tr>
+                                    <th>Model</th>
+                                    <th>Input</th>
+                                    <th>Output</th>
+                                    <th>Cache Read</th>
+                                    <th>Cache Write</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {tokenDetail.map(r => (
+                                    <tr key={r.model}>
+                                      <td>{r.model || '(unknown)'}</td>
+                                      <td>{r.input_tokens.toLocaleString()}</td>
+                                      <td>{r.output_tokens.toLocaleString()}</td>
+                                      <td>{r.cache_read_tokens.toLocaleString()}</td>
+                                      <td>{r.cache_creation_tokens.toLocaleString()}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            )}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   )}
@@ -302,7 +372,7 @@ export function ReportingView() {
               ))}
               {byUser.length === 0 && (
                 <tr>
-                  <td colSpan={4}>No user data yet.</td>
+                  <td colSpan={7}>No user data yet.</td>
                 </tr>
               )}
             </tbody>

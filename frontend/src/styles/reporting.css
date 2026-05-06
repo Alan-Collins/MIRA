@@ -123,6 +123,10 @@
   color: var(--accent);
 }
 
+.token-detail {
+  margin-top: var(--space-md);
+}
+
 .profile-text {
   white-space: pre-wrap;
   font-family: var(--font-code);

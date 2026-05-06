@@ -533,7 +533,7 @@ every student session turn, inflating context and cost with no limit.
 
 **Tests: 459 frontend passing, 504 backend passing (32 Docker infrastructure errors expected)**
 
-## Backend changed
+## Backend changes
 
 ### logging improvements (Task 1)
 
@@ -576,3 +576,19 @@ every student session turn, inflating context and cost with no limit.
 - `tests/test_daily_cap.py` — updated `FakeUsageRepo.increment_usage` signature; updated direct calls to pass `model="test"`
 
 **Tests: 19 targeted tests passing (4 new); full suite green**
+
+## Token display — frontend reporting view (Task 3)
+
+**Goal**: Surface the token data from Task 2 in the manager Reporting View — token columns in the summary table and a per-model "Tokens" tab in the user detail panel.
+
+**Files changed:**
+- `frontend/src/views/ReportingView.tsx`
+  - `UserStat` type extended with `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`
+  - New `ModelTokenStat` type for per-model token detail rows
+  - `DetailTab` union extended with `'tokens'`
+  - `tokenDetail: ModelTokenStat[] | null` state added; reset to `null` on user selection change
+  - `handleTokenTabClick()` handler: sets tab to `'tokens'`, lazily fetches `GET /manager/stats/user/{id}/tokens`
+  - "Usage by User" table extended to 7 columns (added Input Tokens, Output Tokens, Cache Read); rows render those values with `toLocaleString()`; `colSpan` updated 4 → 7
+  - "Tokens" tab button added to detail panel alongside Sessions / Learning Profile
+  - Token detail content: loading state, empty state, per-model table (Model, Input, Output, Cache Read, Cache Write); `model=''` rows rendered as `(unknown)`
+- `frontend/src/styles/reporting.css` — added `.token-detail { margin-top: var(--space-md); }`
