@@ -592,3 +592,21 @@ every student session turn, inflating context and cost with no limit.
   - "Tokens" tab button added to detail panel alongside Sessions / Learning Profile
   - Token detail content: loading state, empty state, per-model table (Model, Input, Output, Cache Read, Cache Write); `model=''` rows rendered as `(unknown)`
 - `frontend/src/styles/reporting.css` — added `.token-detail { margin-top: var(--space-md); }`
+
+**Tests: 462 frontend passing (3 new); full suite green**
+
+## Hourly active users bar chart (Task 4)
+
+**Goal**: Add a bar chart to the manager Reporting View showing unique active users per hour of day (UTC), aggregated across all history.
+
+**Files changed:**
+- `backend/src/mira/manager/stats_routes.py` — new `HourlyStat` Pydantic model; new `GET /manager/stats/hourly-active` endpoint: queries `messages JOIN sessions`, groups by `strftime('%H', ts)`, returns all 24 bins (missing hours filled with 0)
+- `frontend/src/components/charts/HourlyActiveBar.tsx` — new pure-SVG bar chart component; 24 bars (18 px wide, 3 px gap), 100 px chart height, left-axis ticks (0 / mid / max), X-axis labels at 00h/06h/12h/18h; duplicate Y-tick keys avoided with `Set` deduplication when `maxVal=1`
+- `frontend/src/styles/reporting.css` — added `.hourly-bar-chart`, `.bar-rect`, `.bar-axis-label`, `.bar-grid-line`, `.bar-baseline` using existing design tokens
+- `frontend/src/views/ReportingView.tsx` — added `HourlyStat` type, `hourlyActive` state, `GET /manager/stats/hourly-active` fetch in `Promise.all`, chart section rendered above "Usage by Kind" (hidden when all bins are zero)
+
+**Tests:**
+- `backend/tests/test_stats_routes.py` — 3 new: `test_hourly_active_requires_manager`, `test_hourly_active_returns_24_bins`, `test_hourly_active_empty_database`
+- `frontend/src/components/charts/HourlyActiveBar.test.tsx` — 3 new: SVG rendered, non-zero bars for hours with data, no visible bars when all-zero
+
+**Tests: 509 backend passing (29 pre-existing Docker errors), 462 frontend passing**

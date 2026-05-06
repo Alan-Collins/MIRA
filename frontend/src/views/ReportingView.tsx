@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
+import { HourlyActiveBar } from '../components/charts/HourlyActiveBar';
 
 type KindStat = { kind: string; session_count: number; message_count: number };
 type UserStat = {
@@ -29,6 +30,7 @@ type UserDetailResponse = {
   last_active: string | null;
   sessions: SessionDetail[];
 };
+type HourlyStat = { hour: number; unique_users: number };
 type UserRecord = { id: number; username: string; role: string };
 type DetailTab = 'sessions' | 'profile' | 'tokens';
 type CustomExerciseItem = {
@@ -71,18 +73,21 @@ export function ReportingView() {
   const [tokenDetail, setTokenDetail] = useState<ModelTokenStat[] | null>(null);
   const [customExercises, setCustomExercises] = useState<CustomExerciseItem[]>([]);
   const [selectedExercise, setSelectedExercise] = useState<CustomExerciseItem | null>(null);
+  const [hourlyActive, setHourlyActive] = useState<HourlyStat[]>([]);
 
   useEffect(() => {
     Promise.all([
       fetch('/manager/stats/summary', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/manager/users', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/exercises/custom-report', { headers: authHeaders() }).then((r) => r.json()),
+      fetch('/manager/stats/hourly-active', { headers: authHeaders() }).then((r) => r.json()),
     ])
-      .then(([summary, usersData, customData]) => {
+      .then(([summary, usersData, customData, hourlyData]) => {
         setByKind(summary.by_kind ?? []);
         setByUser(summary.by_user ?? []);
         setUsers(usersData);
         setCustomExercises(Array.isArray(customData) ? customData : []);
+        setHourlyActive(Array.isArray(hourlyData) ? hourlyData : []);
         setLoading(false);
       })
       .catch((e: Error) => {
@@ -159,6 +164,13 @@ export function ReportingView() {
 
       <main>
         {error && <p className="alert alert--error">{error}</p>}
+
+        {hourlyActive.some(d => d.unique_users > 0) && (
+          <section className="reporting-section">
+            <h2 className="reporting-section-title">Active Users by Hour (UTC)</h2>
+            <HourlyActiveBar data={hourlyActive} />
+          </section>
+        )}
 
         <section className="reporting-section">
           <h2>Usage by Kind</h2>

@@ -127,6 +127,13 @@
   margin-top: var(--space-md);
 }
 
+.hourly-bar-chart { display: block; overflow: visible; }
+.bar-rect { fill: var(--accent); opacity: 0.85; }
+.bar-rect:hover { opacity: 1; }
+.bar-axis-label { font: 11px var(--font-code); fill: var(--text-muted); }
+.bar-grid-line { stroke: var(--border); stroke-width: 1; }
+.bar-baseline { stroke: var(--border); stroke-width: 1; }
+
 .profile-text {
   white-space: pre-wrap;
   font-family: var(--font-code);

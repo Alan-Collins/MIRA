@@ -206,6 +206,66 @@ def test_summary_includes_token_counts(client: TestClient):
     assert alice["cache_creation_tokens"] == 50
 
 
+# ---------------------------------------------------------------------------
+# GET /manager/stats/hourly-active
+# ---------------------------------------------------------------------------
+
+def test_hourly_active_requires_manager(client: TestClient):
+    token = _user_token(client)
+    resp = client.get("/manager/stats/hourly-active", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 403
+
+
+def test_hourly_active_returns_24_bins(client: TestClient):
+    token = _manager_token(client)
+    repo = client.app.state.repo
+
+    import asyncio
+
+    async def _setup():
+        await repo._conn.execute(
+            "INSERT INTO users (id, username, hashed_password, role, created_at) VALUES (99, 'tester', 'x', 'user', '2025-01-01T00:00:00')"
+        )
+        await repo._conn.execute(
+            "INSERT INTO sessions (conv_id, user_id, kind, created_at) VALUES ('test-conv', '99', 'student', '2025-01-01T00:00:00')"
+        )
+        await repo._conn.execute(
+            "INSERT INTO messages (conv_id, role, content, ts) VALUES ('test-conv', 'user', 'hi', '2025-01-15T10:00:00')"
+        )
+        await repo._conn.execute(
+            "INSERT INTO messages (conv_id, role, content, ts) VALUES ('test-conv', 'user', 'hey', '2025-01-15T10:30:00')"
+        )
+        await repo._conn.execute(
+            "INSERT INTO messages (conv_id, role, content, ts) VALUES ('test-conv', 'user', 'yo', '2025-01-16T14:30:00')"
+        )
+        await repo._conn.commit()
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_setup())
+    loop.close()
+
+    resp = client.get("/manager/stats/hourly-active", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    data = resp.json()
+
+    assert len(data) == 24
+    hours = {d["hour"]: d["unique_users"] for d in data}
+    assert hours[10] == 1
+    assert hours[14] == 1
+    for h in range(24):
+        if h not in (10, 14):
+            assert hours[h] == 0
+
+
+def test_hourly_active_empty_database(client: TestClient):
+    token = _manager_token(client)
+    resp = client.get("/manager/stats/hourly-active", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data) == 24
+    assert all(d["unique_users"] == 0 for d in data)
+
+
 def test_user_token_detail_returns_per_model(client: TestClient):
     """GET /manager/stats/user/{user_id}/tokens returns per-model token breakdown."""
     token = _manager_token(client)

@@ -41,6 +41,11 @@ class SummaryResponse(BaseModel):
     by_user: list[UserStat]
 
 
+class HourlyStat(BaseModel):
+    hour: int
+    unique_users: int
+
+
 class SessionDetail(BaseModel):
     conv_id: str
     kind: str
@@ -118,6 +123,28 @@ async def get_summary(
             for r in user_rows
         ],
     )
+
+
+@router.get("/hourly-active", response_model=list[HourlyStat])
+async def get_hourly_active(
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[HourlyStat]:
+    conn = request.app.state.repo._conn
+    async with conn.execute(
+        """
+        SELECT CAST(strftime('%H', m.ts) AS INTEGER) AS hour,
+               COUNT(DISTINCT s.user_id)              AS unique_users
+        FROM messages m
+        JOIN sessions s ON m.conv_id = s.conv_id
+        WHERE s.user_id IS NOT NULL
+        GROUP BY hour
+        ORDER BY hour
+        """
+    ) as cur:
+        rows = await cur.fetchall()
+    by_hour = {r[0]: r[1] for r in rows}
+    return [HourlyStat(hour=h, unique_users=by_hour.get(h, 0)) for h in range(24)]
 
 
 @router.get("/user/{user_id}/tokens", response_model=list[ModelTokenStat])
