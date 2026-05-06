@@ -146,8 +146,8 @@ describe('PairCodingView — history_snapshot seeds code panel', () => {
   it('code_update from server populates the editable textarea', async () => {
     await renderView();
     injectMessage(makeCodeUpdate({ content: 'print("starter")' }));
-    const textarea = screen.getByRole('textbox', { name: /code/i });
-    expect(textarea).toHaveValue('print("starter")');
+    const editor = screen.getByRole('textbox', { name: /code/i });
+    expect(editor.textContent).toBe('print("starter")');
   });
 });
 
@@ -373,10 +373,10 @@ describe('PairCodingView — Start Again', () => {
     mockFetch.mockReturnValueOnce(makeExerciseResponse());
     await renderView();
     injectMessage(makeCodeUpdate({ content: 'print("hello")' }));
-    expect(screen.getByRole('textbox', { name: /code/i })).toHaveValue('print("hello")');
+    expect(screen.getByRole('textbox', { name: /code/i }).textContent).toBe('print("hello")');
     await user.click(screen.getByRole('button', { name: /start again/i }));
     await waitFor(() =>
-      expect(screen.getByRole('textbox', { name: /code/i })).toHaveValue('')
+      expect(screen.getByRole('textbox', { name: /code/i }).textContent).toBe('')
     );
     vi.unstubAllGlobals();
   });

@@ -57,7 +57,45 @@
 
 ## Code panel changes
 
-TODO
+### Task 1: CodeMirror migration — replace textarea with CodeMirror 6 editor
+
+**Goal**: Replace the plain `<textarea>` in `EditableCodePanel` with a CodeMirror 6 editor
+(`@uiw/react-codemirror`) to get syntax highlighting, tab/indent handling, auto-indent, and line
+numbers — eliminating several follow-on tasks.
+
+**Packages added** (`frontend/package.json`):
+- `@uiw/react-codemirror` — React wrapper for CodeMirror 6
+- `@codemirror/lang-python` — Lezer-based Python syntax extension
+- `@codemirror/legacy-modes` — StreamLanguage shell mode for Bash
+- `@uiw/codemirror-themes` — `createTheme()` helper
+
+**Files changed:**
+
+- `frontend/src/components/code/EditableCodePanel.tsx` — full rewrite:
+  - `CodeMirror` component replaces `<textarea>`
+  - `langExtension()` selects `python()` or `StreamLanguage.define(shell)` based on `language` prop
+  - `maxLengthExtension` via `EditorState.changeFilter` enforces 32 000-char limit (replaces `maxLength` HTML attribute)
+  - `ariaExtension` via `EditorView.contentAttributes` adds `aria-label="code editor"` so tests and screen readers can locate the editor
+  - `miraTheme` via `createTheme()` matches MIRA's dark design tokens (hex values mirror `tokens.css`)
+  - `basicSetup={{ tabSize: 4, indentOnInput: true, lineNumbers: true }}` handles tab, indent, auto-indent, and line numbers natively
+  - `editable={!readOnly}` — prop wired for Task 8 history navigation
+  - `EditableCodePanelProps` interface exported for consumers
+
+- `frontend/src/styles/code.css`:
+  - Added `.code-scroll--cm` modifier: `overflow: hidden; display: flex; flex-direction: column` so CodeMirror owns the scroll (its `.cm-scroller` handles overflow)
+  - Added `.code-scroll--cm .cm-editor { flex: 1; font-family; font-size; line-height }`
+  - Added `.code-scroll--cm .cm-content, .cm-line { font-variant-ligatures: none }` (ligature fix, prerequisite for Task 2)
+  - Removed `.editable-code` and `.editable-code:focus` (textarea-only rules)
+
+- `frontend/src/components/code/EditableCodePanel.test.tsx` — full rewrite:
+  - 16 tests covering: panel title, filename badges, CM editor presence, value rendering, autocorrect attribute, editability, readOnly, onChange, readOnly blocks input, 32 000-char limit, Tab (4 spaces), Shift+Tab (outdent), Enter auto-indent after `:`, Python and Bash language extensions
+  - Uses `EditorView.findFromDOM()` for programmatic transaction dispatch in tests
+  - Stubs `ResizeObserver` and `requestAnimationFrame` as no-ops (jsdom compatibility)
+
+- `frontend/src/views/PairCodingView.test.tsx`:
+  - Updated 3 `.toHaveValue()` assertions → `.textContent` checks (contenteditable has no `.value`)
+
+**Tests: 469 frontend passing (16 new/rewritten in EditableCodePanel.test.tsx, 2 updated in PairCodingView.test.tsx)**
 
 ## Security improvements
 
