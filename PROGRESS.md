@@ -492,3 +492,39 @@ every student session turn, inflating context and cost with no limit.
 **Tests: 374 backend passing (all 6 new tests green)**
 
 ## Bug/Issue fixing
+
+### 8 bugs found during manual testing (commit 3164f5e)
+
+**Issue 1 — Create account blank screen on weak password**
+- Frontend validated ≥8 chars; backend enforced ≥12. A password of 8–11 chars passed the frontend check, was rejected with HTTP 422, and the Pydantic `detail` array was stored directly in state — React rendered nothing.
+- Fix: raised frontend minimum to 12 chars; fixed error extraction to unwrap Pydantic array detail.
+
+**Issue 2 — Self-demotion button not disabled**
+- System Config rendered a Demote button for all managers including the currently authenticated one.
+- Fix: imported `getUsername` from auth; disabled Demote when `u.username === getUsername()`; separated `roleError` state displayed inline rather than at the top-level error banner.
+
+**Issue 3 — Reporting view: no vertical scroll**
+- `.reporting-view main` had no overflow/height constraint, so tables grew past the viewport.
+- Fix: converted `.reporting-view` to `flex-column height:100vh overflow:hidden`; added `flex:1 overflow-y:auto` to `main`.
+
+**Issue 4 — Rate limit / config UI accidentally exposed infrastructure keys**
+- `ws_min_message_interval` and `max_tokens` were rendered as editable number inputs in System Config, letting a manager set them to arbitrarily large values.
+- Fix: added `HIDDEN_KEYS = new Set(['max_tokens', 'ws_min_message_interval'])` in `SystemConfigView.tsx`; filtered from the rendered fields.
+
+**Issue 5 — max_tokens truncation + no recovery**
+- `AnthropicClient` defaulted to `max_tokens=1024`, causing truncated JSON from structured-output calls. Raw broken JSON was rendered in the chat.
+- Fix: raised default to 8096; added `MaxTokensExceededError`; pair_coder navigator auto-retries once with a correction message on truncation; all other personas broadcast a `SystemMessage` fallback.
+
+**Issue 6 — set_student_name tool crashes with `int('student')`**
+- `ws/routes.py` passed `user_id=user.username` (a string) to `dispatch()`, which stored it as the session user id. The `set_student_name` executor called `int(user_id)` — this failed when the id was a username string.
+- Fix: introduced `_session_numeric_user_id: dict[str, int]` populated in `on_join` for mentor_standalone sessions; both tool executors now use it instead of casting `user_id`.
+
+**Issue 7 — Mentor uses student name in every message**
+- `student_name_block` instruction was too permissive ("Address them by name naturally").
+- Fix: tightened to "Use their name in your opening greeting and very sparingly thereafter — only when it adds warmth in a moment of encouragement or reassurance."
+
+**Issue 8 — Summarization pipeline silently skipped**
+- `maybe_run_pipeline` was launched as `asyncio.create_task()` with no try/except; any exception failed silently; `conv_id` was added to `_pipeline_started` before the pipeline ran.
+- Fix: added `logger.debug` at each early-exit; wrapped `run_pipeline()` in try/except with `logger.error`; moved `_pipeline_started.add()` to after all eligibility checks; `discard()` on failure so a reconnect can retry.
+
+**Tests: 459 frontend passing, 504 backend passing (32 Docker infrastructure errors expected)**
