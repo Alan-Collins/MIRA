@@ -78,8 +78,8 @@ export function UserManagementView() {
       setValidationError('Username must be at least 3 characters');
       return;
     }
-    if (password.length < 8) {
-      setValidationError('Password must be at least 8 characters');
+    if (password.length < 12) {
+      setValidationError('Password must be at least 12 characters');
       return;
     }
 
@@ -90,7 +90,11 @@ export function UserManagementView() {
     });
     if (!resp.ok) {
       const data = await resp.json();
-      setCreateError(data.detail ?? 'Create failed');
+      const detail = data.detail;
+      const msg = Array.isArray(detail)
+        ? (detail[0]?.msg ?? 'Create failed').replace(/^Value error,\s*/i, '')
+        : (detail ?? 'Create failed');
+      setCreateError(msg);
       return;
     }
     setUsername('');

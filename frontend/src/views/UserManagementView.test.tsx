@@ -179,7 +179,7 @@ describe('UserManagementView — create form', () => {
     await userEvent.type(screen.getByLabelText(/password/i), 'short');
     await userEvent.click(screen.getByRole('button', { name: /create account/i }));
 
-    expect(screen.getByText(/at least 8/i)).toBeInTheDocument();
+    expect(screen.getByText(/at least 12/i)).toBeInTheDocument();
   });
 
   it('calls POST /users with correct payload on submit', async () => {

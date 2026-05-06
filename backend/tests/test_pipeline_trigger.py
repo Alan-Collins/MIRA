@@ -277,3 +277,42 @@ async def test_maybe_run_pipeline_deduplication_mentor_standalone() -> None:
     await service.maybe_run_pipeline("mentor-standalone-abc", "alice", mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Test 9 — pipeline failure clears the lock so reconnect can retry
+# ---------------------------------------------------------------------------
+
+
+async def test_maybe_run_pipeline_retries_after_failure() -> None:
+    """If run_pipeline raises, _pipeline_started is cleared so the next disconnect can retry."""
+    repo = FakeRepo()
+    service, _ = _make_service(repo)
+
+    calls = 0
+
+    class FailThenSucceedSummarizer:
+        async def run_pipeline(self, conv_id, user_id, persona_name, messages):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RuntimeError("transient error")
+
+    repo._sessions["office_hours-abc"] = Session(
+        conv_id="office_hours-abc", kind="student", created_at="t"
+    )
+    repo._messages["office_hours-abc"] = [
+        Message(role="user", content=f"msg {i}", ts="t") for i in range(3)
+    ]
+
+    summarizer = FailThenSucceedSummarizer()
+
+    # First call — pipeline raises; lock should be cleared.
+    await service.maybe_run_pipeline("office_hours-abc", "alice", summarizer)
+    assert calls == 1
+    assert "office_hours-abc" not in service._pipeline_started
+
+    # Second call — pipeline succeeds; lock should be set.
+    await service.maybe_run_pipeline("office_hours-abc", "alice", summarizer)
+    assert calls == 2
+    assert "office_hours-abc" in service._pipeline_started

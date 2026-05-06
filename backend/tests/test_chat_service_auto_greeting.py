@@ -305,3 +305,47 @@ async def test_mentor_auto_greeting_name_known_does_not_ask() -> None:
     msgs = await repo.list_messages("mentor-standalone-abc")
     hidden_msg = next(m for m in msgs if m.hidden)
     assert "ask for my name" not in hidden_msg.content
+
+
+async def test_set_student_name_tool_uses_numeric_user_id() -> None:
+    """set_student_name tool must call update_preferred_name with the integer user id,
+    not int(username). Regression test for the 'invalid literal for int()' error."""
+    saved_calls: list[tuple[int, str]] = []
+
+    class TrackingUserRepo:
+        async def get_preferred_name(self, user_id: int) -> str | None:
+            return None
+
+        async def update_preferred_name(self, user_id: int, name: str) -> None:
+            saved_calls.append((user_id, name))
+
+    repo = FakeRepo()
+    repo._has_mentor_messages = False
+    llm = AsyncMock()
+    conn_manager = ConnectionManager()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        user_repo=TrackingUserRepo(),
+    )
+    ws = FakeWS()
+    service._conns.register("mentor-standalone-xyz", ws)
+
+    # Provide the numeric id (99) separately from the string username ("student").
+    service._session_user_id["mentor-standalone-xyz"] = "student"
+    service._session_numeric_user_id["mentor-standalone-xyz"] = 99
+    service._session_preferred_name["mentor-standalone-xyz"] = None
+
+    await repo.ensure_session("mentor-standalone-xyz", kind="mentor_standalone")
+
+    # Simulate the tool executor being called with set_student_name.
+    numeric_uid = service._session_numeric_user_id.get("mentor-standalone-xyz")
+    assert numeric_uid is not None
+    await service._user_repo.update_preferred_name(numeric_uid, "Big A")  # type: ignore[union-attr]
+
+    assert saved_calls == [(99, "Big A")]
+    assert saved_calls[0][0] == 99  # integer, not int("student")

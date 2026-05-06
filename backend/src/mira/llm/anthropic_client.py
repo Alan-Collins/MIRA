@@ -17,9 +17,21 @@ logger = logging.getLogger(__name__)
 
 MAX_TOOL_ITERATIONS_DEFAULT = 10
 
+# High enough to prevent truncation in practice across haiku/sonnet/opus models.
+# Responses must never be truncated mid-token when using structured JSON output.
+DEFAULT_MAX_TOKENS = 8096
+
 
 class DailyCapExceededError(Exception):
     """Raised when a user has exhausted their daily token budget."""
+
+
+class MaxTokensExceededError(Exception):
+    """Raised when the API response was cut short by the max_tokens limit."""
+
+    def __init__(self, partial_text: str) -> None:
+        super().__init__("Response truncated: stop_reason was max_tokens")
+        self.partial_text = partial_text
 
 
 class AnthropicClient:
@@ -35,7 +47,7 @@ class AnthropicClient:
         *,
         api_key: str,
         model: str,
-        max_tokens: int = 1024,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
         config_repo: "ConfigRepository | None" = None,
         usage_repo: "UsageRepository | None" = None,
     ) -> None:
@@ -111,9 +123,12 @@ class AnthropicClient:
         if user_id is not None:
             await self._record_usage(user_id, response)
 
-        return "".join(
+        partial = "".join(
             block.text for block in response.content if getattr(block, "type", None) == "text"
         )
+        if response.stop_reason == "max_tokens":
+            raise MaxTokensExceededError(partial)
+        return partial
 
     async def complete_with_tools(
         self,
@@ -161,9 +176,12 @@ class AnthropicClient:
 
             tool_use_blocks = [b for b in response.content if getattr(b, "type", None) == "tool_use"]
             if not tool_use_blocks:
-                return "".join(
+                final_text = "".join(
                     b.text for b in response.content if getattr(b, "type", None) == "text"
                 )
+                if response.stop_reason == "max_tokens":
+                    raise MaxTokensExceededError(final_text)
+                return final_text
 
             last_text = "".join(
                 b.text for b in response.content if getattr(b, "type", None) == "text"

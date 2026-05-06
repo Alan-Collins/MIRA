@@ -448,6 +448,7 @@ async def test_set_student_name_persists_to_user_repo() -> None:
         is_popup=False,
         parent_conv_id=None,
         user_id="42",
+        numeric_user_id=42,
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-name", content="My name is Jordan")
@@ -468,6 +469,7 @@ async def test_set_student_name_updates_session_cache() -> None:
         is_popup=False,
         parent_conv_id=None,
         user_id="7",
+        numeric_user_id=7,
         ws=ws,
     )
     assert service._session_preferred_name.get("mentor-standalone-cache") is None

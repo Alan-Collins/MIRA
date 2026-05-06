@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from mira.llm.anthropic_client import AnthropicClient
+from mira.llm.anthropic_client import AnthropicClient, MaxTokensExceededError
 
 
 def _make_mock_response(text: str) -> MagicMock:
@@ -147,3 +147,63 @@ async def test_complete_with_tools_passes_tool_result_back_to_api(client):
         item.get("type") == "tool_result" and item.get("tool_use_id") == "tu-1"
         for item in tool_result_content
     )
+
+
+# ---------------------------------------------------------------------------
+# MaxTokensExceededError
+# ---------------------------------------------------------------------------
+
+
+def _make_truncated_response(text: str) -> MagicMock:
+    block = MagicMock()
+    block.type = "text"
+    block.text = text
+    response = MagicMock()
+    response.content = [block]
+    response.stop_reason = "max_tokens"
+    return response
+
+
+async def test_complete_raises_max_tokens_exceeded_when_truncated(client):
+    """complete() raises MaxTokensExceededError when stop_reason is max_tokens."""
+    svc, mock_api = client
+    mock_api.messages.create.return_value = _make_truncated_response('{"response_message": "truncat')
+
+    with pytest.raises(MaxTokensExceededError) as exc_info:
+        await svc.complete(
+            system="sys",
+            messages=[{"role": "user", "content": "hello"}],
+        )
+
+    assert exc_info.value.partial_text == '{"response_message": "truncat'
+
+
+async def test_complete_with_tools_raises_max_tokens_on_final_response(client):
+    """complete_with_tools() raises MaxTokensExceededError when the final text response is truncated."""
+    svc, mock_api = client
+    mock_api.messages.create.return_value = _make_truncated_response("This answer is cut")
+
+    with pytest.raises(MaxTokensExceededError) as exc_info:
+        await svc.complete_with_tools(
+            system="sys",
+            messages=[{"role": "user", "content": "help"}],
+            tools=[],
+            tool_executor=AsyncMock(return_value="unused"),
+        )
+
+    assert exc_info.value.partial_text == "This answer is cut"
+
+
+async def test_complete_does_not_raise_when_stop_reason_is_end_turn(client):
+    """complete() returns normally when stop_reason is end_turn."""
+    svc, mock_api = client
+    response = _make_mock_response("full response")
+    response.stop_reason = "end_turn"
+    mock_api.messages.create.return_value = response
+
+    result = await svc.complete(
+        system="sys",
+        messages=[{"role": "user", "content": "hello"}],
+    )
+
+    assert result == "full response"

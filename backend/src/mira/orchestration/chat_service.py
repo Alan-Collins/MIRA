@@ -25,7 +25,7 @@ from ..storage.config_repository import ConfigRepository
 from ..storage.exercise_repository import Exercise, ExerciseRepository
 from ..storage.profile_repository import ProfileRepository
 from ..ws.connection_manager import ConnectionManager
-from ..llm.anthropic_client import DailyCapExceededError
+from ..llm.anthropic_client import DailyCapExceededError, MaxTokensExceededError
 from ..ws.protocol import (
     CodeClear,
     CodeSnapshot,
@@ -208,6 +208,8 @@ class ChatService:
         self._unified_profiles: dict[str, str] = {}
         # conv_id → user_id for mentor_standalone sessions (needed at chat time).
         self._session_user_id: dict[str, str] = {}
+        # conv_id → numeric DB user id for mentor_standalone (needed for user_repo calls).
+        self._session_numeric_user_id: dict[str, int] = {}
         # conv_ids for which the summarization pipeline has already been started.
         self._pipeline_started: set[str] = set()
         # conv_id → preferred name fetched at mentor_standalone join time.
@@ -218,17 +220,6 @@ class ChatService:
             return None
         return await self._config_repo.get(config_key)
 
-    async def _max_tokens(self) -> int | None:
-        if self._config_repo is None:
-            return None
-        raw = await self._config_repo.get("max_tokens")
-        if raw is None:
-            return None
-        try:
-            return int(raw)
-        except ValueError:
-            return None
-
     # ---- WebSocket entry points --------------------------------------------
 
     async def on_join(
@@ -238,6 +229,7 @@ class ChatService:
         is_popup: bool,
         parent_conv_id: str | None,
         user_id: str | None,
+        numeric_user_id: int | None = None,
         ws: Any,
         exercise_id: int | None = None,
         topic_index: int | None = None,
@@ -269,6 +261,8 @@ class ChatService:
                 self._unified_profiles[conv_id] = profile
         if kind == "mentor_standalone" and user_id:
             self._session_user_id[conv_id] = user_id
+            if numeric_user_id is not None:
+                self._session_numeric_user_id[conv_id] = numeric_user_id
             preferred_name = None
             if self._user_repo is not None:
                 try:
@@ -414,14 +408,19 @@ class ChatService:
             system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
             if exercise and exercise.manager_prompt:
                 system += f"\n\n{exercise.manager_prompt}"
-            raw = await self._llm.complete(
-                system=system, messages=history,
-                output_config=STUDENT_OUTPUT_CONFIG,
-                model=await self._model_for("student_model"),
-                max_tokens=await self._max_tokens(),
-                cache=True,
-                user_id=numeric_user_id,
-            )
+            try:
+                raw = await self._llm.complete(
+                    system=system, messages=history,
+                    output_config=STUDENT_OUTPUT_CONFIG,
+                    model=await self._model_for("student_model"),
+                    cache=True,
+                    user_id=numeric_user_id,
+                )
+            except MaxTokensExceededError:
+                await self._broadcast(conv_id, SystemMessage(
+                    content="The AI response was too long and could not be processed. Please try again."
+                ))
+                return
             await self._repo.append_message(conv_id, "assistant", raw)
             await self._handle_student_reply(conv_id, raw)
 
@@ -438,14 +437,42 @@ class ChatService:
                 manager_prompt=(exercise.manager_prompt or "") if exercise else "",
                 starter_code=(exercise.starter_code or "") if exercise else "",
             )
-            raw = await self._llm.complete(
-                system=system, messages=history,
-                output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
-                model=await self._model_for("pair_coder_model"),
-                max_tokens=await self._max_tokens(),
-                cache=True,
-                user_id=numeric_user_id,
-            )
+            pair_output_config = PAIR_OUTPUT_CONFIG if mode == "navigator" else None
+            try:
+                raw = await self._llm.complete(
+                    system=system, messages=history,
+                    output_config=pair_output_config,
+                    model=await self._model_for("pair_coder_model"),
+                    cache=True,
+                    user_id=numeric_user_id,
+                )
+            except MaxTokensExceededError as exc:
+                if mode != "navigator":
+                    await self._broadcast(conv_id, SystemMessage(
+                        content="The AI response was too long and could not be processed. Please try again."
+                    ))
+                    return
+                retry_messages = history + [
+                    {"role": "assistant", "content": exc.partial_text},
+                    {"role": "user", "content": (
+                        "Your previous response was truncated because it exceeded the output limit. "
+                        "Please provide a shorter version — keep your explanation to 2–3 sentences "
+                        "and include only the most essential code changes."
+                    )},
+                ]
+                try:
+                    raw = await self._llm.complete(
+                        system=system, messages=retry_messages,
+                        output_config=pair_output_config,
+                        model=await self._model_for("pair_coder_model"),
+                        cache=True,
+                        user_id=numeric_user_id,
+                    )
+                except MaxTokensExceededError:
+                    await self._broadcast(conv_id, SystemMessage(
+                        content="The AI response was too long and could not be parsed. Please ask for a shorter response."
+                    ))
+                    return
             await self._repo.append_message(conv_id, "assistant", raw)
             await self._handle_pair_reply(conv_id, mode, raw)
 
@@ -458,13 +485,18 @@ class ChatService:
             profile = self._unified_profiles.get(conv_id)
             if profile:
                 system += self._student_profile_block(profile)
-            reply = await self._llm.complete(
-                system=system, messages=history,
-                model=await self._model_for("mentor_model"),
-                max_tokens=await self._max_tokens(),
-                cache=True,
-                user_id=numeric_user_id,
-            )
+            try:
+                reply = await self._llm.complete(
+                    system=system, messages=history,
+                    model=await self._model_for("mentor_model"),
+                    cache=True,
+                    user_id=numeric_user_id,
+                )
+            except MaxTokensExceededError:
+                await self._broadcast(conv_id, SystemMessage(
+                    content="The AI response was too long and could not be processed. Please try again."
+                ))
+                return
             await self._repo.append_message(conv_id, "assistant", reply)
             await self._broadcast(
                 conv_id,
@@ -477,7 +509,7 @@ class ChatService:
             personality_block = await self._load_personality_block()
             preferred_name = self._session_preferred_name.get(conv_id)
             if preferred_name:
-                name_block = f"You are speaking with {preferred_name}. Address them by name naturally in conversation."
+                name_block = f"You are speaking with {preferred_name}. Use their name in your opening greeting and very sparingly thereafter — only when it adds warmth in a moment of encouragement or reassurance. Do not use their name in every response."
             else:
                 name_block = (
                     "You do not yet know this student's preferred name. "
@@ -538,9 +570,10 @@ class ChatService:
                     name = tool_input.get("name", "").strip()
                     if not name:
                         return "Error: name cannot be empty."
-                    if self._user_repo is not None and user_id is not None:
+                    numeric_uid = self._session_numeric_user_id.get(conv_id)
+                    if self._user_repo is not None and numeric_uid is not None:
                         try:
-                            await self._user_repo.update_preferred_name(int(user_id), name)
+                            await self._user_repo.update_preferred_name(numeric_uid, name)
                             self._session_preferred_name[conv_id] = name
                         except Exception as exc:
                             logger.error("Failed to set student name: %s", exc)
@@ -592,16 +625,21 @@ class ChatService:
                         return f"Error: {exc}"
                 return "Error: unknown tool."
 
-            reply = await self._llm.complete_with_tools(
-                system=system, messages=history,
-                tools=[CREATE_EXERCISE_TOOL, SET_STUDENT_NAME_TOOL,
-                       LIST_STUDENT_EXERCISES_TOOL, GET_EXERCISE_SUMMARY_TOOL],
-                tool_executor=_exercise_tool_executor,
-                model=await self._model_for("mentor_model"),
-                max_tokens=await self._max_tokens(),
-                cache=True,
-                user_id=numeric_user_id,
-            )
+            try:
+                reply = await self._llm.complete_with_tools(
+                    system=system, messages=history,
+                    tools=[CREATE_EXERCISE_TOOL, SET_STUDENT_NAME_TOOL,
+                           LIST_STUDENT_EXERCISES_TOOL, GET_EXERCISE_SUMMARY_TOOL],
+                    tool_executor=_exercise_tool_executor,
+                    model=await self._model_for("mentor_model"),
+                    cache=True,
+                    user_id=numeric_user_id,
+                )
+            except MaxTokensExceededError:
+                await self._broadcast(conv_id, SystemMessage(
+                    content="The AI response was too long and could not be processed. Please try again."
+                ))
+                return
             await self._repo.append_message(conv_id, "assistant", reply)
             await self._broadcast(
                 conv_id,
@@ -620,18 +658,28 @@ class ChatService:
     ) -> None:
         """Fire the summarization pipeline if session kind and length are eligible."""
         if conv_id in self._pipeline_started:
+            logger.debug("summarization pipeline already started for %s, skipping", conv_id)
             return
-        self._pipeline_started.add(conv_id)
         kind = kind_for_conv_id(conv_id)
         if kind not in ("student", "pair_coder", "mentor_standalone"):
+            logger.debug("summarization pipeline skipped: unsupported kind=%s for %s", kind, conv_id)
             return
         messages = await self._repo.list_messages(conv_id)
         user_messages = [m for m in messages if m.role == "user"]
         min_turns = 2 if kind == "mentor_standalone" else 3
         if len(user_messages) < min_turns:
+            logger.debug(
+                "summarization pipeline skipped: only %d user message(s) for %s (need %d)",
+                len(user_messages), conv_id, min_turns,
+            )
             return
+        self._pipeline_started.add(conv_id)
         persona_name = self._personas.resolve(conv_id).name
-        await summarizer.run_pipeline(conv_id, user_id, persona_name, messages)
+        try:
+            await summarizer.run_pipeline(conv_id, user_id, persona_name, messages)
+        except Exception:
+            logger.error("summarization pipeline failed for %s", conv_id, exc_info=True)
+            self._pipeline_started.discard(conv_id)
 
     async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "", user_id: str | None = None) -> None:
         if not await self._require_owner(conv_id, user_id):
@@ -774,14 +822,17 @@ class ChatService:
         system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
         if exercise and exercise.manager_prompt:
             system += f"\n\n{exercise.manager_prompt}"
-        raw = await self._llm.complete(
-            system=system,
-            messages=[{"role": "user", "content": greeting}],
-            output_config=STUDENT_OUTPUT_CONFIG,
-            model=await self._model_for("student_model"),
-            max_tokens=await self._max_tokens(),
-            cache=True,
-        )
+        try:
+            raw = await self._llm.complete(
+                system=system,
+                messages=[{"role": "user", "content": greeting}],
+                output_config=STUDENT_OUTPUT_CONFIG,
+                model=await self._model_for("student_model"),
+                cache=True,
+            )
+        except MaxTokensExceededError:
+            logger.warning("auto-greeting truncated for %s; skipping", conv_id)
+            return
         await self._repo.append_message(conv_id, "assistant", raw)
         await self._handle_student_reply(conv_id, raw)
 
@@ -800,14 +851,17 @@ class ChatService:
             manager_prompt=(exercise.manager_prompt or "") if exercise else "",
             starter_code=(exercise.starter_code or "") if exercise else "",
         )
-        raw = await self._llm.complete(
-            system=system,
-            messages=[{"role": "user", "content": greeting}],
-            output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
-            model=await self._model_for("pair_coder_model"),
-            max_tokens=await self._max_tokens(),
-            cache=True,
-        )
+        try:
+            raw = await self._llm.complete(
+                system=system,
+                messages=[{"role": "user", "content": greeting}],
+                output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
+                model=await self._model_for("pair_coder_model"),
+                cache=True,
+            )
+        except MaxTokensExceededError:
+            logger.warning("pair auto-greeting truncated for %s; skipping", conv_id)
+            return
         await self._repo.append_message(conv_id, "assistant", raw)
         await self._handle_pair_reply(conv_id, mode, raw)
 
@@ -831,7 +885,7 @@ class ChatService:
         profile = self._unified_profiles.get(conv_id)
         personality_block = await self._load_personality_block()
         name_block = (
-            f"You are speaking with {preferred_name}. Address them by name naturally in conversation."
+            f"You are speaking with {preferred_name}. Use their name in your opening greeting and very sparingly thereafter — only when it adds warmth in a moment of encouragement or reassurance. Do not use their name in every response."
             if preferred_name
             else (
                 "You do not yet know this student's preferred name. "
@@ -845,29 +899,31 @@ class ChatService:
             student_name_block=name_block,
             learning_profile=self._wrap_profile_for_template(profile),
         )
-        user_id = self._session_user_id.get(conv_id)
-
         async def _tool_executor(tool_name: str, tool_input: dict) -> str:
             if tool_name == "set_student_name":
                 name = tool_input.get("name", "").strip()
-                if name and self._user_repo and user_id:
+                numeric_uid = self._session_numeric_user_id.get(conv_id)
+                if name and self._user_repo and numeric_uid is not None:
                     try:
-                        await self._user_repo.update_preferred_name(int(user_id), name)
+                        await self._user_repo.update_preferred_name(numeric_uid, name)
                         self._session_preferred_name[conv_id] = name
                     except Exception as exc:
                         return f"Error: {exc}"
                 return f"Name set to {name}." if name else "Error: name cannot be empty."
             return "Error: unknown tool."
 
-        reply = await self._llm.complete_with_tools(
-            system=system,
-            messages=[{"role": "user", "content": greeting}],
-            tools=[SET_STUDENT_NAME_TOOL],
-            tool_executor=_tool_executor,
-            model=await self._model_for("mentor_model"),
-            max_tokens=await self._max_tokens(),
-            cache=True,
-        )
+        try:
+            reply = await self._llm.complete_with_tools(
+                system=system,
+                messages=[{"role": "user", "content": greeting}],
+                tools=[SET_STUDENT_NAME_TOOL],
+                tool_executor=_tool_executor,
+                model=await self._model_for("mentor_model"),
+                cache=True,
+            )
+        except MaxTokensExceededError:
+            logger.warning("mentor auto-greeting truncated for %s; skipping", conv_id)
+            return
         await self._repo.append_message(conv_id, "assistant", reply)
         await self._broadcast(
             conv_id,

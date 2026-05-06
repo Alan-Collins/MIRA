@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getToken } from '../lib/auth';
+import { getToken, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 
 type ConfigMap = Record<string, string>;
@@ -26,6 +26,9 @@ const PERSONALITY_OPTIONS = [
 
 const MODEL_KEYS = new Set(['student_model', 'mentor_model', 'pair_coder_model']);
 
+// Infrastructure keys that should not be editable from the manager UI.
+const HIDDEN_KEYS = new Set(['max_tokens', 'ws_min_message_interval']);
+
 function authHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
 }
@@ -39,6 +42,7 @@ export function SystemConfigView() {
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveOk, setSaveOk] = useState(false);
+  const [roleError, setRoleError] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -83,13 +87,14 @@ export function SystemConfigView() {
   }
 
   async function handleRoleChange(user: UserRecord, newRole: string) {
+    setRoleError(null);
     const resp = await fetch(`/manager/users/${user.id}`, {
       method: 'PATCH',
       headers: authHeaders(),
       body: JSON.stringify({ role: newRole }),
     });
     if (!resp.ok) {
-      setError(`Role update failed (${resp.status})`);
+      setRoleError(`Role update failed (${resp.status})`);
       return;
     }
     setUsers((prev) =>
@@ -114,7 +119,7 @@ export function SystemConfigView() {
         <section className="config-section">
           <h2>Model Settings</h2>
 
-          {Object.entries(draft).map(([key, value]) => (
+          {Object.entries(draft).filter(([key]) => !HIDDEN_KEYS.has(key)).map(([key, value]) => (
             <div key={key} className="config-field">
               <label htmlFor={`cfg-${key}`}>{key}</label>
 
@@ -176,6 +181,7 @@ export function SystemConfigView() {
 
         <section className="config-section">
           <h2>User Management</h2>
+          {roleError && <p className="alert alert--error">{roleError}</p>}
           <table className="user-table">
             <thead>
               <tr>
@@ -204,6 +210,8 @@ export function SystemConfigView() {
                       <button
                         className="btn-secondary btn-sm"
                         onClick={() => handleRoleChange(u, 'user')}
+                        disabled={u.username === getUsername()}
+                        title={u.username === getUsername() ? 'You cannot demote yourself' : undefined}
                       >
                         Demote
                       </button>

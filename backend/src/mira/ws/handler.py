@@ -74,6 +74,7 @@ class WSHandler:
                 is_popup=msg.is_popup,
                 parent_conv_id=msg.parent_conv_id,
                 user_id=user_id,
+                numeric_user_id=numeric_user_id,
                 ws=ws,
                 exercise_id=msg.exercise_id,
                 topic_index=msg.topic_index,

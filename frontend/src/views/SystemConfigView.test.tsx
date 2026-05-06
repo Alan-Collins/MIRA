@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 
 const mockNavigate = vi.fn();
 vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
-vi.mock('../lib/auth', () => ({ getToken: () => 'manager-token' }));
+vi.mock('../lib/auth', () => ({ getToken: () => 'manager-token', getUsername: () => 'admin' }));
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
@@ -54,7 +54,7 @@ describe('SystemConfigView — config loading', () => {
     await renderView();
     await waitFor(() => expect(screen.getByText(/student_model/i)).toBeInTheDocument());
     expect(screen.getByText(/mentor_model/i)).toBeInTheDocument();
-    expect(screen.getByText(/max_tokens/i)).toBeInTheDocument();
+    expect(screen.queryByText(/^max_tokens$/i)).not.toBeInTheDocument();
   });
 
   it('renders model fields as selects', async () => {

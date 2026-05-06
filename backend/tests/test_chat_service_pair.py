@@ -19,6 +19,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 from mira.execution.types import RunResult
+from mira.llm.anthropic_client import MaxTokensExceededError
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -478,3 +479,55 @@ async def test_auto_greeting_hidden_not_in_history_snapshot():
     snapshot = next(m for m in ws.sent if m.get("type") == "history_snapshot")
     assert len(snapshot["messages"]) == 1
     assert snapshot["messages"][0]["role"] == "assistant"
+
+
+# ---------------------------------------------------------------------------
+# MaxTokensExceededError handling — navigator retry
+# ---------------------------------------------------------------------------
+
+
+async def test_navigator_retries_once_on_truncation():
+    """pair_coder navigator mode retries with a correction message when truncated."""
+    good_reply = json.dumps({
+        "response_message": "Here's the fix.",
+        "code": {"language": "python", "content": "print('ok')", "args": ""},
+    })
+    ex = _make_exercise(mode="navigator", starter_code=None)
+    service, ws, _ = _make_service(ex)
+    service._conns.register("pair-nav", ws)
+
+    # First call truncates, second call succeeds.
+    service._llm.complete.side_effect = [
+        MaxTokensExceededError('{"response_message": "truncat'),
+        good_reply,
+    ]
+
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_chat_message(conv_id="pair-nav", content="write a function", user_id=None)
+
+    # LLM was called twice (first truncation, then retry).
+    assert service._llm.complete.call_count == 2
+
+    # Retry messages include the correction user turn.
+    retry_msgs = service._llm.complete.call_args_list[1].kwargs["messages"]
+    last_user_turn = next(m for m in reversed(retry_msgs) if m["role"] == "user")
+    assert "truncated" in last_user_turn["content"].lower()
+
+    # The successful reply was broadcast to the client.
+    chat_msgs = [m for m in ws.sent if m.get("type") == "chat_message"]
+    assert any("Here's the fix." in m.get("content", "") for m in chat_msgs)
+
+
+async def test_navigator_broadcasts_system_message_when_both_attempts_truncate():
+    """If both initial call and retry truncate, a SystemMessage is sent to the client."""
+    ex = _make_exercise(mode="navigator", starter_code=None)
+    service, ws, _ = _make_service(ex)
+    service._conns.register("pair-nav", ws)
+
+    service._llm.complete.side_effect = MaxTokensExceededError('{"response_message": "cut')
+
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_chat_message(conv_id="pair-nav", content="write me something long", user_id=None)
+
+    system_msgs = [m for m in ws.sent if m.get("type") == "system"]
+    assert any("too long" in m.get("content", "").lower() for m in system_msgs)
