@@ -117,6 +117,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.chat_service = chat_service
     app.state.conn_manager = conn_manager
     app.state.ws_handler = ws_handler
+    app.state.llm_client = llm
+    app.state.prompt_loader = PromptLoader(settings.prompts_dir)
 
     await runner.start()
 

@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
 from ..storage.exercise_repository import Exercise
+from .service import screen_exercise_content
 from .utils import assign_persona_names as _assign_persona_names
 
 router = APIRouter(prefix="/exercises")
@@ -110,6 +111,14 @@ def _chat_service(request: Request):
     return request.app.state.chat_service
 
 
+def _llm_client(request: Request):
+    return request.app.state.llm_client
+
+
+def _prompt_loader(request: Request):
+    return request.app.state.prompt_loader
+
+
 @router.get("/active-list", response_model=list[ExerciseResponse])
 async def list_active_exercises(
     kind: str,
@@ -159,6 +168,14 @@ async def create_exercise(
     request: Request,
     _user: User = Depends(require_role("manager")),
 ) -> ExerciseResponse:
+    is_safe, reason = await screen_exercise_content(
+        _llm_client(request), _prompt_loader(request), body.manager_prompt
+    )
+    if not is_safe:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Exercise prompt was flagged as potentially unsafe: {reason}. Please rephrase.",
+        )
     repo = _exercise_repo(request)
     ex = await repo.create(
         kind=body.kind,
@@ -207,11 +224,20 @@ async def update_exercise(
     request: Request,
     _user: User = Depends(require_role("manager")),
 ) -> ExerciseResponse:
+    fields = body.model_dump(exclude_unset=True)
+    if "manager_prompt" in fields:
+        is_safe, reason = await screen_exercise_content(
+            _llm_client(request), _prompt_loader(request), fields["manager_prompt"]
+        )
+        if not is_safe:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Exercise prompt was flagged as potentially unsafe: {reason}. Please rephrase.",
+            )
     repo = _exercise_repo(request)
     existing = await repo.get(exercise_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
-    fields = body.model_dump(exclude_unset=True)
     if "topics" in fields:
         fields["persona_names"] = _assign_persona_names(fields["topics"])
     ex = await repo.update(exercise_id, **fields)
