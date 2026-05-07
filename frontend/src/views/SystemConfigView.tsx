@@ -147,17 +147,6 @@ export function SystemConfigView() {
                     </option>
                   ))}
                 </select>
-              ) : key === 'allow_registration' ? (
-                <label className="checkbox-label">
-                  <input
-                    id={`cfg-${key}`}
-                    type="checkbox"
-                    checked={value === 'true'}
-                    onChange={(e) => setDraftValue(key, e.target.checked ? 'true' : 'false')}
-                    aria-label="Allow registration"
-                  />
-                  Allow registration
-                </label>
               ) : (
                 <input
                   id={`cfg-${key}`}

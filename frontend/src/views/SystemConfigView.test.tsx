@@ -23,7 +23,6 @@ const CONFIG_RESPONSE = {
     mentor_model: 'claude-haiku-4-5',
     pair_coder_model: 'claude-haiku-4-5',
     max_tokens: '1024',
-    allow_registration: 'false',
     mentor_personality: 'warm',
   },
 };
@@ -69,17 +68,6 @@ describe('SystemConfigView — config loading', () => {
     );
   });
 
-  it('renders allow_registration as a checkbox', async () => {
-    mockFetch.mockImplementation((url: string) => {
-      if (url === '/manager/config') return makeResponse(CONFIG_RESPONSE);
-      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
-      return makeResponse({});
-    });
-    await renderView();
-    await waitFor(() =>
-      expect(screen.getByRole('checkbox', { name: /allow registration/i })).toBeInTheDocument()
-    );
-  });
 });
 
 describe('SystemConfigView — save', () => {
