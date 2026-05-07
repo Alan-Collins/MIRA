@@ -636,3 +636,87 @@ def test_update_exercise_limits_enforced(client: TestClient):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# GET /exercises/counts — per-kind session counts for current user
+# ---------------------------------------------------------------------------
+
+def test_counts_no_exercises(client: TestClient):
+    """Returns empty dict when user has no sessions linked to exercises."""
+    token = _user_token(client)
+    resp = client.get("/exercises/counts", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    assert resp.json() == {"counts": {}}
+
+
+def test_counts_with_no_sessions(client: TestClient):
+    """Returns 0 for a kind where exercises exist but user has no sessions."""
+    mgr = _manager_token(client)
+    client.post("/exercises", json={"kind": "ta_office_hours", "title": "Ex"}, headers={"Authorization": f"Bearer {mgr}"})
+    token = _user_token(client)
+    resp = client.get("/exercises/counts", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    # No sessions exist for this user, so counts is empty
+    assert resp.json()["counts"].get("ta_office_hours", 0) == 0
+
+
+def test_counts_with_session(client: TestClient):
+    """Returns count=1 after a session linked to an exercise is created."""
+    import asyncio
+    from mira.storage.sqlite import SqliteRepository
+    import os
+
+    mgr = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "Ex"},
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+
+    db_path = os.environ["MIRA_DB_PATH"]
+
+    async def _seed():
+        repo = SqliteRepository(db_path)
+        await repo.connect()
+        await repo.ensure_session("office_hours-test1", kind="student", user_id="regular")
+        await repo.set_session_exercise("office_hours-test1", ex_id)
+        await repo.close()
+
+    asyncio.get_event_loop().run_until_complete(_seed())
+
+    token = _user_token(client)
+    resp = client.get("/exercises/counts", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    assert resp.json()["counts"].get("ta_office_hours", 0) == 1
+
+
+def test_counts_excludes_other_users(client: TestClient):
+    """Session belonging to another user is not counted."""
+    import asyncio
+    from mira.storage.sqlite import SqliteRepository
+    import os
+
+    mgr = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={"kind": "ta_office_hours", "title": "Ex"},
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+
+    db_path = os.environ["MIRA_DB_PATH"]
+
+    async def _seed():
+        repo = SqliteRepository(db_path)
+        await repo.connect()
+        # Session belongs to "other_user", not "regular"
+        await repo.ensure_session("office_hours-other", kind="student", user_id="other_user")
+        await repo.set_session_exercise("office_hours-other", ex_id)
+        await repo.close()
+
+    asyncio.get_event_loop().run_until_complete(_seed())
+
+    token = _user_token(client)
+    resp = client.get("/exercises/counts", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    assert resp.json()["counts"].get("ta_office_hours", 0) == 0

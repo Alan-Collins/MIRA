@@ -258,6 +258,20 @@ class SqliteRepository:
             for r in rows
         ]
 
+    async def get_exercise_counts(self, user_id: str) -> dict[str, int]:
+        async with self._conn.execute(
+            """
+            SELECT e.kind, COUNT(DISTINCT s.conv_id) AS total
+            FROM sessions s
+            JOIN exercises e ON e.id = s.exercise_id
+            WHERE s.user_id = ?
+            GROUP BY e.kind
+            """,
+            (user_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return {row[0]: row[1] for row in rows}
+
     async def set_conversation_title(self, conv_id: str, title: str) -> None:
         await self._conn.execute(
             "UPDATE sessions SET conversation_title = ? WHERE conv_id = ?",

@@ -975,3 +975,4 @@ Renamed throughout: DB column (migration via `RENAME COLUMN`), `Exercise` datacl
 ## UX/interface changes
 
 - ✅ Step 1: Backend soft-archive endpoint — DELETE /conversations/{conv_id} soft-archives mentor conversations with ownership enforcement
+- ✅ Step 2: Exercise counts endpoint — GET /exercises/counts returns per-kind session totals for the authenticated user

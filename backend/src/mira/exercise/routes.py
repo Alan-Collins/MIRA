@@ -74,6 +74,10 @@ class CustomExerciseReportItem(BaseModel):
     starter_code: str | None
 
 
+class ExerciseCountsResponse(BaseModel):
+    counts: dict[str, int]
+
+
 class CreateExerciseRequest(BaseModel):
     kind: str
     title: Annotated[str, Field(max_length=200)]
@@ -215,6 +219,16 @@ async def get_active_exercise(
     if ex is None:
         return None
     return ExerciseResponse.from_exercise(ex)
+
+
+@router.get("/counts", response_model=ExerciseCountsResponse)
+async def get_exercise_counts(
+    request: Request,
+    user: User = Depends(require_auth),
+) -> ExerciseCountsResponse:
+    conv_repo = _conv_repo(request)
+    counts = await conv_repo.get_exercise_counts(user_id=user.username)
+    return ExerciseCountsResponse(counts=counts)
 
 
 @router.put("/{exercise_id}", response_model=ExerciseResponse)
