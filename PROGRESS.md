@@ -244,6 +244,47 @@ The `lastSentCodeRef` is structured for easy extension by Task 8 (driver history
 
 **Tests: 477 frontend passing (7 new in ResizeHandle.test.tsx)**
 
+### Driver mode code history navigation (Task 8)
+
+**Goal**: Add back/forward navigation to `EditableCodePanel` so students in driver mode can review their own code evolution. Snapshots are captured on each `handleSend` with changed code, and existing sessions are re-hydrated on reconnect via backend extraction of `[CODE CHANGE]` user messages.
+
+#### Backend
+
+- `backend/src/mira/orchestration/chat_service.py`:
+  - Added module-level `_DRIVER_CODE_RE = re.compile(r'```(\w+)\n(.*?)```', re.DOTALL)` (with `import re`)
+  - Extended `code_history` building in `on_join`: alongside the existing assistant-message JSON scan, user messages in `pair_coder` sessions are now scanned for the `[CODE CHANGE]` code-block format and extracted into `CodeSnapshot` entries
+  - Added `code_history.sort(key=lambda s: s.ts)` for `pair_coder` so driver (user) and navigator (assistant) snapshots are merged chronologically
+
+- `backend/tests/test_code_history.py`:
+  - Renamed `test_code_history_skips_user_messages` → `test_code_history_skips_non_driver_user_messages` (docstring updated: tests non-`[CODE CHANGE]`-format user messages only)
+  - Added `test_driver_session_extracts_code_from_user_messages` — two `[CODE CHANGE]` user messages produce two `code_history` entries with correct language and content
+  - Added `test_driver_history_sorted_by_timestamp` — user message with later ts stored first; assistant message with earlier ts stored second; sorted output is chronological
+  - Added `test_navigator_user_messages_produce_no_spurious_entries` — plain-text navigator user messages produce zero `code_history` entries (non-regression)
+
+#### Frontend
+
+- `frontend/src/components/code/EditableCodePanel.tsx`:
+  - Added props: `historyIndex?: number`, `historyLength?: number`, `onBack?: () => void`, `onForward?: () => void`
+  - Renders `<div className="nav-history-bar">` above the panel header when `historyLength >= 2`, with `←` / `→` buttons (`nav-arrow-btn`, `aria-label="Back"/"Forward"`) and `nav-label` showing `N / total`; reuses styles from `NavigatorCodePanel.css`
+  - Renders `<div className="readonly-notice">Viewing past code — editing disabled</div>` between panel header and editor when `readOnly={true}`
+
+- `frontend/src/views/PairCodingView.tsx`:
+  - Added `isDriver = !isNavigator` derived constant
+  - Added `isAtCurrent` logic: true when not in driver mode, no history, or at the last snapshot
+  - `handleSend`: when driver code changes, pushes a new `CodeSnapshot` into `historyState` (index points to new last entry)
+  - `EditableCodePanel` now receives `historyIndex`, `historyLength`, `onBack`, `onForward` in driver mode; `value` shows historical snapshot when `!isAtCurrent`; `readOnly={!isAtCurrent}`
+
+- `frontend/src/styles/code.css` — added `.readonly-notice`: accent-coloured bar with border-bottom, 11px font, `user-select: none`
+
+- `frontend/src/components/code/EditableCodePanel.test.tsx` — 5 new tests: nav bar appears with `historyLength >= 2`, absent with `< 2`, back disabled at index 0, forward disabled at last index, readonly notice visible when `readOnly`
+
+- `frontend/src/views/PairCodingView.test.tsx` — 3 new tests in `PairCodingView — driver code history`:
+  - `adds snapshot to driver history on send with changed code` — back button appears after code_update + send
+  - `does not add snapshot when code unchanged` — label stays "2 / 2" after second send with same code
+  - `seeds driver history from history_snapshot code_history` — back button appears after history_snapshot with 2 entries
+
+**Tests: 342 backend passing (Docker errors pre-existing), 488 frontend passing (8 new)**
+
 ### TA Office Hours code history navigation (Task 7)
 
 **Goal**: Wire up `code_history` for the `student` persona so the watching student can navigate forward/backward through all code states the AI student produced during the session — using the same `NavigatorCodePanel` already used in pair-coding navigator mode.

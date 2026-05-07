@@ -120,3 +120,12 @@
 
 .hljs { background: transparent !important; padding: 0 !important; }
 
+.readonly-notice {
+  padding: 4px 12px;
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--surface2);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+

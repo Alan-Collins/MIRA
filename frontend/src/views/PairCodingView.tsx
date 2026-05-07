@@ -205,6 +205,11 @@ export function PairCodingView({ routeState }: Props) {
     if (isDriver && codeValue.trim() && codeValue !== lastSentCodeRef.current) {
       content = `[CODE CHANGE]\n${text}\n\n\`\`\`${codeLanguage}\n${codeValue}\n\`\`\``;
       lastSentCodeRef.current = codeValue;
+      const snap: CodeSnapshot = { language: codeLanguage, content: codeValue, ts: new Date().toISOString() };
+      setHistoryState(prev => ({
+        snapshots: [...prev.snapshots, snap],
+        index: prev.snapshots.length,
+      }));
     }
     history.appendUser(text);
     send({ type: 'chat_message', conv_id: convId, content });
@@ -258,6 +263,11 @@ export function PairCodingView({ routeState }: Props) {
   };
 
   const isNavigator = modeRef.current === 'navigator';
+  const isDriver = !isNavigator;
+  const isAtCurrent =
+    !isDriver ||
+    historyState.snapshots.length === 0 ||
+    historyState.index === historyState.snapshots.length - 1;
   const handleHistoryBack = () => {
     setHistoryState(prev => ({ ...prev, index: Math.max(0, prev.index - 1) }));
     setSelectedMsgTs(null);
@@ -335,7 +345,16 @@ export function PairCodingView({ routeState }: Props) {
               onForward={handleHistoryForward}
             />
           ) : (
-            <EditableCodePanel language={codeLanguage} value={codeValue} onChange={setCodeValue} />
+            <EditableCodePanel
+              language={codeLanguage}
+              value={isAtCurrent ? codeValue : (historyState.snapshots[historyState.index]?.content ?? codeValue)}
+              onChange={setCodeValue}
+              readOnly={!isAtCurrent}
+              historyIndex={isDriver ? historyState.index : undefined}
+              historyLength={isDriver ? historyState.snapshots.length : undefined}
+              onBack={isDriver ? handleHistoryBack : undefined}
+              onForward={isDriver ? handleHistoryForward : undefined}
+            />
           )}
           <ResizeHandle
             direction="vertical"

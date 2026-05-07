@@ -748,6 +748,59 @@ describe('PairCodingView — skip unchanged code', () => {
   });
 });
 
+describe('PairCodingView — driver code history', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  it('adds snapshot to driver history on send with changed code', async () => {
+    const user = userEvent.setup();
+    await renderView(); // default MOCK_EXERCISE has mode: 'driver'
+
+    // Code update from server sets codeValue (also pushes 1 snapshot via code_update handler)
+    injectMessage(makeCodeUpdate({ content: 'x = 1', language: 'python' }));
+
+    // Send message — handleSend pushes another snapshot (x=1 !== lastSentCodeRef='')
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'first message{Enter}');
+
+    // historyLength is now 2 → nav bar with Back button should appear
+    await waitFor(() => expect(screen.getByRole('button', { name: /back/i })).toBeInTheDocument());
+  });
+
+  it('does not add snapshot when code unchanged', async () => {
+    const user = userEvent.setup();
+    await renderView();
+
+    injectMessage(makeCodeUpdate({ content: 'x = 1', language: 'python' }));
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    // First send — code changed (x=1 !== '')
+    await user.type(chatInput, 'first message{Enter}');
+    await waitFor(() => expect(screen.getByRole('button', { name: /back/i })).toBeInTheDocument());
+
+    // Second send — code unchanged (lastSentCodeRef is now 'x=1', codeValue still 'x=1')
+    await user.type(chatInput, 'second message{Enter}');
+
+    // historyLength should stay at 2, label shows "2 / 2"
+    await waitFor(() => expect(screen.getByText('2 / 2')).toBeInTheDocument());
+  });
+
+  it('seeds driver history from history_snapshot code_history', async () => {
+    await renderView();
+
+    injectMessage(makeHistorySnapshot('pair-test-id', [], [
+      { language: 'python', content: 'x = 1', ts: '2024-01-01T00:00:01.000Z' },
+      { language: 'python', content: 'x = 2', ts: '2024-01-01T00:00:02.000Z' },
+    ]));
+
+    // 2 snapshots seeded → nav bar appears
+    await waitFor(() => expect(screen.getByRole('button', { name: /back/i })).toBeInTheDocument());
+  });
+});
+
 describe('PairCodingView — navigator code history', () => {
   beforeEach(() => {
     mockSend.mockClear();

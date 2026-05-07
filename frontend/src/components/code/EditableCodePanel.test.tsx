@@ -142,4 +142,66 @@ describe('EditableCodePanel', () => {
     );
     expect(container.querySelector('.cm-editor')).toBeInTheDocument();
   });
+
+  it('renders nav bar when historyLength >= 2', () => {
+    const { getByRole, getByText } = render(
+      <EditableCodePanel
+        language="python"
+        value=""
+        onChange={() => {}}
+        historyIndex={1}
+        historyLength={3}
+      />
+    );
+    expect(getByText('2 / 3')).toBeInTheDocument();
+    expect(getByRole('button', { name: /back/i })).toBeInTheDocument();
+    expect(getByRole('button', { name: /forward/i })).toBeInTheDocument();
+  });
+
+  it('does not render nav bar when historyLength < 2', () => {
+    const { queryByRole } = render(
+      <EditableCodePanel
+        language="python"
+        value=""
+        onChange={() => {}}
+        historyIndex={0}
+        historyLength={1}
+      />
+    );
+    expect(queryByRole('button', { name: /back/i })).toBeNull();
+    expect(queryByRole('button', { name: /forward/i })).toBeNull();
+  });
+
+  it('back button is disabled at index 0', () => {
+    const { getByRole } = render(
+      <EditableCodePanel
+        language="python"
+        value=""
+        onChange={() => {}}
+        historyIndex={0}
+        historyLength={2}
+      />
+    );
+    expect(getByRole('button', { name: /back/i })).toBeDisabled();
+  });
+
+  it('forward button is disabled at last index', () => {
+    const { getByRole } = render(
+      <EditableCodePanel
+        language="python"
+        value=""
+        onChange={() => {}}
+        historyIndex={2}
+        historyLength={3}
+      />
+    );
+    expect(getByRole('button', { name: /forward/i })).toBeDisabled();
+  });
+
+  it('shows read-only indicator when readOnly is true', () => {
+    const { getByText } = render(
+      <EditableCodePanel language="python" value="" onChange={() => {}} readOnly />
+    );
+    expect(getByText('Viewing past code — editing disabled')).toBeInTheDocument();
+  });
 });

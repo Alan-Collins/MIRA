@@ -43,6 +43,10 @@ export interface EditableCodePanelProps {
   value: string;
   onChange: (newCode: string) => void;
   readOnly?: boolean;
+  historyIndex?: number;
+  historyLength?: number;
+  onBack?: () => void;
+  onForward?: () => void;
 }
 
 export function EditableCodePanel({
@@ -50,12 +54,41 @@ export function EditableCodePanel({
   value,
   onChange,
   readOnly = false,
+  historyIndex,
+  historyLength,
+  onBack,
+  onForward,
 }: EditableCodePanelProps) {
+  const showNavBar = historyLength !== undefined && historyLength >= 2;
   return (
     <div className="code-panel">
+      {showNavBar && (
+        <div className="nav-history-bar">
+          <button
+            className="nav-arrow-btn"
+            aria-label="Back"
+            onClick={onBack}
+            disabled={historyIndex === 0}
+          >
+            ←
+          </button>
+          <span className="nav-label">{(historyIndex ?? 0) + 1} / {historyLength}</span>
+          <button
+            className="nav-arrow-btn"
+            aria-label="Forward"
+            onClick={onForward}
+            disabled={historyIndex === (historyLength ?? 1) - 1}
+          >
+            →
+          </button>
+        </div>
+      )}
       <div className="panel-header">
         <span className="panel-title">Code</span>
       </div>
+      {readOnly && (
+        <div className="readonly-notice">Viewing past code — editing disabled</div>
+      )}
       <div className="code-scroll code-scroll--cm">
         <CodeMirror
           value={value}

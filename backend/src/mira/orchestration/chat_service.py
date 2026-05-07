@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -41,6 +42,8 @@ from ..ws.protocol import (
     TerminalLine,
     TerminalOutput,
 )
+
+_DRIVER_CODE_RE = re.compile(r'```(\w+)\n(.*?)```', re.DOTALL)
 
 SET_STUDENT_NAME_TOOL: dict = {
     "name": "set_student_name",
@@ -276,19 +279,28 @@ class ChatService:
         code_history: list[CodeSnapshot] = []
         if kind in ("pair_coder", "student"):
             for m in stored:
-                if m.role != "assistant":
-                    continue
-                try:
-                    data = json.loads(m.content)
-                    code = data.get("code")
-                    if code and code.get("language") in ("python", "bash"):
+                if m.role == "assistant":
+                    try:
+                        data = json.loads(m.content)
+                        code = data.get("code")
+                        if code and code.get("language") in ("python", "bash"):
+                            code_history.append(CodeSnapshot(
+                                language=code["language"],
+                                content=code["content"],
+                                ts=m.ts,
+                            ))
+                    except (json.JSONDecodeError, AttributeError, KeyError, TypeError):
+                        pass
+                elif m.role == "user" and kind == "pair_coder":
+                    match = _DRIVER_CODE_RE.search(m.content)
+                    if match and match.group(1) in ("python", "bash"):
                         code_history.append(CodeSnapshot(
-                            language=code["language"],
-                            content=code["content"],
+                            language=match.group(1),
+                            content=match.group(2),
                             ts=m.ts,
                         ))
-                except (json.JSONDecodeError, AttributeError, KeyError, TypeError):
-                    pass
+            if kind == "pair_coder":
+                code_history.sort(key=lambda s: s.ts)
 
         snapshot = HistorySnapshot(
             conv_id=conv_id,

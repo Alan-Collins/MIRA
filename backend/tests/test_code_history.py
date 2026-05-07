@@ -243,8 +243,8 @@ async def test_student_session_populates_code_history():
     assert snapshot["code_history"][0]["language"] == "python"
 
 
-async def test_code_history_skips_user_messages():
-    """User messages are plain text and should never appear in code_history."""
+async def test_code_history_skips_non_driver_user_messages():
+    """User messages that are not in [CODE CHANGE] format do not appear in code_history."""
     service, repo = _make_service(_make_exercise())
     await repo.ensure_session("pair-abc", kind="pair_coder")
     await repo.append_message("pair-abc", "user", _nav_reply("# user sent this by accident"))
@@ -256,3 +256,64 @@ async def test_code_history_skips_user_messages():
 
     assert len(snapshot["code_history"]) == 1
     assert snapshot["code_history"][0]["content"] == "a = 1"
+
+
+async def test_driver_session_extracts_code_from_user_messages():
+    """Driver-mode user messages in [CODE CHANGE] format appear in code_history."""
+    service, repo = _make_service(_make_exercise(mode="driver"))
+    await repo.ensure_session("pair-abc", kind="pair_coder")
+    repo._messages.setdefault("pair-abc", []).append(
+        Message(role="user", content="[CODE CHANGE]\nfirst message\n\n```python\nprint('v1')\n```", ts="2024-01-01T00:00:01", hidden=False)
+    )
+    repo._messages["pair-abc"].append(
+        Message(role="user", content="[CODE CHANGE]\nsecond message\n\n```python\nprint('v2')\n```", ts="2024-01-01T00:00:02", hidden=False)
+    )
+
+    ws = FakeWS()
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
+
+    assert len(snapshot["code_history"]) == 2
+    assert snapshot["code_history"][0]["content"] == "print('v1')\n"
+    assert snapshot["code_history"][1]["content"] == "print('v2')\n"
+    assert snapshot["code_history"][0]["language"] == "python"
+
+
+async def test_driver_history_sorted_by_timestamp():
+    """Driver (user) and navigator (assistant) snapshots are merged in chronological order."""
+    service, repo = _make_service(_make_exercise())
+    await repo.ensure_session("pair-abc", kind="pair_coder")
+    # User message with later timestamp stored first
+    repo._messages.setdefault("pair-abc", []).append(
+        Message(role="user", content="[CODE CHANGE]\nmsg\n\n```python\nx = 2\n```", ts="2024-01-01T00:00:02", hidden=False)
+    )
+    # Assistant message with earlier timestamp stored second
+    repo._messages["pair-abc"].append(
+        Message(role="assistant", content=_nav_reply("x = 1"), ts="2024-01-01T00:00:01")
+    )
+
+    ws = FakeWS()
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
+
+    assert len(snapshot["code_history"]) == 2
+    assert snapshot["code_history"][0]["content"] == "x = 1"
+    assert snapshot["code_history"][1]["content"] == "x = 2\n"
+    assert snapshot["code_history"][0]["ts"] == "2024-01-01T00:00:01"
+    assert snapshot["code_history"][1]["ts"] == "2024-01-01T00:00:02"
+
+
+async def test_navigator_user_messages_produce_no_spurious_entries():
+    """Navigator user messages (plain text, no code block) do not appear in code_history."""
+    service, repo = _make_service(_make_exercise(mode="navigator"))
+    await repo.ensure_session("pair-abc", kind="pair_coder")
+    await repo.append_message("pair-abc", "user", "Can you try again?")
+    await repo.append_message("pair-abc", "user", "What about using a list instead?")
+    await repo.append_message("pair-abc", "assistant", _nav_reply("result = []"))
+
+    ws = FakeWS()
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
+
+    assert len(snapshot["code_history"]) == 1
+    assert snapshot["code_history"][0]["content"] == "result = []"
