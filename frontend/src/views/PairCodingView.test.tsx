@@ -866,3 +866,92 @@ describe('PairCodingView — navigator code history', () => {
     expect(screen.getByRole('textbox', { name: /code/i })).toBeInTheDocument();
   });
 });
+
+describe('PairCodingView — terminal output prepend', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  it('prepends pending terminal output to next student message content sent to server', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage(makeTerminalOutput([{ stream: 'stdout', text: 'hello output' }]));
+    mockSend.mockClear();
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'why did this print?{Enter}');
+
+    const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chatCalls.length).toBe(1);
+    const content: string = chatCalls[0][0].content;
+    expect(content).toContain('[TERMINAL OUTPUT]');
+    expect(content).toContain('hello output');
+    expect(content).toContain('why did this print?');
+  });
+
+  it('shows only user text in chat history (not terminal output tag)', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage(makeTerminalOutput([{ stream: 'stdout', text: 'hello output' }]));
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'why did this print?{Enter}');
+
+    // User text appears in chat; the [TERMINAL OUTPUT] marker never surfaces as a chat bubble
+    expect(screen.getByText('why did this print?')).toBeInTheDocument();
+    expect(screen.queryByText(/\[TERMINAL OUTPUT\]/)).toBeNull();
+  });
+
+  it('does not prepend output if buffer is empty', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    mockSend.mockClear();
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'just a question{Enter}');
+
+    const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chatCalls.length).toBe(1);
+    expect(chatCalls[0][0].content).not.toContain('[TERMINAL OUTPUT]');
+    expect(chatCalls[0][0].content).toBe('just a question');
+  });
+
+  it('clears buffer after send so second message has no terminal output', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage(makeTerminalOutput([{ stream: 'stdout', text: 'output line' }]));
+    mockSend.mockClear();
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'first question{Enter}');
+    mockSend.mockClear();
+
+    await user.type(chatInput, 'second question{Enter}');
+
+    const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chatCalls.length).toBe(1);
+    expect(chatCalls[0][0].content).not.toContain('[TERMINAL OUTPUT]');
+    expect(chatCalls[0][0].content).toBe('second question');
+  });
+
+  it('truncates terminal output text exceeding 1500 chars', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    const longText = 'x'.repeat(2000);
+    injectMessage(makeTerminalOutput([{ stream: 'stdout', text: longText }]));
+    mockSend.mockClear();
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'truncate test{Enter}');
+
+    const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    const content: string = chatCalls[0][0].content;
+    // The wrapper markup is: '[TERMINAL OUTPUT]\n```\n' + text + '\n```'
+    // Extract text between the backtick fences
+    const match = content.match(/\[TERMINAL OUTPUT\]\n```\n([\s\S]*?)\n```/);
+    expect(match).not.toBeNull();
+    expect(match![1].length).toBeLessThanOrEqual(1500);
+  });
+});

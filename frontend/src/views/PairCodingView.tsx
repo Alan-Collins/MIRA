@@ -39,6 +39,11 @@ type Props = {
 
 const isCodeChangeMessage = (content: string) => content.startsWith('[CODE CHANGE]');
 
+function formatTerminalOutput(lines: TerminalLineData[]): string {
+  const text = lines.map(l => l.text).join('\n').slice(-1500);
+  return `[TERMINAL OUTPUT]\n\`\`\`\n${text}\n\`\`\``;
+}
+
 function extractCodeChangeText(content: string): string {
   const body = content.slice('[CODE CHANGE]\n'.length);
   const codeStart = body.indexOf('\n\n```');
@@ -92,6 +97,7 @@ export function PairCodingView({ routeState }: Props) {
   const [selectedMsgTs, setSelectedMsgTs] = useState<string | null>(null);
   const pendingCodeIndexRef = useRef<number | null>(null);
   const lastSentCodeRef = useRef<string>('');
+  const pendingTerminalRef = useRef<TerminalLineData[]>([]);
 
   useEffect(() => {
     if (hasRouteConvId) return;
@@ -148,6 +154,7 @@ export function PairCodingView({ routeState }: Props) {
         break;
       case 'terminal_output':
         setTermLines((prev) => [...prev, ...msg.lines]);
+        pendingTerminalRef.current = [...pendingTerminalRef.current, ...msg.lines];
         setLastRunAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
         break;
       case 'terminal_clear':
@@ -211,6 +218,10 @@ export function PairCodingView({ routeState }: Props) {
         index: prev.snapshots.length,
       }));
     }
+    if (pendingTerminalRef.current.length > 0) {
+      content = `${formatTerminalOutput(pendingTerminalRef.current)}\n\n${content}`;
+      pendingTerminalRef.current = [];
+    }
     history.appendUser(text);
     send({ type: 'chat_message', conv_id: convId, content });
   };
@@ -241,6 +252,7 @@ export function PairCodingView({ routeState }: Props) {
     setMsgCodeMap(new Map());
     setSelectedMsgTs(null);
     lastSentCodeRef.current = '';
+    pendingTerminalRef.current = [];
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
 
@@ -259,6 +271,7 @@ export function PairCodingView({ routeState }: Props) {
     setMsgCodeMap(new Map());
     setSelectedMsgTs(null);
     lastSentCodeRef.current = '';
+    pendingTerminalRef.current = [];
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
 

@@ -1012,6 +1012,9 @@ class ChatService:
         await self._conns.broadcast(conv_id, msg.model_dump())
 
 
+_TERMINAL_OUTPUT_RE = re.compile(r'\[TERMINAL OUTPUT\]\n```\n.*?```\n\n?', re.DOTALL)
+
+
 def _display_content(kind: str, msg: Message) -> str:
     """For student/pair_coder assistant turns stored as JSON, surface only response_message."""
     if kind in ("student", "pair_coder") and msg.role == "assistant":
@@ -1019,6 +1022,8 @@ def _display_content(kind: str, msg: Message) -> str:
             return json.loads(msg.content).get("response_message", msg.content)
         except (json.JSONDecodeError, AttributeError):
             return msg.content
+    if msg.role == "user":
+        return _TERMINAL_OUTPUT_RE.sub('', msg.content)
     return msg.content
 
 

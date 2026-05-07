@@ -531,3 +531,40 @@ async def test_navigator_broadcasts_system_message_when_both_attempts_truncate()
 
     system_msgs = [m for m in ws.sent if m.get("type") == "system"]
     assert any("too long" in m.get("content", "").lower() for m in system_msgs)
+
+
+# ---------------------------------------------------------------------------
+# _display_content — [TERMINAL OUTPUT] stripping
+# ---------------------------------------------------------------------------
+
+
+async def test_display_content_strips_terminal_output_block():
+    from mira.orchestration.chat_service import _display_content
+    from mira.storage.base import Message
+
+    raw = "[TERMINAL OUTPUT]\n```\n42\n```\n\nwhy did this fail?"
+    msg = Message(role="user", content=raw, ts="2024-01-01T00:00:00", hidden=False)
+    result = _display_content("pair_coder", msg)
+    assert "[TERMINAL OUTPUT]" not in result
+    assert "why did this fail?" in result
+
+
+async def test_display_content_strips_terminal_output_leaving_code_change():
+    from mira.orchestration.chat_service import _display_content
+    from mira.storage.base import Message
+
+    raw = "[TERMINAL OUTPUT]\n```\nTraceback: error\n```\n\n[CODE CHANGE]\nmy fix\n\n```python\nx = 1\n```"
+    msg = Message(role="user", content=raw, ts="2024-01-01T00:00:00", hidden=False)
+    result = _display_content("pair_coder", msg)
+    assert "[TERMINAL OUTPUT]" not in result
+    assert "[CODE CHANGE]" in result
+
+
+async def test_display_content_leaves_plain_user_message_unchanged():
+    from mira.orchestration.chat_service import _display_content
+    from mira.storage.base import Message
+
+    raw = "what is recursion?"
+    msg = Message(role="user", content=raw, ts="2024-01-01T00:00:00", hidden=False)
+    result = _display_content("pair_coder", msg)
+    assert result == raw

@@ -87,6 +87,7 @@ export function MainView({ routeState }: Props) {
   const [historyState, setHistoryState] = useState<{ snapshots: CodeSnapshot[]; index: number }>({ snapshots: [], index: -1 });
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
+  const pendingTerminalRef = useRef<TerminalLineData[]>([]);
 
   useEffect(() => {
     if (hasRouteConvId) return;
@@ -125,6 +126,7 @@ export function MainView({ routeState }: Props) {
         break;
       case 'terminal_output':
         setTermLines((prev) => [...prev, ...msg.lines]);
+        pendingTerminalRef.current = [...pendingTerminalRef.current, ...msg.lines];
         setLastRunAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
         break;
       case 'terminal_clear':
@@ -181,8 +183,13 @@ export function MainView({ routeState }: Props) {
     setHistoryState(prev => ({ ...prev, index: Math.min(prev.snapshots.length - 1, prev.index + 1) }));
 
   const handleSend = (text: string) => {
+    let content = text;
+    if (pendingTerminalRef.current.length > 0) {
+      content = `[TERMINAL OUTPUT]\n\`\`\`\n${pendingTerminalRef.current.map(l => l.text).join('\n').slice(-1500)}\n\`\`\`\n\n${text}`;
+      pendingTerminalRef.current = [];
+    }
     history.appendUser(text);
-    send({ type: 'chat_message', conv_id: convId, content: text });
+    send({ type: 'chat_message', conv_id: convId, content });
   };
 
   const handleClearChat = async () => {
@@ -199,6 +206,7 @@ export function MainView({ routeState }: Props) {
     history.clear();
     setHistoryState({ snapshots: [], index: -1 });
     setTermLines([]);
+    pendingTerminalRef.current = [];
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
 
@@ -214,6 +222,7 @@ export function MainView({ routeState }: Props) {
     history.clear();
     setHistoryState({ snapshots: [], index: -1 });
     setTermLines([]);
+    pendingTerminalRef.current = [];
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
 

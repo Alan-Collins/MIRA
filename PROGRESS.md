@@ -244,47 +244,6 @@ The `lastSentCodeRef` is structured for easy extension by Task 8 (driver history
 
 **Tests: 477 frontend passing (7 new in ResizeHandle.test.tsx)**
 
-### Driver mode code history navigation (Task 8)
-
-**Goal**: Add back/forward navigation to `EditableCodePanel` so students in driver mode can review their own code evolution. Snapshots are captured on each `handleSend` with changed code, and existing sessions are re-hydrated on reconnect via backend extraction of `[CODE CHANGE]` user messages.
-
-#### Backend
-
-- `backend/src/mira/orchestration/chat_service.py`:
-  - Added module-level `_DRIVER_CODE_RE = re.compile(r'```(\w+)\n(.*?)```', re.DOTALL)` (with `import re`)
-  - Extended `code_history` building in `on_join`: alongside the existing assistant-message JSON scan, user messages in `pair_coder` sessions are now scanned for the `[CODE CHANGE]` code-block format and extracted into `CodeSnapshot` entries
-  - Added `code_history.sort(key=lambda s: s.ts)` for `pair_coder` so driver (user) and navigator (assistant) snapshots are merged chronologically
-
-- `backend/tests/test_code_history.py`:
-  - Renamed `test_code_history_skips_user_messages` → `test_code_history_skips_non_driver_user_messages` (docstring updated: tests non-`[CODE CHANGE]`-format user messages only)
-  - Added `test_driver_session_extracts_code_from_user_messages` — two `[CODE CHANGE]` user messages produce two `code_history` entries with correct language and content
-  - Added `test_driver_history_sorted_by_timestamp` — user message with later ts stored first; assistant message with earlier ts stored second; sorted output is chronological
-  - Added `test_navigator_user_messages_produce_no_spurious_entries` — plain-text navigator user messages produce zero `code_history` entries (non-regression)
-
-#### Frontend
-
-- `frontend/src/components/code/EditableCodePanel.tsx`:
-  - Added props: `historyIndex?: number`, `historyLength?: number`, `onBack?: () => void`, `onForward?: () => void`
-  - Renders `<div className="nav-history-bar">` above the panel header when `historyLength >= 2`, with `←` / `→` buttons (`nav-arrow-btn`, `aria-label="Back"/"Forward"`) and `nav-label` showing `N / total`; reuses styles from `NavigatorCodePanel.css`
-  - Renders `<div className="readonly-notice">Viewing past code — editing disabled</div>` between panel header and editor when `readOnly={true}`
-
-- `frontend/src/views/PairCodingView.tsx`:
-  - Added `isDriver = !isNavigator` derived constant
-  - Added `isAtCurrent` logic: true when not in driver mode, no history, or at the last snapshot
-  - `handleSend`: when driver code changes, pushes a new `CodeSnapshot` into `historyState` (index points to new last entry)
-  - `EditableCodePanel` now receives `historyIndex`, `historyLength`, `onBack`, `onForward` in driver mode; `value` shows historical snapshot when `!isAtCurrent`; `readOnly={!isAtCurrent}`
-
-- `frontend/src/styles/code.css` — added `.readonly-notice`: accent-coloured bar with border-bottom, 11px font, `user-select: none`
-
-- `frontend/src/components/code/EditableCodePanel.test.tsx` — 5 new tests: nav bar appears with `historyLength >= 2`, absent with `< 2`, back disabled at index 0, forward disabled at last index, readonly notice visible when `readOnly`
-
-- `frontend/src/views/PairCodingView.test.tsx` — 3 new tests in `PairCodingView — driver code history`:
-  - `adds snapshot to driver history on send with changed code` — back button appears after code_update + send
-  - `does not add snapshot when code unchanged` — label stays "2 / 2" after second send with same code
-  - `seeds driver history from history_snapshot code_history` — back button appears after history_snapshot with 2 entries
-
-**Tests: 342 backend passing (Docker errors pre-existing), 488 frontend passing (8 new)**
-
 ### TA Office Hours code history navigation (Task 7)
 
 **Goal**: Wire up `code_history` for the `student` persona so the watching student can navigate forward/backward through all code states the AI student produced during the session — using the same `NavigatorCodePanel` already used in pair-coding navigator mode.
@@ -312,6 +271,43 @@ The `lastSentCodeRef` is structured for easy extension by Task 8 (driver history
 
 **Tests: 503 backend passing (8 pre-existing Docker failures), 480 frontend passing (3 new)
 
+### Driver mode code history navigation (Task 8)
+
+### Terminal output prepend to next message (Task 9)
+
+**Goal**: Automatically prepend the terminal output (since the last sent message) to the student's next chat message so the AI receives the output without manual copy-paste. The output is hidden from the chat UI; only the AI receives it. On reconnect, `[TERMINAL OUTPUT]` blocks are stripped from the history display.
+
+#### Backend
+
+- `backend/src/mira/orchestration/chat_service.py`:
+  - Added module-level `_TERMINAL_OUTPUT_RE = re.compile(r'\[TERMINAL OUTPUT\]\n```\n.*?```\n\n?', re.DOTALL)`
+  - Extended `_display_content()` to strip `[TERMINAL OUTPUT]` blocks from user messages before including them in the `history_snapshot` sent to reconnecting clients — ensures terminal context never surfaces as a chat bubble on reconnect
+
+- `backend/tests/test_chat_service_pair.py` — 3 new tests:
+  - `test_display_content_strips_terminal_output_block` — block removed, user text preserved
+  - `test_display_content_strips_terminal_output_leaving_code_change` — terminal stripped, `[CODE CHANGE]` left intact
+  - `test_display_content_leaves_plain_user_message_unchanged` — plain messages unaffected
+
+#### Frontend
+
+- `frontend/src/views/PairCodingView.tsx`:
+  - Added `formatTerminalOutput(lines)` helper — joins line text, caps at 1500 chars, wraps in `` [TERMINAL OUTPUT]\n```\n...\n``` ``
+  - Added `pendingTerminalRef = useRef<TerminalLineData[]>([])` buffer ref
+  - Updated `terminal_output` handler in `handleServerMessage`: also accumulates into `pendingTerminalRef`
+  - Updated `handleSend`: prepends terminal output block to `content` when buffer is non-empty, then clears the buffer; terminal prepend comes before any `[CODE CHANGE]` block; `history.appendUser(text)` always receives only the plain user text
+  - Added `pendingTerminalRef.current = []` in both `handleStartAgain` and `handleStartNewSession`
+
+- `frontend/src/views/MainView.tsx`:
+  - Same changes as PairCodingView (`pendingTerminalRef`, buffer accumulation, `handleSend` prepend, reset on `handleClearChat` and `handleStartNewSession`); no `formatTerminalOutput` helper extracted (inline for simplicity)
+
+- `frontend/src/views/PairCodingView.test.tsx` — 5 new tests in `PairCodingView — terminal output prepend` describe block:
+  - `prepends pending terminal output to next student message content sent to server`
+  - `shows only user text in chat history (not terminal output tag)`
+  - `does not prepend output if buffer is empty`
+  - `clears buffer after send so second message has no terminal output`
+  - `truncates terminal output text exceeding 1500 chars`
+
+**Tests: 28 backend pair tests passing, 493 frontend tests passing (58 in PairCodingView, all green)**
 
 
 ## Security improvements
