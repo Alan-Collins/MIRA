@@ -10,6 +10,9 @@ both relevant files before starting.
 - Maintain a PROGRESS.md file tracking: completed tasks ✅, current task 🔄, next tasks 📋
 - Update it before every stopping point
 - Never consider a session complete without updating this file
+- When you need to ask the user a question or seek a decision, always use the AskUserQuestion
+  tool. Never ask questions in plain text output — they are easy to overlook and create
+  confusion when mixed with other content.
 
 ## Running the Application
 
