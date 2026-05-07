@@ -122,6 +122,9 @@ async def test_end_session_dispatch_uses_create_task() -> None:
         mock_create_task.return_value = MagicMock()
         await handler.dispatch(ws, {"type": "end_session", "conv_id": "office_hours-abc"}, user_id="alice")
         mock_create_task.assert_called_once()
+        # Close the coroutine that was passed to create_task but never awaited (the mock
+        # discards it without running it, which would otherwise cause a RuntimeWarning).
+        mock_create_task.call_args.args[0].close()
 
 
 # ---------------------------------------------------------------------------

@@ -497,6 +497,7 @@ class FakeConfigRepo:
 def _make_service_with_config_repo(config_repo) -> tuple[ChatService, FakeWS]:
     repo = FakeRepo()
     llm = AsyncMock()
+    llm.complete = AsyncMock(return_value="auto title")
     llm.complete_with_tools = AsyncMock(return_value="Hello!")
     conn_manager = ConnectionManager()
     service = ChatService(
@@ -577,6 +578,7 @@ async def test_known_preferred_name_injected_into_system_prompt() -> None:
 
     repo = FakeRepo()
     llm = AsyncMock()
+    llm.complete = AsyncMock(return_value="auto title")
     llm.complete_with_tools = AsyncMock(return_value="Hi Jordan!")
     conn_manager = ConnectionManager()
     service = ChatService(
@@ -612,6 +614,7 @@ async def test_unknown_preferred_name_prompts_mentor_to_ask() -> None:
 
     repo = FakeRepo()
     llm = AsyncMock()
+    llm.complete = AsyncMock(return_value="auto title")
     llm.complete_with_tools = AsyncMock(return_value="Hello!")
     conn_manager = ConnectionManager()
     service = ChatService(
