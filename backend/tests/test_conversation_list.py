@@ -246,3 +246,42 @@ def test_standalone_mentor_does_not_include_student_transcript():
 def test_mentor_conv_id_still_resolves_to_mentor():
     from mira.personas.registry import kind_for_conv_id
     assert kind_for_conv_id("mentor-abc") == "mentor"
+
+
+# ---------------------------------------------------------------------------
+# DELETE /conversations/{conv_id} — soft-archive
+# ---------------------------------------------------------------------------
+
+def test_delete_conversation_success(client: TestClient):
+    _seed_session(client, "mentor-standalone-del1", user_id="alice")
+    token = _user_token(client, "alice")
+    resp = client.delete(
+        "/conversations/mentor-standalone-del1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 204
+    list_resp = client.get(
+        "/conversations?kind=mentor_standalone",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    conv_ids = {c["conv_id"] for c in list_resp.json()}
+    assert "mentor-standalone-del1" not in conv_ids
+
+
+def test_delete_conversation_not_found(client: TestClient):
+    token = _user_token(client)
+    resp = client.delete(
+        "/conversations/mentor-standalone-nonexistent",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 404
+
+
+def test_delete_conversation_wrong_owner(client: TestClient):
+    _seed_session(client, "mentor-standalone-del2", user_id="alice")
+    token = _other_token(client)  # bob
+    resp = client.delete(
+        "/conversations/mentor-standalone-del2",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 403

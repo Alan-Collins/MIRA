@@ -273,3 +273,17 @@ class SqliteRepository:
             raise PermissionError(f"user {user_id!r} does not own conversation {conv_id!r}")
         await self.set_conversation_title(conv_id, title)
         return True
+
+    async def archive_conversation(self, conv_id: str, user_id: str) -> bool:
+        """Soft-archive a conversation. Returns False if not found, raises PermissionError if wrong owner."""
+        session = await self.get_session(conv_id)
+        if session is None:
+            return False
+        if session.user_id != user_id:
+            raise PermissionError(f"user {user_id!r} does not own conversation {conv_id!r}")
+        await self._conn.execute(
+            "UPDATE sessions SET archived = 1, archive_reason = 'user_deleted' WHERE conv_id = ?",
+            (conv_id,),
+        )
+        await self._conn.commit()
+        return True

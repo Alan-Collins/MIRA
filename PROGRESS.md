@@ -971,3 +971,7 @@ New driver levels are based on coaching depth across four axes:
 Renamed throughout: DB column (migration via `RENAME COLUMN`), `Exercise` dataclass, all SQL queries, exercise API, orchestration, export, mentor tool definition (with updated description), frontend exercise config UI (label "Interaction focus", updated dropdown options), reporting view, all backend and frontend test fixtures.
 
 **Tests: 493 frontend passing, 121 targeted backend tests passing (Docker errors unchanged)**
+
+## UX/interface changes
+
+- ✅ Step 1: Backend soft-archive endpoint — DELETE /conversations/{conv_id} soft-archives mentor conversations with ownership enforcement

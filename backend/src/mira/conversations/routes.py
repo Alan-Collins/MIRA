@@ -84,6 +84,23 @@ async def list_conversations(
     ]
 
 
+@router.delete("/{conv_id}", status_code=204)
+async def delete_conversation(
+    conv_id: str,
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> None:
+    repo = request.app.state.conv_repo
+    try:
+        found = await repo.archive_conversation(
+            conv_id=conv_id, user_id=current_user.username
+        )
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Not the owner of this conversation")
+    if not found:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+
 @router.patch("/{conv_id}", response_model=PatchTitleResponse)
 async def update_conversation_title(
     conv_id: str,
