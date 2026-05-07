@@ -74,7 +74,7 @@ async def _write_user_data(
 ) -> None:
     # Custom exercises created for this user
     async with conn.execute(
-        "SELECT id, kind, title, description, manager_prompt, topics, mode, competence,"
+        "SELECT id, kind, title, description, manager_prompt, topics, mode, focus,"
         "       starter_code, starter_code_language, created_at"
         " FROM exercises WHERE target_user_id = ? ORDER BY id",
         (user_id,),
@@ -82,12 +82,12 @@ async def _write_user_data(
         custom_exercises = await cur.fetchall()
 
     for row in custom_exercises:
-        ex_id, kind, title, description, manager_prompt, topics, mode, competence, \
+        ex_id, kind, title, description, manager_prompt, topics, mode, focus, \
             starter_code, starter_code_language, created_at = row
         payload = json.dumps({
             "id": ex_id, "kind": kind, "title": title, "description": description,
             "manager_prompt": manager_prompt, "topics": topics, "mode": mode,
-            "competence": competence, "starter_code": starter_code,
+            "focus": focus, "starter_code": starter_code,
             "starter_code_language": starter_code_language, "created_at": created_at,
         }, indent=2)
         safe_title = "".join(c if c.isalnum() or c in "-_ " else "_" for c in (title or ""))[:40]

@@ -92,19 +92,19 @@ contradictions or how patient to be). Do not put acceptance criteria in `manager
   no solution structure, nothing that reveals the approach.
 - `mode`: `driver` = student writes code, AI navigates | `navigator` = AI writes code,
   student guides.
-- `competence`: controls how much the AI partner relies on student direction —
-  - `low` — AI doesn't know how to complete the task; relies entirely on the student for
-    each step. In navigator mode: implements one line or expression at a time as directed,
-    asking simple comprehension questions ("what do you think this line does?"). Best when
-    the goal is careful, deliberate reasoning through implementation details.
-  - `medium` — AI knows the general approach but needs student input on how things fit
-    together. In navigator mode: implements one logical chunk at a time (a function, a
-    conditional block), asking questions about approach and logic. Best when the focus is
-    design decisions rather than line-by-line syntax.
-  - `high` — AI can complete the task independently but defers to the student for
-    direction and final decisions. In navigator mode: implements larger blocks as directed,
-    discussing trade-offs and edge cases. Best when the concept, not the implementation,
-    is the focus.
+- `focus`: the level at which the AI–student interaction operates —
+  - `low` — line-by-line detail and concrete guidance. In driver mode: AI asks simple syntax/
+    correctness questions and gives specific nudges. In navigator mode: AI implements one
+    expression at a time as directed, asking basic comprehension questions. Best for careful,
+    deliberate reasoning through implementation details.
+  - `medium` — approach-level interaction. In driver mode: AI asks about alternatives and
+    best practices; gives directional hints rather than specific ones. In navigator mode: AI
+    implements one logical chunk at a time, asking questions about approach and logic. Best
+    when the focus is design decisions rather than line-by-line syntax.
+  - `high` — big-picture interaction with minimal hand-holding. In driver mode: AI acts as a
+    reviewer; waits for mistakes before intervening; holds the student to clean, idiomatic
+    code. In navigator mode: AI implements larger blocks as directed, discussing trade-offs
+    and edge cases. Best when the concept, not the implementation, is the focus.
 - `manager_prompt` (visible to AI only): include what the AI should watch for in the
   student's approach, when to prompt vs. wait, how to handle errors, and what completing
   the exercise looks like.

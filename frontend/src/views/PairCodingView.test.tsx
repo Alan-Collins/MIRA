@@ -54,7 +54,7 @@ const MOCK_EXERCISE = {
   manager_prompt: null,
   topics: null,
   mode: 'driver',
-  competence: 'medium',
+  focus: 'medium',
   starter_code: null,
   is_active: true,
   created_at: '2026-01-01T00:00:00Z',

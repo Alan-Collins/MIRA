@@ -39,7 +39,7 @@ def _make_exercise(kind: str = "ta_office_hours", exercise_id: int = 1) -> Exerc
         created_at="2024-01-01T00:00:00",
         updated_at="2024-01-01T00:00:00",
         mode="driver",
-        competence="medium",
+        focus="medium",
         starter_code=None,
         starter_code_language=None,
     )

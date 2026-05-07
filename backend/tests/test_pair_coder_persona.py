@@ -1,4 +1,4 @@
-"""Pair-coder persona: build function, mode/competence variants, output config, registry."""
+"""Pair-coder persona: build function, mode/focus variants, output config, registry."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def test_driver_persona_has_no_prefill():
 def test_driver_persona_name_and_template():
     persona = build_pair_coder_persona("driver")
     assert persona.name == "pair_coder"
-    assert persona.prompt_template == "pair_coder_persona"
+    assert persona.prompt_template == "pair_coder_driver_persona"
 
 
 # ---------------------------------------------------------------------------
@@ -40,7 +40,7 @@ def test_navigator_persona_has_no_prefill():
 def test_navigator_persona_name_and_template():
     persona = build_pair_coder_persona("navigator")
     assert persona.name == "pair_coder"
-    assert persona.prompt_template == "pair_coder_persona"
+    assert persona.prompt_template == "pair_coder_nav_persona"
 
 
 # ---------------------------------------------------------------------------
@@ -80,21 +80,44 @@ def test_response_output_config_code_has_language_enum():
 
 
 # ---------------------------------------------------------------------------
-# Prompt template exists
+# Prompt templates exist and have required placeholders
 # ---------------------------------------------------------------------------
 
 
-def test_pair_coder_prompt_template_exists():
-    prompts_dir = Path(__file__).resolve().parents[2] / "docs" / "prompts"
-    template = prompts_dir / "pair_coder_persona.md"
+def _prompts_dir() -> Path:
+    return Path(__file__).resolve().parents[2] / "docs" / "prompts"
+
+
+def test_driver_prompt_template_exists():
+    template = _prompts_dir() / "pair_coder_driver_persona.md"
     assert template.exists(), f"Missing prompt template: {template}"
 
 
-def test_pair_coder_prompt_template_has_required_placeholders():
-    prompts_dir = Path(__file__).resolve().parents[2] / "docs" / "prompts"
-    content = (prompts_dir / "pair_coder_persona.md").read_text()
-    for placeholder in ["{mode}", "{competence}", "{exercise_description}", "{manager_prompt}", "{starter_code}"]:
-        assert placeholder in content, f"Missing placeholder {placeholder!r} in pair_coder_persona.md"
+def test_navigator_prompt_template_exists():
+    template = _prompts_dir() / "pair_coder_nav_persona.md"
+    assert template.exists(), f"Missing prompt template: {template}"
+
+
+def test_driver_prompt_template_has_required_placeholders():
+    content = (_prompts_dir() / "pair_coder_driver_persona.md").read_text()
+    for placeholder in ["{focus}", "{exercise_description}", "{manager_prompt}", "{starter_code}"]:
+        assert placeholder in content, f"Missing placeholder {placeholder!r} in pair_coder_driver_persona.md"
+
+
+def test_navigator_prompt_template_has_required_placeholders():
+    content = (_prompts_dir() / "pair_coder_nav_persona.md").read_text()
+    for placeholder in ["{focus}", "{exercise_description}", "{manager_prompt}", "{starter_code}"]:
+        assert placeholder in content, f"Missing placeholder {placeholder!r} in pair_coder_nav_persona.md"
+
+
+def test_driver_prompt_template_has_no_mode_placeholder():
+    content = (_prompts_dir() / "pair_coder_driver_persona.md").read_text()
+    assert "{mode}" not in content, "Driver template should not have {mode} placeholder"
+
+
+def test_navigator_prompt_template_has_no_mode_placeholder():
+    content = (_prompts_dir() / "pair_coder_nav_persona.md").read_text()
+    assert "{mode}" not in content, "Navigator template should not have {mode} placeholder"
 
 
 # ---------------------------------------------------------------------------

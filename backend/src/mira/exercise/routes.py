@@ -26,7 +26,7 @@ class ExerciseResponse(BaseModel):
     created_at: str
     updated_at: str
     mode: str | None = None
-    competence: str | None = None
+    focus: str | None = None
     starter_code: str | None = None
     starter_code_language: str | None = None
     allow_student_reset: bool = True
@@ -47,7 +47,7 @@ class ExerciseResponse(BaseModel):
             created_at=ex.created_at,
             updated_at=ex.updated_at,
             mode=ex.mode,
-            competence=ex.competence,
+            focus=ex.focus,
             starter_code=ex.starter_code,
             starter_code_language=ex.starter_code_language,
             allow_student_reset=ex.allow_student_reset,
@@ -69,7 +69,7 @@ class CustomExerciseReportItem(BaseModel):
     description: str | None
     manager_prompt: str | None
     topics: str | None
-    competence: str | None
+    focus: str | None
     starter_code: str | None
 
 
@@ -80,7 +80,7 @@ class CreateExerciseRequest(BaseModel):
     manager_prompt: Annotated[str | None, Field(max_length=4000)] = None
     topics: Annotated[str | None, Field(max_length=8000)] = None
     mode: str | None = None
-    competence: str | None = None
+    focus: str | None = None
     starter_code: Annotated[str | None, Field(max_length=32000)] = None
     starter_code_language: str | None = None
     allow_student_reset: bool = True
@@ -92,7 +92,7 @@ class UpdateExerciseRequest(BaseModel):
     manager_prompt: Annotated[str | None, Field(max_length=4000)] = None
     topics: Annotated[str | None, Field(max_length=8000)] = None
     mode: str | None = None
-    competence: str | None = None
+    focus: str | None = None
     starter_code: Annotated[str | None, Field(max_length=32000)] = None
     starter_code_language: str | None = None
     allow_student_reset: bool | None = None
@@ -147,7 +147,7 @@ async def list_custom_exercises(
             description=ex.description,
             manager_prompt=ex.manager_prompt,
             topics=ex.topics,
-            competence=ex.competence,
+            focus=ex.focus,
             starter_code=ex.starter_code,
         ))
     return result
@@ -167,7 +167,7 @@ async def create_exercise(
         manager_prompt=body.manager_prompt,
         topics=body.topics,
         mode=body.mode,
-        competence=body.competence,
+        focus=body.focus,
         starter_code=body.starter_code,
         starter_code_language=body.starter_code_language,
         allow_student_reset=body.allow_student_reset,

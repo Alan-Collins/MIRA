@@ -221,7 +221,7 @@ def _make_exercise(exercise_id: int = 1) -> Exercise:
         created_at="2024-01-01T00:00:00",
         updated_at="2024-01-01T00:00:00",
         mode=None,
-        competence=None,
+        focus=None,
         starter_code=None,
         starter_code_language=None,
     )

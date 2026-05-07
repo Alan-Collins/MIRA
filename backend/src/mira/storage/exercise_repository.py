@@ -26,7 +26,7 @@ class Exercise:
     created_at: str
     updated_at: str
     mode: str | None = None
-    competence: str | None = None
+    focus: str | None = None
     starter_code: str | None = None
     starter_code_language: str | None = None
     allow_student_reset: bool = True
@@ -43,7 +43,7 @@ class CustomExerciseRecord:
 
 _SELECT_COLS = (
     "id, kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
-    " mode, competence, starter_code, starter_code_language, allow_student_reset, persona_names,"
+    " mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
     " created_by_user_id, target_user_id"
 )
 
@@ -60,7 +60,7 @@ def _row_to_exercise(row: tuple) -> Exercise:
         created_at=row[7],
         updated_at=row[8],
         mode=row[9] if len(row) > 9 else None,
-        competence=row[10] if len(row) > 10 else None,
+        focus=row[10] if len(row) > 10 else None,
         starter_code=row[11] if len(row) > 11 else None,
         starter_code_language=row[12] if len(row) > 12 else None,
         allow_student_reset=bool(row[13]) if len(row) > 13 else True,
@@ -83,7 +83,7 @@ class ExerciseRepository:
         manager_prompt: str | None = None,
         topics: str | None = None,
         mode: str | None = None,
-        competence: str | None = None,
+        focus: str | None = None,
         starter_code: str | None = None,
         starter_code_language: str | None = None,
         allow_student_reset: bool = True,
@@ -93,9 +93,9 @@ class ExerciseRepository:
         async with self._conn.execute(
             "INSERT INTO exercises"
             " (kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
-            "  mode, competence, starter_code, starter_code_language, allow_student_reset, persona_names)"
+            "  mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names)"
             " VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (kind, title, description, manager_prompt, topics, now, now, mode, competence, starter_code, starter_code_language, int(allow_student_reset), persona_names),
+            (kind, title, description, manager_prompt, topics, now, now, mode, focus, starter_code, starter_code_language, int(allow_student_reset), persona_names),
         ) as cur:
             row_id = cur.lastrowid
         await self._conn.commit()
@@ -112,7 +112,7 @@ class ExerciseRepository:
         manager_prompt: str | None = None,
         topics: str | None = None,
         mode: str | None = None,
-        competence: str | None = None,
+        focus: str | None = None,
         starter_code: str | None = None,
         starter_code_language: str | None = None,
         persona_names: str | None = None,
@@ -126,10 +126,10 @@ class ExerciseRepository:
         async with self._conn.execute(
             "INSERT INTO exercises"
             " (kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
-            "  mode, competence, starter_code, starter_code_language, persona_names,"
+            "  mode, focus, starter_code, starter_code_language, persona_names,"
             "  created_by_user_id, target_user_id)"
             " VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (kind, title, description, manager_prompt, topics, now, now, mode, competence,
+            (kind, title, description, manager_prompt, topics, now, now, mode, focus,
              starter_code, starter_code_language, persona_names, created_by_user_id, target_user_id),
         ) as cur:
             row_id = cur.lastrowid
@@ -157,7 +157,7 @@ class ExerciseRepository:
         return [_row_to_exercise(r) for r in rows]
 
     async def update(self, exercise_id: int, **fields) -> Exercise:
-        allowed = {"title", "description", "manager_prompt", "topics", "mode", "competence", "starter_code", "starter_code_language", "is_active", "allow_student_reset", "persona_names"}
+        allowed = {"title", "description", "manager_prompt", "topics", "mode", "focus", "starter_code", "starter_code_language", "is_active", "allow_student_reset", "persona_names"}
         updates = {k: v for k, v in fields.items() if k in allowed}
         updates["updated_at"] = _now_iso()
         set_clause = ", ".join(f"{k} = ?" for k in updates)

@@ -69,6 +69,7 @@ class SqliteRepository:
             "ALTER TABLE sessions ADD COLUMN code_snapshot_content TEXT",
             "ALTER TABLE exercises ADD COLUMN mode TEXT",
             "ALTER TABLE exercises ADD COLUMN competence TEXT",
+            "ALTER TABLE exercises RENAME COLUMN competence TO focus",
             "ALTER TABLE exercises ADD COLUMN starter_code TEXT",
             "ALTER TABLE exercises ADD COLUMN starter_code_language TEXT",
             "ALTER TABLE sessions ADD COLUMN exercise_id INTEGER",

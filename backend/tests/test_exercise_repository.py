@@ -270,13 +270,13 @@ async def test_create_user_exercise_pair_coding(repo: ExerciseRepository):
         title="Custom Pair",
         description="Practice recursion",
         mode="driver",
-        competence="medium",
+        focus="medium",
         created_by_user_id="bob",
         target_user_id="bob",
     )
     assert ex.kind == "pair_coding"
     assert ex.mode == "driver"
-    assert ex.competence == "medium"
+    assert ex.focus == "medium"
     assert ex.target_user_id == "bob"
     assert ex.is_active is True
 

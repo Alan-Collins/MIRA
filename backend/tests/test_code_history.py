@@ -36,7 +36,7 @@ def _make_exercise(mode: str = "navigator") -> Exercise:
         created_at="2024-01-01T00:00:00",
         updated_at="2024-01-01T00:00:00",
         mode=mode,
-        competence="medium",
+        focus="medium",
         starter_code=None,
         starter_code_language=None,
     )

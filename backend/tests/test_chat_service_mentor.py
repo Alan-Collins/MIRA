@@ -208,7 +208,7 @@ class FakeExerciseRepo:
         self._next_id = 1
 
     async def create_user_exercise(self, *, kind, title, description=None, topics=None,
-                                    manager_prompt=None, mode=None, competence=None,
+                                    manager_prompt=None, mode=None, focus=None,
                                     starter_code=None, starter_code_language=None,
                                     created_by_user_id, target_user_id):
         from mira.storage.exercise_repository import Exercise
@@ -223,7 +223,7 @@ class FakeExerciseRepo:
             created_at="t",
             updated_at="t",
             mode=mode,
-            competence=competence,
+            focus=focus,
             starter_code=starter_code,
             created_by_user_id=created_by_user_id,
             target_user_id=target_user_id,

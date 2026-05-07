@@ -35,7 +35,7 @@ from mira.ws.connection_manager import ConnectionManager
 
 def _make_exercise(
     mode: str = "driver",
-    competence: str = "medium",
+    focus: str = "medium",
     starter_code: str | None = "# starter\nprint('hello')",
     starter_code_language: str | None = None,
     manager_prompt: str | None = None,
@@ -51,7 +51,7 @@ def _make_exercise(
         created_at="2024-01-01T00:00:00",
         updated_at="2024-01-01T00:00:00",
         mode=mode,
-        competence=competence,
+        focus=focus,
         starter_code=starter_code,
         starter_code_language=starter_code_language,
     )

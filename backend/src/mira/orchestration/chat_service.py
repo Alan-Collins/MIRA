@@ -105,13 +105,13 @@ CREATE_EXERCISE_TOOL: dict = {
                 "enum": ["driver", "navigator"],
                 "description": "Role for the AI in pair_coding. driver: AI guides and human user writes code; navigator: AI writes code.",
             },
-            "competence": {
+            "focus": {
                 "type": "string",
                 "enum": ["low", "medium", "high"],
                 "description": (
-                    "Student competence level for pair_coding exercises. "
-                    "Lower competence requires more human input and guidance and is better if the goal is for more user involvement in details. "
-                    "Higher competence is better if the intention is for the user to focus on big picture questions. "
+                    "Interaction focus for pair_coding exercises. "
+                    "Low: line-by-line detail and concrete guidance — best when the goal is careful reasoning through implementation details. "
+                    "High: big-picture design questions and minimal hand-holding — best when the concept, not the implementation, is the focus. "
                     "Required for pair_coding exercises."
                 ),
             },
@@ -440,12 +440,11 @@ class ChatService:
         elif kind == "pair_coder":
             exercise = self._session_exercise.get(conv_id)
             mode = (exercise.mode or "driver") if exercise else "driver"
-            competence = (exercise.competence or "medium") if exercise else "medium"
+            focus = (exercise.focus or "medium") if exercise else "medium"
             persona = build_pair_coder_persona(mode)
             system = self._prompts.render(
                 persona.prompt_template,
-                mode=mode,
-                competence=competence,
+                focus=focus,
                 exercise_description=(exercise.description or "") if exercise else "",
                 manager_prompt=(exercise.manager_prompt or "") if exercise else "",
                 starter_code=(exercise.starter_code or "") if exercise else "",
@@ -564,7 +563,7 @@ class ChatService:
                             manager_prompt=tool_input.get("manager_prompt"),
                             topics=tool_input.get("topics"),
                             mode=tool_input.get("mode"),
-                            competence=tool_input.get("competence"),
+                            focus=tool_input.get("focus"),
                             starter_code=tool_input.get("starter_code"),
                             created_by_user_id=user_id,
                             target_user_id=user_id,
@@ -859,12 +858,11 @@ class ChatService:
         await self._repo.append_message(conv_id, "user", greeting, hidden=True)
         exercise = self._session_exercise.get(conv_id)
         mode = (exercise.mode or "driver") if exercise else "driver"
-        competence = (exercise.competence or "medium") if exercise else "medium"
+        focus = (exercise.focus or "medium") if exercise else "medium"
         persona = build_pair_coder_persona(mode)
         system = self._prompts.render(
             persona.prompt_template,
-            mode=mode,
-            competence=competence,
+            focus=focus,
             exercise_description=(exercise.description or "") if exercise else "",
             manager_prompt=(exercise.manager_prompt or "") if exercise else "",
             starter_code=(exercise.starter_code or "") if exercise else "",

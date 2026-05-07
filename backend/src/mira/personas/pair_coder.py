@@ -36,4 +36,5 @@ RESPONSE_OUTPUT_CONFIG: dict = {
 
 
 def build_pair_coder_persona(mode: Literal["driver", "navigator"]) -> Persona:
-    return Persona(name="pair_coder", prompt_template="pair_coder_persona", prefill=None)
+    template = "pair_coder_driver_persona" if mode == "driver" else "pair_coder_nav_persona"
+    return Persona(name="pair_coder", prompt_template=template, prefill=None)

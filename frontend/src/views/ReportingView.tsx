@@ -45,7 +45,7 @@ type CustomExerciseItem = {
   description: string | null;
   manager_prompt: string | null;
   topics: string | null;
-  competence: string | null;
+  focus: string | null;
   starter_code: string | null;
 };
 
@@ -244,7 +244,7 @@ export function ReportingView() {
                               <pre className="profile-text">{row.manager_prompt}</pre>
                             </div>
                           )}
-                          {row.competence && <p><strong>Competence:</strong> {row.competence}</p>}
+                          {row.focus && <p><strong>Interaction focus:</strong> {row.focus}</p>}
                           {row.starter_code && (
                             <div>
                               <strong>Starter code:</strong>
