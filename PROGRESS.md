@@ -861,3 +861,29 @@ every student session turn, inflating context and cost with no limit.
 - `frontend/src/components/charts/HourlyActiveBar.test.tsx` — 3 new: SVG rendered, non-zero bars for hours with data, no visible bars when all-zero
 
 **Tests: 509 backend passing (29 pre-existing Docker errors), 462 frontend passing**
+
+## Pair coder driver mode rework + prompt split
+
+### Prompt split: driver and navigator into separate files
+
+Split `docs/prompts/pair_coder_persona.md` into `pair_coder_driver_persona.md` and `pair_coder_nav_persona.md`. The combined file forced the navigator's 5-step incremental protocol (and JSON output contract) into the driver-mode system prompt as dead weight. Separate prompts allow per-mode tuning without cross-mode noise.
+
+`backend/src/mira/personas/pair_coder.py` — `build_pair_coder_persona(mode)` now returns the correct template name per mode.
+
+### Driver mode: reworked interaction levels
+
+The old "competence" levels for driver mode inherited the "make occasional mistakes" framing from navigator mode, where deliberate errors in AI-written code are a teaching tool. In driver mode the AI never writes code, so making false statements in guidance is harmful — it erodes trust and encourages students to ignore the AI.
+
+New driver levels are based on coaching depth across four axes:
+- **Question topic**: low = syntax/correctness, high = design/edge cases/trade-offs
+- **Hint specificity**: low = concrete nudge ("try a for loop here"), high = probing question
+- **Intervention threshold**: low = intervene quickly, high = wait for a mistake or explicit question
+- **Code review depth**: low = accept correct code, high = push back on style and idiom
+
+### Rename: `competence` → `focus`
+
+"Competence" described the AI's coding skill, which is meaningful in navigator mode (low competence = makes mistakes) but confusing in driver mode. The underlying dimension is consistent across both modes: **the level of abstraction at which the AI–student interaction happens** — low = implementation detail / line-by-line, high = big-picture / design.
+
+Renamed throughout: DB column (migration via `RENAME COLUMN`), `Exercise` dataclass, all SQL queries, exercise API, orchestration, export, mentor tool definition (with updated description), frontend exercise config UI (label "Interaction focus", updated dropdown options), reporting view, all backend and frontend test fixtures.
+
+**Tests: 493 frontend passing, 121 targeted backend tests passing (Docker errors unchanged)**
