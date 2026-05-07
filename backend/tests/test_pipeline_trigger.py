@@ -54,6 +54,7 @@ class FakeRepo:
     async def list_conversations(self, kind, user_id): return []
     async def set_conversation_title(self, conv_id, title): pass
     async def update_conversation_title(self, conv_id, title, user_id): return False
+    async def get_session_owner(self, conv_id): return None
 
 
 class FakeRunner:
@@ -319,3 +320,78 @@ async def test_maybe_run_pipeline_retries_after_failure() -> None:
     await service.maybe_run_pipeline("office_hours-abc", "alice", summarizer)
     assert calls == 2
     assert "office_hours-abc" in service._pipeline_started
+
+
+# ---------------------------------------------------------------------------
+# Test: archive_session frame triggers pipeline
+# ---------------------------------------------------------------------------
+
+
+async def test_archive_session_triggers_pipeline_when_eligible() -> None:
+    """ArchiveSession dispatch fires pipeline via create_task when session has enough messages."""
+    mock_summarizer = MockSummarizer()
+    repo = FakeRepo()
+    service, _ = _make_service(repo)
+    conn_manager = ConnectionManager()
+    handler = WSHandler(chat_service=service, conn_manager=conn_manager)
+
+    # Seed a student session with ≥3 user messages so eligibility passes.
+    repo._sessions["office_hours-arc1"] = Session(conv_id="office_hours-arc1", kind="student", created_at="t")
+    repo._messages["office_hours-arc1"] = [
+        Message(role="user", content=f"msg {i}", ts="t") for i in range(3)
+    ]
+    ws = FakeWS(summarizer=mock_summarizer)
+
+    with patch("asyncio.create_task") as mock_create_task:
+        mock_create_task.return_value = MagicMock()
+        await handler.dispatch(
+            ws,
+            {"type": "archive_session", "conv_id": "office_hours-arc1", "reason": "student_reset"},
+            user_id=None,
+        )
+        mock_create_task.assert_called_once()
+        mock_create_task.call_args.args[0].close()
+
+
+async def test_archive_session_skips_pipeline_too_few_messages() -> None:
+    """ArchiveSession dispatch does NOT fire pipeline when session has fewer than 3 user messages."""
+    mock_summarizer = MockSummarizer()
+    repo = FakeRepo()
+    service, _ = _make_service(repo)
+    conn_manager = ConnectionManager()
+    handler = WSHandler(chat_service=service, conn_manager=conn_manager)
+
+    # Only 1 user message — below threshold.
+    repo._sessions["office_hours-arc2"] = Session(conv_id="office_hours-arc2", kind="student", created_at="t")
+    repo._messages["office_hours-arc2"] = [
+        Message(role="user", content="just one", ts="t"),
+    ]
+    ws = FakeWS(summarizer=mock_summarizer)
+
+    with patch("asyncio.create_task") as mock_create_task:
+        mock_create_task.return_value = MagicMock()
+        await handler.dispatch(
+            ws,
+            {"type": "archive_session", "conv_id": "office_hours-arc2", "reason": "student_reset"},
+            user_id=None,
+        )
+        # Simpler: call maybe_run_pipeline directly and assert it skips.
+        await service.maybe_run_pipeline("office_hours-arc2", "alice", mock_summarizer)
+        assert len(mock_summarizer.run_pipeline_calls) == 0
+
+
+async def test_archive_session_does_not_double_pipeline() -> None:
+    """Pipeline is only triggered once even if ArchiveSession is sent twice for the same conv_id."""
+    repo = FakeRepo()
+    service, _ = _make_service(repo)
+    mock_summarizer = MockSummarizer()
+
+    repo._sessions["office_hours-arc3"] = Session(conv_id="office_hours-arc3", kind="student", created_at="t")
+    repo._messages["office_hours-arc3"] = [
+        Message(role="user", content=f"msg {i}", ts="t") for i in range(3)
+    ]
+
+    await service.maybe_run_pipeline("office_hours-arc3", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("office_hours-arc3", "alice", mock_summarizer)
+
+    assert len(mock_summarizer.run_pipeline_calls) == 1

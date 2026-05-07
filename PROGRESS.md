@@ -976,3 +976,4 @@ Renamed throughout: DB column (migration via `RENAME COLUMN`), `Exercise` datacl
 
 - ✅ Step 1: Backend soft-archive endpoint — DELETE /conversations/{conv_id} soft-archives mentor conversations with ownership enforcement
 - ✅ Step 2: Exercise counts endpoint — GET /exercises/counts returns per-kind session totals for the authenticated user
+- ✅ Step 3: Pipeline on archive — ChatCleared and ArchiveSession handlers now trigger summarization pipeline; removed stale TODO comments

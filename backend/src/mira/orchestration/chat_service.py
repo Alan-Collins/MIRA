@@ -382,8 +382,6 @@ class ChatService:
     async def on_chat_cleared(self, *, conv_id: str, user_id: str | None = None) -> None:
         if not await self._require_owner(conv_id, user_id):
             return
-        # TODO(step7-roadmap): When session summarization is implemented, trigger an
-        # async summary job here before archiving. See docs/prompts/summarize_session.md.
         await self._repo.archive_session(conv_id, "student_reset")
         await self._broadcast(conv_id, TerminalClear())
         await self._broadcast(conv_id, CodeClear())
@@ -394,7 +392,6 @@ class ChatService:
         await self._repo.archive_session(conv_id, reason)
         self._code_state.pop(conv_id, None)
         self._session_exercise.pop(conv_id, None)
-        # TODO(step7-roadmap): trigger summary job here.
 
     async def on_chat_message(
         self,
