@@ -89,7 +89,7 @@ CREATE_EXERCISE_TOOL: dict = {
             "description": {
                 "type": "string",
                 "maxLength": 2000,
-                "description": "short summary that will be visible to users - do not include answers or hints. Required for pair_coding and ta_office_hours exercises.",
+                "description": "Short summary visible to students. Only include for pair_coding exercises — do not set for ta_office_hours.",
             },
             "topics": {
                 "type": "string",
@@ -581,10 +581,15 @@ class ChatService:
                             f"({reason}). Please revise it."
                         )
                     try:
+                        kind = tool_input.get("kind", "ta_office_hours")
+                        description = (
+                            None if kind == "ta_office_hours"
+                            else tool_input.get("description")
+                        )
                         exercise = await self._exercise_repo.create_user_exercise(
-                            kind=tool_input.get("kind", "ta_office_hours"),
+                            kind=kind,
                             title=tool_input.get("title", "Custom Exercise"),
-                            description=tool_input.get("description"),
+                            description=description,
                             manager_prompt=tool_input.get("manager_prompt"),
                             topics=tool_input.get("topics"),
                             mode=tool_input.get("mode"),
@@ -628,9 +633,13 @@ class ChatService:
                             return "No exercise history found for this student."
                         lines = ["Exercises with session history (most recent first):"]
                         for ex in exercises:
+                            desc_suffix = (
+                                f" — {ex['description']}"
+                                if ex.get('description') and ex.get('kind') != 'ta_office_hours'
+                                else ""
+                            )
                             lines.append(
-                                f"- ID {ex['id']}: {ex['title']} ({ex['kind']})"
-                                + (f" — {ex['description']}" if ex['description'] else "")
+                                f"- ID {ex['id']}: {ex['title']} ({ex['kind']}){desc_suffix}"
                             )
                         return "\n".join(lines)
                     except Exception as exc:
