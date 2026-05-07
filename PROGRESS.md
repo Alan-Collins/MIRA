@@ -929,6 +929,23 @@ every student session turn, inflating context and cost with no limit.
 
 **Tests: 509 backend passing (29 pre-existing Docker errors), 462 frontend passing**
 
+## CLAUDE.md reorganization ✅
+
+Split the monolithic 213-line `CLAUDE.md` into four focused files using Claude Code's native
+subdirectory CLAUDE.md loading behavior:
+
+- `CLAUDE.md` (root, 84 lines) — Working Protocol, Running the App, condensed Architecture
+  (comm flow + LLM roles), TDD Workflow, Commit Conventions
+- `backend/CLAUDE.md` (82 lines) — Backend structure, testing policy, LLM API conventions,
+  how to add a router/persona, conv_id prefix convention
+- `frontend/CLAUDE.md` (59 lines) — Frontend structure, testing policy, convId selection rules,
+  navigation pattern, styling
+- `docs/prompts/CLAUDE.md` (22 lines) — Learning profile markers, backend restart warning,
+  prompt template conventions
+
+Cut entirely: "Current State" section (snapshot that rots). Added previously undocumented
+guidance: router/persona extension patterns, convId decision table, navigation pattern.
+
 ## Pair coder driver mode rework + prompt split
 
 ### Prompt split: driver and navigator into separate files

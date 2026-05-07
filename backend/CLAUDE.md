@@ -1,0 +1,82 @@
+# Backend — Claude Code guidance
+
+See the root `CLAUDE.md` for the TDD workflow, commit conventions, and architecture overview.
+
+## Structure
+
+`backend/src/mira/`
+- `server.py` — FastAPI app, lifespan (wires all services into `app.state`), mounts routers
+- `config.py` — Settings (env vars: `ANTHROPIC_API_KEY`, `JWT_SECRET`, `MODEL`, DB path, prompts dir, `MIRA_ALLOWED_ORIGINS`, Docker settings)
+- `rate_limit.py` — SlowAPI limiter singleton; login rate limit (10/min) + per-username exponential backoff (`auth/backoff.py`)
+- `auth/` — JWT tokens (2h TTL, `token_version` revocation), bcrypt passwords, `require_auth`/`require_role` deps, user CRUD routes; `backoff.py` per-username delay state
+- `ws/` — WebSocket route (`/ws`) with Origin allowlist check; connection manager (conv_id → sockets); frame dispatcher; `rate_limiter.py` per-user inter-message floor
+- `orchestration/chat_service.py` — Core turn cycle: history fetch → LLM → persist → emit; handles all four conversation personas and the summarization pipeline trigger
+- `personas/` — `student`, `pair_coder`, `mentor`, `mentor_standalone`; `registry.py` maps conv_id prefix → persona kind; `prompt_loader.py` loads and renders `docs/prompts/*.md` templates
+- `exercise/` — Exercise CRUD routes; `GET /exercises/active-list?kind=` (student-facing, includes user-scoped exercises); `GET /exercises/custom-report` (manager); `Exercise` dataclass with `kind`, `mode`, `competence`, `starter_code`, `allow_student_reset`, `is_active`, `topics` (multi-topic text, `\n---\n` separated), `persona_names` (auto-derived from topics), `created_by_user_id`, `target_user_id`
+- `conversations/` — `GET /conversations` (list by kind), `PATCH /conversations/{conv_id}` (title rename)
+- `manager/` — `config_routes.py` (system config key-value store), `stats_routes.py` (usage summary + per-user detail), `user_routes.py` (role updates, learning profile view)
+- `summarization/summarizer.py` — Three-step pipeline worker: summarize session → merge per-persona profile → rebuild unified profile; includes LLM screening pass before profile persistence
+- `storage/` — `sqlite.py` (async SQLite repo), `schema.sql` (auto-created on first connect), `exercise_repository.py`, `config_repository.py`, `profile_repository.py` (learning profiles + session summaries), `usage_repository.py` (daily per-user token tracking)
+- `llm/anthropic_client.py` — Thin `AsyncAnthropic` wrapper; per-call model/max_tokens overrides driven by system config; daily spend cap enforcement and per-user usage tracking; tool-use loop cap; `complete_with_tools()` implements the Claude tool-use loop (call → execute tools → repeat until text response); both methods accept `cache=True` (sets ephemeral `cache_control`) and `user_id` for cap checking
+- `execution/docker_runner.py` — Docker-based Python/Bash code runner with pre-warmed container pool; network-disabled, memory/CPU/PID limited, runs as nobody; 12 s timeout
+- `export/` — ZIP builder; `GET /export/me` (own data), `GET /export/all` (manager, all users)
+
+## Adding a new router
+
+Mount it in `server.py`. If the router needs a service reference (e.g., a DB repo), wire it
+through `app.state` in the lifespan function and inject via a FastAPI dependency.
+
+## Adding a new conversation persona
+
+Three touch points:
+1. Add the prefix pattern in `personas/registry.py` → `kind_for_conv_id()`
+2. Create a prompt file in `docs/prompts/` (see `docs/prompts/CLAUDE.md`)
+3. Add a handling branch in `orchestration/chat_service.py`
+
+`conv_id` prefix convention (from `registry.py`):
+- `office_hours*` → student persona
+- `mentor-standalone*` → mentor_standalone persona
+- `mentor*` → mentor persona (checked after `mentor-standalone`)
+- `pair*` → pair_coder persona
+
+## Testing Policy
+
+- **Add a test** when you add a new function, class, or module with testable behavior, or a non-trivial code path.
+- **Update existing tests** when you deliberately change the behavior of already-tested code.
+- **Do not add a test** when the change is cosmetic, a silent structural refactor, or the file has no testable logic (config, prompt templates, migrations).
+
+Tests live in `backend/tests/`, named `test_<module>.py`. Conventions:
+- `pytest` + `pytest-asyncio` (`asyncio_mode = "auto"`)
+- Descriptive test names: `test_<what>_<outcome>`
+- Custom hand-written mocks over `unittest.mock`
+- Integration tests preferred (real SQLite, real subprocesses); avoid heavy mocking
+- Cover error/negative cases alongside the happy path
+- Run with: `cd backend && uv run pytest`
+
+## LLM API Conventions
+
+### Prompt caching
+
+All **conversation personas** (`student`, `pair_coder`, `mentor`, `mentor_standalone`) **must**
+pass `cache=True` to `AnthropicClient.complete()` or `complete_with_tools()`. Conversation
+message lists grow with each turn, making them the primary beneficiaries of caching.
+
+**Pipeline workers** (summarizer, profile_screener) **must not** use `cache=True` — the 5-minute
+TTL is unlikely to yield savings at current usage levels.
+
+If `complete()`/`complete_with_tools()` signatures change, the underlying mechanism
+(`cache_control={"type": "ephemeral"}` as a top-level argument to `messages.create`) must still
+be applied for conversation persona calls.
+
+### Structured output
+
+Whenever an LLM call must return a specific format (JSON, schema-constrained), pass the schema
+via the `output_config` parameter — do **not** rely on prompt instructions alone. `output_config`
+enforces the format at the Anthropic API level. See `backend/src/mira/personas/pair_coder.py`
+`RESPONSE_OUTPUT_CONFIG` for a reference example.
+Docs: https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+
+## Key Conventions
+
+- AI persona configs go in dedicated prompt files (`docs/prompts/`), not inline in code
+- Code execution uses Docker (`execution/docker_runner.py`) with a pre-warmed container pool
