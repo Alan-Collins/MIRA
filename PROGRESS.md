@@ -97,6 +97,182 @@ numbers — eliminating several follow-on tasks.
 
 **Tests: 469 frontend passing (16 new/rewritten in EditableCodePanel.test.tsx, 2 updated in PairCodingView.test.tsx)**
 
+### Visual fixes (Task 2)
+
+Four independent cosmetic fixes to code panels and chat input.
+
+#### 2a. Code column horizontal jitter fix
+
+`frontend/src/styles/code.css`:
+- Added `table-layout: fixed` to `.code-table` — prevents column-width redistribution as content changes
+- Changed `.line-num` from `min-width: 44px` → `width: 52px` — locks line-number column to exact pixel width
+- Added `width: 24px` to `.diff-marker` — locks diff marker column in DiffView
+
+#### 2b. Font ligature suppression
+
+`frontend/src/styles/code.css`:
+- Replaced the CodeMirror-only `font-variant-ligatures: none` rule with a broader rule covering `.code-table`, `.filename-badge`, `.cm-content`, `.cm-line` — all with both `font-variant-ligatures: none` and `font-feature-settings: "liga" 0, "calt" 0`
+
+`frontend/src/styles/chat.css`:
+- Added `font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0` to `.msg-bubble code`, `.msg-bubble pre`, and `.chat-textarea`
+
+`frontend/src/components/chat/ChatInput.tsx`:
+- Added `autoCorrect="off" autoCapitalize="off" spellCheck={false}` to the textarea
+
+#### 2c. Remove filename badge from code panels
+
+`frontend/src/components/code/CodePanel.tsx`:
+- Removed `<span className="filename-badge">{state.filename}</span>`
+
+`frontend/src/components/code/EditableCodePanel.tsx`:
+- Removed `<span className="filename-badge">{filenameFor(language)}</span>` and the now-unused `filenameFor()` helper function
+
+Updated tests:
+- `EditableCodePanel.test.tsx` — removed two filename badge tests (tested removed behavior)
+- `MainView.test.tsx` — removed the `code_update populates the filename badge` test and the `diff_update populates the filename badge` test
+
+#### 2d. Hide Run button in navigator mode
+
+`frontend/src/views/PairCodingView.tsx`:
+- Wrapped the Run button with `{!isNavigator && (...)}` — `isNavigator` was already computed at line 232
+
+New tests in `PairCodingView.test.tsx`:
+- `shows Run button in driver mode` — asserts Run button present when mode=driver
+- `hides Run button in navigator mode` — asserts Run button absent when mode=navigator
+
+**Tests: 509 backend passing (29 pre-existing Docker errors), 467 frontend passing**
+
+### Button layout & consistency (Task 3)
+
+Four changes to make TopBar buttons consistent across `MainView` and `PairCodingView`.
+
+#### 3a. Consistent button sizing in TopBar
+
+`frontend/src/styles/topbar.css`:
+- Removed the `.clear-chat-btn` custom rule (ad-hoc styling replaced by standard classes)
+- Added `.topbar .btn-primary, .topbar .btn-secondary, .topbar .btn-danger { min-height: 32px; padding: 0 14px; font-size: 13px; line-height: 1; }` — uniform height for all TopBar buttons
+
+#### 3b. "End Session" pushed to right with flex spacer
+
+`frontend/src/views/PairCodingView.tsx` and `MainView.tsx`:
+- Added `<div style={{ flex: 1 }} />` before the End Session button in both views — works because `.topbar` is a flex container
+
+#### 3c. "Clear chat" renamed to "Start Again" in MainView
+
+`frontend/src/views/MainView.tsx`:
+- Button label changed from "Clear chat" to "Start Again" (handler unchanged)
+- Class changed from custom `clear-chat-btn` to standard `btn-secondary`
+
+#### 3d. `btn-sm` and extra class names removed
+
+`frontend/src/views/PairCodingView.tsx` and `MainView.tsx`:
+- Removed `btn-sm` from "About" buttons (now sized by the TopBar rule)
+- Removed `start-again-btn` and `run-code-btn` extra class names (no longer needed)
+
+#### Tests updated
+
+`frontend/src/views/MainView.test.tsx`:
+- Updated all 4 `getByText('Clear chat')` calls → `'Start Again'`
+- Updated all `getByRole('button', { name: /clear chat/i })` → `/start again/i`
+- Updated describe/test description strings
+
+**Tests: 509 backend passing (29 pre-existing Docker errors), 467 frontend passing**
+
+### Language setting for pair coding exercises (Task 4)
+
+**Goal**: Wire up `starter_code_language` end-to-end so managers can select Python or Bash per pair coding exercise.
+
+**Backend** — already fully implemented:
+- `storage/exercise_repository.py` — `update()` already includes `starter_code_language` in the `allowed` set
+- `exercise/routes.py` — `CreateExerciseRequest` and `UpdateExerciseRequest` already include `starter_code_language`
+
+**Backend test added** (`backend/tests/test_exercise_repository.py`):
+- `test_update_persists_starter_code_language` — creates with `python`, updates to `bash`, asserts fetched value is `bash`
+
+**Frontend** (`frontend/src/views/ExerciseConfigView.tsx`):
+- Added `starter_code_language: string | null` to `Exercise` type
+- Added `starter_code_language: string` to `PairFormState`
+- Added `starter_code_language: 'python'` to `EMPTY_PAIR_FORM`
+- `openEdit()` reads `ex.starter_code_language ?? 'python'` into `pairForm`
+- Added Language dropdown (Python / Bash) after the Starter code field in the pair coding form
+- `doSave()` includes `starter_code_language` in the save payload
+
+**Tests: 83 backend passing (1 new), 467 frontend passing**
+
+### Skip unchanged code in driver mode (Task 5)
+
+**Goal**: Only include the `[CODE CHANGE]` block in driver-mode messages when the code has actually changed since the last send, to avoid bloating LLM context with identical code on every turn.
+
+**Files changed:**
+
+- `frontend/src/views/PairCodingView.tsx`:
+  - Added `lastSentCodeRef = useRef<string>('')` alongside the existing refs
+  - Modified `handleSend`: guarded code-block insertion with `codeValue !== lastSentCodeRef.current`; updates `lastSentCodeRef.current = codeValue` when code is included
+  - Added `lastSentCodeRef.current = ''` reset in both `handleStartAgain` and `handleStartNewSession` so the first send after a session reset always includes the code
+
+- `frontend/src/views/PairCodingView.test.tsx`:
+  - New describe block `PairCodingView — skip unchanged code` with 3 tests:
+    - `sends code with message when code changed since last send`
+    - `omits code when code unchanged since last send`
+    - `resends code after session reset`
+
+The `lastSentCodeRef` is structured for easy extension by Task 8 (driver history navigation), which will push snapshots into a history list on the same code-change event.
+
+**Tests: 470 frontend passing (3 new)**
+
+### Resizable panels (Task 6)
+
+**Goal**: Replace the fixed 52%/48% left/right split and fixed 180px terminal height with draggable resize handles, persisted to `localStorage`.
+
+**Files changed:**
+
+- `frontend/src/components/ResizeHandle.tsx` — new component; accepts `direction` ('horizontal'|'vertical'), `onResize(delta)` (delta from drag-start origin), and optional `onDragStart` callback (called at mousedown so parents can capture start values); adds/removes `mousemove`/`mouseup` listeners on `window`
+
+- `frontend/src/styles/ResizeHandle.css` — new CSS; `.resize-handle--horizontal` is 5px wide with `ew-resize` cursor; `.resize-handle--vertical` is 5px tall with `ns-resize`; accent colour on hover
+
+- `frontend/src/styles/index.css` — added `@import './ResizeHandle.css'`
+
+- `frontend/src/components/terminal/TerminalPanel.tsx` — added `style?: React.CSSProperties` prop, applied to the `.terminal-panel` div
+
+- `frontend/src/views/MainView.tsx` — added `leftPct`/`termHeight` state (initialised from `localStorage`, fallback 52%/180px); `containerRef` for width measurement; `startLeftPctRef`/`startTermHeightRef` capture values at drag start via `onDragStart`; `handleHorizontalResize` clamps 25–75%, `handleVerticalResize` clamps 80px–50vh; `ResizeHandle` components inserted between code and terminal (vertical) and between left-col and chat panel (horizontal)
+
+- `frontend/src/views/PairCodingView.tsx` — same resize wiring as MainView
+
+- `frontend/src/styles/global.css` — removed `width: 52%` and `border-right` from `.left-col` (now controlled by inline style and ResizeHandle)
+
+- `frontend/src/styles/terminal.css` — removed `height: 180px` from `.terminal-panel` (now controlled by inline style)
+
+**Tests: 477 frontend passing (7 new in ResizeHandle.test.tsx)**
+
+### TA Office Hours code history navigation (Task 7)
+
+**Goal**: Wire up `code_history` for the `student` persona so the watching student can navigate forward/backward through all code states the AI student produced during the session — using the same `NavigatorCodePanel` already used in pair-coding navigator mode.
+
+#### Backend
+
+- `backend/src/mira/orchestration/chat_service.py` — changed `if kind == "pair_coder":` to `if kind in ("pair_coder", "student"):` in the `history_snapshot` building block (~line 277). Student persona stores code in the same JSON format as pair_coder, so the extraction logic is identical.
+- `backend/tests/test_code_history.py` — added `test_student_session_populates_code_history` (2 code snapshots extracted from student session); renamed `test_code_history_empty_for_non_pair_coder_session` to `test_code_history_empty_for_student_session_without_code` with updated docstring.
+
+#### Frontend
+
+- `frontend/src/views/MainView.tsx`:
+  - Replaced `codeState: CodeState` state (and `EMPTY_CODE_STATE`/`CodePanel` imports) with `historyState: { snapshots: CodeSnapshot[]; index: number }` (initially `{ snapshots: [], index: -1 }`).
+  - Added `handleHistoryBack` / `handleHistoryForward` navigation handlers.
+  - Updated `handleServerMessage`:
+    - `history_snapshot`: seeds historyState from `msg.code_history` (index at last entry) in addition to seeding chat history.
+    - `code_update`: appends new `CodeSnapshot` to historyState and advances index (replaced old `setCodeState` logic; `diff_update` handler removed — `NavigatorCodePanel` computes diffs from adjacent snapshots).
+    - `code_clear`: resets historyState to `{ snapshots: [], index: -1 }`.
+  - `handleClearChat` / `handleStartNewSession`: reset `historyState` instead of `codeState`.
+  - Replaced `<CodePanel state={codeState} />` with `<NavigatorCodePanel history={...} historyIndex={...} onBack={...} onForward={...} />`.
+- `frontend/src/views/MainView.test.tsx` — added 3 new tests in `MainView — code history navigation` describe block:
+  - `seeds code history from history_snapshot code_history`
+  - `advances history index on code_update`
+  - `back navigation updates the displayed snapshot label`
+
+**Tests: 503 backend passing (8 pre-existing Docker failures), 480 frontend passing (3 new)
+
+
+
 ## Security improvements
 
 ### Plan
@@ -597,7 +773,7 @@ every student session turn, inflating context and cost with no limit.
 
 **Tests: 13 targeted tests passing (3 new); full suite green**
 
-## Token tracking — schema migration and backend API (Task 2)
+### Token tracking — schema migration and backend API (Task 2)
 
 **Goal**: Extend `llm_usage` to track tokens per model (not just per user/date), add cache token columns, write a migration for existing databases, and expose token aggregates in the stats API.
 
@@ -615,7 +791,7 @@ every student session turn, inflating context and cost with no limit.
 
 **Tests: 19 targeted tests passing (4 new); full suite green**
 
-## Token display — frontend reporting view (Task 3)
+### Token display — frontend reporting view (Task 3)
 
 **Goal**: Surface the token data from Task 2 in the manager Reporting View — token columns in the summary table and a per-model "Tokens" tab in the user detail panel.
 
@@ -633,7 +809,7 @@ every student session turn, inflating context and cost with no limit.
 
 **Tests: 462 frontend passing (3 new); full suite green**
 
-## Hourly active users bar chart (Task 4)
+### Hourly active users bar chart (Task 4)
 
 **Goal**: Add a bar chart to the manager Reporting View showing unique active users per hour of day (UTC), aggregated across all history.
 
@@ -648,150 +824,3 @@ every student session turn, inflating context and cost with no limit.
 - `frontend/src/components/charts/HourlyActiveBar.test.tsx` — 3 new: SVG rendered, non-zero bars for hours with data, no visible bars when all-zero
 
 **Tests: 509 backend passing (29 pre-existing Docker errors), 462 frontend passing**
-
-## Visual fixes (Task 2)
-
-Four independent cosmetic fixes to code panels and chat input.
-
-### 2a. Code column horizontal jitter fix
-
-`frontend/src/styles/code.css`:
-- Added `table-layout: fixed` to `.code-table` — prevents column-width redistribution as content changes
-- Changed `.line-num` from `min-width: 44px` → `width: 52px` — locks line-number column to exact pixel width
-- Added `width: 24px` to `.diff-marker` — locks diff marker column in DiffView
-
-### 2b. Font ligature suppression
-
-`frontend/src/styles/code.css`:
-- Replaced the CodeMirror-only `font-variant-ligatures: none` rule with a broader rule covering `.code-table`, `.filename-badge`, `.cm-content`, `.cm-line` — all with both `font-variant-ligatures: none` and `font-feature-settings: "liga" 0, "calt" 0`
-
-`frontend/src/styles/chat.css`:
-- Added `font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0` to `.msg-bubble code`, `.msg-bubble pre`, and `.chat-textarea`
-
-`frontend/src/components/chat/ChatInput.tsx`:
-- Added `autoCorrect="off" autoCapitalize="off" spellCheck={false}` to the textarea
-
-### 2c. Remove filename badge from code panels
-
-`frontend/src/components/code/CodePanel.tsx`:
-- Removed `<span className="filename-badge">{state.filename}</span>`
-
-`frontend/src/components/code/EditableCodePanel.tsx`:
-- Removed `<span className="filename-badge">{filenameFor(language)}</span>` and the now-unused `filenameFor()` helper function
-
-Updated tests:
-- `EditableCodePanel.test.tsx` — removed two filename badge tests (tested removed behavior)
-- `MainView.test.tsx` — removed the `code_update populates the filename badge` test and the `diff_update populates the filename badge` test
-
-### 2d. Hide Run button in navigator mode
-
-`frontend/src/views/PairCodingView.tsx`:
-- Wrapped the Run button with `{!isNavigator && (...)}` — `isNavigator` was already computed at line 232
-
-New tests in `PairCodingView.test.tsx`:
-- `shows Run button in driver mode` — asserts Run button present when mode=driver
-- `hides Run button in navigator mode` — asserts Run button absent when mode=navigator
-
-**Tests: 509 backend passing (29 pre-existing Docker errors), 467 frontend passing**
-
-## Button layout & consistency (Task 3)
-
-Four changes to make TopBar buttons consistent across `MainView` and `PairCodingView`.
-
-### 3a. Consistent button sizing in TopBar
-
-`frontend/src/styles/topbar.css`:
-- Removed the `.clear-chat-btn` custom rule (ad-hoc styling replaced by standard classes)
-- Added `.topbar .btn-primary, .topbar .btn-secondary, .topbar .btn-danger { min-height: 32px; padding: 0 14px; font-size: 13px; line-height: 1; }` — uniform height for all TopBar buttons
-
-### 3b. "End Session" pushed to right with flex spacer
-
-`frontend/src/views/PairCodingView.tsx` and `MainView.tsx`:
-- Added `<div style={{ flex: 1 }} />` before the End Session button in both views — works because `.topbar` is a flex container
-
-### 3c. "Clear chat" renamed to "Start Again" in MainView
-
-`frontend/src/views/MainView.tsx`:
-- Button label changed from "Clear chat" to "Start Again" (handler unchanged)
-- Class changed from custom `clear-chat-btn` to standard `btn-secondary`
-
-### 3d. `btn-sm` and extra class names removed
-
-`frontend/src/views/PairCodingView.tsx` and `MainView.tsx`:
-- Removed `btn-sm` from "About" buttons (now sized by the TopBar rule)
-- Removed `start-again-btn` and `run-code-btn` extra class names (no longer needed)
-
-### Tests updated
-
-`frontend/src/views/MainView.test.tsx`:
-- Updated all 4 `getByText('Clear chat')` calls → `'Start Again'`
-- Updated all `getByRole('button', { name: /clear chat/i })` → `/start again/i`
-- Updated describe/test description strings
-
-**Tests: 509 backend passing (29 pre-existing Docker errors), 467 frontend passing**
-
-## Language setting for pair coding exercises (Task 4)
-
-**Goal**: Wire up `starter_code_language` end-to-end so managers can select Python or Bash per pair coding exercise.
-
-**Backend** — already fully implemented:
-- `storage/exercise_repository.py` — `update()` already includes `starter_code_language` in the `allowed` set
-- `exercise/routes.py` — `CreateExerciseRequest` and `UpdateExerciseRequest` already include `starter_code_language`
-
-**Backend test added** (`backend/tests/test_exercise_repository.py`):
-- `test_update_persists_starter_code_language` — creates with `python`, updates to `bash`, asserts fetched value is `bash`
-
-**Frontend** (`frontend/src/views/ExerciseConfigView.tsx`):
-- Added `starter_code_language: string | null` to `Exercise` type
-- Added `starter_code_language: string` to `PairFormState`
-- Added `starter_code_language: 'python'` to `EMPTY_PAIR_FORM`
-- `openEdit()` reads `ex.starter_code_language ?? 'python'` into `pairForm`
-- Added Language dropdown (Python / Bash) after the Starter code field in the pair coding form
-- `doSave()` includes `starter_code_language` in the save payload
-
-**Tests: 83 backend passing (1 new), 467 frontend passing**
-
-## Skip unchanged code in driver mode (Task 5)
-
-**Goal**: Only include the `[CODE CHANGE]` block in driver-mode messages when the code has actually changed since the last send, to avoid bloating LLM context with identical code on every turn.
-
-**Files changed:**
-
-- `frontend/src/views/PairCodingView.tsx`:
-  - Added `lastSentCodeRef = useRef<string>('')` alongside the existing refs
-  - Modified `handleSend`: guarded code-block insertion with `codeValue !== lastSentCodeRef.current`; updates `lastSentCodeRef.current = codeValue` when code is included
-  - Added `lastSentCodeRef.current = ''` reset in both `handleStartAgain` and `handleStartNewSession` so the first send after a session reset always includes the code
-
-- `frontend/src/views/PairCodingView.test.tsx`:
-  - New describe block `PairCodingView — skip unchanged code` with 3 tests:
-    - `sends code with message when code changed since last send`
-    - `omits code when code unchanged since last send`
-    - `resends code after session reset`
-
-The `lastSentCodeRef` is structured for easy extension by Task 8 (driver history navigation), which will push snapshots into a history list on the same code-change event.
-
-**Tests: 470 frontend passing (3 new)**
-
-## Resizable panels (Task 6)
-
-**Goal**: Replace the fixed 52%/48% left/right split and fixed 180px terminal height with draggable resize handles, persisted to `localStorage`.
-
-**Files changed:**
-
-- `frontend/src/components/ResizeHandle.tsx` — new component; accepts `direction` ('horizontal'|'vertical'), `onResize(delta)` (delta from drag-start origin), and optional `onDragStart` callback (called at mousedown so parents can capture start values); adds/removes `mousemove`/`mouseup` listeners on `window`
-
-- `frontend/src/styles/ResizeHandle.css` — new CSS; `.resize-handle--horizontal` is 5px wide with `ew-resize` cursor; `.resize-handle--vertical` is 5px tall with `ns-resize`; accent colour on hover
-
-- `frontend/src/styles/index.css` — added `@import './ResizeHandle.css'`
-
-- `frontend/src/components/terminal/TerminalPanel.tsx` — added `style?: React.CSSProperties` prop, applied to the `.terminal-panel` div
-
-- `frontend/src/views/MainView.tsx` — added `leftPct`/`termHeight` state (initialised from `localStorage`, fallback 52%/180px); `containerRef` for width measurement; `startLeftPctRef`/`startTermHeightRef` capture values at drag start via `onDragStart`; `handleHorizontalResize` clamps 25–75%, `handleVerticalResize` clamps 80px–50vh; `ResizeHandle` components inserted between code and terminal (vertical) and between left-col and chat panel (horizontal)
-
-- `frontend/src/views/PairCodingView.tsx` — same resize wiring as MainView
-
-- `frontend/src/styles/global.css` — removed `width: 52%` and `border-right` from `.left-col` (now controlled by inline style and ResizeHandle)
-
-- `frontend/src/styles/terminal.css` — removed `height: 180px` from `.terminal-panel` (now controlled by inline style)
-
-**Tests: 477 frontend passing (7 new in ResizeHandle.test.tsx)**

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ResizeHandle } from '../components/ResizeHandle';
-import type { ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
+import type { CodeSnapshot, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { getOrCreateConvId, freshConvId, exerciseWasUpdatedSinceLastSession, getMentorConvId } from '../lib/convId';
 import { getToken, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
-import { CodePanel, EMPTY_CODE_STATE, type CodeState } from '../components/code/CodePanel';
+import { NavigatorCodePanel } from '../components/code/NavigatorCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { MentorButton } from '../components/mentor/MentorButton';
@@ -84,7 +84,7 @@ export function MainView({ routeState }: Props) {
   };
 
   const history = useChatHistory({ peerLabel: 'Student' });
-  const [codeState, setCodeState] = useState<CodeState>(EMPTY_CODE_STATE);
+  const [historyState, setHistoryState] = useState<{ snapshots: CodeSnapshot[]; index: number }>({ snapshots: [], index: -1 });
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
 
@@ -106,29 +106,21 @@ export function MainView({ routeState }: Props) {
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
       case 'history_snapshot':
-        if (msg.conv_id === convId) seedFromHistory(msg.messages);
+        if (msg.conv_id === convId) {
+          seedFromHistory(msg.messages);
+          if (msg.code_history && msg.code_history.length > 0) {
+            setHistoryState({ snapshots: msg.code_history, index: msg.code_history.length - 1 });
+          }
+        }
         break;
       case 'chat_message':
         if (msg.conv_id === convId) appendPeer(msg.sender || 'Student', msg.content, msg.timestamp);
         break;
       case 'code_update':
-        setCodeState((prev) => ({
-          filename: msg.filename,
-          language: msg.language,
-          content: msg.content,
-          oldContent: prev.oldContent,
-          newContent: prev.newContent,
-          hasDiff: false,
-        }));
-        break;
-      case 'diff_update':
-        setCodeState({
-          filename: msg.filename,
-          language: msg.language,
-          content: msg.new_content,
-          oldContent: msg.old_content,
-          newContent: msg.new_content,
-          hasDiff: true,
+        setHistoryState(prev => {
+          const snap: CodeSnapshot = { language: msg.language, content: msg.content, ts: new Date().toISOString() };
+          const snapshots = [...prev.snapshots, snap];
+          return { snapshots, index: snapshots.length - 1 };
         });
         break;
       case 'terminal_output':
@@ -140,7 +132,7 @@ export function MainView({ routeState }: Props) {
         setLastRunAt(null);
         break;
       case 'code_clear':
-        setCodeState(EMPTY_CODE_STATE);
+        setHistoryState({ snapshots: [], index: -1 });
         break;
       case 'system':
         appendSystem(msg.content);
@@ -182,6 +174,12 @@ export function MainView({ routeState }: Props) {
     prevStatus.current = status;
   }, [status, appendSystem]);
 
+  const handleHistoryBack = () =>
+    setHistoryState(prev => ({ ...prev, index: Math.max(0, prev.index - 1) }));
+
+  const handleHistoryForward = () =>
+    setHistoryState(prev => ({ ...prev, index: Math.min(prev.snapshots.length - 1, prev.index + 1) }));
+
   const handleSend = (text: string) => {
     history.appendUser(text);
     send({ type: 'chat_message', conv_id: convId, content: text });
@@ -199,7 +197,7 @@ export function MainView({ routeState }: Props) {
     setConvId(newConvId);
     setExercise(freshEx);
     history.clear();
-    setCodeState(EMPTY_CODE_STATE);
+    setHistoryState({ snapshots: [], index: -1 });
     setTermLines([]);
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
@@ -214,7 +212,7 @@ export function MainView({ routeState }: Props) {
     setExercise(freshEx);
     setShowResetModal(false);
     history.clear();
-    setCodeState(EMPTY_CODE_STATE);
+    setHistoryState({ snapshots: [], index: -1 });
     setTermLines([]);
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
   };
@@ -287,7 +285,12 @@ export function MainView({ routeState }: Props) {
       </TopBar>
       <div className="main" ref={containerRef}>
         <div className="left-col" style={{ width: `${leftPct}%` }}>
-          <CodePanel state={codeState} />
+          <NavigatorCodePanel
+            history={historyState.snapshots}
+            historyIndex={Math.max(0, historyState.index)}
+            onBack={handleHistoryBack}
+            onForward={handleHistoryForward}
+          />
           <ResizeHandle
             direction="vertical"
             onDragStart={() => { startTermHeightRef.current = termHeight; }}

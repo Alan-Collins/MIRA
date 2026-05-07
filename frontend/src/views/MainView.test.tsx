@@ -556,6 +556,55 @@ describe('MainView — description modal', () => {
   });
 });
 
+describe('MainView — code history navigation', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  it('seeds code history from history_snapshot code_history', async () => {
+    await renderMainView();
+    injectMessage(
+      makeHistorySnapshot('office_hours-test-id', [], [
+        { language: 'python', content: 'print("v1")', ts: '2024-01-01T00:00:00Z' },
+        { language: 'python', content: 'print("v2")', ts: '2024-01-01T00:00:01Z' },
+      ])
+    );
+    // With 2 snapshots NavigatorCodePanel renders navigation arrows
+    expect(screen.getByRole('button', { name: /back/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /forward/i })).toBeInTheDocument();
+    // Index starts at last snapshot → label is "Current"
+    expect(screen.getByText('Current')).toBeInTheDocument();
+  });
+
+  it('advances history index on code_update', async () => {
+    await renderMainView();
+    injectMessage(makeCodeUpdate({ language: 'python', content: 'x = 1' }));
+    // Single snapshot → no nav arrows, just "Current" label
+    expect(screen.getByText('Current')).toBeInTheDocument();
+    injectMessage(makeCodeUpdate({ language: 'python', content: 'x = 2' }));
+    // Two snapshots → nav arrows appear
+    expect(screen.getByRole('button', { name: /back/i })).toBeInTheDocument();
+  });
+
+  it('back navigation updates the displayed snapshot label', async () => {
+    const user = userEvent.setup();
+    await renderMainView();
+    injectMessage(
+      makeHistorySnapshot('office_hours-test-id', [], [
+        { language: 'python', content: 'print("v1")', ts: '2024-01-01T00:00:00Z' },
+        { language: 'python', content: 'print("v2")', ts: '2024-01-01T00:00:01Z' },
+      ])
+    );
+    // At index 1 (latest), label is "Current"
+    expect(screen.getByText('Current')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /back/i }));
+    // Navigated to index 0 → label becomes "Step 1 of 2"
+    expect(screen.getByText('Step 1 of 2')).toBeInTheDocument();
+  });
+});
+
 describe('MainView — End Session button', () => {
   beforeEach(() => {
     mockSend.mockClear();

@@ -212,8 +212,8 @@ async def test_code_history_supports_bash_language():
     assert snapshot["code_history"][0]["language"] == "bash"
 
 
-async def test_code_history_empty_for_non_pair_coder_session():
-    """TA office hours sessions must not include code_history."""
+async def test_code_history_empty_for_student_session_without_code():
+    """Student sessions with no JSON-encoded code messages produce an empty code_history."""
     service, repo = _make_service()
     await repo.ensure_session("office_hours-abc", kind="student")
     await repo.append_message("office_hours-abc", "assistant", "Hello student")
@@ -222,6 +222,25 @@ async def test_code_history_empty_for_non_pair_coder_session():
     await service.on_join(conv_id="office_hours-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
     snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
     assert snapshot["code_history"] == []
+
+
+async def test_student_session_populates_code_history():
+    """Student persona sessions should populate code_history from JSON-encoded assistant messages."""
+    service, repo = _make_service()
+    await repo.ensure_session("office_hours-abc", kind="student")
+    await repo.append_message("office_hours-abc", "user", "write something", hidden=True)
+    await repo.append_message("office_hours-abc", "assistant", _nav_reply("print('hello')"))
+    await repo.append_message("office_hours-abc", "user", "change it")
+    await repo.append_message("office_hours-abc", "assistant", _nav_reply("print('world')"))
+
+    ws = FakeWS()
+    await service.on_join(conv_id="office_hours-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
+
+    assert len(snapshot["code_history"]) == 2
+    assert snapshot["code_history"][0]["content"] == "print('hello')"
+    assert snapshot["code_history"][1]["content"] == "print('world')"
+    assert snapshot["code_history"][0]["language"] == "python"
 
 
 async def test_code_history_skips_user_messages():

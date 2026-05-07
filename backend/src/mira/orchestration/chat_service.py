@@ -274,7 +274,7 @@ class ChatService:
         stored = await self._repo.list_messages(conv_id)
 
         code_history: list[CodeSnapshot] = []
-        if kind == "pair_coder":
+        if kind in ("pair_coder", "student"):
             for m in stored:
                 if m.role != "assistant":
                     continue
