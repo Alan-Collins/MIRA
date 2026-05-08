@@ -1,0 +1,219 @@
+"""Tests for manager analytics extraction in the summarization pipeline."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import aiosqlite
+import pytest
+
+from mira.storage.base import Message
+from mira.storage.manager_analytics_repository import ManagerAnalyticsRepository
+from mira.storage.profile_repository import ProfileRepository
+from mira.storage.sqlite import SCHEMA_PATH
+from mira.summarization.summarizer import Summarizer
+
+PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+
+
+@pytest.fixture
+async def conn(tmp_path: Path):
+    async with aiosqlite.connect(tmp_path / "test.sqlite") as db:
+        schema = SCHEMA_PATH.read_text(encoding="utf-8")
+        await db.executescript(schema)
+        await db.execute("ALTER TABLE sessions ADD COLUMN exercise_id INTEGER")
+        await db.execute(
+            "INSERT INTO sessions (conv_id, kind, user_id, exercise_id, created_at) VALUES "
+            "('student-1', 'student', 'alice', 11, '2024-01-01T00:00:00+00:00'),"
+            "('pair-1', 'pair_coder', 'alice', 12, '2024-01-01T00:00:00+00:00'),"
+            "('mentor-standalone-1', 'mentor_standalone', 'alice', NULL, '2024-01-01T00:00:00+00:00'),"
+            "('mentor-1', 'mentor', 'alice', NULL, '2024-01-01T00:00:00+00:00')"
+        )
+        await db.commit()
+        yield db
+
+
+@pytest.fixture
+def profile_repo(conn) -> ProfileRepository:
+    return ProfileRepository(conn)
+
+
+@pytest.fixture
+def manager_repo(conn) -> ManagerAnalyticsRepository:
+    return ManagerAnalyticsRepository(conn)
+
+
+class MockLLM:
+    def __init__(self, responses: list[str]) -> None:
+        self._responses = list(responses)
+        self._index = 0
+        self.calls: list[dict] = []
+
+    async def complete(self, *, system: str, messages: list, **kwargs) -> str:
+        self.calls.append({"system": system, "messages": messages, "kwargs": kwargs})
+        response = self._responses[self._index]
+        self._index += 1
+        return response
+
+
+_MESSAGES = [
+    Message(role="user", content="I still don't get recursion.", ts="t1"),
+    Message(role="assistant", content="Let's work through the base case again.", ts="t2"),
+    Message(role="user", content="I think I can trace it now.", ts="t3"),
+]
+
+_SESSION_SUMMARY = "CONCEPT MAP\nrecursion: [PARTIAL: base case reasoning]"
+_UNIFIED = "CONCEPT MAP\nrecursion: [PARTIAL: unified]"
+_SCREEN_SAFE = '{"is_safe": true, "reason": ""}'
+
+
+def _manager_response(conv_id: str) -> str:
+    return json.dumps(
+        {
+            "exercise_outcome": {
+                "status": "in_progress",
+                "rationale": "The student was still working through the concept.",
+            },
+            "effectiveness": {
+                "rating": "mixed",
+                "rationale": "Some improvement appeared, but the confusion was not fully resolved.",
+            },
+            "difficulty_topics": [
+                {
+                    "topic": "recursion",
+                    "evidence_excerpt": "I still don't get recursion.",
+                }
+            ],
+            "concerns": [
+                {
+                    "category": "self_doubt",
+                    "severity": "medium",
+                    "description": "The student expressed uncertainty about their understanding.",
+                    "evidence_excerpt": "I still don't get recursion.",
+                }
+            ],
+            "engagement_signals": {
+                "level": "mixed",
+                "rationale": "The student stayed engaged but continued to report confusion.",
+            },
+            "concern_flags": [
+                {
+                    "conv_id": conv_id,
+                    "category": "self_doubt",
+                    "severity": "medium",
+                    "description": "The student expressed uncertainty about their understanding.",
+                    "evidence_excerpt": "I still don't get recursion.",
+                }
+            ],
+        }
+    )
+
+
+def _make_summarizer(
+    profile_repo: ProfileRepository,
+    manager_repo: ManagerAnalyticsRepository,
+    responses: list[str],
+) -> tuple[Summarizer, MockLLM]:
+    llm = MockLLM(responses)
+    summarizer = Summarizer(
+        llm=llm,
+        profile_repo=profile_repo,
+        manager_analytics_repo=manager_repo,
+        prompts_dir=PROMPTS_DIR,
+    )
+    return summarizer, llm
+
+
+@pytest.mark.parametrize(
+    ("conv_id", "persona_name", "exercise_id"),
+    [
+        ("student-1", "student", 11),
+        ("pair-1", "pair_coder", 12),
+        ("mentor-standalone-1", "mentor_standalone", None),
+    ],
+)
+async def test_manager_extractor_runs_for_each_eligible_kind(
+    profile_repo: ProfileRepository,
+    manager_repo: ManagerAnalyticsRepository,
+    conv_id: str,
+    persona_name: str,
+    exercise_id: int | None,
+) -> None:
+    summarizer, llm = _make_summarizer(
+        profile_repo,
+        manager_repo,
+        [_SESSION_SUMMARY, _manager_response(conv_id), _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE],
+    )
+
+    await summarizer.run_pipeline(conv_id, "alice", persona_name, _MESSAGES)
+
+    insight = await manager_repo.get_session_insight(conv_id)
+    assert insight is not None
+    assert insight.conv_id == conv_id
+    assert insight.user_id == "alice"
+    assert insight.session_kind == persona_name
+    assert insight.exercise_id == exercise_id
+    assert insight.summary_text == _SESSION_SUMMARY
+    assert insight.difficulty_topics == [
+        {"topic": "recursion", "evidence_excerpt": "I still don't get recursion."}
+    ]
+    assert insight.concerns == [
+        {
+            "category": "self_doubt",
+            "severity": "medium",
+            "description": "The student expressed uncertainty about their understanding.",
+            "evidence_excerpt": "I still don't get recursion.",
+        }
+    ]
+
+    flags = await manager_repo.get_concern_flags(conv_id)
+    assert len(flags) == 1
+    assert flags[0].conv_id == conv_id
+    assert flags[0].exercise_id == exercise_id
+    assert flags[0].evidence_excerpt == "I still don't get recursion."
+
+    manager_call = llm.calls[1]
+    assert manager_call["kwargs"]["label"] == "manager_analytics"
+    assert "output_config" in manager_call["kwargs"]
+    assert manager_call["kwargs"].get("cache", False) is False
+
+
+async def test_concern_flags_persist_conv_id_and_evidence_excerpt(
+    profile_repo: ProfileRepository,
+    manager_repo: ManagerAnalyticsRepository,
+) -> None:
+    summarizer, _ = _make_summarizer(
+        profile_repo,
+        manager_repo,
+        [_SESSION_SUMMARY, _manager_response("student-1"), _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE],
+    )
+
+    await summarizer.run_pipeline("student-1", "alice", "student", _MESSAGES)
+
+    flags = await manager_repo.get_concern_flags("student-1")
+    assert [(flag.conv_id, flag.evidence_excerpt) for flag in flags] == [
+        ("student-1", "I still don't get recursion.")
+    ]
+
+
+async def test_popup_mentor_sessions_do_not_produce_manager_analytics(
+    profile_repo: ProfileRepository,
+    manager_repo: ManagerAnalyticsRepository,
+) -> None:
+    summarizer, llm = _make_summarizer(
+        profile_repo,
+        manager_repo,
+        [_SESSION_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE],
+    )
+
+    await summarizer.run_pipeline("mentor-1", "alice", "mentor", _MESSAGES)
+
+    assert await manager_repo.get_session_insight("mentor-1") is None
+    assert await manager_repo.get_concern_flags("mentor-1") == []
+    assert [call["kwargs"]["label"] for call in llm.calls] == [
+        "summarizer",
+        "screener",
+        "merge_unified",
+        "screener",
+    ]

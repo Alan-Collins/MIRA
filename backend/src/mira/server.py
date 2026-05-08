@@ -36,6 +36,7 @@ from .personas.prompt_loader import PromptLoader
 from .personas.registry import build_default_registry
 from .storage.config_repository import ConfigRepository
 from .storage.exercise_repository import ExerciseRepository
+from .storage.manager_analytics_repository import ManagerAnalyticsRepository
 from .storage.profile_repository import ProfileRepository
 from .storage.sqlite import SqliteRepository
 from .storage.usage_repository import UsageRepository
@@ -65,6 +66,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     exercise_repo = ExerciseRepository(repo._conn)
     config_repo = ConfigRepository(repo._conn)
     profile_repo = ProfileRepository(repo._conn)
+    manager_analytics_repo = ManagerAnalyticsRepository(repo._conn)
     usage_repo = UsageRepository(repo._conn)
 
     llm = AnthropicClient(
@@ -73,7 +75,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config_repo=config_repo,
         usage_repo=usage_repo,
     )
-    summarizer = Summarizer(llm=llm, profile_repo=profile_repo, prompts_dir=settings.prompts_dir)
+    summarizer = Summarizer(
+        llm=llm,
+        profile_repo=profile_repo,
+        manager_analytics_repo=manager_analytics_repo,
+        prompts_dir=settings.prompts_dir,
+    )
 
     try:
         runner = DockerCodeRunner(
@@ -113,6 +120,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.config_repo = config_repo
     app.state.conv_repo = repo
     app.state.profile_repo = profile_repo
+    app.state.manager_analytics_repo = manager_analytics_repo
     app.state.summarizer = summarizer
     app.state.chat_service = chat_service
     app.state.conn_manager = conn_manager
