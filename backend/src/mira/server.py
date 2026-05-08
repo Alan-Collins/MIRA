@@ -28,6 +28,8 @@ from .execution.docker_runner import DockerCodeRunner
 from .exercise.routes import router as exercise_router
 from .llm.anthropic_client import AnthropicClient
 from .logging_setup import configure_logging
+from .manager.analytics_routes import router as manager_analytics_router
+from .manager.analytics_service import ManagerAnalyticsService
 from .manager.config_routes import router as manager_config_router
 from .manager.stats_routes import router as manager_stats_router
 from .manager.user_routes import router as manager_user_router
@@ -111,6 +113,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         profile_repo=profile_repo,
         user_repo=user_repo,
     )
+    manager_analytics_service = ManagerAnalyticsService(
+        repo=repo,
+        manager_analytics_repo=manager_analytics_repo,
+        profile_repo=profile_repo,
+    )
     ws_handler = WSHandler(chat_service=chat_service, conn_manager=conn_manager)
 
     app.state.settings = settings
@@ -121,6 +128,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.conv_repo = repo
     app.state.profile_repo = profile_repo
     app.state.manager_analytics_repo = manager_analytics_repo
+    app.state.manager_analytics_service = manager_analytics_service
     app.state.summarizer = summarizer
     app.state.chat_service = chat_service
     app.state.conn_manager = conn_manager
@@ -153,6 +161,7 @@ def create_app() -> FastAPI:
     app.include_router(manager_config_router)
     app.include_router(manager_stats_router)
     app.include_router(manager_user_router)
+    app.include_router(manager_analytics_router)
 
     if FRONTEND_DIST.is_dir():
         app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
