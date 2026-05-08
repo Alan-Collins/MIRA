@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { EvidenceModal } from '../components/manager/EvidenceModal';
 import { getToken } from '../lib/auth';
+import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
 import { navigate } from '../lib/navigate';
 import { HourlyActiveBar } from '../components/charts/HourlyActiveBar';
 
@@ -32,7 +34,7 @@ type UserDetailResponse = {
 };
 type HourlyStat = { hour: number; unique_users: number };
 type UserRecord = { id: number; username: string; role: string };
-type DetailTab = 'sessions' | 'profile' | 'tokens';
+type DetailTab = 'overview' | 'sessions' | 'profile' | 'tokens';
 type CustomExerciseItem = {
   exercise_id: number;
   created_at: string;
@@ -48,6 +50,103 @@ type CustomExerciseItem = {
   focus: string | null;
   starter_code: string | null;
 };
+type OverviewTopic = {
+  topic: string;
+  session_count: number;
+  user_count: number;
+  evidence_excerpt: string | null;
+  evidence_link: string | null;
+};
+type RepeatMentorUser = {
+  user_id: string;
+  username: string | null;
+  preferred_name: string | null;
+  mentor_session_count: number;
+  evidence_link: string | null;
+};
+type HighAbandonmentExercise = {
+  exercise_id: number;
+  title: string | null;
+  abandoned_count: number;
+  completed_count: number;
+  insufficient_evidence_count: number;
+  evidence_link: string | null;
+};
+type PersistentConfusionCase = {
+  user_id: string;
+  username: string | null;
+  preferred_name: string | null;
+  exercise_id: number;
+  exercise_title: string | null;
+  topics: string[];
+  summary_link: string | null;
+  profile_link: string | null;
+};
+type AnalyticsOverview = {
+  totals: {
+    session_count: number;
+    student_count: number;
+    exercise_count: number;
+    concern_count: number;
+  };
+  most_missed_topics: OverviewTopic[];
+  high_repeat_mentor_users: RepeatMentorUser[];
+  high_abandonment_exercises: HighAbandonmentExercise[];
+  completed_followed_by_persistent_confusion: PersistentConfusionCase[];
+};
+type ConcernItem = {
+  id: number;
+  user_id: string;
+  username: string | null;
+  preferred_name: string | null;
+  conv_id: string;
+  exercise_id: number | null;
+  exercise_title: string | null;
+  category: string;
+  severity: string;
+  description: string;
+  evidence_excerpt: string;
+  summary_text: string | null;
+  evidence_link: string | null;
+};
+type ExerciseStudentItem = {
+  user_id: string;
+  username: string | null;
+  preferred_name: string | null;
+  latest_status: string;
+  latest_effectiveness: string | null;
+  difficulty_topics: string[];
+  persistent_confusion: boolean;
+  evidence_link: string | null;
+};
+type ExerciseDetailResponse = {
+  exercise_id: number;
+  title: string;
+  description: string | null;
+  outcome_counts: Record<string, number>;
+  most_missed_topics: OverviewTopic[];
+  students: ExerciseStudentItem[];
+};
+type StudentExerciseItem = {
+  exercise_id: number;
+  title: string | null;
+  latest_status: string;
+  latest_effectiveness: string | null;
+  difficulty_topics: string[];
+  persistent_confusion: boolean;
+  evidence_link: string | null;
+};
+type StudentAnalyticsResponse = {
+  user_id: string;
+  username: string;
+  preferred_name: string | null;
+  profile_text: string | null;
+  mentor_session_count: number;
+  high_repeat_mentor: boolean;
+  most_missed_topics: OverviewTopic[];
+  exercises: StudentExerciseItem[];
+  completed_followed_by_persistent_confusion: PersistentConfusionCase[];
+};
 
 function authHeaders(): Record<string, string> {
   return { Authorization: `Bearer ${getToken()}` };
@@ -56,6 +155,23 @@ function authHeaders(): Record<string, string> {
 function formatDate(iso: string | null): string {
   if (!iso) return '—';
   return new Date(iso).toLocaleDateString();
+}
+
+function formatEffectiveness(value: string | null): string {
+  if (!value) return '—';
+  return value.replaceAll('_', ' ');
+}
+
+function displayUserName(
+  user: { username?: string | null; preferred_name?: string | null; user_id?: string | null } | null,
+): string {
+  if (!user) return 'Unknown student';
+  return user.preferred_name || user.username || (user.user_id ? `user ${user.user_id}` : 'Unknown student');
+}
+
+function renderEvidenceAnchor(label: string, href: string | null) {
+  if (!href) return '—';
+  return <a href={href}>{label}</a>;
 }
 
 export function ReportingView() {
@@ -67,13 +183,20 @@ export function ReportingView() {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [detail, setDetail] = useState<UserDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [detailTab, setDetailTab] = useState<DetailTab>('sessions');
-  const [profileText, setProfileText] = useState<string | null | undefined>(undefined);
-  const [profileLoading, setProfileLoading] = useState(false);
+  const [detailTab, setDetailTab] = useState<DetailTab>('overview');
+  const [analyticsOverview, setAnalyticsOverview] = useState<AnalyticsOverview | null>(null);
+  const [concerns, setConcerns] = useState<ConcernItem[]>([]);
+  const [studentAnalytics, setStudentAnalytics] = useState<StudentAnalyticsResponse | null>(null);
+  const [studentAnalyticsLoading, setStudentAnalyticsLoading] = useState(false);
   const [tokenDetail, setTokenDetail] = useState<ModelTokenStat[] | null>(null);
   const [customExercises, setCustomExercises] = useState<CustomExerciseItem[]>([]);
   const [selectedExercise, setSelectedExercise] = useState<CustomExerciseItem | null>(null);
   const [hourlyActive, setHourlyActive] = useState<HourlyStat[]>([]);
+  const [selectedAnalyticsExerciseId, setSelectedAnalyticsExerciseId] = useState<number | null>(null);
+  const [selectedAnalyticsExercise, setSelectedAnalyticsExercise] =
+    useState<ExerciseDetailResponse | null>(null);
+  const [analyticsExerciseLoading, setAnalyticsExerciseLoading] = useState(false);
+  const [evidenceTarget, setEvidenceTarget] = useState<EvidenceLinkTarget | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -81,13 +204,17 @@ export function ReportingView() {
       fetch('/manager/users', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/exercises/custom-report', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/manager/stats/hourly-active', { headers: authHeaders() }).then((r) => r.json()),
+      fetch('/manager/analytics/overview', { headers: authHeaders() }).then((r) => r.json()),
+      fetch('/manager/analytics/concerns', { headers: authHeaders() }).then((r) => r.json()),
     ])
-      .then(([summary, usersData, customData, hourlyData]) => {
+      .then(([summary, usersData, customData, hourlyData, overviewData, concernsData]) => {
         setByKind(summary.by_kind ?? []);
         setByUser(summary.by_user ?? []);
         setUsers(usersData);
         setCustomExercises(Array.isArray(customData) ? customData : []);
         setHourlyActive(Array.isArray(hourlyData) ? hourlyData : []);
+        setAnalyticsOverview(overviewData);
+        setConcerns(Array.isArray(concernsData.items) ? concernsData.items : []);
         setLoading(false);
       })
       .catch((e: Error) => {
@@ -96,44 +223,55 @@ export function ReportingView() {
       });
   }, []);
 
+  async function loadAnalyticsExercise(exerciseId: number) {
+    setSelectedAnalyticsExerciseId(exerciseId);
+    setAnalyticsExerciseLoading(true);
+    try {
+      const resp = await fetch(`/manager/analytics/exercises/${exerciseId}`, { headers: authHeaders() });
+      const data: ExerciseDetailResponse = await resp.json();
+      setSelectedAnalyticsExercise(data);
+    } catch {
+      setError('Failed to load exercise analytics');
+      setSelectedAnalyticsExercise(null);
+    } finally {
+      setAnalyticsExerciseLoading(false);
+    }
+  }
+
   async function handleUserClick(stat: UserStat) {
     if (selectedUserId === stat.user_id) {
       setSelectedUserId(null);
       setDetail(null);
-      setDetailTab('sessions');
-      setProfileText(undefined);
+      setStudentAnalytics(null);
+      setDetailTab('overview');
       return;
     }
     setSelectedUserId(stat.user_id);
-    setDetailTab('sessions');
-    setProfileText(undefined);
+    setDetailTab('overview');
     setTokenDetail(null);
     setDetailLoading(true);
+    setStudentAnalyticsLoading(true);
     try {
-      const resp = await fetch(`/manager/stats/user/${stat.user_id}`, { headers: authHeaders() });
-      const data: UserDetailResponse = await resp.json();
-      setDetail(data);
+      const [detailResp, analyticsResp] = await Promise.all([
+        fetch(`/manager/stats/user/${stat.user_id}`, { headers: authHeaders() }),
+        fetch(`/manager/analytics/students/${stat.user_id}`, { headers: authHeaders() }),
+      ]);
+      const detailData: UserDetailResponse = await detailResp.json();
+      const analyticsData: StudentAnalyticsResponse = await analyticsResp.json();
+      setDetail(detailData);
+      setStudentAnalytics(analyticsData);
     } catch {
       setError('Failed to load user detail');
+      setDetail(null);
+      setStudentAnalytics(null);
     } finally {
       setDetailLoading(false);
+      setStudentAnalyticsLoading(false);
     }
   }
 
-  async function handleTabChange(tab: DetailTab, userId: string) {
+  function handleTabChange(tab: DetailTab) {
     setDetailTab(tab);
-    if (tab === 'profile' && profileText === undefined) {
-      setProfileLoading(true);
-      try {
-        const resp = await fetch(`/manager/users/${userId}/profile`, { headers: authHeaders() });
-        const data: { profile_text: string | null } = await resp.json();
-        setProfileText(data.profile_text);
-      } catch {
-        setProfileText(null);
-      } finally {
-        setProfileLoading(false);
-      }
-    }
   }
 
   async function handleTokenTabClick(userId: string) {
@@ -141,20 +279,41 @@ export function ReportingView() {
     if (tokenDetail !== null) return;
     const data = await fetch(
       `/manager/stats/user/${userId}/tokens`,
-      { headers: authHeaders() }
-    ).then(r => r.json());
+      { headers: authHeaders() },
+    ).then((r) => r.json());
     setTokenDetail(data);
   }
 
   function usernameFor(userId: string): string {
-    const u = users.find((u) => String(u.id) === userId);
+    const u = users.find((item) => String(item.id) === userId);
     return u ? u.username : `user ${userId}`;
+  }
+
+  function handleEvidenceClick(event: React.MouseEvent<HTMLElement>) {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const anchor = target.closest('a');
+    const href = anchor?.getAttribute('href');
+    if (!href) return;
+    const parsed = parseEvidenceLinkHref(href);
+    if (!parsed) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setEvidenceTarget(parsed);
   }
 
   if (loading) return <div className="loading">Loading…</div>;
 
   return (
     <div className="reporting-view">
+      {evidenceTarget && (
+        <EvidenceModal
+          convId={evidenceTarget.convId}
+          userId={evidenceTarget.userId}
+          initialTab={evidenceTarget.tab}
+          onClose={() => setEvidenceTarget(null)}
+        />
+      )}
       <header>
         <h1>Reporting &amp; Statistics</h1>
         <button className="btn-secondary" onClick={() => navigate('manager-home')}>
@@ -162,10 +321,228 @@ export function ReportingView() {
         </button>
       </header>
 
-      <main>
+      <main onClick={handleEvidenceClick}>
         {error && <p className="alert alert--error">{error}</p>}
 
-        {hourlyActive.some(d => d.unique_users > 0) && (
+        {analyticsOverview && (
+          <section className="reporting-section">
+            <h2>Manager Analytics Overview</h2>
+            <p>
+              {analyticsOverview.totals.student_count} students across{' '}
+              {analyticsOverview.totals.exercise_count} exercises and{' '}
+              {analyticsOverview.totals.session_count} analyzed sessions.
+            </p>
+            <p>{analyticsOverview.totals.concern_count} evidence-backed concern flags are currently open.</p>
+
+            <h3>Most Missed Topics</h3>
+            <table className="reporting-table">
+              <thead>
+                <tr>
+                  <th>Topic</th>
+                  <th>Sessions</th>
+                  <th>Students</th>
+                  <th>Evidence</th>
+                </tr>
+              </thead>
+              <tbody>
+                {analyticsOverview.most_missed_topics.map((item) => (
+                  <tr key={item.topic}>
+                    <td>{item.topic}</td>
+                    <td>{item.session_count}</td>
+                    <td>{item.user_count}</td>
+                    <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
+                  </tr>
+                ))}
+                {analyticsOverview.most_missed_topics.length === 0 && (
+                  <tr>
+                    <td colSpan={4}>No missed-topic analytics yet.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+
+            <h3>High Repeat Mentor Usage</h3>
+            <table className="reporting-table">
+              <thead>
+                <tr>
+                  <th>Student</th>
+                  <th>Mentor Sessions</th>
+                  <th>Evidence</th>
+                </tr>
+              </thead>
+              <tbody>
+                {analyticsOverview.high_repeat_mentor_users.map((item) => (
+                  <tr key={item.user_id}>
+                    <td>{displayUserName(item)}</td>
+                    <td>{item.mentor_session_count}</td>
+                    <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
+                  </tr>
+                ))}
+                {analyticsOverview.high_repeat_mentor_users.length === 0 && (
+                  <tr>
+                    <td colSpan={3}>No high-repeat mentor usage detected.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </section>
+        )}
+
+        <section className="reporting-section">
+          <h2>Concern Inbox</h2>
+          <table className="reporting-table">
+            <thead>
+              <tr>
+                <th>Student</th>
+                <th>Exercise</th>
+                <th>Category</th>
+                <th>Severity</th>
+                <th>Concern</th>
+                <th>Evidence</th>
+              </tr>
+            </thead>
+            <tbody>
+              {concerns.map((item) => (
+                <tr key={item.id}>
+                  <td>{displayUserName(item)}</td>
+                  <td>{item.exercise_title ?? '—'}</td>
+                  <td>{item.category}</td>
+                  <td>{item.severity}</td>
+                  <td>{item.description}</td>
+                  <td>{renderEvidenceAnchor('Transcript', item.evidence_link)}</td>
+                </tr>
+              ))}
+              {concerns.length === 0 && (
+                <tr>
+                  <td colSpan={6}>No evidence-backed concerns.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </section>
+
+        {analyticsOverview && (
+          <section className="reporting-section">
+            <h2>Exercise Outcomes &amp; Effectiveness</h2>
+
+            <h3>High Abandonment Exercises</h3>
+            <table className="reporting-table">
+              <thead>
+                <tr>
+                  <th>Exercise</th>
+                  <th>Abandoned</th>
+                  <th>Completed</th>
+                  <th>Insufficient Evidence</th>
+                  <th>Evidence</th>
+                </tr>
+              </thead>
+              <tbody>
+                {analyticsOverview.high_abandonment_exercises.map((item) => (
+                  <tr
+                    key={item.exercise_id}
+                    className={`reporting-row reporting-row--clickable ${
+                      selectedAnalyticsExerciseId === item.exercise_id ? 'reporting-row--selected' : ''
+                    }`}
+                    onClick={() => void loadAnalyticsExercise(item.exercise_id)}
+                  >
+                    <td>{item.title ?? `Exercise ${item.exercise_id}`}</td>
+                    <td>{item.abandoned_count}</td>
+                    <td>{item.completed_count}</td>
+                    <td>{item.insufficient_evidence_count}</td>
+                    <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
+                  </tr>
+                ))}
+                {analyticsOverview.high_abandonment_exercises.length === 0 && (
+                  <tr>
+                    <td colSpan={5}>No abandonment patterns detected.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+
+            <h3>Completed Then Still Confused</h3>
+            <table className="reporting-table">
+              <thead>
+                <tr>
+                  <th>Student</th>
+                  <th>Exercise</th>
+                  <th>Persistent Topics</th>
+                  <th>Evidence</th>
+                </tr>
+              </thead>
+              <tbody>
+                {analyticsOverview.completed_followed_by_persistent_confusion.map((item) => (
+                  <tr key={`${item.user_id}-${item.exercise_id}`}>
+                    <td>{displayUserName(item)}</td>
+                    <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
+                    <td>{item.topics.join(', ') || '—'}</td>
+                    <td>
+                      {renderEvidenceAnchor('Summary', item.summary_link)}
+                      {' | '}
+                      {renderEvidenceAnchor('Profile', item.profile_link)}
+                    </td>
+                  </tr>
+                ))}
+                {analyticsOverview.completed_followed_by_persistent_confusion.length === 0 && (
+                  <tr>
+                    <td colSpan={4}>No persistent-confusion cases found.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+
+            {selectedAnalyticsExerciseId && (
+              <div className="custom-exercise-detail">
+                <h3>Exercise Detail</h3>
+                {analyticsExerciseLoading ? (
+                  <p>Loading exercise analytics…</p>
+                ) : selectedAnalyticsExercise ? (
+                  <>
+                    <h4>{selectedAnalyticsExercise.title}</h4>
+                    {selectedAnalyticsExercise.description && <p>{selectedAnalyticsExercise.description}</p>}
+                    <p>
+                      Completed: {selectedAnalyticsExercise.outcome_counts.completed ?? 0}
+                      {' | '}
+                      Abandoned: {selectedAnalyticsExercise.outcome_counts.abandoned ?? 0}
+                      {' | '}
+                      Insufficient evidence: {selectedAnalyticsExercise.outcome_counts.insufficient_evidence ?? 0}
+                      {' | '}
+                      In progress: {selectedAnalyticsExercise.outcome_counts.in_progress ?? 0}
+                    </p>
+                    <table className="reporting-table">
+                      <thead>
+                        <tr>
+                          <th>Student</th>
+                          <th>Status</th>
+                          <th>Effectiveness</th>
+                          <th>Difficulty Topics</th>
+                          <th>Persistent Confusion</th>
+                          <th>Evidence</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedAnalyticsExercise.students.map((item) => (
+                          <tr key={item.user_id}>
+                            <td>{displayUserName(item)}</td>
+                            <td>{item.latest_status}</td>
+                            <td>{formatEffectiveness(item.latest_effectiveness)}</td>
+                            <td>{item.difficulty_topics.join(', ') || '—'}</td>
+                            <td>{item.persistent_confusion ? 'Yes' : 'No'}</td>
+                            <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </>
+                ) : (
+                  <p>No exercise analytics available.</p>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {hourlyActive.some((item) => item.unique_users > 0) && (
           <section className="reporting-section">
             <h2 className="reporting-section-title">Active Users by Hour (UTC)</h2>
             <HourlyActiveBar data={hourlyActive} />
@@ -216,8 +593,14 @@ export function ReportingView() {
               {customExercises.map((row) => (
                 <React.Fragment key={row.exercise_id}>
                   <tr
-                    className={`reporting-row reporting-row--clickable ${selectedExercise?.exercise_id === row.exercise_id ? 'reporting-row--selected' : ''}`}
-                    onClick={() => setSelectedExercise(selectedExercise?.exercise_id === row.exercise_id ? null : row)}
+                    className={`reporting-row reporting-row--clickable ${
+                      selectedExercise?.exercise_id === row.exercise_id ? 'reporting-row--selected' : ''
+                    }`}
+                    onClick={() =>
+                      setSelectedExercise(
+                        selectedExercise?.exercise_id === row.exercise_id ? null : row,
+                      )
+                    }
                   >
                     <td>{formatDate(row.created_at)}</td>
                     <td>{row.kind === 'ta_office_hours' ? 'TA Office Hours' : 'Pair Coding'}</td>
@@ -231,7 +614,11 @@ export function ReportingView() {
                       <td colSpan={6}>
                         <div className="custom-exercise-detail">
                           <h4>{row.title}</h4>
-                          {row.description && <p><strong>Description:</strong> {row.description}</p>}
+                          {row.description && (
+                            <p>
+                              <strong>Description:</strong> {row.description}
+                            </p>
+                          )}
                           {row.topics && (
                             <div>
                               <strong>Topics:</strong>
@@ -244,7 +631,11 @@ export function ReportingView() {
                               <pre className="profile-text">{row.manager_prompt}</pre>
                             </div>
                           )}
-                          {row.focus && <p><strong>Interaction focus:</strong> {row.focus}</p>}
+                          {row.focus && (
+                            <p>
+                              <strong>Interaction focus:</strong> {row.focus}
+                            </p>
+                          )}
                           {row.starter_code && (
                             <div>
                               <strong>Starter code:</strong>
@@ -258,7 +649,9 @@ export function ReportingView() {
                 </React.Fragment>
               ))}
               {customExercises.length === 0 && (
-                <tr><td colSpan={6}>No custom exercises yet.</td></tr>
+                <tr>
+                  <td colSpan={6}>No custom exercises yet.</td>
+                </tr>
               )}
             </tbody>
           </table>
@@ -282,8 +675,10 @@ export function ReportingView() {
               {byUser.map((row) => (
                 <React.Fragment key={row.user_id}>
                   <tr
-                    className={`reporting-row reporting-row--clickable ${selectedUserId === row.user_id ? 'reporting-row--selected' : ''}`}
-                    onClick={() => handleUserClick(row)}
+                    className={`reporting-row reporting-row--clickable ${
+                      selectedUserId === row.user_id ? 'reporting-row--selected' : ''
+                    }`}
+                    onClick={() => void handleUserClick(row)}
                   >
                     <td>{usernameFor(row.user_id)}</td>
                     <td>{row.total_sessions}</td>
@@ -298,18 +693,102 @@ export function ReportingView() {
                       <td colSpan={7}>
                         <div className="detail-tabs">
                           <button
+                            className={`detail-tab${detailTab === 'overview' ? ' detail-tab--active' : ''}`}
+                            onClick={() => handleTabChange('overview')}
+                          >
+                            Analytics
+                          </button>
+                          <button
                             className={`detail-tab${detailTab === 'sessions' ? ' detail-tab--active' : ''}`}
-                            onClick={() => handleTabChange('sessions', row.user_id)}
-                          >Sessions</button>
+                            onClick={() => handleTabChange('sessions')}
+                          >
+                            Sessions
+                          </button>
                           <button
                             className={`detail-tab${detailTab === 'profile' ? ' detail-tab--active' : ''}`}
-                            onClick={() => handleTabChange('profile', row.user_id)}
-                          >Learning Profile</button>
+                            onClick={() => handleTabChange('profile')}
+                          >
+                            Learning Profile
+                          </button>
                           <button
                             className={`detail-tab${detailTab === 'tokens' ? ' detail-tab--active' : ''}`}
-                            onClick={() => handleTokenTabClick(row.user_id)}
-                          >Tokens</button>
+                            onClick={() => void handleTokenTabClick(row.user_id)}
+                          >
+                            Tokens
+                          </button>
                         </div>
+                        {detailTab === 'overview' && (
+                          studentAnalyticsLoading ? (
+                            <p>Loading…</p>
+                          ) : studentAnalytics ? (
+                            <div className="custom-exercise-detail">
+                              <p>
+                                {displayUserName(studentAnalytics)} has {studentAnalytics.mentor_session_count} mentor
+                                sessions. High repeat mentor usage:{' '}
+                                {studentAnalytics.high_repeat_mentor ? 'Yes' : 'No'}.
+                              </p>
+                              <h4>Exercise Analytics</h4>
+                              <table className="reporting-table">
+                                <thead>
+                                  <tr>
+                                    <th>Exercise</th>
+                                    <th>Status</th>
+                                    <th>Effectiveness</th>
+                                    <th>Difficulty Topics</th>
+                                    <th>Persistent Confusion</th>
+                                    <th>Evidence</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {studentAnalytics.exercises.map((item) => (
+                                    <tr key={item.exercise_id}>
+                                      <td>{item.title ?? `Exercise ${item.exercise_id}`}</td>
+                                      <td>{item.latest_status}</td>
+                                      <td>{formatEffectiveness(item.latest_effectiveness)}</td>
+                                      <td>{item.difficulty_topics.join(', ') || '—'}</td>
+                                      <td>{item.persistent_confusion ? 'Yes' : 'No'}</td>
+                                      <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
+                                    </tr>
+                                  ))}
+                                  {studentAnalytics.exercises.length === 0 && (
+                                    <tr>
+                                      <td colSpan={6}>No exercise analytics for this student yet.</td>
+                                    </tr>
+                                  )}
+                                </tbody>
+                              </table>
+                              {studentAnalytics.completed_followed_by_persistent_confusion.length > 0 && (
+                                <>
+                                  <h4>Completed Then Still Confused</h4>
+                                  <table className="reporting-table">
+                                    <thead>
+                                      <tr>
+                                        <th>Exercise</th>
+                                        <th>Topics</th>
+                                        <th>Evidence</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {studentAnalytics.completed_followed_by_persistent_confusion.map((item) => (
+                                        <tr key={`${item.user_id}-${item.exercise_id}`}>
+                                          <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
+                                          <td>{item.topics.join(', ') || '—'}</td>
+                                          <td>
+                                            {renderEvidenceAnchor('Summary', item.summary_link)}
+                                            {' | '}
+                                            {renderEvidenceAnchor('Profile', item.profile_link)}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </>
+                              )}
+                            </div>
+                          ) : (
+                            <p>No student analytics available.</p>
+                          )
+                        )}
                         {detailTab === 'sessions' && (
                           detailLoading ? (
                             <p>Loading…</p>
@@ -324,12 +803,12 @@ export function ReportingView() {
                                 </tr>
                               </thead>
                               <tbody>
-                                {detail.sessions.map((s) => (
-                                  <tr key={s.conv_id}>
-                                    <td>{s.conv_id}</td>
-                                    <td>{s.kind}</td>
-                                    <td>{formatDate(s.created_at)}</td>
-                                    <td>{s.message_count}</td>
+                                {detail.sessions.map((item) => (
+                                  <tr key={item.conv_id}>
+                                    <td>{item.conv_id}</td>
+                                    <td>{item.kind}</td>
+                                    <td>{formatDate(item.created_at)}</td>
+                                    <td>{item.message_count}</td>
                                   </tr>
                                 ))}
                               </tbody>
@@ -337,10 +816,10 @@ export function ReportingView() {
                           ) : null
                         )}
                         {detailTab === 'profile' && (
-                          profileLoading ? (
+                          studentAnalyticsLoading ? (
                             <p>Loading…</p>
-                          ) : profileText ? (
-                            <pre className="profile-text">{profileText}</pre>
+                          ) : studentAnalytics?.profile_text ? (
+                            <pre className="profile-text">{studentAnalytics.profile_text}</pre>
                           ) : (
                             <p>No profile yet.</p>
                           )
@@ -363,13 +842,13 @@ export function ReportingView() {
                                   </tr>
                                 </thead>
                                 <tbody>
-                                  {tokenDetail.map(r => (
-                                    <tr key={r.model}>
-                                      <td>{r.model || '(unknown)'}</td>
-                                      <td>{r.input_tokens.toLocaleString()}</td>
-                                      <td>{r.output_tokens.toLocaleString()}</td>
-                                      <td>{r.cache_read_tokens.toLocaleString()}</td>
-                                      <td>{r.cache_creation_tokens.toLocaleString()}</td>
+                                  {tokenDetail.map((item) => (
+                                    <tr key={item.model}>
+                                      <td>{item.model || '(unknown)'}</td>
+                                      <td>{item.input_tokens.toLocaleString()}</td>
+                                      <td>{item.output_tokens.toLocaleString()}</td>
+                                      <td>{item.cache_read_tokens.toLocaleString()}</td>
+                                      <td>{item.cache_creation_tokens.toLocaleString()}</td>
                                     </tr>
                                   ))}
                                 </tbody>

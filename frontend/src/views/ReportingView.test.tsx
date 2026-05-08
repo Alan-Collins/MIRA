@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const mockNavigate = vi.fn();
@@ -10,7 +10,11 @@ const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
 
 function makeResponse(body: unknown, ok = true): Promise<Response> {
-  return Promise.resolve({ ok, status: ok ? 200 : 401, json: () => Promise.resolve(body) } as Response);
+  return Promise.resolve({
+    ok,
+    status: ok ? 200 : 500,
+    json: () => Promise.resolve(body),
+  } as Response);
 }
 
 const SUMMARY_RESPONSE = {
@@ -19,8 +23,26 @@ const SUMMARY_RESPONSE = {
     { kind: 'pair_coder', session_count: 1, message_count: 4 },
   ],
   by_user: [
-    { user_id: '2', total_sessions: 3, total_messages: 12, last_active: '2024-03-01T10:00:00Z', input_tokens: 1000, output_tokens: 500, cache_read_tokens: 200 },
-    { user_id: '3', total_sessions: 1, total_messages: 2, last_active: '2024-02-15T08:00:00Z', input_tokens: 300, output_tokens: 150, cache_read_tokens: 0 },
+    {
+      user_id: '2',
+      total_sessions: 3,
+      total_messages: 12,
+      last_active: '2024-03-01T10:00:00Z',
+      input_tokens: 1000,
+      output_tokens: 500,
+      cache_read_tokens: 200,
+      cache_creation_tokens: 50,
+    },
+    {
+      user_id: '3',
+      total_sessions: 1,
+      total_messages: 2,
+      last_active: '2024-02-15T08:00:00Z',
+      input_tokens: 300,
+      output_tokens: 150,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+    },
   ],
 };
 
@@ -28,6 +50,75 @@ const USERS_RESPONSE = [
   { id: 2, username: 'alice', role: 'user', created_at: '2024-01-01T00:00:00Z' },
   { id: 3, username: 'bob', role: 'user', created_at: '2024-01-02T00:00:00Z' },
 ];
+
+const OVERVIEW_RESPONSE = {
+  totals: {
+    session_count: 6,
+    student_count: 2,
+    exercise_count: 2,
+    concern_count: 1,
+  },
+  most_missed_topics: [
+    {
+      topic: 'loops',
+      session_count: 4,
+      user_count: 1,
+      evidence_excerpt: 'loop tracing confusion',
+      evidence_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=summary',
+    },
+  ],
+  high_repeat_mentor_users: [
+    {
+      user_id: '2',
+      username: 'alice',
+      preferred_name: 'Alice',
+      mentor_session_count: 3,
+      evidence_link: 'mira://evidence?conv_id=mentor-repeat-3&user_id=2&tab=summary',
+    },
+  ],
+  high_abandonment_exercises: [
+    {
+      exercise_id: 11,
+      title: 'Recursion Rescue',
+      abandoned_count: 1,
+      completed_count: 0,
+      insufficient_evidence_count: 1,
+      evidence_link: 'mira://evidence?conv_id=student-abandon-1&user_id=3&tab=summary',
+    },
+  ],
+  completed_followed_by_persistent_confusion: [
+    {
+      user_id: '2',
+      username: 'alice',
+      preferred_name: 'Alice',
+      exercise_id: 10,
+      exercise_title: 'Loop Drill',
+      topics: ['loops'],
+      summary_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=summary',
+      profile_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=profile',
+    },
+  ],
+};
+
+const CONCERNS_RESPONSE = {
+  items: [
+    {
+      id: 1,
+      user_id: '3',
+      username: 'bob',
+      preferred_name: 'Bobby',
+      conv_id: 'student-abandon-1',
+      exercise_id: 11,
+      exercise_title: 'Recursion Rescue',
+      category: 'stress',
+      severity: 'high',
+      description: 'Repeatedly expressed panic about recursion.',
+      evidence_excerpt: 'I still do not get recursion.',
+      summary_text: 'Student abandoned after repeated confusion.',
+      evidence_link: 'mira://evidence?conv_id=student-abandon-1&user_id=3&tab=transcript',
+    },
+  ],
+};
 
 const USER_DETAIL_RESPONSE = {
   user_id: '2',
@@ -42,90 +133,244 @@ const USER_DETAIL_RESPONSE = {
   ],
 };
 
+const STUDENT_ANALYTICS_RESPONSE = {
+  user_id: '2',
+  username: 'alice',
+  preferred_name: 'Alice',
+  profile_text: 'Alice still shows persistent confusion about loops.',
+  mentor_session_count: 3,
+  high_repeat_mentor: true,
+  most_missed_topics: [
+    {
+      topic: 'loops',
+      session_count: 4,
+      user_count: 1,
+      evidence_excerpt: 'loop tracing confusion',
+      evidence_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=summary',
+    },
+  ],
+  exercises: [
+    {
+      exercise_id: 10,
+      title: 'Loop Drill',
+      latest_status: 'completed',
+      latest_effectiveness: 'mixed',
+      difficulty_topics: ['loops'],
+      persistent_confusion: true,
+      evidence_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=summary',
+    },
+    {
+      exercise_id: 11,
+      title: 'Recursion Rescue',
+      latest_status: 'insufficient_evidence',
+      latest_effectiveness: null,
+      difficulty_topics: [],
+      persistent_confusion: false,
+      evidence_link: 'mira://evidence?conv_id=student-insufficient-1&user_id=2&tab=summary',
+    },
+  ],
+  completed_followed_by_persistent_confusion: [
+    {
+      user_id: '2',
+      username: 'alice',
+      preferred_name: 'Alice',
+      exercise_id: 10,
+      exercise_title: 'Loop Drill',
+      topics: ['loops'],
+      summary_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=summary',
+      profile_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=profile',
+    },
+  ],
+};
+
+const EXERCISE_DETAIL_RESPONSE = {
+  exercise_id: 11,
+  title: 'Recursion Rescue',
+  description: 'A recursion practice exercise.',
+  outcome_counts: {
+    completed: 0,
+    abandoned: 1,
+    insufficient_evidence: 1,
+    in_progress: 0,
+    not_applicable: 0,
+  },
+  most_missed_topics: [
+    {
+      topic: 'recursion',
+      session_count: 2,
+      user_count: 2,
+      evidence_excerpt: 'recursion stack confusion',
+      evidence_link: 'mira://evidence?conv_id=student-abandon-1&user_id=3&tab=summary',
+    },
+  ],
+  students: [
+    {
+      user_id: '3',
+      username: 'bob',
+      preferred_name: 'Bobby',
+      latest_status: 'abandoned',
+      latest_effectiveness: 'low',
+      difficulty_topics: ['recursion'],
+      persistent_confusion: false,
+      evidence_link: 'mira://evidence?conv_id=student-abandon-1&user_id=3&tab=summary',
+    },
+    {
+      user_id: '2',
+      username: 'alice',
+      preferred_name: 'Alice',
+      latest_status: 'insufficient_evidence',
+      latest_effectiveness: null,
+      difficulty_topics: [],
+      persistent_confusion: false,
+      evidence_link: 'mira://evidence?conv_id=student-insufficient-1&user_id=2&tab=summary',
+    },
+  ],
+};
+
+const EVIDENCE_RESPONSE = {
+  conv_id: 'student-abandon-1',
+  user_id: '3',
+  exercise_id: 11,
+  session_kind: 'student',
+  transcript_messages: [
+    { role: 'user', content: 'I still do not get recursion.', ts: '2024-06-15T10:00:00Z' },
+    { role: 'assistant', content: 'Let us trace a smaller example.', ts: '2024-06-15T10:01:00Z' },
+  ],
+  summary_text: 'Student abandoned after repeated confusion.',
+  profile_text: 'Needs more scaffolding around recursion.',
+};
+
 async function renderView() {
   vi.resetModules();
   const { ReportingView } = await import('./ReportingView');
   return render(<ReportingView />);
 }
 
-describe('ReportingView — summary table', () => {
+function installFetchMock() {
+  mockFetch.mockImplementation((url: string) => {
+    if (url === '/manager/stats/summary') return makeResponse(SUMMARY_RESPONSE);
+    if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+    if (url === '/exercises/custom-report') return makeResponse([]);
+    if (url === '/manager/stats/hourly-active') return makeResponse([]);
+    if (url === '/manager/analytics/overview') return makeResponse(OVERVIEW_RESPONSE);
+    if (url === '/manager/analytics/concerns') return makeResponse(CONCERNS_RESPONSE);
+    if (url === '/manager/stats/user/2') return makeResponse(USER_DETAIL_RESPONSE);
+    if (url === '/manager/analytics/students/2') return makeResponse(STUDENT_ANALYTICS_RESPONSE);
+    if (url === '/manager/stats/user/2/tokens') return makeResponse([]);
+    if (url === '/manager/analytics/exercises/11') return makeResponse(EXERCISE_DETAIL_RESPONSE);
+    if (typeof url === 'string' && url.includes('/manager/analytics/evidence/student-abandon-1')) {
+      return makeResponse(EVIDENCE_RESPONSE);
+    }
+    if (typeof url === 'string' && url.includes('/manager/analytics/evidence/student-complete-1')) {
+      return makeResponse({
+        ...EVIDENCE_RESPONSE,
+        conv_id: 'student-complete-1',
+        user_id: '2',
+        summary_text: 'Completed the loop drill but still needs tracing support.',
+        profile_text: 'Alice still shows persistent confusion about loops.',
+      });
+    }
+    if (typeof url === 'string' && url.includes('/manager/analytics/evidence/mentor-repeat-3')) {
+      return makeResponse({
+        ...EVIDENCE_RESPONSE,
+        conv_id: 'mentor-repeat-3',
+        user_id: '2',
+      });
+    }
+    return makeResponse({});
+  });
+}
+
+describe('ReportingView', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
+    installFetchMock();
   });
 
-  it('fetches GET /manager/stats/summary and /manager/users on mount', async () => {
-    mockFetch.mockImplementation((url: string) => {
-      if (url === '/manager/stats/summary') return makeResponse(SUMMARY_RESPONSE);
-      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
-      return makeResponse({});
-    });
+  it('renders legacy reporting plus manager analytics overview and concerns', async () => {
     await renderView();
-    await waitFor(() => {
-      expect(mockFetch).toHaveBeenCalledWith('/manager/stats/summary', expect.anything());
-      expect(mockFetch).toHaveBeenCalledWith('/manager/users', expect.anything());
-    });
-  });
 
-  it('renders per-kind session counts', async () => {
-    mockFetch.mockImplementation((url: string) => {
-      if (url === '/manager/stats/summary') return makeResponse(SUMMARY_RESPONSE);
-      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
-      return makeResponse({});
-    });
-    await renderView();
-    await waitFor(() => expect(screen.getByText('student')).toBeInTheDocument());
+    expect(await screen.findByRole('heading', { name: 'Manager Analytics Overview' })).toBeInTheDocument();
+    expect(screen.getByText(/6 analyzed sessions\./)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Concern Inbox' })).toBeInTheDocument();
+    expect(screen.getByText('Repeatedly expressed panic about recursion.')).toBeInTheDocument();
+
+    expect(screen.getByText('student')).toBeInTheDocument();
     expect(screen.getByText('pair_coder')).toBeInTheDocument();
-  });
+    expect(screen.getByText('alice')).toBeInTheDocument();
 
-  it('renders per-user rows with username, session count, message count', async () => {
-    mockFetch.mockImplementation((url: string) => {
-      if (url === '/manager/stats/summary') return makeResponse(SUMMARY_RESPONSE);
-      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
-      return makeResponse({});
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith('/manager/analytics/overview', expect.anything());
+      expect(mockFetch).toHaveBeenCalledWith('/manager/analytics/concerns', expect.anything());
     });
-    await renderView();
-    await waitFor(() => expect(screen.getByText('alice')).toBeInTheDocument());
-    expect(screen.getByText('bob')).toBeInTheDocument();
-  });
-});
-
-describe('ReportingView — user detail drill-down', () => {
-  beforeEach(() => {
-    mockFetch.mockReset();
-    mockNavigate.mockReset();
   });
 
-  it('shows session list after clicking a user row', async () => {
-    mockFetch.mockImplementation((url: string) => {
-      if (url === '/manager/stats/summary') return makeResponse(SUMMARY_RESPONSE);
-      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
-      if (url === '/manager/stats/user/2') return makeResponse(USER_DETAIL_RESPONSE);
-      return makeResponse({});
-    });
+  it('loads exercise analytics on demand from the overview section', async () => {
+    const user = userEvent.setup();
     await renderView();
-    await waitFor(() => screen.getByText('alice'));
 
-    await userEvent.click(screen.getByText('alice'));
+    const outcomesHeading = await screen.findByRole('heading', { name: 'Exercise Outcomes & Effectiveness' });
+    const outcomesSection = outcomesHeading.closest('section');
+    if (!outcomesSection) throw new Error('Exercise outcomes section not found');
+
+    const exerciseRow = within(outcomesSection).getAllByText('Recursion Rescue')[0];
+    await user.click(exerciseRow);
 
     await waitFor(() =>
-      expect(mockFetch).toHaveBeenCalledWith('/manager/stats/user/2', expect.anything())
+      expect(mockFetch).toHaveBeenCalledWith('/manager/analytics/exercises/11', expect.anything()),
     );
-    await waitFor(() => expect(screen.getByText('student-1')).toBeInTheDocument());
-    expect(screen.getByText('pair-1')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Exercise Detail' })).toBeInTheDocument();
+    expect(screen.getByText('A recursion practice exercise.')).toBeInTheDocument();
+    expect(screen.getByText(/Completed: 0/)).toBeInTheDocument();
+    expect(screen.getByText(/Abandoned: 1/)).toBeInTheDocument();
+    expect(screen.getByText('low')).toBeInTheDocument();
   });
 
-  it('shows message count per session in detail view', async () => {
-    mockFetch.mockImplementation((url: string) => {
-      if (url === '/manager/stats/summary') return makeResponse(SUMMARY_RESPONSE);
-      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
-      if (url === '/manager/stats/user/2') return makeResponse(USER_DETAIL_RESPONSE);
-      return makeResponse({});
-    });
+  it('uses the analytics student endpoint in the user drill-down while keeping session navigation', async () => {
+    const user = userEvent.setup();
     await renderView();
-    await waitFor(() => screen.getByText('alice'));
-    await userEvent.click(screen.getByText('alice'));
-    await waitFor(() => screen.getByText('student-1'));
-    expect(screen.getByText('6')).toBeInTheDocument();
+
+    await screen.findByRole('heading', { name: 'Usage by User' });
+    await user.click(await screen.findByText('alice'));
+
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith('/manager/stats/user/2', expect.anything());
+      expect(mockFetch).toHaveBeenCalledWith('/manager/analytics/students/2', expect.anything());
+    });
+
+    expect(await screen.findByText('Alice has 3 mentor sessions. High repeat mentor usage: Yes.')).toBeInTheDocument();
+    expect(screen.getAllByText('Loop Drill').length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole('button', { name: 'Sessions' }));
+    expect(await screen.findByText('student-1')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Learning Profile' }));
+    expect(await screen.findByText('Alice still shows persistent confusion about loops.')).toBeInTheDocument();
+  });
+
+  it('opens, closes, and reopens the same evidence item from reporting links', async () => {
+    const user = userEvent.setup();
+    await renderView();
+
+    const concernHeading = await screen.findByRole('heading', { name: 'Concern Inbox' });
+    const concernSection = concernHeading.closest('section');
+    if (!concernSection) throw new Error('Concern section not found');
+
+    const transcriptLink = within(concernSection).getByRole('link', { name: 'Transcript' });
+    await user.click(transcriptLink);
+
+    expect(await screen.findByRole('dialog', { name: 'Evidence' })).toBeInTheDocument();
+    expect(await screen.findByText('I still do not get recursion.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Close evidence' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Evidence' })).not.toBeInTheDocument());
+
+    await user.click(within(concernSection).getByRole('link', { name: 'Transcript' }));
+    expect(await screen.findByRole('dialog', { name: 'Evidence' })).toBeInTheDocument();
+
+    const evidenceCalls = mockFetch.mock.calls.filter(([url]) =>
+      typeof url === 'string' && url.includes('/manager/analytics/evidence/student-abandon-1'),
+    );
+    expect(evidenceCalls).toHaveLength(2);
   });
 });
