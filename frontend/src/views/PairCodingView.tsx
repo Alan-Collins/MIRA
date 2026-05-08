@@ -12,6 +12,7 @@ import { NavigatorCodePanel } from '../components/code/NavigatorCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ManagerBanner } from '../components/ManagerBanner';
+import { Tooltip } from '../components/Tooltip';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
 
@@ -331,22 +332,28 @@ export function PairCodingView({ routeState }: Props) {
       )}
       <TopBar logoLabel="MIRA" logoSuffix="- Mentored Interactive Roleplay Assistant" status={status} onLeave={() => navigate('exercise-list', { kind: 'pair_coding' })}>
         {description && (
-          <button className="btn-secondary" onClick={() => setShowDescriptionModal(true)}>About</button>
+          <Tooltip text="View a description of this exercise.">
+            <button className="btn-secondary" onClick={() => setShowDescriptionModal(true)}>About</button>
+          </Tooltip>
         )}
-        <button
-          className="btn-secondary"
-          onClick={handleStartAgain}
-          disabled={activeExercise?.allow_student_reset === false}
-          title={activeExercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
-        >Start Again</button>
+        <Tooltip text="Archive your current chat and start a fresh session for this exercise.">
+          <button
+            className="btn-secondary"
+            onClick={handleStartAgain}
+            disabled={activeExercise?.allow_student_reset === false}
+            title={activeExercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
+          >Start Again</button>
+        </Tooltip>
         {!isNavigator && (
           <button className="btn-primary" onClick={handleRunCode}>Run</button>
         )}
         <div style={{ flex: 1 }} />
-        <button
-          className="btn-danger"
-          onClick={() => { send({ type: 'end_session', conv_id: convId }); navigate('exercise-list', { kind: 'pair_coding' }); }}
-        >End Session</button>
+        <Tooltip text="End your session and return to the home screen. Your conversation will be saved.">
+          <button
+            className="btn-danger"
+            onClick={() => { send({ type: 'end_session', conv_id: convId }); navigate('exercise-list', { kind: 'pair_coding' }); }}
+          >End Session</button>
+        </Tooltip>
       </TopBar>
       <div className="main" ref={containerRef}>
         <div className="left-col" style={{ width: `${leftPct}%` }}>

@@ -12,6 +12,7 @@ import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { MentorButton } from '../components/mentor/MentorButton';
 import { ManagerBanner } from '../components/ManagerBanner';
+import { Tooltip } from '../components/Tooltip';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
 
@@ -278,19 +279,25 @@ export function MainView({ routeState }: Props) {
       )}
       <TopBar logoLabel="MIRA" logoSuffix="- Mentored Interactive Roleplay Assistant" status={status} onLeave={handleLeave}>
         {description && (
-          <button className="btn-secondary" onClick={() => setShowDescriptionModal(true)}>About</button>
+          <Tooltip text="View a description of this exercise.">
+            <button className="btn-secondary" onClick={() => setShowDescriptionModal(true)}>About</button>
+          </Tooltip>
         )}
-        <button
-          className="btn-secondary"
-          onClick={handleClearChat}
-          disabled={(routeState?.exercise?.allow_student_reset ?? activeExercise?.allow_student_reset) === false}
-          title={(routeState?.exercise?.allow_student_reset ?? activeExercise?.allow_student_reset) === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
-        >Start Again</button>
+        <Tooltip text="Archive your current chat and start a fresh session for this exercise.">
+          <button
+            className="btn-secondary"
+            onClick={handleClearChat}
+            disabled={(routeState?.exercise?.allow_student_reset ?? activeExercise?.allow_student_reset) === false}
+            title={(routeState?.exercise?.allow_student_reset ?? activeExercise?.allow_student_reset) === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
+          >Start Again</button>
+        </Tooltip>
         <div style={{ flex: 1 }} />
-        <button
-          className="btn-danger"
-          onClick={() => { send({ type: 'end_session', conv_id: convId }); handleLeave(); }}
-        >End Session</button>
+        <Tooltip text="End your session and return to the home screen. Your conversation will be saved.">
+          <button
+            className="btn-danger"
+            onClick={() => { send({ type: 'end_session', conv_id: convId }); handleLeave(); }}
+          >End Session</button>
+        </Tooltip>
       </TopBar>
       <div className="main" ref={containerRef}>
         <div className="left-col" style={{ width: `${leftPct}%` }}>
