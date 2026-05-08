@@ -983,3 +983,4 @@ Renamed throughout: DB column (migration via `RENAME COLUMN`), `Exercise` datacl
 - ✅ Step 7: Remove description from cards and TA OH form — exercise card subtitles removed; description field removed from TA Office Hours creation form only
 - ✅ Step 8: Tooltip and HelpIcon components — created reusable Tooltip (500 ms delay) and HelpIcon components with CSS; 4 Tooltip tests pass
 - ✅ Step 9: Tooltips on exercise creation forms — HelpIcon added to Topics, Manager Prompt, Mode, Focus, Starter Code, and Allow Reset fields
+- ✅ Step 10: Tooltips on system config settings — HelpIcon added to visible config field labels with descriptive tooltip text

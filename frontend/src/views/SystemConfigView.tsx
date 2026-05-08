@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getToken, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
+import { HelpIcon } from '../components/HelpIcon';
 
 type ConfigMap = Record<string, string>;
 
@@ -17,6 +18,10 @@ const PERSONALITY_OPTIONS = [
   { value: 'socratic', label: 'Socratic — Dr. Mercer (challenging, question-led)' },
   { value: 'mentor', label: 'Mentor — Dr. Solis (rigorous, personally invested)' },
 ];
+
+const FIELD_TOOLTIPS: Record<string, string> = {
+  mentor_personality: 'Controls the tone and style of the AI mentor. Warm is collegial and encouraging; Formal is precise and professional; Socratic is challenging and question-led; Mentor is rigorous and personally invested.',
+};
 
 // Infrastructure keys that should not be editable from the manager UI.
 const HIDDEN_KEYS = new Set([
@@ -120,7 +125,10 @@ export function SystemConfigView() {
 
           {Object.entries(draft).filter(([key]) => !HIDDEN_KEYS.has(key)).map(([key, value]) => (
             <div key={key} className="config-field">
-              <label htmlFor={`cfg-${key}`}>{key}</label>
+              <label htmlFor={`cfg-${key}`}>
+                {key}
+                {FIELD_TOOLTIPS[key] && <HelpIcon text={FIELD_TOOLTIPS[key]} />}
+              </label>
 
               {key === 'mentor_personality' ? (
                 <select
