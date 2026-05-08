@@ -261,11 +261,10 @@ class SqliteRepository:
     async def get_exercise_counts(self, user_id: str) -> dict[str, int]:
         async with self._conn.execute(
             """
-            SELECT e.kind, COUNT(DISTINCT s.conv_id) AS total
-            FROM sessions s
-            JOIN exercises e ON e.id = s.exercise_id
-            WHERE s.user_id = ?
-            GROUP BY e.kind
+            SELECT kind, COUNT(*) AS total
+            FROM exercises
+            WHERE is_active = 1 AND (target_user_id IS NULL OR target_user_id = ?)
+            GROUP BY kind
             """,
             (user_id,),
         ) as cur:

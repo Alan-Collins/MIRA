@@ -639,51 +639,40 @@ def test_update_exercise_limits_enforced(client: TestClient):
 
 
 # ---------------------------------------------------------------------------
-# GET /exercises/counts — per-kind session counts for current user
+# GET /exercises/counts — count of active exercises per kind visible to user
 # ---------------------------------------------------------------------------
 
 def test_counts_no_exercises(client: TestClient):
-    """Returns empty dict when user has no sessions linked to exercises."""
+    """Returns empty dict when no exercises exist."""
     token = _user_token(client)
     resp = client.get("/exercises/counts", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     assert resp.json() == {"counts": {}}
 
 
-def test_counts_with_no_sessions(client: TestClient):
-    """Returns 0 for a kind where exercises exist but user has no sessions."""
+def test_counts_inactive_exercise_not_counted(client: TestClient):
+    """Returns 0 for a kind where an exercise exists but is not active."""
     mgr = _manager_token(client)
     client.post("/exercises", json={"kind": "ta_office_hours", "title": "Ex"}, headers={"Authorization": f"Bearer {mgr}"})
     token = _user_token(client)
     resp = client.get("/exercises/counts", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
-    # No sessions exist for this user, so counts is empty
     assert resp.json()["counts"].get("ta_office_hours", 0) == 0
 
 
-def test_counts_with_session(client: TestClient):
-    """Returns count=1 after a session linked to an exercise is created."""
-    import asyncio
-    from mira.storage.sqlite import SqliteRepository
-    import os
-
+def test_counts_active_exercise_no_sessions_needed(client: TestClient):
+    """Returns count=1 for an active exercise even if the student has no sessions."""
     mgr = _manager_token(client)
-    ex_id = client.post(
+    ex_resp = client.post(
         "/exercises",
         json={"kind": "ta_office_hours", "title": "Ex"},
         headers={"Authorization": f"Bearer {mgr}"},
-    ).json()["id"]
-
-    db_path = os.environ["MIRA_DB_PATH"]
-
-    async def _seed():
-        repo = SqliteRepository(db_path)
-        await repo.connect()
-        await repo.ensure_session("office_hours-test1", kind="student", user_id="regular")
-        await repo.set_session_exercise("office_hours-test1", ex_id)
-        await repo.close()
-
-    asyncio.get_event_loop().run_until_complete(_seed())
+    )
+    ex_id = ex_resp.json()["id"]
+    client.post(
+        f"/exercises/{ex_id}/activate",
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
 
     token = _user_token(client)
     resp = client.get("/exercises/counts", headers={"Authorization": f"Bearer {token}"})
@@ -691,32 +680,38 @@ def test_counts_with_session(client: TestClient):
     assert resp.json()["counts"].get("ta_office_hours", 0) == 1
 
 
-def test_counts_excludes_other_users(client: TestClient):
-    """Session belonging to another user is not counted."""
+def test_counts_user_scoped_exercise_excluded_for_other_user(client: TestClient):
+    """An active exercise targeted at another user is not counted for the requesting user."""
     import asyncio
-    from mira.storage.sqlite import SqliteRepository
+    from mira.storage.exercise_repository import ExerciseRepository
     import os
-
-    mgr = _manager_token(client)
-    ex_id = client.post(
-        "/exercises",
-        json={"kind": "ta_office_hours", "title": "Ex"},
-        headers={"Authorization": f"Bearer {mgr}"},
-    ).json()["id"]
 
     db_path = os.environ["MIRA_DB_PATH"]
 
     async def _seed():
+        from mira.storage.sqlite import SqliteRepository
         repo = SqliteRepository(db_path)
         await repo.connect()
-        # Session belongs to "other_user", not "regular"
-        await repo.ensure_session("office_hours-other", kind="student", user_id="other_user")
-        await repo.set_session_exercise("office_hours-other", ex_id)
+        ex_repo = ExerciseRepository(repo._conn)
+        await ex_repo.create_user_exercise(
+            kind="ta_office_hours",
+            title="Custom",
+            description=None,
+            manager_prompt=None,
+            topics=None,
+            mode=None,
+            focus=None,
+            starter_code=None,
+            starter_code_language=None,
+            persona_names=None,
+            created_by_user_id="manager",
+            target_user_id="other_user",
+        )
         await repo.close()
 
     asyncio.get_event_loop().run_until_complete(_seed())
 
-    token = _user_token(client)
+    token = _user_token(client)  # authenticated as "regular", not "other_user"
     resp = client.get("/exercises/counts", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     assert resp.json()["counts"].get("ta_office_hours", 0) == 0
