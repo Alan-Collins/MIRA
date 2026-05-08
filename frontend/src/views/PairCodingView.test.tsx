@@ -190,25 +190,26 @@ describe('PairCodingView — combined code + chat send', () => {
   });
 });
 
-describe('PairCodingView — Leave Exercise', () => {
+describe('PairCodingView — Leave Session', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
     vi.resetModules();
   });
 
-  it('renders the Leave Exercise button', async () => {
+  it('renders the Leave Session button', async () => {
     await renderView();
-    expect(screen.getByRole('button', { name: /leave exercise/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /leave session/i })).toBeInTheDocument();
   });
 
-  it('clicking Leave Exercise navigates to exercise-list for pair_coding', async () => {
+  it('clicking I\'ll be back navigates to exercise-list for pair_coding', async () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
     await renderView();
-    await user.click(screen.getByRole('button', { name: /leave exercise/i }));
+    await user.click(screen.getByRole('button', { name: /leave session/i }));
+    await user.click(screen.getByRole('button', { name: /i'll be back/i }));
     window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('exercise-list');
@@ -453,30 +454,32 @@ describe('PairCodingView — description modal', () => {
   });
 });
 
-describe('PairCodingView — End Session button', () => {
+describe('PairCodingView — End instead button', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
     vi.resetModules();
   });
 
-  it('End Session button sends end_session message', async () => {
+  it('End instead button sends end_session message', async () => {
     const user = userEvent.setup();
     await renderView();
     mockSend.mockClear();
-    await user.click(screen.getByRole('button', { name: /end session/i }));
+    await user.click(screen.getByRole('button', { name: /leave session/i }));
+    await user.click(screen.getByRole('button', { name: /end instead/i }));
     expect(mockSend).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'end_session', conv_id: 'pair-test-id' })
     );
   });
 
-  it('End Session button navigates to exercise-list for pair_coding', async () => {
+  it('End instead button navigates to exercise-list for pair_coding', async () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
     await renderView();
-    await user.click(screen.getByRole('button', { name: /end session/i }));
+    await user.click(screen.getByRole('button', { name: /leave session/i }));
+    await user.click(screen.getByRole('button', { name: /end instead/i }));
     window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('exercise-list');

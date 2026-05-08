@@ -277,7 +277,13 @@ export function MainView({ routeState }: Props) {
           </div>
         </div>
       )}
-      <TopBar logoLabel="MIRA" logoSuffix="- Mentored Interactive Roleplay Assistant" status={status} onLeave={handleLeave}>
+      <TopBar
+        logoLabel="MIRA"
+        logoSuffix="- Mentored Interactive Roleplay Assistant"
+        status={status}
+        onLeave={handleLeave}
+        onEnd={() => { send({ type: 'end_session', conv_id: convId }); handleLeave(); }}
+      >
         {description && (
           <Tooltip text="View a description of this exercise.">
             <button className="btn-secondary" onClick={() => setShowDescriptionModal(true)}>About</button>
@@ -292,12 +298,6 @@ export function MainView({ routeState }: Props) {
           >Start Again</button>
         </Tooltip>
         <div style={{ flex: 1 }} />
-        <Tooltip text="End your session and return to the home screen. Your conversation will be saved.">
-          <button
-            className="btn-danger"
-            onClick={() => { send({ type: 'end_session', conv_id: convId }); handleLeave(); }}
-          >End Session</button>
-        </Tooltip>
       </TopBar>
       <div className="main" ref={containerRef}>
         <div className="left-col" style={{ width: `${leftPct}%` }}>

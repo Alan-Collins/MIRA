@@ -985,3 +985,4 @@ Renamed throughout: DB column (migration via `RENAME COLUMN`), `Exercise` datacl
 - ✅ Step 9: Tooltips on exercise creation forms — HelpIcon added to Topics, Manager Prompt, Mode, Focus, Starter Code, and Allow Reset fields
 - ✅ Step 10: Tooltips on system config settings — HelpIcon added to visible config field labels with descriptive tooltip text
 - ✅ Step 11: Tooltips on student buttons — About, Start Again, End Session, and Ask Mentor buttons now show contextual tooltips on hover
+- ✅ Step 12: Leave Session confirmation popup — TopBar shows modal with "I'll be back" / "End instead" when onEnd is provided; button renamed from "Leave Exercise"

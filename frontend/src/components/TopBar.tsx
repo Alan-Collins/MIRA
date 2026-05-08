@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { WsStatus as WsStatusKind } from '../hooks/useWebSocket';
 import { WsStatus } from './WsStatus';
 
@@ -7,23 +7,57 @@ interface TopBarProps {
   logoSuffix?: string;
   status: WsStatusKind;
   onLeave?: () => void;
+  onEnd?: () => void;
   children?: ReactNode;
 }
 
-export function TopBar({ logoLabel, logoSuffix, status, onLeave, children }: TopBarProps) {
+export function TopBar({ logoLabel, logoSuffix, status, onLeave, onEnd, children }: TopBarProps) {
+  const [showLeaveModal, setShowLeaveModal] = useState(false);
+
+  function handleLeaveClick() {
+    if (onEnd) {
+      setShowLeaveModal(true);
+    } else if (onLeave) {
+      onLeave();
+    }
+  }
+
   return (
-    <div className="topbar">
-      <div className="topbar-logo">
-        {logoLabel}
-        {logoSuffix && <span> {logoSuffix}</span>}
+    <>
+      <div className="topbar">
+        <div className="topbar-logo">
+          {logoLabel}
+          {logoSuffix && <span> {logoSuffix}</span>}
+        </div>
+        {children}
+        {onLeave && (
+          <button className="btn-secondary leave-btn" onClick={handleLeaveClick}>
+            Leave Session
+          </button>
+        )}
+        <WsStatus status={status} />
       </div>
-      {children}
-      {onLeave && (
-        <button className="btn-secondary leave-btn" onClick={onLeave}>
-          Leave Exercise
-        </button>
+      {showLeaveModal && (
+        <div className="modal-overlay">
+          <div className="modal" role="dialog" aria-modal="true">
+            <p>Do you want to leave or end your session?</p>
+            <div className="modal-actions">
+              <button
+                className="btn-secondary"
+                onClick={() => { setShowLeaveModal(false); onLeave?.(); }}
+              >
+                I'll be back
+              </button>
+              <button
+                className="btn-danger"
+                onClick={() => { setShowLeaveModal(false); onEnd?.(); }}
+              >
+                End instead
+              </button>
+            </div>
+          </div>
+        </div>
       )}
-      <WsStatus status={status} />
-    </div>
+    </>
   );
 }

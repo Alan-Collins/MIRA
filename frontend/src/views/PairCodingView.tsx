@@ -330,7 +330,13 @@ export function PairCodingView({ routeState }: Props) {
           </div>
         </div>
       )}
-      <TopBar logoLabel="MIRA" logoSuffix="- Mentored Interactive Roleplay Assistant" status={status} onLeave={() => navigate('exercise-list', { kind: 'pair_coding' })}>
+      <TopBar
+        logoLabel="MIRA"
+        logoSuffix="- Mentored Interactive Roleplay Assistant"
+        status={status}
+        onLeave={() => navigate('exercise-list', { kind: 'pair_coding' })}
+        onEnd={() => { send({ type: 'end_session', conv_id: convId }); navigate('exercise-list', { kind: 'pair_coding' }); }}
+      >
         {description && (
           <Tooltip text="View a description of this exercise.">
             <button className="btn-secondary" onClick={() => setShowDescriptionModal(true)}>About</button>
@@ -348,12 +354,6 @@ export function PairCodingView({ routeState }: Props) {
           <button className="btn-primary" onClick={handleRunCode}>Run</button>
         )}
         <div style={{ flex: 1 }} />
-        <Tooltip text="End your session and return to the home screen. Your conversation will be saved.">
-          <button
-            className="btn-danger"
-            onClick={() => { send({ type: 'end_session', conv_id: convId }); navigate('exercise-list', { kind: 'pair_coding' }); }}
-          >End Session</button>
-        </Tooltip>
       </TopBar>
       <div className="main" ref={containerRef}>
         <div className="left-col" style={{ width: `${leftPct}%` }}>

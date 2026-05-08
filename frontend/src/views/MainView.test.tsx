@@ -314,31 +314,41 @@ describe('MainView — handleClearChat', () => {
   });
 });
 
-describe('MainView — Leave Exercise', () => {
+describe('MainView — Leave Session', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
     vi.resetModules();
   });
 
-  it('renders the Leave Exercise button', async () => {
+  it('renders the Leave Session button', async () => {
     await renderMainView();
-    expect(screen.getByRole('button', { name: /leave exercise/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /leave session/i })).toBeInTheDocument();
   });
 
-  it('clicking Leave Exercise navigates to user-home when no routeState exercise', async () => {
+  it('clicking Leave Session shows modal with I\'ll be back and End instead options', async () => {
+    const user = userEvent.setup();
+    await renderMainView();
+    await user.click(screen.getByRole('button', { name: /leave session/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /i'll be back/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /end instead/i })).toBeInTheDocument();
+  });
+
+  it('clicking I\'ll be back navigates to user-home when no routeState exercise', async () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
     await renderMainView();
-    await user.click(screen.getByRole('button', { name: /leave exercise/i }));
+    await user.click(screen.getByRole('button', { name: /leave session/i }));
+    await user.click(screen.getByRole('button', { name: /i'll be back/i }));
     window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('user-home');
   });
 
-  it('clicking Leave Exercise navigates to persona-select when routeState has exercise', async () => {
+  it('clicking I\'ll be back navigates to persona-select when routeState has exercise', async () => {
     const user = userEvent.setup();
     const exercise = { id: 5, kind: 'ta_office_hours', title: 'My Exercise', topics: 'Topic A', persona_names: 'Alice', updated_at: '2026-01-01T00:00:00Z', allow_student_reset: true };
     const events: CustomEvent[] = [];
@@ -347,7 +357,8 @@ describe('MainView — Leave Exercise', () => {
     const { MainView } = await import('./MainView');
     render(<MainView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicIndex: 0, exercise }} />);
     await waitFor(() => screen.getByRole('textbox'));
-    await user.click(screen.getByRole('button', { name: /leave exercise/i }));
+    await user.click(screen.getByRole('button', { name: /leave session/i }));
+    await user.click(screen.getByRole('button', { name: /i'll be back/i }));
     window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('persona-select');
@@ -605,36 +616,38 @@ describe('MainView — code history navigation', () => {
   });
 });
 
-describe('MainView — End Session button', () => {
+describe('MainView — End instead button', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
     vi.resetModules();
   });
 
-  it('End Session button sends end_session message', async () => {
+  it('End instead button sends end_session message', async () => {
     const user = userEvent.setup();
     await renderMainView();
     mockSend.mockClear();
-    await user.click(screen.getByRole('button', { name: /end session/i }));
+    await user.click(screen.getByRole('button', { name: /leave session/i }));
+    await user.click(screen.getByRole('button', { name: /end instead/i }));
     expect(mockSend).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'end_session', conv_id: 'office_hours-test-id' })
     );
   });
 
-  it('End Session button navigates to user-home when no routeState exercise', async () => {
+  it('End instead button navigates to user-home when no routeState exercise', async () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
     await renderMainView();
-    await user.click(screen.getByRole('button', { name: /end session/i }));
+    await user.click(screen.getByRole('button', { name: /leave session/i }));
+    await user.click(screen.getByRole('button', { name: /end instead/i }));
     window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('user-home');
   });
 
-  it('End Session button navigates to persona-select when routeState has exercise', async () => {
+  it('End instead button navigates to persona-select when routeState has exercise', async () => {
     const user = userEvent.setup();
     const exercise = { id: 5, kind: 'ta_office_hours', title: 'My Exercise', topics: 'Topic A', persona_names: 'Alice', updated_at: '2026-01-01T00:00:00Z', allow_student_reset: true };
     const events: CustomEvent[] = [];
@@ -644,7 +657,8 @@ describe('MainView — End Session button', () => {
     render(<MainView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicIndex: 0, exercise }} />);
     await waitFor(() => screen.getByRole('textbox'));
     mockSend.mockClear();
-    await user.click(screen.getByRole('button', { name: /end session/i }));
+    await user.click(screen.getByRole('button', { name: /leave session/i }));
+    await user.click(screen.getByRole('button', { name: /end instead/i }));
     window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('persona-select');

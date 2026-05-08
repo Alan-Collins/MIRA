@@ -1,0 +1,53 @@
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { TopBar } from './TopBar';
+
+const mockStatus = 'connected' as const;
+
+describe('TopBar — Leave Session button', () => {
+  it('renders "Leave Session" (not "Leave Exercise") when onLeave is provided', () => {
+    render(
+      <TopBar logoLabel="MIRA" status={mockStatus} onLeave={vi.fn()}>
+        <span>child</span>
+      </TopBar>
+    );
+    expect(screen.getByRole('button', { name: /leave session/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /leave exercise/i })).not.toBeInTheDocument();
+  });
+
+  it('calls onLeave directly when onEnd is not provided', async () => {
+    const onLeave = vi.fn();
+    render(<TopBar logoLabel="MIRA" status={mockStatus} onLeave={onLeave} />);
+    await userEvent.click(screen.getByRole('button', { name: /leave session/i }));
+    expect(onLeave).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows modal when onEnd is provided and Leave Session is clicked', async () => {
+    const onLeave = vi.fn();
+    const onEnd = vi.fn();
+    render(
+      <TopBar logoLabel="MIRA" status={mockStatus} onLeave={onLeave} onEnd={onEnd} />
+    );
+    await userEvent.click(screen.getByRole('button', { name: /leave session/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /i'll be back/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /end instead/i })).toBeInTheDocument();
+    expect(onLeave).not.toHaveBeenCalled();
+    expect(onEnd).not.toHaveBeenCalled();
+  });
+
+  it('"I\'ll be back" button calls onLeave and closes modal', async () => {
+    const onLeave = vi.fn();
+    const onEnd = vi.fn();
+    render(
+      <TopBar logoLabel="MIRA" status={mockStatus} onLeave={onLeave} onEnd={onEnd} />
+    );
+    await userEvent.click(screen.getByRole('button', { name: /leave session/i }));
+    await userEvent.click(screen.getByRole('button', { name: /i'll be back/i }));
+    expect(onLeave).toHaveBeenCalledOnce();
+    expect(onEnd).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
