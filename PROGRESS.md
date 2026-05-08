@@ -987,3 +987,4 @@ Renamed throughout: DB column (migration via `RENAME COLUMN`), `Exercise` datacl
 - ✅ Step 11: Tooltips on student buttons — About, Start Again, End Session, and Ask Mentor buttons now show contextual tooltips on hover
 - ✅ Step 12: Leave Session confirmation popup — TopBar shows modal with "I'll be back" / "End instead" when onEnd is provided; button renamed from "Leave Exercise"
 - ✅ Step 13: Exercise badge overhaul — UserHomeView fetches /exercises/counts; cards grey out when total=0; localStorage badge mechanism removed
+- ✅ Step 14: Trash button for mentor conversations — sidebar shows delete button on hover; confirmation modal before deletion; 3 tests pass

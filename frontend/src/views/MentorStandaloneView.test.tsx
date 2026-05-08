@@ -202,6 +202,47 @@ describe('MentorStandaloneView — rename', () => {
   });
 });
 
+describe('MentorStandaloneView — delete conversation', () => {
+  it('clicking trash button opens a confirmation dialog', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    const deleteBtn = screen.getByRole('button', { name: /delete conversation/i });
+    await user.click(deleteBtn);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText(/cannot be undone/i)).toBeInTheDocument();
+  });
+
+  it('confirming delete calls DELETE /conversations/{conv_id} and removes conversation', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    const deleteBtn = screen.getByRole('button', { name: /delete conversation/i });
+    await user.click(deleteBtn);
+    mockFetch.mockReturnValueOnce(Promise.resolve({ ok: true, json: () => Promise.resolve(null) }));
+    await user.click(screen.getByRole('button', { name: /^delete$/i }));
+    await waitFor(() =>
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringContaining('/conversations/mentor-standalone-aaa'),
+        expect.objectContaining({ method: 'DELETE' })
+      )
+    );
+    await waitFor(() => expect(screen.queryByText('Existing Chat')).not.toBeInTheDocument());
+  });
+
+  it('cancelling delete closes dialog without calling DELETE', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    const deleteBtn = screen.getByRole('button', { name: /delete conversation/i });
+    await user.click(deleteBtn);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /cancel/i }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const deleteCalls = mockFetch.mock.calls.filter(
+      (args) => (args[1] as RequestInit)?.method === 'DELETE'
+    );
+    expect(deleteCalls).toHaveLength(0);
+  });
+});
+
 describe('MentorStandaloneView — exercise_created message', () => {
   beforeEach(() => {
     localStorage.clear();

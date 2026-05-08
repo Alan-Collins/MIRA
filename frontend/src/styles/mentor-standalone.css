@@ -54,10 +54,21 @@
   padding: 0;
 }
 
-.conv-sidebar__item.active > .conv-sidebar__item-btn {
+.conv-sidebar__item.active > .conv-sidebar__item-row > .conv-sidebar__item-btn {
   background: var(--surface2);
   border-left: 2px solid var(--accent);
   color: var(--text);
+}
+
+.conv-sidebar__item-row {
+  display: flex;
+  align-items: stretch;
+  position: relative;
+}
+
+.conv-sidebar__item-row .conv-sidebar__item-btn {
+  flex: 1;
+  min-width: 0;
 }
 
 .conv-sidebar__item-btn {
@@ -76,6 +87,28 @@
 
 .conv-sidebar__item-btn:hover {
   background: var(--surface2);
+}
+
+.conv-sidebar__delete-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 13px;
+  padding: 0 8px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.conv-sidebar__item-row:hover .conv-sidebar__delete-btn {
+  opacity: 1;
+}
+
+.conv-sidebar__delete-btn:hover {
+  color: #f85149;
 }
 
 .conv-sidebar__title {

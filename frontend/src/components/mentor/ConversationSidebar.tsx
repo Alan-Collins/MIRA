@@ -13,6 +13,7 @@ type Props = {
   onSelect: (convId: string) => void;
   onNew: () => void;
   onRename: (convId: string, title: string) => void;
+  onDelete?: (convId: string) => void;
 };
 
 function relativeDate(iso: string | null): string {
@@ -24,7 +25,7 @@ function relativeDate(iso: string | null): string {
   return `${days} days ago`;
 }
 
-export function ConversationSidebar({ conversations, activeConvId, onSelect, onNew, onRename }: Props) {
+export function ConversationSidebar({ conversations, activeConvId, onSelect, onNew, onRename, onDelete }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
 
@@ -67,17 +68,28 @@ export function ConversationSidebar({ conversations, activeConvId, onSelect, onN
                 onBlur={() => handleBlur(conv.conv_id)}
               />
             ) : (
-              <button
-                className="conv-sidebar__item-btn"
-                onClick={() => handleTitleClick(conv)}
-              >
-                <span className="conv-sidebar__title">
-                  {conv.title || `Conversation ${i + 1}`}
-                </span>
-                <span className="conv-sidebar__date">
-                  {relativeDate(conv.last_message_at ?? conv.created_at)}
-                </span>
-              </button>
+              <div className="conv-sidebar__item-row">
+                <button
+                  className="conv-sidebar__item-btn"
+                  onClick={() => handleTitleClick(conv)}
+                >
+                  <span className="conv-sidebar__title">
+                    {conv.title || `Conversation ${i + 1}`}
+                  </span>
+                  <span className="conv-sidebar__date">
+                    {relativeDate(conv.last_message_at ?? conv.created_at)}
+                  </span>
+                </button>
+                {onDelete && (
+                  <button
+                    className="conv-sidebar__delete-btn"
+                    aria-label="Delete conversation"
+                    onClick={(e) => { e.stopPropagation(); onDelete(conv.conv_id); }}
+                  >
+                    🗑
+                  </button>
+                )}
+              </div>
             )}
           </li>
         ))}

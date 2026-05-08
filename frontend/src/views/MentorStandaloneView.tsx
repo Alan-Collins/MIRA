@@ -17,6 +17,7 @@ export function MentorStandaloneView() {
   const [conversations, setConversations] = useState<ConversationMeta[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [nextIndex, setNextIndex] = useState(0);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
 
   const history = useChatHistory({ peerLabel: 'Mentor' });
 
@@ -140,6 +141,29 @@ export function MentorStandaloneView() {
     }
   }
 
+  async function handleDeleteConfirm() {
+    if (!deleteTarget) return;
+    const token = getToken();
+    if (!token) return;
+    try {
+      const resp = await fetch(`${API_BASE}/conversations/${deleteTarget}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (resp.ok) {
+        const remaining = conversations.filter((c) => c.conv_id !== deleteTarget);
+        setConversations(remaining);
+        if (activeConvId === deleteTarget) {
+          setActiveConvId(remaining.length > 0 ? remaining[0].conv_id : null);
+          history.clear();
+        }
+      }
+    } catch {
+      // ignore delete errors
+    }
+    setDeleteTarget(null);
+  }
+
   const handleSend = (text: string) => {
     if (!activeConvId) return;
     history.appendUser(text);
@@ -151,6 +175,17 @@ export function MentorStandaloneView() {
       <TopBar logoLabel="MIRA Mentor" status={status}>
         <button className="btn-secondary" onClick={() => navigate('user-home')}>Home</button>
       </TopBar>
+      {deleteTarget && (
+        <div className="modal-overlay">
+          <div className="modal" role="dialog" aria-modal="true">
+            <p>Delete this conversation? This cannot be undone.</p>
+            <div className="modal-actions">
+              <button className="btn-danger" onClick={handleDeleteConfirm}>Delete</button>
+              <button className="btn-secondary" onClick={() => setDeleteTarget(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="mentor-standalone-body">
         <ConversationSidebar
           conversations={conversations}
@@ -158,6 +193,7 @@ export function MentorStandaloneView() {
           onSelect={handleSelect}
           onNew={handleNew}
           onRename={handleRename}
+          onDelete={setDeleteTarget}
         />
         <div className="mentor-standalone-chat">
           <ChatPanel
