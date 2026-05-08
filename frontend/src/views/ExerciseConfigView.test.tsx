@@ -626,3 +626,31 @@ describe('ExerciseConfigView — allow_student_reset checkbox', () => {
     expect(checkbox).toBeChecked();
   });
 });
+
+describe('ExerciseConfigView — TA form has no description field', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('TA Office Hours create form does not include a Description field', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    expect(screen.queryByText(/^description$/i)).not.toBeInTheDocument();
+  });
+
+  it('Pair Coding form still includes a Description field', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    expect(screen.getByLabelText(/description/i)).toBeInTheDocument();
+  });
+});

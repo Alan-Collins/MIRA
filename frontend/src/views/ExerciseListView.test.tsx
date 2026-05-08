@@ -55,10 +55,18 @@ describe('ExerciseListView — renders exercises', () => {
     expect(screen.getByText('Bash Basics')).toBeInTheDocument();
   });
 
-  it('shows exercise description on each card', async () => {
+  it('does not show exercise description on cards', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([EXERCISE_1]));
     await renderView();
-    await waitFor(() => expect(screen.getByText('Learn basic Python')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Intro Python')).toBeInTheDocument());
+    expect(screen.queryByText('Learn basic Python')).not.toBeInTheDocument();
+  });
+
+  it('renders no .card__subtitle elements', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([EXERCISE_1, EXERCISE_2]));
+    await renderView();
+    await waitFor(() => expect(screen.getByText('Intro Python')).toBeInTheDocument());
+    expect(document.querySelectorAll('.card__subtitle')).toHaveLength(0);
   });
 
   it('shows empty state when no exercises are active', async () => {

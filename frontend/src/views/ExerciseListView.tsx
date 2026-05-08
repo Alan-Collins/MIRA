@@ -87,7 +87,7 @@ export function ExerciseListView({ kind }: Props) {
                     <span className="exercise-badge--mode">you guide</span>
                   )}
                 </div>
-                {ex.description && <p className="card__subtitle">{ex.description}</p>}
+
               </div>
             ))}
           </div>
