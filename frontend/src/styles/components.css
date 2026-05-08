@@ -225,20 +225,17 @@
 }
 
 .tooltip {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
   background: var(--surface2);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 6px 10px;
   font-size: 12px;
   color: var(--text);
-  white-space: nowrap;
-  max-width: 260px;
   white-space: normal;
-  z-index: 200;
+  width: max-content;
+  max-width: 260px;
+  text-transform: none;
+  z-index: 9999;
   pointer-events: none;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }

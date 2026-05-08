@@ -57,7 +57,7 @@ export function ManagerHomeView() {
             onClick={() => navigate('system-config')}
           >
             <h3>System Configuration</h3>
-            <p>Configure models, token limits, and registration options.</p>
+            <p>Configure models and token limits.</p>
           </div>
 
           <div

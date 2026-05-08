@@ -81,6 +81,12 @@
   font-family: var(--font-code);
 }
 
+.exercise-form .label-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .exercise-form .checkbox-label {
   flex-direction: row;
   align-items: center;

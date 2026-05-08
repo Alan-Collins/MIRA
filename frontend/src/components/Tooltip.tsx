@@ -1,14 +1,18 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, useLayoutEffect, type ReactNode } from 'react';
 
 interface TooltipProps {
   text: string;
   children: ReactNode;
   delay?: number; // ms before showing; default 500
+  placement?: 'above' | 'below';
 }
 
-export function Tooltip({ text, children, delay = 500 }: TooltipProps) {
+export function Tooltip({ text, children, delay = 500, placement = 'above' }: TooltipProps) {
   const [visible, setVisible] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wrapperRef = useRef<HTMLSpanElement>(null);
+  const tooltipRef = useRef<HTMLSpanElement>(null);
 
   function handleMouseEnter() {
     timerRef.current = setTimeout(() => setVisible(true), delay);
@@ -20,17 +24,43 @@ export function Tooltip({ text, children, delay = 500 }: TooltipProps) {
       timerRef.current = null;
     }
     setVisible(false);
+    setCoords(null);
   }
+
+  useLayoutEffect(() => {
+    if (!visible || !wrapperRef.current || !tooltipRef.current) return;
+    const wr = wrapperRef.current.getBoundingClientRect();
+    const tr = tooltipRef.current.getBoundingClientRect();
+    const margin = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let top = placement === 'below' ? wr.bottom + 6 : wr.top - tr.height - 6;
+    top = Math.max(margin, Math.min(top, vh - tr.height - margin));
+
+    let left = wr.left + wr.width / 2 - tr.width / 2;
+    left = Math.max(margin, Math.min(left, vw - tr.width - margin));
+
+    setCoords({ top, left });
+  }, [visible, placement]);
 
   return (
     <span
+      ref={wrapperRef}
       className="tooltip-wrapper"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >
       {children}
       {visible && (
-        <span className="tooltip" role="tooltip">
+        <span
+          ref={tooltipRef}
+          className="tooltip"
+          role="tooltip"
+          style={coords
+            ? { position: 'fixed', top: coords.top, left: coords.left, transform: 'none' }
+            : { visibility: 'hidden' }}
+        >
           {text}
         </span>
       )}

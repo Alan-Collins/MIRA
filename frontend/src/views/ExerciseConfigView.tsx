@@ -3,16 +3,6 @@ import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { HelpIcon } from '../components/HelpIcon';
 
-function getFocusTooltip(focus: string): string {
-  switch (focus) {
-    case 'low':
-      return 'Low: line-by-line detail and concrete guidance — best for careful reasoning through implementation details.';
-    case 'high':
-      return 'High: big-picture design questions and minimal hand-holding — best when the concept, not the implementation, is the focus.';
-    default:
-      return 'Medium: balanced approach and best practices.';
-  }
-}
 
 type Exercise = {
   id: number;
@@ -297,8 +287,7 @@ export function ExerciseConfigView() {
                   >Add Topic</button>
                 </div>
                 <label>
-                  Manager prompt
-                  <HelpIcon text="Optional guidance for the AI persona. Define what a complete answer looks like. Exercise-specific instructions only — your core persona instructions always take precedence." />
+                  <span className="label-header">Manager prompt <HelpIcon text="Optional guidance for the AI persona. Define what a complete answer looks like. Exercise-specific instructions only — your core persona instructions always take precedence." /></span>
                   <textarea value={taForm.manager_prompt} onChange={(e) => setTaForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
                 <label className="checkbox-label">
@@ -322,25 +311,22 @@ export function ExerciseConfigView() {
                   <textarea value={pairForm.description} onChange={(e) => setPairForm((f) => ({ ...f, description: e.target.value }))} />
                 </label>
                 <label>
-                  Mode
-                  <HelpIcon text="Driver: AI guides and the student writes code. Navigator: AI writes code and the student guides it." />
+                  <span className="label-header">Mode <HelpIcon text="Driver: AI guides and the student writes code. Navigator: AI writes code and the student guides it." /></span>
                   <select value={pairForm.mode} onChange={(e) => setPairForm((f) => ({ ...f, mode: e.target.value }))}>
                     <option value="driver">Driver (User writes code)</option>
                     <option value="navigator">Navigator (User guides)</option>
                   </select>
                 </label>
                 <label>
-                  Interaction focus
-                  <HelpIcon text={getFocusTooltip(pairForm.focus)} />
+                  <span className="label-header">Interaction focus <HelpIcon text="Set the focus level the AI will use." /></span>
                   <select value={pairForm.focus} onChange={(e) => setPairForm((f) => ({ ...f, focus: e.target.value }))}>
-                    <option value="low">Low — line-by-line detail</option>
-                    <option value="medium">Medium — approach &amp; best practices</option>
-                    <option value="high">High — big picture &amp; design</option>
+                    <option value="low" title="Line-by-line detail and concrete guidance — best for careful reasoning through implementation details.">Low — line-by-line detail</option>
+                    <option value="medium" title="Balanced approach and best practices.">Medium — approach &amp; best practices</option>
+                    <option value="high" title="Big-picture design questions and minimal hand-holding — best when the concept, not the implementation, is the focus.">High — big picture &amp; design</option>
                   </select>
                 </label>
                 <label>
-                  Starter code
-                  <HelpIcon text="Optional initial code shown in the editor. Include only if it is necessary for exercise completion or valuable for teaching." />
+                  <span className="label-header">Starter code <HelpIcon text="Optional initial code shown in the editor. Include only if it is necessary for exercise completion or valuable for teaching." /></span>
                   <textarea value={pairForm.starter_code} onChange={(e) => setPairForm((f) => ({ ...f, starter_code: e.target.value }))} placeholder="Initial code shown to students" />
                 </label>
                 <label>
@@ -351,8 +337,7 @@ export function ExerciseConfigView() {
                   </select>
                 </label>
                 <label>
-                  Manager prompt
-                  <HelpIcon text="Optional guidance for the AI pair coder. Define what a complete solution looks like. Exercise-specific instructions only." />
+                  <span className="label-header">Manager prompt <HelpIcon text="Optional guidance for the AI pair coder. Define what a complete solution looks like. Exercise-specific instructions only." /></span>
                   <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
                 <label className="checkbox-label">

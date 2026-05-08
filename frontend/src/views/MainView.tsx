@@ -285,11 +285,11 @@ export function MainView({ routeState }: Props) {
         onEnd={() => { send({ type: 'end_session', conv_id: convId }); handleLeave(); }}
       >
         {description && (
-          <Tooltip text="View a description of this exercise.">
+          <Tooltip text="View a description of this exercise." placement="below">
             <button className="btn-secondary" onClick={() => setShowDescriptionModal(true)}>About</button>
           </Tooltip>
         )}
-        <Tooltip text="Archive your current chat and start a fresh session for this exercise.">
+        <Tooltip text="Archive your current chat and start a fresh session for this exercise." placement="below">
           <button
             className="btn-secondary"
             onClick={handleClearChat}

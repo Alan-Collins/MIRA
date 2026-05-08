@@ -19,6 +19,10 @@ const PERSONALITY_OPTIONS = [
   { value: 'mentor', label: 'Mentor — Dr. Solis (rigorous, personally invested)' },
 ];
 
+function formatKey(key: string): string {
+  return key.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase());
+}
+
 const FIELD_TOOLTIPS: Record<string, string> = {
   mentor_personality: 'Controls the tone and style of the AI mentor. Warm is collegial and encouraging; Formal is precise and professional; Socratic is challenging and question-led; Mentor is rigorous and personally invested.',
 };
@@ -126,7 +130,7 @@ export function SystemConfigView() {
           {Object.entries(draft).filter(([key]) => !HIDDEN_KEYS.has(key)).map(([key, value]) => (
             <div key={key} className="config-field">
               <label htmlFor={`cfg-${key}`}>
-                {key}
+                {formatKey(key)}
                 {FIELD_TOOLTIPS[key] && <HelpIcon text={FIELD_TOOLTIPS[key]} />}
               </label>
 
