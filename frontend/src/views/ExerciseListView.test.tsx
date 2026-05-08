@@ -153,15 +153,13 @@ describe('ExerciseListView — custom exercises', () => {
     expect(screen.queryByText(/custom/i)).not.toBeInTheDocument();
   });
 
-  it('clears the kind-specific new-exercise badge from localStorage on mount', async () => {
+  it('does not write or clear localStorage badge keys', async () => {
     localStorage.setItem('mira:new_exercise_badge:ta_office_hours', '2');
-    localStorage.setItem('mira:new_exercise_badge:pair_coding', '1');
     mockFetch.mockReturnValueOnce(makeResponse([]));
     await renderView('ta_office_hours');
     await waitFor(() => screen.getByText(/no exercises/i));
-    expect(localStorage.getItem('mira:new_exercise_badge:ta_office_hours')).toBeNull();
-    // pair_coding badge should be untouched
-    expect(localStorage.getItem('mira:new_exercise_badge:pair_coding')).toBe('1');
+    // The badge key should NOT be cleared by ExerciseListView anymore
+    expect(localStorage.getItem('mira:new_exercise_badge:ta_office_hours')).not.toBeNull();
   });
 });
 

@@ -19,6 +19,17 @@
   pointer-events: none;
 }
 
+.card--disabled {
+  opacity: 0.45;
+  filter: grayscale(0.4);
+  cursor: default;
+}
+
+.card--disabled:hover {
+  border-color: var(--border);
+  box-shadow: none;
+}
+
 .card h3 {
   font-size: 14px;
   font-weight: 600;

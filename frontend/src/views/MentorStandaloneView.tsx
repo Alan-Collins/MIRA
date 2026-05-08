@@ -12,7 +12,6 @@ import type { ConversationMeta } from '../components/mentor/ConversationSidebar'
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
-const NEW_EXERCISE_BADGE_KEY = 'mira:new_exercise_badge';
 
 export function MentorStandaloneView() {
   const [conversations, setConversations] = useState<ConversationMeta[]>([]);
@@ -69,9 +68,6 @@ export function MentorStandaloneView() {
         );
         break;
       case 'exercise_created': {
-        const kindKey = `${NEW_EXERCISE_BADGE_KEY}:${msg.kind}`;
-        const prev = parseInt(localStorage.getItem(kindKey) ?? '0', 10);
-        localStorage.setItem(kindKey, String((isNaN(prev) ? 0 : prev) + 1));
         history.appendSystem(`✦ Exercise created: "${msg.title}". Find it in your Exercise Library on the home screen.`);
         break;
       }

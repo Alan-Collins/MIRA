@@ -1,21 +1,25 @@
-import { useState } from 'react';
-import { logout } from '../lib/auth';
+import { useEffect, useState } from 'react';
+import { getToken, logout } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { ManagerBanner } from '../components/ManagerBanner';
 
 const IMPERSONATING_KEY = 'mira:impersonating';
-const NEW_EXERCISE_BADGE_KEY = 'mira:new_exercise_badge';
-
-function readBadge(kind: string): number {
-  const raw = localStorage.getItem(`${NEW_EXERCISE_BADGE_KEY}:${kind}`);
-  const n = raw ? parseInt(raw, 10) : 0;
-  return isNaN(n) || n <= 0 ? 0 : n;
-}
 
 export function UserHomeView() {
   const [impersonating] = useState(() => sessionStorage.getItem(IMPERSONATING_KEY) === 'true');
-  const [taBadge] = useState(() => readBadge('ta_office_hours'));
-  const [pcBadge] = useState(() => readBadge('pair_coding'));
+  // Default to 1 during loading so cards don't flash grey before data loads
+  const [counts, setCounts] = useState<Record<string, number>>({ ta_office_hours: 1, pair_coding: 1 });
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return;
+    fetch('/exercises/counts', { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.json())
+      .then((data: { counts: Record<string, number> }) => setCounts(data.counts ?? {}))
+      .catch(() => {
+        // On error, leave defaults (treat as if counts=1, don't grey out)
+      });
+  }, []);
 
   function handleReturnToManager() {
     sessionStorage.removeItem(IMPERSONATING_KEY);
@@ -25,6 +29,11 @@ export function UserHomeView() {
   async function handleLogout() {
     await logout();
     navigate('login');
+  }
+
+  function cardClass(kind: string): string {
+    const total = counts[kind] ?? 0;
+    return total === 0 ? 'card card--disabled' : 'card card--active';
   }
 
   return (
@@ -46,25 +55,23 @@ export function UserHomeView() {
         <h2>Choose a learning tool</h2>
         <div className="card-grid">
           <div
-            className="card card--active"
+            className={cardClass('ta_office_hours')}
             role="button"
             onClick={() => navigate('exercise-list', { kind: 'ta_office_hours' })}
           >
             <div className="card__title-row">
               <h3>TA Office Hours</h3>
-              {taBadge > 0 && <span className="exercise-badge--new">{taBadge}</span>}
             </div>
             <p>Practice explaining concepts to an AI student in an office hours role playing exercise.</p>
           </div>
 
           <div
-            className="card card--active"
+            className={cardClass('pair_coding')}
             role="button"
             onClick={() => navigate('exercise-list', { kind: 'pair_coding' })}
           >
             <div className="card__title-row">
               <h3>Pair Coding</h3>
-              {pcBadge > 0 && <span className="exercise-badge--new">{pcBadge}</span>}
             </div>
             <p>Work through coding problems with an AI pair programmer.</p>
           </div>

@@ -54,14 +54,16 @@ describe('UserHomeView — card navigation', () => {
     mockNavigate.mockReset();
   });
 
-  it('TA Office Hours card is always active (no loading or inactive state)', async () => {
+  it('TA Office Hours card is active during loading (defaults to count=1)', async () => {
+    mockFetch.mockReturnValue(new Promise(() => {}));
     await renderView();
     const taCard = screen.getByText('TA Office Hours').closest('.card');
     expect(taCard).toHaveClass('card--active');
     expect(taCard).not.toHaveClass('card--inactive');
   });
 
-  it('Pair Coding card is always active', async () => {
+  it('Pair Coding card is active during loading (defaults to count=1)', async () => {
+    mockFetch.mockReturnValue(new Promise(() => {}));
     await renderView();
     const pairCard = screen.getByText('Pair Coding').closest('.card');
     expect(pairCard).toHaveClass('card--active');
@@ -69,6 +71,7 @@ describe('UserHomeView — card navigation', () => {
   });
 
   it('clicking TA Office Hours navigates to exercise-list with ta_office_hours kind', async () => {
+    mockFetch.mockReturnValue(new Promise(() => {}));
     await renderView();
     const taCard = screen.getByText('TA Office Hours').closest('[role="button"]')!;
     await userEvent.click(taCard);
@@ -76,6 +79,7 @@ describe('UserHomeView — card navigation', () => {
   });
 
   it('clicking Pair Coding navigates to exercise-list with pair_coding kind', async () => {
+    mockFetch.mockReturnValue(new Promise(() => {}));
     await renderView();
     const pairCard = screen.getByText('Pair Coding').closest('[role="button"]')!;
     await userEvent.click(pairCard);
@@ -83,44 +87,53 @@ describe('UserHomeView — card navigation', () => {
   });
 });
 
-describe('UserHomeView — new exercise badge', () => {
+describe('UserHomeView — exercise counts and card state', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
-    localStorage.clear();
   });
 
-  it('shows a badge on TA Office Hours card when ta_office_hours badge is set', async () => {
-    localStorage.setItem('mira:new_exercise_badge:ta_office_hours', '1');
+  it('fetches /exercises/counts on mount', async () => {
+    mockFetch.mockReturnValue(
+      Promise.resolve({ ok: true, json: () => Promise.resolve({ counts: { ta_office_hours: 2, pair_coding: 0 } }) })
+    );
     await renderView();
-    const taCard = screen.getByText('TA Office Hours').closest('.card')!;
-    expect(taCard.querySelector('.exercise-badge--new')).toBeInTheDocument();
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledWith(
+      '/exercises/counts',
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer user-token' }) })
+    ));
   });
 
-  it('shows a badge on Pair Coding card when pair_coding badge is set', async () => {
-    localStorage.setItem('mira:new_exercise_badge:pair_coding', '2');
+  it('applies card--disabled to TA card when count is 0', async () => {
+    mockFetch.mockReturnValue(
+      Promise.resolve({ ok: true, json: () => Promise.resolve({ counts: { ta_office_hours: 0, pair_coding: 3 } }) })
+    );
     await renderView();
-    const pcCard = screen.getByText('Pair Coding').closest('.card')!;
-    expect(pcCard.querySelector('.exercise-badge--new')).toBeInTheDocument();
+    await waitFor(() => {
+      const taCard = screen.getByText('TA Office Hours').closest('.card');
+      expect(taCard).toHaveClass('card--disabled');
+      expect(taCard).not.toHaveClass('card--active');
+    });
   });
 
-  it('does not show TA badge when only pair_coding badge is set', async () => {
-    localStorage.setItem('mira:new_exercise_badge:pair_coding', '1');
+  it('applies card--active to TA card when count is > 0', async () => {
+    mockFetch.mockReturnValue(
+      Promise.resolve({ ok: true, json: () => Promise.resolve({ counts: { ta_office_hours: 1, pair_coding: 0 } }) })
+    );
     await renderView();
-    const taCard = screen.getByText('TA Office Hours').closest('.card')!;
-    expect(taCard.querySelector('.exercise-badge--new')).not.toBeInTheDocument();
+    await waitFor(() => {
+      const taCard = screen.getByText('TA Office Hours').closest('.card');
+      expect(taCard).toHaveClass('card--active');
+      expect(taCard).not.toHaveClass('card--disabled');
+    });
   });
 
-  it('does not show Pair Coding badge when only ta_office_hours badge is set', async () => {
-    localStorage.setItem('mira:new_exercise_badge:ta_office_hours', '1');
+  it('does not grey out cards during loading (defaults to count=1)', async () => {
+    mockFetch.mockReturnValue(new Promise(() => {}));
     await renderView();
-    const pcCard = screen.getByText('Pair Coding').closest('.card')!;
-    expect(pcCard.querySelector('.exercise-badge--new')).not.toBeInTheDocument();
-  });
-
-  it('does not show any badge when localStorage count is 0 or absent', async () => {
-    await renderView();
-    expect(document.querySelector('.exercise-badge--new')).not.toBeInTheDocument();
+    const taCard = screen.getByText('TA Office Hours').closest('.card');
+    expect(taCard).toHaveClass('card--active');
+    expect(taCard).not.toHaveClass('card--disabled');
   });
 });
 
