@@ -28,6 +28,7 @@ class FakeRepo:
     def __init__(self) -> None:
         self._sessions: dict[str, Session] = {}
         self._messages: dict[str, list[Message]] = {}
+        self.pipeline_statuses: dict[str, str] = {}
 
     async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None):
         s = Session(conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id, created_at="t")
@@ -55,6 +56,9 @@ class FakeRepo:
     async def set_conversation_title(self, conv_id, title): pass
     async def update_conversation_title(self, conv_id, title, user_id): return False
     async def get_session_owner(self, conv_id): return None
+    async def set_pipeline_status(self, conv_id, status): self.pipeline_statuses[conv_id] = status
+    async def get_user_running_pipeline(self, user_id): return False
+    async def get_code_snapshot_for_exercise(self, user_id, exercise_id): return None
 
 
 class FakeRunner:
@@ -395,3 +399,59 @@ async def test_archive_session_does_not_double_pipeline() -> None:
     await service.maybe_run_pipeline("office_hours-arc3", "alice", mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Pipeline status tracking
+# ---------------------------------------------------------------------------
+
+
+async def test_maybe_run_pipeline_sets_status_running_then_complete() -> None:
+    """maybe_run_pipeline sets pipeline_status='running' before the pipeline and 'complete' after."""
+    repo = FakeRepo()
+    service, _ = _make_service(repo)
+
+    status_sequence: list[str] = []
+
+    class TrackingRepo(FakeRepo):
+        async def set_pipeline_status(self, conv_id, status):
+            status_sequence.append(status)
+
+    tracking_repo = TrackingRepo()
+    tracking_repo._sessions["office_hours-track"] = Session(
+        conv_id="office_hours-track", kind="student", created_at="t"
+    )
+    tracking_repo._messages["office_hours-track"] = [
+        Message(role="user", content=f"msg {i}", ts="t") for i in range(3)
+    ]
+    service_t, _ = _make_service(tracking_repo)
+
+    await service_t.maybe_run_pipeline("office_hours-track", "alice", MockSummarizer())
+
+    assert status_sequence == ["running", "complete"]
+
+
+async def test_maybe_run_pipeline_sets_status_failed_on_exception() -> None:
+    """maybe_run_pipeline sets pipeline_status='failed' when the pipeline raises."""
+    status_sequence: list[str] = []
+
+    class TrackingRepo(FakeRepo):
+        async def set_pipeline_status(self, conv_id, status):
+            status_sequence.append(status)
+
+    tracking_repo = TrackingRepo()
+    tracking_repo._sessions["office_hours-fail"] = Session(
+        conv_id="office_hours-fail", kind="student", created_at="t"
+    )
+    tracking_repo._messages["office_hours-fail"] = [
+        Message(role="user", content=f"msg {i}", ts="t") for i in range(3)
+    ]
+
+    class FailSummarizer:
+        async def run_pipeline(self, *args, **kwargs):
+            raise RuntimeError("boom")
+
+    service_t, _ = _make_service(tracking_repo)
+    await service_t.maybe_run_pipeline("office_hours-fail", "alice", FailSummarizer())
+
+    assert status_sequence == ["running", "failed"]

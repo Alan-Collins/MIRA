@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id             TEXT,
     created_at          TEXT NOT NULL,
     conversation_title  TEXT,
+    pipeline_status     TEXT,
     FOREIGN KEY (parent_conv_id) REFERENCES sessions(conv_id)
 );
 

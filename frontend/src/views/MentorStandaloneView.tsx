@@ -7,6 +7,7 @@ import { getToken, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
 import { ChatPanel } from '../components/chat/ChatPanel';
+import { Tooltip } from '../components/Tooltip';
 import { ConversationSidebar } from '../components/mentor/ConversationSidebar';
 import type { ConversationMeta } from '../components/mentor/ConversationSidebar';
 
@@ -18,6 +19,7 @@ export function MentorStandaloneView() {
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [nextIndex, setNextIndex] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [pipelineRunning, setPipelineRunning] = useState(false);
 
   const history = useChatHistory({ peerLabel: 'Mentor' });
 
@@ -40,6 +42,23 @@ export function MentorStandaloneView() {
       .catch(() => {
         // On fetch error, stay on splash
       });
+  }, []);
+
+  // Fetch pipeline status on mount — gate new conversations until summarization finishes
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return;
+    (async () => {
+      try {
+        const r = await fetch(`${API_BASE}/auth/me/pipeline-status`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data: { is_running: boolean } = await r.json();
+        setPipelineRunning(data.is_running);
+      } catch {
+        // On error, default to not blocking
+      }
+    })();
   }, []);
 
   const handleServerMessage = useCallback((msg: ServerMessage) => {
@@ -205,14 +224,24 @@ export function MentorStandaloneView() {
           onNew={handleNew}
           onRename={handleRename}
           onDelete={setDeleteTarget}
+          newButtonDisabled={pipelineRunning}
+          newButtonTooltip={pipelineRunning ? 'Mentor is still reviewing your last exercise. Check back in a few minutes.' : undefined}
         />
         {activeConvId === null ? (
           <div className="mentor-standalone-splash">
             <h2>Mentor Chat</h2>
             <p>Chat with your AI mentor to review your progress, ask questions, or get a custom practice exercise.</p>
-            <button className="btn-primary" onClick={handleNew}>
-              Start new conversation
-            </button>
+            {pipelineRunning ? (
+              <Tooltip text="Mentor is still reviewing your last exercise. Check back in a few minutes.">
+                <button className="btn-primary" disabled>
+                  Start new conversation
+                </button>
+              </Tooltip>
+            ) : (
+              <button className="btn-primary" onClick={handleNew}>
+                Start new conversation
+              </button>
+            )}
             {conversations.length > 0 && (
               <p className="mentor-standalone-splash__hint">
                 Or select a conversation from the sidebar.

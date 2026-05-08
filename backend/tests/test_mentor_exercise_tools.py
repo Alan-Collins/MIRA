@@ -54,6 +54,9 @@ class FakeRepo:
     async def set_conversation_title(self, conv_id, title): pass
     async def update_conversation_title(self, conv_id, title, user_id): return False
     async def has_any_mentor_messages(self, user_id: str) -> bool: return True
+    async def set_pipeline_status(self, conv_id, status): pass
+    async def get_user_running_pipeline(self, user_id): return False
+    async def get_code_snapshot_for_exercise(self, user_id, exercise_id): return None
 
 
 class FakeRunner:
@@ -318,3 +321,61 @@ async def test_create_exercise_tool_validates_limits() -> None:
     assert llm.tool_result is not None
     assert "error" in llm.tool_result.lower()
     assert len(exercise_repo.created) == 0
+
+
+# ---------------------------------------------------------------------------
+# get_exercise_code tool
+# ---------------------------------------------------------------------------
+
+
+class FakeRepoWithCode(FakeRepo):
+    def __init__(self, code_by_exercise: dict[int, tuple[str, str]] | None = None) -> None:
+        super().__init__()
+        self._code_by_exercise = code_by_exercise or {}
+
+    async def get_code_snapshot_for_exercise(self, user_id: str, exercise_id: int):
+        return self._code_by_exercise.get(exercise_id)
+
+
+async def test_get_exercise_code_returns_code() -> None:
+    """Tool result contains the language and code when a snapshot exists."""
+    repo = FakeRepoWithCode(code_by_exercise={5: ("python", "class FastaParser:\n    pass")})
+    llm = FakeLLMCapturingToolResult("get_exercise_code", {"exercise_id": 5})
+    service, ws = _make_service(FakeProfileRepoWithExercises(), llm, repo=repo)
+    service._conns.register("mentor-standalone-code", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-code",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="alice",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="mentor-standalone-code", content="get code for exercise 5")
+
+    result = llm.tool_result
+    assert result is not None
+    assert "python" in result.lower()
+    assert "class FastaParser" in result
+
+
+async def test_get_exercise_code_returns_not_found_message() -> None:
+    """Tool result reports no code when no pair_coder snapshot exists for the exercise."""
+    repo = FakeRepoWithCode(code_by_exercise={})
+    llm = FakeLLMCapturingToolResult("get_exercise_code", {"exercise_id": 99})
+    service, ws = _make_service(FakeProfileRepoWithExercises(), llm, repo=repo)
+    service._conns.register("mentor-standalone-nocode", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-nocode",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="alice",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="mentor-standalone-nocode", content="get code for exercise 99")
+
+    result = llm.tool_result
+    assert result is not None
+    assert "99" in result
+    assert "no code" in result.lower() or "not found" in result.lower()

@@ -122,6 +122,20 @@ async def change_password(
     return {"message": "Password changed successfully"}
 
 
+class PipelineStatusResponse(BaseModel):
+    is_running: bool
+
+
+@router.get("/me/pipeline-status", response_model=PipelineStatusResponse)
+async def pipeline_status(
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> PipelineStatusResponse:
+    repo = request.app.state.repo
+    is_running = await repo.get_user_running_pipeline(current_user.username)
+    return PipelineStatusResponse(is_running=is_running)
+
+
 @router.post("/logout")
 async def logout(
     request: Request,

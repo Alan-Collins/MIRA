@@ -170,6 +170,26 @@ GET_EXERCISE_SUMMARY_TOOL: dict = {
     },
 }
 
+GET_EXERCISE_CODE_TOOL: dict = {
+    "name": "get_exercise_code",
+    "description": (
+        "Retrieve the student's final code state from a pair coding exercise. "
+        "Use this when you want to build on code the student wrote previously — "
+        "for example, pass the returned code as starter_code when calling create_exercise "
+        "to create a follow-up exercise that extends their prior work."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "exercise_id": {
+                "type": "integer",
+                "description": "The ID of the pair coding exercise. Use list_student_exercises to find it.",
+            }
+        },
+        "required": ["exercise_id"],
+    },
+}
+
 logger = logging.getLogger(__name__)
 
 _EMPTY_TRANSCRIPT = "_no student conversation yet_"
@@ -672,13 +692,29 @@ class ChatService:
                     except Exception as exc:
                         logger.error("Failed to get exercise summary: %s", exc)
                         return f"Error: {exc}"
+                elif tool_name == "get_exercise_code":
+                    exercise_id = tool_input.get("exercise_id")
+                    if exercise_id is None or not user_id:
+                        return "Error: exercise_id is required."
+                    try:
+                        result = await self._repo.get_code_snapshot_for_exercise(
+                            user_id, int(exercise_id)
+                        )
+                        if result is None:
+                            return f"No code snapshot found for exercise {exercise_id}."
+                        language, code = result
+                        return f"Language: {language}\n\n```{language}\n{code}\n```"
+                    except Exception as exc:
+                        logger.error("Failed to get exercise code: %s", exc)
+                        return f"Error: {exc}"
                 return "Error: unknown tool."
 
             try:
                 reply = await self._llm.complete_with_tools(
                     system=system, messages=history,
                     tools=[CREATE_EXERCISE_TOOL, SET_STUDENT_NAME_TOOL,
-                           LIST_STUDENT_EXERCISES_TOOL, GET_EXERCISE_SUMMARY_TOOL],
+                           LIST_STUDENT_EXERCISES_TOOL, GET_EXERCISE_SUMMARY_TOOL,
+                           GET_EXERCISE_CODE_TOOL],
                     tool_executor=_exercise_tool_executor,
                     model=await self._model_for("mentor_model"),
                     cache=True,
@@ -725,10 +761,13 @@ class ChatService:
             return
         self._pipeline_started.add(conv_id)
         persona_name = self._personas.resolve(conv_id).name
+        await self._repo.set_pipeline_status(conv_id, "running")
         try:
             await summarizer.run_pipeline(conv_id, user_id, persona_name, messages)
+            await self._repo.set_pipeline_status(conv_id, "complete")
         except Exception:
             logger.error("summarization pipeline failed for %s", conv_id, exc_info=True)
+            await self._repo.set_pipeline_status(conv_id, "failed")
             self._pipeline_started.discard(conv_id)
 
     async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "", user_id: str | None = None) -> None:

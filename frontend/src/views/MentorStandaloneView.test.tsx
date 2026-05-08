@@ -46,6 +46,10 @@ function makeConversationsResponse(convs = [
   return Promise.resolve({ ok: true, json: () => Promise.resolve(convs) });
 }
 
+function makePipelineStatusResponse(isRunning: boolean) {
+  return Promise.resolve({ ok: true, json: () => Promise.resolve({ is_running: isRunning }) });
+}
+
 function makePatchResponse(conv_id: string, title: string) {
   return Promise.resolve({ ok: true, json: () => Promise.resolve({ conv_id, title }) });
 }
@@ -65,8 +69,11 @@ beforeEach(() => {
 });
 
 async function renderView() {
-  mockFetch.mockReturnValueOnce(makeConversationsResponse());
-  
+  mockFetch.mockImplementation((url: string) => {
+    if (url.includes('pipeline-status')) return makePipelineStatusResponse(false);
+    return makeConversationsResponse();
+  });
+
   const result = render(<MentorStandaloneView />);
   await waitFor(() => screen.getByText('Existing Chat'));
   return result;
@@ -271,6 +278,59 @@ describe('MentorStandaloneView — exercise_created message', () => {
     injectMessage({ type: 'exercise_created', conv_id: 'mentor-standalone-slot0', exercise_id: 1, title: 'Recursion Practice', kind: 'ta_office_hours' });
     expect(localStorage.getItem('mira:new_exercise_badge:ta_office_hours')).toBeNull();
     expect(localStorage.getItem('mira:new_exercise_badge:pair_coding')).toBeNull();
+  });
+});
+
+describe('MentorStandaloneView — pipeline gate', () => {
+  it('New Conversation button is enabled when pipeline is not running', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('pipeline-status')) return makePipelineStatusResponse(false);
+      return makeConversationsResponse();
+    });
+    render(<MentorStandaloneView />);
+    await waitFor(() => screen.getByText('Existing Chat'));
+    const btn = screen.getByRole('button', { name: /^new conversation$/i });
+    expect(btn).not.toBeDisabled();
+  });
+
+  it('New Conversation button is disabled when pipeline is running', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('pipeline-status')) return makePipelineStatusResponse(true);
+      return makeConversationsResponse();
+    });
+    render(<MentorStandaloneView />);
+    await waitFor(() => screen.getByText('Existing Chat'));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^new conversation$/i })).toBeDisabled()
+    );
+  });
+
+  it('Start new conversation button on splash is disabled when pipeline is running', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('pipeline-status')) return makePipelineStatusResponse(true);
+      return makeConversationsResponse([]);
+    });
+    render(<MentorStandaloneView />);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /start new conversation/i })).toBeDisabled()
+    );
+  });
+
+  it('New Conversation button is wrapped in a Tooltip when disabled due to pipeline', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('pipeline-status')) return makePipelineStatusResponse(true);
+      return makeConversationsResponse();
+    });
+    render(<MentorStandaloneView />);
+    await waitFor(() => screen.getByText('Existing Chat'));
+    const btn = await waitFor(() => {
+      const b = screen.getByRole('button', { name: /^new conversation$/i });
+      expect(b).toBeDisabled();
+      return b;
+    });
+    // The button should be inside a tooltip-wrapper span (Tooltip component)
+    const wrapper = btn.closest('.tooltip-wrapper');
+    expect(wrapper).not.toBeNull();
   });
 });
 

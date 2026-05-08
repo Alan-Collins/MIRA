@@ -81,13 +81,22 @@ class SqliteRepository:
             "ALTER TABLE exercises ADD COLUMN persona_names TEXT",
             "ALTER TABLE exercises ADD COLUMN created_by_user_id TEXT",
             "ALTER TABLE exercises ADD COLUMN target_user_id TEXT",
+            "ALTER TABLE sessions ADD COLUMN pipeline_status TEXT",
         ]:
             try:
                 await self._db.execute(stmt)
                 await self._db.commit()
             except Exception:
                 pass  # column already exists
+        await self._reset_stale_pipeline_statuses()
         await self._seed_system_config()
+
+    async def _reset_stale_pipeline_statuses(self) -> None:
+        """Reset any pipeline_status='running' left over from a previous server crash."""
+        await self._db.execute(
+            "UPDATE sessions SET pipeline_status = 'failed' WHERE pipeline_status = 'running'"
+        )
+        await self._db.commit()
 
     async def _seed_system_config(self) -> None:
         from .config_repository import CONFIG_DEFAULTS
@@ -286,6 +295,39 @@ class SqliteRepository:
             raise PermissionError(f"user {user_id!r} does not own conversation {conv_id!r}")
         await self.set_conversation_title(conv_id, title)
         return True
+
+    async def get_code_snapshot_for_exercise(
+        self, user_id: str, exercise_id: int
+    ) -> tuple[str, str] | None:
+        """Return (language, code) from the most recent pair_coder session for this user+exercise."""
+        async with self._conn.execute(
+            "SELECT code_snapshot_language, code_snapshot_content"
+            " FROM sessions"
+            " WHERE user_id = ? AND exercise_id = ? AND kind = 'pair_coder'"
+            "   AND code_snapshot_content IS NOT NULL"
+            " ORDER BY created_at DESC LIMIT 1",
+            (user_id, exercise_id),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None or row[0] is None:
+            return None
+        return (row[0], row[1])
+
+    async def set_pipeline_status(self, conv_id: str, status: str) -> None:
+        await self._conn.execute(
+            "UPDATE sessions SET pipeline_status = ? WHERE conv_id = ?",
+            (status, conv_id),
+        )
+        await self._conn.commit()
+
+    async def get_user_running_pipeline(self, user_id: str) -> bool:
+        """Return True if any session for this user currently has pipeline_status='running'."""
+        async with self._conn.execute(
+            "SELECT 1 FROM sessions WHERE user_id = ? AND pipeline_status = 'running' LIMIT 1",
+            (user_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return row is not None
 
     async def archive_conversation(self, conv_id: str, user_id: str) -> bool:
         """Soft-archive a conversation. Returns False if not found, raises PermissionError if wrong owner."""

@@ -158,3 +158,75 @@ async def test_list_messages_returns_hidden_and_visible(repo: SqliteRepository) 
     assert len(msgs) == 2
     assert msgs[0].hidden is True
     assert msgs[1].hidden is False
+
+
+# ---------------------------------------------------------------------------
+# get_code_snapshot_for_exercise
+# ---------------------------------------------------------------------------
+
+
+async def test_get_code_snapshot_for_exercise_returns_snapshot(repo: SqliteRepository) -> None:
+    await repo.ensure_session("pair-a", kind="pair_coder", parent_conv_id=None, user_id="alice")
+    await repo.set_session_exercise("pair-a", 7)
+    await repo.save_code_snapshot("pair-a", "python", "print('hello')")
+    result = await repo.get_code_snapshot_for_exercise("alice", 7)
+    assert result is not None
+    lang, code = result
+    assert lang == "python"
+    assert code == "print('hello')"
+
+
+async def test_get_code_snapshot_for_exercise_returns_none_when_no_session(repo: SqliteRepository) -> None:
+    result = await repo.get_code_snapshot_for_exercise("alice", 99)
+    assert result is None
+
+
+async def test_get_code_snapshot_for_exercise_ignores_non_pair_coder_sessions(repo: SqliteRepository) -> None:
+    await repo.ensure_session("office_hours-a", kind="student", parent_conv_id=None, user_id="alice")
+    await repo.set_session_exercise("office_hours-a", 5)
+    await repo.save_code_snapshot("office_hours-a", "python", "x = 1")
+    result = await repo.get_code_snapshot_for_exercise("alice", 5)
+    assert result is None
+
+
+async def test_get_code_snapshot_for_exercise_returns_latest_of_multiple(repo: SqliteRepository) -> None:
+    await repo.ensure_session("pair-old", kind="pair_coder", parent_conv_id=None, user_id="alice")
+    await repo.set_session_exercise("pair-old", 3)
+    await repo.save_code_snapshot("pair-old", "python", "old code")
+
+    await repo.ensure_session("pair-new", kind="pair_coder", parent_conv_id=None, user_id="alice")
+    await repo.set_session_exercise("pair-new", 3)
+    await repo.save_code_snapshot("pair-new", "python", "new code")
+
+    result = await repo.get_code_snapshot_for_exercise("alice", 3)
+    assert result is not None
+    assert result[1] == "new code"
+
+
+# ---------------------------------------------------------------------------
+# set_pipeline_status / get_user_running_pipeline
+# ---------------------------------------------------------------------------
+
+
+async def test_set_pipeline_status_running_and_query(repo: SqliteRepository) -> None:
+    await repo.ensure_session("pair-x", kind="pair_coder", parent_conv_id=None, user_id="bob")
+    await repo.set_pipeline_status("pair-x", "running")
+    assert await repo.get_user_running_pipeline("bob") is True
+
+
+async def test_set_pipeline_status_complete_not_running(repo: SqliteRepository) -> None:
+    await repo.ensure_session("pair-x", kind="pair_coder", parent_conv_id=None, user_id="bob")
+    await repo.set_pipeline_status("pair-x", "running")
+    await repo.set_pipeline_status("pair-x", "complete")
+    assert await repo.get_user_running_pipeline("bob") is False
+
+
+async def test_get_user_running_pipeline_false_when_none(repo: SqliteRepository) -> None:
+    assert await repo.get_user_running_pipeline("nobody") is False
+
+
+async def test_get_user_running_pipeline_isolated_by_user(repo: SqliteRepository) -> None:
+    await repo.ensure_session("pair-alice", kind="pair_coder", parent_conv_id=None, user_id="alice")
+    await repo.set_pipeline_status("pair-alice", "running")
+    assert await repo.get_user_running_pipeline("alice") is True
+    assert await repo.get_user_running_pipeline("bob") is False

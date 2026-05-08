@@ -989,3 +989,32 @@ Renamed throughout: DB column (migration via `RENAME COLUMN`), `Exercise` datacl
 - ✅ Step 13: Exercise badge overhaul — UserHomeView fetches /exercises/counts; cards grey out when total=0; localStorage badge mechanism removed
 - ✅ Step 14: Trash button for mentor conversations — sidebar shows delete button on hover; confirmation modal before deletion; 3 tests pass
 - ✅ Step 15: Mentor chat splash page — removed auto-select on mount; splash screen shown when no conversation active; handleHome archives empty sessions before navigating
+- ✅ Tooltip visual fixes — width: max-content + max-width: 260px (wide not tall); text-transform: none (prevent uppercase inheritance); placement="below" for TopBar buttons; formatKey() for sentence-case setting labels in SystemConfigView
+- ✅ Tooltip positioning overhaul — position: fixed + useLayoutEffect viewport clamping; HelpIcon inline via label-header span in ExerciseConfigView; Interaction focus uses generic tooltip + per-option title attributes
+- ✅ Step 16: Summarization pipeline improvements — `get_exercise_code` mentor tool + pipeline status gate on new mentor conversations
+
+## Summarization pipeline improvements (step 16)
+
+### `get_exercise_code` mentor tool (Change 1)
+
+Motivation: mentor suggested building on a FASTA-parser class the student wrote, but `create_exercise` couldn't include the prior code as `starter_code` because the mentor had no way to fetch it.
+
+- **`storage/base.py`** — added `get_code_snapshot_for_exercise(user_id, exercise_id) → tuple[str,str]|None` to protocol
+- **`storage/sqlite.py`** — implemented: queries `sessions` table for most-recent `pair_coder` row with `code_snapshot_content IS NOT NULL` for the given user+exercise
+- **`orchestration/chat_service.py`** — added `GET_EXERCISE_CODE_TOOL` constant; added handler in `_exercise_tool_executor`; added tool to `complete_with_tools` call for `mentor_standalone` only
+- Tests: `test_sqlite_repo.py` (3 new), `test_mentor_exercise_tools.py` (2 new)
+
+### Pipeline status gate (Change 2)
+
+Prevents students from starting a **new** mentor_standalone conversation while the summarization pipeline is still running (stale profile). Existing conversations remain accessible.
+
+- **`storage/schema.sql`** — added `pipeline_status TEXT` column to `sessions` CREATE TABLE
+- **`storage/sqlite.py`** — added `ALTER TABLE` migration; `_reset_stale_pipeline_statuses()` called on startup (resets `'running'` → `'failed'` to handle mid-pipeline server restarts); `set_pipeline_status(conv_id, status)` and `get_user_running_pipeline(user_id)` methods
+- **`storage/base.py`** — added `set_pipeline_status` and `get_user_running_pipeline` to protocol
+- **`orchestration/chat_service.py`** — `maybe_run_pipeline` now sets status `'running'` before task fires, `'complete'` on success, `'failed'` on exception
+- **`auth/routes.py`** — added `GET /auth/me/pipeline-status` → `{"is_running": bool}`
+- **`frontend/src/views/MentorStandaloneView.tsx`** — fetches pipeline status on mount; passes `newButtonDisabled`/`newButtonTooltip` to `ConversationSidebar`; wraps splash "Start new conversation" in `<Tooltip>` when pipeline running
+- **`frontend/src/components/mentor/ConversationSidebar.tsx`** — accepts `newButtonDisabled`/`newButtonTooltip` props; conditionally wraps "New conversation" button in `<Tooltip>`
+- Tests: `test_pipeline_status_endpoint.py` (3 new), `test_pipeline_trigger.py` (2 new), `MentorStandaloneView.test.tsx` (4 new)
+
+**Test counts: 559 backend passing (14 pre-existing Docker errors), 511 frontend passing (7 pre-existing failures in SystemConfigView.test.tsx from uncommitted changes in that file)**

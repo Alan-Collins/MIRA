@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Tooltip } from '../Tooltip';
 
 export type ConversationMeta = {
   conv_id: string;
@@ -14,6 +15,8 @@ type Props = {
   onNew: () => void;
   onRename: (convId: string, title: string) => void;
   onDelete?: (convId: string) => void;
+  newButtonDisabled?: boolean;
+  newButtonTooltip?: string;
 };
 
 function relativeDate(iso: string | null): string {
@@ -25,7 +28,7 @@ function relativeDate(iso: string | null): string {
   return `${days} days ago`;
 }
 
-export function ConversationSidebar({ conversations, activeConvId, onSelect, onNew, onRename, onDelete }: Props) {
+export function ConversationSidebar({ conversations, activeConvId, onSelect, onNew, onRename, onDelete, newButtonDisabled, newButtonTooltip }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
 
@@ -48,9 +51,17 @@ export function ConversationSidebar({ conversations, activeConvId, onSelect, onN
   return (
     <aside className="conv-sidebar">
       <div className="conv-sidebar__header">
-        <button className="btn-primary conv-sidebar__new-btn" onClick={onNew}>
-          New conversation
-        </button>
+        {newButtonTooltip ? (
+          <Tooltip text={newButtonTooltip}>
+            <button className="btn-primary conv-sidebar__new-btn" onClick={onNew} disabled={newButtonDisabled}>
+              New conversation
+            </button>
+          </Tooltip>
+        ) : (
+          <button className="btn-primary conv-sidebar__new-btn" onClick={onNew} disabled={newButtonDisabled}>
+            New conversation
+          </button>
+        )}
       </div>
       <ul className="conv-sidebar__list">
         {conversations.map((conv, i) => (
