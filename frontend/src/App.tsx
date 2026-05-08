@@ -7,6 +7,7 @@ import { ManagerHomeView } from './views/ManagerHomeView';
 import { MainView } from './views/MainView';
 import { MentorView } from './views/MentorView';
 import { MentorStandaloneView } from './views/MentorStandaloneView';
+import { InstructorAssistantView } from './views/InstructorAssistantView';
 import { ExerciseConfigView } from './views/ExerciseConfigView';
 import { PairCodingView } from './views/PairCodingView';
 import { UserManagementView } from './views/UserManagementView';
@@ -66,6 +67,7 @@ export default function App() {
     case 'user-management': return <UserManagementView />;
     case 'settings': return <SettingsView />;
     case 'mentor-standalone': return <MentorStandaloneView />;
+    case 'instructor-assistant': return <InstructorAssistantView />;
     case 'system-config': return <SystemConfigView />;
     case 'reporting': return <ReportingView />;
     default: return <LoginView />;

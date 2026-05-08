@@ -54,6 +54,15 @@ export function ManagerHomeView() {
           <div
             className="card card--active"
             role="button"
+            onClick={() => navigate('instructor-assistant')}
+          >
+            <h3>Instructor Assistant</h3>
+            <p>Review cohort progress and ask manager-only questions with an AI assistant.</p>
+          </div>
+
+          <div
+            className="card card--active"
+            role="button"
             onClick={() => navigate('system-config')}
           >
             <h3>System Configuration</h3>
