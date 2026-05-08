@@ -36,6 +36,47 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
             ALTER TABLE llm_usage_new RENAME TO llm_usage;
             COMMIT;
         """)
+    await conn.executescript("""
+        CREATE TABLE IF NOT EXISTS manager_session_insights (
+            conv_id             TEXT PRIMARY KEY,
+            user_id             TEXT NOT NULL,
+            session_kind        TEXT NOT NULL,
+            exercise_id         INTEGER,
+            summary_text        TEXT NOT NULL,
+            exercise_outcome    TEXT NOT NULL,
+            effectiveness       TEXT NOT NULL,
+            difficulty_topics   TEXT NOT NULL,
+            concerns            TEXT NOT NULL,
+            engagement_signals  TEXT NOT NULL,
+            created_at          TEXT NOT NULL,
+            updated_at          TEXT NOT NULL,
+            FOREIGN KEY (conv_id) REFERENCES sessions(conv_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_manager_session_insights_user_id
+            ON manager_session_insights(user_id);
+        CREATE INDEX IF NOT EXISTS idx_manager_session_insights_exercise_id
+            ON manager_session_insights(exercise_id);
+
+        CREATE TABLE IF NOT EXISTS manager_concern_flags (
+            id                INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id           TEXT NOT NULL,
+            conv_id           TEXT NOT NULL,
+            exercise_id       INTEGER,
+            category          TEXT NOT NULL,
+            severity          TEXT NOT NULL,
+            description       TEXT NOT NULL,
+            evidence_excerpt  TEXT NOT NULL,
+            created_at        TEXT NOT NULL,
+            FOREIGN KEY (conv_id) REFERENCES sessions(conv_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_manager_concern_flags_conv_id
+            ON manager_concern_flags(conv_id);
+        CREATE INDEX IF NOT EXISTS idx_manager_concern_flags_user_id
+            ON manager_concern_flags(user_id);
+        CREATE INDEX IF NOT EXISTS idx_manager_concern_flags_exercise_id
+            ON manager_concern_flags(exercise_id);
+    """)
+    await conn.commit()
 
 
 def _now_iso() -> str:
