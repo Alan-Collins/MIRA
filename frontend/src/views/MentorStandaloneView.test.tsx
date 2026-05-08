@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ServerMessage } from '../lib/protocol';
 import { MentorStandaloneView } from './MentorStandaloneView';
@@ -32,6 +32,10 @@ vi.mock('../lib/auth', () => ({
   getUserRole: () => 'user',
 }));
 
+// ---- navigate mock ---------------------------------------------------------
+const { mockNavigate } = vi.hoisted(() => ({ mockNavigate: vi.fn() }));
+vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
+
 // ---- fetch mock ------------------------------------------------------------
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
@@ -53,6 +57,7 @@ function injectMessage(msg: ServerMessage) {
 beforeEach(() => {
   mockSend.mockClear();
   mockOnOpen.mockClear();
+  mockNavigate.mockClear();
   mockWsState.status = 'connected';
   vi.stubGlobal('fetch', mockFetch);
   mockFetch.mockReset();
@@ -70,10 +75,14 @@ async function renderView() {
 // ---------------------------------------------------------------------------
 
 describe('MentorStandaloneView — layout', () => {
-  it('renders a sidebar and a chat panel', async () => {
+  it('renders a sidebar and splash on mount, then shows chat after selecting a conversation', async () => {
     await renderView();
-    expect(screen.getByRole('button', { name: /new conversation/i })).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/message/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^new conversation$/i })).toBeInTheDocument();
+    // Splash shown initially (no active conv)
+    expect(screen.getByRole('button', { name: /start new conversation/i })).toBeInTheDocument();
+    // Activate a conversation → chat panel appears
+    act(() => { fireEvent.click(screen.getByText('Existing Chat')); });
+    await waitFor(() => expect(screen.getByPlaceholderText(/message/i)).toBeInTheDocument());
   });
 });
 
@@ -118,7 +127,7 @@ describe('MentorStandaloneView — new conversation', () => {
     const user = userEvent.setup();
     await renderView();
     mockSend.mockClear();
-    await user.click(screen.getByRole('button', { name: /new conversation/i }));
+    await user.click(screen.getByRole('button', { name: /^new conversation$/i }));
     const joinCalls = mockSend.mock.calls.filter((c) => c[0].type === 'join');
     expect(joinCalls.length).toBeGreaterThan(0);
     expect(joinCalls[0][0].conv_id).toMatch(/^mentor-standalone-/);
@@ -126,25 +135,18 @@ describe('MentorStandaloneView — new conversation', () => {
 
   it('clicking New Conversation uses a fresh conv_id and never reuses an existing conversation', async () => {
     const user = userEvent.setup();
-    // Existing conversation has the same ID that getMentorStandaloneConvId(0) would return.
-    // The bug: handleNew calls getMentorStandaloneConvId(0) which returns 'mentor-standalone-slot0',
-    // matching the existing conversation rather than creating a new one.
     mockFetch.mockReturnValueOnce(makeConversationsResponse([
       { conv_id: 'mentor-standalone-slot0', title: 'Old Chat', created_at: '2024-01-01T00:00:00Z', last_message_at: '2024-01-01T12:00:00Z' },
     ]));
-    
+
     render(<MentorStandaloneView />);
     await waitFor(() => screen.getByText('Old Chat'));
     mockSend.mockClear();
-    await user.click(screen.getByRole('button', { name: /new conversation/i }));
+    await user.click(screen.getByRole('button', { name: /^new conversation$/i }));
     const joinCalls = mockSend.mock.calls.filter((c) => c[0].type === 'join');
-    // With the bug, getMentorStandaloneConvId(0) returns 'mentor-standalone-slot0'
-    // (same as the active conv), so React bails out of the state update and no join is sent.
     expect(joinCalls.length).toBeGreaterThan(0);
     const newConvId = joinCalls[0][0].conv_id;
-    // Must NOT reuse the existing conversation's conv_id
     expect(newConvId).not.toBe('mentor-standalone-slot0');
-    // Must use the fresh variant
     expect(newConvId).toBe('mentor-standalone-fresh0');
   });
 });
@@ -153,9 +155,12 @@ describe('MentorStandaloneView — disconnect banner', () => {
   it('shows the disconnect banner exactly once across multiple retry cycles', async () => {
     mockWsState.status = 'connected';
     mockFetch.mockReturnValueOnce(makeConversationsResponse());
-    
+
     const { rerender } = render(<MentorStandaloneView />);
     await waitFor(() => screen.getByText('Existing Chat'));
+    // Activate a conversation so the chat panel renders and can show the banner
+    act(() => { fireEvent.click(screen.getByText('Existing Chat')); });
+    await waitFor(() => expect(screen.getByPlaceholderText(/message/i)).toBeInTheDocument());
 
     // First disconnect → should show one banner
     act(() => { mockWsState.status = 'disconnected'; });
@@ -180,11 +185,13 @@ describe('MentorStandaloneView — rename', () => {
   it('blurring a renamed title calls PATCH /conversations/{conv_id}', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeConversationsResponse());
-    
+
     render(<MentorStandaloneView />);
     await waitFor(() => screen.getByText('Existing Chat'));
 
-    // The first conversation is already active on mount; one click enters rename mode
+    // First click selects the conversation (no auto-select on mount)
+    await user.click(screen.getByText('Existing Chat'));
+    // Second click enters rename mode (conv is now active)
     await user.click(screen.getByText('Existing Chat'));
 
     mockFetch.mockReturnValueOnce(makePatchResponse('mentor-standalone-aaa', 'Renamed'));
@@ -250,6 +257,9 @@ describe('MentorStandaloneView — exercise_created message', () => {
 
   it('shows a system message when exercise_created is received', async () => {
     await renderView();
+    // Activate a conversation so the ChatPanel renders and can display system messages
+    act(() => { fireEvent.click(screen.getByText('Existing Chat')); });
+    await waitFor(() => expect(screen.getByPlaceholderText(/message/i)).toBeInTheDocument());
     injectMessage({ type: 'exercise_created', conv_id: 'mentor-standalone-slot0', exercise_id: 1, title: 'Recursion Practice', kind: 'ta_office_hours' });
     await waitFor(() =>
       expect(screen.getByText(/Exercise created.*Recursion Practice/i)).toBeInTheDocument()
@@ -261,5 +271,61 @@ describe('MentorStandaloneView — exercise_created message', () => {
     injectMessage({ type: 'exercise_created', conv_id: 'mentor-standalone-slot0', exercise_id: 1, title: 'Recursion Practice', kind: 'ta_office_hours' });
     expect(localStorage.getItem('mira:new_exercise_badge:ta_office_hours')).toBeNull();
     expect(localStorage.getItem('mira:new_exercise_badge:pair_coding')).toBeNull();
+  });
+});
+
+describe('MentorStandaloneView — splash screen', () => {
+  it('shows splash screen (not chat) on mount before any conversation is selected', async () => {
+    mockFetch.mockReturnValueOnce(makeConversationsResponse());
+    render(<MentorStandaloneView />);
+    await waitFor(() => screen.getByText('Existing Chat')); // sidebar loads
+    // splash should show because activeConvId is null
+    expect(screen.getByText(/start new conversation/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /start new conversation/i })).toBeInTheDocument();
+  });
+
+  it('shows splash when conversation list is empty', async () => {
+    mockFetch.mockReturnValueOnce(makeConversationsResponse([]));
+    render(<MentorStandaloneView />);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /start new conversation/i })).toBeInTheDocument()
+    );
+    // No sidebar conversations either
+    expect(screen.queryByText('Existing Chat')).not.toBeInTheDocument();
+  });
+
+  it('clicking "Start new conversation" on splash sends a join', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeConversationsResponse());
+    render(<MentorStandaloneView />);
+    await waitFor(() => screen.getByText('Existing Chat'));
+    mockSend.mockClear();
+    await user.click(screen.getByRole('button', { name: /start new conversation/i }));
+    const joinCalls = mockSend.mock.calls.filter((c) => c[0].type === 'join');
+    expect(joinCalls.length).toBeGreaterThan(0);
+    expect(joinCalls[0][0].conv_id).toMatch(/^mentor-standalone-/);
+  });
+
+  it('clicking an existing conversation in the sidebar switches to chat view', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeConversationsResponse());
+    render(<MentorStandaloneView />);
+    await waitFor(() => screen.getByText('Existing Chat'));
+    await user.click(screen.getByText('Existing Chat'));
+    // Chat input should now be visible (from ChatPanel)
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText(/message/i)).toBeInTheDocument()
+    );
+  });
+
+  it('Home button calls navigate to user-home', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeConversationsResponse([]));
+    render(<MentorStandaloneView />);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /home/i })).toBeInTheDocument()
+    );
+    await user.click(screen.getByRole('button', { name: /home/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('user-home');
   });
 });

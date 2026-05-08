@@ -33,20 +33,12 @@ export function MentorStandaloneView() {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((r) => r.json())
-      .then(async (data: ConversationMeta[]) => {
+      .then((data: ConversationMeta[]) => {
         setConversations(data);
-        if (data.length > 0) {
-          setActiveConvId(data[0].conv_id);
-        } else {
-          const newId = await getMentorStandaloneConvId(0);
-          setActiveConvId(newId);
-          setNextIndex(1);
-        }
+        // No auto-selection: user sees splash screen and picks or starts a conversation
       })
-      .catch(async () => {
-        const newId = await getMentorStandaloneConvId(0);
-        setActiveConvId(newId);
-        setNextIndex(1);
+      .catch(() => {
+        // On fetch error, stay on splash
       });
   }, []);
 
@@ -170,10 +162,29 @@ export function MentorStandaloneView() {
     send({ type: 'chat_message', conv_id: activeConvId, content: text });
   };
 
+  async function handleHome() {
+    const token = getToken();
+    if (token && conversations.length > 0) {
+      for (const conv of conversations) {
+        if (conv.conv_id === activeConvId && history.entries.length === 0) {
+          try {
+            await fetch(`${API_BASE}/conversations/${conv.conv_id}`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${token}` },
+            });
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+    navigate('user-home');
+  }
+
   return (
     <div className="mentor-standalone-view">
       <TopBar logoLabel="MIRA Mentor" status={status}>
-        <button className="btn-secondary" onClick={() => navigate('user-home')}>Home</button>
+        <button className="btn-secondary" onClick={handleHome}>Home</button>
       </TopBar>
       {deleteTarget && (
         <div className="modal-overlay">
@@ -195,14 +206,29 @@ export function MentorStandaloneView() {
           onRename={handleRename}
           onDelete={setDeleteTarget}
         />
-        <div className="mentor-standalone-chat">
-          <ChatPanel
-            convId={activeConvId ?? ''}
-            entries={history.entries}
-            onSend={handleSend}
-            solo
-          />
-        </div>
+        {activeConvId === null ? (
+          <div className="mentor-standalone-splash">
+            <h2>Mentor Chat</h2>
+            <p>Chat with your AI mentor to review your progress, ask questions, or get a custom practice exercise.</p>
+            <button className="btn-primary" onClick={handleNew}>
+              Start new conversation
+            </button>
+            {conversations.length > 0 && (
+              <p className="mentor-standalone-splash__hint">
+                Or select a conversation from the sidebar.
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="mentor-standalone-chat">
+            <ChatPanel
+              convId={activeConvId}
+              entries={history.entries}
+              onSend={handleSend}
+              solo
+            />
+          </div>
+        )}
       </div>
     </div>
   );
