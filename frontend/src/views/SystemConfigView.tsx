@@ -195,12 +195,10 @@ export function SystemConfigView() {
                         Promote
                       </button>
                     )}
-                    {u.role === 'manager' && (
+                    {u.role === 'manager' && u.username !== getUsername() && (
                       <button
                         className="btn-secondary btn-sm"
                         onClick={() => handleRoleChange(u, 'user')}
-                        disabled={u.username === getUsername()}
-                        title={u.username === getUsername() ? 'You cannot demote yourself' : undefined}
                       >
                         Demote
                       </button>

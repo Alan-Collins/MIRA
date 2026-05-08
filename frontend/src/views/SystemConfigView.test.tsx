@@ -123,6 +123,32 @@ describe('SystemConfigView — user management table', () => {
     expect(screen.getByRole('button', { name: /promote/i })).toBeInTheDocument();
   });
 
+  it('does not render Demote button for the currently logged-in manager', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/manager/config') return makeResponse(CONFIG_RESPONSE);
+      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+      return makeResponse({});
+    });
+    await renderView();
+    await waitFor(() => expect(screen.getByText('admin')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: /demote/i })).not.toBeInTheDocument();
+  });
+
+  it('renders Demote button for other managers', async () => {
+    const usersWithOtherManager = [
+      { id: 1, username: 'admin', role: 'manager', created_at: '2024-01-01T00:00:00Z' },
+      { id: 3, username: 'bob', role: 'manager', created_at: '2024-01-03T00:00:00Z' },
+    ];
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/manager/config') return makeResponse(CONFIG_RESPONSE);
+      if (url === '/manager/users') return makeResponse(usersWithOtherManager);
+      return makeResponse({});
+    });
+    await renderView();
+    await waitFor(() => expect(screen.getByText('bob')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /demote/i })).toBeInTheDocument();
+  });
+
   it('calls PATCH /manager/users/{id} with role manager when Promote clicked', async () => {
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
       if (url === '/manager/config') return makeResponse(CONFIG_RESPONSE);

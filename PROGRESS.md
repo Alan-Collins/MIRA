@@ -978,3 +978,4 @@ Renamed throughout: DB column (migration via `RENAME COLUMN`), `Exercise` datacl
 - ✅ Step 2: Exercise counts endpoint — GET /exercises/counts returns per-kind session totals for the authenticated user
 - ✅ Step 3: Pipeline on archive — ChatCleared and ArchiveSession handlers now trigger summarization pipeline; removed stale TODO comments
 - ✅ Step 4: Remove description from TA OH tool — CREATE_EXERCISE_TOOL updated to not prompt description for ta_office_hours; tool result and list formatter also strip it
+- ✅ Step 5: Hide self-demote button — Demote button hidden entirely for the logged-in manager's own row instead of showing disabled
