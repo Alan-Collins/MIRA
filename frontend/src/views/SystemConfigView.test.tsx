@@ -51,8 +51,13 @@ describe('SystemConfigView — config loading', () => {
       return makeResponse({});
     });
     await renderView();
-    await waitFor(() => expect(screen.getByText(/student_model/i)).toBeInTheDocument());
-    expect(screen.getByText(/mentor_model/i)).toBeInTheDocument();
+    // Model keys are now hidden
+    await waitFor(() => expect(screen.queryByText(/student_model/i)).not.toBeInTheDocument());
+    expect(screen.queryByText(/mentor_model/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/pair_coder_model/i)).not.toBeInTheDocument();
+    // mentor_personality is still visible
+    expect(screen.getByText(/mentor_personality/i)).toBeInTheDocument();
+    // Hidden infra keys remain hidden
     expect(screen.queryByText(/^max_tokens$/i)).not.toBeInTheDocument();
   });
 
@@ -66,6 +71,36 @@ describe('SystemConfigView — config loading', () => {
     await waitFor(() =>
       expect(screen.getAllByRole('combobox').length).toBeGreaterThan(0)
     );
+  });
+
+  it('does not render model fields (student_model, mentor_model, pair_coder_model)', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/manager/config') return makeResponse(CONFIG_RESPONSE);
+      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+      return makeResponse({});
+    });
+    await renderView();
+    await waitFor(() => expect(screen.getByText(/mentor_personality/i)).toBeInTheDocument());
+    expect(screen.queryByText(/student_model/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/mentor_model/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/pair_coder_model/i)).not.toBeInTheDocument();
+  });
+
+  it('does not render mentor_tool_use_cap field', async () => {
+    const configWithCap = {
+      config: {
+        ...CONFIG_RESPONSE.config,
+        mentor_tool_use_cap: '5',
+      },
+    };
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/manager/config') return makeResponse(configWithCap);
+      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+      return makeResponse({});
+    });
+    await renderView();
+    await waitFor(() => expect(screen.getByText(/mentor_personality/i)).toBeInTheDocument());
+    expect(screen.queryByText(/mentor_tool_use_cap/i)).not.toBeInTheDocument();
   });
 
 });
@@ -83,7 +118,7 @@ describe('SystemConfigView — save', () => {
       return makeResponse(CONFIG_RESPONSE);
     });
     await renderView();
-    await waitFor(() => screen.getByText(/student_model/i));
+    await waitFor(() => screen.getByText(/mentor_personality/i));
 
     const saveBtn = screen.getByRole('button', { name: /save/i });
     await userEvent.click(saveBtn);

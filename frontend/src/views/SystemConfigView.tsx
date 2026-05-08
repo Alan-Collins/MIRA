@@ -11,12 +11,6 @@ type UserRecord = {
   created_at: string;
 };
 
-const MODEL_OPTIONS = [
-  { value: 'claude-haiku-4-5', label: 'Claude Haiku 4.5' },
-  { value: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' },
-  { value: 'claude-opus-4-7', label: 'Claude Opus 4.7' },
-];
-
 const PERSONALITY_OPTIONS = [
   { value: 'warm', label: 'Warm — Dr. Avery (collegial, encouraging)' },
   { value: 'formal', label: 'Formal — Professor Whitfield (precise, professional)' },
@@ -24,10 +18,15 @@ const PERSONALITY_OPTIONS = [
   { value: 'mentor', label: 'Mentor — Dr. Solis (rigorous, personally invested)' },
 ];
 
-const MODEL_KEYS = new Set(['student_model', 'mentor_model', 'pair_coder_model']);
-
 // Infrastructure keys that should not be editable from the manager UI.
-const HIDDEN_KEYS = new Set(['max_tokens', 'ws_min_message_interval']);
+const HIDDEN_KEYS = new Set([
+  'max_tokens',
+  'ws_min_message_interval',
+  'student_model',
+  'mentor_model',
+  'pair_coder_model',
+  'mentor_tool_use_cap',
+]);
 
 function authHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
@@ -117,25 +116,13 @@ export function SystemConfigView() {
         {error && <p className="alert alert--error">{error}</p>}
 
         <section className="config-section">
-          <h2>Model Settings</h2>
+          <h2>Settings</h2>
 
           {Object.entries(draft).filter(([key]) => !HIDDEN_KEYS.has(key)).map(([key, value]) => (
             <div key={key} className="config-field">
               <label htmlFor={`cfg-${key}`}>{key}</label>
 
-              {MODEL_KEYS.has(key) ? (
-                <select
-                  id={`cfg-${key}`}
-                  value={value}
-                  onChange={(e) => setDraftValue(key, e.target.value)}
-                >
-                  {MODEL_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              ) : key === 'mentor_personality' ? (
+              {key === 'mentor_personality' ? (
                 <select
                   id={`cfg-${key}`}
                   value={value}

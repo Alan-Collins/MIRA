@@ -979,3 +979,4 @@ Renamed throughout: DB column (migration via `RENAME COLUMN`), `Exercise` datacl
 - ✅ Step 3: Pipeline on archive — ChatCleared and ArchiveSession handlers now trigger summarization pipeline; removed stale TODO comments
 - ✅ Step 4: Remove description from TA OH tool — CREATE_EXERCISE_TOOL updated to not prompt description for ta_office_hours; tool result and list formatter also strip it
 - ✅ Step 5: Hide self-demote button — Demote button hidden entirely for the logged-in manager's own row instead of showing disabled
+- ✅ Step 6: Hide model/tool-use-cap from System Config — model selection dropdowns and mentor_tool_use_cap hidden from manager UI; section renamed "Settings"
