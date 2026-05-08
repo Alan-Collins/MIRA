@@ -8,6 +8,8 @@ import { TopBar } from '../components/TopBar';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ConversationSidebar } from '../components/mentor/ConversationSidebar';
 import type { ConversationMeta } from '../components/mentor/ConversationSidebar';
+import type { EvidenceLinkTarget } from '../lib/evidenceLinks';
+import { EvidenceModal } from '../components/manager/EvidenceModal';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
@@ -33,6 +35,7 @@ export function InstructorAssistantView() {
   const [conversations, setConversations] = useState<ConversationMeta[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [evidenceTarget, setEvidenceTarget] = useState<EvidenceLinkTarget | null>(null);
 
   const history = useChatHistory({ peerLabel: 'Instructor Assistant' });
 
@@ -175,6 +178,10 @@ export function InstructorAssistantView() {
     navigate('manager-home');
   }
 
+  function handleEvidenceLinkClick(target: EvidenceLinkTarget) {
+    setEvidenceTarget(target);
+  }
+
   return (
     <div className="mentor-standalone-view">
       <TopBar logoLabel="Instructor Assistant" status={status}>
@@ -190,6 +197,14 @@ export function InstructorAssistantView() {
             </div>
           </div>
         </div>
+      )}
+      {evidenceTarget && (
+        <EvidenceModal
+          convId={evidenceTarget.convId}
+          userId={evidenceTarget.userId}
+          initialTab={evidenceTarget.tab}
+          onClose={() => setEvidenceTarget(null)}
+        />
       )}
       <div className="mentor-standalone-body">
         <ConversationSidebar
@@ -220,6 +235,7 @@ export function InstructorAssistantView() {
               entries={history.entries}
               onSend={handleSend}
               solo
+              onEvidenceLinkClick={handleEvidenceLinkClick}
             />
           </div>
         )}

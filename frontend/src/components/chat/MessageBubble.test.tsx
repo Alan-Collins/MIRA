@@ -78,4 +78,48 @@ describe('MessageBubble', () => {
     expect(container.querySelector('script')).toBeNull();
     expect(container.innerHTML).not.toContain('alert(1)');
   });
+
+  it('intercepts mira evidence links inside rendered markdown', async () => {
+    const user = userEvent.setup();
+    const onEvidenceLinkClick = vi.fn();
+
+    render(
+      <MessageBubble
+        role="peer"
+        senderName="TA"
+        text="[Transcript](mira://evidence?conv_id=conv-1&user_id=7&tab=transcript)"
+        ts={TS}
+        onEvidenceLinkClick={onEvidenceLinkClick}
+      />,
+    );
+
+    await user.click(screen.getByRole('link', { name: 'Transcript' }));
+
+    expect(onEvidenceLinkClick).toHaveBeenCalledWith({
+      convId: 'conv-1',
+      userId: '7',
+      tab: 'transcript',
+    });
+  });
+
+  it('leaves ordinary links alone', async () => {
+    const user = userEvent.setup();
+    const onEvidenceLinkClick = vi.fn();
+
+    render(
+      <MessageBubble
+        role="peer"
+        senderName="TA"
+        text="[Docs](https://example.com)"
+        ts={TS}
+        onEvidenceLinkClick={onEvidenceLinkClick}
+      />,
+    );
+
+    const link = screen.getByRole('link', { name: 'Docs' });
+    link.addEventListener('click', (event) => event.preventDefault());
+    await user.click(link);
+
+    expect(onEvidenceLinkClick).not.toHaveBeenCalled();
+  });
 });

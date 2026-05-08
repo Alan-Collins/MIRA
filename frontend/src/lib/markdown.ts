@@ -9,9 +9,15 @@ hljs.registerLanguage('bash', bash);
 
 marked.setOptions({ breaks: true, gfm: true });
 
+const ALLOWED_URI_REGEXP =
+  /^(?:(?:(?:mira|(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|[^a-z]|[a-z+.\-.]+(?:[^a-z+.\-:]|$)))/i;
+
 export function renderMarkdown(text: string): string {
   const raw = marked.parse(text, { async: false }) as string;
-  return DOMPurify.sanitize(raw, { USE_PROFILES: { html: true } });
+  return DOMPurify.sanitize(raw, {
+    USE_PROFILES: { html: true },
+    ALLOWED_URI_REGEXP,
+  });
 }
 
 export function highlightCode(code: string, language: string): string {

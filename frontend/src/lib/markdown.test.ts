@@ -41,6 +41,11 @@ describe('renderMarkdown', () => {
     expect(result).not.toContain('onerror');
   });
 
+  it('preserves sanctioned mira evidence links', () => {
+    const result = renderMarkdown('[Transcript](mira://evidence?conv_id=1&user_id=2&tab=transcript)');
+    expect(result).toContain('href="mira://evidence?conv_id=1&amp;user_id=2&amp;tab=transcript"');
+  });
+
   it('returns a string (never throws) for empty input', () => {
     expect(() => renderMarkdown('')).not.toThrow();
     expect(typeof renderMarkdown('')).toBe('string');

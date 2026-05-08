@@ -128,4 +128,62 @@ describe('InstructorAssistantView', () => {
       content: 'Need a cohort summary',
     });
   });
+
+  it('opens evidence links locally and can reopen the same item after close', async () => {
+    const user = userEvent.setup();
+    mockFetch
+      .mockImplementationOnce(() => makeConversationsResponse())
+      .mockImplementation(() =>
+        Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              conv_id: 'student-conv-1',
+              user_id: '7',
+              exercise_id: 1,
+              session_kind: 'mentor_standalone',
+              transcript_messages: [
+                { role: 'user', content: 'help', ts: '2024-01-01T12:00:00Z' },
+              ],
+              summary_text: 'Evidence summary',
+              profile_text: 'Evidence profile',
+            }),
+        }),
+      );
+
+    render(<InstructorAssistantView />);
+
+    await waitFor(() => expect(screen.getByText('Existing Assistant Chat')).toBeInTheDocument());
+    await user.click(screen.getByText('Existing Assistant Chat'));
+
+    injectMessage({
+      type: 'chat_message',
+      conv_id: 'manager-assistant-aaa',
+      sender: 'Instructor Assistant',
+      content:
+        '[Transcript](mira://evidence?conv_id=student-conv-1&user_id=7&tab=transcript)',
+      timestamp: '2024-01-01T12:01:00Z',
+    });
+
+    const evidenceLink = await screen.findByRole('link', { name: 'Transcript' });
+    await user.click(evidenceLink);
+
+    expect(await screen.findByRole('dialog', { name: 'Evidence' })).toBeInTheDocument();
+    expect(await screen.findByText('help')).toBeInTheDocument();
+    expect(mockFetch).toHaveBeenCalledWith(
+      expect.stringContaining('/manager/analytics/evidence/student-conv-1'),
+      expect.objectContaining({
+        headers: { Authorization: 'Bearer test-token' },
+      }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Close evidence' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Evidence' })).not.toBeInTheDocument(),
+    );
+
+    await user.click(screen.getByRole('link', { name: 'Transcript' }));
+    expect(await screen.findByRole('dialog', { name: 'Evidence' })).toBeInTheDocument();
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+  });
 });
