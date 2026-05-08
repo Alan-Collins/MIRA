@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .base import Persona
+from .manager_assistant import build_manager_assistant_persona
 from .pair_coder import build_pair_coder_persona
 from .student import build_student_persona
 from .mentor import build_mentor_persona, build_mentor_standalone_persona
@@ -18,6 +19,8 @@ class PersonaRegistry:
 
 
 def kind_for_conv_id(conv_id: str) -> str:
+    if conv_id.startswith("manager-assistant"):
+        return "manager_assistant"
     if conv_id.startswith("office_hours"):
         return "student"
     if conv_id.startswith("mentor-standalone"):
@@ -35,6 +38,7 @@ def build_default_registry() -> PersonaRegistry:
             "student": build_student_persona(),
             "mentor": build_mentor_persona(),
             "mentor_standalone": build_mentor_standalone_persona(),
+            "manager_assistant": build_manager_assistant_persona(),
             "pair_coder": build_pair_coder_persona("driver"),
         }
     )

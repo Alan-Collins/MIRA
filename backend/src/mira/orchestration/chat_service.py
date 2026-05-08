@@ -9,6 +9,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from ..manager.analytics_service import ManagerAnalyticsService
     from ..summarization.summarizer import Summarizer
 
 from pydantic import BaseModel
@@ -190,6 +191,102 @@ GET_EXERCISE_CODE_TOOL: dict = {
     },
 }
 
+GET_COHORT_OVERVIEW_TOOL: dict = {
+    "name": "get_cohort_overview",
+    "description": (
+        "Return a read-only overview of cohort-wide manager analytics, including totals, "
+        "common difficulty topics, repeated mentor usage, abandonment patterns, and "
+        "persistent confusion signals."
+    ),
+    "input_schema": {"type": "object", "properties": {}, "required": []},
+}
+
+LOOKUP_STUDENT_TOOL: dict = {
+    "name": "lookup_student",
+    "description": (
+        "Find students by user ID, username, or preferred name. Use this before student-specific "
+        "tools when the manager asks about a student imprecisely."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Partial or exact user ID, username, or preferred name.",
+            }
+        },
+        "required": ["query"],
+    },
+}
+
+GET_STUDENT_OVERVIEW_TOOL: dict = {
+    "name": "get_student_overview",
+    "description": (
+        "Return a read-only analytics overview for one student, including exercises, repeated "
+        "mentor usage, topic patterns, and evidence links."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "user_id": {"type": "string", "description": "The student's numeric user ID."}
+        },
+        "required": ["user_id"],
+    },
+}
+
+GET_EXERCISE_OVERVIEW_TOOL: dict = {
+    "name": "get_exercise_overview",
+    "description": (
+        "Return a read-only overview for one exercise, including outcomes, missed topics, and "
+        "student evidence links."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "exercise_id": {"type": "integer", "description": "The exercise ID."}
+        },
+        "required": ["exercise_id"],
+    },
+}
+
+GET_FLAGGED_CONCERNS_TOOL: dict = {
+    "name": "get_flagged_concerns",
+    "description": (
+        "Return read-only concern flags with evidence excerpts and transcript links. Use only "
+        "for evidence-backed concern review."
+    ),
+    "input_schema": {"type": "object", "properties": {}, "required": []},
+}
+
+GET_CONVERSATION_EVIDENCE_TOOL: dict = {
+    "name": "get_conversation_evidence",
+    "description": (
+        "Return the transcript, session summary, and unified profile evidence links for one "
+        "conversation."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "conv_id": {"type": "string", "description": "The conversation ID to inspect."}
+        },
+        "required": ["conv_id"],
+    },
+}
+
+GET_UNIFIED_PROFILE_TOOL: dict = {
+    "name": "get_unified_profile",
+    "description": (
+        "Return the student's unified learning profile text plus ready-to-cite evidence links."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "user_id": {"type": "string", "description": "The student's numeric user ID."}
+        },
+        "required": ["user_id"],
+    },
+}
+
 logger = logging.getLogger(__name__)
 
 _EMPTY_TRANSCRIPT = "_no student conversation yet_"
@@ -228,6 +325,7 @@ class ChatService:
         config_repo: ConfigRepository | None = None,
         profile_repo: ProfileRepository | None = None,
         user_repo: Any | None = None,
+        manager_analytics_service: "ManagerAnalyticsService | None" = None,
     ) -> None:
         self._repo = repo
         self._llm = llm
@@ -239,6 +337,7 @@ class ChatService:
         self._config_repo = config_repo
         self._profile_repo = profile_repo
         self._user_repo = user_repo
+        self._manager_analytics_service = manager_analytics_service
         # conv_id → (language, content); latest code snapshot per conversation.
         self._code_state: dict[str, tuple[str, str]] = {}
         # conv_id → active exercise at join time (None means use defaults).
@@ -736,6 +835,74 @@ class ChatService:
             if len(all_messages) == 2:
                 asyncio.create_task(self._generate_auto_title(conv_id, all_messages))
 
+        elif kind == "manager_assistant":
+            persona = self._personas.resolve(conv_id)
+            system = self._prompts.render(persona.prompt_template)
+
+            async def _manager_tool_executor(tool_name: str, tool_input: dict) -> str:
+                service = self._manager_analytics_service
+                if service is None:
+                    return "Error: manager analytics service is not available."
+                try:
+                    if tool_name == "get_cohort_overview":
+                        overview = await service.get_overview()
+                        return self._format_manager_cohort_overview(overview)
+                    if tool_name == "lookup_student":
+                        return await self._lookup_manager_students(tool_input)
+                    if tool_name == "get_student_overview":
+                        student = await service.get_student_detail(str(tool_input.get("user_id", "")).strip())
+                        return self._format_manager_student_overview(student)
+                    if tool_name == "get_exercise_overview":
+                        exercise_id = int(tool_input.get("exercise_id"))
+                        exercise = await service.get_exercise_detail(exercise_id)
+                        return self._format_manager_exercise_overview(exercise)
+                    if tool_name == "get_flagged_concerns":
+                        concerns = await service.get_concerns()
+                        return self._format_manager_concerns(concerns)
+                    if tool_name == "get_conversation_evidence":
+                        conv = await service.get_evidence(str(tool_input.get("conv_id", "")).strip())
+                        return self._format_manager_conversation_evidence(conv)
+                    if tool_name == "get_unified_profile":
+                        student = await service.get_student_detail(str(tool_input.get("user_id", "")).strip())
+                        return self._format_manager_unified_profile(student)
+                except Exception as exc:
+                    logger.error("manager assistant tool %s failed: %s", tool_name, exc)
+                    return f"Error: failed to retrieve manager analytics data — {exc}"
+                return "Error: unknown tool."
+
+            try:
+                reply = await self._llm.complete_with_tools(
+                    system=system,
+                    messages=history,
+                    tools=[
+                        GET_COHORT_OVERVIEW_TOOL,
+                        LOOKUP_STUDENT_TOOL,
+                        GET_STUDENT_OVERVIEW_TOOL,
+                        GET_EXERCISE_OVERVIEW_TOOL,
+                        GET_FLAGGED_CONCERNS_TOOL,
+                        GET_CONVERSATION_EVIDENCE_TOOL,
+                        GET_UNIFIED_PROFILE_TOOL,
+                    ],
+                    tool_executor=_manager_tool_executor,
+                    model=await self._model_for("mentor_model"),
+                    cache=True,
+                    user_id=numeric_user_id,
+                    label="manager_assistant",
+                )
+            except MaxTokensExceededError:
+                await self._broadcast(
+                    conv_id,
+                    SystemMessage(
+                        content="The AI response was too long and could not be processed. Please try again."
+                    ),
+                )
+                return
+            await self._repo.append_message(conv_id, "assistant", reply)
+            await self._broadcast(
+                conv_id,
+                ServerChatMessage(conv_id=conv_id, sender="Manager Assistant", content=reply),
+            )
+
     async def maybe_run_pipeline(
         self,
         conv_id: str,
@@ -1048,6 +1215,197 @@ class ChatService:
         except FileNotFoundError:
             logger.warning("personality file not found for %r, falling back to warm", personality)
             return (personalities_dir / "warm.md").read_text(encoding="utf-8")
+
+    async def _lookup_manager_students(self, tool_input: dict[str, Any]) -> str:
+        service = self._manager_analytics_service
+        if service is None:
+            return "Error: manager analytics service is not available."
+        query = str(tool_input.get("query", "")).strip()
+        if not query:
+            return "Error: query is required."
+        overview = await service.get_overview()
+        known_ids = {
+            str(item["user_id"])
+            for item in overview.get("high_repeat_mentor_users", [])
+            if item.get("user_id") is not None
+        }
+        for item in overview.get("completed_followed_by_persistent_confusion", []):
+            user_id = item.get("user_id")
+            if user_id is not None:
+                known_ids.add(str(user_id))
+
+        if self._user_repo is None:
+            return "Error: user repository is not available."
+        needle = query.lower()
+        users: list[Any]
+        if hasattr(self._user_repo, "_conn"):
+            async with self._user_repo._conn.execute(  # noqa: SLF001
+                "SELECT id, username, role, preferred_name FROM users ORDER BY id"
+            ) as cur:
+                rows = await cur.fetchall()
+            users = [
+                {
+                    "id": row[0],
+                    "username": row[1],
+                    "role": row[2],
+                    "preferred_name": row[3],
+                }
+                for row in rows
+            ]
+        else:
+            users = await self._user_repo.list_users()
+        matches = []
+        for user in users:
+            user_id = str(user["id"] if isinstance(user, dict) else user.id)
+            username = user["username"] if isinstance(user, dict) else user.username
+            role = user["role"] if isinstance(user, dict) else user.role
+            preferred_name = (
+                user["preferred_name"] if isinstance(user, dict) else getattr(user, "preferred_name", None)
+            )
+            if role != "user":
+                continue
+            haystacks = [user_id, username.lower()]
+            if preferred_name:
+                haystacks.append(preferred_name.lower())
+            if needle in haystacks[0] or any(needle in h for h in haystacks[1:]):
+                matches.append(
+                    {
+                        "id": user_id,
+                        "username": username,
+                        "preferred_name": preferred_name,
+                    }
+                )
+
+        if not matches:
+            return f'No students matched "{query}".'
+
+        lines = [f'Student matches for "{query}":']
+        for user in matches[:10]:
+            lines.append(
+                f"- user_id: {user['id']}; username: {user['username']}; preferred_name: {user['preferred_name'] or 'None'}"
+            )
+            if str(user["id"]) not in known_ids:
+                lines.append("  Analytics note: no manager analytics summary was found yet.")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_manager_cohort_overview(payload: dict[str, Any]) -> str:
+        totals = payload.get("totals", {})
+        lines = [
+            "Cohort overview",
+            f"- sessions: {totals.get('session_count', 0)}",
+            f"- students: {totals.get('student_count', 0)}",
+            f"- exercises: {totals.get('exercise_count', 0)}",
+            f"- flagged concerns: {totals.get('concern_count', 0)}",
+        ]
+        missed = payload.get("most_missed_topics", [])
+        if missed:
+            lines.append("Most missed topics:")
+            for item in missed[:5]:
+                link = item.get("evidence_link")
+                link_text = f" Evidence: {link}" if link else ""
+                lines.append(
+                    f"- {item.get('topic')}: {item.get('session_count', 0)} sessions, {item.get('user_count', 0)} students.{link_text}"
+                )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_manager_student_overview(payload: dict[str, Any]) -> str:
+        lines = [
+            f"Student overview for user_id {payload.get('user_id')}",
+            f"- username: {payload.get('username')}",
+            f"- preferred name: {payload.get('preferred_name') or 'None'}",
+            f"- mentor sessions: {payload.get('mentor_session_count', 0)}",
+            f"- high repeat mentor: {payload.get('high_repeat_mentor')}",
+        ]
+        exercises = payload.get("exercises", [])
+        if exercises:
+            lines.append("Exercises:")
+            for item in exercises[:10]:
+                lines.append(
+                    f"- {item.get('title')} (exercise_id {item.get('exercise_id')}): "
+                    f"status={item.get('latest_status')}, effectiveness={item.get('latest_effectiveness')}, "
+                    f"topics={', '.join(item.get('difficulty_topics', [])) or 'none'}. "
+                    f"Cite: [{item.get('title')} evidence]({item.get('evidence_link')})"
+                )
+        confusion = payload.get("completed_followed_by_persistent_confusion", [])
+        if confusion:
+            lines.append("Completed followed by persistent confusion:")
+            for item in confusion[:10]:
+                lines.append(
+                    f"- exercise_id {item.get('exercise_id')}; topics={', '.join(item.get('topics', [])) or 'none'}; "
+                    f"summary: [Session summary]({item.get('summary_link')}); "
+                    f"profile: [Unified profile]({item.get('profile_link')})"
+                )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_manager_exercise_overview(payload: dict[str, Any]) -> str:
+        lines = [
+            f"Exercise overview for exercise_id {payload.get('exercise_id')}",
+            f"- title: {payload.get('title')}",
+            f"- description: {payload.get('description') or 'None'}",
+            f"- outcome counts: {payload.get('outcome_counts')}",
+        ]
+        students = payload.get("students", [])
+        if students:
+            lines.append("Students:")
+            for item in students[:10]:
+                lines.append(
+                    f"- user_id {item.get('user_id')} ({item.get('username') or 'unknown'}): "
+                    f"status={item.get('latest_status')}, effectiveness={item.get('latest_effectiveness')}, "
+                    f"persistent_confusion={item.get('persistent_confusion')}. "
+                    f"Cite: [Session summary]({item.get('evidence_link')})"
+                )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_manager_concerns(payload: dict[str, Any]) -> str:
+        items = payload.get("items", [])
+        if not items:
+            return "No evidence-backed concern flags were found."
+        lines = ["Flagged concerns:"]
+        for item in items[:20]:
+            lines.append(
+                f"- user_id {item.get('user_id')} ({item.get('username') or 'unknown'}), "
+                f"category={item.get('category')}, severity={item.get('severity')}. "
+                f"Evidence excerpt: {item.get('evidence_excerpt')}. "
+                f"Cite: [Transcript]({item.get('evidence_link')})"
+            )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_manager_conversation_evidence(payload: dict[str, Any]) -> str:
+        links = payload.get("links", {})
+        transcript_messages = payload.get("transcript_messages", [])
+        excerpt = transcript_messages[0]["content"] if transcript_messages else "No visible transcript messages."
+        return "\n".join(
+            [
+                f"Conversation evidence for {payload.get('conv_id')}",
+                f"- user_id: {payload.get('user_id')}",
+                f"- session kind: {payload.get('session_kind')}",
+                f"- transcript excerpt: {excerpt}",
+                f"- Links: [Transcript]({links.get('transcript')}) | "
+                f"[Session summary]({links.get('summary')}) | "
+                f"[Unified profile]({links.get('profile')})",
+            ]
+        )
+
+    @staticmethod
+    def _format_manager_unified_profile(payload: dict[str, Any]) -> str:
+        lines = [
+            f"Unified profile for user_id {payload.get('user_id')}",
+            payload.get("profile_text") or "_No unified profile available yet._",
+        ]
+        confusion = payload.get("completed_followed_by_persistent_confusion", [])
+        if confusion:
+            latest = confusion[0]
+            lines.append(
+                "Citations: "
+                f"[Session summary]({latest.get('summary_link')}) | "
+                f"[Unified profile]({latest.get('profile_link')})"
+            )
+        return "\n".join(lines)
 
     @staticmethod
     def _student_profile_block(profile: str) -> str:

@@ -101,6 +101,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ) from exc
 
     conn_manager = ConnectionManager()
+    manager_analytics_service = ManagerAnalyticsService(
+        repo=repo,
+        manager_analytics_repo=manager_analytics_repo,
+        profile_repo=profile_repo,
+    )
     chat_service = ChatService(
         repo=repo,
         llm=llm,
@@ -112,11 +117,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config_repo=config_repo,
         profile_repo=profile_repo,
         user_repo=user_repo,
-    )
-    manager_analytics_service = ManagerAnalyticsService(
-        repo=repo,
-        manager_analytics_repo=manager_analytics_repo,
-        profile_repo=profile_repo,
+        manager_analytics_service=manager_analytics_service,
     )
     ws_handler = WSHandler(chat_service=chat_service, conn_manager=conn_manager)
 

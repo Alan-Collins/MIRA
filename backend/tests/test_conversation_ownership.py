@@ -335,3 +335,51 @@ def test_create_conversation_seeds_session_in_db(client: TestClient):
 
     owner = asyncio.get_event_loop().run_until_complete(_check())
     assert owner == "alice"
+
+
+def test_manager_assistant_create_requires_manager_role(client: TestClient):
+    token = _token(client, "alice", role="user")
+    resp = client.post(
+        "/conversations",
+        json={"kind": "manager_assistant"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 403
+
+
+def test_manager_assistant_create_allowed_for_manager(client: TestClient):
+    token = _token(client, role="manager")
+    resp = client.post(
+        "/conversations",
+        json={"kind": "manager_assistant"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["conv_id"].startswith("manager-assistant-")
+
+
+def test_manager_assistant_list_requires_manager_role(client: TestClient):
+    token = _token(client, "alice", role="user")
+    resp = client.get(
+        "/conversations?kind=manager_assistant",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 403
+
+
+def test_manager_assistant_list_allowed_for_manager(client: TestClient):
+    token = _token(client, role="manager")
+    create = client.post(
+        "/conversations",
+        json={"kind": "manager_assistant"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert create.status_code == 200
+
+    resp = client.get(
+        "/conversations?kind=manager_assistant",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    conv_ids = {item["conv_id"] for item in resp.json()}
+    assert create.json()["conv_id"] in conv_ids
