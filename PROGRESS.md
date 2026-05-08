@@ -982,3 +982,4 @@ Renamed throughout: DB column (migration via `RENAME COLUMN`), `Exercise` datacl
 - ✅ Step 6: Hide model/tool-use-cap from System Config — model selection dropdowns and mentor_tool_use_cap hidden from manager UI; section renamed "Settings"
 - ✅ Step 7: Remove description from cards and TA OH form — exercise card subtitles removed; description field removed from TA Office Hours creation form only
 - ✅ Step 8: Tooltip and HelpIcon components — created reusable Tooltip (500 ms delay) and HelpIcon components with CSS; 4 Tooltip tests pass
+- ✅ Step 9: Tooltips on exercise creation forms — HelpIcon added to Topics, Manager Prompt, Mode, Focus, Starter Code, and Allow Reset fields

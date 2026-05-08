@@ -1,6 +1,18 @@
 import { useEffect, useState } from 'react';
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
+import { HelpIcon } from '../components/HelpIcon';
+
+function getFocusTooltip(focus: string): string {
+  switch (focus) {
+    case 'low':
+      return 'Low: line-by-line detail and concrete guidance — best for careful reasoning through implementation details.';
+    case 'high':
+      return 'High: big-picture design questions and minimal hand-holding — best when the concept, not the implementation, is the focus.';
+    default:
+      return 'Medium: balanced approach and best practices.';
+  }
+}
 
 type Exercise = {
   id: number;
@@ -230,7 +242,10 @@ export function ExerciseConfigView() {
                   <input value={taForm.title} onChange={(e) => setTaForm((f) => ({ ...f, title: e.target.value }))} required />
                 </label>
                 <div className="topics-field">
-                  <span className="topics-field__label">Topics</span>
+                  <span className="topics-field__label">
+                    Topics
+                    <HelpIcon text="Each topic is assigned to a separate AI persona. Add one topic per row. Use the delimiter ↕ arrows to reorder." />
+                  </span>
                   {taForm.topics.map((topic, i) => (
                     <div key={i} className="topics-field__row">
                       <textarea
@@ -283,6 +298,7 @@ export function ExerciseConfigView() {
                 </div>
                 <label>
                   Manager prompt
+                  <HelpIcon text="Optional guidance for the AI persona. Define what a complete answer looks like. Exercise-specific instructions only — your core persona instructions always take precedence." />
                   <textarea value={taForm.manager_prompt} onChange={(e) => setTaForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
                 <label className="checkbox-label">
@@ -292,6 +308,7 @@ export function ExerciseConfigView() {
                     onChange={(e) => setTaForm((f) => ({ ...f, allow_student_reset: e.target.checked }))}
                   />
                   Allow students to reset their session
+                  <HelpIcon text="When enabled, students can clear their chat history and start fresh with the same exercise. Disable to prevent resets." />
                 </label>
               </>
             ) : (
@@ -306,6 +323,7 @@ export function ExerciseConfigView() {
                 </label>
                 <label>
                   Mode
+                  <HelpIcon text="Driver: AI guides and the student writes code. Navigator: AI writes code and the student guides it." />
                   <select value={pairForm.mode} onChange={(e) => setPairForm((f) => ({ ...f, mode: e.target.value }))}>
                     <option value="driver">Driver (User writes code)</option>
                     <option value="navigator">Navigator (User guides)</option>
@@ -313,6 +331,7 @@ export function ExerciseConfigView() {
                 </label>
                 <label>
                   Interaction focus
+                  <HelpIcon text={getFocusTooltip(pairForm.focus)} />
                   <select value={pairForm.focus} onChange={(e) => setPairForm((f) => ({ ...f, focus: e.target.value }))}>
                     <option value="low">Low — line-by-line detail</option>
                     <option value="medium">Medium — approach &amp; best practices</option>
@@ -321,6 +340,7 @@ export function ExerciseConfigView() {
                 </label>
                 <label>
                   Starter code
+                  <HelpIcon text="Optional initial code shown in the editor. Include only if it is necessary for exercise completion or valuable for teaching." />
                   <textarea value={pairForm.starter_code} onChange={(e) => setPairForm((f) => ({ ...f, starter_code: e.target.value }))} placeholder="Initial code shown to students" />
                 </label>
                 <label>
@@ -332,6 +352,7 @@ export function ExerciseConfigView() {
                 </label>
                 <label>
                   Manager prompt
+                  <HelpIcon text="Optional guidance for the AI pair coder. Define what a complete solution looks like. Exercise-specific instructions only." />
                   <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
                 <label className="checkbox-label">
@@ -341,6 +362,7 @@ export function ExerciseConfigView() {
                     onChange={(e) => setPairForm((f) => ({ ...f, allow_student_reset: e.target.checked }))}
                   />
                   Allow students to reset their session
+                  <HelpIcon text="When enabled, students can clear their chat history and start fresh with the same exercise. Disable to prevent resets." />
                 </label>
               </>
             )}
