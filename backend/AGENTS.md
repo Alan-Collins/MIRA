@@ -57,5 +57,6 @@ workflow. This file covers backend-specific orientation and change patterns.
 - Update existing tests when intentionally changing established behavior.
 - Skip new tests for purely cosmetic refactors, static config edits, or prompt-only changes with
   no testable code-path impact.
+- Always run the full test suite after changes to check for regressions.
 
 Run backend tests with `cd backend && uv run pytest`.

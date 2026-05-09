@@ -38,6 +38,12 @@ async function renderView() {
   return render(<SystemConfigView />);
 }
 
+async function waitForMentorPersonalityField() {
+  await waitFor(() =>
+    expect(screen.getByRole('combobox', { name: /mentor personality/i })).toBeInTheDocument(),
+  );
+}
+
 describe('SystemConfigView — config loading', () => {
   beforeEach(() => {
     mockFetch.mockReset();
@@ -56,7 +62,7 @@ describe('SystemConfigView — config loading', () => {
     expect(screen.queryByText(/mentor_model/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/pair_coder_model/i)).not.toBeInTheDocument();
     // mentor_personality is still visible
-    expect(screen.getByText(/mentor_personality/i)).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: /mentor personality/i })).toBeInTheDocument();
     // Hidden infra keys remain hidden
     expect(screen.queryByText(/^max_tokens$/i)).not.toBeInTheDocument();
   });
@@ -80,7 +86,7 @@ describe('SystemConfigView — config loading', () => {
       return makeResponse({});
     });
     await renderView();
-    await waitFor(() => expect(screen.getByText(/mentor_personality/i)).toBeInTheDocument());
+    await waitForMentorPersonalityField();
     expect(screen.queryByText(/student_model/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/mentor_model/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/pair_coder_model/i)).not.toBeInTheDocument();
@@ -99,7 +105,7 @@ describe('SystemConfigView — config loading', () => {
       return makeResponse({});
     });
     await renderView();
-    await waitFor(() => expect(screen.getByText(/mentor_personality/i)).toBeInTheDocument());
+    await waitForMentorPersonalityField();
     expect(screen.queryByText(/mentor_tool_use_cap/i)).not.toBeInTheDocument();
   });
 
@@ -118,7 +124,7 @@ describe('SystemConfigView — save', () => {
       return makeResponse(CONFIG_RESPONSE);
     });
     await renderView();
-    await waitFor(() => screen.getByText(/mentor_personality/i));
+    await waitForMentorPersonalityField();
 
     const saveBtn = screen.getByRole('button', { name: /save/i });
     await userEvent.click(saveBtn);
@@ -221,14 +227,9 @@ describe('SystemConfigView — mentor personality selector', () => {
       return makeResponse({});
     });
     await renderView();
-    await waitFor(() => screen.getByText(/mentor_personality/i));
+    await waitForMentorPersonalityField();
 
-    // The personality select should contain the four personality options
-    const selects = screen.getAllByRole('combobox');
-    const personalitySelect = selects.find((s) =>
-      Array.from(s.querySelectorAll('option')).some((o) => o.textContent?.includes('Dr. Avery')),
-    );
-    expect(personalitySelect).toBeDefined();
+    const personalitySelect = screen.getByRole('combobox', { name: /mentor personality/i });
     expect(personalitySelect).toHaveValue('warm');
   });
 
@@ -239,7 +240,7 @@ describe('SystemConfigView — mentor personality selector', () => {
       return makeResponse({});
     });
     await renderView();
-    await waitFor(() => screen.getByText(/mentor_personality/i));
+    await waitForMentorPersonalityField();
 
     expect(screen.getByText(/Dr\. Avery/)).toBeInTheDocument();
     expect(screen.getByText(/Professor Whitfield/)).toBeInTheDocument();

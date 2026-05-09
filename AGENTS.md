@@ -77,10 +77,10 @@ Backend dependencies are managed with `uv`. Frontend dependencies are managed wi
 - Backend: `cd backend && uv run pytest`
 - Frontend: `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test`
 
-When a change affects behavior, prefer a TDD workflow:
+When a change affects behavior that is testable, always us a TDD workflow:
 
 1. Write or update the smallest useful test first.
-2. Run the affected test and confirm it fails for the current code when appropriate.
+2. Run the affected test and confirm it fails for the current code.
 3. Implement the minimal code change required.
 4. Re-run the affected test, then expand to a broader regression pass as needed.
 

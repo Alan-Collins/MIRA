@@ -39,6 +39,7 @@ start a fresh conversation automatically rather than reusing the prior one.
 - Add a test when introducing or changing non-trivial logic in a hook, utility, or component.
 - Update tests when intentionally changing existing behavior.
 - Skip new tests for pure CSS changes, type-only changes, or files with no testable logic.
+- Always run the full test suite after changes to check for regressions.
 
 Frontend tests live alongside source files as `*.test.ts` or `*.test.tsx`. Shared test helpers
 live in `frontend/src/test/`.
