@@ -97,6 +97,13 @@ def test_manager_student_profile_output_config_defines_nested_json_schema() -> N
         "mastered",
         "insufficient_evidence",
     ]
+    effectiveness_schema = profile_schema["properties"]["exercise_history"]["items"]["properties"]["effectiveness"]
+    assert effectiveness_schema == {
+        "anyOf": [
+            {"type": "string", "enum": ["effective", "mixed", "ineffective", "insufficient_evidence"]},
+            {"type": "null"},
+        ]
+    }
     assert profile_schema["properties"]["support_recommendations"]["items"]["additionalProperties"] is False
 
 
@@ -141,5 +148,6 @@ async def test_manager_profile_service_passes_output_config_to_llm() -> None:
 
     assert llm.kwargs is not None
     assert llm.kwargs["output_config"] is MANAGER_STUDENT_PROFILE_OUTPUT_CONFIG
+    assert "Do not say the student discovered" in llm.kwargs["system"]
     assert repo.saved is not None
     assert repo.saved["profile_json"]["topics"][0]["current_state"] == "partial"

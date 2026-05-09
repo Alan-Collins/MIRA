@@ -23,6 +23,15 @@ _TREND_ENUM = ["improving", "stable", "worsening", "insufficient_evidence"]
 _EFFECTIVENESS_ENUM = ["effective", "mixed", "ineffective", "insufficient_evidence"]
 _STATUS_ENUM = ["completed", "abandoned", "in_progress", "not_applicable", "insufficient_evidence"]
 
+
+def _nullable_string_enum(values: list[str]) -> dict[str, Any]:
+    return {
+        "anyOf": [
+            {"type": "string", "enum": values},
+            {"type": "null"},
+        ],
+    }
+
 MANAGER_STUDENT_PROFILE_OUTPUT_CONFIG: dict[str, Any] = {
     "format": {
         "type": "json_schema",
@@ -71,7 +80,7 @@ MANAGER_STUDENT_PROFILE_OUTPUT_CONFIG: dict[str, Any] = {
                                     "exercise_id": {"type": ["integer", "null"]},
                                     "title": {"type": ["string", "null"]},
                                     "latest_status": {"type": "string", "enum": _STATUS_ENUM},
-                                    "effectiveness": {"type": ["string", "null"], "enum": [*_EFFECTIVENESS_ENUM, None]},
+                                    "effectiveness": _nullable_string_enum(_EFFECTIVENESS_ENUM),
                                     "topics": {"type": "array", "items": {"type": "string"}},
                                 },
                                 "required": [

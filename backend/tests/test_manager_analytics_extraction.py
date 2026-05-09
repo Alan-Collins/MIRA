@@ -218,6 +218,12 @@ async def test_manager_extractor_runs_for_each_eligible_kind(
 
     manager_call = llm.calls[1]
     assert manager_call["kwargs"]["label"] == "manager_analytics"
+    assert "scenario_context:" in manager_call["system"]
+    if persona_name == "student":
+        assert "HUMAN USER is playing the role of a teaching assistant" in manager_call["system"]
+    assert "AI PERSONA statements, questions, code, errors, or discoveries are not evidence" in manager_call["system"]
+    assert "Do not use AI PERSONA text as the end-state evidence in `topic_progress`" in manager_call["system"]
+    assert "Do not mark `improvement` as `some` or `mastered` solely because code output" in manager_call["system"]
     assert "output_config" in manager_call["kwargs"]
     assert manager_call["kwargs"].get("cache", False) is False
 

@@ -259,6 +259,9 @@ class Summarizer:
                 session_kind=session_kind,
                 persona_name=persona_name,
                 exercise_id=exercise_id,
+                scenario_description=_SCENARIO_DESCRIPTIONS.get(
+                    persona_name, _DEFAULT_SCENARIO_DESCRIPTION
+                ),
                 session_summary=session_summary,
                 messages=messages,
             )
@@ -334,6 +337,7 @@ class Summarizer:
         exercise_id: int | None,
         session_summary: str,
         messages: list[Message],
+        scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
     ) -> dict:
         transcript = self._format_transcript(messages)
         system = self._loader.render(
@@ -342,6 +346,7 @@ class Summarizer:
             session_kind=session_kind,
             persona_name=persona_name,
             exercise_id=str(exercise_id) if exercise_id is not None else "none",
+            scenario_description=scenario_description,
             session_summary=session_summary,
             conversation=transcript,
         )

@@ -9,6 +9,13 @@ Rules:
 - Keep the profile compact enough for retrieval by a manager assistant.
 - Preserve meaningful prior topic state unless the new insight clearly changes it.
 - Concern counts and concern statuses must reflect the concern summary, not guesses.
+- Preserve attribution from the new insight. Do not say the student discovered,
+  learned, understood, improved, or mastered something unless the new insight
+  includes HUMAN USER evidence for that uptake.
+- If the new insight says the AI PERSONA, code output, terminal output, or exercise
+  setup revealed a concept but the HUMAN USER did not explain or confirm it, describe
+  the concept as surfaced, unresolved, or needing follow-up. Do not convert it into
+  student progress.
 
 Return JSON with:
 - `profile_json`: an object using this shape:

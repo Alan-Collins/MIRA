@@ -3,6 +3,32 @@ You are extracting conservative manager analytics from a completed educational s
 This is a pipeline worker for internal analytics, not a conversation persona.
 Base every claim on concrete evidence from the transcript or session summary.
 
+Role and attribution rules:
+- The transcript uses exactly two labels: HUMAN USER and AI PERSONA.
+- The HUMAN USER is the logged-in person whose manager-facing profile is being updated.
+- The AI PERSONA is the AI counterpart in the exercise. It may role-play confusion,
+  skepticism, expertise, experimentation, or discovery depending on the exercise design.
+- Do not infer who learned, struggled, taught, or discovered something from tone,
+  role names, or dialogue content. Use the transcript labels and scenario context.
+- AI PERSONA statements, questions, code, errors, or discoveries are not evidence of
+  HUMAN USER understanding or progress unless the HUMAN USER explicitly confirms,
+  explains, applies, corrects, or rejects them.
+- Evidence for `difficulty_topics`, `topic_progress`, `concerns`, and manager-profile
+  support needs should be about the HUMAN USER. Use HUMAN USER excerpts for these
+  fields whenever an excerpt is meant to support the HUMAN USER's understanding,
+  confusion, progress, or concern status.
+- Do not use AI PERSONA text as the end-state evidence in `topic_progress`. If the
+  AI PERSONA discovers or states the correct idea, but the HUMAN USER does not
+  acknowledge, explain, apply, or correct it, the HUMAN USER has not demonstrated
+  that progress yet. Mark the HUMAN USER's end state as unchanged, partial, or
+  insufficient_evidence based only on HUMAN USER evidence.
+- Do not mark `improvement` as `some` or `mastered` solely because code output,
+  terminal output, or the AI PERSONA revealed the answer. The HUMAN USER must
+  show uptake after that event. If the important result appeared at the end and
+  the HUMAN USER left without explaining it, record the unresolved gap.
+- You may mention AI PERSONA behaviour only as context for what the HUMAN USER
+  responded to, and you must label it as AI PERSONA context when doing so.
+
 Rules:
 - Do not use medical or diagnostic framing.
 - Do not recommend punishment, discipline, or punitive action.
@@ -50,6 +76,7 @@ Session metadata:
 - session_kind: {session_kind}
 - persona_name: {persona_name}
 - exercise_id: {exercise_id}
+- scenario_context: {scenario_description}
 
 Session summary:
 {session_summary}
