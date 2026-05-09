@@ -31,6 +31,7 @@ from .logging_setup import configure_logging
 from .manager.analytics_routes import router as manager_analytics_router
 from .manager.analytics_service import ManagerAnalyticsService
 from .manager.config_routes import router as manager_config_router
+from .manager.profile_service import ManagerProfileService
 from .manager.stats_routes import router as manager_stats_router
 from .manager.user_routes import router as manager_user_router
 from .orchestration.chat_service import ChatService
@@ -77,11 +78,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config_repo=config_repo,
         usage_repo=usage_repo,
     )
+    manager_profile_service = ManagerProfileService(
+        llm=llm,
+        manager_analytics_repo=manager_analytics_repo,
+        prompt_loader=PromptLoader(settings.prompts_dir),
+    )
     summarizer = Summarizer(
         llm=llm,
         profile_repo=profile_repo,
-        manager_analytics_repo=manager_analytics_repo,
         prompts_dir=settings.prompts_dir,
+        manager_analytics_repo=manager_analytics_repo,
+        manager_profile_service=manager_profile_service,
     )
 
     try:
@@ -130,6 +137,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.profile_repo = profile_repo
     app.state.manager_analytics_repo = manager_analytics_repo
     app.state.manager_analytics_service = manager_analytics_service
+    app.state.manager_profile_service = manager_profile_service
     app.state.summarizer = summarizer
     app.state.chat_service = chat_service
     app.state.conn_manager = conn_manager

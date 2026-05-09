@@ -9,6 +9,7 @@ import pytest
 
 from mira.storage.manager_analytics_repository import (
     ManagerAnalyticsRepository,
+    ManagerConcernEventInput,
     ManagerConcernFlagInput,
 )
 from mira.storage.sqlite import SqliteRepository
@@ -56,6 +57,9 @@ async def test_connect_creates_manager_analytics_tables_and_indexes(db) -> None:
         " WHERE name IN ("
         "   'manager_session_insights',"
         "   'manager_concern_flags',"
+        "   'manager_concerns',"
+        "   'manager_concern_events',"
+        "   'manager_student_profiles',"
         "   'idx_manager_session_insights_user_id',"
         "   'idx_manager_session_insights_exercise_id',"
         "   'idx_manager_concern_flags_conv_id',"
@@ -67,6 +71,9 @@ async def test_connect_creates_manager_analytics_tables_and_indexes(db) -> None:
     found = {(row[0], row[1]) for row in rows}
     assert ("manager_session_insights", "table") in found
     assert ("manager_concern_flags", "table") in found
+    assert ("manager_concerns", "table") in found
+    assert ("manager_concern_events", "table") in found
+    assert ("manager_student_profiles", "table") in found
     assert ("idx_manager_session_insights_user_id", "index") in found
     assert ("idx_manager_session_insights_exercise_id", "index") in found
     assert ("idx_manager_concern_flags_conv_id", "index") in found
@@ -88,8 +95,25 @@ async def test_upsert_session_insight_creates_and_updates_one_row_per_conv_id(
         exercise_outcome={"status": "completed"},
         effectiveness={"rating": "strong"},
         difficulty_topics=["recursion"],
+        topic_progress=[
+            {
+                "topic": "recursion",
+                "initial_state": "struggling",
+                "end_state": "partial",
+                "improvement": "some",
+                "evidence_excerpt": "I think I can trace it now.",
+            }
+        ],
         concerns=[{"category": "stress"}],
+        support_recommendations=[
+            {
+                "topic": "recursion",
+                "recommendation": "Review base cases.",
+                "evidence_excerpt": "base case",
+            }
+        ],
         engagement_signals={"participation": "high"},
+        extraction_version=2,
     )
     created = await repo.get_session_insight("conv-1")
     assert created is not None
@@ -101,8 +125,11 @@ async def test_upsert_session_insight_creates_and_updates_one_row_per_conv_id(
     assert created.exercise_outcome == {"status": "completed"}
     assert created.effectiveness == {"rating": "strong"}
     assert created.difficulty_topics == ["recursion"]
+    assert created.topic_progress[0]["improvement"] == "some"
     assert created.concerns == [{"category": "stress"}]
+    assert created.support_recommendations[0]["recommendation"] == "Review base cases."
     assert created.engagement_signals == {"participation": "high"}
+    assert created.extraction_version == 2
 
     first_created_at = created.created_at
 
@@ -134,6 +161,53 @@ async def test_upsert_session_insight_creates_and_updates_one_row_per_conv_id(
     ) as cur:
         row = await cur.fetchone()
     assert row[0] == 1
+
+
+async def test_apply_concern_events_preserves_history_and_reduces_without_deleting(
+    db, repo: ManagerAnalyticsRepository
+) -> None:
+    await _insert_session(db, conv_id="conv-open", exercise_id=1)
+    await _insert_session(db, conv_id="conv-reduced", exercise_id=1)
+
+    await repo.apply_concern_events(
+        user_id="alice",
+        conv_id="conv-open",
+        exercise_id=1,
+        events=[
+            ManagerConcernEventInput(
+                event_type="opened",
+                category="self_doubt",
+                topic="recursion",
+                severity="medium",
+                description="Student doubted their ability on recursion.",
+                evidence_excerpt="I can't do recursion.",
+            )
+        ],
+    )
+    await repo.apply_concern_events(
+        user_id="alice",
+        conv_id="conv-reduced",
+        exercise_id=1,
+        events=[
+            ManagerConcernEventInput(
+                event_type="reduced",
+                category="self_doubt",
+                topic="recursion",
+                severity="low",
+                description="Student showed more confidence tracing recursion.",
+                evidence_excerpt="I can trace the calls now.",
+            )
+        ],
+    )
+
+    concerns = await repo.list_concerns("all")
+    assert len(concerns) == 1
+    assert concerns[0].status == "reduced"
+    assert concerns[0].latest_conv_id == "conv-reduced"
+
+    events = await repo.list_concern_events(concerns[0].id)
+    assert [event.event_type for event in events] == ["opened", "reduced"]
+    assert events[0].evidence_excerpt == "I can't do recursion."
 
 
 async def test_replace_concern_flags_removes_stale_rows_and_preserves_new_values_exactly(
@@ -292,9 +366,20 @@ async def test_connect_migrates_existing_database_idempotently(tmp_path: Path) -
     try:
         async with repo._conn.execute(
             "SELECT name FROM sqlite_master"
-            " WHERE type = 'table' AND name IN ('manager_session_insights', 'manager_concern_flags')"
+            " WHERE type = 'table' AND name IN ("
+            " 'manager_session_insights', 'manager_concern_flags',"
+            " 'manager_concerns', 'manager_concern_events', 'manager_student_profiles')"
         ) as cur:
             tables = {row[0] for row in await cur.fetchall()}
-        assert tables == {"manager_session_insights", "manager_concern_flags"}
+        assert tables == {
+            "manager_session_insights",
+            "manager_concern_flags",
+            "manager_concerns",
+            "manager_concern_events",
+            "manager_student_profiles",
+        }
+        async with repo._conn.execute("PRAGMA table_info(manager_session_insights)") as cur:
+            columns = {row[1] for row in await cur.fetchall()}
+        assert {"topic_progress", "support_recommendations", "extraction_version"} <= columns
     finally:
         await repo.close()

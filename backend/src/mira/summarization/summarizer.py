@@ -5,16 +5,21 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from mira.llm.anthropic_client import AnthropicClient
 from mira.personas.profile_screener import RESPONSE_OUTPUT_CONFIG as _SCREEN_OUTPUT_CONFIG
 from mira.personas.prompt_loader import PromptLoader
 from mira.storage.base import Message
 from mira.storage.manager_analytics_repository import (
+    ManagerConcernEventInput,
     ManagerAnalyticsRepository,
     ManagerConcernFlagInput,
 )
 from mira.storage.profile_repository import ProfileRepository
+
+if TYPE_CHECKING:
+    from mira.manager.profile_service import ManagerProfileService
 
 logger = logging.getLogger(__name__)
 
@@ -60,12 +65,14 @@ class Summarizer:
         *,
         llm: AnthropicClient,
         profile_repo: ProfileRepository,
-        manager_analytics_repo: ManagerAnalyticsRepository | None = None,
         prompts_dir: str | Path,
+        manager_analytics_repo: ManagerAnalyticsRepository | None = None,
+        manager_profile_service: "ManagerProfileService | None" = None,
     ) -> None:
         self._llm = llm
         self._profile_repo = profile_repo
         self._manager_analytics_repo = manager_analytics_repo
+        self._manager_profile_service = manager_profile_service
         self._loader = PromptLoader(prompts_dir)
 
     # ------------------------------------------------------------------
@@ -264,24 +271,57 @@ class Summarizer:
                 exercise_outcome=extracted["exercise_outcome"],
                 effectiveness=extracted["effectiveness"],
                 difficulty_topics=extracted["difficulty_topics"],
+                topic_progress=extracted.get("topic_progress", []),
                 concerns=extracted["concerns"],
+                support_recommendations=extracted.get("support_recommendations", []),
                 engagement_signals=extracted["engagement_signals"],
+                extraction_version=2,
+            )
+            concern_events = extracted.get("concern_events")
+            if concern_events is None:
+                concern_events = [
+                    {"event_type": "opened", **flag}
+                    for flag in extracted.get("concern_flags", [])
+                ]
+            await self._manager_analytics_repo.apply_concern_events(
+                user_id=user_id,
+                conv_id=conv_id,
+                exercise_id=exercise_id,
+                events=[
+                    ManagerConcernEventInput(
+                        event_type=event["event_type"],
+                        category=event["category"],
+                        severity=event["severity"],
+                        description=event["description"],
+                        evidence_excerpt=event["evidence_excerpt"],
+                        topic=event.get("topic"),
+                    )
+                    for event in concern_events
+                ],
             )
             await self._manager_analytics_repo.replace_concern_flags(
                 conv_id,
                 [
                     ManagerConcernFlagInput(
                         user_id=user_id,
-                        conv_id=flag["conv_id"],
+                        conv_id=conv_id,
                         exercise_id=exercise_id,
-                        category=flag["category"],
-                        severity=flag["severity"],
-                        description=flag["description"],
-                        evidence_excerpt=flag["evidence_excerpt"],
+                        category=event["category"],
+                        severity=event["severity"],
+                        description=event["description"],
+                        evidence_excerpt=event["evidence_excerpt"],
                     )
-                    for flag in extracted["concern_flags"]
+                    for event in concern_events
+                    if event.get("event_type") in {"opened", "reinforced"}
                 ],
             )
+            if self._manager_profile_service is not None:
+                insight = await self._manager_analytics_repo.get_session_insight(conv_id)
+                if insight is not None:
+                    await self._manager_profile_service.update_student_profile(
+                        user_id=user_id,
+                        insight=insight,
+                    )
         except Exception:
             logger.exception("manager analytics extraction failed for conv_id=%s", conv_id)
 
@@ -420,9 +460,70 @@ class Summarizer:
                             "type": "array",
                             "items": topic_schema,
                         },
+                        "topic_progress": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "topic": {"type": "string", "minLength": 1},
+                                    "initial_state": {
+                                        "type": "string",
+                                        "enum": [
+                                            "struggling",
+                                            "partial",
+                                            "mastered",
+                                            "not_observed",
+                                            "insufficient_evidence",
+                                        ],
+                                    },
+                                    "end_state": {
+                                        "type": "string",
+                                        "enum": [
+                                            "struggling",
+                                            "partial",
+                                            "mastered",
+                                            "not_observed",
+                                            "insufficient_evidence",
+                                        ],
+                                    },
+                                    "improvement": {
+                                        "type": "string",
+                                        "enum": [
+                                            "worsened",
+                                            "none",
+                                            "some",
+                                            "mastered",
+                                            "insufficient_evidence",
+                                        ],
+                                    },
+                                    "evidence_excerpt": {"type": "string", "minLength": 1},
+                                },
+                                "required": [
+                                    "topic",
+                                    "initial_state",
+                                    "end_state",
+                                    "improvement",
+                                    "evidence_excerpt",
+                                ],
+                                "additionalProperties": False,
+                            },
+                        },
                         "concerns": {
                             "type": "array",
                             "items": concern_schema,
+                        },
+                        "support_recommendations": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "topic": {"type": "string"},
+                                    "recommendation": {"type": "string", "minLength": 1},
+                                    "evidence_excerpt": {"type": "string", "minLength": 1},
+                                },
+                                "required": ["recommendation", "evidence_excerpt"],
+                                "additionalProperties": False,
+                            },
                         },
                         "engagement_signals": {
                             "type": "object",
@@ -446,14 +547,42 @@ class Summarizer:
                             "type": "array",
                             "items": flag_schema,
                         },
+                        "concern_events": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "event_type": {
+                                        "type": "string",
+                                        "enum": ["opened", "reinforced", "reduced"],
+                                    },
+                                    "category": {"type": "string", "enum": category_enum},
+                                    "topic": {"type": "string"},
+                                    "severity": {"type": "string", "enum": severity_enum},
+                                    "description": {"type": "string", "minLength": 1},
+                                    "evidence_excerpt": {"type": "string", "minLength": 1},
+                                },
+                                "required": [
+                                    "event_type",
+                                    "category",
+                                    "severity",
+                                    "description",
+                                    "evidence_excerpt",
+                                ],
+                                "additionalProperties": False,
+                            },
+                        },
                     },
                     "required": [
                         "exercise_outcome",
                         "effectiveness",
                         "difficulty_topics",
+                        "topic_progress",
                         "concerns",
+                        "support_recommendations",
                         "engagement_signals",
                         "concern_flags",
+                        "concern_events",
                     ],
                     "additionalProperties": False,
                 },

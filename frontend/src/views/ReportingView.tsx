@@ -57,6 +57,30 @@ type OverviewTopic = {
   evidence_excerpt: string | null;
   evidence_link: string | null;
 };
+type TopicProgress = {
+  topic: string;
+  session_count: number;
+  student_count: number;
+  improved_count: number;
+  mastered_count: number;
+  worsened_count: number;
+  improved_proportion: number;
+  mastered_proportion: number;
+  evidence_link: string | null;
+};
+type ExerciseEffectiveness = {
+  exercise_id: number;
+  title: string | null;
+  session_count: number;
+  completed_count: number;
+  abandoned_count: number;
+  improved_count: number;
+  mastered_count: number;
+  completion_rate: number;
+  improvement_rate: number;
+  mastery_rate: number;
+  evidence_link: string | null;
+};
 type RepeatMentorUser = {
   user_id: string;
   username: string | null;
@@ -88,8 +112,14 @@ type AnalyticsOverview = {
     student_count: number;
     exercise_count: number;
     concern_count: number;
+    active_concern_count?: number;
+    reduced_concern_count?: number;
   };
   most_missed_topics: OverviewTopic[];
+  topic_progress?: TopicProgress[];
+  exercise_effectiveness?: ExerciseEffectiveness[];
+  active_concerns_by_category?: Record<string, number>;
+  active_concerns_by_severity?: Record<string, number>;
   high_repeat_mentor_users: RepeatMentorUser[];
   high_abandonment_exercises: HighAbandonmentExercise[];
   completed_followed_by_persistent_confusion: PersistentConfusionCase[];
@@ -103,10 +133,24 @@ type ConcernItem = {
   exercise_id: number | null;
   exercise_title: string | null;
   category: string;
+  topic?: string | null;
+  status?: string;
   severity: string;
   description: string;
   evidence_excerpt: string;
   summary_text: string | null;
+  evidence_link: string | null;
+  events?: ConcernEvent[];
+};
+type ConcernEvent = {
+  id: number;
+  event_type: string;
+  severity: string;
+  description: string;
+  evidence_excerpt: string;
+  conv_id: string;
+  exercise_id: number | null;
+  created_at: string;
   evidence_link: string | null;
 };
 type ExerciseStudentItem = {
@@ -125,6 +169,8 @@ type ExerciseDetailResponse = {
   description: string | null;
   outcome_counts: Record<string, number>;
   most_missed_topics: OverviewTopic[];
+  topic_progress?: TopicProgress[];
+  effectiveness_summary?: ExerciseEffectiveness | null;
   students: ExerciseStudentItem[];
 };
 type StudentExerciseItem = {
@@ -141,6 +187,24 @@ type StudentAnalyticsResponse = {
   username: string;
   preferred_name: string | null;
   profile_text: string | null;
+  manager_profile: {
+    topics?: Array<Record<string, unknown>>;
+    support_recommendations?: Array<Record<string, unknown>>;
+    active_concern_count?: number;
+    reduced_concern_count?: number;
+  } | null;
+  manager_profile_summary: string | null;
+  active_concerns: ConcernItem[];
+  reduced_concerns: ConcernItem[];
+  recent_sessions: Array<{
+    conv_id: string;
+    session_kind: string;
+    exercise_id: number | null;
+    status: string;
+    effectiveness: string | null;
+    topics: string[];
+    evidence_link: string | null;
+  }>;
   mentor_session_count: number;
   high_repeat_mentor: boolean;
   most_missed_topics: OverviewTopic[];
@@ -160,6 +224,15 @@ function formatDate(iso: string | null): string {
 function formatEffectiveness(value: string | null): string {
   if (!value) return '—';
   return value.replaceAll('_', ' ');
+}
+
+function formatPercent(value: number | undefined): string {
+  if (typeof value !== 'number' || Number.isNaN(value)) return '—';
+  return `${Math.round(value * 100)}%`;
+}
+
+function textValue(value: unknown): string {
+  return typeof value === 'string' && value.trim() ? value : '—';
 }
 
 function displayUserName(
@@ -284,10 +357,10 @@ export function ReportingView() {
     setTokenDetail(data);
   }
 
-  function usernameFor(userId: string): string {
-    const u = users.find((item) => String(item.id) === userId);
-    return u ? u.username : `user ${userId}`;
-  }
+function usernameFor(userId: string): string {
+  const u = users.find((item) => String(item.id) === userId || item.username === userId);
+  return u ? u.username : `user ${userId}`;
+}
 
   function handleEvidenceClick(event: React.MouseEvent<HTMLElement>) {
     const target = event.target;
@@ -333,6 +406,36 @@ export function ReportingView() {
               {analyticsOverview.totals.session_count} analyzed sessions.
             </p>
             <p>{analyticsOverview.totals.concern_count} evidence-backed concern flags are currently open.</p>
+
+            {analyticsOverview.topic_progress && analyticsOverview.topic_progress.length > 0 && (
+              <>
+                <h3>Topic Progress</h3>
+                <table className="reporting-table">
+                  <thead>
+                    <tr>
+                      <th>Topic</th>
+                      <th>Students</th>
+                      <th>Improved</th>
+                      <th>Mastered</th>
+                      <th>Worsened</th>
+                      <th>Evidence</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {analyticsOverview.topic_progress.map((item) => (
+                      <tr key={item.topic}>
+                        <td>{item.topic}</td>
+                        <td>{item.student_count}</td>
+                        <td>{item.improved_count} ({formatPercent(item.improved_proportion)})</td>
+                        <td>{item.mastered_count} ({formatPercent(item.mastered_proportion)})</td>
+                        <td>{item.worsened_count}</td>
+                        <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
 
             <h3>Most Missed Topics</h3>
             <table className="reporting-table">
@@ -406,7 +509,7 @@ export function ReportingView() {
                 <tr key={item.id}>
                   <td>{displayUserName(item)}</td>
                   <td>{item.exercise_title ?? '—'}</td>
-                  <td>{item.category}</td>
+                  <td>{item.topic ? `${item.category}: ${item.topic}` : item.category}</td>
                   <td>{item.severity}</td>
                   <td>{item.description}</td>
                   <td>{renderEvidenceAnchor('Transcript', item.evidence_link)}</td>
@@ -424,6 +527,42 @@ export function ReportingView() {
         {analyticsOverview && (
           <section className="reporting-section">
             <h2>Exercise Outcomes &amp; Effectiveness</h2>
+
+            {analyticsOverview.exercise_effectiveness && analyticsOverview.exercise_effectiveness.length > 0 && (
+              <>
+                <h3>Exercise Effectiveness</h3>
+                <table className="reporting-table">
+                  <thead>
+                    <tr>
+                      <th>Exercise</th>
+                      <th>Sessions</th>
+                      <th>Completion</th>
+                      <th>Improvement</th>
+                      <th>Mastery</th>
+                      <th>Evidence</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {analyticsOverview.exercise_effectiveness.map((item) => (
+                      <tr
+                        key={item.exercise_id}
+                        className={`reporting-row reporting-row--clickable ${
+                          selectedAnalyticsExerciseId === item.exercise_id ? 'reporting-row--selected' : ''
+                        }`}
+                        onClick={() => void loadAnalyticsExercise(item.exercise_id)}
+                      >
+                        <td>{item.title ?? `Exercise ${item.exercise_id}`}</td>
+                        <td>{item.session_count}</td>
+                        <td>{formatPercent(item.completion_rate)}</td>
+                        <td>{formatPercent(item.improvement_rate)}</td>
+                        <td>{formatPercent(item.mastery_rate)}</td>
+                        <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
 
             <h3>High Abandonment Exercises</h3>
             <table className="reporting-table">
@@ -722,11 +861,112 @@ export function ReportingView() {
                             <p>Loading…</p>
                           ) : studentAnalytics ? (
                             <div className="custom-exercise-detail">
+                              {studentAnalytics.manager_profile_summary && (
+                                <p>{studentAnalytics.manager_profile_summary}</p>
+                              )}
                               <p>
                                 {displayUserName(studentAnalytics)} has {studentAnalytics.mentor_session_count} mentor
                                 sessions. High repeat mentor usage:{' '}
                                 {studentAnalytics.high_repeat_mentor ? 'Yes' : 'No'}.
                               </p>
+                              {studentAnalytics.manager_profile?.topics &&
+                                studentAnalytics.manager_profile.topics.length > 0 && (
+                                  <>
+                                    <h4>Topic States</h4>
+                                    <table className="reporting-table">
+                                      <thead>
+                                        <tr>
+                                          <th>Topic</th>
+                                          <th>State</th>
+                                          <th>Trend</th>
+                                          <th>Latest Evidence</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {studentAnalytics.manager_profile.topics.map((item, index) => (
+                                          <tr key={`${textValue(item.topic)}-${index}`}>
+                                            <td>{textValue(item.topic)}</td>
+                                            <td>{textValue(item.current_state)}</td>
+                                            <td>{textValue(item.trend)}</td>
+                                            <td>{textValue(item.latest_evidence_excerpt)}</td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </>
+                                )}
+                              {studentAnalytics.manager_profile?.support_recommendations &&
+                                studentAnalytics.manager_profile.support_recommendations.length > 0 && (
+                                  <>
+                                    <h4>Support Recommendations</h4>
+                                    <table className="reporting-table">
+                                      <thead>
+                                        <tr>
+                                          <th>Topic</th>
+                                          <th>Recommendation</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {studentAnalytics.manager_profile.support_recommendations.map((item, index) => (
+                                          <tr key={`${textValue(item.topic)}-${index}`}>
+                                            <td>{textValue(item.topic)}</td>
+                                            <td>{textValue(item.recommendation)}</td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </>
+                                )}
+                              {(studentAnalytics.active_concerns ?? []).length > 0 && (
+                                <>
+                                  <h4>Active Concerns</h4>
+                                  <table className="reporting-table">
+                                    <thead>
+                                      <tr>
+                                        <th>Category</th>
+                                        <th>Severity</th>
+                                        <th>Description</th>
+                                        <th>Evidence</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {(studentAnalytics.active_concerns ?? []).map((item) => (
+                                        <tr key={item.id}>
+                                          <td>{item.topic ? `${item.category}: ${item.topic}` : item.category}</td>
+                                          <td>{item.severity}</td>
+                                          <td>{item.description}</td>
+                                          <td>{renderEvidenceAnchor('Transcript', item.evidence_link)}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </>
+                              )}
+                              {(studentAnalytics.reduced_concerns ?? []).length > 0 && (
+                                <>
+                                  <h4>Reduced Concern History</h4>
+                                  <table className="reporting-table">
+                                    <thead>
+                                      <tr>
+                                        <th>Category</th>
+                                        <th>Severity</th>
+                                        <th>Description</th>
+                                        <th>Evidence</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {(studentAnalytics.reduced_concerns ?? []).map((item) => (
+                                        <tr key={item.id}>
+                                          <td>{item.topic ? `${item.category}: ${item.topic}` : item.category}</td>
+                                          <td>{item.severity}</td>
+                                          <td>{item.description}</td>
+                                          <td>{renderEvidenceAnchor('Transcript', item.evidence_link)}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </>
+                              )}
                               <h4>Exercise Analytics</h4>
                               <table className="reporting-table">
                                 <thead>

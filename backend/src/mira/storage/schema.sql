@@ -80,8 +80,11 @@ CREATE TABLE IF NOT EXISTS manager_session_insights (
     exercise_outcome    TEXT NOT NULL,
     effectiveness       TEXT NOT NULL,
     difficulty_topics   TEXT NOT NULL,
+    topic_progress      TEXT NOT NULL DEFAULT '[]',
     concerns            TEXT NOT NULL,
+    support_recommendations TEXT NOT NULL DEFAULT '[]',
     engagement_signals  TEXT NOT NULL,
+    extraction_version  INTEGER NOT NULL DEFAULT 1,
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL,
     FOREIGN KEY (conv_id) REFERENCES sessions(conv_id)
@@ -111,6 +114,51 @@ CREATE INDEX IF NOT EXISTS idx_manager_concern_flags_user_id
     ON manager_concern_flags(user_id);
 CREATE INDEX IF NOT EXISTS idx_manager_concern_flags_exercise_id
     ON manager_concern_flags(exercise_id);
+
+CREATE TABLE IF NOT EXISTS manager_concerns (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id           TEXT NOT NULL,
+    category          TEXT NOT NULL,
+    topic             TEXT,
+    status            TEXT NOT NULL CHECK (status IN ('active', 'reduced')),
+    severity          TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high')),
+    description       TEXT NOT NULL,
+    first_conv_id     TEXT NOT NULL,
+    latest_conv_id    TEXT NOT NULL,
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_manager_concerns_user_status
+    ON manager_concerns(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_manager_concerns_category
+    ON manager_concerns(category);
+
+CREATE TABLE IF NOT EXISTS manager_concern_events (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    concern_id        INTEGER NOT NULL,
+    event_type        TEXT NOT NULL CHECK (event_type IN ('opened', 'reinforced', 'reduced')),
+    severity          TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high')),
+    description       TEXT NOT NULL,
+    evidence_excerpt  TEXT NOT NULL,
+    conv_id           TEXT NOT NULL,
+    exercise_id       INTEGER,
+    created_at        TEXT NOT NULL,
+    FOREIGN KEY (concern_id) REFERENCES manager_concerns(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_manager_concern_events_concern_id
+    ON manager_concern_events(concern_id);
+CREATE INDEX IF NOT EXISTS idx_manager_concern_events_conv_id
+    ON manager_concern_events(conv_id);
+
+CREATE TABLE IF NOT EXISTS manager_student_profiles (
+    user_id                         TEXT PRIMARY KEY,
+    profile_json                    TEXT NOT NULL,
+    narrative_summary               TEXT NOT NULL,
+    generated_from_insight_count    INTEGER NOT NULL,
+    updated_at                      TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS llm_usage (
     user_id               INTEGER NOT NULL REFERENCES users(id),

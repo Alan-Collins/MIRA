@@ -255,6 +255,63 @@ GET_FLAGGED_CONCERNS_TOOL: dict = {
         "Return read-only concern flags with evidence excerpts and transcript links. Use only "
         "for evidence-backed concern review."
     ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "status": {
+                "type": "string",
+                "enum": ["active", "reduced", "all"],
+                "description": "Concern status to return. Defaults to active.",
+            }
+        },
+        "required": [],
+    },
+}
+
+SEARCH_STUDENTS_TOOL: dict = {
+    "name": "search_students",
+    "description": (
+        "Find students by username/preferred name or by analytics filters such as topic, "
+        "concern status, topic state, or trend."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "Partial username or preferred name."},
+            "topic": {"type": "string", "description": "Topic to filter by."},
+            "topic_state": {
+                "type": "string",
+                "enum": ["struggling", "partial", "mastered", "insufficient_evidence"],
+            },
+            "trend": {
+                "type": "string",
+                "enum": ["improving", "stable", "worsening", "insufficient_evidence"],
+            },
+            "concern_status": {"type": "string", "enum": ["active", "reduced", "all"]},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+        },
+        "required": [],
+    },
+}
+
+GET_TOPIC_OVERVIEW_TOOL: dict = {
+    "name": "get_topic_overview",
+    "description": (
+        "Return cohort analytics for one topic, including affected students, improvement, "
+        "mastery, and evidence links."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {"topic": {"type": "string", "description": "Topic to inspect."}},
+        "required": ["topic"],
+    },
+}
+
+GET_EXERCISE_EFFECTIVENESS_TOOL: dict = {
+    "name": "get_exercise_effectiveness",
+    "description": (
+        "Return exercise effectiveness rankings based on outcomes and topic improvement signals."
+    ),
     "input_schema": {"type": "object", "properties": {}, "required": []},
 }
 
@@ -847,7 +904,20 @@ class ChatService:
                     if tool_name == "get_cohort_overview":
                         overview = await service.get_overview()
                         return self._format_manager_cohort_overview(overview)
+                    if tool_name == "search_students":
+                        result = await service.search_students(
+                            query=tool_input.get("query"),
+                            topic=tool_input.get("topic"),
+                            topic_state=tool_input.get("topic_state"),
+                            trend=tool_input.get("trend"),
+                            concern_status=tool_input.get("concern_status"),
+                            limit=int(tool_input.get("limit", 20)),
+                        )
+                        return self._format_manager_student_search(result)
                     if tool_name == "lookup_student":
+                        if hasattr(service, "search_students"):
+                            result = await service.search_students(query=str(tool_input.get("query", "")).strip())
+                            return self._format_manager_student_search(result)
                         return await self._lookup_manager_students(tool_input)
                     if tool_name == "get_student_overview":
                         student = await service.get_student_detail(str(tool_input.get("user_id", "")).strip())
@@ -857,8 +927,14 @@ class ChatService:
                         exercise = await service.get_exercise_detail(exercise_id)
                         return self._format_manager_exercise_overview(exercise)
                     if tool_name == "get_flagged_concerns":
-                        concerns = await service.get_concerns()
+                        concerns = await service.get_concerns(str(tool_input.get("status", "active")))
                         return self._format_manager_concerns(concerns)
+                    if tool_name == "get_topic_overview":
+                        topic = await service.get_topic_detail(str(tool_input.get("topic", "")).strip())
+                        return self._format_manager_topic_overview(topic)
+                    if tool_name == "get_exercise_effectiveness":
+                        overview = await service.get_overview()
+                        return self._format_manager_exercise_effectiveness(overview)
                     if tool_name == "get_conversation_evidence":
                         conv = await service.get_evidence(str(tool_input.get("conv_id", "")).strip())
                         return self._format_manager_conversation_evidence(conv)
@@ -876,10 +952,13 @@ class ChatService:
                     messages=history,
                     tools=[
                         GET_COHORT_OVERVIEW_TOOL,
+                        SEARCH_STUDENTS_TOOL,
                         LOOKUP_STUDENT_TOOL,
                         GET_STUDENT_OVERVIEW_TOOL,
                         GET_EXERCISE_OVERVIEW_TOOL,
                         GET_FLAGGED_CONCERNS_TOOL,
+                        GET_TOPIC_OVERVIEW_TOOL,
+                        GET_EXERCISE_EFFECTIVENESS_TOOL,
                         GET_CONVERSATION_EVIDENCE_TOOL,
                         GET_UNIFIED_PROFILE_TOOL,
                     ],
@@ -1303,10 +1382,40 @@ class ChatService:
             lines.append("Most missed topics:")
             for item in missed[:5]:
                 link = item.get("evidence_link")
-                link_text = f" Evidence: {link}" if link else ""
+                link_text = f" Evidence: [Session summary]({link})" if link else ""
                 lines.append(
                     f"- {item.get('topic')}: {item.get('session_count', 0)} sessions, {item.get('user_count', 0)} students.{link_text}"
                 )
+        progress = payload.get("topic_progress", [])
+        if progress:
+            lines.append("Topic progress:")
+            for item in progress[:5]:
+                lines.append(
+                    f"- {item.get('topic')}: improved={item.get('improved_count', 0)}, "
+                    f"mastered={item.get('mastered_count', 0)}, students={item.get('student_count', 0)}. "
+                    f"Cite: [Session summary]({item.get('evidence_link')})"
+                )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_manager_student_search(payload: dict[str, Any]) -> str:
+        items = payload.get("items", [])
+        if not items:
+            return "No students matched the requested filters."
+        lines = ["Student search results:"]
+        for item in items[:20]:
+            topics = item.get("topics", [])
+            topic_text = ", ".join(
+                f"{topic.get('topic')}={topic.get('current_state')} ({topic.get('trend')})"
+                for topic in topics[:5]
+                if isinstance(topic, dict)
+            ) or "no tracked topics"
+            lines.append(
+                f"- user_id: {item.get('user_id')}; username: {item.get('username')}; "
+                f"preferred_name: {item.get('preferred_name') or 'None'}; "
+                f"active_concerns={item.get('active_concern_count', 0)}; topics: {topic_text}. "
+                f"Summary: {item.get('manager_profile_summary') or 'No manager profile summary yet.'}"
+            )
         return "\n".join(lines)
 
     @staticmethod
@@ -1315,9 +1424,43 @@ class ChatService:
             f"Student overview for user_id {payload.get('user_id')}",
             f"- username: {payload.get('username')}",
             f"- preferred name: {payload.get('preferred_name') or 'None'}",
+            f"- manager profile summary: {payload.get('manager_profile_summary') or 'None'}",
             f"- mentor sessions: {payload.get('mentor_session_count', 0)}",
             f"- high repeat mentor: {payload.get('high_repeat_mentor')}",
         ]
+        manager_profile = payload.get("manager_profile")
+        if isinstance(manager_profile, dict):
+            topics = manager_profile.get("topics", [])
+            if topics:
+                lines.append("Current topic states:")
+                for item in topics[:10]:
+                    if isinstance(item, dict):
+                        lines.append(
+                            f"- {item.get('topic')}: state={item.get('current_state')}, trend={item.get('trend')}, "
+                            f"latest_conv_id={item.get('latest_conv_id')}"
+                        )
+            recommendations = manager_profile.get("support_recommendations", [])
+            if recommendations:
+                lines.append("Support recommendations:")
+                for item in recommendations[:5]:
+                    if isinstance(item, dict):
+                        lines.append(f"- {item.get('topic') or 'general'}: {item.get('recommendation')}")
+        active = payload.get("active_concerns", [])
+        reduced = payload.get("reduced_concerns", [])
+        if active:
+            lines.append("Active concerns:")
+            for item in active[:10]:
+                lines.append(
+                    f"- category={item.get('category')}, topic={item.get('topic') or 'None'}, "
+                    f"severity={item.get('severity')}. Cite: [Transcript]({item.get('evidence_link')})"
+                )
+        if reduced:
+            lines.append("Reduced concerns:")
+            for item in reduced[:10]:
+                lines.append(
+                    f"- category={item.get('category')}, topic={item.get('topic') or 'None'}, "
+                    f"severity={item.get('severity')}. Cite: [Transcript]({item.get('evidence_link')})"
+                )
         exercises = payload.get("exercises", [])
         if exercises:
             lines.append("Exercises:")
@@ -1368,9 +1511,54 @@ class ChatService:
         for item in items[:20]:
             lines.append(
                 f"- user_id {item.get('user_id')} ({item.get('username') or 'unknown'}), "
-                f"category={item.get('category')}, severity={item.get('severity')}. "
+                f"status={item.get('status', 'active')}, category={item.get('category')}, "
+                f"topic={item.get('topic') or 'None'}, severity={item.get('severity')}. "
                 f"Evidence excerpt: {item.get('evidence_excerpt')}. "
                 f"Cite: [Transcript]({item.get('evidence_link')})"
+            )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_manager_topic_overview(payload: dict[str, Any]) -> str:
+        lines = [
+            f"Topic overview: {payload.get('topic')}",
+            f"- sessions: {payload.get('session_count', 0)}",
+            f"- students: {payload.get('student_count', 0)}",
+        ]
+        progress = payload.get("progress", [])
+        if progress:
+            for item in progress[:5]:
+                lines.append(
+                    f"- {item.get('topic')}: improved={item.get('improved_count', 0)}, "
+                    f"mastered={item.get('mastered_count', 0)}, worsened={item.get('worsened_count', 0)}. "
+                    f"Cite: [Session summary]({item.get('evidence_link')})"
+                )
+        students = payload.get("students", [])
+        if students:
+            lines.append("Students:")
+            for item in students[:20]:
+                lines.append(
+                    f"- {item.get('user_id')} ({item.get('username') or 'unknown'}): "
+                    f"status={item.get('latest_status')}, effectiveness={item.get('latest_effectiveness')}. "
+                    f"Cite: [Session summary]({item.get('evidence_link')})"
+                )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_manager_exercise_effectiveness(payload: dict[str, Any]) -> str:
+        items = payload.get("exercise_effectiveness", [])
+        if not items:
+            return "No exercise effectiveness analytics are available yet."
+        lines = ["Exercise effectiveness rankings:"]
+        for item in items[:10]:
+            title = item.get("title") or f"exercise {item.get('exercise_id')}"
+            lines.append(
+                f"- {title} "
+                f"(exercise_id {item.get('exercise_id')}): sessions={item.get('session_count', 0)}, "
+                f"completion_rate={item.get('completion_rate', 0):.2f}, "
+                f"improvement_rate={item.get('improvement_rate', 0):.2f}, "
+                f"mastery_rate={item.get('mastery_rate', 0):.2f}. "
+                f"Cite: [Session summary]({item.get('evidence_link')})"
             )
         return "\n".join(lines)
 

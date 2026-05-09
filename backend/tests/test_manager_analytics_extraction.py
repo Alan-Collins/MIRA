@@ -85,11 +85,27 @@ def _manager_response(conv_id: str) -> str:
                     "evidence_excerpt": "I still don't get recursion.",
                 }
             ],
+            "topic_progress": [
+                {
+                    "topic": "recursion",
+                    "initial_state": "struggling",
+                    "end_state": "partial",
+                    "improvement": "some",
+                    "evidence_excerpt": "I think I can trace it now.",
+                }
+            ],
             "concerns": [
                 {
                     "category": "self_doubt",
                     "severity": "medium",
                     "description": "The student expressed uncertainty about their understanding.",
+                    "evidence_excerpt": "I still don't get recursion.",
+                }
+            ],
+            "support_recommendations": [
+                {
+                    "topic": "recursion",
+                    "recommendation": "Review base case tracing.",
                     "evidence_excerpt": "I still don't get recursion.",
                 }
             ],
@@ -101,6 +117,16 @@ def _manager_response(conv_id: str) -> str:
                 {
                     "conv_id": conv_id,
                     "category": "self_doubt",
+                    "severity": "medium",
+                    "description": "The student expressed uncertainty about their understanding.",
+                    "evidence_excerpt": "I still don't get recursion.",
+                }
+            ],
+            "concern_events": [
+                {
+                    "event_type": "opened",
+                    "category": "self_doubt",
+                    "topic": "recursion",
                     "severity": "medium",
                     "description": "The student expressed uncertainty about their understanding.",
                     "evidence_excerpt": "I still don't get recursion.",
@@ -158,6 +184,23 @@ async def test_manager_extractor_runs_for_each_eligible_kind(
     assert insight.difficulty_topics == [
         {"topic": "recursion", "evidence_excerpt": "I still don't get recursion."}
     ]
+    assert insight.topic_progress == [
+        {
+            "topic": "recursion",
+            "initial_state": "struggling",
+            "end_state": "partial",
+            "improvement": "some",
+            "evidence_excerpt": "I think I can trace it now.",
+        }
+    ]
+    assert insight.support_recommendations == [
+        {
+            "topic": "recursion",
+            "recommendation": "Review base case tracing.",
+            "evidence_excerpt": "I still don't get recursion.",
+        }
+    ]
+    assert insight.extraction_version == 2
     assert insight.concerns == [
         {
             "category": "self_doubt",

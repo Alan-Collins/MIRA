@@ -63,6 +63,10 @@ async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
                         ).model_dump_json()
                     )
                     continue
+            conv_id_raw = raw.get("conv_id") if isinstance(raw, dict) else None
+            if isinstance(conv_id_raw, str) and conv_id_raw.startswith("manager-assistant") and user.role != "manager":
+                await ws.close(code=4003)
+                return
             conv_id = await handler.dispatch(ws, raw, user_id=user.username, numeric_user_id=user.id)
             if conv_id is not None:
                 joined.add(conv_id)

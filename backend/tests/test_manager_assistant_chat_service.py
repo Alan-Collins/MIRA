@@ -277,10 +277,13 @@ async def test_manager_assistant_uses_complete_with_tools_for_student_overview()
     tool_names = {tool["name"] for tool in llm.kwargs["tools"]}
     assert tool_names == {
         "get_cohort_overview",
+        "search_students",
         "lookup_student",
         "get_student_overview",
         "get_exercise_overview",
         "get_flagged_concerns",
+        "get_topic_overview",
+        "get_exercise_effectiveness",
         "get_conversation_evidence",
         "get_unified_profile",
     }

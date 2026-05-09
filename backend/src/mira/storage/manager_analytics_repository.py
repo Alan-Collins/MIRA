@@ -35,8 +35,11 @@ class ManagerSessionInsight:
     exercise_outcome: JsonValue
     effectiveness: JsonValue
     difficulty_topics: JsonValue
+    topic_progress: JsonValue
     concerns: JsonValue
+    support_recommendations: JsonValue
     engagement_signals: JsonValue
+    extraction_version: int
     created_at: str
     updated_at: str
 
@@ -65,6 +68,53 @@ class ManagerConcernFlag:
     created_at: str
 
 
+@dataclass(frozen=True)
+class ManagerConcernEventInput:
+    event_type: str
+    category: str
+    severity: str
+    description: str
+    evidence_excerpt: str
+    topic: str | None = None
+
+
+@dataclass(frozen=True)
+class ManagerConcern:
+    id: int
+    user_id: str
+    category: str
+    topic: str | None
+    status: str
+    severity: str
+    description: str
+    first_conv_id: str
+    latest_conv_id: str
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class ManagerConcernEvent:
+    id: int
+    concern_id: int
+    event_type: str
+    severity: str
+    description: str
+    evidence_excerpt: str
+    conv_id: str
+    exercise_id: int | None
+    created_at: str
+
+
+@dataclass(frozen=True)
+class ManagerStudentProfile:
+    user_id: str
+    profile_json: JsonValue
+    narrative_summary: str
+    generated_from_insight_count: int
+    updated_at: str
+
+
 def _row_to_insight(row: tuple) -> ManagerSessionInsight:
     return ManagerSessionInsight(
         conv_id=row[0],
@@ -75,10 +125,13 @@ def _row_to_insight(row: tuple) -> ManagerSessionInsight:
         exercise_outcome=_decode_json(row[5]),
         effectiveness=_decode_json(row[6]),
         difficulty_topics=_decode_json(row[7]),
-        concerns=_decode_json(row[8]),
-        engagement_signals=_decode_json(row[9]),
-        created_at=row[10],
-        updated_at=row[11],
+        topic_progress=_decode_json(row[8]),
+        concerns=_decode_json(row[9]),
+        support_recommendations=_decode_json(row[10]),
+        engagement_signals=_decode_json(row[11]),
+        extraction_version=row[12],
+        created_at=row[13],
+        updated_at=row[14],
     )
 
 
@@ -98,7 +151,8 @@ def _row_to_flag(row: tuple) -> ManagerConcernFlag:
 
 _INSIGHT_SELECT = (
     "conv_id, user_id, session_kind, exercise_id, summary_text,"
-    " exercise_outcome, effectiveness, difficulty_topics, concerns, engagement_signals,"
+    " exercise_outcome, effectiveness, difficulty_topics, topic_progress, concerns,"
+    " support_recommendations, engagement_signals, extraction_version,"
     " created_at, updated_at"
 )
 
@@ -106,6 +160,53 @@ _FLAG_SELECT = (
     "id, user_id, conv_id, exercise_id, category, severity, description,"
     " evidence_excerpt, created_at"
 )
+
+_CONCERN_SELECT = (
+    "id, user_id, category, topic, status, severity, description,"
+    " first_conv_id, latest_conv_id, created_at, updated_at"
+)
+
+_CONCERN_EVENT_SELECT = (
+    "id, concern_id, event_type, severity, description, evidence_excerpt,"
+    " conv_id, exercise_id, created_at"
+)
+
+
+def _normalize_topic(topic: str | None) -> str | None:
+    if topic is None:
+        return None
+    normalized = " ".join(topic.lower().split())
+    return normalized or None
+
+
+def _row_to_concern(row: tuple) -> ManagerConcern:
+    return ManagerConcern(
+        id=row[0],
+        user_id=row[1],
+        category=row[2],
+        topic=row[3],
+        status=row[4],
+        severity=row[5],
+        description=row[6],
+        first_conv_id=row[7],
+        latest_conv_id=row[8],
+        created_at=row[9],
+        updated_at=row[10],
+    )
+
+
+def _row_to_event(row: tuple) -> ManagerConcernEvent:
+    return ManagerConcernEvent(
+        id=row[0],
+        concern_id=row[1],
+        event_type=row[2],
+        severity=row[3],
+        description=row[4],
+        evidence_excerpt=row[5],
+        conv_id=row[6],
+        exercise_id=row[7],
+        created_at=row[8],
+    )
 
 
 class ManagerAnalyticsRepository:
@@ -125,15 +226,19 @@ class ManagerAnalyticsRepository:
         difficulty_topics: JsonValue,
         concerns: JsonValue,
         engagement_signals: JsonValue,
+        topic_progress: JsonValue | None = None,
+        support_recommendations: JsonValue | None = None,
+        extraction_version: int = 1,
     ) -> None:
         created_at = _now_iso()
         updated_at = created_at
         await self._conn.execute(
             "INSERT INTO manager_session_insights ("
             " conv_id, user_id, session_kind, exercise_id, summary_text,"
-            " exercise_outcome, effectiveness, difficulty_topics, concerns, engagement_signals,"
+            " exercise_outcome, effectiveness, difficulty_topics, topic_progress, concerns,"
+            " support_recommendations, engagement_signals, extraction_version,"
             " created_at, updated_at"
-            " ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(conv_id) DO UPDATE SET"
             " user_id = excluded.user_id,"
             " session_kind = excluded.session_kind,"
@@ -142,8 +247,11 @@ class ManagerAnalyticsRepository:
             " exercise_outcome = excluded.exercise_outcome,"
             " effectiveness = excluded.effectiveness,"
             " difficulty_topics = excluded.difficulty_topics,"
+            " topic_progress = excluded.topic_progress,"
             " concerns = excluded.concerns,"
+            " support_recommendations = excluded.support_recommendations,"
             " engagement_signals = excluded.engagement_signals,"
+            " extraction_version = excluded.extraction_version,"
             " updated_at = excluded.updated_at",
             (
                 conv_id,
@@ -154,8 +262,11 @@ class ManagerAnalyticsRepository:
                 _encode_json(exercise_outcome),
                 _encode_json(effectiveness),
                 _encode_json(difficulty_topics),
+                _encode_json(topic_progress or []),
                 _encode_json(concerns),
+                _encode_json(support_recommendations or []),
                 _encode_json(engagement_signals),
+                extraction_version,
                 created_at,
                 updated_at,
             ),
@@ -226,3 +337,210 @@ class ManagerAnalyticsRepository:
         ) as cur:
             rows = await cur.fetchall()
         return [_row_to_flag(row) for row in rows]
+
+    async def apply_concern_events(
+        self,
+        *,
+        user_id: str,
+        conv_id: str,
+        exercise_id: int | None,
+        events: Sequence[ManagerConcernEventInput],
+    ) -> None:
+        now = _now_iso()
+        for event in events:
+            if not event.evidence_excerpt.strip():
+                raise ValueError("concern event evidence_excerpt cannot be empty")
+            topic = _normalize_topic(event.topic)
+            concern = await self._find_matching_concern(
+                user_id=user_id,
+                category=event.category,
+                topic=topic,
+            )
+            if concern is None:
+                if event.event_type == "reduced":
+                    continue
+                concern_id = await self._insert_concern(
+                    user_id=user_id,
+                    category=event.category,
+                    topic=topic,
+                    status="active",
+                    severity=event.severity,
+                    description=event.description,
+                    conv_id=conv_id,
+                    now=now,
+                )
+            else:
+                concern_id = concern.id
+                status = "reduced" if event.event_type == "reduced" else "active"
+                await self._conn.execute(
+                    "UPDATE manager_concerns SET status = ?, severity = ?, description = ?,"
+                    " latest_conv_id = ?, updated_at = ? WHERE id = ?",
+                    (status, event.severity, event.description, conv_id, now, concern_id),
+                )
+            await self._conn.execute(
+                "INSERT INTO manager_concern_events"
+                " (concern_id, event_type, severity, description, evidence_excerpt,"
+                " conv_id, exercise_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    concern_id,
+                    event.event_type,
+                    event.severity,
+                    event.description,
+                    event.evidence_excerpt.strip(),
+                    conv_id,
+                    exercise_id,
+                    now,
+                ),
+            )
+        await self._conn.commit()
+
+    async def _find_matching_concern(
+        self, *, user_id: str, category: str, topic: str | None
+    ) -> ManagerConcern | None:
+        if topic is None:
+            params = (user_id, category)
+            where = "user_id = ? AND category = ? AND topic IS NULL"
+        else:
+            params = (user_id, category, topic)
+            where = "user_id = ? AND category = ? AND topic = ?"
+        async with self._conn.execute(
+            f"SELECT {_CONCERN_SELECT} FROM manager_concerns WHERE {where}"
+            " ORDER BY updated_at DESC, id DESC LIMIT 1",
+            params,
+        ) as cur:
+            row = await cur.fetchone()
+        return _row_to_concern(row) if row is not None else None
+
+    async def _insert_concern(
+        self,
+        *,
+        user_id: str,
+        category: str,
+        topic: str | None,
+        status: str,
+        severity: str,
+        description: str,
+        conv_id: str,
+        now: str,
+    ) -> int:
+        async with self._conn.execute(
+            "INSERT INTO manager_concerns"
+            " (user_id, category, topic, status, severity, description,"
+            " first_conv_id, latest_conv_id, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, category, topic, status, severity, description, conv_id, conv_id, now, now),
+        ) as cur:
+            concern_id = cur.lastrowid
+        assert concern_id is not None
+        return concern_id
+
+    async def list_concerns(self, status: str = "active") -> list[ManagerConcern]:
+        where = ""
+        params: tuple[Any, ...] = ()
+        if status != "all":
+            where = " WHERE status = ?"
+            params = (status,)
+        async with self._conn.execute(
+            f"SELECT {_CONCERN_SELECT} FROM manager_concerns{where}"
+            " ORDER BY updated_at DESC, id DESC",
+            params,
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_concern(row) for row in rows]
+
+    async def list_concerns_for_user(self, user_id: str, status: str = "all") -> list[ManagerConcern]:
+        params: list[Any] = [user_id]
+        where = "user_id = ?"
+        if status != "all":
+            where += " AND status = ?"
+            params.append(status)
+        async with self._conn.execute(
+            f"SELECT {_CONCERN_SELECT} FROM manager_concerns WHERE {where}"
+            " ORDER BY updated_at DESC, id DESC",
+            tuple(params),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_concern(row) for row in rows]
+
+    async def list_concern_events(self, concern_id: int) -> list[ManagerConcernEvent]:
+        async with self._conn.execute(
+            f"SELECT {_CONCERN_EVENT_SELECT} FROM manager_concern_events"
+            " WHERE concern_id = ? ORDER BY created_at, id",
+            (concern_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_event(row) for row in rows]
+
+    async def list_concern_events_for_user(self, user_id: str) -> list[ManagerConcernEvent]:
+        async with self._conn.execute(
+            f"SELECT e.{_CONCERN_EVENT_SELECT}"
+            " FROM manager_concern_events e"
+            " JOIN manager_concerns c ON c.id = e.concern_id"
+            " WHERE c.user_id = ? ORDER BY e.created_at, e.id",
+            (user_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_event(row) for row in rows]
+
+    async def upsert_student_profile(
+        self,
+        *,
+        user_id: str,
+        profile_json: JsonValue,
+        narrative_summary: str,
+        generated_from_insight_count: int,
+    ) -> None:
+        now = _now_iso()
+        await self._conn.execute(
+            "INSERT INTO manager_student_profiles"
+            " (user_id, profile_json, narrative_summary, generated_from_insight_count, updated_at)"
+            " VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT(user_id) DO UPDATE SET"
+            " profile_json = excluded.profile_json,"
+            " narrative_summary = excluded.narrative_summary,"
+            " generated_from_insight_count = excluded.generated_from_insight_count,"
+            " updated_at = excluded.updated_at",
+            (
+                user_id,
+                _encode_json(profile_json),
+                narrative_summary,
+                generated_from_insight_count,
+                now,
+            ),
+        )
+        await self._conn.commit()
+
+    async def get_student_profile(self, user_id: str) -> ManagerStudentProfile | None:
+        async with self._conn.execute(
+            "SELECT user_id, profile_json, narrative_summary, generated_from_insight_count, updated_at"
+            " FROM manager_student_profiles WHERE user_id = ?",
+            (user_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return ManagerStudentProfile(
+            user_id=row[0],
+            profile_json=_decode_json(row[1]),
+            narrative_summary=row[2],
+            generated_from_insight_count=row[3],
+            updated_at=row[4],
+        )
+
+    async def list_student_profiles(self) -> list[ManagerStudentProfile]:
+        async with self._conn.execute(
+            "SELECT user_id, profile_json, narrative_summary, generated_from_insight_count, updated_at"
+            " FROM manager_student_profiles ORDER BY user_id"
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            ManagerStudentProfile(
+                user_id=row[0],
+                profile_json=_decode_json(row[1]),
+                narrative_summary=row[2],
+                generated_from_insight_count=row[3],
+                updated_at=row[4],
+            )
+            for row in rows
+        ]

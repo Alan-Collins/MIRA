@@ -367,7 +367,13 @@ def test_student_detail_uses_persisted_analytics_and_unified_profile(client: Tes
     assert resp.status_code == 200
     data = resp.json()
 
-    assert data["user_id"] == str(ids["alice_id"])
+    assert data["user_id"] == "alice"
+    username_resp = client.get(
+        "/manager/analytics/students/alice",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert username_resp.status_code == 200
+    assert username_resp.json()["user_id"] == data["user_id"]
     assert data["profile_text"] == (
         "Alice still shows persistent confusion about loops and tracing control flow."
     )

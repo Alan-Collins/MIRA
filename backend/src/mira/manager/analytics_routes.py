@@ -26,9 +26,10 @@ async def get_overview(
 @router.get("/concerns")
 async def get_concerns(
     request: Request,
+    status: str = "active",
     _user: User = Depends(require_role("manager")),
 ) -> dict:
-    return await _service(request).get_concerns()
+    return await _service(request).get_concerns(status)
 
 
 @router.get("/exercises/{exercise_id}")
@@ -42,11 +43,41 @@ async def get_exercise_detail(
 
 @router.get("/students/{user_id}")
 async def get_student_detail(
-    user_id: int,
+    user_id: str,
     request: Request,
     _user: User = Depends(require_role("manager")),
 ) -> dict:
-    return await _service(request).get_student_detail(str(user_id))
+    return await _service(request).get_student_detail(user_id)
+
+
+@router.get("/students")
+async def search_students(
+    request: Request,
+    query: str | None = None,
+    topic: str | None = None,
+    topic_state: str | None = None,
+    trend: str | None = None,
+    concern_status: str | None = None,
+    limit: int = 20,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).search_students(
+        query=query,
+        topic=topic,
+        topic_state=topic_state,
+        trend=trend,
+        concern_status=concern_status,
+        limit=limit,
+    )
+
+
+@router.get("/topics/{topic}")
+async def get_topic_detail(
+    topic: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).get_topic_detail(topic)
 
 
 @router.get("/evidence/{conv_id}")

@@ -30,10 +30,20 @@ Output requirements:
 - `effectiveness` should reflect only the evidence in this session. Use
   `insufficient_evidence` when the session does not support a reasonable judgment.
 - `difficulty_topics` should list only topics with concrete evidence of confusion or struggle.
+- `topic_progress` should list topics where the transcript supports an initial state, end state,
+  and whether understanding improved, worsened, stayed the same, reached mastery, or lacks enough
+  evidence.
 - `concerns` should summarize evidence-backed concern signals for the insight row.
+- `support_recommendations` should list concise instructional next steps backed by evidence.
 - `concern_flags` should include only the subset of concerns that deserve their own persisted flag.
 - Every `concern_flags` item must use the exact `conv_id` provided below and include a non-empty
   `evidence_excerpt`.
+- `concern_events` should include evidence-backed concern lifecycle events:
+  - `opened` when a concern appears for the first time in this session
+  - `reinforced` when this session gives more evidence for an ongoing concern
+  - `reduced` only when this session gives concrete evidence that a prior concern is less severe
+  Every event must include a non-empty `evidence_excerpt`. Do not emit a reduced event merely
+  because a concern was absent from the current session.
 
 Session metadata:
 - conv_id: {conv_id}
