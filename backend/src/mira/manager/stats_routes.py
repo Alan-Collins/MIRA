@@ -191,6 +191,7 @@ async def get_user_detail(
     _user: User = Depends(require_role("manager")),
 ) -> UserDetailResponse:
     conn = request.app.state.repo._conn
+    response_user_id = str(user_id).strip()
     username = await resolve_student_key(conn, user_id)
     numeric_id = await _numeric_id_for_username(conn, username)
     session_ids = [username]
@@ -231,7 +232,7 @@ async def get_user_detail(
         session_rows = await cur.fetchall()
 
     return UserDetailResponse(
-        user_id=username,
+        user_id=response_user_id,
         total_sessions=agg[0] or 0,
         total_messages=agg[1] or 0,
         first_active=agg[2],
