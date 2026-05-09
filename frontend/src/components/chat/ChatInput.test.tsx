@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ChatInput } from './ChatInput';
 
@@ -90,19 +90,17 @@ describe('ChatInput', () => {
     expect(screen.queryByText(/\/2000/)).not.toBeInTheDocument();
   });
 
-  it('shows character counter when content exceeds 1800 characters', async () => {
-    const user = userEvent.setup();
+  it('shows character counter when content exceeds 1800 characters', () => {
     render(<ChatInput onSend={vi.fn()} />);
     const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-    await user.type(textarea, 'x'.repeat(1801));
+    fireEvent.change(textarea, { target: { value: 'x'.repeat(1801) } });
     expect(screen.getByText('1801/2000')).toBeInTheDocument();
   });
 
-  it('adds limit CSS class on counter when content reaches 2000 characters', async () => {
-    const user = userEvent.setup();
+  it('adds limit CSS class on counter when content reaches 2000 characters', () => {
     render(<ChatInput onSend={vi.fn()} />);
     const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-    await user.type(textarea, 'x'.repeat(2000));
+    fireEvent.change(textarea, { target: { value: 'x'.repeat(2000) } });
     const counter = screen.getByText('2000/2000');
     expect(counter).toHaveClass('char-counter--limit');
   });
