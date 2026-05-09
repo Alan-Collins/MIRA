@@ -1,5 +1,0 @@
-[     290ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://localhost:5173/node_modules/.vite/deps/react-dom_client.js?v=a1502d2b:14337
-[    5814ms] [ERROR] Failed to load resource: the server responded with a status of 401 (Unauthorized) @ http://localhost:5173/exercises?kind=ta_office_hours:0
-[    5819ms] [ERROR] Failed to load resource: the server responded with a status of 401 (Unauthorized) @ http://localhost:5173/exercises?kind=ta_office_hours:0
-[  157407ms] [ERROR] Failed to load resource: the server responded with a status of 401 (Unauthorized) @ http://localhost:5173/auth/login:0
-[  620127ms] [WARNING] WebSocket connection to 'ws://localhost:8765/ws?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIyIiwidXNlcm5hbWUiOiJzdHVkZW50Iiwicm9sZSI6InVzZXIiLCJleHAiOjE3NzY3OTk1MzZ9.KZud5JlE1GDiKMO6sg6eiF0_BJp5pVFYv7twc0uyVcE' failed: WebSocket is closed before the connection is established. @ http://localhost:5173/src/hooks/useWebSocket.ts:48
