@@ -223,7 +223,7 @@ class Summarizer:
                 messages=[{"role": "user", "content": prompt}],
                 output_config=_SCREEN_OUTPUT_CONFIG,
                 model="claude-haiku-4-5-20251001",
-                max_tokens=128,
+                max_tokens=1024,
                 label="screener",
             )
             result = json.loads(response.strip())

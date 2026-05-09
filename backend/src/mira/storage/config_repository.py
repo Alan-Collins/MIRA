@@ -15,7 +15,7 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "mentor_model": "claude-haiku-4-5",
     "student_model": "claude-haiku-4-5",
     "pair_coder_model": "claude-haiku-4-5",
-    "max_tokens": "1024",
+    "max_tokens": "8096",
     "mentor_personality": "warm",
     "ws_min_message_interval": "3.0",
     "daily_input_token_cap": "200000",
