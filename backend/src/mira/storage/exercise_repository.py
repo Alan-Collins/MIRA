@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 import aiosqlite
 
+from ..course.visibility import is_window_visible
 from ..exercise.utils import assign_persona_names
 
 
@@ -33,6 +34,19 @@ class Exercise:
     persona_names: str | None = None
     created_by_user_id: str | None = None
     target_user_id: str | None = None
+    exercise_uid: str | None = None
+    slug: str | None = None
+    course_run_id: int | None = None
+    module_id: int | None = None
+    status: str = "available"
+    available_from: str | None = None
+    available_until: str | None = None
+    archived_at: str | None = None
+    objective_ids_json: str = "[]"
+    objective_success_criteria_json: str = "{}"
+    completion_criteria: str | None = None
+    hidden_tests: str | None = None
+    hidden_test_language: str | None = None
 
 
 @dataclass(frozen=True)
@@ -41,8 +55,19 @@ class CustomExerciseRecord:
     interacted: bool
 
 
+@dataclass(frozen=True)
+class ExerciseVisibilityRecord:
+    exercise: Exercise
+    visible: bool
+    reason: str
+
+
 _SELECT_COLS = (
-    "id, kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
+    "id, exercise_uid, slug, course_run_id, module_id,"
+    " kind, title, description, manager_prompt, topics, is_active,"
+    " status, available_from, available_until, archived_at, objective_ids_json,"
+    " objective_success_criteria_json, completion_criteria, hidden_tests,"
+    " hidden_test_language, created_at, updated_at,"
     " mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
     " created_by_user_id, target_user_id"
 )
@@ -51,22 +76,35 @@ _SELECT_COLS = (
 def _row_to_exercise(row: tuple) -> Exercise:
     return Exercise(
         id=row[0],
-        kind=row[1],
-        title=row[2],
-        description=row[3],
-        manager_prompt=row[4],
-        topics=row[5],
-        is_active=bool(row[6]),
-        created_at=row[7],
-        updated_at=row[8],
-        mode=row[9] if len(row) > 9 else None,
-        focus=row[10] if len(row) > 10 else None,
-        starter_code=row[11] if len(row) > 11 else None,
-        starter_code_language=row[12] if len(row) > 12 else None,
-        allow_student_reset=bool(row[13]) if len(row) > 13 else True,
-        persona_names=row[14] if len(row) > 14 else None,
-        created_by_user_id=row[15] if len(row) > 15 else None,
-        target_user_id=row[16] if len(row) > 16 else None,
+        kind=row[5],
+        title=row[6],
+        description=row[7],
+        manager_prompt=row[8],
+        topics=row[9],
+        is_active=bool(row[10]),
+        created_at=row[20],
+        updated_at=row[21],
+        mode=row[22] if len(row) > 22 else None,
+        focus=row[23] if len(row) > 23 else None,
+        starter_code=row[24] if len(row) > 24 else None,
+        starter_code_language=row[25] if len(row) > 25 else None,
+        allow_student_reset=bool(row[26]) if len(row) > 26 else True,
+        persona_names=row[27] if len(row) > 27 else None,
+        created_by_user_id=row[28] if len(row) > 28 else None,
+        target_user_id=row[29] if len(row) > 29 else None,
+        exercise_uid=row[1],
+        slug=row[2],
+        course_run_id=row[3],
+        module_id=row[4],
+        status=row[11],
+        available_from=row[12],
+        available_until=row[13],
+        archived_at=row[14],
+        objective_ids_json=row[15],
+        objective_success_criteria_json=row[16],
+        completion_criteria=row[17],
+        hidden_tests=row[18],
+        hidden_test_language=row[19],
     )
 
 
@@ -88,14 +126,37 @@ class ExerciseRepository:
         starter_code_language: str | None = None,
         allow_student_reset: bool = True,
         persona_names: str | None = None,
+        exercise_uid: str | None = None,
+        slug: str | None = None,
+        course_run_id: int | None = None,
+        module_id: int | None = None,
+        status: str = "available",
+        available_from: str | None = None,
+        available_until: str | None = None,
+        archived_at: str | None = None,
+        objective_ids_json: str = "[]",
+        objective_success_criteria_json: str = "{}",
+        completion_criteria: str | None = None,
+        hidden_tests: str | None = None,
+        hidden_test_language: str | None = None,
     ) -> Exercise:
         now = _now_iso()
         async with self._conn.execute(
             "INSERT INTO exercises"
-            " (kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
+            " (exercise_uid, slug, course_run_id, module_id, kind, title, description,"
+            "  manager_prompt, topics, is_active, status, available_from, available_until,"
+            "  archived_at, objective_ids_json, objective_success_criteria_json,"
+            "  completion_criteria, hidden_tests, hidden_test_language, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names)"
-            " VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (kind, title, description, manager_prompt, topics, now, now, mode, focus, starter_code, starter_code_language, int(allow_student_reset), persona_names),
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                exercise_uid, slug, course_run_id, module_id, kind, title, description,
+                manager_prompt, topics, status, available_from, available_until,
+                archived_at, objective_ids_json, objective_success_criteria_json,
+                completion_criteria, hidden_tests, hidden_test_language, now, now, mode,
+                focus, starter_code, starter_code_language, int(allow_student_reset),
+                persona_names,
+            ),
         ) as cur:
             row_id = cur.lastrowid
         await self._conn.commit()
@@ -157,7 +218,14 @@ class ExerciseRepository:
         return [_row_to_exercise(r) for r in rows]
 
     async def update(self, exercise_id: int, **fields) -> Exercise:
-        allowed = {"title", "description", "manager_prompt", "topics", "mode", "focus", "starter_code", "starter_code_language", "is_active", "allow_student_reset", "persona_names"}
+        allowed = {
+            "title", "description", "manager_prompt", "topics", "mode", "focus",
+            "starter_code", "starter_code_language", "is_active", "allow_student_reset",
+            "persona_names", "exercise_uid", "slug", "course_run_id", "module_id",
+            "status", "available_from", "available_until", "archived_at",
+            "objective_ids_json", "objective_success_criteria_json",
+            "completion_criteria", "hidden_tests", "hidden_test_language",
+        }
         updates = {k: v for k, v in fields.items() if k in allowed}
         updates["updated_at"] = _now_iso()
         set_clause = ", ".join(f"{k} = ?" for k in updates)
@@ -216,6 +284,52 @@ class ExerciseRepository:
                 rows = await cur.fetchall()
         return [_row_to_exercise(r) for r in rows]
 
+    async def list_visibility_by_kind(
+        self,
+        kind: str,
+        *,
+        now: datetime,
+        user_id: str | None = None,
+    ) -> list[ExerciseVisibilityRecord]:
+        exercises = await self._list_active_by_kind_without_window(kind, user_id=user_id)
+        return [
+            ExerciseVisibilityRecord(
+                exercise=exercise,
+                visible=(visible := is_window_visible(
+                    status=exercise.status,
+                    available_from=exercise.available_from,
+                    available_until=exercise.available_until,
+                    archived_at=exercise.archived_at,
+                    now=now,
+                ))[0],
+                reason=visible[1],
+            )
+            for exercise in exercises
+        ]
+
+    async def _list_active_by_kind_without_window(
+        self,
+        kind: str,
+        user_id: str | None = None,
+    ) -> list[Exercise]:
+        if user_id is not None:
+            async with self._conn.execute(
+                f"SELECT {_SELECT_COLS} FROM exercises"
+                " WHERE kind = ? AND is_active = 1"
+                " AND (target_user_id IS NULL OR target_user_id = ?)"
+                " ORDER BY target_user_id IS NOT NULL, id",
+                (kind, user_id),
+            ) as cur:
+                rows = await cur.fetchall()
+        else:
+            async with self._conn.execute(
+                f"SELECT {_SELECT_COLS} FROM exercises"
+                " WHERE kind = ? AND is_active = 1 AND target_user_id IS NULL ORDER BY id",
+                (kind,),
+            ) as cur:
+                rows = await cur.fetchall()
+        return [_row_to_exercise(r) for r in rows]
+
     async def delete(self, exercise_id: int) -> None:
         await self._conn.execute("DELETE FROM exercises WHERE id = ?", (exercise_id,))
         await self._conn.commit()
@@ -245,7 +359,7 @@ class ExerciseRepository:
             rows = await cur.fetchall()
         result = []
         for row in rows:
-            exercise = _row_to_exercise(row[:17])
-            interacted = bool(row[17])
+            exercise = _row_to_exercise(row[:30])
+            interacted = bool(row[30])
             result.append(CustomExerciseRecord(exercise=exercise, interacted=interacted))
         return result

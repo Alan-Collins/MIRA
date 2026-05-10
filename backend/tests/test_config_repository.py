@@ -34,7 +34,7 @@ async def test_defaults_seeded_on_connect(repo: ConfigRepository):
 
 async def test_get_returns_seeded_value(repo: ConfigRepository):
     value = await repo.get("max_tokens")
-    assert value == "1024"
+    assert value == CONFIG_DEFAULTS["max_tokens"]
 
 
 async def test_get_returns_none_for_missing_key(repo: ConfigRepository):

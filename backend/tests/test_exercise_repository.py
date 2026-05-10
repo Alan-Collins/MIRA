@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -466,3 +467,75 @@ async def test_list_by_kind_excludes_user_scoped_exercises(repo: ExerciseReposit
     ids = {r.id for r in results}
     assert global_ex.id in ids
     assert all(r.target_user_id is None for r in results)
+
+
+# ---------------------------------------------------------------------------
+# scheduled exercise fields and visibility preview
+# ---------------------------------------------------------------------------
+
+async def test_create_persists_scheduled_exercise_fields(repo: ExerciseRepository):
+    ex = await repo.create(
+        kind="pair_coding",
+        title="Tuples Practice",
+        exercise_uid="ex-tuples",
+        slug="tuples-practice",
+        course_run_id=3,
+        module_id=4,
+        status="scheduled",
+        available_from="2026-05-10T11:00:00+00:00",
+        available_until="2026-05-11T11:00:00+00:00",
+        objective_ids_json='["tuple-mutability"]',
+        objective_success_criteria_json='{"tuple-mutability":["predict TypeError"]}',
+        completion_criteria="Pass visible checks",
+        hidden_tests="assert solve() == 42",
+        hidden_test_language="python",
+    )
+
+    fetched = await repo.get(ex.id)
+
+    assert fetched is not None
+    assert fetched.exercise_uid == "ex-tuples"
+    assert fetched.slug == "tuples-practice"
+    assert fetched.course_run_id == 3
+    assert fetched.module_id == 4
+    assert fetched.status == "scheduled"
+    assert fetched.objective_ids_json == '["tuple-mutability"]'
+    assert fetched.objective_success_criteria_json == '{"tuple-mutability":["predict TypeError"]}'
+    assert fetched.completion_criteria == "Pass visible checks"
+    assert fetched.hidden_tests == "assert solve() == 42"
+    assert fetched.hidden_test_language == "python"
+
+
+async def test_exercise_visibility_preview_returns_hidden_reasons(repo: ExerciseRepository):
+    now = datetime(2026, 5, 10, 12, 0, tzinfo=timezone.utc)
+    visible = await repo.create(
+        kind="pair_coding",
+        title="Visible",
+        status="available",
+        available_from="2026-05-10T11:00:00+00:00",
+    )
+    before = await repo.create(
+        kind="pair_coding",
+        title="Before",
+        status="scheduled",
+        available_from="2026-05-10T13:00:00+00:00",
+    )
+    archived = await repo.create(
+        kind="pair_coding",
+        title="Archived",
+        status="available",
+        archived_at="2026-05-09T00:00:00+00:00",
+    )
+    await repo.activate(visible.id)
+    await repo.activate(before.id)
+    await repo.activate(archived.id)
+
+    preview = await repo.list_visibility_by_kind("pair_coding", now=now)
+
+    by_id = {item.exercise.id: item for item in preview}
+    assert by_id[visible.id].visible is True
+    assert by_id[visible.id].reason == "visible"
+    assert by_id[before.id].visible is False
+    assert by_id[before.id].reason == "before_available_from"
+    assert by_id[archived.id].visible is False
+    assert by_id[archived.id].reason == "archived"

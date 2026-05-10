@@ -1,0 +1,500 @@
+"""Repositories for course templates, runs, modules, materials, and assignments."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+
+import aiosqlite
+
+from mira.course.visibility import assignment_solution_visible, is_window_visible
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+@dataclass(frozen=True)
+class CourseTemplate:
+    id: int
+    template_uid: str
+    slug: str
+    title: str
+    description: str | None
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class CourseRun:
+    id: int
+    run_uid: str
+    template_id: int | None
+    slug: str
+    title: str
+    starts_at: str | None
+    ends_at: str | None
+    timezone: str
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class CourseModule:
+    id: int
+    module_uid: str
+    course_run_id: int
+    slug: str
+    title: str
+    position: int
+    starts_at: str | None
+    ends_at: str | None
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class CourseMaterial:
+    id: int
+    material_uid: str
+    course_run_id: int
+    module_id: int | None
+    slug: str
+    title: str
+    content_type: str
+    body: str
+    status: str
+    available_from: str | None
+    available_until: str | None
+    archived_at: str | None
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class CourseAssignment:
+    id: int
+    assignment_uid: str
+    course_run_id: int
+    module_id: int | None
+    slug: str
+    title: str
+    prompt_body: str
+    solution_body: str | None
+    status: str
+    release_at: str | None
+    due_at: str | None
+    solution_visible_from: str | None
+    pre_due_help_policy: str
+    post_due_help_policy: str
+    archived_at: str | None
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class CourseObjective:
+    id: int
+    objective_uid: str
+    course_run_id: int
+    module_id: int | None
+    slug: str
+    label: str
+    description: str | None
+    success_criteria: str | None
+    source: str
+    status: str
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class VisibilityPreviewItem:
+    record: CourseMaterial | CourseAssignment
+    visible: bool
+    reason: str
+
+
+@dataclass(frozen=True)
+class CourseVisibilityPreview:
+    materials: list[VisibilityPreviewItem]
+    assignments: list[VisibilityPreviewItem]
+
+
+_TEMPLATE_COLS = "id, template_uid, slug, title, description, created_at, updated_at"
+_RUN_COLS = "id, run_uid, template_id, slug, title, starts_at, ends_at, timezone, created_at, updated_at"
+_MODULE_COLS = "id, module_uid, course_run_id, slug, title, position, starts_at, ends_at, created_at, updated_at"
+_MATERIAL_COLS = (
+    "id, material_uid, course_run_id, module_id, slug, title, content_type, body,"
+    " status, available_from, available_until, archived_at, created_at, updated_at"
+)
+_ASSIGNMENT_COLS = (
+    "id, assignment_uid, course_run_id, module_id, slug, title, prompt_body, solution_body,"
+    " status, release_at, due_at, solution_visible_from, pre_due_help_policy,"
+    " post_due_help_policy, archived_at, created_at, updated_at"
+)
+_OBJECTIVE_COLS = (
+    "id, objective_uid, course_run_id, module_id, slug, label, description,"
+    " success_criteria, source, status, created_at, updated_at"
+)
+
+
+def _template(row: tuple) -> CourseTemplate:
+    return CourseTemplate(*row)
+
+
+def _run(row: tuple) -> CourseRun:
+    return CourseRun(*row)
+
+
+def _module(row: tuple) -> CourseModule:
+    return CourseModule(*row)
+
+
+def _material(row: tuple) -> CourseMaterial:
+    return CourseMaterial(*row)
+
+
+def _assignment(row: tuple) -> CourseAssignment:
+    return CourseAssignment(*row)
+
+
+def _objective(row: tuple) -> CourseObjective:
+    return CourseObjective(*row)
+
+
+class CourseRepository:
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self._conn = conn
+
+    async def create_template(
+        self, *, template_uid: str, slug: str, title: str, description: str | None = None
+    ) -> CourseTemplate:
+        now = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO course_templates"
+            " (template_uid, slug, title, description, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (template_uid, slug, title, description, now, now),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_template(row_id)
+        assert result is not None
+        return result
+
+    async def get_template(self, template_id: int) -> CourseTemplate | None:
+        return await self._fetch_one(
+            f"SELECT {_TEMPLATE_COLS} FROM course_templates WHERE id = ?",
+            (template_id,),
+            _template,
+        )
+
+    async def get_template_by_slug(self, slug: str) -> CourseTemplate | None:
+        return await self._fetch_one(
+            f"SELECT {_TEMPLATE_COLS} FROM course_templates WHERE slug = ?",
+            (slug,),
+            _template,
+        )
+
+    async def list_templates(self) -> list[CourseTemplate]:
+        return await self._fetch_all(
+            f"SELECT {_TEMPLATE_COLS} FROM course_templates ORDER BY slug",
+            (),
+            _template,
+        )
+
+    async def update_template(self, template_id: int, **fields) -> CourseTemplate:
+        return await self._update("course_templates", template_id, fields, {"slug", "title", "description"}, self.get_template)
+
+    async def create_run(
+        self,
+        *,
+        run_uid: str,
+        template_id: int | None,
+        slug: str,
+        title: str,
+        starts_at: str | None = None,
+        ends_at: str | None = None,
+        timezone: str = "America/New_York",
+    ) -> CourseRun:
+        now = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO course_runs"
+            " (run_uid, template_id, slug, title, starts_at, ends_at, timezone, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_uid, template_id, slug, title, starts_at, ends_at, timezone, now, now),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_run(row_id)
+        assert result is not None
+        return result
+
+    async def get_run(self, run_id: int) -> CourseRun | None:
+        return await self._fetch_one(f"SELECT {_RUN_COLS} FROM course_runs WHERE id = ?", (run_id,), _run)
+
+    async def get_run_by_slug(self, slug: str) -> CourseRun | None:
+        return await self._fetch_one(f"SELECT {_RUN_COLS} FROM course_runs WHERE slug = ?", (slug,), _run)
+
+    async def list_runs(self) -> list[CourseRun]:
+        return await self._fetch_all(f"SELECT {_RUN_COLS} FROM course_runs ORDER BY slug", (), _run)
+
+    async def update_run(self, run_id: int, **fields) -> CourseRun:
+        return await self._update(
+            "course_runs",
+            run_id,
+            fields,
+            {"template_id", "slug", "title", "starts_at", "ends_at", "timezone"},
+            self.get_run,
+        )
+
+    async def create_module(
+        self,
+        *,
+        module_uid: str,
+        course_run_id: int,
+        slug: str,
+        title: str,
+        position: int = 0,
+        starts_at: str | None = None,
+        ends_at: str | None = None,
+    ) -> CourseModule:
+        now = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO course_modules"
+            " (module_uid, course_run_id, slug, title, position, starts_at, ends_at, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (module_uid, course_run_id, slug, title, position, starts_at, ends_at, now, now),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_module(row_id)
+        assert result is not None
+        return result
+
+    async def get_module(self, module_id: int) -> CourseModule | None:
+        return await self._fetch_one(f"SELECT {_MODULE_COLS} FROM course_modules WHERE id = ?", (module_id,), _module)
+
+    async def list_modules(self, course_run_id: int) -> list[CourseModule]:
+        return await self._fetch_all(
+            f"SELECT {_MODULE_COLS} FROM course_modules WHERE course_run_id = ? ORDER BY position, slug",
+            (course_run_id,),
+            _module,
+        )
+
+    async def update_module(self, module_id: int, **fields) -> CourseModule:
+        return await self._update(
+            "course_modules",
+            module_id,
+            fields,
+            {"slug", "title", "position", "starts_at", "ends_at"},
+            self.get_module,
+        )
+
+    async def create_material(
+        self,
+        *,
+        material_uid: str,
+        course_run_id: int,
+        module_id: int | None,
+        slug: str,
+        title: str,
+        content_type: str,
+        body: str,
+        status: str = "available",
+        available_from: str | None = None,
+        available_until: str | None = None,
+        archived_at: str | None = None,
+    ) -> CourseMaterial:
+        now = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO course_materials"
+            " (material_uid, course_run_id, module_id, slug, title, content_type, body,"
+            " status, available_from, available_until, archived_at, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                material_uid,
+                course_run_id,
+                module_id,
+                slug,
+                title,
+                content_type,
+                body,
+                status,
+                available_from,
+                available_until,
+                archived_at,
+                now,
+                now,
+            ),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_material(row_id)
+        assert result is not None
+        return result
+
+    async def get_material(self, material_id: int) -> CourseMaterial | None:
+        return await self._fetch_one(f"SELECT {_MATERIAL_COLS} FROM course_materials WHERE id = ?", (material_id,), _material)
+
+    async def list_materials(self, course_run_id: int) -> list[CourseMaterial]:
+        return await self._fetch_all(
+            f"SELECT {_MATERIAL_COLS} FROM course_materials WHERE course_run_id = ? ORDER BY slug",
+            (course_run_id,),
+            _material,
+        )
+
+    async def create_assignment(
+        self,
+        *,
+        assignment_uid: str,
+        course_run_id: int,
+        module_id: int | None,
+        slug: str,
+        title: str,
+        prompt_body: str,
+        solution_body: str | None = None,
+        status: str = "available",
+        release_at: str | None = None,
+        due_at: str | None = None,
+        solution_visible_from: str | None = None,
+        pre_due_help_policy: str = "",
+        post_due_help_policy: str = "",
+        archived_at: str | None = None,
+    ) -> CourseAssignment:
+        now = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO course_assignments"
+            " (assignment_uid, course_run_id, module_id, slug, title, prompt_body, solution_body,"
+            " status, release_at, due_at, solution_visible_from, pre_due_help_policy,"
+            " post_due_help_policy, archived_at, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                assignment_uid,
+                course_run_id,
+                module_id,
+                slug,
+                title,
+                prompt_body,
+                solution_body,
+                status,
+                release_at,
+                due_at,
+                solution_visible_from,
+                pre_due_help_policy,
+                post_due_help_policy,
+                archived_at,
+                now,
+                now,
+            ),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_assignment(row_id)
+        assert result is not None
+        return result
+
+    async def get_assignment(self, assignment_id: int) -> CourseAssignment | None:
+        return await self._fetch_one(f"SELECT {_ASSIGNMENT_COLS} FROM course_assignments WHERE id = ?", (assignment_id,), _assignment)
+
+    async def get_assignment_for_student(self, assignment_id: int, *, now: datetime) -> CourseAssignment | None:
+        assignment = await self.get_assignment(assignment_id)
+        if assignment is None:
+            return None
+        if assignment_solution_visible(assignment.solution_visible_from, now):
+            return assignment
+        return replace(assignment, solution_body=None)
+
+    async def list_assignments(self, course_run_id: int) -> list[CourseAssignment]:
+        return await self._fetch_all(
+            f"SELECT {_ASSIGNMENT_COLS} FROM course_assignments WHERE course_run_id = ? ORDER BY slug",
+            (course_run_id,),
+            _assignment,
+        )
+
+    async def create_objective(
+        self,
+        *,
+        objective_uid: str,
+        course_run_id: int,
+        module_id: int | None,
+        slug: str,
+        label: str,
+        description: str | None = None,
+        success_criteria: str | None = None,
+        source: str = "manual",
+        status: str = "approved",
+    ) -> CourseObjective:
+        now = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO course_objectives"
+            " (objective_uid, course_run_id, module_id, slug, label, description,"
+            " success_criteria, source, status, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                objective_uid,
+                course_run_id,
+                module_id,
+                slug,
+                label,
+                description,
+                success_criteria,
+                source,
+                status,
+                now,
+                now,
+            ),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_objective(row_id)
+        assert result is not None
+        return result
+
+    async def get_objective(self, objective_id: int) -> CourseObjective | None:
+        return await self._fetch_one(f"SELECT {_OBJECTIVE_COLS} FROM course_objectives WHERE id = ?", (objective_id,), _objective)
+
+    async def preview_visibility(self, course_run_id: int, *, now: datetime) -> CourseVisibilityPreview:
+        materials = []
+        for material in await self.list_materials(course_run_id):
+            visible, reason = is_window_visible(
+                status=material.status,
+                available_from=material.available_from,
+                available_until=material.available_until,
+                archived_at=material.archived_at,
+                now=now,
+            )
+            materials.append(VisibilityPreviewItem(record=material, visible=visible, reason=reason))
+        assignments = []
+        for assignment in await self.list_assignments(course_run_id):
+            visible, reason = is_window_visible(
+                status=assignment.status,
+                available_from=assignment.release_at,
+                available_until=None,
+                archived_at=assignment.archived_at,
+                now=now,
+            )
+            assignments.append(VisibilityPreviewItem(record=assignment, visible=visible, reason=reason))
+        return CourseVisibilityPreview(materials=materials, assignments=assignments)
+
+    async def _update(self, table: str, row_id: int, fields: dict, allowed: set[str], getter):
+        updates = {key: value for key, value in fields.items() if key in allowed}
+        updates["updated_at"] = _now_iso()
+        set_clause = ", ".join(f"{key} = ?" for key in updates)
+        values = list(updates.values()) + [row_id]
+        await self._conn.execute(f"UPDATE {table} SET {set_clause} WHERE id = ?", values)
+        await self._conn.commit()
+        result = await getter(row_id)
+        assert result is not None
+        return result
+
+    async def _fetch_one(self, sql: str, params: tuple, mapper):
+        async with self._conn.execute(sql, params) as cur:
+            row = await cur.fetchone()
+        return mapper(row) if row is not None else None
+
+    async def _fetch_all(self, sql: str, params: tuple, mapper):
+        async with self._conn.execute(sql, params) as cur:
+            rows = await cur.fetchall()
+        return [mapper(row) for row in rows]

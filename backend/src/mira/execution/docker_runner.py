@@ -103,6 +103,7 @@ class DockerCodeRunner:
                 command=["sh", "/tmp/run.sh"],
                 network_disabled=True,
                 mem_limit="64m",
+                memswap_limit="64m",
                 nano_cpus=500_000_000,
                 pids_limit=32,
                 labels={_MIRA_LABEL: "1"},

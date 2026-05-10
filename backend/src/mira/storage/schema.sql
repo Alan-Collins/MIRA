@@ -21,14 +21,228 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE TABLE IF NOT EXISTS exercises (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    exercise_uid   TEXT UNIQUE,
+    slug           TEXT UNIQUE,
+    course_run_id  INTEGER,
+    module_id      INTEGER,
     kind           TEXT NOT NULL,
     title          TEXT NOT NULL,
     description    TEXT,
     manager_prompt TEXT,
     topics         TEXT,
     is_active      INTEGER NOT NULL DEFAULT 0,
+    status         TEXT NOT NULL DEFAULT 'available'
+                   CHECK (status IN ('draft', 'scheduled', 'available', 'archived')),
+    available_from TEXT,
+    available_until TEXT,
+    archived_at    TEXT,
+    objective_ids_json TEXT NOT NULL DEFAULT '[]',
+    objective_success_criteria_json TEXT NOT NULL DEFAULT '{}',
+    completion_criteria TEXT,
+    hidden_tests   TEXT,
+    hidden_test_language TEXT,
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS course_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_uid TEXT NOT NULL UNIQUE,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    description TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS course_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_uid TEXT NOT NULL UNIQUE,
+    template_id INTEGER,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    starts_at TEXT,
+    ends_at TEXT,
+    timezone TEXT NOT NULL DEFAULT 'America/New_York',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (template_id) REFERENCES course_templates(id)
+);
+
+CREATE TABLE IF NOT EXISTS course_modules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    module_uid TEXT NOT NULL UNIQUE,
+    course_run_id INTEGER NOT NULL,
+    slug TEXT NOT NULL,
+    title TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    starts_at TEXT,
+    ends_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(course_run_id, slug),
+    FOREIGN KEY (course_run_id) REFERENCES course_runs(id)
+);
+
+CREATE TABLE IF NOT EXISTS course_materials (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    material_uid TEXT NOT NULL UNIQUE,
+    course_run_id INTEGER NOT NULL,
+    module_id INTEGER,
+    slug TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content_type TEXT NOT NULL CHECK (content_type IN ('markdown', 'text')),
+    body TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'available'
+        CHECK (status IN ('draft', 'scheduled', 'available', 'archived')),
+    available_from TEXT,
+    available_until TEXT,
+    archived_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(course_run_id, slug),
+    FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
+    FOREIGN KEY (module_id) REFERENCES course_modules(id)
+);
+
+CREATE TABLE IF NOT EXISTS course_assignments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    assignment_uid TEXT NOT NULL UNIQUE,
+    course_run_id INTEGER NOT NULL,
+    module_id INTEGER,
+    slug TEXT NOT NULL,
+    title TEXT NOT NULL,
+    prompt_body TEXT NOT NULL,
+    solution_body TEXT,
+    status TEXT NOT NULL DEFAULT 'available'
+        CHECK (status IN ('draft', 'scheduled', 'available', 'archived')),
+    release_at TEXT,
+    due_at TEXT,
+    solution_visible_from TEXT,
+    pre_due_help_policy TEXT NOT NULL DEFAULT '',
+    post_due_help_policy TEXT NOT NULL DEFAULT '',
+    archived_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(course_run_id, slug),
+    FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
+    FOREIGN KEY (module_id) REFERENCES course_modules(id)
+);
+
+CREATE TABLE IF NOT EXISTS course_objectives (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    objective_uid TEXT NOT NULL UNIQUE,
+    course_run_id INTEGER NOT NULL,
+    module_id INTEGER,
+    slug TEXT NOT NULL,
+    label TEXT NOT NULL,
+    description TEXT,
+    success_criteria TEXT,
+    source TEXT NOT NULL DEFAULT 'manual',
+    status TEXT NOT NULL DEFAULT 'approved'
+        CHECK (status IN ('candidate', 'approved', 'rejected', 'merged')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(course_run_id, slug),
+    FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
+    FOREIGN KEY (module_id) REFERENCES course_modules(id)
+);
+
+CREATE TABLE IF NOT EXISTS objective_extraction_candidates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    candidate_uid TEXT NOT NULL UNIQUE,
+    course_run_id INTEGER NOT NULL,
+    module_id INTEGER,
+    material_id INTEGER,
+    slug TEXT NOT NULL,
+    label TEXT NOT NULL,
+    description TEXT,
+    success_criteria TEXT,
+    rationale TEXT,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'approved', 'rejected', 'merged')),
+    approved_objective_id INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
+    FOREIGN KEY (module_id) REFERENCES course_modules(id),
+    FOREIGN KEY (material_id) REFERENCES course_materials(id),
+    FOREIGN KEY (approved_objective_id) REFERENCES course_objectives(id)
+);
+
+CREATE TABLE IF NOT EXISTS pipeline_audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    audit_uid TEXT NOT NULL UNIQUE,
+    pipeline_name TEXT NOT NULL,
+    entity_type TEXT,
+    entity_id TEXT,
+    conv_id TEXT,
+    user_id TEXT,
+    model TEXT,
+    label TEXT,
+    rendered_prompt TEXT,
+    input_json TEXT,
+    output_config_json TEXT,
+    raw_output TEXT,
+    parsed_output_json TEXT,
+    validation_error TEXT,
+    screener_result_json TEXT,
+    status TEXT NOT NULL CHECK (status IN ('started', 'succeeded', 'failed')),
+    duration_ms INTEGER,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS learning_evidence_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_uid TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL,
+    course_run_id INTEGER,
+    objective_id INTEGER,
+    exercise_id INTEGER,
+    conv_id TEXT,
+    session_id TEXT,
+    status TEXT NOT NULL,
+    evidence_kind TEXT NOT NULL,
+    evidence_excerpt TEXT NOT NULL,
+    interpretation TEXT NOT NULL,
+    confidence TEXT NOT NULL CHECK (confidence IN ('low', 'medium', 'high')),
+    source_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
+    FOREIGN KEY (objective_id) REFERENCES course_objectives(id),
+    FOREIGN KEY (exercise_id) REFERENCES exercises(id)
+);
+
+CREATE TABLE IF NOT EXISTS student_objective_states (
+    user_id TEXT NOT NULL,
+    course_run_id INTEGER NOT NULL,
+    objective_id INTEGER NOT NULL,
+    current_status TEXT NOT NULL,
+    trend TEXT NOT NULL,
+    latest_evidence_event_id INTEGER,
+    mastered_at TEXT,
+    regressed_at TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, course_run_id, objective_id),
+    FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
+    FOREIGN KEY (objective_id) REFERENCES course_objectives(id),
+    FOREIGN KEY (latest_evidence_event_id) REFERENCES learning_evidence_events(id)
+);
+
+CREATE TABLE IF NOT EXISTS hidden_test_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_uid TEXT NOT NULL UNIQUE,
+    conv_id TEXT NOT NULL,
+    exercise_id INTEGER NOT NULL,
+    user_id TEXT,
+    code_snapshot TEXT NOT NULL,
+    test_code TEXT NOT NULL,
+    stdout TEXT NOT NULL DEFAULT '',
+    stderr TEXT NOT NULL DEFAULT '',
+    exit_code INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (exercise_id) REFERENCES exercises(id)
 );
 
 CREATE TABLE IF NOT EXISTS messages (
