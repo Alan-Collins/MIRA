@@ -108,3 +108,78 @@ Follow-up notes for session 2:
 Commit hashes created during the session:
 
 - `645adc1` - Add course timeline storage foundation
+
+### Session 2: Manager Course/Module UI And Material Input
+
+Date: 2026-05-10
+
+Files changed:
+
+- `backend/src/mira/course/routes.py`
+- `backend/src/mira/server.py`
+- `backend/src/mira/storage/course_repository.py`
+- `backend/tests/test_course_routes.py`
+- `frontend/src/App.tsx`
+- `frontend/src/lib/navigate.ts`
+- `frontend/src/styles/course-config.css`
+- `frontend/src/styles/index.css`
+- `frontend/src/views/CourseConfigView.tsx`
+- `frontend/src/views/CourseConfigView.test.tsx`
+- `frontend/src/views/ManagerHomeView.tsx`
+
+Behavior implemented:
+
+- Wired `CourseRepository` into FastAPI app state and mounted manager course routers.
+- Added manager-only course template endpoints for create/list/get/update.
+- Added manager-only course run endpoints for create/list/get/update and a full detail payload
+  containing modules, materials, assignments, and approved objectives.
+- Added manager-only module create/list/get/update routes.
+- Added manager-only material create/list/get/update/delete routes.
+- Added manager-only assignment create/list/get/update/delete routes.
+- Added manager-only approved objective create/list/get/update/delete routes.
+- Added manager-only course visibility preview endpoint that returns visible/hidden materials and
+  assignments, hidden reasons, solution lock state, and locked solution content for debugging.
+- Added a student/mentor-facing assignment context endpoint that withholds assignment solution
+  content before `solution_visible_from` and reports the lock reason without exposing the solution.
+- Built a compact manager `CourseConfigView` linked from `ManagerHomeView`, with course run
+  selection/creation, module creation, Markdown/text material paste and simple file upload,
+  assignment dates/help policies/solution body input, manual objective create/edit, clear IDs/slugs,
+  and an embedded visibility debug panel.
+
+Tests added or revised:
+
+- Added `backend/tests/test_course_routes.py` for manager authorization, CRUD route behavior,
+  material body preservation, assignment policy/date preservation, visibility hidden reasons,
+  locked-solution debug visibility, and student-safe solution withholding.
+- Added `frontend/src/views/CourseConfigView.test.tsx` for rendering, course/module creation,
+  material/assignment/objective submissions, objective editing, file upload, and debug hidden
+  reason display.
+- Updated manager home routing tests indirectly by adding the course configuration route/card.
+
+Tests run and results:
+
+- `uv run pytest tests/test_course_routes.py` - 4 passed.
+- `uv run pytest tests/test_course_routes.py tests/test_course_repository.py` - 9 passed.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test -- CourseConfigView.test.tsx` - 6 passed.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test -- CourseConfigView.test.tsx ManagerHomeView.test.tsx` - 10 passed.
+- `uv run pytest` - 615 passed, 1 existing warning in `test_pipeline_trigger.py`.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` - 543 passed. Existing jsdom
+  warnings from Settings export navigation and CodeMirror measurement still appear but do not fail.
+
+Known limitations:
+
+- LLM objective extraction, import/export, PDF/PowerPoint/image/OCR/ZIP handling, and debug CLI
+  tooling remain intentionally unimplemented.
+- The course UI is operational CRUD/debug tooling and does not yet include richer filtering,
+  bulk actions, or template-to-run cloning.
+
+Follow-up notes for session 3:
+
+- Route later mentor/student context assembly through the new student-safe assignment context or
+  repository gate so locked solutions are never sent to normal persona prompts.
+- Reuse the visibility preview contract for any broader course timeline/debug surfaces.
+- Consider template/run cloning only when the import/export/template workflow is scheduled.
+
+Commit hashes created during the session:
+
+- `59b16ad` - Add manager course configuration
