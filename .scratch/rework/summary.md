@@ -183,3 +183,93 @@ Follow-up notes for session 3:
 Commit hashes created during the session:
 
 - `59b16ad` - Add manager course configuration
+
+### Session 3: LLM Objective Extraction Workflow
+
+Date: 2026-05-10
+
+Files changed:
+
+- `backend/scripts/extract_objectives.py`
+- `backend/src/mira/course/objective_extraction_service.py`
+- `backend/src/mira/course/routes.py`
+- `backend/src/mira/server.py`
+- `backend/src/mira/storage/course_repository.py`
+- `backend/src/mira/storage/schema.sql`
+- `backend/src/mira/storage/sqlite.py`
+- `backend/tests/test_course_routes.py`
+- `backend/tests/test_extract_objectives_cli.py`
+- `backend/tests/test_objective_extraction_service.py`
+- `docs/prompts/extract_course_objectives.md`
+- `frontend/src/styles/course-config.css`
+- `frontend/src/views/CourseConfigView.test.tsx`
+- `frontend/src/views/CourseConfigView.tsx`
+
+Behavior implemented:
+
+- Added `extract_course_objectives` prompt guidance for internal curriculum analysis.
+- Added `OBJECTIVE_EXTRACTION_OUTPUT_CONFIG` and a service that uses structured LLM output
+  instead of Markdown parsing.
+- Added full audit logging for objective extraction success, invalid output, and LLM exceptions,
+  including rendered prompt, input JSON, output config, raw output, parsed output, validation
+  error, model/label, status, duration, and timestamps.
+- Extended objective candidates to preserve source material slug references and the audit log link.
+- Added manager routes to trigger module extraction, list candidates, approve candidates, reject
+  candidates, merge candidates into an existing approved objective, and inspect candidate audit
+  debug details.
+- Approval creates an approved course objective from the candidate; rejection does not create an
+  objective; merge links the candidate to an existing approved objective without applying automatic
+  content rewrite or deduplication policy.
+- Wired `PipelineAuditRepository` and `ObjectiveExtractionService` into FastAPI app state.
+- Added `backend/scripts/extract_objectives.py` CLI:
+  `uv run python scripts/extract_objectives.py --course-run <run_slug> --module <module_slug>`.
+- Extended the manager course UI so managers can run extraction from a module row, review candidate
+  labels/rationales/source materials, approve/reject/merge candidates, and inspect audit/debug
+  details from the candidate row.
+
+Tests added or revised:
+
+- Added `backend/tests/test_objective_extraction_service.py` for output-config pass-through,
+  success audit logging, invalid-output audit logging, exception audit logging, and candidate
+  persistence with source material slugs.
+- Added `backend/tests/test_extract_objectives_cli.py` for CLI-triggered extraction through the
+  shared service/repository path.
+- Extended `backend/tests/test_course_routes.py` for trigger/list/debug candidate routes and
+  approve/reject/merge behavior.
+- Extended `frontend/src/views/CourseConfigView.test.tsx` for extraction trigger, candidate render,
+  review controls, merge endpoint payload, and audit debug display.
+
+Tests run and results:
+
+- `uv run pytest tests/test_objective_extraction_service.py tests/test_extract_objectives_cli.py tests/test_course_routes.py::test_manager_can_trigger_and_review_objective_candidates tests/test_course_routes.py::test_manager_can_approve_reject_and_merge_objective_candidates` - 6 passed.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test -- CourseConfigView.test.tsx` - 8 passed.
+- `uv run pytest tests/test_course_repository.py tests/test_pipeline_audit_repository.py tests/test_course_routes.py tests/test_objective_extraction_service.py tests/test_extract_objectives_cli.py` - 17 passed.
+- `git diff --check` - passed.
+- `uv run pytest` - 621 passed, 1 existing coroutine warning in `test_profile_repository.py`.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` - 545 passed. Existing jsdom
+  Settings export navigation warnings and CodeMirror measurement warnings still appear but do not
+  fail the suite.
+
+Known limitations:
+
+- Merge intentionally records the manager's chosen target objective but does not automatically
+  combine text, success criteria, or source references; managers can use the existing objective edit
+  route/UI for that policy-sensitive content change.
+- Extraction currently uses module-linked course materials only; broader material selection,
+  assignment-solution inclusion policy, bulk extraction, and richer candidate filtering remain
+  future work.
+- Candidate review controls are operational manager tooling and do not yet hide actions based on
+  candidate status.
+
+Follow-up notes for session 4:
+
+- When evidence extraction starts, link evidence/debug views back through candidate audit records
+  and approved objectives.
+- Decide whether objective merge should gain an explicit manager-authored edit/merge form before
+  any automatic content-combination behavior is introduced.
+- Consider adding candidate filtering by status/module once real courses produce many candidates.
+
+Commit hashes created during the session:
+
+- `0fddd4d` - Add objective extraction workflow
+- Summary entry committed separately after this implementation commit.
