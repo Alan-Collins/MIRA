@@ -203,6 +203,7 @@ export function InstructorAssistantView() {
           convId={evidenceTarget.convId}
           userId={evidenceTarget.userId}
           initialTab={evidenceTarget.tab}
+          quote={evidenceTarget.quote}
           onClose={() => setEvidenceTarget(null)}
         />
       )}

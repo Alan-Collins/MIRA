@@ -1,7 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { getToken } from '../../lib/auth';
 import type { EvidenceTab } from '../../lib/evidenceLinks';
 import { renderMarkdown } from '../../lib/markdown';
+import type { CodeSnapshot, TerminalLine as TerminalLineData } from '../../lib/protocol';
+import type { ChatEntry } from '../../hooks/useChatHistory';
+import { MessageBubble } from '../chat/MessageBubble';
+import { NavigatorCodePanel } from '../code/NavigatorCodePanel';
+import { TerminalPanel } from '../terminal/TerminalPanel';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
 
@@ -11,20 +16,33 @@ interface EvidenceTranscriptMessage {
   ts: string;
 }
 
+interface EvidenceCodeSnapshot extends CodeSnapshot {
+  args?: string;
+}
+
 interface EvidencePayload {
   conv_id: string;
   user_id: string;
   exercise_id: number | null;
+  exercise?: { id: number; title: string } | null;
   session_kind: string;
   transcript_messages: EvidenceTranscriptMessage[];
+  code_history?: EvidenceCodeSnapshot[];
+  highlight_candidates?: string[];
   summary_text: string | null;
   profile_text: string | null;
+}
+
+interface EvidenceRunPayload {
+  exit_code: number;
+  lines: TerminalLineData[];
 }
 
 interface EvidenceModalProps {
   convId: string;
   userId: string;
   initialTab: EvidenceTab;
+  quote?: string;
   onClose: () => void;
 }
 
@@ -34,15 +52,111 @@ const TAB_LABELS: Record<EvidenceTab, string> = {
   profile: 'Learning Profile',
 };
 
-function formatTimestamp(iso: string): string {
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
+function normalize(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-export function EvidenceModal({ convId, userId, initialTab, onClose }: EvidenceModalProps) {
+function messageSender(role: string, sessionKind: string): { role: 'user' | 'peer'; senderName: string } {
+  if (role === 'user') {
+    return { role: 'user', senderName: 'Student' };
+  }
+  if (sessionKind === 'mentor' || sessionKind === 'mentor_standalone') {
+    return { role: 'peer', senderName: 'Mentor' };
+  }
+  if (sessionKind === 'pair_coder') {
+    return { role: 'peer', senderName: 'Pair Coder' };
+  }
+  return { role: 'peer', senderName: 'Assistant' };
+}
+
+function entriesFromTranscript(messages: EvidenceTranscriptMessage[], sessionKind: string): ChatEntry[] {
+  return messages.map((message, index) => {
+    const sender = messageSender(message.role, sessionKind);
+    return {
+      kind: 'chat',
+      id: `evidence-${index}-${message.ts}`,
+      role: sender.role,
+      senderName: sender.senderName,
+      text: message.content,
+      ts: message.ts,
+    };
+  });
+}
+
+function findHighlightTs(
+  messages: EvidenceTranscriptMessage[],
+  candidates: string[],
+): string | null {
+  const normalizedCandidates = candidates.map(normalize).filter(Boolean);
+  if (normalizedCandidates.length === 0) return null;
+  for (const message of messages) {
+    const haystack = normalize(message.content);
+    if (normalizedCandidates.some((candidate) => haystack.includes(candidate))) {
+      return message.ts;
+    }
+  }
+  return null;
+}
+
+function readableSessionKind(kind: string): string {
+  if (kind === 'mentor_standalone') return 'Mentor standalone';
+  if (kind === 'pair_coder') return 'Pair coding';
+  if (kind === 'student') return 'Student exercise';
+  if (kind === 'mentor') return 'Mentor';
+  return kind;
+}
+
+function EvidenceChatTranscript({
+  entries,
+  highlightedTs,
+}: {
+  entries: ChatEntry[];
+  highlightedTs: string | null;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const selected = el.querySelector('.msg-row.selected');
+    if (selected instanceof HTMLElement) {
+      selected.scrollIntoView?.({ block: 'center' });
+    } else {
+      el.scrollTop = 0;
+    }
+  }, [entries, highlightedTs]);
+
+  return (
+    <div className="evidence-chat" ref={ref} aria-label="Transcript">
+      {entries.length === 0 ? (
+        <p>No transcript available.</p>
+      ) : (
+        entries.map((entry) =>
+          entry.kind === 'chat' ? (
+            <MessageBubble
+              key={entry.id}
+              role={entry.role}
+              senderName={entry.senderName}
+              text={entry.text}
+              ts={entry.ts}
+              selected={entry.ts === highlightedTs}
+            />
+          ) : null,
+        )
+      )}
+    </div>
+  );
+}
+
+export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: EvidenceModalProps) {
   const [activeTab, setActiveTab] = useState<EvidenceTab>(initialTab);
   const [payload, setPayload] = useState<EvidencePayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [codeIndex, setCodeIndex] = useState(0);
+  const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
+  const [lastRunAt, setLastRunAt] = useState<string | null>(null);
+  const [runError, setRunError] = useState<string | null>(null);
+  const [isRunning, setIsRunning] = useState(false);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -54,6 +168,10 @@ export function EvidenceModal({ convId, userId, initialTab, onClose }: EvidenceM
 
     setPayload(null);
     setError(null);
+    setCodeIndex(0);
+    setTermLines([]);
+    setLastRunAt(null);
+    setRunError(null);
 
     fetch(`${API_BASE}/manager/analytics/evidence/${encodeURIComponent(convId)}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -65,6 +183,7 @@ export function EvidenceModal({ convId, userId, initialTab, onClose }: EvidenceM
         const data = await resp.json() as EvidencePayload;
         if (!cancelled) {
           setPayload(data);
+          setCodeIndex(Math.max(0, (data.code_history?.length ?? 1) - 1));
         }
       })
       .catch(() => {
@@ -78,23 +197,76 @@ export function EvidenceModal({ convId, userId, initialTab, onClose }: EvidenceM
     };
   }, [convId]);
 
+  const entries = useMemo(
+    () => entriesFromTranscript(payload?.transcript_messages ?? [], payload?.session_kind ?? ''),
+    [payload],
+  );
+  const highlightedTs = useMemo(() => {
+    if (!payload) return null;
+    const candidates = [
+      ...(quote ? [quote] : []),
+      ...(payload.highlight_candidates ?? []),
+    ];
+    return findHighlightTs(payload.transcript_messages, candidates);
+  }, [payload, quote]);
+
+  const codeHistory = payload?.code_history ?? [];
+  const canReplayCode = payload?.session_kind === 'student' || payload?.session_kind === 'pair_coder';
+  const selectedSnapshot = codeHistory[codeIndex];
+
+  const handleHistoryBack = () => setCodeIndex((prev) => Math.max(0, prev - 1));
+  const handleHistoryForward = () => setCodeIndex((prev) => Math.min(codeHistory.length - 1, prev + 1));
+
+  async function handleRunSnapshot() {
+    if (!selectedSnapshot || isRunning) return;
+    const token = getToken();
+    setIsRunning(true);
+    setRunError(null);
+    try {
+      const resp = await fetch(
+        `${API_BASE}/manager/analytics/evidence/${encodeURIComponent(convId)}/run-code`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ snapshot_index: codeIndex }),
+        },
+      );
+      if (!resp.ok) {
+        throw new Error(`Failed to run code: ${resp.status}`);
+      }
+      const data = await resp.json() as EvidenceRunPayload;
+      setTermLines(data.lines);
+      setLastRunAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    } catch {
+      setRunError('Failed to run code.');
+    } finally {
+      setIsRunning(false);
+    }
+  }
+
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay evidence-overlay" onClick={onClose}>
       <div
-        className="modal"
+        className="modal evidence-viewer"
         role="dialog"
         aria-modal="true"
         aria-label="Evidence"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="modal-header">
-          <h3>Evidence</h3>
+        <div className="modal-header evidence-viewer__header">
+          <div>
+            <h3>Evidence</h3>
+            <p>
+              {payload ? readableSessionKind(payload.session_kind) : 'Conversation'}{' '}
+              <strong>{convId}</strong> for user <strong>{userId}</strong>
+              {payload?.exercise ? <> - {payload.exercise.title}</> : null}
+            </p>
+          </div>
           <button className="btn-icon" aria-label="Close evidence" onClick={onClose}>×</button>
         </div>
-
-        <p>
-          Conversation <strong>{convId}</strong> for user <strong>{userId}</strong>.
-        </p>
 
         <div className="detail-tabs" role="tablist" aria-label="Evidence tabs">
           {(Object.keys(TAB_LABELS) as EvidenceTab[]).map((tab) => (
@@ -110,39 +282,61 @@ export function EvidenceModal({ convId, userId, initialTab, onClose }: EvidenceM
           ))}
         </div>
 
-        {error ? (
-          <p className="alert alert--error">{error}</p>
-        ) : payload === null ? (
-          <p>Loading evidence…</p>
-        ) : activeTab === 'transcript' ? (
-          payload.transcript_messages.length === 0 ? (
-            <p>No transcript available.</p>
-          ) : (
-            <div aria-label="Transcript">
-              {payload.transcript_messages.map((message, index) => (
-                <section key={`${message.ts}-${index}`}>
-                  <p>
-                    <strong>{message.role === 'assistant' ? 'Assistant' : 'User'}</strong>{' '}
-                    <span>{formatTimestamp(message.ts)}</span>
-                  </p>
-                  <div
-                    dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }}
+        <div className="evidence-viewer__body">
+          {error ? (
+            <p className="alert alert--error">{error}</p>
+          ) : payload === null ? (
+            <p>Loading evidence...</p>
+          ) : activeTab === 'transcript' ? (
+            canReplayCode ? (
+              <div className="evidence-replay">
+                <section className="evidence-replay__workspace">
+                  <div className="evidence-runbar">
+                    <span>
+                      {selectedSnapshot
+                        ? `${selectedSnapshot.language}${selectedSnapshot.args ? ` ${selectedSnapshot.args}` : ''}`
+                        : 'No code snapshots'}
+                    </span>
+                    <button
+                      className="btn-secondary"
+                      onClick={handleRunSnapshot}
+                      disabled={!selectedSnapshot || isRunning}
+                    >
+                      {isRunning ? 'Running...' : 'Run'}
+                    </button>
+                  </div>
+                  <NavigatorCodePanel
+                    history={codeHistory}
+                    historyIndex={codeHistory.length > 0 ? codeIndex : 0}
+                    onBack={handleHistoryBack}
+                    onForward={handleHistoryForward}
                   />
+                  {runError && <p className="alert alert--error">{runError}</p>}
+                  <TerminalPanel lines={termLines} lastRunAt={lastRunAt} />
                 </section>
-              ))}
-            </div>
-          )
-        ) : activeTab === 'summary' ? (
-          payload.summary_text ? (
-            <pre className="profile-text">{payload.summary_text}</pre>
+                <EvidenceChatTranscript entries={entries} highlightedTs={highlightedTs} />
+              </div>
+            ) : (
+              <EvidenceChatTranscript entries={entries} highlightedTs={highlightedTs} />
+            )
+          ) : activeTab === 'summary' ? (
+            payload.summary_text ? (
+              <article
+                className="evidence-markdown"
+                dangerouslySetInnerHTML={{ __html: renderMarkdown(payload.summary_text) }}
+              />
+            ) : (
+              <p>No session summary available.</p>
+            )
+          ) : payload.profile_text ? (
+            <article
+              className="evidence-markdown"
+              dangerouslySetInnerHTML={{ __html: renderMarkdown(payload.profile_text) }}
+            />
           ) : (
-            <p>No session summary available.</p>
-          )
-        ) : payload.profile_text ? (
-          <pre className="profile-text">{payload.profile_text}</pre>
-        ) : (
-          <p>No learning profile available.</p>
-        )}
+            <p>No learning profile available.</p>
+          )}
+        </div>
       </div>
     </div>
   );

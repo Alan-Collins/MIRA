@@ -14,13 +14,18 @@ const payload = {
   conv_id: 'conv-1',
   user_id: '7',
   exercise_id: 9,
-  session_kind: 'mentor_standalone',
+  exercise: { id: 9, title: 'Loops Drill' },
+  session_kind: 'student',
   transcript_messages: [
-    { role: 'user', content: 'I am stuck', ts: '2024-06-15T10:00:00Z' },
+    { role: 'user', content: 'I am stuck on loop tracing', ts: '2024-06-15T10:00:00Z' },
     { role: 'assistant', content: 'Try tracing the loop.', ts: '2024-06-15T10:01:00Z' },
   ],
+  code_history: [
+    { language: 'python', content: 'print("hello")', ts: '2024-06-15T10:01:00Z', args: '--demo' },
+  ],
+  highlight_candidates: ['loop tracing'],
   summary_text: 'Student needed help with loop tracing.',
-  profile_text: 'Prefers concrete examples.',
+  profile_text: '**Prefers** concrete examples.',
 };
 
 describe('EvidenceModal', () => {
@@ -73,13 +78,82 @@ describe('EvidenceModal', () => {
       />,
     );
 
-    expect(await screen.findByText('I am stuck')).toBeInTheDocument();
+    expect(await screen.findByText('I am stuck on loop tracing')).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: 'Session Summary' }));
     expect(screen.getByText('Student needed help with loop tracing.')).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: 'Learning Profile' }));
-    expect(screen.getByText('Prefers concrete examples.')).toBeInTheDocument();
+    expect(screen.getByText('Prefers')).toBeInTheDocument();
+    expect(screen.getByText('concrete examples.')).toBeInTheDocument();
+  });
+
+  it('renders a read-only replay layout and runs selected code snapshots', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('/run-code')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({
+            exit_code: 0,
+            lines: [
+              { stream: 'stdin', text: 'python3 solution.py --demo' },
+              { stream: 'stdout', text: 'hello\n' },
+            ],
+          }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(payload),
+      });
+    });
+
+    render(
+      <EvidenceModal
+        convId="conv-1"
+        userId="7"
+        initialTab="transcript"
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('print')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/type a message/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Run' }));
+
+    expect(await screen.findByText('python3 solution.py --demo')).toBeInTheDocument();
+    expect(screen.getByText('hello')).toBeInTheDocument();
+    expect(mockFetch).toHaveBeenCalledWith(
+      expect.stringContaining('/manager/analytics/evidence/conv-1/run-code'),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ snapshot_index: 0 }),
+      }),
+    );
+  });
+
+  it('highlights transcript messages that match a quote or evidence candidate', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(payload),
+    });
+
+    const { container } = render(
+      <EvidenceModal
+        convId="conv-1"
+        userId="7"
+        initialTab="transcript"
+        quote="stuck on loop"
+        onClose={vi.fn()}
+      />,
+    );
+
+    await screen.findByText('I am stuck on loop tracing');
+    const selected = container.querySelector('.msg-row.selected');
+    expect(selected).not.toBeNull();
+    expect(selected?.textContent).toContain('I am stuck on loop tracing');
   });
 
   it('closes with no side effects', async () => {
@@ -99,7 +173,7 @@ describe('EvidenceModal', () => {
       />,
     );
 
-    await screen.findByText('I am stuck');
+    await screen.findByText('I am stuck on loop tracing');
     await user.click(screen.getByRole('button', { name: 'Close evidence' }));
 
     expect(onClose).toHaveBeenCalledOnce();

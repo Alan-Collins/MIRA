@@ -5,12 +5,25 @@ describe('parseEvidenceLinkHref', () => {
   it('parses a valid evidence link', () => {
     expect(
       parseEvidenceLinkHref(
-        'mira://evidence?conv_id=manager-assistant-123&user_id=42&tab=summary',
+        'mira://evidence?conv_id=student-123&user_id=42&tab=summary',
       ),
     ).toEqual({
-      convId: 'manager-assistant-123',
+      convId: 'student-123',
       userId: '42',
       tab: 'summary',
+    });
+  });
+
+  it('parses an optional quote anchor', () => {
+    expect(
+      parseEvidenceLinkHref(
+        'mira://evidence?conv_id=1&user_id=2&tab=transcript&quote=loops%20still%20confuse%20me',
+      ),
+    ).toEqual({
+      convId: '1',
+      userId: '2',
+      tab: 'transcript',
+      quote: 'loops still confuse me',
     });
   });
 
@@ -36,6 +49,9 @@ describe('parseEvidenceLinkHref', () => {
     ).toBeNull();
     expect(
       parseEvidenceLinkHref('mira://evidence?conv_id=1&user_id=2&tab=profile&x=1'),
+    ).toBeNull();
+    expect(
+      parseEvidenceLinkHref('mira://evidence?conv_id=1&user_id=2&tab=profile&quote=a&quote=b'),
     ).toBeNull();
   });
 });

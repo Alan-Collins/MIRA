@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+import json
+import re
 from typing import Any
 
 from fastapi import HTTPException
 
 from .identity import resolve_student_key
+from ..execution.base import CodeRunner
 from ..storage.base import Message
 from ..storage.manager_analytics_repository import (
     ManagerAnalyticsRepository,
@@ -22,6 +25,8 @@ from ..storage.sqlite import SqliteRepository
 
 _HIGH_REPEAT_MENTOR_THRESHOLD = 2
 _SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+_DRIVER_CODE_RE = re.compile(r'```(\w+)\n(.*?)```', re.DOTALL)
+_TERMINAL_OUTPUT_RE = re.compile(r'\[TERMINAL OUTPUT\]\n```\n.*?```\n\n?', re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -35,6 +40,14 @@ class _UserSummary:
 class _ExerciseSummary:
     exercise_id: int
     title: str
+
+
+@dataclass(frozen=True)
+class _EvidenceCodeSnapshot:
+    language: str
+    content: str
+    ts: str
+    args: str = ""
 
 
 def _topic_name(topic_entry: Any) -> str | None:
@@ -64,6 +77,82 @@ def _evidence_link(conv_id: str, user_id: str, tab: str) -> str:
     return f"mira://evidence?conv_id={conv_id}&user_id={user_id}&tab={tab}"
 
 
+def _display_content(kind: str, msg: Message) -> str:
+    if kind in ("student", "pair_coder") and msg.role == "assistant":
+        try:
+            data = json.loads(msg.content)
+            if isinstance(data, dict):
+                return str(data.get("response_message") or msg.content)
+        except (json.JSONDecodeError, TypeError):
+            return msg.content
+    if msg.role == "user":
+        return _TERMINAL_OUTPUT_RE.sub("", msg.content)
+    return msg.content
+
+
+def _code_history_from_messages(kind: str, messages: list[Message]) -> list[_EvidenceCodeSnapshot]:
+    if kind not in ("student", "pair_coder"):
+        return []
+
+    snapshots: list[_EvidenceCodeSnapshot] = []
+    for message in messages:
+        if message.role == "assistant":
+            try:
+                data = json.loads(message.content)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            code = data.get("code")
+            if not isinstance(code, dict):
+                continue
+            language = code.get("language")
+            content = code.get("content")
+            if language in ("python", "bash") and isinstance(content, str):
+                args = code.get("args")
+                snapshots.append(
+                    _EvidenceCodeSnapshot(
+                        language=language,
+                        content=content,
+                        ts=message.ts,
+                        args=args if isinstance(args, str) else "",
+                    )
+                )
+        elif message.role == "user" and kind == "pair_coder":
+            match = _DRIVER_CODE_RE.search(message.content)
+            if match and match.group(1) in ("python", "bash"):
+                snapshots.append(
+                    _EvidenceCodeSnapshot(
+                        language=match.group(1),
+                        content=match.group(2),
+                        ts=message.ts,
+                    )
+                )
+
+    if kind == "pair_coder":
+        snapshots.sort(key=lambda item: item.ts)
+    return snapshots
+
+
+def _collect_highlight_candidates(insight: ManagerSessionInsight, flags: list[ManagerConcernFlag]) -> list[str]:
+    candidates: list[str] = []
+
+    def add(value: Any) -> None:
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped and stripped not in candidates:
+                candidates.append(stripped)
+
+    for collection in (insight.difficulty_topics, insight.concerns):
+        if isinstance(collection, list):
+            for item in collection:
+                if isinstance(item, dict):
+                    add(item.get("evidence_excerpt"))
+    for flag in flags:
+        add(flag.evidence_excerpt)
+    return candidates
+
+
 class ManagerAnalyticsService:
     def __init__(
         self,
@@ -71,10 +160,12 @@ class ManagerAnalyticsService:
         repo: SqliteRepository,
         manager_analytics_repo: ManagerAnalyticsRepository,
         profile_repo: ProfileRepository,
+        runner: CodeRunner | None = None,
     ) -> None:
         self._repo = repo
         self._manager_analytics_repo = manager_analytics_repo
         self._profile_repo = profile_repo
+        self._runner = runner
 
     async def get_overview(self) -> dict[str, Any]:
         insights = await self._manager_analytics_repo.list_session_insights()
@@ -341,18 +432,41 @@ class ManagerAnalyticsService:
             raise HTTPException(status_code=404, detail="Conversation evidence not found")
 
         transcript_messages = await self._repo.list_messages(conv_id)
+        visible_messages = [msg for msg in transcript_messages if not msg.hidden]
         profile_text = await self._profile_repo.get_profile(insight.user_id, "unified")
+        code_history = _code_history_from_messages(insight.session_kind, visible_messages)
+        flags = await self._manager_analytics_repo.get_concern_flags(conv_id)
+        exercises = await self._load_exercises()
+        exercise = exercises.get(insight.exercise_id) if insight.exercise_id is not None else None
 
         return {
             "conv_id": insight.conv_id,
             "user_id": insight.user_id,
             "exercise_id": insight.exercise_id,
+            "exercise": (
+                {"id": exercise.exercise_id, "title": exercise.title}
+                if exercise is not None
+                else None
+            ),
             "session_kind": insight.session_kind,
             "transcript_messages": [
-                {"role": msg.role, "content": msg.content, "ts": msg.ts}
-                for msg in transcript_messages
-                if not msg.hidden
+                {
+                    "role": msg.role,
+                    "content": _display_content(insight.session_kind, msg),
+                    "ts": msg.ts,
+                }
+                for msg in visible_messages
             ],
+            "code_history": [
+                {
+                    "language": snapshot.language,
+                    "content": snapshot.content,
+                    "ts": snapshot.ts,
+                    "args": snapshot.args,
+                }
+                for snapshot in code_history
+            ],
+            "highlight_candidates": _collect_highlight_candidates(insight, flags),
             "summary_text": insight.summary_text,
             "profile_text": profile_text,
             "links": {
@@ -361,6 +475,31 @@ class ManagerAnalyticsService:
                 "profile": _evidence_link(insight.conv_id, insight.user_id, "profile"),
             },
         }
+
+    async def run_evidence_code(self, conv_id: str, snapshot_index: int) -> dict[str, Any]:
+        if self._runner is None:
+            raise HTTPException(status_code=503, detail="Code runner unavailable")
+
+        insight = await self._manager_analytics_repo.get_session_insight(conv_id)
+        if insight is None:
+            raise HTTPException(status_code=404, detail="Conversation evidence not found")
+
+        messages = [msg for msg in await self._repo.list_messages(conv_id) if not msg.hidden]
+        code_history = _code_history_from_messages(insight.session_kind, messages)
+        if snapshot_index < 0 or snapshot_index >= len(code_history):
+            raise HTTPException(status_code=400, detail="Invalid code snapshot index")
+
+        snapshot = code_history[snapshot_index]
+        result = await self._runner.run(snapshot.content, snapshot.language, snapshot.args)
+        filename = "solution.py" if snapshot.language == "python" else "solution.sh"
+        interpreter = "python3" if snapshot.language == "python" else "bash"
+        stdin_line = f"{interpreter} {filename} {snapshot.args}".rstrip()
+        lines = [{"stream": "stdin", "text": stdin_line}]
+        if result.stdout:
+            lines.append({"stream": "stdout", "text": result.stdout})
+        if result.stderr:
+            lines.append({"stream": "stderr", "text": result.stderr})
+        return {"exit_code": result.exit_code, "lines": lines}
 
     async def search_students(
         self,

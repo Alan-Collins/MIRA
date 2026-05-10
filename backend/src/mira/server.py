@@ -112,6 +112,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         repo=repo,
         manager_analytics_repo=manager_analytics_repo,
         profile_repo=profile_repo,
+        runner=runner,
     )
     chat_service = ChatService(
         repo=repo,
@@ -139,6 +140,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.manager_analytics_service = manager_analytics_service
     app.state.manager_profile_service = manager_profile_service
     app.state.summarizer = summarizer
+    app.state.runner = runner
     app.state.chat_service = chat_service
     app.state.conn_manager = conn_manager
     app.state.ws_handler = ws_handler

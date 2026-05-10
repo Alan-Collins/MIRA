@@ -384,6 +384,7 @@ function usernameFor(userId: string): string {
           convId={evidenceTarget.convId}
           userId={evidenceTarget.userId}
           initialTab={evidenceTarget.tab}
+          quote={evidenceTarget.quote}
           onClose={() => setEvidenceTarget(null)}
         />
       )}

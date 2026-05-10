@@ -4,10 +4,12 @@ export interface EvidenceLinkTarget {
   convId: string;
   userId: string;
   tab: EvidenceTab;
+  quote?: string;
 }
 
 const VALID_TABS = new Set<EvidenceTab>(['transcript', 'summary', 'profile']);
-const EXPECTED_KEYS = new Set(['conv_id', 'user_id', 'tab']);
+const REQUIRED_KEYS = new Set(['conv_id', 'user_id', 'tab']);
+const OPTIONAL_KEYS = new Set(['quote']);
 
 export function parseEvidenceLinkHref(href: string): EvidenceLinkTarget | null {
   let url: URL;
@@ -26,12 +28,22 @@ export function parseEvidenceLinkHref(href: string): EvidenceLinkTarget | null {
 
   const keys = new Set<string>();
   for (const [key] of url.searchParams.entries()) {
-    if (keys.has(key) || !EXPECTED_KEYS.has(key)) {
+    if (keys.has(key) || (!REQUIRED_KEYS.has(key) && !OPTIONAL_KEYS.has(key))) {
       return null;
     }
     keys.add(key);
   }
-  if (keys.size !== EXPECTED_KEYS.size) {
+  for (const key of REQUIRED_KEYS) {
+    if (!keys.has(key)) {
+      return null;
+    }
+  }
+  for (const key of OPTIONAL_KEYS) {
+    if (url.searchParams.getAll(key).length > 1) {
+      return null;
+    }
+  }
+  if (keys.size < REQUIRED_KEYS.size) {
     return null;
   }
 
@@ -43,5 +55,7 @@ export function parseEvidenceLinkHref(href: string): EvidenceLinkTarget | null {
     return null;
   }
 
-  return { convId, userId, tab: tab as EvidenceTab };
+  const quote = url.searchParams.get('quote')?.trim();
+
+  return { convId, userId, tab: tab as EvidenceTab, ...(quote ? { quote } : {}) };
 }

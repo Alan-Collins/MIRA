@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_role
 from ..auth.models import User
 from .analytics_service import ManagerAnalyticsService
 
 router = APIRouter(prefix="/manager/analytics")
+
+
+class EvidenceRunCodeRequest(BaseModel):
+    snapshot_index: int = Field(ge=0)
 
 
 def _service(request: Request) -> ManagerAnalyticsService:
@@ -87,3 +92,13 @@ async def get_evidence(
     _user: User = Depends(require_role("manager")),
 ) -> dict:
     return await _service(request).get_evidence(conv_id)
+
+
+@router.post("/evidence/{conv_id}/run-code")
+async def run_evidence_code(
+    conv_id: str,
+    body: EvidenceRunCodeRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).run_evidence_code(conv_id, body.snapshot_index)

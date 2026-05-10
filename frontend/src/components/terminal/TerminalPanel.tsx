@@ -6,7 +6,7 @@ import { TerminalLine } from './TerminalLine';
 interface TerminalPanelProps {
   lines: TerminalLineData[];
   lastRunAt: string | null;
-  onClear: () => void;
+  onClear?: () => void;
   style?: React.CSSProperties;
 }
 
@@ -23,7 +23,7 @@ export function TerminalPanel({ lines, lastRunAt, onClear, style }: TerminalPane
       <div className="panel-header">
         <span className="panel-title">Output</span>
         {lastRunAt && <span className="term-status">last run {lastRunAt}</span>}
-        <button className="term-clear-btn" onClick={onClear}>clear</button>
+        {onClear && <button className="term-clear-btn" onClick={onClear}>clear</button>}
       </div>
       <div className="terminal-scroll" ref={scrollRef}>
         {lines.length === 0 ? (

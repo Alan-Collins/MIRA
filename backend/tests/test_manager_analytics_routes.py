@@ -8,7 +8,17 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from mira.execution.types import RunResult
 from mira.storage.manager_analytics_repository import ManagerConcernFlagInput
+
+
+class FakeRunner:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str]] = []
+
+    async def run(self, script: str, language: str, args: str = "") -> RunResult:
+        self.calls.append((script, language, args))
+        return RunResult(stdout="ran\n", stderr="", exit_code=0)
 
 
 @pytest.fixture
@@ -76,7 +86,14 @@ def _seed_manager_analytics_fixture(client: TestClient) -> dict[str, int]:
         await repo.ensure_session("student-complete-1", kind="student", user_id=str(alice.id))
         await repo.set_session_exercise("student-complete-1", loops.id)
         await repo.append_message("student-complete-1", "user", "I finished it but loops still confuse me.")
-        await repo.append_message("student-complete-1", "assistant", "You reached the expected output.")
+        await repo.append_message(
+            "student-complete-1",
+            "assistant",
+            (
+                '{"response_message":"You reached the expected output.",'
+                '"code":{"language":"python","content":"print(\\"ran\\")","args":"--demo"}}'
+            ),
+        )
 
         await repo.ensure_session("student-abandon-1", kind="student", user_id=str(bob.id))
         await repo.set_session_exercise("student-abandon-1", recursion.id)
@@ -405,8 +422,69 @@ def test_evidence_returns_transcript_summary_and_profile_without_ws_access(clien
     assert data["summary_text"].startswith("Completed the loops drill")
     assert data["profile_text"].startswith("Alice still shows persistent confusion about loops")
     assert [message["role"] for message in data["transcript_messages"]] == ["user", "assistant"]
+    assert data["transcript_messages"][1]["content"] == "You reached the expected output."
+    assert data["code_history"] == [
+        {
+            "language": "python",
+            "content": 'print("ran")',
+            "ts": data["code_history"][0]["ts"],
+            "args": "--demo",
+        }
+    ]
+    assert "loops still confuse me" in data["highlight_candidates"]
+    assert data["exercise"] == {"id": ids["loops_id"], "title": "Loops Drill"}
     assert data["links"] == {
         "transcript": f"mira://evidence?conv_id=student-complete-1&user_id={ids['alice_id']}&tab=transcript",
         "summary": f"mira://evidence?conv_id=student-complete-1&user_id={ids['alice_id']}&tab=summary",
         "profile": f"mira://evidence?conv_id=student-complete-1&user_id={ids['alice_id']}&tab=profile",
     }
+
+
+def test_evidence_run_code_requires_manager(client: TestClient):
+    user_token = _user_token(client)
+    _seed_manager_analytics_fixture(client)
+
+    resp = client.post(
+        "/manager/analytics/evidence/student-complete-1/run-code",
+        json={"snapshot_index": 0},
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+
+    assert resp.status_code == 403
+
+
+def test_evidence_run_code_uses_stored_snapshot_and_args(client: TestClient):
+    token = _manager_token(client)
+    _seed_manager_analytics_fixture(client)
+    runner = FakeRunner()
+    client.app.state.manager_analytics_service._runner = runner
+
+    resp = client.post(
+        "/manager/analytics/evidence/student-complete-1/run-code",
+        json={"snapshot_index": 0},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resp.status_code == 200
+    assert runner.calls == [('print("ran")', "python", "--demo")]
+    assert resp.json() == {
+        "exit_code": 0,
+        "lines": [
+            {"stream": "stdin", "text": "python3 solution.py --demo"},
+            {"stream": "stdout", "text": "ran\n"},
+        ],
+    }
+
+
+def test_evidence_run_code_rejects_invalid_snapshot_index(client: TestClient):
+    token = _manager_token(client)
+    _seed_manager_analytics_fixture(client)
+    client.app.state.manager_analytics_service._runner = FakeRunner()
+
+    resp = client.post(
+        "/manager/analytics/evidence/student-complete-1/run-code",
+        json={"snapshot_index": 99},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resp.status_code == 400
