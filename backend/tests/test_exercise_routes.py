@@ -39,6 +39,31 @@ def _user_token(client: TestClient) -> str:
     return client.post("/auth/login", json={"username": "regular", "password": "securepass12345"}).json()["token"]
 
 
+def _create_course_with_objective(client: TestClient, token: str) -> dict:
+    course = client.post(
+        "/courses",
+        json={"slug": "intro-python-spring-2027", "title": "Intro Python"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    module = client.post(
+        f"/courses/{course['slug']}/modules",
+        json={"slug": "tuples", "title": "Tuples", "position": 1},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    objective = client.post(
+        f"/courses/{course['slug']}/objectives",
+        json={
+            "module_id": module["id"],
+            "slug": "tuple-mutability",
+            "label": "Tuple mutability",
+            "description": "Explain tuple immutability.",
+            "success_criteria": "Student predicts tuple assignment raises TypeError.",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    return {"course": course, "module": module, "objective": objective}
+
+
 # ---------------------------------------------------------------------------
 # POST /exercises — create (manager only)
 # ---------------------------------------------------------------------------
@@ -55,6 +80,53 @@ def test_create_exercise_success(client: TestClient):
     assert data["title"] == "Intro Python"
     assert data["kind"] == "ta_office_hours"
     assert data["is_active"] is False
+
+
+def test_create_exercise_accepts_schedule_objectives_and_private_hidden_tests(client: TestClient):
+    token = _manager_token(client)
+    refs = _create_course_with_objective(client, token)
+    resp = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Tuple Drill",
+            "slug": "tuple-drill",
+            "course_run_id": refs["course"]["id"],
+            "module_id": refs["module"]["id"],
+            "status": "scheduled",
+            "available_from": "2026-05-10T11:00:00+00:00",
+            "available_until": "2026-05-11T11:00:00+00:00",
+            "objective_references": [
+                {
+                    "objective_slug": "tuple-mutability",
+                    "success_criteria": [
+                        "Student predicts tuple item assignment raises TypeError.",
+                    ],
+                },
+            ],
+            "completion_criteria": "Student completes the tuple mutation explanation.",
+            "hidden_tests": "assert solve() == 42",
+            "hidden_test_language": "python",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["slug"] == "tuple-drill"
+    assert data["course_run_id"] == refs["course"]["id"]
+    assert data["module_id"] == refs["module"]["id"]
+    assert data["status"] == "scheduled"
+    assert data["objective_references"] == [
+        {
+            "objective_slug": "tuple-mutability",
+            "success_criteria": [
+                "Student predicts tuple item assignment raises TypeError.",
+            ],
+        },
+    ]
+    assert data["completion_criteria"] == "Student completes the tuple mutation explanation."
+    assert data["hidden_tests"] == "assert solve() == 42"
+    assert data["hidden_test_language"] == "python"
 
 
 def test_create_exercise_unauthenticated(client: TestClient):
@@ -203,6 +275,68 @@ def test_activate_second_exercise_keeps_first_active(client: TestClient):
     assert ex2_id in active_ids
 
 
+def test_active_list_uses_scheduled_availability_and_hides_private_fields(client: TestClient):
+    mgr = _manager_token(client)
+    user = _user_token(client)
+    visible_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Visible",
+            "status": "available",
+            "hidden_tests": "assert secret()",
+            "hidden_test_language": "python",
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    future_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Future",
+            "status": "scheduled",
+            "available_from": "2026-05-10T13:00:00+00:00",
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    draft_id = client.post(
+        "/exercises",
+        json={"kind": "pair_coding", "title": "Draft", "status": "draft"},
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    expired_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Expired",
+            "status": "available",
+            "available_until": "2026-05-10T12:00:00+00:00",
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    archived_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Archived",
+            "status": "archived",
+            "archived_at": "2026-05-10T10:00:00+00:00",
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+
+    resp = client.get(
+        "/exercises/active-list?kind=pair_coding&at=2026-05-10T12:00:00+00:00",
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert [item["id"] for item in data] == [visible_id]
+    assert all("hidden_tests" not in item for item in data)
+    assert all("hidden_test_language" not in item for item in data)
+    assert {future_id, draft_id, expired_id, archived_id}.isdisjoint({item["id"] for item in data})
+
+
 def test_activate_exercise_not_found(client: TestClient):
     token = _manager_token(client)
     resp = client.post(
@@ -269,6 +403,43 @@ def test_get_active_accessible_by_regular_user(client: TestClient):
 def test_get_active_unauthenticated(client: TestClient):
     resp = client.get("/exercises/active?kind=ta_office_hours")
     assert resp.status_code == 401
+
+
+def test_debug_availability_returns_reason_and_private_summary(client: TestClient):
+    token = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Future",
+            "status": "scheduled",
+            "available_from": "2026-05-10T13:00:00+00:00",
+            "objective_references": [
+                {
+                    "objective_slug": "tuple-mutability",
+                    "success_criteria": ["Student explains tuple immutability."],
+                }
+            ],
+            "completion_criteria": "Student completes the explanation.",
+            "hidden_tests": "assert solve() == 42",
+            "hidden_test_language": "python",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["id"]
+
+    resp = client.get(
+        f"/exercises/{ex_id}/debug/availability?at=2026-05-10T12:00:00+00:00",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["visible"] is False
+    assert data["reason"] == "before_available_from"
+    assert data["hidden_tests_present"] is True
+    assert data["hidden_test_language"] == "python"
+    assert "hidden_tests" not in data
+    assert data["objective_references"][0]["objective_slug"] == "tuple-mutability"
+    assert data["completion_criteria"] == "Student completes the explanation."
 
 
 # ---------------------------------------------------------------------------

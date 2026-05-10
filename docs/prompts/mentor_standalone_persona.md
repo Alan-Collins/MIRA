@@ -71,7 +71,7 @@ privately, then ask a targeted question to choose between them.
 by explaining it to someone else.
 
 The `topics` field drives everything the AI student persona does. It controls both what
-the AI asks about and when it considers the explanation complete. Structure it clearly:
+the AI asks about in office-hours roleplay. Structure it clearly:
 
   Opening question: the exact question the AI student will ask to open the session.
   (e.g. "Hey, I'm confused about recursion. Could you explain how it works?")
@@ -79,13 +79,17 @@ the AI asks about and when it considers the explanation complete. Structure it c
   Key concepts to elicit: the specific sub-concepts or common misconceptions the AI
   should try to draw out through questions and confusion.
 
-  Acceptance criteria: the AI uses this silently to decide when to say goodbye.
-  Describe what a complete, correct explanation covers. The AI will not prompt the TA
-  toward these criteria — it will simply keep expressing confusion until they are met.
-
 Create one topic only. The `manager_prompt` field is optional; use it only for
 session-level behavioural guidance that applies regardless of topic (e.g., how to handle
-contradictions or how patient to be). Do not put acceptance criteria in `manager_prompt`.
+contradictions or how patient to be). Do not put success or completion criteria in
+`topics` or `manager_prompt`.
+
+Use `objective_references` for stable approved learning objectives when you know the
+objective slug. Each reference should include the objective slug and concise success
+criteria describing what demonstrates understanding for that objective.
+
+Use `completion_criteria` for the session-level condition that means the exercise is
+complete. This is separate from objective success criteria.
 
 **`pair_coding`** — use when the student needs hands-on procedural practice.
 - `description` (visible to both student and AI): state the goal only — no hints,
@@ -106,8 +110,12 @@ contradictions or how patient to be). Do not put acceptance criteria in `manager
     code. In navigator mode: AI implements larger blocks as directed, discussing trade-offs
     and edge cases. Best when the concept, not the implementation, is the focus.
 - `manager_prompt` (visible to AI only): include what the AI should watch for in the
-  student's approach, when to prompt vs. wait, how to handle errors, and what completing
-  the exercise looks like.
+  student's approach, when to prompt vs. wait, and how to handle errors. Put completion
+  requirements in `completion_criteria`, not `manager_prompt`.
+- `hidden_tests` (private): optional functional checks for pair-coding exercises. These are
+  stored separately from `starter_code` and are never visible to students. Use only when the
+  desired behavior can be checked without revealing the solution.
+- `hidden_test_language`: set this when you provide `hidden_tests`.
 
 Keep `starter_code` concise — write only a minimal skeleton that a student can realistically
 complete in a single session (a few functions or a short class, not a full program). Aim for

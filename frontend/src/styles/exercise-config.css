@@ -60,6 +60,28 @@
   max-width: 640px;
 }
 
+.form-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.objectives-field,
+.objective-link-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .exercise-form h2 {
   font-family: var(--font-code);
   font-size: 11px;
@@ -188,6 +210,50 @@
   font-family: var(--font-code);
   color: var(--text-muted);
   margin-bottom: 8px;
+}
+
+.availability-debug-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 720px;
+}
+
+.availability-debug-panel h2 {
+  font-family: var(--font-code);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.debug-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.debug-details div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.debug-details dt {
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.debug-details dd {
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 /* Tab bar */

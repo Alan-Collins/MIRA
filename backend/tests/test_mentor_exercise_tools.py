@@ -323,6 +323,51 @@ async def test_create_exercise_tool_validates_limits() -> None:
     assert len(exercise_repo.created) == 0
 
 
+async def test_create_exercise_tool_forwards_explicit_criteria_fields() -> None:
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "pair_coding",
+            "title": "Tuple Follow-up",
+            "description": "Practice tuple reasoning.",
+            "completion_criteria": "Student completes the tuple utility.",
+            "objective_references": [
+                {
+                    "objective_slug": "tuple-mutability",
+                    "success_criteria": ["Student predicts TypeError."],
+                }
+            ],
+            "hidden_tests": "assert solve() == 42",
+            "hidden_test_language": "python",
+        },
+    )
+    service, ws = _make_service_with_exercise_repo(llm, exercise_repo)
+    service._conns.register("mentor-standalone-toolcriteria", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-toolcriteria",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="42",
+        ws=ws,
+    )
+    await service.on_chat_message(
+        conv_id="mentor-standalone-toolcriteria",
+        content="make me an exercise",
+        user_id="42",
+    )
+
+    assert llm.tool_result == "Exercise created with ID 1."
+    assert exercise_repo.created[0]["completion_criteria"] == "Student completes the tuple utility."
+    assert exercise_repo.created[0]["objective_ids_json"] == '["tuple-mutability"]'
+    assert exercise_repo.created[0]["objective_success_criteria_json"] == (
+        '{"tuple-mutability":["Student predicts TypeError."]}'
+    )
+    assert exercise_repo.created[0]["hidden_tests"] == "assert solve() == 42"
+    assert exercise_repo.created[0]["hidden_test_language"] == "python"
+
+
 # ---------------------------------------------------------------------------
 # get_exercise_code tool
 # ---------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const mockNavigate = vi.fn();
@@ -43,6 +43,23 @@ const EXERCISES = [
     updated_at: '2026-01-02T00:00:00Z',
   },
 ];
+
+const COURSE_RUN = { id: 10, slug: 'intro-python-spring-2027', title: 'Intro Python Spring 2027' };
+const COURSE_DETAIL = {
+  run: COURSE_RUN,
+  modules: [{ id: 20, course_run_id: 10, slug: 'tuples', title: 'Tuples' }],
+  objectives: [
+    {
+      id: 30,
+      course_run_id: 10,
+      module_id: 20,
+      slug: 'tuple-mutability',
+      label: 'Tuple mutability',
+      description: null,
+      success_criteria: 'Student predicts TypeError.',
+    },
+  ],
+};
 
 async function renderView() {
   vi.resetModules();
@@ -199,6 +216,95 @@ describe('ExerciseConfigView — create form', () => {
       expect(postCall).toBeDefined();
       const body = JSON.parse(postCall![1].body as string);
       expect(body.title).toBe('New One');
+    });
+  });
+
+  it('shows schedule/status fields in the exercise form', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    expect(screen.getByLabelText(/status/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/available from/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/available until/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/completion criteria/i)).toBeInTheDocument();
+  });
+
+  it('submits objective references and per-objective success criteria', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises' && opts?.method === 'POST') {
+        return makeResponse({ ...EXERCISES[0], id: 3, title: 'Tuple Drill' }, true, 201);
+      }
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await waitFor(() => screen.getByLabelText(/tuple mutability/i));
+    await user.type(screen.getByLabelText(/title/i), 'Tuple Drill');
+    await user.click(screen.getByLabelText(/tuple mutability/i));
+    const criteria = screen.getByLabelText(/success criteria for tuple mutability/i);
+    fireEvent.change(criteria, {
+      target: { value: 'Student predicts tuple item assignment raises TypeError.' },
+    });
+    await user.type(screen.getByLabelText(/completion criteria/i), 'Student completes the tuple explanation.');
+    await user.selectOptions(screen.getByLabelText(/status/i), 'scheduled');
+    await user.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find((args) =>
+        args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(postCall).toBeDefined();
+      const body = JSON.parse(postCall![1].body as string);
+      expect(body.course_run_id).toBe(10);
+      expect(body.objective_references).toEqual([
+        {
+          objective_slug: 'tuple-mutability',
+          success_criteria: ['Student predicts tuple item assignment raises TypeError.'],
+        },
+      ]);
+      expect(body.completion_criteria).toBe('Student completes the tuple explanation.');
+      expect(body.status).toBe('scheduled');
+    });
+  });
+
+  it('saves pair-coding hidden tests separately from starter code', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/exercises?kind=pair_coding') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === '/exercises' && opts?.method === 'POST') {
+        return makeResponse({ id: 4, kind: 'pair_coding', title: 'Pair', is_active: false }, true, 201);
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.type(screen.getByLabelText(/title/i), 'Pair');
+    await user.type(screen.getByLabelText(/^starter code/i), 'def solve():\n    pass');
+    await user.type(screen.getByLabelText(/hidden tests/i), 'assert solve() == 42');
+    await user.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find((args) =>
+        args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(postCall).toBeDefined();
+      const body = JSON.parse(postCall![1].body as string);
+      expect(body.starter_code).toBe('def solve():\n    pass');
+      expect(body.hidden_tests).toBe('assert solve() == 42');
+      expect(body.hidden_test_language).toBe('python');
     });
   });
 });

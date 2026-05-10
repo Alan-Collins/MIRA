@@ -76,6 +76,19 @@ describe('ExerciseListView — renders exercises', () => {
       expect(screen.getByText(/no exercises are currently active/i)).toBeInTheDocument()
     );
   });
+
+  it('does not render hidden test content returned by mistake', async () => {
+    const pairEx = {
+      ...EXERCISE_1,
+      kind: 'pair_coding',
+      mode: 'driver',
+      hidden_tests: 'assert solve() == 42',
+    };
+    mockFetch.mockReturnValueOnce(makeResponse([pairEx]));
+    await renderView('pair_coding');
+    await waitFor(() => expect(screen.getByText('Intro Python')).toBeInTheDocument());
+    expect(screen.queryByText(/assert solve/i)).not.toBeInTheDocument();
+  });
 });
 
 describe('ExerciseListView — navigation', () => {

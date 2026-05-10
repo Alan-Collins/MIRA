@@ -127,9 +127,47 @@ CREATE_EXERCISE_TOOL: dict = {
                 "maxLength": 4000,
                 "description": (
                     "Provide additional guidance for the persona that may be specific to the "
-                    "exercise you are designing. Define the criteria for considering the exercise "
-                    "complete."
+                    "exercise you are designing. Do not put success or completion criteria here; "
+                    "use the explicit criteria fields instead."
                 ),
+            },
+            "objective_references": {
+                "type": "array",
+                "description": (
+                    "Approved objective slugs this exercise targets, with objective-specific "
+                    "success criteria. Use stable objective slugs when known."
+                ),
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "objective_slug": {"type": "string"},
+                        "success_criteria": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
+                    },
+                    "required": ["objective_slug", "success_criteria"],
+                },
+            },
+            "completion_criteria": {
+                "type": "string",
+                "maxLength": 4000,
+                "description": (
+                    "Explicit criteria for when this custom exercise/session should be considered complete."
+                ),
+            },
+            "hidden_tests": {
+                "type": "string",
+                "maxLength": 32000,
+                "description": (
+                    "Optional private functional checks for pair_coding exercises. These are stored "
+                    "separately from starter_code and are not shown to students."
+                ),
+            },
+            "hidden_test_language": {
+                "type": "string",
+                "enum": ["python", "bash"],
+                "description": "Language for hidden_tests when hidden_tests is provided.",
             },
         },
         "required": ["kind", "title"],
@@ -356,6 +394,28 @@ _EXERCISE_INSTRUCTIONS_PREAMBLE = (
 )
 
 
+def _objective_references_to_storage(refs: Any) -> tuple[str, str]:
+    if not isinstance(refs, list):
+        return "[]", "{}"
+    slugs: list[str] = []
+    criteria: dict[str, list[str]] = {}
+    for ref in refs:
+        if not isinstance(ref, dict):
+            continue
+        slug = str(ref.get("objective_slug") or "").strip()
+        if not slug:
+            continue
+        raw_criteria = ref.get("success_criteria")
+        if not isinstance(raw_criteria, list):
+            raw_criteria = []
+        slugs.append(slug)
+        criteria[slug] = [str(item) for item in raw_criteria if str(item).strip()]
+    return (
+        json.dumps(slugs, separators=(",", ":")),
+        json.dumps(criteria, separators=(",", ":"), sort_keys=True),
+    )
+
+
 def _manager_prompt_block(text: str) -> str:
     """Wrap manager_prompt text in <exercise_instructions> delimiter."""
     if not text:
@@ -366,6 +426,28 @@ def _manager_prompt_block(text: str) -> str:
         + text
         + "\n</exercise_instructions>"
     )
+
+
+def _criteria_block(exercise: Exercise | None) -> str:
+    if exercise is None:
+        return ""
+    parts: list[str] = []
+    if exercise.completion_criteria:
+        parts.append("Completion criteria:\n" + exercise.completion_criteria)
+    try:
+        criteria = json.loads(exercise.objective_success_criteria_json or "{}")
+    except json.JSONDecodeError:
+        criteria = {}
+    if isinstance(criteria, dict) and criteria:
+        lines = ["Objective success criteria:"]
+        for slug, items in criteria.items():
+            if isinstance(items, list):
+                joined = "; ".join(str(item) for item in items)
+            else:
+                joined = str(items)
+            lines.append(f"- {slug}: {joined}")
+        parts.append("\n".join(lines))
+    return "\n\n".join(parts)
 
 
 class ChatService:
@@ -613,6 +695,9 @@ class ChatService:
             system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
             if exercise and exercise.manager_prompt:
                 system += "\n\n" + _manager_prompt_block(exercise.manager_prompt)
+            criteria = _criteria_block(exercise)
+            if criteria:
+                system += "\n\n" + _manager_prompt_block(criteria)
             try:
                 raw = await self._llm.complete(
                     system=system, messages=history,
@@ -639,7 +724,14 @@ class ChatService:
                 persona.prompt_template,
                 focus=focus,
                 exercise_description=(exercise.description or "") if exercise else "",
-                manager_prompt=_manager_prompt_block(exercise.manager_prompt or "") if exercise else "",
+                manager_prompt=_manager_prompt_block(
+                    "\n\n".join(
+                        part for part in [
+                            exercise.manager_prompt if exercise else "",
+                            _criteria_block(exercise),
+                        ] if part
+                    )
+                ) if exercise else "",
                 starter_code=(exercise.starter_code or "") if exercise else "",
             )
             pair_output_config = PAIR_OUTPUT_CONFIG if mode == "navigator" else None
@@ -738,6 +830,8 @@ class ChatService:
                 "manager_prompt": 4000,
                 "topics": 8000,
                 "starter_code": 32000,
+                "completion_criteria": 4000,
+                "hidden_tests": 32000,
             }
 
             async def _exercise_tool_executor(tool_name: str, tool_input: dict) -> str:
@@ -762,6 +856,26 @@ class ChatService:
                             None if kind == "ta_office_hours"
                             else tool_input.get("description")
                         )
+                        objective_ids_json, objective_success_criteria_json = (
+                            _objective_references_to_storage(
+                                tool_input.get("objective_references")
+                            )
+                        )
+                        criteria_fields: dict[str, Any] = {}
+                        if tool_input.get("objective_references"):
+                            criteria_fields["objective_ids_json"] = objective_ids_json
+                            criteria_fields["objective_success_criteria_json"] = (
+                                objective_success_criteria_json
+                            )
+                        if tool_input.get("completion_criteria") is not None:
+                            criteria_fields["completion_criteria"] = tool_input.get(
+                                "completion_criteria"
+                            )
+                        if tool_input.get("hidden_tests") is not None:
+                            criteria_fields["hidden_tests"] = tool_input.get("hidden_tests")
+                            criteria_fields["hidden_test_language"] = tool_input.get(
+                                "hidden_test_language"
+                            )
                         exercise = await self._exercise_repo.create_user_exercise(
                             kind=kind,
                             title=tool_input.get("title", "Custom Exercise"),
@@ -773,6 +887,7 @@ class ChatService:
                             starter_code=tool_input.get("starter_code"),
                             created_by_user_id=user_id,
                             target_user_id=user_id,
+                            **criteria_fields,
                         )
                         await self._broadcast(
                             conv_id,

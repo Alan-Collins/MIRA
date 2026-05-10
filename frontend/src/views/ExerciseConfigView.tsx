@@ -20,6 +20,65 @@ type Exercise = {
   allow_student_reset: boolean;
   created_at: string;
   updated_at: string;
+  slug: string | null;
+  course_run_id: number | null;
+  module_id: number | null;
+  status: string;
+  available_from: string | null;
+  available_until: string | null;
+  archived_at: string | null;
+  objective_references: ObjectiveReference[];
+  completion_criteria: string | null;
+  hidden_tests?: string | null;
+  hidden_test_language?: string | null;
+};
+
+type CourseRun = {
+  id: number;
+  slug: string;
+  title: string;
+};
+
+type CourseModule = {
+  id: number;
+  course_run_id: number;
+  slug: string;
+  title: string;
+};
+
+type CourseObjective = {
+  id: number;
+  course_run_id: number;
+  module_id: number | null;
+  slug: string;
+  label: string;
+  description: string | null;
+  success_criteria: string | null;
+};
+
+type CourseDetail = {
+  run: CourseRun;
+  modules: CourseModule[];
+  objectives: CourseObjective[];
+};
+
+type ObjectiveReference = {
+  objective_slug: string;
+  success_criteria: string[];
+};
+
+type MetaFormState = {
+  slug: string;
+  course_run_id: string;
+  module_id: string;
+  status: string;
+  available_from: string;
+  available_until: string;
+  archived_at: string;
+  objective_references: ObjectiveReference[];
+  completion_criteria: string;
+  hidden_tests: string;
+  hidden_test_language: string;
 };
 
 type TabKind = 'ta_office_hours' | 'pair_coding';
@@ -47,6 +106,19 @@ const EMPTY_PAIR_FORM: PairFormState = {
   title: '', description: '', manager_prompt: '',
   mode: 'driver', focus: 'medium', starter_code: '', starter_code_language: 'python', allow_student_reset: true,
 };
+const EMPTY_META_FORM: MetaFormState = {
+  slug: '',
+  course_run_id: '',
+  module_id: '',
+  status: 'draft',
+  available_from: '',
+  available_until: '',
+  archived_at: '',
+  objective_references: [],
+  completion_criteria: '',
+  hidden_tests: '',
+  hidden_test_language: 'python',
+};
 
 function authHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
@@ -58,6 +130,24 @@ async function fetchExercises(kind: TabKind): Promise<Exercise[]> {
   return resp.json();
 }
 
+async function fetchCourseRuns(): Promise<CourseRun[]> {
+  const resp = await fetch('/courses', { headers: authHeaders() });
+  if (!resp.ok) throw new Error(`Failed to load course runs (${resp.status})`);
+  const data = await resp.json();
+  return Array.isArray(data) ? data : [];
+}
+
+async function fetchCourseDetail(slug: string): Promise<CourseDetail> {
+  const resp = await fetch(`/courses/${slug}`, { headers: authHeaders() });
+  if (!resp.ok) throw new Error(`Failed to load course detail (${resp.status})`);
+  return resp.json();
+}
+
+function toInputDateTime(value: string | null | undefined): string {
+  if (!value) return '';
+  return value.slice(0, 16);
+}
+
 export function ExerciseConfigView() {
   const [activeTab, setActiveTab] = useState<TabKind>('ta_office_hours');
   const [exercises, setExercises] = useState<Exercise[]>([]);
@@ -67,8 +157,17 @@ export function ExerciseConfigView() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [taForm, setTaForm] = useState<TaFormState>(EMPTY_TA_FORM);
   const [pairForm, setPairForm] = useState<PairFormState>(EMPTY_PAIR_FORM);
+  const [metaForm, setMetaForm] = useState<MetaFormState>(EMPTY_META_FORM);
+  const [courseRuns, setCourseRuns] = useState<CourseRun[]>([]);
+  const [courseDetail, setCourseDetail] = useState<CourseDetail | null>(null);
+  const [availabilityDebug, setAvailabilityDebug] = useState<Record<string, unknown> | null>(null);
+  const [debugExerciseId, setDebugExerciseId] = useState<string>('');
+  const [debugAt, setDebugAt] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Exercise | null>(null);
   const [editWarningCount, setEditWarningCount] = useState<number | null>(null);
+  const safeCourseRuns = Array.isArray(courseRuns) ? courseRuns : [];
+  const safeModules = Array.isArray(courseDetail?.modules) ? courseDetail.modules : [];
+  const safeObjectives = Array.isArray(courseDetail?.objectives) ? courseDetail.objectives : [];
 
   useEffect(() => {
     setLoading(true);
@@ -79,11 +178,48 @@ export function ExerciseConfigView() {
       .catch((e: Error) => { setError(e.message); setLoading(false); });
   }, [activeTab]);
 
+  async function loadCourseData(courseRunId?: number | null) {
+    try {
+      const runs = await fetchCourseRuns();
+      setCourseRuns(runs);
+      const selected = courseRunId
+        ? runs.find((run) => run.id === courseRunId)
+        : runs[0];
+      if (selected) {
+        const detail = await fetchCourseDetail(selected.slug);
+        setCourseDetail(detail);
+        setMetaForm((f) => ({
+          ...f,
+          course_run_id: f.course_run_id || String(selected.id),
+        }));
+      }
+    } catch {
+      setCourseRuns([]);
+      setCourseDetail(null);
+    }
+  }
+
+  async function handleCourseRunChange(runId: string) {
+    setMetaForm((f) => ({ ...f, course_run_id: runId, module_id: '', objective_references: [] }));
+    const selected = safeCourseRuns.find((run) => String(run.id) === runId);
+    if (!selected) {
+      setCourseDetail(null);
+      return;
+    }
+    try {
+      setCourseDetail(await fetchCourseDetail(selected.slug));
+    } catch (e: unknown) {
+      setError((e as Error).message);
+    }
+  }
+
   function openCreate() {
     setEditingId(null);
     setTaForm(EMPTY_TA_FORM);
     setPairForm(EMPTY_PAIR_FORM);
+    setMetaForm(EMPTY_META_FORM);
     setShowForm(true);
+    void loadCourseData();
   }
 
   function openEdit(ex: Exercise) {
@@ -107,7 +243,21 @@ export function ExerciseConfigView() {
         allow_student_reset: ex.allow_student_reset ?? true,
       });
     }
+    setMetaForm({
+      slug: ex.slug ?? '',
+      course_run_id: ex.course_run_id ? String(ex.course_run_id) : '',
+      module_id: ex.module_id ? String(ex.module_id) : '',
+      status: ex.status ?? 'draft',
+      available_from: toInputDateTime(ex.available_from),
+      available_until: toInputDateTime(ex.available_until),
+      archived_at: toInputDateTime(ex.archived_at),
+      objective_references: ex.objective_references ?? [],
+      completion_criteria: ex.completion_criteria ?? '',
+      hidden_tests: ex.hidden_tests ?? '',
+      hidden_test_language: ex.hidden_test_language ?? ex.starter_code_language ?? 'python',
+    });
     setShowForm(true);
+    void loadCourseData(ex.course_run_id);
   }
 
   async function handleSave() {
@@ -126,13 +276,41 @@ export function ExerciseConfigView() {
   }
 
   async function doSave() {
+    const schedule = {
+      slug: metaForm.slug || null,
+      course_run_id: metaForm.course_run_id ? Number(metaForm.course_run_id) : null,
+      module_id: metaForm.module_id ? Number(metaForm.module_id) : null,
+      status: metaForm.status,
+      available_from: metaForm.available_from || null,
+      available_until: metaForm.available_until || null,
+      archived_at: metaForm.archived_at || null,
+      objective_references: metaForm.objective_references,
+      completion_criteria: metaForm.completion_criteria || null,
+    };
     const shared = activeTab === 'ta_office_hours'
-      ? { kind: activeTab, title: taForm.title, description: null, topics: taForm.topics.filter(Boolean).join('\n---\n') || null, manager_prompt: taForm.manager_prompt || null, allow_student_reset: taForm.allow_student_reset }
-      : { kind: activeTab, title: pairForm.title, description: pairForm.description || null, manager_prompt: pairForm.manager_prompt || null, mode: pairForm.mode, focus: pairForm.focus, starter_code: pairForm.starter_code || null, starter_code_language: pairForm.starter_code_language, allow_student_reset: pairForm.allow_student_reset };
+      ? { kind: activeTab, title: taForm.title, description: null, topics: taForm.topics.filter(Boolean).join('\n---\n') || null, manager_prompt: taForm.manager_prompt || null, allow_student_reset: taForm.allow_student_reset, ...schedule }
+      : {
+          kind: activeTab,
+          title: pairForm.title,
+          description: pairForm.description || null,
+          manager_prompt: pairForm.manager_prompt || null,
+          mode: pairForm.mode,
+          focus: pairForm.focus,
+          starter_code: pairForm.starter_code || null,
+          starter_code_language: pairForm.starter_code_language,
+          allow_student_reset: pairForm.allow_student_reset,
+          ...schedule,
+          hidden_tests: metaForm.hidden_tests || null,
+          hidden_test_language: metaForm.hidden_tests ? metaForm.hidden_test_language : null,
+        };
 
     const url = editingId === null ? '/exercises' : `/exercises/${editingId}`;
     const method = editingId === null ? 'POST' : 'PUT';
     const resp = await fetch(url, { method, headers: authHeaders(), body: JSON.stringify(shared) });
+    if (!resp) {
+      setError('Save failed');
+      return;
+    }
     if (!resp.ok) {
       setError(`Save failed (${resp.status})`);
       return;
@@ -189,6 +367,52 @@ export function ExerciseConfigView() {
     }
   }
 
+  function toggleObjective(objective: CourseObjective, checked: boolean) {
+    setMetaForm((f) => {
+      if (!checked) {
+        return {
+          ...f,
+          objective_references: f.objective_references.filter((ref) => ref.objective_slug !== objective.slug),
+        };
+      }
+      if (f.objective_references.some((ref) => ref.objective_slug === objective.slug)) return f;
+      const suggested = objective.success_criteria
+        ? objective.success_criteria.split('\n').map((item) => item.trim()).filter(Boolean)
+        : [];
+      return {
+        ...f,
+        objective_references: [
+          ...f.objective_references,
+          { objective_slug: objective.slug, success_criteria: suggested },
+        ],
+      };
+    });
+  }
+
+  function updateObjectiveCriteria(objectiveSlug: string, text: string) {
+    setMetaForm((f) => ({
+      ...f,
+      objective_references: f.objective_references.map((ref) => (
+        ref.objective_slug === objectiveSlug
+          ? { ...ref, success_criteria: text.split('\n').map((item) => item.trim()).filter(Boolean) }
+          : ref
+      )),
+    }));
+  }
+
+  async function loadAvailabilityDebug() {
+    if (!debugExerciseId) return;
+    const qs = debugAt ? `?at=${encodeURIComponent(debugAt)}` : '';
+    const resp = await fetch(`/exercises/${debugExerciseId}/debug/availability${qs}`, {
+      headers: authHeaders(),
+    });
+    if (!resp.ok) {
+      setError(`Availability debug failed (${resp.status})`);
+      return;
+    }
+    setAvailabilityDebug(await resp.json() as Record<string, unknown>);
+  }
+
   if (loading) return <div>Loading…</div>;
 
   return (
@@ -224,6 +448,87 @@ export function ExerciseConfigView() {
         {showForm && (
           <form className="exercise-form" onSubmit={(e) => { e.preventDefault(); handleSave(); }}>
             <h2>{editingId === null ? 'New exercise' : 'Edit exercise'}</h2>
+
+            <section className="form-section" aria-label="Schedule and objectives">
+              <div className="form-grid">
+                <label>
+                  Slug
+                  <input value={metaForm.slug} onChange={(e) => setMetaForm((f) => ({ ...f, slug: e.target.value }))} placeholder="week-03-tuples-practice" />
+                </label>
+                <label>
+                  Status
+                  <select value={metaForm.status} onChange={(e) => setMetaForm((f) => ({ ...f, status: e.target.value }))}>
+                    <option value="draft">Draft</option>
+                    <option value="scheduled">Scheduled</option>
+                    <option value="available">Available</option>
+                    <option value="archived">Archived</option>
+                  </select>
+                </label>
+                <label>
+                  Course run
+                  <select value={metaForm.course_run_id} onChange={(e) => handleCourseRunChange(e.target.value)}>
+                    <option value="">None</option>
+                    {safeCourseRuns.map((run) => (
+                      <option key={run.id} value={run.id}>{run.title}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Module
+                  <select value={metaForm.module_id} onChange={(e) => setMetaForm((f) => ({ ...f, module_id: e.target.value }))}>
+                    <option value="">None</option>
+                    {safeModules.map((module) => (
+                      <option key={module.id} value={module.id}>{module.title}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Available from
+                  <input type="datetime-local" value={metaForm.available_from} onChange={(e) => setMetaForm((f) => ({ ...f, available_from: e.target.value }))} />
+                </label>
+                <label>
+                  Available until
+                  <input type="datetime-local" value={metaForm.available_until} onChange={(e) => setMetaForm((f) => ({ ...f, available_until: e.target.value }))} />
+                </label>
+              </div>
+              {metaForm.status === 'archived' && (
+                <label>
+                  Archived at
+                  <input type="datetime-local" value={metaForm.archived_at} onChange={(e) => setMetaForm((f) => ({ ...f, archived_at: e.target.value }))} />
+                </label>
+              )}
+              <label>
+                Completion criteria
+                <textarea value={metaForm.completion_criteria} onChange={(e) => setMetaForm((f) => ({ ...f, completion_criteria: e.target.value }))} />
+              </label>
+              <div className="objectives-field">
+                <span className="topics-field__label">Approved objectives</span>
+                {safeObjectives.length ? safeObjectives.map((objective) => {
+                  const ref = metaForm.objective_references.find((item) => item.objective_slug === objective.slug);
+                  return (
+                    <div key={objective.slug} className="objective-link-row">
+                      <label className="checkbox-label">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(ref)}
+                          onChange={(e) => toggleObjective(objective, e.target.checked)}
+                        />
+                        {objective.label}
+                      </label>
+                      {ref && (
+                        <label>
+                          Success criteria for {objective.label}
+                          <textarea
+                            value={ref.success_criteria.join('\n')}
+                            onChange={(e) => updateObjectiveCriteria(objective.slug, e.target.value)}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  );
+                }) : <p className="exercise-card__meta">No approved objectives loaded.</p>}
+              </div>
+            </section>
 
             {activeTab === 'ta_office_hours' ? (
               <>
@@ -340,6 +645,17 @@ export function ExerciseConfigView() {
                   <span className="label-header">Manager prompt <HelpIcon text="Optional guidance for the AI pair coder. Define what a complete solution looks like. Exercise-specific instructions only." /></span>
                   <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
+                <label>
+                  <span className="label-header">Hidden tests <HelpIcon text="Private functional checks for pair coding. Students never see these, and they are stored separately from starter code." /></span>
+                  <textarea value={metaForm.hidden_tests} onChange={(e) => setMetaForm((f) => ({ ...f, hidden_tests: e.target.value }))} placeholder="Private tests, not starter code" />
+                </label>
+                <label>
+                  Hidden test language
+                  <select value={metaForm.hidden_test_language} onChange={(e) => setMetaForm((f) => ({ ...f, hidden_test_language: e.target.value }))}>
+                    <option value="python">Python</option>
+                    <option value="bash">Bash</option>
+                  </select>
+                </label>
                 <label className="checkbox-label">
                   <input
                     type="checkbox"
@@ -401,8 +717,25 @@ export function ExerciseConfigView() {
                 <div className="exercise-card__header">
                   <h3>{ex.title}</h3>
                   {ex.is_active && <span className="badge badge--active">Active</span>}
+                  <span className="badge">{ex.status ?? 'draft'}</span>
                 </div>
                 {ex.description && <p>{ex.description}</p>}
+                {(ex.available_from || ex.available_until) && (
+                  <p className="exercise-card__meta">
+                    Availability: {ex.available_from ?? 'now'} to {ex.available_until ?? 'open'}
+                  </p>
+                )}
+                {ex.completion_criteria && (
+                  <p className="exercise-card__meta">Completion: {ex.completion_criteria}</p>
+                )}
+                {ex.objective_references?.length > 0 && (
+                  <p className="exercise-card__meta">
+                    Objectives: {ex.objective_references.map((ref) => ref.objective_slug).join(', ')}
+                  </p>
+                )}
+                {activeTab === 'pair_coding' && ex.hidden_tests && (
+                  <p className="exercise-card__meta">Hidden tests: private checks saved</p>
+                )}
                 {activeTab === 'ta_office_hours' && ex.persona_names && (
                   <p className="exercise-card__meta">Personas: {ex.persona_names.split('\n').filter(Boolean).join(', ')}</p>
                 )}
@@ -422,6 +755,37 @@ export function ExerciseConfigView() {
               </li>
             ))}
           </ul>
+        )}
+
+        {exercises.length > 0 && (
+          <section className="availability-debug-panel">
+            <h2>Availability Debug</h2>
+            <div className="form-grid">
+              <label>
+                Exercise
+                <select value={debugExerciseId} onChange={(e) => setDebugExerciseId(e.target.value)}>
+                  <option value="">Select exercise</option>
+                  {exercises.map((ex) => (
+                    <option key={ex.id} value={ex.id}>#{ex.id} - {ex.title}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Datetime
+                <input type="datetime-local" value={debugAt} onChange={(e) => setDebugAt(e.target.value)} />
+              </label>
+            </div>
+            <button className="btn-secondary btn-sm" type="button" onClick={loadAvailabilityDebug}>Check availability</button>
+            {availabilityDebug && (
+              <dl className="debug-details">
+                <div><dt>Status</dt><dd>{String(availabilityDebug.visible ? 'visible' : 'hidden')}</dd></div>
+                <div><dt>Reason</dt><dd>{String(availabilityDebug.reason)}</dd></div>
+                <div><dt>Objectives</dt><dd>{JSON.stringify(availabilityDebug.objective_references ?? [])}</dd></div>
+                <div><dt>Completion criteria</dt><dd>{String(availabilityDebug.completion_criteria ?? '')}</dd></div>
+                <div><dt>Hidden tests</dt><dd>{String(availabilityDebug.hidden_tests_present ? 'present' : 'none')}</dd></div>
+              </dl>
+            )}
+          </section>
         )}
       </main>
     </div>

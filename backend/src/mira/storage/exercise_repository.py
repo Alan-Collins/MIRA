@@ -179,6 +179,11 @@ class ExerciseRepository:
         persona_names: str | None = None,
         created_by_user_id: str,
         target_user_id: str,
+        objective_ids_json: str = "[]",
+        objective_success_criteria_json: str = "{}",
+        completion_criteria: str | None = None,
+        hidden_tests: str | None = None,
+        hidden_test_language: str | None = None,
     ) -> Exercise:
         """Create an exercise scoped to a specific user (always active)."""
         if persona_names is None:
@@ -186,12 +191,18 @@ class ExerciseRepository:
         now = _now_iso()
         async with self._conn.execute(
             "INSERT INTO exercises"
-            " (kind, title, description, manager_prompt, topics, is_active, created_at, updated_at,"
+            " (kind, title, description, manager_prompt, topics, is_active, status,"
+            "  objective_ids_json, objective_success_criteria_json, completion_criteria,"
+            "  hidden_tests, hidden_test_language, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, persona_names,"
             "  created_by_user_id, target_user_id)"
-            " VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (kind, title, description, manager_prompt, topics, now, now, mode, focus,
-             starter_code, starter_code_language, persona_names, created_by_user_id, target_user_id),
+            " VALUES (?, ?, ?, ?, ?, 1, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                kind, title, description, manager_prompt, topics, objective_ids_json,
+                objective_success_criteria_json, completion_criteria, hidden_tests,
+                hidden_test_language, now, now, mode, focus, starter_code,
+                starter_code_language, persona_names, created_by_user_id, target_user_id,
+            ),
         ) as cur:
             row_id = cur.lastrowid
         await self._conn.commit()
@@ -284,6 +295,26 @@ class ExerciseRepository:
                 rows = await cur.fetchall()
         return [_row_to_exercise(r) for r in rows]
 
+    async def list_available_by_kind(
+        self,
+        kind: str,
+        *,
+        now: datetime,
+        user_id: str | None = None,
+    ) -> list[Exercise]:
+        """Return exercises currently visible through scheduled availability."""
+        exercises = await self._list_for_availability(kind, user_id=user_id)
+        return [
+            exercise for exercise in exercises
+            if is_window_visible(
+                status=exercise.status,
+                available_from=exercise.available_from,
+                available_until=exercise.available_until,
+                archived_at=exercise.archived_at,
+                now=now,
+            )[0]
+        ]
+
     async def list_visibility_by_kind(
         self,
         kind: str,
@@ -291,7 +322,7 @@ class ExerciseRepository:
         now: datetime,
         user_id: str | None = None,
     ) -> list[ExerciseVisibilityRecord]:
-        exercises = await self._list_active_by_kind_without_window(kind, user_id=user_id)
+        exercises = await self._list_for_availability(kind, user_id=user_id)
         return [
             ExerciseVisibilityRecord(
                 exercise=exercise,
@@ -325,6 +356,29 @@ class ExerciseRepository:
             async with self._conn.execute(
                 f"SELECT {_SELECT_COLS} FROM exercises"
                 " WHERE kind = ? AND is_active = 1 AND target_user_id IS NULL ORDER BY id",
+                (kind,),
+            ) as cur:
+                rows = await cur.fetchall()
+        return [_row_to_exercise(r) for r in rows]
+
+    async def _list_for_availability(
+        self,
+        kind: str,
+        user_id: str | None = None,
+    ) -> list[Exercise]:
+        if user_id is not None:
+            async with self._conn.execute(
+                f"SELECT {_SELECT_COLS} FROM exercises"
+                " WHERE kind = ?"
+                " AND (target_user_id IS NULL OR (target_user_id = ? AND is_active = 1))"
+                " ORDER BY target_user_id IS NOT NULL, id",
+                (kind, user_id),
+            ) as cur:
+                rows = await cur.fetchall()
+        else:
+            async with self._conn.execute(
+                f"SELECT {_SELECT_COLS} FROM exercises"
+                " WHERE kind = ? AND target_user_id IS NULL ORDER BY id",
                 (kind,),
             ) as cur:
                 rows = await cur.fetchall()

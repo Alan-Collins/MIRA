@@ -2,18 +2,79 @@
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
+from ..course.visibility import is_window_visible
 from ..storage.exercise_repository import Exercise
 from .service import screen_exercise_content
 from .utils import assign_persona_names as _assign_persona_names
 
 router = APIRouter(prefix="/exercises")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_at(at: str | None) -> datetime:
+    if not at:
+        return _now()
+    try:
+        parsed = datetime.fromisoformat(at.replace(" ", "+"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid datetime for 'at'") from exc
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+class ObjectiveReference(BaseModel):
+    objective_slug: str
+    success_criteria: list[str] = Field(default_factory=list)
+
+
+def _references_to_storage(refs: list[ObjectiveReference] | None) -> tuple[str, str]:
+    if refs is None:
+        return "[]", "{}"
+    slugs = [ref.objective_slug for ref in refs if ref.objective_slug.strip()]
+    criteria = {
+        ref.objective_slug: ref.success_criteria
+        for ref in refs
+        if ref.objective_slug.strip()
+    }
+    return (
+        json.dumps(slugs, separators=(",", ":")),
+        json.dumps(criteria, separators=(",", ":"), sort_keys=True),
+    )
+
+
+def _references_from_exercise(ex: Exercise) -> list[ObjectiveReference]:
+    try:
+        slugs = json.loads(ex.objective_ids_json or "[]")
+    except json.JSONDecodeError:
+        slugs = []
+    try:
+        criteria = json.loads(ex.objective_success_criteria_json or "{}")
+    except json.JSONDecodeError:
+        criteria = {}
+    if not isinstance(slugs, list):
+        slugs = []
+    if not isinstance(criteria, dict):
+        criteria = {}
+    return [
+        ObjectiveReference(
+            objective_slug=str(slug),
+            success_criteria=list(criteria.get(str(slug), [])),
+        )
+        for slug in slugs
+    ]
 
 
 class ExerciseResponse(BaseModel):
@@ -34,6 +95,18 @@ class ExerciseResponse(BaseModel):
     persona_names: str | None = None
     created_by_user_id: str | None = None
     target_user_id: str | None = None
+    exercise_uid: str | None = None
+    slug: str | None = None
+    course_run_id: int | None = None
+    module_id: int | None = None
+    status: str = "draft"
+    available_from: str | None = None
+    available_until: str | None = None
+    archived_at: str | None = None
+    objective_references: list[ObjectiveReference] = Field(default_factory=list)
+    completion_criteria: str | None = None
+    hidden_tests: str | None = None
+    hidden_test_language: str | None = None
 
     @classmethod
     def from_exercise(cls, ex: Exercise) -> "ExerciseResponse":
@@ -55,6 +128,76 @@ class ExerciseResponse(BaseModel):
             persona_names=ex.persona_names,
             created_by_user_id=ex.created_by_user_id,
             target_user_id=ex.target_user_id,
+            exercise_uid=ex.exercise_uid,
+            slug=ex.slug,
+            course_run_id=ex.course_run_id,
+            module_id=ex.module_id,
+            status=ex.status,
+            available_from=ex.available_from,
+            available_until=ex.available_until,
+            archived_at=ex.archived_at,
+            objective_references=_references_from_exercise(ex),
+            completion_criteria=ex.completion_criteria,
+            hidden_tests=ex.hidden_tests,
+            hidden_test_language=ex.hidden_test_language,
+        )
+
+
+class StudentExerciseResponse(BaseModel):
+    id: int
+    kind: str
+    title: str
+    description: str | None
+    topics: str | None
+    is_active: bool
+    created_at: str
+    updated_at: str
+    mode: str | None = None
+    focus: str | None = None
+    starter_code: str | None = None
+    starter_code_language: str | None = None
+    allow_student_reset: bool = True
+    persona_names: str | None = None
+    created_by_user_id: str | None = None
+    target_user_id: str | None = None
+    slug: str | None = None
+    course_run_id: int | None = None
+    module_id: int | None = None
+    status: str = "draft"
+    available_from: str | None = None
+    available_until: str | None = None
+    archived_at: str | None = None
+    objective_references: list[ObjectiveReference] = Field(default_factory=list)
+    completion_criteria: str | None = None
+
+    @classmethod
+    def from_exercise(cls, ex: Exercise) -> "StudentExerciseResponse":
+        return cls(
+            id=ex.id,
+            kind=ex.kind,
+            title=ex.title,
+            description=ex.description,
+            topics=ex.topics,
+            is_active=ex.is_active,
+            created_at=ex.created_at,
+            updated_at=ex.updated_at,
+            mode=ex.mode,
+            focus=ex.focus,
+            starter_code=ex.starter_code,
+            starter_code_language=ex.starter_code_language,
+            allow_student_reset=ex.allow_student_reset,
+            persona_names=ex.persona_names,
+            created_by_user_id=ex.created_by_user_id,
+            target_user_id=ex.target_user_id,
+            slug=ex.slug,
+            course_run_id=ex.course_run_id,
+            module_id=ex.module_id,
+            status=ex.status,
+            available_from=ex.available_from,
+            available_until=ex.available_until,
+            archived_at=ex.archived_at,
+            objective_references=_references_from_exercise(ex),
+            completion_criteria=ex.completion_criteria,
         )
 
 
@@ -89,6 +232,17 @@ class CreateExerciseRequest(BaseModel):
     starter_code: Annotated[str | None, Field(max_length=32000)] = None
     starter_code_language: str | None = None
     allow_student_reset: bool = True
+    slug: str | None = None
+    course_run_id: int | None = None
+    module_id: int | None = None
+    status: str = "draft"
+    available_from: str | None = None
+    available_until: str | None = None
+    archived_at: str | None = None
+    objective_references: list[ObjectiveReference] = Field(default_factory=list)
+    completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
+    hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
+    hidden_test_language: str | None = None
 
 
 class UpdateExerciseRequest(BaseModel):
@@ -101,6 +255,17 @@ class UpdateExerciseRequest(BaseModel):
     starter_code: Annotated[str | None, Field(max_length=32000)] = None
     starter_code_language: str | None = None
     allow_student_reset: bool | None = None
+    slug: str | None = None
+    course_run_id: int | None = None
+    module_id: int | None = None
+    status: str | None = None
+    available_from: str | None = None
+    available_until: str | None = None
+    archived_at: str | None = None
+    objective_references: list[ObjectiveReference] | None = None
+    completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
+    hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
+    hidden_test_language: str | None = None
 
 
 def _exercise_repo(request: Request):
@@ -123,15 +288,16 @@ def _prompt_loader(request: Request):
     return request.app.state.prompt_loader
 
 
-@router.get("/active-list", response_model=list[ExerciseResponse])
+@router.get("/active-list", response_model=list[StudentExerciseResponse])
 async def list_active_exercises(
     kind: str,
     request: Request,
+    at: Annotated[str | None, Query()] = None,
     user: User = Depends(require_auth),
-) -> list[ExerciseResponse]:
+) -> list[StudentExerciseResponse]:
     repo = _exercise_repo(request)
-    exercises = await repo.list_active_by_kind(kind, user_id=user.username)
-    return [ExerciseResponse.from_exercise(ex) for ex in exercises]
+    exercises = await repo.list_available_by_kind(kind, user_id=user.username, now=_parse_at(at))
+    return [StudentExerciseResponse.from_exercise(ex) for ex in exercises]
 
 
 @router.get("/custom-report", response_model=list[CustomExerciseReportItem])
@@ -181,6 +347,9 @@ async def create_exercise(
             detail=f"Exercise prompt was flagged as potentially unsafe: {reason}. Please rephrase.",
         )
     repo = _exercise_repo(request)
+    objective_ids_json, objective_success_criteria_json = _references_to_storage(
+        body.objective_references
+    )
     ex = await repo.create(
         kind=body.kind,
         title=body.title,
@@ -193,6 +362,18 @@ async def create_exercise(
         starter_code_language=body.starter_code_language,
         allow_student_reset=body.allow_student_reset,
         persona_names=_assign_persona_names(body.topics),
+        slug=body.slug,
+        course_run_id=body.course_run_id,
+        module_id=body.module_id,
+        status=body.status,
+        available_from=body.available_from,
+        available_until=body.available_until,
+        archived_at=body.archived_at,
+        objective_ids_json=objective_ids_json,
+        objective_success_criteria_json=objective_success_criteria_json,
+        completion_criteria=body.completion_criteria,
+        hidden_tests=body.hidden_tests,
+        hidden_test_language=body.hidden_test_language,
     )
     return ExerciseResponse.from_exercise(ex)
 
@@ -239,6 +420,12 @@ async def update_exercise(
     _user: User = Depends(require_role("manager")),
 ) -> ExerciseResponse:
     fields = body.model_dump(exclude_unset=True)
+    if "objective_references" in fields:
+        refs = body.objective_references
+        objective_ids_json, objective_success_criteria_json = _references_to_storage(refs)
+        fields["objective_ids_json"] = objective_ids_json
+        fields["objective_success_criteria_json"] = objective_success_criteria_json
+        fields.pop("objective_references", None)
     if "manager_prompt" in fields:
         is_safe, reason = await screen_exercise_content(
             _llm_client(request), _prompt_loader(request), fields["manager_prompt"]
@@ -262,6 +449,43 @@ async def update_exercise(
     chat_service = _chat_service(request)
     await chat_service.notify_exercise_reset(exercise_id)
     return ExerciseResponse.from_exercise(ex)
+
+
+@router.get("/{exercise_id}/debug/availability")
+async def debug_exercise_availability(
+    exercise_id: int,
+    request: Request,
+    at: Annotated[str | None, Query()] = None,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    repo = _exercise_repo(request)
+    exercise = await repo.get(exercise_id)
+    if exercise is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    at_dt = _parse_at(at)
+    visible, reason = is_window_visible(
+        status=exercise.status,
+        available_from=exercise.available_from,
+        available_until=exercise.available_until,
+        archived_at=exercise.archived_at,
+        now=at_dt,
+    )
+    return {
+        "exercise_id": exercise.id,
+        "at": at_dt.isoformat(),
+        "visible": visible,
+        "reason": reason,
+        "status": exercise.status,
+        "available_from": exercise.available_from,
+        "available_until": exercise.available_until,
+        "archived_at": exercise.archived_at,
+        "objective_references": [
+            item.model_dump() for item in _references_from_exercise(exercise)
+        ],
+        "completion_criteria": exercise.completion_criteria,
+        "hidden_tests_present": bool(exercise.hidden_tests),
+        "hidden_test_language": exercise.hidden_test_language,
+    }
 
 
 @router.delete("/{exercise_id}", status_code=204)
@@ -288,6 +512,7 @@ async def activate_exercise(
     if existing is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
     await repo.activate(exercise_id)
+    await repo.update(exercise_id, status="available", archived_at=None)
     ex = await repo.get(exercise_id)
     assert ex is not None
     return ExerciseResponse.from_exercise(ex)
@@ -318,5 +543,5 @@ async def deactivate_exercise(
     existing = await repo.get(exercise_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
-    ex = await repo.update(exercise_id, is_active=False)
+    ex = await repo.update(exercise_id, is_active=False, status="draft")
     return ExerciseResponse.from_exercise(ex)
