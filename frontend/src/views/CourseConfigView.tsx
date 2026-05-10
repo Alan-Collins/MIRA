@@ -1,0 +1,515 @@
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { getToken } from '../lib/auth';
+import { navigate } from '../lib/navigate';
+
+type CourseRun = {
+  id: number;
+  run_uid: string;
+  template_id: number | null;
+  slug: string;
+  title: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  timezone: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type CourseModule = {
+  id: number;
+  module_uid: string;
+  course_run_id: number;
+  slug: string;
+  title: string;
+  position: number;
+  starts_at: string | null;
+  ends_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type CourseMaterial = {
+  id: number;
+  material_uid: string;
+  course_run_id: number;
+  module_id: number | null;
+  slug: string;
+  title: string;
+  content_type: 'markdown' | 'text';
+  body: string;
+  status: string;
+  available_from: string | null;
+  available_until: string | null;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type CourseAssignment = {
+  id: number;
+  assignment_uid: string;
+  course_run_id: number;
+  module_id: number | null;
+  slug: string;
+  title: string;
+  prompt_body: string;
+  solution_body: string | null;
+  status: string;
+  release_at: string | null;
+  due_at: string | null;
+  solution_visible_from: string | null;
+  pre_due_help_policy: string;
+  post_due_help_policy: string;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type CourseObjective = {
+  id: number;
+  objective_uid: string;
+  course_run_id: number;
+  module_id: number | null;
+  slug: string;
+  label: string;
+  description: string | null;
+  success_criteria: string | null;
+  source: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type CourseDetail = {
+  run: CourseRun;
+  modules: CourseModule[];
+  materials: CourseMaterial[];
+  assignments: CourseAssignment[];
+  objectives: CourseObjective[];
+};
+
+type DebugItem<T> = {
+  record: T;
+  visible: boolean;
+  reason: string;
+  solution_visible?: boolean;
+  solution_locked_reason?: string | null;
+};
+
+type DebugVisibility = {
+  at: string;
+  materials: DebugItem<Partial<CourseMaterial>>[];
+  assignments: DebugItem<Partial<CourseAssignment>>[];
+};
+
+const EMPTY_COURSE = { slug: '', title: '', starts_at: '', ends_at: '', timezone: 'America/New_York' };
+const EMPTY_MODULE = { slug: '', title: '', position: 0, starts_at: '', ends_at: '' };
+const EMPTY_MATERIAL = {
+  module_id: '',
+  slug: '',
+  title: '',
+  content_type: 'markdown' as 'markdown' | 'text',
+  body: '',
+  status: 'available',
+  available_from: '',
+  available_until: '',
+};
+const EMPTY_ASSIGNMENT = {
+  module_id: '',
+  slug: '',
+  title: '',
+  prompt_body: '',
+  solution_body: '',
+  status: 'available',
+  release_at: '',
+  due_at: '',
+  solution_visible_from: '',
+  pre_due_help_policy: '',
+  post_due_help_policy: '',
+};
+const EMPTY_OBJECTIVE = {
+  module_id: '',
+  slug: '',
+  label: '',
+  description: '',
+  success_criteria: '',
+};
+
+function authHeaders(): Record<string, string> {
+  return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
+}
+
+function jsonBody<T extends Record<string, unknown>>(value: T): string {
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    cleaned[key] = raw === '' ? null : raw;
+  }
+  return JSON.stringify(cleaned);
+}
+
+async function fetchCourses(): Promise<CourseRun[]> {
+  const resp = await fetch('/courses', { headers: authHeaders() });
+  if (!resp.ok) throw new Error(`Failed to load courses (${resp.status})`);
+  return resp.json();
+}
+
+async function fetchCourse(slug: string): Promise<CourseDetail> {
+  const resp = await fetch(`/courses/${slug}`, { headers: authHeaders() });
+  if (!resp.ok) throw new Error(`Failed to load course (${resp.status})`);
+  return resp.json();
+}
+
+function FieldId({ label, value }: { label: string; value: string | number | null }) {
+  return <span className="course-id">{label}: {value ?? 'none'}</span>;
+}
+
+export function CourseConfigView() {
+  const [courses, setCourses] = useState<CourseRun[]>([]);
+  const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
+  const [detail, setDetail] = useState<CourseDetail | null>(null);
+  const [courseForm, setCourseForm] = useState(EMPTY_COURSE);
+  const [moduleForm, setModuleForm] = useState(EMPTY_MODULE);
+  const [materialForm, setMaterialForm] = useState(EMPTY_MATERIAL);
+  const [assignmentForm, setAssignmentForm] = useState(EMPTY_ASSIGNMENT);
+  const [objectiveForm, setObjectiveForm] = useState(EMPTY_OBJECTIVE);
+  const [editingObjective, setEditingObjective] = useState<CourseObjective | null>(null);
+  const [debugAt, setDebugAt] = useState('2026-05-10T12:00:00+00:00');
+  const [debug, setDebug] = useState<DebugVisibility | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    loadCourses();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedSlug) {
+      setDetail(null);
+      return;
+    }
+    loadDetail(selectedSlug);
+  }, [selectedSlug]);
+
+  async function loadCourses(preferredSlug?: string) {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchCourses();
+      setCourses(data);
+      const nextSlug = preferredSlug ?? selectedSlug ?? data[0]?.slug ?? null;
+      setSelectedSlug(nextSlug);
+      if (!nextSlug) setDetail(null);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadDetail(slug: string) {
+    try {
+      setDetail(await fetchCourse(slug));
+    } catch (e) {
+      setError((e as Error).message);
+      setDetail(null);
+    }
+  }
+
+  async function submitCourse(e: FormEvent) {
+    e.preventDefault();
+    const resp = await fetch('/courses', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: jsonBody(courseForm),
+    });
+    if (!resp.ok) {
+      setError(`Create course failed (${resp.status})`);
+      return;
+    }
+    const created: CourseRun = await resp.json();
+    setCourseForm(EMPTY_COURSE);
+    await loadCourses(created.slug);
+  }
+
+  async function submitModule(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedSlug) return;
+    const resp = await fetch(`/courses/${selectedSlug}/modules`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: jsonBody(moduleForm),
+    });
+    if (!resp.ok) {
+      setError(`Add module failed (${resp.status})`);
+      return;
+    }
+    setModuleForm(EMPTY_MODULE);
+    await loadDetail(selectedSlug);
+  }
+
+  async function submitMaterial(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedSlug) return;
+    const resp = await fetch(`/courses/${selectedSlug}/materials`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: jsonBody({
+        ...materialForm,
+        module_id: materialForm.module_id ? Number(materialForm.module_id) : '',
+      }),
+    });
+    if (!resp.ok) {
+      setError(`Add material failed (${resp.status})`);
+      return;
+    }
+    setMaterialForm(EMPTY_MATERIAL);
+    await loadDetail(selectedSlug);
+  }
+
+  async function submitAssignment(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedSlug) return;
+    const resp = await fetch(`/courses/${selectedSlug}/assignments`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: jsonBody({
+        ...assignmentForm,
+        module_id: assignmentForm.module_id ? Number(assignmentForm.module_id) : '',
+      }),
+    });
+    if (!resp.ok) {
+      setError(`Add assignment failed (${resp.status})`);
+      return;
+    }
+    setAssignmentForm(EMPTY_ASSIGNMENT);
+    await loadDetail(selectedSlug);
+  }
+
+  async function submitObjective(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedSlug) return;
+    const resp = await fetch(`/courses/${selectedSlug}/objectives`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: jsonBody({
+        ...objectiveForm,
+        module_id: objectiveForm.module_id ? Number(objectiveForm.module_id) : '',
+      }),
+    });
+    if (!resp.ok) {
+      setError(`Add objective failed (${resp.status})`);
+      return;
+    }
+    setObjectiveForm(EMPTY_OBJECTIVE);
+    await loadDetail(selectedSlug);
+  }
+
+  async function saveObjective() {
+    if (!selectedSlug || !editingObjective) return;
+    const resp = await fetch(`/courses/${selectedSlug}/objectives/${editingObjective.id}`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: jsonBody({
+        module_id: editingObjective.module_id ?? '',
+        slug: editingObjective.slug,
+        label: editingObjective.label,
+        description: editingObjective.description ?? '',
+        success_criteria: editingObjective.success_criteria ?? '',
+        source: editingObjective.source,
+        status: editingObjective.status,
+      }),
+    });
+    if (!resp.ok) {
+      setError(`Save objective failed (${resp.status})`);
+      return;
+    }
+    setEditingObjective(null);
+    await loadDetail(selectedSlug);
+  }
+
+  async function refreshVisibility() {
+    if (!selectedSlug) return;
+    const resp = await fetch(
+      `/courses/${selectedSlug}/debug/visibility?at=${encodeURIComponent(debugAt)}`,
+      { headers: authHeaders() },
+    );
+    if (!resp.ok) {
+      setError(`Visibility preview failed (${resp.status})`);
+      return;
+    }
+    setDebug(await resp.json());
+  }
+
+  async function handleMaterialFile(file: File | undefined) {
+    if (!file) return;
+    const body = typeof file.text === 'function'
+      ? await file.text()
+      : await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ''));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(file);
+      });
+    setMaterialForm((f) => ({ ...f, body, content_type: file.name.endsWith('.md') ? 'markdown' : 'text' }));
+  }
+
+  const modules = detail?.modules ?? [];
+
+  return (
+    <div className="course-config-view">
+      <header>
+        <h1>Course Configuration</h1>
+        <button className="btn-secondary" onClick={() => navigate('manager-home')}>Back</button>
+      </header>
+      <main>
+        {error && <p className="error-message">{error}</p>}
+        {loading && <p>Loading…</p>}
+
+        <section className="course-config-layout">
+          <aside className="course-sidebar">
+            <form className="course-panel" onSubmit={submitCourse}>
+              <h2>Course runs</h2>
+              <label>
+                Course slug
+                <input value={courseForm.slug} onChange={(e) => setCourseForm((f) => ({ ...f, slug: e.target.value }))} required />
+              </label>
+              <label>
+                Course title
+                <input value={courseForm.title} onChange={(e) => setCourseForm((f) => ({ ...f, title: e.target.value }))} required />
+              </label>
+              <label>
+                Timezone
+                <input value={courseForm.timezone} onChange={(e) => setCourseForm((f) => ({ ...f, timezone: e.target.value }))} />
+              </label>
+              <button className="btn-primary" type="submit">Create course</button>
+            </form>
+
+            <div className="course-list" aria-label="Course runs">
+              {courses.map((course) => (
+                <button
+                  key={course.slug}
+                  type="button"
+                  className={course.slug === selectedSlug ? 'course-list__item course-list__item--active' : 'course-list__item'}
+                  onClick={() => setSelectedSlug(course.slug)}
+                >
+                  <strong>{course.title}</strong>
+                  <FieldId label="slug" value={course.slug} />
+                  <FieldId label="id" value={course.id} />
+                </button>
+              ))}
+              {courses.length === 0 && <p className="empty-state">No course runs yet.</p>}
+            </div>
+          </aside>
+
+          <div className="course-workspace">
+            {detail && (
+              <>
+                <section className="course-summary">
+                  <div>
+                    <h2>{detail.run.title}</h2>
+                    <FieldId label="slug" value={detail.run.slug} />
+                    <FieldId label="run_uid" value={detail.run.run_uid} />
+                  </div>
+                  <div className="course-summary__counts">
+                    <span>{modules.length} modules</span>
+                    <span>{detail.materials.length} materials</span>
+                    <span>{detail.assignments.length} assignments</span>
+                    <span>{detail.objectives.length} objectives</span>
+                  </div>
+                </section>
+
+                <section className="course-grid">
+                  <form className="course-panel" onSubmit={submitModule}>
+                    <h2>Modules</h2>
+                    <label>Module slug<input value={moduleForm.slug} onChange={(e) => setModuleForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
+                    <label>Module title<input value={moduleForm.title} onChange={(e) => setModuleForm((f) => ({ ...f, title: e.target.value }))} required /></label>
+                    <label>Position<input type="number" value={moduleForm.position} onChange={(e) => setModuleForm((f) => ({ ...f, position: Number(e.target.value) }))} /></label>
+                    <button className="btn-primary" type="submit">Add module</button>
+                    <div className="record-list">
+                      {modules.map((m) => <div key={m.id} className="record-row"><strong>{m.title}</strong><FieldId label="slug" value={m.slug} /><FieldId label="id" value={m.id} /></div>)}
+                    </div>
+                  </form>
+
+                  <form className="course-panel" onSubmit={submitMaterial}>
+                    <h2>Materials</h2>
+                    <label>Material slug<input value={materialForm.slug} onChange={(e) => setMaterialForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
+                    <label>Material title<input value={materialForm.title} onChange={(e) => setMaterialForm((f) => ({ ...f, title: e.target.value }))} required /></label>
+                    <label>Module<select value={materialForm.module_id} onChange={(e) => setMaterialForm((f) => ({ ...f, module_id: e.target.value }))}><option value="">None</option>{modules.map((m) => <option key={m.id} value={m.id}>{m.slug}</option>)}</select></label>
+                    <label>Content type<select value={materialForm.content_type} onChange={(e) => setMaterialForm((f) => ({ ...f, content_type: e.target.value as 'markdown' | 'text' }))}><option value="markdown">Markdown</option><option value="text">Text</option></select></label>
+                    <label>Material file<input type="file" accept=".md,.markdown,.txt,text/plain,text/markdown" onChange={(e) => handleMaterialFile(e.target.files?.[0])} /></label>
+                    <label>Material body<textarea value={materialForm.body} onChange={(e) => setMaterialForm((f) => ({ ...f, body: e.target.value }))} required /></label>
+                    <button className="btn-primary" type="submit">Add material</button>
+                    <div className="record-list">
+                      {detail.materials.map((m) => <div key={m.id} className="record-row"><strong>{m.title}</strong><FieldId label="slug" value={m.slug} /><FieldId label="id" value={m.id} /><span>{m.content_type}</span></div>)}
+                    </div>
+                  </form>
+
+                  <form className="course-panel" onSubmit={submitAssignment}>
+                    <h2>Assignments</h2>
+                    <label>Assignment slug<input value={assignmentForm.slug} onChange={(e) => setAssignmentForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
+                    <label>Assignment title<input value={assignmentForm.title} onChange={(e) => setAssignmentForm((f) => ({ ...f, title: e.target.value }))} required /></label>
+                    <label>Release at<input value={assignmentForm.release_at} onChange={(e) => setAssignmentForm((f) => ({ ...f, release_at: e.target.value }))} /></label>
+                    <label>Due at<input value={assignmentForm.due_at} onChange={(e) => setAssignmentForm((f) => ({ ...f, due_at: e.target.value }))} /></label>
+                    <label>Solution visible from<input value={assignmentForm.solution_visible_from} onChange={(e) => setAssignmentForm((f) => ({ ...f, solution_visible_from: e.target.value }))} /></label>
+                    <label>Assignment prompt<textarea value={assignmentForm.prompt_body} onChange={(e) => setAssignmentForm((f) => ({ ...f, prompt_body: e.target.value }))} required /></label>
+                    <label>Solution body<textarea value={assignmentForm.solution_body} onChange={(e) => setAssignmentForm((f) => ({ ...f, solution_body: e.target.value }))} /></label>
+                    <label>Pre-due help policy<input value={assignmentForm.pre_due_help_policy} onChange={(e) => setAssignmentForm((f) => ({ ...f, pre_due_help_policy: e.target.value }))} /></label>
+                    <label>Post-due help policy<input value={assignmentForm.post_due_help_policy} onChange={(e) => setAssignmentForm((f) => ({ ...f, post_due_help_policy: e.target.value }))} /></label>
+                    <button className="btn-primary" type="submit">Add assignment</button>
+                    <div className="record-list">
+                      {detail.assignments.map((a) => <div key={a.id} className="record-row"><strong>{a.title}</strong><FieldId label="slug" value={a.slug} /><FieldId label="id" value={a.id} /><span>solution: {a.solution_visible_from || 'locked'}</span></div>)}
+                    </div>
+                  </form>
+
+                  <form className="course-panel" onSubmit={submitObjective}>
+                    <h2>Approved objectives</h2>
+                    <label>Objective slug<input value={objectiveForm.slug} onChange={(e) => setObjectiveForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
+                    <label>Objective label<input value={objectiveForm.label} onChange={(e) => setObjectiveForm((f) => ({ ...f, label: e.target.value }))} required /></label>
+                    <label>Description<textarea value={objectiveForm.description} onChange={(e) => setObjectiveForm((f) => ({ ...f, description: e.target.value }))} /></label>
+                    <label>Success criteria<textarea value={objectiveForm.success_criteria} onChange={(e) => setObjectiveForm((f) => ({ ...f, success_criteria: e.target.value }))} /></label>
+                    <button className="btn-primary" type="submit">Add objective</button>
+                    <div className="record-list">
+                      {detail.objectives.map((o) => (
+                        editingObjective?.id === o.id ? (
+                          <div key={o.id} className="record-row record-row--edit" data-testid="objective-edit-row">
+                            <label>Objective label<input value={editingObjective.label} onChange={(e) => setEditingObjective((v) => v && { ...v, label: e.target.value })} /></label>
+                            <label>Objective slug<input value={editingObjective.slug} onChange={(e) => setEditingObjective((v) => v && { ...v, slug: e.target.value })} /></label>
+                            <button className="btn-primary" type="button" onClick={saveObjective}>Save objective</button>
+                          </div>
+                        ) : (
+                          <div key={o.id} className="record-row">
+                            <strong>{o.label}</strong>
+                            <FieldId label="slug" value={o.slug} />
+                            <FieldId label="id" value={o.id} />
+                            <button type="button" className="btn-secondary btn-sm" onClick={() => setEditingObjective(o)}>Edit objective</button>
+                          </div>
+                        )
+                      ))}
+                    </div>
+                  </form>
+                </section>
+
+                <section className="course-panel course-debug-panel">
+                  <h2>Visibility debug</h2>
+                  <div className="debug-toolbar">
+                    <label>Selected datetime<input value={debugAt} onChange={(e) => setDebugAt(e.target.value)} /></label>
+                    <button type="button" className="btn-primary" onClick={refreshVisibility}>Refresh visibility</button>
+                  </div>
+                  {debug && (
+                    <div className="debug-results">
+                      <h3>Materials</h3>
+                      {debug.materials.map((item) => <div key={item.record.slug} className="record-row"><strong>{item.record.title}</strong><FieldId label="slug" value={item.record.slug ?? null} /><span>{item.visible ? 'visible' : 'hidden'}</span><span>{item.reason}</span></div>)}
+                      <h3>Assignments</h3>
+                      {debug.assignments.map((item) => <div key={item.record.slug} className="record-row"><strong>{item.record.title}</strong><FieldId label="slug" value={item.record.slug ?? null} /><span>{item.visible ? 'visible' : 'hidden'}</span><span>{item.reason}</span><span>{item.solution_visible ? 'solution unlocked' : 'solution locked'}</span><span>{item.solution_locked_reason}</span></div>)}
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

@@ -276,6 +276,13 @@ class CourseRepository:
     async def get_module(self, module_id: int) -> CourseModule | None:
         return await self._fetch_one(f"SELECT {_MODULE_COLS} FROM course_modules WHERE id = ?", (module_id,), _module)
 
+    async def get_module_by_slug(self, course_run_id: int, slug: str) -> CourseModule | None:
+        return await self._fetch_one(
+            f"SELECT {_MODULE_COLS} FROM course_modules WHERE course_run_id = ? AND slug = ?",
+            (course_run_id, slug),
+            _module,
+        )
+
     async def list_modules(self, course_run_id: int) -> list[CourseModule]:
         return await self._fetch_all(
             f"SELECT {_MODULE_COLS} FROM course_modules WHERE course_run_id = ? ORDER BY position, slug",
@@ -338,12 +345,42 @@ class CourseRepository:
     async def get_material(self, material_id: int) -> CourseMaterial | None:
         return await self._fetch_one(f"SELECT {_MATERIAL_COLS} FROM course_materials WHERE id = ?", (material_id,), _material)
 
+    async def get_material_by_slug(self, course_run_id: int, slug: str) -> CourseMaterial | None:
+        return await self._fetch_one(
+            f"SELECT {_MATERIAL_COLS} FROM course_materials WHERE course_run_id = ? AND slug = ?",
+            (course_run_id, slug),
+            _material,
+        )
+
     async def list_materials(self, course_run_id: int) -> list[CourseMaterial]:
         return await self._fetch_all(
             f"SELECT {_MATERIAL_COLS} FROM course_materials WHERE course_run_id = ? ORDER BY slug",
             (course_run_id,),
             _material,
         )
+
+    async def update_material(self, material_id: int, **fields) -> CourseMaterial:
+        return await self._update(
+            "course_materials",
+            material_id,
+            fields,
+            {
+                "module_id",
+                "slug",
+                "title",
+                "content_type",
+                "body",
+                "status",
+                "available_from",
+                "available_until",
+                "archived_at",
+            },
+            self.get_material,
+        )
+
+    async def delete_material(self, material_id: int) -> None:
+        await self._conn.execute("DELETE FROM course_materials WHERE id = ?", (material_id,))
+        await self._conn.commit()
 
     async def create_assignment(
         self,
@@ -398,6 +435,13 @@ class CourseRepository:
     async def get_assignment(self, assignment_id: int) -> CourseAssignment | None:
         return await self._fetch_one(f"SELECT {_ASSIGNMENT_COLS} FROM course_assignments WHERE id = ?", (assignment_id,), _assignment)
 
+    async def get_assignment_by_slug(self, course_run_id: int, slug: str) -> CourseAssignment | None:
+        return await self._fetch_one(
+            f"SELECT {_ASSIGNMENT_COLS} FROM course_assignments WHERE course_run_id = ? AND slug = ?",
+            (course_run_id, slug),
+            _assignment,
+        )
+
     async def get_assignment_for_student(self, assignment_id: int, *, now: datetime) -> CourseAssignment | None:
         assignment = await self.get_assignment(assignment_id)
         if assignment is None:
@@ -412,6 +456,32 @@ class CourseRepository:
             (course_run_id,),
             _assignment,
         )
+
+    async def update_assignment(self, assignment_id: int, **fields) -> CourseAssignment:
+        return await self._update(
+            "course_assignments",
+            assignment_id,
+            fields,
+            {
+                "module_id",
+                "slug",
+                "title",
+                "prompt_body",
+                "solution_body",
+                "status",
+                "release_at",
+                "due_at",
+                "solution_visible_from",
+                "pre_due_help_policy",
+                "post_due_help_policy",
+                "archived_at",
+            },
+            self.get_assignment,
+        )
+
+    async def delete_assignment(self, assignment_id: int) -> None:
+        await self._conn.execute("DELETE FROM course_assignments WHERE id = ?", (assignment_id,))
+        await self._conn.commit()
 
     async def create_objective(
         self,
@@ -454,6 +524,33 @@ class CourseRepository:
 
     async def get_objective(self, objective_id: int) -> CourseObjective | None:
         return await self._fetch_one(f"SELECT {_OBJECTIVE_COLS} FROM course_objectives WHERE id = ?", (objective_id,), _objective)
+
+    async def get_objective_by_slug(self, course_run_id: int, slug: str) -> CourseObjective | None:
+        return await self._fetch_one(
+            f"SELECT {_OBJECTIVE_COLS} FROM course_objectives WHERE course_run_id = ? AND slug = ?",
+            (course_run_id, slug),
+            _objective,
+        )
+
+    async def list_objectives(self, course_run_id: int) -> list[CourseObjective]:
+        return await self._fetch_all(
+            f"SELECT {_OBJECTIVE_COLS} FROM course_objectives WHERE course_run_id = ? ORDER BY slug",
+            (course_run_id,),
+            _objective,
+        )
+
+    async def update_objective(self, objective_id: int, **fields) -> CourseObjective:
+        return await self._update(
+            "course_objectives",
+            objective_id,
+            fields,
+            {"module_id", "slug", "label", "description", "success_criteria", "source", "status"},
+            self.get_objective,
+        )
+
+    async def delete_objective(self, objective_id: int) -> None:
+        await self._conn.execute("DELETE FROM course_objectives WHERE id = ?", (objective_id,))
+        await self._conn.commit()
 
     async def preview_visibility(self, course_run_id: int, *, now: datetime) -> CourseVisibilityPreview:
         materials = []

@@ -45,6 +45,15 @@ export function ManagerHomeView() {
           <div
             className="card card--active"
             role="button"
+            onClick={() => navigate('course-config')}
+          >
+            <h3>Course Configuration</h3>
+            <p>Manage course runs, modules, materials, assignments, objectives, and visibility.</p>
+          </div>
+
+          <div
+            className="card card--active"
+            role="button"
             onClick={() => navigate('reporting')}
           >
             <h3>Reporting &amp; Statistics</h3>

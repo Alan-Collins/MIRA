@@ -9,6 +9,7 @@ import { MentorView } from './views/MentorView';
 import { MentorStandaloneView } from './views/MentorStandaloneView';
 import { InstructorAssistantView } from './views/InstructorAssistantView';
 import { ExerciseConfigView } from './views/ExerciseConfigView';
+import { CourseConfigView } from './views/CourseConfigView';
 import { PairCodingView } from './views/PairCodingView';
 import { UserManagementView } from './views/UserManagementView';
 import { SettingsView } from './views/SettingsView';
@@ -64,6 +65,7 @@ export default function App() {
       return <PairCodingView routeState={s} />;
     }
     case 'exercise-config': return <ExerciseConfigView />;
+    case 'course-config': return <CourseConfigView />;
     case 'user-management': return <UserManagementView />;
     case 'settings': return <SettingsView />;
     case 'mentor-standalone': return <MentorStandaloneView />;

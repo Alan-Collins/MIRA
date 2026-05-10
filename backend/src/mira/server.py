@@ -23,6 +23,8 @@ from .auth.routes import router as auth_router
 from .auth.user_routes import router as user_router
 from .config import get_settings
 from .conversations.routes import router as conversations_router
+from .course.routes import router as course_router
+from .course.routes import template_router as course_template_router
 from .export.routes import router as export_router
 from .execution.docker_runner import DockerCodeRunner
 from .exercise.routes import router as exercise_router
@@ -38,6 +40,7 @@ from .orchestration.chat_service import ChatService
 from .personas.prompt_loader import PromptLoader
 from .personas.registry import build_default_registry
 from .storage.config_repository import ConfigRepository
+from .storage.course_repository import CourseRepository
 from .storage.exercise_repository import ExerciseRepository
 from .storage.manager_analytics_repository import ManagerAnalyticsRepository
 from .storage.profile_repository import ProfileRepository
@@ -67,6 +70,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await user_repo.initialize(admin_password=settings.admin_password)
 
     exercise_repo = ExerciseRepository(repo._conn)
+    course_repo = CourseRepository(repo._conn)
     config_repo = ConfigRepository(repo._conn)
     profile_repo = ProfileRepository(repo._conn)
     manager_analytics_repo = ManagerAnalyticsRepository(repo._conn)
@@ -133,6 +137,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.repo = repo
     app.state.user_repo = user_repo
     app.state.exercise_repo = exercise_repo
+    app.state.course_repo = course_repo
     app.state.config_repo = config_repo
     app.state.conv_repo = repo
     app.state.profile_repo = profile_repo
@@ -166,6 +171,8 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(user_router)
     app.include_router(exercise_router)
+    app.include_router(course_template_router)
+    app.include_router(course_router)
     app.include_router(conversations_router)
     app.include_router(export_router)
     app.include_router(ws_router)

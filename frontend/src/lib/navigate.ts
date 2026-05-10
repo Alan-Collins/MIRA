@@ -7,6 +7,7 @@ export type AppRoute =
   | 'exercise-list'
   | 'persona-select'
   | 'exercise-config'
+  | 'course-config'
   | 'user-management'
   | 'settings'
   | 'mentor-standalone'

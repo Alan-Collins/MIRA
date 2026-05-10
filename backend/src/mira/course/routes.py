@@ -1,0 +1,682 @@
+"""Course timeline HTTP endpoints."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from datetime import datetime, timezone
+from typing import Annotated, Any
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from ..auth.middleware import require_auth, require_role
+from ..auth.models import User
+from ..course.visibility import assignment_solution_visible, is_window_visible
+from ..storage.course_repository import CourseAssignment, CourseRepository
+
+router = APIRouter(prefix="/courses")
+template_router = APIRouter(prefix="/course-templates")
+
+
+def _uid(prefix: str) -> str:
+    return f"{prefix}_{uuid4().hex}"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_at(at: str | None) -> datetime:
+    if not at:
+        return _now()
+    try:
+        return datetime.fromisoformat(at.replace(" ", "+"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid datetime for 'at'") from exc
+
+
+def _repo(request: Request) -> CourseRepository:
+    return request.app.state.course_repo
+
+
+async def _run_or_404(repo: CourseRepository, run_slug: str):
+    run = await repo.get_run_by_slug(run_slug)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Course run not found")
+    return run
+
+
+async def _check_module(repo: CourseRepository, course_run_id: int, module_id: int | None) -> None:
+    if module_id is None:
+        return
+    module = await repo.get_module(module_id)
+    if module is None or module.course_run_id != course_run_id:
+        raise HTTPException(status_code=404, detail="Module not found for course run")
+
+
+def _dump(record: Any) -> dict[str, Any]:
+    return asdict(record)
+
+
+def _solution_locked_reason(assignment: CourseAssignment, at: datetime) -> str | None:
+    if assignment_solution_visible(assignment.solution_visible_from, at):
+        return None
+    if assignment.solution_visible_from:
+        return "before_solution_visible_from"
+    return "no_solution_visible_from"
+
+
+class CourseTemplateRequest(BaseModel):
+    slug: Annotated[str, Field(max_length=120)]
+    title: Annotated[str, Field(max_length=200)]
+    description: Annotated[str | None, Field(max_length=2000)] = None
+
+
+class CourseTemplateUpdateRequest(BaseModel):
+    slug: Annotated[str | None, Field(max_length=120)] = None
+    title: Annotated[str | None, Field(max_length=200)] = None
+    description: Annotated[str | None, Field(max_length=2000)] = None
+
+
+class CourseRunRequest(BaseModel):
+    slug: Annotated[str, Field(max_length=120)]
+    title: Annotated[str, Field(max_length=200)]
+    template_id: int | None = None
+    starts_at: str | None = None
+    ends_at: str | None = None
+    timezone: str = "America/New_York"
+
+
+class CourseRunUpdateRequest(BaseModel):
+    slug: Annotated[str | None, Field(max_length=120)] = None
+    title: Annotated[str | None, Field(max_length=200)] = None
+    template_id: int | None = None
+    starts_at: str | None = None
+    ends_at: str | None = None
+    timezone: str | None = None
+
+
+class ModuleRequest(BaseModel):
+    slug: Annotated[str, Field(max_length=120)]
+    title: Annotated[str, Field(max_length=200)]
+    position: int = 0
+    starts_at: str | None = None
+    ends_at: str | None = None
+
+
+class ModuleUpdateRequest(BaseModel):
+    slug: Annotated[str | None, Field(max_length=120)] = None
+    title: Annotated[str | None, Field(max_length=200)] = None
+    position: int | None = None
+    starts_at: str | None = None
+    ends_at: str | None = None
+
+
+class MaterialRequest(BaseModel):
+    module_id: int | None = None
+    slug: Annotated[str, Field(max_length=120)]
+    title: Annotated[str, Field(max_length=200)]
+    content_type: str = "markdown"
+    body: str
+    status: str = "available"
+    available_from: str | None = None
+    available_until: str | None = None
+    archived_at: str | None = None
+
+
+class MaterialUpdateRequest(BaseModel):
+    module_id: int | None = None
+    slug: Annotated[str | None, Field(max_length=120)] = None
+    title: Annotated[str | None, Field(max_length=200)] = None
+    content_type: str | None = None
+    body: str | None = None
+    status: str | None = None
+    available_from: str | None = None
+    available_until: str | None = None
+    archived_at: str | None = None
+
+
+class AssignmentRequest(BaseModel):
+    module_id: int | None = None
+    slug: Annotated[str, Field(max_length=120)]
+    title: Annotated[str, Field(max_length=200)]
+    prompt_body: str
+    solution_body: str | None = None
+    status: str = "available"
+    release_at: str | None = None
+    due_at: str | None = None
+    solution_visible_from: str | None = None
+    pre_due_help_policy: str = ""
+    post_due_help_policy: str = ""
+    archived_at: str | None = None
+
+
+class AssignmentUpdateRequest(BaseModel):
+    module_id: int | None = None
+    slug: Annotated[str | None, Field(max_length=120)] = None
+    title: Annotated[str | None, Field(max_length=200)] = None
+    prompt_body: str | None = None
+    solution_body: str | None = None
+    status: str | None = None
+    release_at: str | None = None
+    due_at: str | None = None
+    solution_visible_from: str | None = None
+    pre_due_help_policy: str | None = None
+    post_due_help_policy: str | None = None
+    archived_at: str | None = None
+
+
+class ObjectiveRequest(BaseModel):
+    module_id: int | None = None
+    slug: Annotated[str, Field(max_length=120)]
+    label: Annotated[str, Field(max_length=200)]
+    description: str | None = None
+    success_criteria: str | None = None
+    source: str = "manual"
+    status: str = "approved"
+
+
+class ObjectiveUpdateRequest(BaseModel):
+    module_id: int | None = None
+    slug: Annotated[str | None, Field(max_length=120)] = None
+    label: Annotated[str | None, Field(max_length=200)] = None
+    description: str | None = None
+    success_criteria: str | None = None
+    source: str | None = None
+    status: str | None = None
+
+
+@template_router.get("")
+async def list_templates(
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    return [_dump(item) for item in await _repo(request).list_templates()]
+
+
+@template_router.post("", status_code=201)
+async def create_template(
+    body: CourseTemplateRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    template = await _repo(request).create_template(
+        template_uid=_uid("template"),
+        slug=body.slug,
+        title=body.title,
+        description=body.description,
+    )
+    return _dump(template)
+
+
+@template_router.get("/{template_slug}")
+async def get_template(
+    template_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    template = await _repo(request).get_template_by_slug(template_slug)
+    if template is None:
+        raise HTTPException(status_code=404, detail="Course template not found")
+    return _dump(template)
+
+
+@template_router.put("/{template_slug}")
+async def update_template(
+    template_slug: str,
+    body: CourseTemplateUpdateRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    template = await repo.get_template_by_slug(template_slug)
+    if template is None:
+        raise HTTPException(status_code=404, detail="Course template not found")
+    return _dump(await repo.update_template(template.id, **body.model_dump(exclude_unset=True)))
+
+
+@router.get("")
+async def list_courses(
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    return [_dump(item) for item in await _repo(request).list_runs()]
+
+
+@router.post("", status_code=201)
+async def create_course(
+    body: CourseRunRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    if body.template_id is not None and await repo.get_template(body.template_id) is None:
+        raise HTTPException(status_code=404, detail="Course template not found")
+    run = await repo.create_run(
+        run_uid=_uid("run"),
+        template_id=body.template_id,
+        slug=body.slug,
+        title=body.title,
+        starts_at=body.starts_at,
+        ends_at=body.ends_at,
+        timezone=body.timezone,
+    )
+    return _dump(run)
+
+
+@router.get("/{run_slug}")
+async def get_course(
+    run_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    return {
+        "run": _dump(run),
+        "modules": [_dump(item) for item in await repo.list_modules(run.id)],
+        "materials": [_dump(item) for item in await repo.list_materials(run.id)],
+        "assignments": [_dump(item) for item in await repo.list_assignments(run.id)],
+        "objectives": [_dump(item) for item in await repo.list_objectives(run.id)],
+    }
+
+
+@router.put("/{run_slug}")
+async def update_course(
+    run_slug: str,
+    body: CourseRunUpdateRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    return _dump(await repo.update_run(run.id, **body.model_dump(exclude_unset=True)))
+
+
+@router.post("/{run_slug}/modules", status_code=201)
+async def create_module(
+    run_slug: str,
+    body: ModuleRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await repo.create_module(
+        module_uid=_uid("module"),
+        course_run_id=run.id,
+        slug=body.slug,
+        title=body.title,
+        position=body.position,
+        starts_at=body.starts_at,
+        ends_at=body.ends_at,
+    )
+    return _dump(module)
+
+
+@router.get("/{run_slug}/modules")
+async def list_modules(
+    run_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    return [_dump(item) for item in await repo.list_modules(run.id)]
+
+
+@router.get("/{run_slug}/modules/{module_id}")
+async def get_module(
+    run_slug: str,
+    module_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await repo.get_module(module_id)
+    if module is None or module.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Module not found")
+    return _dump(module)
+
+
+@router.put("/{run_slug}/modules/{module_id}")
+async def update_module(
+    run_slug: str,
+    module_id: int,
+    body: ModuleUpdateRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await repo.get_module(module_id)
+    if module is None or module.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Module not found")
+    return _dump(await repo.update_module(module_id, **body.model_dump(exclude_unset=True)))
+
+
+@router.post("/{run_slug}/materials", status_code=201)
+async def create_material(
+    run_slug: str,
+    body: MaterialRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    await _check_module(repo, run.id, body.module_id)
+    material = await repo.create_material(
+        material_uid=_uid("material"),
+        course_run_id=run.id,
+        **body.model_dump(),
+    )
+    return _dump(material)
+
+
+@router.get("/{run_slug}/materials")
+async def list_materials(
+    run_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    return [_dump(item) for item in await repo.list_materials(run.id)]
+
+
+@router.get("/{run_slug}/materials/{material_id}")
+async def get_material(
+    run_slug: str,
+    material_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    material = await repo.get_material(material_id)
+    if material is None or material.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Material not found")
+    return _dump(material)
+
+
+@router.put("/{run_slug}/materials/{material_id}")
+async def update_material(
+    run_slug: str,
+    material_id: int,
+    body: MaterialUpdateRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    material = await repo.get_material(material_id)
+    if material is None or material.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Material not found")
+    fields = body.model_dump(exclude_unset=True)
+    await _check_module(repo, run.id, fields.get("module_id"))
+    return _dump(await repo.update_material(material_id, **fields))
+
+
+@router.delete("/{run_slug}/materials/{material_id}", status_code=204)
+async def delete_material(
+    run_slug: str,
+    material_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> None:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    material = await repo.get_material(material_id)
+    if material is None or material.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Material not found")
+    await repo.delete_material(material_id)
+
+
+@router.post("/{run_slug}/assignments", status_code=201)
+async def create_assignment(
+    run_slug: str,
+    body: AssignmentRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    await _check_module(repo, run.id, body.module_id)
+    assignment = await repo.create_assignment(
+        assignment_uid=_uid("assignment"),
+        course_run_id=run.id,
+        **body.model_dump(),
+    )
+    return _dump(assignment)
+
+
+@router.get("/{run_slug}/assignments")
+async def list_assignments(
+    run_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    return [_dump(item) for item in await repo.list_assignments(run.id)]
+
+
+@router.get("/{run_slug}/assignments/{assignment_id:int}")
+async def get_assignment(
+    run_slug: str,
+    assignment_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    assignment = await repo.get_assignment(assignment_id)
+    if assignment is None or assignment.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    return _dump(assignment)
+
+
+@router.put("/{run_slug}/assignments/{assignment_id:int}")
+async def update_assignment(
+    run_slug: str,
+    assignment_id: int,
+    body: AssignmentUpdateRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    assignment = await repo.get_assignment(assignment_id)
+    if assignment is None or assignment.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    fields = body.model_dump(exclude_unset=True)
+    await _check_module(repo, run.id, fields.get("module_id"))
+    return _dump(await repo.update_assignment(assignment_id, **fields))
+
+
+@router.delete("/{run_slug}/assignments/{assignment_id:int}", status_code=204)
+async def delete_assignment(
+    run_slug: str,
+    assignment_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> None:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    assignment = await repo.get_assignment(assignment_id)
+    if assignment is None or assignment.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    await repo.delete_assignment(assignment_id)
+
+
+@router.get("/{run_slug}/assignments/{assignment_slug}/context")
+async def get_assignment_context(
+    run_slug: str,
+    assignment_slug: str,
+    request: Request,
+    at: Annotated[str | None, Query()] = None,
+    _user: User = Depends(require_auth),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    assignment = await repo.get_assignment_by_slug(run.id, assignment_slug)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    at_dt = _parse_at(at)
+    visible, reason = is_window_visible(
+        status=assignment.status,
+        available_from=assignment.release_at,
+        available_until=None,
+        archived_at=assignment.archived_at,
+        now=at_dt,
+    )
+    gated = await repo.get_assignment_for_student(assignment.id, now=at_dt)
+    assert gated is not None
+    data = _dump(gated)
+    data.update(
+        {
+            "visible": visible,
+            "visibility_reason": reason,
+            "solution_visible": data["solution_body"] is not None,
+            "solution_locked_reason": _solution_locked_reason(assignment, at_dt),
+        }
+    )
+    return data
+
+
+@router.get("/{run_slug}/assignments/{assignment_slug}/debug")
+async def get_assignment_debug(
+    run_slug: str,
+    assignment_slug: str,
+    request: Request,
+    at: Annotated[str | None, Query()] = None,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    assignment = await repo.get_assignment_by_slug(run.id, assignment_slug)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    at_dt = _parse_at(at)
+    data = _dump(assignment)
+    data.update(
+        {
+            "solution_visible": assignment_solution_visible(assignment.solution_visible_from, at_dt),
+            "solution_locked_reason": _solution_locked_reason(assignment, at_dt),
+        }
+    )
+    return data
+
+
+@router.post("/{run_slug}/objectives", status_code=201)
+async def create_objective(
+    run_slug: str,
+    body: ObjectiveRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    await _check_module(repo, run.id, body.module_id)
+    objective = await repo.create_objective(
+        objective_uid=_uid("objective"),
+        course_run_id=run.id,
+        **body.model_dump(),
+    )
+    return _dump(objective)
+
+
+@router.get("/{run_slug}/objectives")
+async def list_objectives(
+    run_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    return [_dump(item) for item in await repo.list_objectives(run.id)]
+
+
+@router.get("/{run_slug}/objectives/{objective_id}")
+async def get_objective(
+    run_slug: str,
+    objective_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    objective = await repo.get_objective(objective_id)
+    if objective is None or objective.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Objective not found")
+    return _dump(objective)
+
+
+@router.put("/{run_slug}/objectives/{objective_id}")
+async def update_objective(
+    run_slug: str,
+    objective_id: int,
+    body: ObjectiveUpdateRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    objective = await repo.get_objective(objective_id)
+    if objective is None or objective.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Objective not found")
+    fields = body.model_dump(exclude_unset=True)
+    await _check_module(repo, run.id, fields.get("module_id"))
+    return _dump(await repo.update_objective(objective_id, **fields))
+
+
+@router.delete("/{run_slug}/objectives/{objective_id}", status_code=204)
+async def delete_objective(
+    run_slug: str,
+    objective_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> None:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    objective = await repo.get_objective(objective_id)
+    if objective is None or objective.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Objective not found")
+    await repo.delete_objective(objective_id)
+
+
+@router.get("/{run_slug}/debug/visibility")
+async def debug_visibility(
+    run_slug: str,
+    request: Request,
+    at: Annotated[str | None, Query()] = None,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    at_dt = _parse_at(at)
+    preview = await repo.preview_visibility(run.id, now=at_dt)
+    assignments = []
+    for item in preview.assignments:
+        assignment = item.record
+        assignments.append(
+            {
+                "record": _dump(assignment),
+                "visible": item.visible,
+                "reason": item.reason,
+                "solution_visible": assignment_solution_visible(assignment.solution_visible_from, at_dt),
+                "solution_locked_reason": _solution_locked_reason(assignment, at_dt),
+                "solution_body": assignment.solution_body,
+            }
+        )
+    return {
+        "run": _dump(run),
+        "at": at_dt.isoformat(),
+        "materials": [
+            {"record": _dump(item.record), "visible": item.visible, "reason": item.reason}
+            for item in preview.materials
+        ],
+        "assignments": assignments,
+    }
