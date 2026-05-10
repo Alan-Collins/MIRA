@@ -60,6 +60,26 @@ def _create_course(client: TestClient, headers: dict[str, str]) -> dict:
     return resp.json()
 
 
+def _create_module_with_material(client: TestClient, headers: dict[str, str], course: dict) -> dict:
+    module = client.post(
+        f"/courses/{course['slug']}/modules",
+        json={"slug": "week-03", "title": "Week 3", "position": 3},
+        headers=headers,
+    ).json()
+    client.post(
+        f"/courses/{course['slug']}/materials",
+        json={
+            "module_id": module["id"],
+            "slug": "week-03-data-structures-notes",
+            "title": "Data Structures Notes",
+            "content_type": "markdown",
+            "body": "Tuples cannot be modified by item assignment.",
+        },
+        headers=headers,
+    )
+    return module
+
+
 def test_course_routes_require_manager_role(client: TestClient) -> None:
     headers = _user_headers(client)
 
@@ -208,3 +228,136 @@ def test_locked_assignment_solution_withheld_from_student_context(client: TestCl
     assert debug.status_code == 200
     assert debug.json()["solution_body"] == "Secret solution"
     assert debug.json()["solution_visible"] is False
+
+
+def test_manager_can_trigger_and_review_objective_candidates(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module_with_material(client, headers, course)
+
+    class FakeExtractionService:
+        async def extract_for_module(self, *, course_run_slug: str, module_slug: str):
+            assert course_run_slug == course["slug"]
+            assert module_slug == module["slug"]
+            repo = client.app.state.course_repo
+            run = await repo.get_run_by_slug(course_run_slug)
+            audit = await client.app.state.pipeline_audit_repo.create_log(
+                audit_uid="aud-objectives",
+                pipeline_name="course_objective_extraction",
+                entity_type="course_module",
+                entity_id=f"{course_run_slug}/{module_slug}",
+                model="claude-test",
+                label="course_objective_extraction",
+                rendered_prompt="Rendered extraction prompt",
+                input_json={"module": {"slug": module_slug}},
+                output_config_json={"format": {"type": "json_schema"}},
+                raw_output='{"objectives":[]}',
+                parsed_output_json={"objectives": []},
+                status="succeeded",
+                duration_ms=12,
+            )
+            return [
+                await repo.create_objective_candidate(
+                    candidate_uid="cand-tuple-mutability",
+                    course_run_id=run.id,
+                    module_id=module["id"],
+                    slug="tuple-mutability",
+                    label="Tuple mutability",
+                    description="Explain tuple immutability.",
+                    success_criteria=["Predict tuple item assignment raises TypeError."],
+                    source_material_slugs=["week-03-data-structures-notes"],
+                    rationale="The notes contrast mutable and immutable sequence types.",
+                    audit_log_id=audit.id,
+                )
+            ]
+
+    client.app.state.objective_extraction_service = FakeExtractionService()
+
+    triggered = client.post(
+        f"/courses/{course['slug']}/modules/{module['id']}/objective-extraction",
+        headers=headers,
+    )
+    listed = client.get(
+        f"/courses/{course['slug']}/objective-candidates?module_id={module['id']}",
+        headers=headers,
+    )
+    debug = client.get(
+        f"/courses/{course['slug']}/objective-candidates/{triggered.json()[0]['id']}/debug",
+        headers=headers,
+    )
+
+    assert triggered.status_code == 201
+    assert triggered.json()[0]["label"] == "Tuple mutability"
+    assert listed.status_code == 200
+    assert listed.json()[0]["source_material_slugs"] == ["week-03-data-structures-notes"]
+    assert debug.status_code == 200
+    assert debug.json()["audit_log"]["rendered_prompt"] == "Rendered extraction prompt"
+    assert debug.json()["candidate"]["status"] == "pending"
+
+
+def test_manager_can_approve_reject_and_merge_objective_candidates(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module_with_material(client, headers, course)
+
+    class FakeExtractionService:
+        async def extract_for_module(self, *, course_run_slug: str, module_slug: str):
+            repo = client.app.state.course_repo
+            run = await repo.get_run_by_slug(course_run_slug)
+            return [
+                await repo.create_objective_candidate(
+                    candidate_uid=f"cand-{slug}",
+                    course_run_id=run.id,
+                    module_id=module["id"],
+                    slug=slug,
+                    label=label,
+                    description=label,
+                    success_criteria=[f"{label} criterion"],
+                    source_material_slugs=["week-03-data-structures-notes"],
+                    rationale=f"{label} rationale",
+                )
+                for slug, label in [
+                    ("tuple-mutability", "Tuple mutability"),
+                    ("tuple-indexing", "Tuple indexing"),
+                    ("sequence-types", "Sequence types"),
+                ]
+            ]
+
+    client.app.state.objective_extraction_service = FakeExtractionService()
+    candidates = client.post(
+        f"/courses/{course['slug']}/modules/{module['id']}/objective-extraction",
+        headers=headers,
+    ).json()
+
+    approved = client.post(
+        f"/courses/{course['slug']}/objective-candidates/{candidates[0]['id']}/approve",
+        headers=headers,
+    )
+    rejected = client.post(
+        f"/courses/{course['slug']}/objective-candidates/{candidates[1]['id']}/reject",
+        headers=headers,
+    )
+    manual = client.post(
+        f"/courses/{course['slug']}/objectives",
+        json={"module_id": module["id"], "slug": "sequence-model", "label": "Sequence model"},
+        headers=headers,
+    ).json()
+    merged = client.post(
+        f"/courses/{course['slug']}/objective-candidates/{candidates[2]['id']}/merge",
+        json={"objective_id": manual["id"]},
+        headers=headers,
+    )
+    detail = client.get(f"/courses/{course['slug']}", headers=headers).json()
+
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "approved"
+    assert approved.json()["approved_objective_id"] is not None
+    assert rejected.status_code == 200
+    assert rejected.json()["status"] == "rejected"
+    assert merged.status_code == 200
+    assert merged.json()["status"] == "merged"
+    assert merged.json()["approved_objective_id"] == manual["id"]
+    assert sorted(item["slug"] for item in detail["objectives"]) == [
+        "sequence-model",
+        "tuple-mutability",
+    ]

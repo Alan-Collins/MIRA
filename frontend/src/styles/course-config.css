@@ -184,6 +184,52 @@
   color: var(--text);
 }
 
+.objective-candidate-row {
+  align-items: stretch;
+}
+
+.candidate-main,
+.candidate-actions,
+.candidate-debug {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: min(100%, 260px);
+}
+
+.candidate-main {
+  flex: 1;
+}
+
+.candidate-main p {
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.candidate-actions {
+  flex: 0 0 220px;
+}
+
+.candidate-debug {
+  flex-basis: 100%;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.candidate-debug pre {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 10px;
+  font-size: 12px;
+}
+
 .empty-state {
   color: var(--text-muted);
   font-size: 13px;

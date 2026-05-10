@@ -1,0 +1,239 @@
+"""LLM-assisted extraction of candidate course objectives."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from time import perf_counter
+import json
+from typing import Any
+from uuid import uuid4
+
+from pydantic import BaseModel, Field, ValidationError
+
+from ..llm.anthropic_client import AnthropicClient
+from ..personas.prompt_loader import PromptLoader
+from ..storage.course_repository import CourseRepository, ObjectiveExtractionCandidate
+from ..storage.pipeline_audit_repository import PipelineAuditRepository
+
+
+PIPELINE_NAME = "course_objective_extraction"
+_USER_TURN = "Extract candidate learning objectives from the provided module materials."
+_MAX_TOKENS = 8096
+
+OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
+    "format": {
+        "type": "json_schema",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "objectives": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "slug": {"type": "string", "minLength": 1},
+                            "label": {"type": "string", "minLength": 1},
+                            "description": {"type": "string", "minLength": 1},
+                            "success_criteria": {
+                                "type": "array",
+                                "items": {"type": "string", "minLength": 1},
+                                "minItems": 1,
+                            },
+                            "source_material_slugs": {
+                                "type": "array",
+                                "items": {"type": "string", "minLength": 1},
+                                "minItems": 1,
+                            },
+                            "rationale": {"type": "string", "minLength": 1},
+                        },
+                        "required": [
+                            "slug",
+                            "label",
+                            "description",
+                            "success_criteria",
+                            "source_material_slugs",
+                            "rationale",
+                        ],
+                        "additionalProperties": False,
+                    },
+                }
+            },
+            "required": ["objectives"],
+            "additionalProperties": False,
+        },
+    }
+}
+
+
+class ExtractedObjective(BaseModel):
+    slug: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    success_criteria: list[str] = Field(min_length=1)
+    source_material_slugs: list[str] = Field(min_length=1)
+    rationale: str = Field(min_length=1)
+
+
+class ExtractedObjectives(BaseModel):
+    objectives: list[ExtractedObjective]
+
+
+class ObjectiveExtractionService:
+    def __init__(
+        self,
+        *,
+        llm: AnthropicClient,
+        course_repo: CourseRepository,
+        audit_repo: PipelineAuditRepository,
+        prompt_loader: PromptLoader,
+        model: str | None = None,
+    ) -> None:
+        self._llm = llm
+        self._course_repo = course_repo
+        self._audit_repo = audit_repo
+        self._prompts = prompt_loader
+        self._model = model
+
+    async def extract_for_module(
+        self,
+        *,
+        course_run_slug: str,
+        module_slug: str,
+    ) -> list[ObjectiveExtractionCandidate]:
+        started = perf_counter()
+        run = await self._course_repo.get_run_by_slug(course_run_slug)
+        if run is None:
+            raise ValueError(f"Course run not found: {course_run_slug}")
+        module = await self._course_repo.get_module_by_slug(run.id, module_slug)
+        if module is None:
+            raise ValueError(f"Module not found: {module_slug}")
+
+        all_materials = await self._course_repo.list_materials(run.id)
+        materials = [material for material in all_materials if material.module_id == module.id]
+        if not materials:
+            raise ValueError(f"Module has no materials: {module_slug}")
+
+        input_json = {
+            "course_run": asdict(run),
+            "module": asdict(module),
+            "materials": [asdict(material) for material in materials],
+        }
+        rendered_prompt = self._prompts.render(
+            "extract_course_objectives",
+            input_json=json.dumps(input_json, indent=2, sort_keys=True),
+        )
+        raw_output: str | None = None
+        parsed_output: dict[str, Any] | None = None
+        try:
+            raw_output = await self._llm.complete(
+                system=rendered_prompt,
+                messages=[{"role": "user", "content": _USER_TURN}],
+                output_config=OBJECTIVE_EXTRACTION_OUTPUT_CONFIG,
+                max_tokens=_MAX_TOKENS,
+                label=PIPELINE_NAME,
+            )
+            parsed_output = json.loads(raw_output.strip())
+            extracted = ExtractedObjectives.model_validate(parsed_output)
+            self._validate_source_slugs(extracted, {material.slug for material in materials})
+        except ValidationError as exc:
+            await self._write_audit(
+                status="failed",
+                run_slug=course_run_slug,
+                module_slug=module_slug,
+                rendered_prompt=rendered_prompt,
+                input_json=input_json,
+                raw_output=raw_output,
+                parsed_output=parsed_output,
+                validation_error=f"validation failed: {exc}",
+                duration_ms=self._duration_ms(started),
+            )
+            raise ValueError("Objective extraction validation failed") from exc
+        except Exception as exc:
+            await self._write_audit(
+                status="failed",
+                run_slug=course_run_slug,
+                module_slug=module_slug,
+                rendered_prompt=rendered_prompt,
+                input_json=input_json,
+                raw_output=raw_output,
+                parsed_output=parsed_output,
+                validation_error=str(exc),
+                duration_ms=self._duration_ms(started),
+            )
+            raise
+
+        audit = await self._write_audit(
+            status="succeeded",
+            run_slug=course_run_slug,
+            module_slug=module_slug,
+            rendered_prompt=rendered_prompt,
+            input_json=input_json,
+            raw_output=raw_output,
+            parsed_output=parsed_output,
+            validation_error=None,
+            duration_ms=self._duration_ms(started),
+        )
+        candidates = []
+        for objective in extracted.objectives:
+            candidates.append(
+                await self._course_repo.create_objective_candidate(
+                    candidate_uid=f"cand_{uuid4().hex}",
+                    course_run_id=run.id,
+                    module_id=module.id,
+                    slug=objective.slug,
+                    label=objective.label,
+                    description=objective.description,
+                    success_criteria=objective.success_criteria,
+                    source_material_slugs=objective.source_material_slugs,
+                    rationale=objective.rationale,
+                    audit_log_id=audit.id,
+                )
+            )
+        return candidates
+
+    @staticmethod
+    def _duration_ms(started: float) -> int:
+        return int((perf_counter() - started) * 1000)
+
+    @staticmethod
+    def _validate_source_slugs(extracted: ExtractedObjectives, known_slugs: set[str]) -> None:
+        unknown = sorted(
+            {
+                slug
+                for objective in extracted.objectives
+                for slug in objective.source_material_slugs
+                if slug not in known_slugs
+            }
+        )
+        if unknown:
+            raise ValueError(f"unknown source_material_slugs: {', '.join(unknown)}")
+
+    async def _write_audit(
+        self,
+        *,
+        status: str,
+        run_slug: str,
+        module_slug: str,
+        rendered_prompt: str,
+        input_json: dict[str, Any],
+        raw_output: str | None,
+        parsed_output: dict[str, Any] | None,
+        validation_error: str | None,
+        duration_ms: int,
+    ):
+        return await self._audit_repo.create_log(
+            audit_uid=f"aud_{uuid4().hex}",
+            pipeline_name=PIPELINE_NAME,
+            entity_type="course_module",
+            entity_id=f"{run_slug}/{module_slug}",
+            model=self._model,
+            label=PIPELINE_NAME,
+            rendered_prompt=rendered_prompt,
+            input_json=input_json,
+            output_config_json=OBJECTIVE_EXTRACTION_OUTPUT_CONFIG,
+            raw_output=raw_output,
+            parsed_output_json=parsed_output,
+            validation_error=validation_error,
+            status=status,
+            duration_ms=duration_ms,
+        )

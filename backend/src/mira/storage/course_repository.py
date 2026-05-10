@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+import json
 
 import aiosqlite
 
@@ -109,6 +110,26 @@ class CourseObjective:
 
 
 @dataclass(frozen=True)
+class ObjectiveExtractionCandidate:
+    id: int
+    candidate_uid: str
+    course_run_id: int
+    module_id: int | None
+    material_id: int | None
+    slug: str
+    label: str
+    description: str | None
+    success_criteria: list[str]
+    rationale: str | None
+    status: str
+    approved_objective_id: int | None
+    source_material_slugs: list[str]
+    audit_log_id: int | None
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
 class VisibilityPreviewItem:
     record: CourseMaterial | CourseAssignment
     visible: bool
@@ -137,6 +158,11 @@ _OBJECTIVE_COLS = (
     "id, objective_uid, course_run_id, module_id, slug, label, description,"
     " success_criteria, source, status, created_at, updated_at"
 )
+_CANDIDATE_COLS = (
+    "id, candidate_uid, course_run_id, module_id, material_id, slug, label,"
+    " description, success_criteria, rationale, status, approved_objective_id,"
+    " source_material_slugs_json, audit_log_id, created_at, updated_at"
+)
 
 
 def _template(row: tuple) -> CourseTemplate:
@@ -161,6 +187,40 @@ def _assignment(row: tuple) -> CourseAssignment:
 
 def _objective(row: tuple) -> CourseObjective:
     return CourseObjective(*row)
+
+
+def _decode_list(value: str | None) -> list[str]:
+    if not value:
+        return []
+    decoded = json.loads(value)
+    if not isinstance(decoded, list):
+        return []
+    return [str(item) for item in decoded]
+
+
+def _encode_list(value: list[str]) -> str:
+    return json.dumps(value, separators=(",", ":"), sort_keys=True)
+
+
+def _candidate(row: tuple) -> ObjectiveExtractionCandidate:
+    return ObjectiveExtractionCandidate(
+        id=row[0],
+        candidate_uid=row[1],
+        course_run_id=row[2],
+        module_id=row[3],
+        material_id=row[4],
+        slug=row[5],
+        label=row[6],
+        description=row[7],
+        success_criteria=_decode_list(row[8]),
+        rationale=row[9],
+        status=row[10],
+        approved_objective_id=row[11],
+        source_material_slugs=_decode_list(row[12]),
+        audit_log_id=row[13],
+        created_at=row[14],
+        updated_at=row[15],
+    )
 
 
 class CourseRepository:
@@ -551,6 +611,113 @@ class CourseRepository:
     async def delete_objective(self, objective_id: int) -> None:
         await self._conn.execute("DELETE FROM course_objectives WHERE id = ?", (objective_id,))
         await self._conn.commit()
+
+    async def create_objective_candidate(
+        self,
+        *,
+        candidate_uid: str,
+        course_run_id: int,
+        module_id: int | None,
+        slug: str,
+        label: str,
+        description: str | None = None,
+        success_criteria: list[str] | None = None,
+        rationale: str | None = None,
+        source_material_slugs: list[str] | None = None,
+        material_id: int | None = None,
+        status: str = "pending",
+        approved_objective_id: int | None = None,
+        audit_log_id: int | None = None,
+    ) -> ObjectiveExtractionCandidate:
+        now = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO objective_extraction_candidates"
+            " (candidate_uid, course_run_id, module_id, material_id, slug, label,"
+            " description, success_criteria, rationale, status, approved_objective_id,"
+            " source_material_slugs_json, audit_log_id, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                candidate_uid,
+                course_run_id,
+                module_id,
+                material_id,
+                slug,
+                label,
+                description,
+                _encode_list(success_criteria or []),
+                rationale,
+                status,
+                approved_objective_id,
+                _encode_list(source_material_slugs or []),
+                audit_log_id,
+                now,
+                now,
+            ),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_objective_candidate(row_id)
+        assert result is not None
+        return result
+
+    async def get_objective_candidate(self, candidate_id: int) -> ObjectiveExtractionCandidate | None:
+        return await self._fetch_one(
+            f"SELECT {_CANDIDATE_COLS} FROM objective_extraction_candidates WHERE id = ?",
+            (candidate_id,),
+            _candidate,
+        )
+
+    async def list_objective_candidates(
+        self,
+        *,
+        course_run_id: int,
+        module_id: int | None = None,
+    ) -> list[ObjectiveExtractionCandidate]:
+        if module_id is None:
+            return await self._fetch_all(
+                f"SELECT {_CANDIDATE_COLS} FROM objective_extraction_candidates"
+                " WHERE course_run_id = ? ORDER BY created_at, id",
+                (course_run_id,),
+                _candidate,
+            )
+        return await self._fetch_all(
+            f"SELECT {_CANDIDATE_COLS} FROM objective_extraction_candidates"
+            " WHERE course_run_id = ? AND module_id = ? ORDER BY created_at, id",
+            (course_run_id, module_id),
+            _candidate,
+        )
+
+    async def update_objective_candidate(
+        self, candidate_id: int, **fields
+    ) -> ObjectiveExtractionCandidate:
+        encoded_fields = dict(fields)
+        if "success_criteria" in encoded_fields:
+            encoded_fields["success_criteria"] = _encode_list(
+                encoded_fields["success_criteria"] or []
+            )
+        if "source_material_slugs" in encoded_fields:
+            encoded_fields["source_material_slugs_json"] = _encode_list(
+                encoded_fields.pop("source_material_slugs") or []
+            )
+        return await self._update(
+            "objective_extraction_candidates",
+            candidate_id,
+            encoded_fields,
+            {
+                "module_id",
+                "material_id",
+                "slug",
+                "label",
+                "description",
+                "success_criteria",
+                "rationale",
+                "status",
+                "approved_objective_id",
+                "source_material_slugs_json",
+                "audit_log_id",
+            },
+            self.get_objective_candidate,
+        )
 
     async def preview_visibility(self, course_run_id: int, *, now: datetime) -> CourseVisibilityPreview:
         materials = []

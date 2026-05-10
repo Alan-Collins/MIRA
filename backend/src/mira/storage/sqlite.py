@@ -185,6 +185,8 @@ class SqliteRepository:
             "ALTER TABLE manager_session_insights ADD COLUMN topic_progress TEXT NOT NULL DEFAULT '[]'",
             "ALTER TABLE manager_session_insights ADD COLUMN support_recommendations TEXT NOT NULL DEFAULT '[]'",
             "ALTER TABLE manager_session_insights ADD COLUMN extraction_version INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE objective_extraction_candidates ADD COLUMN source_material_slugs_json TEXT NOT NULL DEFAULT '[]'",
+            "ALTER TABLE objective_extraction_candidates ADD COLUMN audit_log_id INTEGER",
         ]:
             try:
                 await self._db.execute(stmt)

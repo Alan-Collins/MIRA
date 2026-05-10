@@ -162,12 +162,15 @@ CREATE TABLE IF NOT EXISTS objective_extraction_candidates (
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'approved', 'rejected', 'merged')),
     approved_objective_id INTEGER,
+    source_material_slugs_json TEXT NOT NULL DEFAULT '[]',
+    audit_log_id INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
     FOREIGN KEY (module_id) REFERENCES course_modules(id),
     FOREIGN KEY (material_id) REFERENCES course_materials(id),
-    FOREIGN KEY (approved_objective_id) REFERENCES course_objectives(id)
+    FOREIGN KEY (approved_objective_id) REFERENCES course_objectives(id),
+    FOREIGN KEY (audit_log_id) REFERENCES pipeline_audit_logs(id)
 );
 
 CREATE TABLE IF NOT EXISTS pipeline_audit_logs (

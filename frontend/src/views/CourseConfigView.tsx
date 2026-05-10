@@ -81,12 +81,32 @@ type CourseObjective = {
   updated_at: string;
 };
 
+type ObjectiveCandidate = {
+  id: number;
+  candidate_uid: string;
+  course_run_id: number;
+  module_id: number | null;
+  material_id: number | null;
+  slug: string;
+  label: string;
+  description: string | null;
+  success_criteria: string[];
+  source_material_slugs: string[];
+  rationale: string | null;
+  status: string;
+  approved_objective_id: number | null;
+  audit_log_id: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
 type CourseDetail = {
   run: CourseRun;
   modules: CourseModule[];
   materials: CourseMaterial[];
   assignments: CourseAssignment[];
   objectives: CourseObjective[];
+  objective_candidates?: ObjectiveCandidate[];
 };
 
 type DebugItem<T> = {
@@ -101,6 +121,19 @@ type DebugVisibility = {
   at: string;
   materials: DebugItem<Partial<CourseMaterial>>[];
   assignments: DebugItem<Partial<CourseAssignment>>[];
+};
+
+type CandidateDebug = {
+  candidate: ObjectiveCandidate;
+  audit_log: {
+    status: string;
+    rendered_prompt: string | null;
+    input_json: unknown;
+    output_config_json: unknown;
+    raw_output: string | null;
+    parsed_output_json: unknown;
+    validation_error: string | null;
+  } | null;
 };
 
 const EMPTY_COURSE = { slug: '', title: '', starts_at: '', ends_at: '', timezone: 'America/New_York' };
@@ -174,6 +207,8 @@ export function CourseConfigView() {
   const [assignmentForm, setAssignmentForm] = useState(EMPTY_ASSIGNMENT);
   const [objectiveForm, setObjectiveForm] = useState(EMPTY_OBJECTIVE);
   const [editingObjective, setEditingObjective] = useState<CourseObjective | null>(null);
+  const [mergeTargets, setMergeTargets] = useState<Record<number, string>>({});
+  const [candidateDebug, setCandidateDebug] = useState<CandidateDebug | null>(null);
   const [debugAt, setDebugAt] = useState('2026-05-10T12:00:00+00:00');
   const [debug, setDebug] = useState<DebugVisibility | null>(null);
   const [loading, setLoading] = useState(true);
@@ -328,6 +363,61 @@ export function CourseConfigView() {
     await loadDetail(selectedSlug);
   }
 
+  async function triggerExtraction(module: CourseModule) {
+    if (!selectedSlug) return;
+    const resp = await fetch(`/courses/${selectedSlug}/modules/${module.id}/objective-extraction`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    if (!resp.ok) {
+      setError(`Objective extraction failed (${resp.status})`);
+      return;
+    }
+    await resp.json();
+    await loadDetail(selectedSlug);
+  }
+
+  async function candidateAction(candidate: ObjectiveCandidate, action: 'approve' | 'reject') {
+    if (!selectedSlug) return;
+    const resp = await fetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}/${action}`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    if (!resp.ok) {
+      setError(`${action} candidate failed (${resp.status})`);
+      return;
+    }
+    await loadDetail(selectedSlug);
+  }
+
+  async function mergeCandidate(candidate: ObjectiveCandidate) {
+    if (!selectedSlug) return;
+    const objectiveId = Number(mergeTargets[candidate.id] || detail?.objectives[0]?.id);
+    if (!objectiveId) return;
+    const resp = await fetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}/merge`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ objective_id: objectiveId }),
+    });
+    if (!resp.ok) {
+      setError(`Merge candidate failed (${resp.status})`);
+      return;
+    }
+    await loadDetail(selectedSlug);
+  }
+
+  async function viewCandidateDebug(candidate: ObjectiveCandidate) {
+    if (!selectedSlug) return;
+    const resp = await fetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}/debug`, {
+      headers: authHeaders(),
+    });
+    if (!resp.ok) {
+      setError(`Candidate debug failed (${resp.status})`);
+      return;
+    }
+    setCandidateDebug(await resp.json());
+  }
+
   async function refreshVisibility() {
     if (!selectedSlug) return;
     const resp = await fetch(
@@ -355,6 +445,7 @@ export function CourseConfigView() {
   }
 
   const modules = detail?.modules ?? [];
+  const candidates = detail?.objective_candidates ?? [];
 
   return (
     <div className="course-config-view">
@@ -427,7 +518,16 @@ export function CourseConfigView() {
                     <label>Position<input type="number" value={moduleForm.position} onChange={(e) => setModuleForm((f) => ({ ...f, position: Number(e.target.value) }))} /></label>
                     <button className="btn-primary" type="submit">Add module</button>
                     <div className="record-list">
-                      {modules.map((m) => <div key={m.id} className="record-row"><strong>{m.title}</strong><FieldId label="slug" value={m.slug} /><FieldId label="id" value={m.id} /></div>)}
+                      {modules.map((m) => (
+                        <div key={m.id} className="record-row">
+                          <strong>{m.title}</strong>
+                          <FieldId label="slug" value={m.slug} />
+                          <FieldId label="id" value={m.id} />
+                          <button type="button" className="btn-secondary btn-sm" onClick={() => triggerExtraction(m)}>
+                            Extract objectives for {m.slug}
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   </form>
 
@@ -488,6 +588,50 @@ export function CourseConfigView() {
                       ))}
                     </div>
                   </form>
+                </section>
+
+                <section className="course-panel">
+                  <h2>Objective candidates</h2>
+                  <div className="record-list">
+                    {candidates.length === 0 && <p className="empty-state">No candidates yet.</p>}
+                    {candidates.map((candidate) => (
+                      <div key={candidate.id} className="record-row objective-candidate-row">
+                        <div className="candidate-main">
+                          <strong>{candidate.label}</strong>
+                          <FieldId label="slug" value={candidate.slug} />
+                          <FieldId label="status" value={candidate.status} />
+                          {candidate.rationale && <p>{candidate.rationale}</p>}
+                          <span>Sources: {candidate.source_material_slugs.join(', ') || 'none'}</span>
+                        </div>
+                        <div className="candidate-actions">
+                          <button type="button" className="btn-secondary btn-sm" onClick={() => candidateAction(candidate, 'approve')}>Approve candidate</button>
+                          <button type="button" className="btn-secondary btn-sm" onClick={() => candidateAction(candidate, 'reject')}>Reject candidate</button>
+                          <label>
+                            Merge target
+                            <select
+                              value={mergeTargets[candidate.id] ?? String(detail.objectives[0]?.id ?? '')}
+                              onChange={(e) => setMergeTargets((targets) => ({ ...targets, [candidate.id]: e.target.value }))}
+                            >
+                              {detail.objectives.map((objective) => (
+                                <option key={objective.id} value={objective.id}>{objective.label}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <button type="button" className="btn-secondary btn-sm" disabled={detail.objectives.length === 0} onClick={() => mergeCandidate(candidate)}>Merge candidate</button>
+                          <button type="button" className="btn-secondary btn-sm" onClick={() => viewCandidateDebug(candidate)}>View audit debug</button>
+                        </div>
+                        {candidateDebug?.candidate.id === candidate.id && (
+                          <div className="candidate-debug">
+                            <h3>Audit debug</h3>
+                            <span>Status: {candidateDebug.audit_log?.status ?? candidate.status}</span>
+                            <span>Validation: {candidateDebug.audit_log?.validation_error ?? 'none'}</span>
+                            <pre>{candidateDebug.audit_log?.rendered_prompt ?? 'No rendered prompt'}</pre>
+                            <pre>{candidateDebug.audit_log?.raw_output ?? 'No raw output'}</pre>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </section>
 
                 <section className="course-panel course-debug-panel">

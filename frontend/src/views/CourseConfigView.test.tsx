@@ -37,6 +37,7 @@ const COURSE_DETAIL = {
   materials: [],
   assignments: [],
   objectives: [],
+  objective_candidates: [],
 };
 
 async function renderView() {
@@ -175,5 +176,103 @@ describe('CourseConfigView', () => {
 
     await waitFor(() => expect(screen.getAllByText(/before_available_from/)[0]).toBeInTheDocument());
     expect(screen.getByText(/before_solution_visible_from/)).toBeInTheDocument();
+  });
+
+  it('triggers objective extraction and renders candidate rationale and sources', async () => {
+    const user = userEvent.setup();
+    const candidate = {
+      id: 4,
+      candidate_uid: 'cand_tuple',
+      course_run_id: 1,
+      module_id: 2,
+      material_id: null,
+      slug: 'tuple-mutability',
+      label: 'Tuple mutability',
+      description: 'Explain tuple immutability.',
+      success_criteria: ['Predict tuple item assignment raises TypeError.'],
+      source_material_slugs: ['week-03-data-structures-notes'],
+      rationale: 'The notes contrast mutable and immutable sequence types.',
+      status: 'pending',
+      approved_objective_id: null,
+      audit_log_id: 11,
+      created_at: '',
+      updated_at: '',
+    };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(COURSE_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([candidate], true, 201));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...COURSE_DETAIL, objective_candidates: [candidate] }));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await user.click(screen.getByRole('button', { name: /extract objectives for week-01/i }));
+
+    await waitFor(() => expect(screen.getByText('Tuple mutability')).toBeInTheDocument());
+    expect(screen.getByText(/mutable and immutable sequence types/i)).toBeInTheDocument();
+    expect(screen.getByText(/week-03-data-structures-notes/)).toBeInTheDocument();
+    const trigger = mockFetch.mock.calls.find((args) => String(args[0]).endsWith('/modules/2/objective-extraction'));
+    expect((trigger![1] as RequestInit).method).toBe('POST');
+  });
+
+  it('candidate approve reject merge and debug controls call expected endpoints', async () => {
+    const user = userEvent.setup();
+    const detail = {
+      ...COURSE_DETAIL,
+      objectives: [{ id: 9, objective_uid: 'obj_sequence', course_run_id: 1, module_id: 2, slug: 'sequence-model', label: 'Sequence model', description: null, success_criteria: null, source: 'manual', status: 'approved', created_at: '', updated_at: '' }],
+      objective_candidates: [{
+        id: 4,
+        candidate_uid: 'cand_tuple',
+        course_run_id: 1,
+        module_id: 2,
+        material_id: null,
+        slug: 'tuple-mutability',
+        label: 'Tuple mutability',
+        description: 'Explain tuple immutability.',
+        success_criteria: ['Predict tuple item assignment raises TypeError.'],
+        source_material_slugs: ['week-03-data-structures-notes'],
+        rationale: 'The notes contrast mutable and immutable sequence types.',
+        status: 'pending',
+        approved_objective_id: null,
+        audit_log_id: 11,
+        created_at: '',
+        updated_at: '',
+      }],
+    };
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(detail);
+      if (String(url).endsWith('/debug')) {
+        return makeResponse({
+          candidate: detail.objective_candidates[0],
+          audit_log: {
+            status: 'succeeded',
+            rendered_prompt: 'Rendered extraction prompt',
+            raw_output: '{"objectives":[]}',
+            parsed_output_json: { objectives: [] },
+            validation_error: null,
+          },
+        });
+      }
+      return makeResponse(detail);
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByText('Tuple mutability'));
+    await user.click(screen.getByRole('button', { name: /approve candidate/i }));
+    await user.click(screen.getByRole('button', { name: /reject candidate/i }));
+    await user.selectOptions(screen.getByLabelText(/merge target/i), '9');
+    await user.click(screen.getByRole('button', { name: /merge candidate/i }));
+    await user.click(screen.getByRole('button', { name: /view audit debug/i }));
+
+    await waitFor(() => expect(screen.getByText(/Rendered extraction prompt/)).toBeInTheDocument());
+    expect(mockFetch).toHaveBeenCalledWith('/courses/cs1-spring/objective-candidates/4/approve', expect.objectContaining({ method: 'POST' }));
+    expect(mockFetch).toHaveBeenCalledWith('/courses/cs1-spring/objective-candidates/4/reject', expect.objectContaining({ method: 'POST' }));
+    expect(mockFetch).toHaveBeenCalledWith('/courses/cs1-spring/objective-candidates/4/merge', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ objective_id: 9 }),
+    }));
+    expect(mockFetch).toHaveBeenCalledWith('/courses/cs1-spring/objective-candidates/4/debug', expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Bearer manager-token' }),
+    }));
   });
 });

@@ -7,13 +7,20 @@ from datetime import datetime, timezone
 from typing import Annotated, Any
 from uuid import uuid4
 
+import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
+from ..course.objective_extraction_service import ObjectiveExtractionService
 from ..course.visibility import assignment_solution_visible, is_window_visible
-from ..storage.course_repository import CourseAssignment, CourseRepository
+from ..storage.course_repository import (
+    CourseAssignment,
+    CourseRepository,
+    ObjectiveExtractionCandidate,
+)
+from ..storage.pipeline_audit_repository import PipelineAuditRepository
 
 router = APIRouter(prefix="/courses")
 template_router = APIRouter(prefix="/course-templates")
@@ -40,6 +47,14 @@ def _repo(request: Request) -> CourseRepository:
     return request.app.state.course_repo
 
 
+def _audit_repo(request: Request) -> PipelineAuditRepository:
+    return request.app.state.pipeline_audit_repo
+
+
+def _objective_extraction_service(request: Request) -> ObjectiveExtractionService:
+    return request.app.state.objective_extraction_service
+
+
 async def _run_or_404(repo: CourseRepository, run_slug: str):
     run = await repo.get_run_by_slug(run_slug)
     if run is None:
@@ -57,6 +72,17 @@ async def _check_module(repo: CourseRepository, course_run_id: int, module_id: i
 
 def _dump(record: Any) -> dict[str, Any]:
     return asdict(record)
+
+
+async def _candidate_or_404(
+    repo: CourseRepository,
+    course_run_id: int,
+    candidate_id: int,
+) -> ObjectiveExtractionCandidate:
+    candidate = await repo.get_objective_candidate(candidate_id)
+    if candidate is None or candidate.course_run_id != course_run_id:
+        raise HTTPException(status_code=404, detail="Objective candidate not found")
+    return candidate
 
 
 def _solution_locked_reason(assignment: CourseAssignment, at: datetime) -> str | None:
@@ -187,6 +213,10 @@ class ObjectiveUpdateRequest(BaseModel):
     status: str | None = None
 
 
+class MergeCandidateRequest(BaseModel):
+    objective_id: int
+
+
 @template_router.get("")
 async def list_templates(
     request: Request,
@@ -279,6 +309,9 @@ async def get_course(
         "materials": [_dump(item) for item in await repo.list_materials(run.id)],
         "assignments": [_dump(item) for item in await repo.list_assignments(run.id)],
         "objectives": [_dump(item) for item in await repo.list_objectives(run.id)],
+        "objective_candidates": [
+            _dump(item) for item in await repo.list_objective_candidates(course_run_id=run.id)
+        ],
     }
 
 
@@ -355,6 +388,28 @@ async def update_module(
     if module is None or module.course_run_id != run.id:
         raise HTTPException(status_code=404, detail="Module not found")
     return _dump(await repo.update_module(module_id, **body.model_dump(exclude_unset=True)))
+
+
+@router.post("/{run_slug}/modules/{module_id}/objective-extraction", status_code=201)
+async def trigger_objective_extraction(
+    run_slug: str,
+    module_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await repo.get_module(module_id)
+    if module is None or module.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Module not found")
+    try:
+        candidates = await _objective_extraction_service(request).extract_for_module(
+            course_run_slug=run.slug,
+            module_slug=module.slug,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return [_dump(candidate) for candidate in candidates]
 
 
 @router.post("/{run_slug}/materials", status_code=201)
@@ -645,6 +700,112 @@ async def delete_objective(
     if objective is None or objective.course_run_id != run.id:
         raise HTTPException(status_code=404, detail="Objective not found")
     await repo.delete_objective(objective_id)
+
+
+@router.get("/{run_slug}/objective-candidates")
+async def list_objective_candidates(
+    run_slug: str,
+    request: Request,
+    module_id: Annotated[int | None, Query()] = None,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    if module_id is not None:
+        await _check_module(repo, run.id, module_id)
+    return [
+        _dump(item)
+        for item in await repo.list_objective_candidates(
+            course_run_id=run.id,
+            module_id=module_id,
+        )
+    ]
+
+
+@router.post("/{run_slug}/objective-candidates/{candidate_id:int}/approve")
+async def approve_objective_candidate(
+    run_slug: str,
+    candidate_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    candidate = await _candidate_or_404(repo, run.id, candidate_id)
+    try:
+        objective = await repo.create_objective(
+            objective_uid=_uid("objective"),
+            course_run_id=run.id,
+            module_id=candidate.module_id,
+            slug=candidate.slug,
+            label=candidate.label,
+            description=candidate.description,
+            success_criteria="\n".join(candidate.success_criteria),
+            source="extracted_candidate",
+            status="approved",
+        )
+    except aiosqlite.IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="Objective slug already exists") from exc
+    updated = await repo.update_objective_candidate(
+        candidate.id,
+        status="approved",
+        approved_objective_id=objective.id,
+    )
+    return _dump(updated)
+
+
+@router.post("/{run_slug}/objective-candidates/{candidate_id:int}/reject")
+async def reject_objective_candidate(
+    run_slug: str,
+    candidate_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    candidate = await _candidate_or_404(repo, run.id, candidate_id)
+    return _dump(await repo.update_objective_candidate(candidate.id, status="rejected"))
+
+
+@router.post("/{run_slug}/objective-candidates/{candidate_id:int}/merge")
+async def merge_objective_candidate(
+    run_slug: str,
+    candidate_id: int,
+    body: MergeCandidateRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    candidate = await _candidate_or_404(repo, run.id, candidate_id)
+    objective = await repo.get_objective(body.objective_id)
+    if objective is None or objective.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Objective not found")
+    return _dump(
+        await repo.update_objective_candidate(
+            candidate.id,
+            status="merged",
+            approved_objective_id=objective.id,
+        )
+    )
+
+
+@router.get("/{run_slug}/objective-candidates/{candidate_id:int}/debug")
+async def debug_objective_candidate(
+    run_slug: str,
+    candidate_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    candidate = await _candidate_or_404(repo, run.id, candidate_id)
+    audit_log = None
+    if candidate.audit_log_id is not None:
+        audit = await _audit_repo(request).get_log(candidate.audit_log_id)
+        if audit is not None:
+            audit_log = _dump(audit)
+    return {"candidate": _dump(candidate), "audit_log": audit_log}
 
 
 @router.get("/{run_slug}/debug/visibility")

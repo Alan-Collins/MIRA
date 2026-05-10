@@ -25,6 +25,7 @@ from .config import get_settings
 from .conversations.routes import router as conversations_router
 from .course.routes import router as course_router
 from .course.routes import template_router as course_template_router
+from .course.objective_extraction_service import ObjectiveExtractionService
 from .export.routes import router as export_router
 from .execution.docker_runner import DockerCodeRunner
 from .exercise.routes import router as exercise_router
@@ -43,6 +44,7 @@ from .storage.config_repository import ConfigRepository
 from .storage.course_repository import CourseRepository
 from .storage.exercise_repository import ExerciseRepository
 from .storage.manager_analytics_repository import ManagerAnalyticsRepository
+from .storage.pipeline_audit_repository import PipelineAuditRepository
 from .storage.profile_repository import ProfileRepository
 from .storage.sqlite import SqliteRepository
 from .storage.usage_repository import UsageRepository
@@ -74,6 +76,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     config_repo = ConfigRepository(repo._conn)
     profile_repo = ProfileRepository(repo._conn)
     manager_analytics_repo = ManagerAnalyticsRepository(repo._conn)
+    pipeline_audit_repo = PipelineAuditRepository(repo._conn)
     usage_repo = UsageRepository(repo._conn)
 
     llm = AnthropicClient(
@@ -86,6 +89,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         llm=llm,
         manager_analytics_repo=manager_analytics_repo,
         prompt_loader=PromptLoader(settings.prompts_dir),
+    )
+    objective_extraction_service = ObjectiveExtractionService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=pipeline_audit_repo,
+        prompt_loader=PromptLoader(settings.prompts_dir),
+        model=settings.model,
     )
     summarizer = Summarizer(
         llm=llm,
@@ -142,8 +152,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.conv_repo = repo
     app.state.profile_repo = profile_repo
     app.state.manager_analytics_repo = manager_analytics_repo
+    app.state.pipeline_audit_repo = pipeline_audit_repo
     app.state.manager_analytics_service = manager_analytics_service
     app.state.manager_profile_service = manager_profile_service
+    app.state.objective_extraction_service = objective_extraction_service
     app.state.summarizer = summarizer
     app.state.runner = runner
     app.state.chat_service = chat_service
