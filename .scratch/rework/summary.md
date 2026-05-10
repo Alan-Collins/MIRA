@@ -107,4 +107,4 @@ Follow-up notes for session 2:
 
 Commit hashes created during the session:
 
-- `6d4868d` - Add course timeline storage foundation
+- `645adc1` - Add course timeline storage foundation
