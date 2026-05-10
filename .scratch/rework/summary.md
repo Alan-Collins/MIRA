@@ -273,3 +273,94 @@ Commit hashes created during the session:
 
 - `0fddd4d` - Add objective extraction workflow
 - Summary entry committed separately after this implementation commit.
+
+### Session 4: Exercise Redesign And Scheduling
+
+Date: 2026-05-10
+
+Files changed:
+
+- `backend/src/mira/course/visibility.py`
+- `backend/src/mira/exercise/routes.py`
+- `backend/src/mira/orchestration/chat_service.py`
+- `backend/src/mira/storage/exercise_repository.py`
+- `backend/tests/test_exercise_routes.py`
+- `backend/tests/test_mentor_exercise_tools.py`
+- `docs/prompts/mentor_standalone_persona.md`
+- `frontend/src/styles/exercise-config.css`
+- `frontend/src/views/ExerciseConfigView.test.tsx`
+- `frontend/src/views/ExerciseConfigView.tsx`
+- `frontend/src/views/ExerciseListView.test.tsx`
+
+Behavior implemented:
+
+- Exposed scheduled exercise fields through manager exercise routes: `slug`, `course_run_id`,
+  `module_id`, `status`, `available_from`, `available_until`, and `archived_at`.
+- Added explicit `objective_references` route payloads backed by deterministic JSON storage:
+  ordered objective slugs in `objective_ids_json` and per-objective success criteria in
+  `objective_success_criteria_json`.
+- Added explicit `completion_criteria`, `hidden_tests`, and `hidden_test_language` create/update
+  fields; hidden tests are manager-visible but omitted from student-facing active-list responses.
+- Made manager-created exercises default to `draft`; explicit `status: available` or activation
+  publishes them through computed scheduled availability.
+- Added scheduled availability filtering for student active lists, including draft/future/expired/
+  archived hiding and an optional `at` debug query parameter.
+- Added `GET /exercises/{exercise_id}/debug/availability?at=...` for manager inspection of
+  visibility status, hidden reason, objective links, completion criteria, and hidden-test presence.
+- Preserved archive-on-edit reset behavior for exercise updates.
+- Updated the mentor `create_exercise` tool schema and executor to forward explicit objective,
+  success, completion, and hidden-test fields when supplied.
+- Added criteria blocks to exercise persona prompt assembly without exposing hidden tests.
+- Updated mentor standalone prompt guidance so acceptance/completion criteria are not squeezed into
+  `topics` or `manager_prompt`.
+- Extended the manager exercise config UI with schedule/status controls, approved objective
+  selection from course runs, per-objective success criteria editing, completion criteria, pair-
+  coding hidden test fields, and an availability debug panel.
+- Kept the student exercise list relying on backend-visible exercises and added a regression test
+  that hidden tests are not rendered even if accidentally returned.
+
+Tests added or revised:
+
+- Extended `backend/tests/test_exercise_routes.py` for create/update route fields, scheduled
+  active-list behavior, hidden-test privacy, and availability debug output.
+- Extended `backend/tests/test_mentor_exercise_tools.py` for mentor tool forwarding of explicit
+  criteria and hidden-test fields.
+- Extended `frontend/src/views/ExerciseConfigView.test.tsx` for schedule/status controls,
+  objective success criteria payloads, and pair-coding hidden-test saves.
+- Extended `frontend/src/views/ExerciseListView.test.tsx` to assert hidden tests are not displayed.
+
+Tests run and results:
+
+- `uv run pytest tests/test_exercise_routes.py::test_create_exercise_accepts_schedule_objectives_and_private_hidden_tests tests/test_exercise_routes.py::test_active_list_uses_scheduled_availability_and_hides_private_fields tests/test_exercise_routes.py::test_debug_availability_returns_reason_and_private_summary` - 3 passed after implementation.
+- `uv run pytest tests/test_mentor_exercise_tools.py::test_create_exercise_tool_forwards_explicit_criteria_fields` - 1 passed.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test -- ExerciseConfigView.test.tsx ExerciseListView.test.tsx` - 56 passed.
+- `git diff --check` - passed.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` - 549 passed. Existing jsdom
+  Settings export navigation warnings, PreferredNameForm act warnings, and CodeMirror measurement
+  warnings still appear but do not fail the suite.
+- `uv run pytest` - 625 passed, 1 existing coroutine warning in `test_pipeline_trigger.py`.
+
+Known limitations:
+
+- Hidden tests are persisted and private, but there is still no hidden-test execution runner; that
+  remains session 5.
+- Exercise objective references use approved objective slugs in JSON fields rather than a join
+  table, matching the session 1 import/export-friendly decision.
+- Student-facing session joins by explicit exercise ID still trust the selected exercise; the
+  active-list visibility gate now prevents hidden exercises from normal selection.
+- The manager availability debug UI is compact operational tooling; richer filtering and direct
+  course-run/module drilldown can come later.
+
+Follow-up notes for session 5:
+
+- Implement hidden-test execution against the stored `hidden_tests`/`hidden_test_language` fields
+  without exposing test bodies to students or persona prompts.
+- Record hidden-test run artifacts in the existing hidden-test/pipeline audit storage so failures
+  are inspectable.
+- Consider tightening direct WebSocket exercise joins to reject currently unavailable exercise IDs
+  once hidden-test execution and assignment gates share the same enforcement surface.
+
+Commit hashes created during the session:
+
+- `f4f62bd` - Add scheduled exercise criteria workflow
+- Summary entry committed separately after this implementation commit.
