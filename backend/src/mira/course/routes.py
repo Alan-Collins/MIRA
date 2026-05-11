@@ -4,16 +4,19 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime, timezone
+import base64
 from typing import Annotated, Any
 from uuid import uuid4
 
 import aiosqlite
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
 from ..course.objective_extraction_service import ObjectiveExtractionService
+from ..course.package_export import CoursePackageExporter
+from ..course.package_import import CoursePackageImporter, ImportOptions
 from ..course.visibility import assignment_solution_visible, is_window_visible
 from ..learning.mentor_tools import (
     get_assignment_context as build_assignment_context,
@@ -25,6 +28,7 @@ from ..storage.course_repository import (
     CourseRepository,
     ObjectiveExtractionCandidate,
 )
+from ..storage.exercise_repository import ExerciseRepository
 from ..storage.pipeline_audit_repository import PipelineAuditRepository
 
 router = APIRouter(prefix="/courses")
@@ -50,6 +54,10 @@ def _parse_at(at: str | None) -> datetime:
 
 def _repo(request: Request) -> CourseRepository:
     return request.app.state.course_repo
+
+
+def _exercise_repo(request: Request) -> ExerciseRepository:
+    return request.app.state.exercise_repo
 
 
 def _audit_repo(request: Request) -> PipelineAuditRepository:
@@ -226,6 +234,32 @@ class MergeCandidateRequest(BaseModel):
     objective_id: int
 
 
+class CoursePackageImportRequest(BaseModel):
+    package_base64: str
+    mode: str = "fresh_run"
+    target_slug: Annotated[str | None, Field(max_length=120)] = None
+    target_title: Annotated[str | None, Field(max_length=200)] = None
+    selected_modules: list[str] | None = None
+    date_shift_days: int = 0
+
+
+def _import_options(body: CoursePackageImportRequest) -> ImportOptions:
+    return ImportOptions(
+        mode=body.mode,
+        target_slug=body.target_slug,
+        target_title=body.target_title,
+        selected_modules=body.selected_modules,
+        date_shift_days=body.date_shift_days,
+    )
+
+
+def _package_bytes(body: CoursePackageImportRequest) -> bytes:
+    try:
+        return base64.b64decode(body.package_base64, validate=True)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="package_base64 must be valid base64") from exc
+
+
 @template_router.get("")
 async def list_templates(
     request: Request,
@@ -302,6 +336,58 @@ async def create_course(
         timezone=body.timezone,
     )
     return _dump(run)
+
+
+@router.get("/{run_slug}/package")
+async def export_course_package(
+    run_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> Response:
+    exporter = CoursePackageExporter(
+        course_repo=_repo(request),
+        exercise_repo=_exercise_repo(request),
+    )
+    try:
+        payload = await exporter.build_package(run_slug)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{run_slug}-course-package.zip"'},
+    )
+
+
+@router.post("/packages/preview")
+async def preview_course_package_import(
+    body: CoursePackageImportRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    importer = CoursePackageImporter(
+        course_repo=_repo(request),
+        exercise_repo=_exercise_repo(request),
+    )
+    return await importer.preview(_package_bytes(body), _import_options(body))
+
+
+@router.post("/packages/import")
+async def execute_course_package_import(
+    body: CoursePackageImportRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    importer = CoursePackageImporter(
+        course_repo=_repo(request),
+        exercise_repo=_exercise_repo(request),
+    )
+    result = await importer.execute(_package_bytes(body), _import_options(body))
+    if result.get("errors"):
+        raise HTTPException(status_code=422, detail=result["errors"])
+    if result.get("conflicts"):
+        raise HTTPException(status_code=409, detail=result["conflicts"])
+    return result
 
 
 @router.get("/{run_slug}")

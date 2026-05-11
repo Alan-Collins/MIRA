@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS exercises (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     exercise_uid   TEXT UNIQUE,
-    slug           TEXT UNIQUE,
+    slug           TEXT,
     course_run_id  INTEGER,
     module_id      INTEGER,
     kind           TEXT NOT NULL,

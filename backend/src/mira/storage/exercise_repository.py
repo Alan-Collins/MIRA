@@ -228,6 +228,15 @@ class ExerciseRepository:
             rows = await cur.fetchall()
         return [_row_to_exercise(r) for r in rows]
 
+    async def list_by_course_run(self, course_run_id: int) -> list[Exercise]:
+        async with self._conn.execute(
+            f"SELECT {_SELECT_COLS} FROM exercises"
+            " WHERE course_run_id = ? AND target_user_id IS NULL ORDER BY module_id, slug, id",
+            (course_run_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_exercise(r) for r in rows]
+
     async def update(self, exercise_id: int, **fields) -> Exercise:
         allowed = {
             "title", "description", "manager_prompt", "topics", "mode", "focus",

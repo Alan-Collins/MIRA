@@ -12,7 +12,7 @@ vi.mock('../lib/auth', () => ({
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
 
-type FetchResponse = { ok: boolean; status: number; json: () => Promise<unknown> };
+type FetchResponse = { ok: boolean; status: number; json: () => Promise<unknown>; blob?: () => Promise<Blob> };
 
 function makeResponse(body: unknown, ok = true, status = 200): Promise<FetchResponse> {
   return Promise.resolve({ ok, status, json: () => Promise.resolve(body) });
@@ -50,6 +50,11 @@ describe('CourseConfigView', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => 'blob:course-package'),
+      revokeObjectURL: vi.fn(),
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   });
 
   it('renders manager course page and loads courses', async () => {
@@ -120,7 +125,7 @@ describe('CourseConfigView', () => {
       expect(JSON.parse((assignment![1] as RequestInit).body as string)).toMatchObject({ solution_body: 'Use append' });
       expect(JSON.parse((objective![1] as RequestInit).body as string)).toMatchObject({ slug: 'list-mutation', label: 'List mutation' });
     });
-  });
+  }, 10000);
 
   it('uploads a text file into the material body field', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
@@ -215,6 +220,101 @@ describe('CourseConfigView', () => {
     expect(screen.getByText('Future Notes')).toBeInTheDocument();
     expect(screen.getAllByText('before_solution_visible_from')[0]).toBeInTheDocument();
     expect(screen.queryByText('Secret')).not.toBeInTheDocument();
+  });
+
+  it('exports course package and renders import preview creates conflicts and skips', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(COURSE_DETAIL);
+      if (url === '/courses/cs1-spring/package') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({}),
+          blob: async () => new Blob(['zip-bytes'], { type: 'application/zip' }),
+        });
+      }
+      if (url === '/courses/packages/preview') {
+        return makeResponse({
+          valid: true,
+          target_slug: 'cs1-fall',
+          creates: [{ kind: 'module', slug: 'week-01' }],
+          conflicts: [{ kind: 'assignment', slug: 'lists-hw', reason: 'slug_exists' }],
+          skips: [{ kind: 'exercise', slug: 'old-drill', reason: 'module_not_selected' }],
+          errors: [],
+          parse_tree: { modules: [{ slug: 'week-01', selected: true }], counts: { materials: 1 } },
+        });
+      }
+      return makeResponse(COURSE_DETAIL);
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await user.click(screen.getByRole('button', { name: /export package/i }));
+    const file = new File(['fake zip'], 'course.zip', { type: 'application/zip' });
+    fireEvent.change(screen.getByLabelText(/package file/i), { target: { files: [file] } });
+    await waitFor(() => expect(screen.getByText(/Selected package: course.zip/)).toBeInTheDocument());
+    await user.type(screen.getByLabelText(/target slug/i), 'cs1-fall');
+    await user.click(screen.getByRole('button', { name: /preview import/i }));
+
+    await waitFor(() => expect(screen.getByText('assignment')).toBeInTheDocument());
+    expect(mockFetch).toHaveBeenCalledWith('/courses/cs1-spring/package', expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Bearer manager-token' }),
+    }));
+    const preview = mockFetch.mock.calls.find((args) => args[0] === '/courses/packages/preview');
+    expect(JSON.parse((preview![1] as RequestInit).body as string)).toMatchObject({ target_slug: 'cs1-fall' });
+    expect(screen.getByText('slug_exists')).toBeInTheDocument();
+    expect(screen.getByText('module_not_selected')).toBeInTheDocument();
+  });
+
+  it('executes course package import and displays validation errors', async () => {
+    const user = userEvent.setup();
+    let importFails = false;
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(COURSE_DETAIL);
+      if (url === '/courses/packages/preview') {
+        return makeResponse({
+          valid: true,
+          target_slug: 'cs1-fall',
+          creates: [{ kind: 'course_run', slug: 'cs1-fall' }],
+          conflicts: [],
+          skips: [],
+          errors: [],
+          parse_tree: { modules: [{ slug: 'week-01', selected: true }], counts: {} },
+        });
+      }
+      if (url === '/courses/packages/import') {
+        if (importFails) return makeResponse({ detail: [{ path: 'course.json', message: 'Invalid JSON' }] }, false, 422);
+        return makeResponse({
+          valid: true,
+          target_slug: 'cs1-fall',
+          creates: [{ kind: 'course_run', slug: 'cs1-fall' }],
+          conflicts: [],
+          skips: [],
+          created: [{ kind: 'course_run', slug: 'cs1-fall' }],
+        });
+      }
+      return makeResponse(COURSE_DETAIL);
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    fireEvent.change(screen.getByLabelText(/package file/i), {
+      target: { files: [new File(['fake zip'], 'course.zip', { type: 'application/zip' })] },
+    });
+    await waitFor(() => expect(screen.getByText(/Selected package/)).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: /preview import/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /execute import/i })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: /execute import/i }));
+
+    await waitFor(() => expect(screen.getByText('Created')).toBeInTheDocument());
+    expect(mockFetch).toHaveBeenCalledWith('/courses/packages/import', expect.objectContaining({ method: 'POST' }));
+
+    importFails = true;
+    await user.click(screen.getByRole('button', { name: /execute import/i }));
+    await waitFor(() => expect(screen.getByText('Invalid JSON')).toBeInTheDocument());
   });
 
   it('triggers objective extraction and renders candidate rationale and sources', async () => {

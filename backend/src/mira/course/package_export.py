@@ -1,0 +1,171 @@
+"""Course template/run ZIP package export."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+import io
+import json
+import posixpath
+import zipfile
+
+from mira.storage.course_repository import CourseRepository
+from mira.storage.exercise_repository import ExerciseRepository
+
+
+FORMAT_VERSION = 1
+
+
+def _json_bytes(payload: dict) -> bytes:
+    return json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
+
+
+def _clean_record(record, *, drop: set[str]) -> dict:
+    data = asdict(record)
+    for key in drop:
+        data.pop(key, None)
+    return data
+
+
+def _file_path(kind: str, slug: str, ext: str) -> str:
+    return posixpath.join(kind, f"{slug}.{ext}")
+
+
+class CoursePackageExporter:
+    def __init__(
+        self,
+        *,
+        course_repo: CourseRepository,
+        exercise_repo: ExerciseRepository,
+    ) -> None:
+        self._course_repo = course_repo
+        self._exercise_repo = exercise_repo
+
+    async def build_package(self, run_slug: str) -> bytes:
+        run = await self._course_repo.get_run_by_slug(run_slug)
+        if run is None:
+            raise ValueError(f"Course run not found: {run_slug}")
+        template = await self._course_repo.get_template(run.template_id) if run.template_id else None
+        modules = await self._course_repo.list_modules(run.id)
+        module_slug_by_id = {module.id: module.slug for module in modules}
+        materials = await self._course_repo.list_materials(run.id)
+        assignments = await self._course_repo.list_assignments(run.id)
+        objectives = await self._course_repo.list_objectives(run.id)
+        exercises = await self._exercise_repo.list_by_course_run(run.id)
+
+        course_json = {
+            "format_version": FORMAT_VERSION,
+            "template": (
+                _clean_record(template, drop={"id", "created_at", "updated_at"})
+                if template is not None
+                else {"slug": run.slug, "title": run.title, "description": None}
+            ),
+            "run": _clean_record(run, drop={"id", "template_id", "created_at", "updated_at"}),
+            "modules": [
+                _clean_record(module, drop={"id", "course_run_id", "created_at", "updated_at"})
+                for module in modules
+            ],
+            "materials": [
+                {
+                    **_clean_record(
+                        material,
+                        drop={"id", "course_run_id", "module_id", "body", "created_at", "updated_at"},
+                    ),
+                    "module_slug": module_slug_by_id.get(material.module_id),
+                    "body_path": _file_path("materials", material.slug, "md" if material.content_type == "markdown" else "txt"),
+                }
+                for material in materials
+            ],
+            "assignments": [
+                {
+                    **_clean_record(
+                        assignment,
+                        drop={
+                            "id",
+                            "course_run_id",
+                            "module_id",
+                            "prompt_body",
+                            "solution_body",
+                            "created_at",
+                            "updated_at",
+                        },
+                    ),
+                    "module_slug": module_slug_by_id.get(assignment.module_id),
+                    "prompt_path": _file_path("assignments", assignment.slug, "md"),
+                    "solution_path": (
+                        _file_path("assignments", f"{assignment.slug}.solution", "md")
+                        if assignment.solution_body is not None
+                        else None
+                    ),
+                }
+                for assignment in assignments
+            ],
+            "objectives": [
+                {
+                    **_clean_record(objective, drop={"id", "course_run_id", "module_id", "created_at", "updated_at"}),
+                    "module_slug": module_slug_by_id.get(objective.module_id),
+                }
+                for objective in objectives
+            ],
+            "exercises": [
+                {
+                    "exercise_uid": exercise.exercise_uid,
+                    "slug": exercise.slug,
+                    "module_slug": module_slug_by_id.get(exercise.module_id),
+                    "kind": exercise.kind,
+                    "title": exercise.title,
+                    "description": exercise.description,
+                    "manager_prompt": exercise.manager_prompt,
+                    "topics": exercise.topics,
+                    "mode": exercise.mode,
+                    "focus": exercise.focus,
+                    "starter_code_path": (
+                        _file_path("exercises", f"{exercise.slug}.starter", exercise.starter_code_language or "txt")
+                        if exercise.starter_code is not None and exercise.slug
+                        else None
+                    ),
+                    "starter_code_language": exercise.starter_code_language,
+                    "allow_student_reset": exercise.allow_student_reset,
+                    "persona_names": exercise.persona_names,
+                    "status": exercise.status,
+                    "available_from": exercise.available_from,
+                    "available_until": exercise.available_until,
+                    "archived_at": exercise.archived_at,
+                    "objective_ids": json.loads(exercise.objective_ids_json or "[]"),
+                    "objective_success_criteria": json.loads(exercise.objective_success_criteria_json or "{}"),
+                    "completion_criteria": exercise.completion_criteria,
+                    "hidden_tests_path": (
+                        _file_path("tests", f"{exercise.slug}.hidden", exercise.hidden_test_language or "txt")
+                        if exercise.hidden_tests is not None and exercise.slug
+                        else None
+                    ),
+                    "hidden_test_language": exercise.hidden_test_language,
+                }
+                for exercise in exercises
+                if exercise.slug
+            ],
+        }
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("course.json", _json_bytes(course_json))
+            for material in materials:
+                ext = "md" if material.content_type == "markdown" else "txt"
+                zf.writestr(_file_path("materials", material.slug, ext), material.body)
+            for assignment in assignments:
+                zf.writestr(_file_path("assignments", assignment.slug, "md"), assignment.prompt_body)
+                if assignment.solution_body is not None:
+                    zf.writestr(_file_path("assignments", f"{assignment.slug}.solution", "md"), assignment.solution_body)
+            for exercise in exercises:
+                if not exercise.slug:
+                    continue
+                if exercise.starter_code is not None:
+                    zf.writestr(
+                        _file_path("exercises", f"{exercise.slug}.starter", exercise.starter_code_language or "txt"),
+                        exercise.starter_code,
+                    )
+                if exercise.hidden_tests is not None:
+                    zf.writestr(
+                        _file_path("tests", f"{exercise.slug}.hidden", exercise.hidden_test_language or "txt"),
+                        exercise.hidden_tests,
+                    )
+        return buf.getvalue()

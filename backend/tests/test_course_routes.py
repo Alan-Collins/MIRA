@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+import base64
 from pathlib import Path
+import zipfile
+import io
 
 import pytest
 from fastapi.testclient import TestClient
@@ -327,6 +330,51 @@ def test_debug_mentor_course_context_returns_only_date_visible_material(client: 
     assert "Visible body" in resp.text
     assert "Future body" not in resp.text
     assert context["withheld_content"][0]["reason"] == "before_available_from"
+
+
+def test_manager_can_export_preview_and_import_course_package(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = client.post(
+        f"/courses/{course['slug']}/modules",
+        json={"slug": "week-03", "title": "Week 3", "position": 3},
+        headers=headers,
+    ).json()
+    client.post(
+        f"/courses/{course['slug']}/assignments",
+        json={
+            "module_id": module["id"],
+            "slug": "tuples-hw",
+            "title": "Tuples HW",
+            "prompt_body": "Solve",
+            "solution_body": "Secret",
+            "pre_due_help_policy": "hints_only",
+            "post_due_help_policy": "worked_examples",
+        },
+        headers=headers,
+    )
+
+    export = client.get(f"/courses/{course['slug']}/package", headers=headers)
+    assert export.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(export.content)) as zf:
+        assert "course.json" in zf.namelist()
+        assert "assignments/tuples-hw.solution.md" in zf.namelist()
+
+    payload = {
+        "package_base64": base64.b64encode(export.content).decode("ascii"),
+        "target_slug": "cs1-fall",
+        "target_title": "CS1 Fall",
+    }
+    preview = client.post("/courses/packages/preview", json=payload, headers=headers)
+    imported = client.post("/courses/packages/import", json=payload, headers=headers)
+
+    assert preview.status_code == 200
+    assert preview.json()["valid"] is True
+    assert {"kind": "module", "slug": "week-03"} in preview.json()["creates"]
+    assert imported.status_code == 200
+    detail = client.get("/courses/cs1-fall", headers=headers).json()
+    assert detail["assignments"][0]["solution_body"] == "Secret"
+    assert detail["assignments"][0]["pre_due_help_policy"] == "hints_only"
 
 
 def test_manager_can_trigger_and_review_objective_candidates(client: TestClient) -> None:

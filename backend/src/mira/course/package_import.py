@@ -1,0 +1,401 @@
+"""Course ZIP package validation, preview, and import."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+import io
+import json
+import posixpath
+import zipfile
+from typing import Any
+from uuid import uuid4
+
+from mira.storage.course_repository import CourseRepository
+from mira.storage.exercise_repository import ExerciseRepository
+
+FORMAT_VERSION = 1
+
+
+def _uid(prefix: str) -> str:
+    return f"{prefix}_{uuid4().hex}"
+
+
+def _err(path: str, message: str) -> dict[str, str]:
+    return {"path": path, "message": message}
+
+
+def _parse_dt(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    return datetime.fromisoformat(value.replace(" ", "+"))
+
+
+def _shift_dt(value: str | None, days: int) -> str | None:
+    parsed = _parse_dt(value)
+    return (parsed + timedelta(days=days)).isoformat() if parsed else value
+
+
+def _read_text(zf: zipfile.ZipFile, path: str | None, errors: list[dict[str, str]]) -> str | None:
+    if not path:
+        return None
+    normalized = posixpath.normpath(path)
+    if normalized.startswith("../") or normalized.startswith("/"):
+        errors.append(_err(path, "Package paths must stay inside the ZIP"))
+        return None
+    try:
+        return zf.read(normalized).decode("utf-8")
+    except KeyError:
+        errors.append(_err(path, "Referenced file is missing from the ZIP"))
+    except UnicodeDecodeError:
+        errors.append(_err(path, "Referenced file must be UTF-8 text"))
+    return None
+
+
+def _required_str(payload: dict[str, Any], key: str, path: str, errors: list[dict[str, str]]) -> str:
+    value = payload.get(key)
+    if not isinstance(value, str) or not value.strip():
+        errors.append(_err(f"{path}.{key}", "Required string is missing"))
+        return ""
+    return value
+
+
+@dataclass(frozen=True)
+class ImportOptions:
+    mode: str = "fresh_run"
+    target_slug: str | None = None
+    target_title: str | None = None
+    selected_modules: list[str] | None = None
+    date_shift_days: int = 0
+
+
+class CoursePackageValidator:
+    def parse(self, package_bytes: bytes) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
+        errors: list[dict[str, str]] = []
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(package_bytes))
+        except zipfile.BadZipFile:
+            return None, [_err("package", "Package must be a valid ZIP file")]
+        with zf:
+            if "course.json" not in zf.namelist():
+                return None, [_err("course.json", "Package is missing course.json")]
+            try:
+                manifest = json.loads(zf.read("course.json").decode("utf-8"))
+            except json.JSONDecodeError as exc:
+                return None, [_err("course.json", f"Invalid JSON: {exc.msg}")]
+            except UnicodeDecodeError:
+                return None, [_err("course.json", "course.json must be UTF-8 JSON")]
+            if not isinstance(manifest, dict):
+                return None, [_err("course.json", "course.json must contain a JSON object")]
+            self._validate_manifest(zf, manifest, errors)
+            return manifest, errors
+
+    def _validate_manifest(
+        self,
+        zf: zipfile.ZipFile,
+        manifest: dict[str, Any],
+        errors: list[dict[str, str]],
+    ) -> None:
+        if manifest.get("format_version") != FORMAT_VERSION:
+            errors.append(_err("format_version", f"Unsupported format_version; expected {FORMAT_VERSION}"))
+        template = manifest.get("template")
+        if not isinstance(template, dict):
+            errors.append(_err("template", "Template object is required"))
+        else:
+            _required_str(template, "slug", "template", errors)
+            _required_str(template, "title", "template", errors)
+
+        seen_modules: set[str] = set()
+        for index, module in enumerate(manifest.get("modules") or []):
+            path = f"modules[{index}]"
+            if not isinstance(module, dict):
+                errors.append(_err(path, "Module must be an object"))
+                continue
+            slug = _required_str(module, "slug", path, errors)
+            if slug in seen_modules:
+                errors.append(_err(f"{path}.slug", "Duplicate module slug"))
+            seen_modules.add(slug)
+
+        for collection, slug_required in [
+            ("materials", True),
+            ("assignments", True),
+            ("objectives", True),
+            ("exercises", True),
+        ]:
+            seen: set[str] = set()
+            for index, item in enumerate(manifest.get(collection) or []):
+                path = f"{collection}[{index}]"
+                if not isinstance(item, dict):
+                    errors.append(_err(path, "Record must be an object"))
+                    continue
+                slug = _required_str(item, "slug", path, errors) if slug_required else ""
+                if slug in seen:
+                    errors.append(_err(f"{path}.slug", f"Duplicate {collection} slug"))
+                seen.add(slug)
+                module_slug = item.get("module_slug")
+                if module_slug is not None and module_slug not in seen_modules:
+                    errors.append(_err(f"{path}.module_slug", "Referenced module slug is not in this package"))
+
+        for index, material in enumerate(manifest.get("materials") or []):
+            if isinstance(material, dict):
+                _read_text(zf, material.get("body_path"), errors)
+        for index, assignment in enumerate(manifest.get("assignments") or []):
+            if isinstance(assignment, dict):
+                _read_text(zf, assignment.get("prompt_path"), errors)
+                _read_text(zf, assignment.get("solution_path"), errors)
+        for index, exercise in enumerate(manifest.get("exercises") or []):
+            if isinstance(exercise, dict):
+                _read_text(zf, exercise.get("starter_code_path"), errors)
+                _read_text(zf, exercise.get("hidden_tests_path"), errors)
+
+
+class CoursePackageImporter:
+    def __init__(
+        self,
+        *,
+        course_repo: CourseRepository,
+        exercise_repo: ExerciseRepository,
+    ) -> None:
+        self._course_repo = course_repo
+        self._exercise_repo = exercise_repo
+        self._validator = CoursePackageValidator()
+
+    async def preview(self, package_bytes: bytes, options: ImportOptions) -> dict[str, Any]:
+        manifest, errors = self._validator.parse(package_bytes)
+        if manifest is None or errors:
+            return {"valid": False, "errors": errors, "creates": [], "conflicts": [], "skips": []}
+        return {
+            "valid": True,
+            "errors": [],
+            **await self._build_plan(manifest, options),
+            "parse_tree": self._parse_tree(manifest, options),
+        }
+
+    async def execute(self, package_bytes: bytes, options: ImportOptions) -> dict[str, Any]:
+        manifest, errors = self._validator.parse(package_bytes)
+        if manifest is None or errors:
+            return {"valid": False, "errors": errors, "created": [], "conflicts": [], "skips": []}
+        plan = await self._build_plan(manifest, options)
+        if plan["conflicts"]:
+            return {"valid": True, "errors": [], "created": [], **plan}
+        with zipfile.ZipFile(io.BytesIO(package_bytes)) as zf:
+            created = await self._import_manifest(zf, manifest, options, plan)
+        return {"valid": True, "errors": [], "created": created, **plan}
+
+    async def _build_plan(self, manifest: dict[str, Any], options: ImportOptions) -> dict[str, Any]:
+        selected = set(options.selected_modules or [])
+        creates: list[dict[str, str]] = []
+        conflicts: list[dict[str, str]] = []
+        skips: list[dict[str, str]] = []
+        target_slug = options.target_slug or self._default_target_slug(manifest, options)
+        existing_run = await self._course_repo.get_run_by_slug(target_slug)
+        if existing_run is not None:
+            conflicts.append({"kind": "course_run", "slug": target_slug, "reason": "target_run_slug_exists"})
+            run_id = existing_run.id
+        else:
+            creates.append({"kind": "course_run", "slug": target_slug})
+            run_id = None
+
+        for module in manifest.get("modules") or []:
+            slug = module["slug"]
+            if selected and slug not in selected:
+                skips.append({"kind": "module", "slug": slug, "reason": "not_selected"})
+            else:
+                creates.append({"kind": "module", "slug": slug})
+
+        if run_id is not None:
+            existing_modules = {m.slug for m in await self._course_repo.list_modules(run_id)}
+            existing_materials = {m.slug for m in await self._course_repo.list_materials(run_id)}
+            existing_assignments = {a.slug for a in await self._course_repo.list_assignments(run_id)}
+            existing_objectives = {o.slug for o in await self._course_repo.list_objectives(run_id)}
+            existing_exercises = {
+                e.slug for e in await self._exercise_repo.list_by_course_run(run_id) if e.slug
+            }
+        else:
+            existing_modules = existing_materials = existing_assignments = existing_objectives = existing_exercises = set()
+
+        for collection, kind, existing in [
+            ("materials", "material", existing_materials),
+            ("assignments", "assignment", existing_assignments),
+            ("objectives", "objective", existing_objectives),
+            ("exercises", "exercise", existing_exercises),
+        ]:
+            for item in manifest.get(collection) or []:
+                slug = item["slug"]
+                module_slug = item.get("module_slug")
+                if selected and module_slug not in selected:
+                    skips.append({"kind": kind, "slug": slug, "reason": "module_not_selected"})
+                elif slug in existing:
+                    conflicts.append({"kind": kind, "slug": slug, "reason": "slug_exists"})
+                else:
+                    creates.append({"kind": kind, "slug": slug})
+
+        return {"target_slug": target_slug, "creates": creates, "conflicts": conflicts, "skips": skips}
+
+    def _default_target_slug(self, manifest: dict[str, Any], options: ImportOptions) -> str:
+        source = (manifest.get("run") or manifest.get("template") or {}).get("slug", "imported-course")
+        return source if options.mode == "fresh_template" else f"{source}-imported"
+
+    def _parse_tree(self, manifest: dict[str, Any], options: ImportOptions) -> dict[str, Any]:
+        selected = set(options.selected_modules or [])
+        modules = [
+            {"slug": module["slug"], "selected": not selected or module["slug"] in selected}
+            for module in manifest.get("modules") or []
+        ]
+        return {
+            "template_slug": (manifest.get("template") or {}).get("slug"),
+            "run_slug": (manifest.get("run") or {}).get("slug"),
+            "modules": modules,
+            "counts": {
+                "materials": len(manifest.get("materials") or []),
+                "assignments": len(manifest.get("assignments") or []),
+                "objectives": len(manifest.get("objectives") or []),
+                "exercises": len(manifest.get("exercises") or []),
+            },
+        }
+
+    async def _import_manifest(
+        self,
+        zf: zipfile.ZipFile,
+        manifest: dict[str, Any],
+        options: ImportOptions,
+        plan: dict[str, Any],
+    ) -> list[dict[str, str]]:
+        created: list[dict[str, str]] = []
+        template_payload = manifest["template"]
+        template_slug = options.target_slug if options.mode == "fresh_template" else template_payload["slug"]
+        template = await self._course_repo.get_template_by_slug(template_slug)
+        if template is None:
+            template = await self._course_repo.create_template(
+                template_uid=_uid("template"),
+                slug=template_slug,
+                title=options.target_title or template_payload["title"],
+                description=template_payload.get("description"),
+            )
+            created.append({"kind": "course_template", "slug": template.slug})
+
+        run_payload = manifest.get("run") or {}
+        run = await self._course_repo.create_run(
+            run_uid=_uid("run"),
+            template_id=template.id,
+            slug=plan["target_slug"],
+            title=options.target_title or run_payload.get("title") or template.title,
+            starts_at=_shift_dt(run_payload.get("starts_at"), options.date_shift_days),
+            ends_at=_shift_dt(run_payload.get("ends_at"), options.date_shift_days),
+            timezone=run_payload.get("timezone") or "America/New_York",
+        )
+        created.append({"kind": "course_run", "slug": run.slug})
+
+        selected = set(options.selected_modules or [])
+        module_by_slug = {}
+        for module in manifest.get("modules") or []:
+            if selected and module["slug"] not in selected:
+                continue
+            created_module = await self._course_repo.create_module(
+                module_uid=_uid("module"),
+                course_run_id=run.id,
+                slug=module["slug"],
+                title=module["title"],
+                position=int(module.get("position") or 0),
+                starts_at=_shift_dt(module.get("starts_at"), options.date_shift_days),
+                ends_at=_shift_dt(module.get("ends_at"), options.date_shift_days),
+            )
+            module_by_slug[created_module.slug] = created_module
+            created.append({"kind": "module", "slug": created_module.slug})
+
+        for material in manifest.get("materials") or []:
+            module_slug = material.get("module_slug")
+            if selected and module_slug not in selected:
+                continue
+            body = _read_text(zf, material.get("body_path"), [])
+            created_material = await self._course_repo.create_material(
+                material_uid=_uid("material"),
+                course_run_id=run.id,
+                module_id=module_by_slug[module_slug].id if module_slug in module_by_slug else None,
+                slug=material["slug"],
+                title=material["title"],
+                content_type=material.get("content_type") or "markdown",
+                body=body or "",
+                status=material.get("status") or "available",
+                available_from=_shift_dt(material.get("available_from"), options.date_shift_days),
+                available_until=_shift_dt(material.get("available_until"), options.date_shift_days),
+                archived_at=_shift_dt(material.get("archived_at"), options.date_shift_days),
+            )
+            created.append({"kind": "material", "slug": created_material.slug})
+
+        for assignment in manifest.get("assignments") or []:
+            module_slug = assignment.get("module_slug")
+            if selected and module_slug not in selected:
+                continue
+            created_assignment = await self._course_repo.create_assignment(
+                assignment_uid=_uid("assignment"),
+                course_run_id=run.id,
+                module_id=module_by_slug[module_slug].id if module_slug in module_by_slug else None,
+                slug=assignment["slug"],
+                title=assignment["title"],
+                prompt_body=_read_text(zf, assignment.get("prompt_path"), []) or "",
+                solution_body=_read_text(zf, assignment.get("solution_path"), []),
+                status=assignment.get("status") or "available",
+                release_at=_shift_dt(assignment.get("release_at"), options.date_shift_days),
+                due_at=_shift_dt(assignment.get("due_at"), options.date_shift_days),
+                solution_visible_from=_shift_dt(assignment.get("solution_visible_from"), options.date_shift_days),
+                pre_due_help_policy=assignment.get("pre_due_help_policy") or "",
+                post_due_help_policy=assignment.get("post_due_help_policy") or "",
+                archived_at=_shift_dt(assignment.get("archived_at"), options.date_shift_days),
+            )
+            created.append({"kind": "assignment", "slug": created_assignment.slug})
+
+        for objective in manifest.get("objectives") or []:
+            module_slug = objective.get("module_slug")
+            if selected and module_slug not in selected:
+                continue
+            created_objective = await self._course_repo.create_objective(
+                objective_uid=_uid("objective"),
+                course_run_id=run.id,
+                module_id=module_by_slug[module_slug].id if module_slug in module_by_slug else None,
+                slug=objective["slug"],
+                label=objective["label"],
+                description=objective.get("description"),
+                success_criteria=objective.get("success_criteria"),
+                source=objective.get("source") or "imported",
+                status=objective.get("status") or "approved",
+            )
+            created.append({"kind": "objective", "slug": created_objective.slug})
+
+        for exercise in manifest.get("exercises") or []:
+            module_slug = exercise.get("module_slug")
+            if selected and module_slug not in selected:
+                continue
+            created_exercise = await self._exercise_repo.create(
+                exercise_uid=_uid("exercise"),
+                slug=exercise["slug"],
+                course_run_id=run.id,
+                module_id=module_by_slug[module_slug].id if module_slug in module_by_slug else None,
+                kind=exercise["kind"],
+                title=exercise["title"],
+                description=exercise.get("description"),
+                manager_prompt=exercise.get("manager_prompt"),
+                topics=exercise.get("topics"),
+                mode=exercise.get("mode"),
+                focus=exercise.get("focus"),
+                starter_code=_read_text(zf, exercise.get("starter_code_path"), []),
+                starter_code_language=exercise.get("starter_code_language"),
+                allow_student_reset=bool(exercise.get("allow_student_reset", True)),
+                persona_names=exercise.get("persona_names"),
+                status=exercise.get("status") or "available",
+                available_from=_shift_dt(exercise.get("available_from"), options.date_shift_days),
+                available_until=_shift_dt(exercise.get("available_until"), options.date_shift_days),
+                archived_at=_shift_dt(exercise.get("archived_at"), options.date_shift_days),
+                objective_ids_json=json.dumps(exercise.get("objective_ids") or [], separators=(",", ":")),
+                objective_success_criteria_json=json.dumps(
+                    exercise.get("objective_success_criteria") or {},
+                    separators=(",", ":"),
+                    sort_keys=True,
+                ),
+                completion_criteria=exercise.get("completion_criteria"),
+                hidden_tests=_read_text(zf, exercise.get("hidden_tests_path"), []),
+                hidden_test_language=exercise.get("hidden_test_language"),
+            )
+            created.append({"kind": "exercise", "slug": created_exercise.slug or ""})
+
+        return created
