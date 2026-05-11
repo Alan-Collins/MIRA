@@ -617,7 +617,10 @@ export function CourseConfigView() {
     <div className="course-config-view">
       <header>
         <h1>Course Configuration</h1>
-        <button className="btn-secondary" onClick={() => navigate('manager-home')}>Back</button>
+        <div>
+          <button className="btn-secondary" onClick={() => navigate('instructor-assistant')}>Instructor Assistant</button>
+          <button className="btn-secondary" onClick={() => navigate('manager-home')}>Back</button>
+        </div>
       </header>
       <main>
         {error && <p className="error-message">{error}</p>}

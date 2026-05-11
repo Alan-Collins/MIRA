@@ -8,8 +8,8 @@ from fastapi import HTTPException
 async def resolve_student_key(conn, key: str) -> str:
     """Resolve a manager-provided student key to the canonical username.
 
-    Sessions and profile tables store usernames as user_id. Numeric database IDs
-    are accepted for compatibility with older reporting routes.
+    Sessions and profile tables store usernames as user_id. Managers may also
+    search by numeric database ID when copying it from user-management screens.
     """
     value = str(key).strip()
     if not value:

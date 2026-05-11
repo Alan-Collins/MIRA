@@ -95,7 +95,6 @@ const OVERVIEW_RESPONSE = {
       exercise_title: 'Loop Drill',
       topics: ['loops'],
       summary_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=summary',
-      profile_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=profile',
     },
   ],
   objectives: {
@@ -207,7 +206,8 @@ const STUDENT_ANALYTICS_RESPONSE = {
   user_id: '2',
   username: 'alice',
   preferred_name: 'Alice',
-  profile_text: 'Alice still shows persistent confusion about loops.',
+  manager_profile_summary: 'Alice needs objective-linked loop practice.',
+  manager_profile: null,
   mentor_session_count: 3,
   high_repeat_mentor: true,
   most_missed_topics: [
@@ -248,7 +248,6 @@ const STUDENT_ANALYTICS_RESPONSE = {
       exercise_title: 'Loop Drill',
       topics: ['loops'],
       summary_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=summary',
-      profile_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=profile',
     },
   ],
 };
@@ -307,7 +306,6 @@ const EVIDENCE_RESPONSE = {
     { role: 'assistant', content: 'Let us trace a smaller example.', ts: '2024-06-15T10:01:00Z' },
   ],
   summary_text: 'Student abandoned after repeated confusion.',
-  profile_text: 'Needs more scaffolding around recursion.',
 };
 
 const OBJECTIVE_DEBUG_RESPONSE = {
@@ -355,7 +353,6 @@ function installFetchMock() {
         conv_id: 'student-complete-1',
         user_id: '2',
         summary_text: 'Completed the loop drill but still needs tracing support.',
-        profile_text: 'Alice still shows persistent confusion about loops.',
       });
     }
     if (typeof url === 'string' && url.includes('/manager/analytics/evidence/mentor-repeat-3')) {
@@ -376,7 +373,7 @@ describe('ReportingView', () => {
     installFetchMock();
   });
 
-  it('renders legacy reporting plus manager analytics overview and concerns', async () => {
+  it('renders manager analytics overview and concerns', async () => {
     await renderView();
 
     expect(await screen.findByRole('heading', { name: 'Manager Analytics Overview' })).toBeInTheDocument();
@@ -452,8 +449,9 @@ describe('ReportingView', () => {
     await user.click(screen.getByRole('button', { name: 'Sessions' }));
     expect(await screen.findByText('student-1')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Learning Profile' }));
-    expect(await screen.findByText('Alice still shows persistent confusion about loops.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Learning Profile' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Analytics' }));
+    expect(screen.getByText('Alice needs objective-linked loop practice.')).toBeInTheDocument();
   });
 
   it('opens, closes, and reopens the same evidence item from reporting links', async () => {

@@ -10,6 +10,8 @@ export default defineConfig({
     proxy: {
       '/auth': BACKEND,
       '/conversations': BACKEND,
+      '/course-templates': BACKEND,
+      '/courses': BACKEND,
       '/exercises': BACKEND,
       '/export': BACKEND,
       '/manager': BACKEND,

@@ -115,7 +115,7 @@ class CoursePackageExporter:
                     "title": exercise.title,
                     "description": exercise.description,
                     "manager_prompt": exercise.manager_prompt,
-                    "topics": exercise.topics,
+                    "ta_topics": json.loads(exercise.ta_topics_json or "[]"),
                     "mode": exercise.mode,
                     "focus": exercise.focus,
                     "starter_code_path": (

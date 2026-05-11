@@ -26,7 +26,19 @@ const EXERCISES = [
     title: 'Intro Python',
     description: 'Basic stuff',
     manager_prompt: null,
-    topics: 'Lists\n---\nTuples',
+    topics: null,
+    ta_topics: [
+      {
+        uid: 'lists',
+        question: 'Why use lists?',
+        expected_components: [{ objective_slug: 'tuple-mutability', component: 'Lists are mutable.' }],
+      },
+      {
+        uid: 'tuples',
+        question: 'Why use tuples?',
+        expected_components: [{ objective_slug: 'tuple-mutability', component: 'Tuples are immutable.' }],
+      },
+    ],
     is_active: true,
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
@@ -37,7 +49,14 @@ const EXERCISES = [
     title: 'Bash Basics',
     description: null,
     manager_prompt: null,
-    topics: 'stdin\n---\nstdout',
+    topics: null,
+    ta_topics: [
+      {
+        uid: 'stdin',
+        question: 'What is stdin?',
+        expected_components: [{ objective_slug: 'tuple-mutability', component: 'Explains input stream.' }],
+      },
+    ],
     is_active: false,
     created_at: '2026-01-02T00:00:00Z',
     updated_at: '2026-01-02T00:00:00Z',
@@ -122,70 +141,72 @@ describe('ExerciseConfigView — create form', () => {
     expect(screen.getByRole('button', { name: /add topic/i })).toBeInTheDocument();
   });
 
-  it('topics form starts with one empty textarea and an Add Topic button', async () => {
+  it('TA topics form starts with one question and expected component', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse([]));
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
-    const topicInputs = screen.getAllByPlaceholderText(/topic/i);
-    expect(topicInputs).toHaveLength(1);
+    expect(screen.getAllByPlaceholderText(/ask the TA/i)).toHaveLength(1);
+    expect(screen.getAllByPlaceholderText(/required point/i)).toHaveLength(1);
     expect(screen.getByRole('button', { name: /add topic/i })).toBeInTheDocument();
   });
 
-  it('Add Topic button inserts a second topic field', async () => {
+  it('Add Topic button inserts a second question field', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse([]));
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /add topic/i }));
-    const topicInputs = screen.getAllByPlaceholderText(/topic/i);
+    const topicInputs = screen.getAllByPlaceholderText(/ask the TA/i);
     expect(topicInputs).toHaveLength(2);
   });
 
-  it('Remove button removes a topic field', async () => {
+  it('Remove button removes a TA topic field', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse([]));
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /add topic/i }));
-    expect(screen.getAllByPlaceholderText(/topic/i)).toHaveLength(2);
+    expect(screen.getAllByPlaceholderText(/ask the TA/i)).toHaveLength(2);
     const removeButtons = screen.getAllByRole('button', { name: /remove topic/i });
     await user.click(removeButtons[0]);
-    expect(screen.getAllByPlaceholderText(/topic/i)).toHaveLength(1);
+    expect(screen.getAllByPlaceholderText(/ask the TA/i)).toHaveLength(1);
   });
 
-  it('edit form pre-populates separate topic fields from \\n---\\n delimited string', async () => {
+  it('edit form pre-populates structured TA topics', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
     await renderView();
     await waitFor(() => screen.getByText('Intro Python'));
     const editButtons = screen.getAllByRole('button', { name: /edit/i });
     await user.click(editButtons[0]);
-    const topicInputs = screen.getAllByPlaceholderText(/topic/i);
+    const topicInputs = screen.getAllByPlaceholderText(/ask the TA/i);
     expect(topicInputs).toHaveLength(2);
-    expect((topicInputs[0] as HTMLTextAreaElement).value).toBe('Lists');
-    expect((topicInputs[1] as HTMLTextAreaElement).value).toBe('Tuples');
+    expect((topicInputs[0] as HTMLTextAreaElement).value).toBe('Why use lists?');
+    expect((topicInputs[1] as HTMLTextAreaElement).value).toBe('Why use tuples?');
   });
 
-  it('save joins multiple topics with \\n---\\n', async () => {
+  it('saves structured TA topics with objective-linked expected components', async () => {
     const user = userEvent.setup();
-    mockFetch.mockReturnValueOnce(makeResponse([]));
-    const newExercise = { ...EXERCISES[0], id: 3, title: 'New One', is_active: false };
-    mockFetch.mockReturnValueOnce(makeResponse(newExercise, true, 201));
-    mockFetch.mockReturnValueOnce(makeResponse([newExercise]));
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === '/exercises' && opts?.method === 'POST') {
+        return makeResponse({ ...EXERCISES[0], id: 3, title: 'New One' }, true, 201);
+      }
+      return makeResponse([]);
+    });
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.type(screen.getByLabelText(/title/i), 'New One');
-    const [firstTopic] = screen.getAllByPlaceholderText(/topic/i);
-    await user.clear(firstTopic);
-    await user.type(firstTopic, 'Lists');
-    await user.click(screen.getByRole('button', { name: /add topic/i }));
-    const topicInputs = screen.getAllByPlaceholderText(/topic/i);
-    await user.type(topicInputs[1], 'Tuples');
+    await user.type(screen.getByPlaceholderText(/ask the TA/i), 'Why are tuples immutable?');
+    await user.selectOptions(screen.getAllByLabelText(/^objective$/i)[0], 'tuple-mutability');
+    await user.type(screen.getByPlaceholderText(/required point/i), 'Tuple item assignment raises TypeError.');
     await user.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
@@ -193,7 +214,19 @@ describe('ExerciseConfigView — create form', () => {
       );
       expect(postCall).toBeDefined();
       const body = JSON.parse(postCall![1].body as string);
-      expect(body.topics).toBe('Lists\n---\nTuples');
+      expect(body.topics).toBeUndefined();
+      expect(body.ta_topics).toEqual([
+        {
+          uid: expect.any(String),
+          question: 'Why are tuples immutable?',
+          expected_components: [
+            {
+              objective_slug: 'tuple-mutability',
+              component: 'Tuple item assignment raises TypeError.',
+            },
+          ],
+        },
+      ]);
     });
   });
 
@@ -228,10 +261,10 @@ describe('ExerciseConfigView — create form', () => {
     expect(screen.getByLabelText(/status/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/available from/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/available until/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/completion criteria/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/completion criteria/i)).not.toBeInTheDocument();
   });
 
-  it('submits objective references and per-objective success criteria', async () => {
+  it('submits TA expected components instead of global objective references', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
       if (url === '/exercises' && opts?.method === 'POST') {
@@ -245,14 +278,14 @@ describe('ExerciseConfigView — create form', () => {
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
-    await waitFor(() => screen.getByLabelText(/tuple mutability/i));
+    await waitFor(() => screen.getByText(/tuple mutability/i));
     await user.type(screen.getByLabelText(/title/i), 'Tuple Drill');
-    await user.click(screen.getByLabelText(/tuple mutability/i));
-    const criteria = screen.getByLabelText(/success criteria for tuple mutability/i);
-    fireEvent.change(criteria, {
+    await user.type(screen.getByPlaceholderText(/ask the TA/i), 'Why are tuples immutable?');
+    await user.selectOptions(screen.getAllByLabelText(/^objective$/i)[0], 'tuple-mutability');
+    const component = screen.getByPlaceholderText(/required point/i);
+    fireEvent.change(component, {
       target: { value: 'Student predicts tuple item assignment raises TypeError.' },
     });
-    await user.type(screen.getByLabelText(/completion criteria/i), 'Student completes the tuple explanation.');
     await user.selectOptions(screen.getByLabelText(/status/i), 'scheduled');
     await user.click(screen.getByRole('button', { name: /save/i }));
 
@@ -263,13 +296,12 @@ describe('ExerciseConfigView — create form', () => {
       expect(postCall).toBeDefined();
       const body = JSON.parse(postCall![1].body as string);
       expect(body.course_run_id).toBe(10);
-      expect(body.objective_references).toEqual([
+      expect(body.ta_topics[0].expected_components).toEqual([
         {
           objective_slug: 'tuple-mutability',
-          success_criteria: ['Student predicts tuple item assignment raises TypeError.'],
+          component: 'Student predicts tuple item assignment raises TypeError.',
         },
       ]);
-      expect(body.completion_criteria).toBe('Student completes the tuple explanation.');
       expect(body.status).toBe('scheduled');
     });
   });

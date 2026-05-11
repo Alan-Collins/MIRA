@@ -30,7 +30,6 @@ interface EvidencePayload {
   code_history?: EvidenceCodeSnapshot[];
   highlight_candidates?: string[];
   summary_text: string | null;
-  profile_text: string | null;
 }
 
 interface EvidenceRunPayload {
@@ -70,7 +69,6 @@ type EvidenceModalTab = EvidenceTab | 'hidden-tests';
 const TAB_LABELS: Record<EvidenceModalTab, string> = {
   transcript: 'Transcript',
   summary: 'Session Summary',
-  profile: 'Learning Profile',
   'hidden-tests': 'Hidden Tests',
 };
 
@@ -272,8 +270,8 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
   const selectedSnapshot = codeHistory[codeIndex];
   const tabs = useMemo<EvidenceModalTab[]>(
     () => (payload?.session_kind === 'pair_coder'
-      ? ['transcript', 'summary', 'profile', 'hidden-tests']
-      : ['transcript', 'summary', 'profile']),
+      ? ['transcript', 'summary', 'hidden-tests']
+      : ['transcript', 'summary']),
     [payload?.session_kind],
   );
 
@@ -390,15 +388,6 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
               />
             ) : (
               <p>No session summary available.</p>
-            )
-          ) : activeTab === 'profile' ? (
-            payload.profile_text ? (
-              <article
-                className="evidence-markdown"
-                dangerouslySetInnerHTML={{ __html: renderMarkdown(payload.profile_text) }}
-              />
-            ) : (
-              <p>No learning profile available.</p>
             )
           ) : hiddenRunsError ? (
             <p className="alert alert--error">{hiddenRunsError}</p>

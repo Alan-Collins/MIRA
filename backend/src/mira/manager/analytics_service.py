@@ -185,17 +185,15 @@ class ManagerAnalyticsService:
         insights = await self._manager_analytics_repo.list_session_insights()
         active_concerns = await self._manager_analytics_repo.list_concerns("active")
         all_concerns = await self._manager_analytics_repo.list_concerns("all")
-        legacy_flags = await self._manager_analytics_repo.list_concern_flags()
         users = await self._load_users()
         exercises = await self._load_exercises()
-        profiles = await self._load_unified_profiles()
 
         return {
             "totals": {
                 "session_count": len(insights),
                 "student_count": len({insight.user_id for insight in insights}),
                 "exercise_count": len({insight.exercise_id for insight in insights if insight.exercise_id is not None}),
-                "concern_count": len(active_concerns) or len(legacy_flags),
+                "concern_count": len(active_concerns),
                 "active_concern_count": len(active_concerns),
                 "reduced_concern_count": len([item for item in all_concerns if item.status == "reduced"]),
             },
@@ -208,7 +206,6 @@ class ManagerAnalyticsService:
             "high_abandonment_exercises": self._build_high_abandonment_exercises(insights, exercises),
             "completed_followed_by_persistent_confusion": self._build_persistent_confusion_cases(
                 insights=insights,
-                profiles=profiles,
                 users=users,
                 exercises=exercises,
             ),
@@ -224,46 +221,7 @@ class ManagerAnalyticsService:
         if status not in {"active", "reduced", "all"}:
             raise HTTPException(status_code=422, detail="status must be active, reduced, or all")
         concerns = await self._manager_analytics_repo.list_concerns(status)
-        if not concerns and status == "active":
-            return await self._get_legacy_concerns()
         return {"items": [await self._concern_payload(item) for item in concerns]}
-
-    async def _get_legacy_concerns(self) -> dict[str, Any]:
-        flags = await self._manager_analytics_repo.list_concern_flags()
-        insights_by_conv = {
-            insight.conv_id: insight for insight in await self._manager_analytics_repo.list_session_insights()
-        }
-        users = await self._load_users()
-        exercises = await self._load_exercises()
-
-        items = []
-        for flag in sorted(
-            flags,
-            key=lambda item: (_SEVERITY_ORDER.get(item.severity, 99), item.created_at, item.id),
-        ):
-            user = users.get(flag.user_id)
-            insight = insights_by_conv.get(flag.conv_id)
-            exercise_title = None
-            if flag.exercise_id is not None and flag.exercise_id in exercises:
-                exercise_title = exercises[flag.exercise_id].title
-            items.append(
-                {
-                    "id": flag.id,
-                    "user_id": flag.user_id,
-                    "username": user.username if user else None,
-                    "preferred_name": user.preferred_name if user else None,
-                    "conv_id": flag.conv_id,
-                    "exercise_id": flag.exercise_id,
-                    "exercise_title": exercise_title,
-                    "category": flag.category,
-                    "severity": flag.severity,
-                    "description": flag.description,
-                    "evidence_excerpt": flag.evidence_excerpt,
-                    "summary_text": insight.summary_text if insight else None,
-                    "evidence_link": _evidence_link(flag.conv_id, flag.user_id, "transcript"),
-                }
-            )
-        return {"items": items}
 
     async def _concern_payload(self, concern: ManagerConcern) -> dict[str, Any]:
         users = await self._load_users()
@@ -314,7 +272,6 @@ class ManagerAnalyticsService:
             if insight.exercise_id == exercise_id
         ]
         users = await self._load_users()
-        profiles = await self._load_unified_profiles()
 
         outcome_counts = {
             "completed": 0,
@@ -343,7 +300,6 @@ class ManagerAnalyticsService:
                     "persistent_confusion": self._insight_has_persistent_confusion(
                         latest,
                         all_insights=insights,
-                        unified_profile=profiles.get(user_id),
                     ),
                     "evidence_link": _evidence_link(latest.conv_id, latest.user_id, "summary"),
                 }
@@ -376,8 +332,6 @@ class ManagerAnalyticsService:
             if insight.user_id in aliases
         ]
         exercises = await self._load_exercises()
-        profiles = await self._load_unified_profiles()
-        profile_text = profiles.get(user_id)
         manager_profile = await self._manager_analytics_repo.get_student_profile(user_id)
         concerns = []
         for alias in aliases:
@@ -407,7 +361,6 @@ class ManagerAnalyticsService:
                     "persistent_confusion": self._insight_has_persistent_confusion(
                         latest,
                         all_insights=insights,
-                        unified_profile=profile_text,
                     ),
                     "evidence_link": _evidence_link(latest.conv_id, latest.user_id, "summary"),
                 }
@@ -417,7 +370,6 @@ class ManagerAnalyticsService:
             "user_id": user_id,
             "username": user.username,
             "preferred_name": user.preferred_name,
-            "profile_text": profile_text,
             "manager_profile": manager_profile.profile_json if manager_profile else None,
             "manager_profile_summary": manager_profile.narrative_summary if manager_profile else None,
             "active_concerns": [await self._concern_payload(item) for item in concerns if item.status == "active"],
@@ -440,7 +392,6 @@ class ManagerAnalyticsService:
             "exercises": exercises_payload,
             "completed_followed_by_persistent_confusion": self._build_persistent_confusion_cases(
                 insights=insights,
-                profiles={user_id: profile_text},
                 users=users,
                 exercises=exercises,
             ),
@@ -454,7 +405,6 @@ class ManagerAnalyticsService:
 
         transcript_messages = await self._repo.list_messages(conv_id)
         visible_messages = [msg for msg in transcript_messages if not msg.hidden]
-        profile_text = await self._profile_repo.get_profile(insight.user_id, "unified")
         code_history = _code_history_from_messages(insight.session_kind, visible_messages)
         flags = await self._manager_analytics_repo.get_concern_flags(conv_id)
         exercises = await self._load_exercises()
@@ -489,11 +439,9 @@ class ManagerAnalyticsService:
             ],
             "highlight_candidates": _collect_highlight_candidates(insight, flags),
             "summary_text": insight.summary_text,
-            "profile_text": profile_text,
             "links": {
                 "transcript": _evidence_link(insight.conv_id, insight.user_id, "transcript"),
                 "summary": _evidence_link(insight.conv_id, insight.user_id, "summary"),
-                "profile": _evidence_link(insight.conv_id, insight.user_id, "profile"),
             },
         }
 
@@ -714,22 +662,6 @@ class ManagerAnalyticsService:
                 objective_slugs=tuple(str(item) for item in slugs if str(item).strip()),
             )
         return exercises
-
-    async def _load_unified_profiles(self) -> dict[str, str]:
-        async with self._repo._conn.execute(
-            "SELECT user_id, profile_text FROM learning_profiles WHERE persona_name = 'unified'"
-        ) as cur:
-            rows = await cur.fetchall()
-        profiles = {row[0]: row[1] for row in rows}
-        async with self._repo._conn.execute("SELECT id, username FROM users") as cur:
-            users = await cur.fetchall()
-        for numeric_id, username in users:
-            numeric_key = str(numeric_id)
-            if username not in profiles and numeric_key in profiles:
-                profiles[username] = profiles[numeric_key]
-            if numeric_key not in profiles and username in profiles:
-                profiles[numeric_key] = profiles[username]
-        return profiles
 
     async def _student_aliases(self, username: str) -> set[str]:
         aliases = {username}
@@ -1460,7 +1392,6 @@ class ManagerAnalyticsService:
         self,
         *,
         insights: list[ManagerSessionInsight],
-        profiles: dict[str, str | None],
         users: dict[str, _UserSummary],
         exercises: dict[int, _ExerciseSummary],
         limit: int = 10,
@@ -1472,7 +1403,6 @@ class ManagerAnalyticsService:
         items = []
         for user_id, user_insights in by_user.items():
             ordered = sorted(user_insights, key=lambda item: (item.updated_at, item.conv_id))
-            profile_text = profiles.get(user_id)
             for idx, insight in enumerate(ordered):
                 if self._status_of(insight) != "completed" or insight.exercise_id is None:
                     continue
@@ -1482,7 +1412,6 @@ class ManagerAnalyticsService:
                 persistent_topics = self._persistent_topics(
                     topics=topics,
                     later_insights=ordered[idx + 1 :],
-                    profile_text=profile_text,
                 )
                 if not persistent_topics:
                     continue
@@ -1497,7 +1426,6 @@ class ManagerAnalyticsService:
                         "exercise_title": exercise.title if exercise else None,
                         "topics": persistent_topics,
                         "summary_link": _evidence_link(insight.conv_id, user_id, "summary"),
-                        "profile_link": _evidence_link(insight.conv_id, user_id, "profile"),
                     }
                 )
         items.sort(key=lambda item: (item["user_id"], item["exercise_id"]))
@@ -1508,9 +1436,7 @@ class ManagerAnalyticsService:
         *,
         topics: list[str],
         later_insights: list[ManagerSessionInsight],
-        profile_text: str | None,
     ) -> list[str]:
-        profile_normalized = _normalize(profile_text) if profile_text else ""
         later_topic_names = {
             topic
             for insight in later_insights
@@ -1518,10 +1444,8 @@ class ManagerAnalyticsService:
         }
         persistent = []
         for topic in topics:
-            normalized_topic = _normalize(topic)
             in_later_analytics = topic in later_topic_names
-            in_profile = bool(profile_normalized and normalized_topic in profile_normalized)
-            if in_later_analytics or in_profile:
+            if in_later_analytics:
                 persistent.append(topic)
         return persistent
 
@@ -1530,7 +1454,6 @@ class ManagerAnalyticsService:
         insight: ManagerSessionInsight,
         *,
         all_insights: list[ManagerSessionInsight],
-        unified_profile: str | None,
     ) -> bool:
         if self._status_of(insight) != "completed":
             return False
@@ -1543,7 +1466,6 @@ class ManagerAnalyticsService:
             self._persistent_topics(
                 topics=self._topics_of(insight),
                 later_insights=later_insights,
-                profile_text=unified_profile,
             )
         )
 

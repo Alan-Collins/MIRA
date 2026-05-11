@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import zipfile
 from pathlib import Path
@@ -188,7 +189,18 @@ def _seed_custom_exercise(client: TestClient, username: str = "testuser") -> Non
             title="My Recursion Exercise",
             description="Practice recursion concepts",
             manager_prompt="Require explanation of base cases.",
-            topics="Recursion",
+            ta_topics_json=json.dumps([
+                {
+                    "uid": "recursion",
+                    "question": "Why does recursion need a base case?",
+                    "expected_components": [
+                        {
+                            "objective_slug": "recursion-base-case",
+                            "component": "Student explains base cases.",
+                        }
+                    ],
+                }
+            ]),
             created_by_user_id=username,
             target_user_id=username,
         )
@@ -219,7 +231,8 @@ def test_export_me_zip_contains_custom_exercises(client: TestClient):
         assert data["description"] == "Practice recursion concepts"
         assert data["manager_prompt"] == "Require explanation of base cases."
         assert data["kind"] == "ta_office_hours"
-        assert data["topics"] == "Recursion"
+        assert data["topics"] is None
+        assert data["ta_topics"][0]["uid"] == "recursion"
 
 
 def test_export_me_no_custom_exercises_when_none_exist(client: TestClient):

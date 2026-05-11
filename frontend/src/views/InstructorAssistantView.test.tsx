@@ -146,7 +146,6 @@ describe('InstructorAssistantView', () => {
                 { role: 'user', content: 'help', ts: '2024-01-01T12:00:00Z' },
               ],
               summary_text: 'Evidence summary',
-              profile_text: 'Evidence profile',
             }),
         }),
       );

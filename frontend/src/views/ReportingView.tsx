@@ -34,7 +34,7 @@ type UserDetailResponse = {
 };
 type HourlyStat = { hour: number; unique_users: number };
 type UserRecord = { id: number; username: string; role: string };
-type DetailTab = 'overview' | 'sessions' | 'profile' | 'tokens';
+type DetailTab = 'overview' | 'sessions' | 'tokens';
 type CustomExerciseItem = {
   exercise_id: number;
   created_at: string;
@@ -104,7 +104,6 @@ type PersistentConfusionCase = {
   exercise_title: string | null;
   topics: string[];
   summary_link: string | null;
-  profile_link: string | null;
 };
 type ObjectiveStatusRow = {
   objective_id: number;
@@ -250,7 +249,6 @@ type StudentAnalyticsResponse = {
   user_id: string;
   username: string;
   preferred_name: string | null;
-  profile_text: string | null;
   manager_profile: {
     topics?: Array<Record<string, unknown>>;
     support_recommendations?: Array<Record<string, unknown>>;
@@ -851,8 +849,6 @@ function usernameFor(userId: string): string {
                     <td>{item.topics.join(', ') || '—'}</td>
                     <td>
                       {renderEvidenceAnchor('Summary', item.summary_link)}
-                      {' | '}
-                      {renderEvidenceAnchor('Profile', item.profile_link)}
                     </td>
                   </tr>
                 ))}
@@ -1078,12 +1074,6 @@ function usernameFor(userId: string): string {
                             Sessions
                           </button>
                           <button
-                            className={`detail-tab${detailTab === 'profile' ? ' detail-tab--active' : ''}`}
-                            onClick={() => handleTabChange('profile')}
-                          >
-                            Learning Profile
-                          </button>
-                          <button
                             className={`detail-tab${detailTab === 'tokens' ? ' detail-tab--active' : ''}`}
                             onClick={() => void handleTokenTabClick(row.user_id)}
                           >
@@ -1249,8 +1239,6 @@ function usernameFor(userId: string): string {
                                           <td>{item.topics.join(', ') || '—'}</td>
                                           <td>
                                             {renderEvidenceAnchor('Summary', item.summary_link)}
-                                            {' | '}
-                                            {renderEvidenceAnchor('Profile', item.profile_link)}
                                           </td>
                                         </tr>
                                       ))}
@@ -1288,15 +1276,6 @@ function usernameFor(userId: string): string {
                               </tbody>
                             </table>
                           ) : null
-                        )}
-                        {detailTab === 'profile' && (
-                          studentAnalyticsLoading ? (
-                            <p>Loading…</p>
-                          ) : studentAnalytics?.profile_text ? (
-                            <pre className="profile-text">{studentAnalytics.profile_text}</pre>
-                          ) : (
-                            <p>No profile yet.</p>
-                          )
                         )}
                         {detailTab === 'tokens' && (
                           <div className="token-detail">

@@ -219,7 +219,7 @@ export function InstructorAssistantView() {
         {activeConvId === null ? (
           <div className="mentor-standalone-splash">
             <h2>Instructor Assistant</h2>
-            <p>Ask manager-only questions about cohort progress, exercise outcomes, and student support trends.</p>
+            <p>Ask manager-only questions about cohort progress, course materials, objective extraction, and exercise drafts.</p>
             <button className="btn-primary" onClick={handleNew}>
               Start new conversation
             </button>

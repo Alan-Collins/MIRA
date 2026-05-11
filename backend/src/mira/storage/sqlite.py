@@ -169,6 +169,7 @@ class SqliteRepository:
             "ALTER TABLE exercises ADD COLUMN archived_at TEXT",
             "ALTER TABLE exercises ADD COLUMN objective_ids_json TEXT NOT NULL DEFAULT '[]'",
             "ALTER TABLE exercises ADD COLUMN objective_success_criteria_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE exercises ADD COLUMN ta_topics_json TEXT NOT NULL DEFAULT '[]'",
             "ALTER TABLE exercises ADD COLUMN completion_criteria TEXT",
             "ALTER TABLE exercises ADD COLUMN hidden_tests TEXT",
             "ALTER TABLE exercises ADD COLUMN hidden_test_language TEXT",

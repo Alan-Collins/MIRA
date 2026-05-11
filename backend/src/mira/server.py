@@ -157,6 +157,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         manager_analytics_service=manager_analytics_service,
         evidence_repo=evidence_repo,
         course_repo=course_repo,
+        objective_extraction_service=objective_extraction_service,
         learning_state_service=learning_state_service,
     )
     ws_handler = WSHandler(chat_service=chat_service, conn_manager=conn_manager)

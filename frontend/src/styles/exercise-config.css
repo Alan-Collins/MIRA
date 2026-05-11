@@ -82,6 +82,13 @@
   gap: 10px;
 }
 
+.topics-field__row--stacked {
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px;
+}
+
 .exercise-form h2 {
   font-family: var(--font-code);
   font-size: 11px;

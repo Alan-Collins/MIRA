@@ -47,7 +47,7 @@ def test_create_exercise_allow_student_reset_defaults_true(client: TestClient):
     token = _manager_token(client)
     resp = client.post(
         "/exercises",
-        json={"kind": "ta_office_hours", "title": "Ex"},
+        json={"kind": "pair_coding", "title": "Ex"},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 201
@@ -58,7 +58,7 @@ def test_create_exercise_allow_student_reset_false(client: TestClient):
     token = _manager_token(client)
     resp = client.post(
         "/exercises",
-        json={"kind": "ta_office_hours", "title": "Locked", "allow_student_reset": False},
+        json={"kind": "pair_coding", "title": "Locked", "allow_student_reset": False},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 201
@@ -69,7 +69,7 @@ def test_create_exercise_allow_student_reset_true_explicit(client: TestClient):
     token = _manager_token(client)
     resp = client.post(
         "/exercises",
-        json={"kind": "ta_office_hours", "title": "Open", "allow_student_reset": True},
+        json={"kind": "pair_coding", "title": "Open", "allow_student_reset": True},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 201
@@ -84,7 +84,7 @@ def test_update_exercise_can_disable_allow_student_reset(client: TestClient):
     token = _manager_token(client)
     ex_id = client.post(
         "/exercises",
-        json={"kind": "ta_office_hours", "title": "Ex"},
+        json={"kind": "pair_coding", "title": "Ex"},
         headers={"Authorization": f"Bearer {token}"},
     ).json()["id"]
     resp = client.put(
@@ -100,7 +100,7 @@ def test_update_exercise_can_enable_allow_student_reset(client: TestClient):
     token = _manager_token(client)
     ex_id = client.post(
         "/exercises",
-        json={"kind": "ta_office_hours", "title": "Ex", "allow_student_reset": False},
+        json={"kind": "pair_coding", "title": "Ex", "allow_student_reset": False},
         headers={"Authorization": f"Bearer {token}"},
     ).json()["id"]
     resp = client.put(
@@ -116,7 +116,7 @@ def test_update_exercise_omitting_allow_student_reset_preserves_value(client: Te
     token = _manager_token(client)
     ex_id = client.post(
         "/exercises",
-        json={"kind": "ta_office_hours", "title": "Ex", "allow_student_reset": False},
+        json={"kind": "pair_coding", "title": "Ex", "allow_student_reset": False},
         headers={"Authorization": f"Bearer {token}"},
     ).json()["id"]
     resp = client.put(
@@ -136,12 +136,12 @@ def test_get_active_exercise_includes_allow_student_reset_true(client: TestClien
     token = _manager_token(client)
     ex_id = client.post(
         "/exercises",
-        json={"kind": "ta_office_hours", "title": "Live"},
+        json={"kind": "pair_coding", "title": "Live"},
         headers={"Authorization": f"Bearer {token}"},
     ).json()["id"]
     client.post(f"/exercises/{ex_id}/activate", headers={"Authorization": f"Bearer {token}"})
     resp = client.get(
-        "/exercises/active?kind=ta_office_hours",
+        "/exercises/active?kind=pair_coding",
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 200
@@ -152,14 +152,14 @@ def test_get_active_exercise_includes_allow_student_reset_false(client: TestClie
     token = _manager_token(client)
     ex_id = client.post(
         "/exercises",
-        json={"kind": "ta_office_hours", "title": "Locked", "allow_student_reset": False},
+        json={"kind": "pair_coding", "title": "Locked", "allow_student_reset": False},
         headers={"Authorization": f"Bearer {token}"},
     ).json()["id"]
     client.post(f"/exercises/{ex_id}/activate", headers={"Authorization": f"Bearer {token}"})
 
     user_token = _user_token(client)
     resp = client.get(
-        "/exercises/active?kind=ta_office_hours",
+        "/exercises/active?kind=pair_coding",
         headers={"Authorization": f"Bearer {user_token}"},
     )
     assert resp.status_code == 200

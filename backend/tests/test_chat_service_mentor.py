@@ -208,9 +208,10 @@ class FakeExerciseRepo:
         self._next_id = 1
 
     async def create_user_exercise(self, *, kind, title, description=None, topics=None,
+                                    ta_topics_json="[]",
                                     manager_prompt=None, mode=None, focus=None,
                                     starter_code=None, starter_code_language=None,
-                                    created_by_user_id, target_user_id):
+                                    created_by_user_id, target_user_id, **kwargs):
         from mira.storage.exercise_repository import Exercise
         ex = Exercise(
             id=self._next_id,
@@ -219,6 +220,7 @@ class FakeExerciseRepo:
             description=description,
             manager_prompt=manager_prompt,
             topics=topics,
+            ta_topics_json=ta_topics_json,
             is_active=True,
             created_at="t",
             updated_at="t",
@@ -229,7 +231,13 @@ class FakeExerciseRepo:
             target_user_id=target_user_id,
         )
         self._next_id += 1
-        self.created.append({"kind": kind, "title": title, "id": ex.id, "manager_prompt": manager_prompt})
+        self.created.append({
+            "kind": kind,
+            "title": title,
+            "id": ex.id,
+            "manager_prompt": manager_prompt,
+            "ta_topics_json": ta_topics_json,
+        })
         return ex
 
 
@@ -252,7 +260,19 @@ def _make_service_with_exercise_repo(exercise_repo):
     repo = FakeRepo()
     llm = FakeLLMWithToolCall(
         tool_name="create_exercise",
-        tool_input={"kind": "ta_office_hours", "title": "Recursion Practice", "topics": "Recursion"},
+        tool_input={
+            "kind": "ta_office_hours",
+            "title": "Recursion Practice",
+            "ta_topics": [
+                {
+                    "uid": "recursion",
+                    "question": "How does recursion bottom out?",
+                    "expected_components": [
+                        {"objective_slug": "recursion-base-case", "component": "Explains base cases."}
+                    ],
+                }
+            ],
+        },
     )
     conn_manager = ConnectionManager()
     service = ChatService(
@@ -307,7 +327,15 @@ async def test_mentor_standalone_forwards_manager_prompt() -> None:
             await tool_executor("create_exercise", {
                 "kind": "ta_office_hours",
                 "title": "Recursion Practice",
-                "topics": "Recursion",
+                "ta_topics": [
+                    {
+                        "uid": "recursion",
+                        "question": "How does recursion bottom out?",
+                        "expected_components": [
+                            {"objective_slug": "recursion-base-case", "component": "Explains base cases."}
+                        ],
+                    }
+                ],
                 "manager_prompt": "Require the student to explain base cases before completing.",
             })
             return "Exercise created!"

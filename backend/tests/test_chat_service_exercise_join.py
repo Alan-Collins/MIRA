@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -21,14 +22,34 @@ PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
 # ---------------------------------------------------------------------------
 
 
-def _ta_exercise(exercise_id: int = 1, topics: str = "Lists\n---\nTuples\n---\nDicts") -> Exercise:
+def _topic(uid: str, question: str, component: str) -> dict[str, object]:
+    return {
+        "uid": uid,
+        "question": question,
+        "expected_components": [
+            {
+                "objective_slug": "tuple-mutability",
+                "component": component,
+            }
+        ],
+    }
+
+
+def _ta_exercise(exercise_id: int = 1, ta_topics: list[dict[str, object]] | None = None) -> Exercise:
+    if ta_topics is None:
+        ta_topics = [
+            _topic("lists", "Why use lists?", "Lists are mutable."),
+            _topic("tuples", "Why use tuples?", "Tuples are immutable."),
+            _topic("dicts", "Why use dicts?", "Dicts map keys to values."),
+        ]
     return Exercise(
         id=exercise_id,
         kind="ta_office_hours",
         title="Test TA Exercise",
         description=None,
         manager_prompt=None,
-        topics=topics,
+        topics=None,
+        ta_topics_json=json.dumps(ta_topics),
         is_active=True,
         created_at="t",
         updated_at="t",
@@ -246,8 +267,7 @@ async def test_on_join_mode_none_when_not_given():
 
 async def test_on_chat_message_student_uses_topic_index():
     """Student prompt contains only the topic at topic_index, not all topics."""
-    topics_str = "Lists\n---\nTuples\n---\nDicts"
-    ex = _ta_exercise(exercise_id=1, topics=topics_str)
+    ex = _ta_exercise(exercise_id=1)
     exercise_repo = FakeExerciseRepo({1: ex})
     llm_reply = '{"response_message": "I need help", "code": {"language": "none", "content": "", "args": ""}}'
     service, repo, ws, llm = _make_service(exercise_repo, llm_reply)
@@ -260,20 +280,21 @@ async def test_on_chat_message_student_uses_topic_index():
 
     # Set session state as if on_join was already called with topic_index=1
     service._session_exercise["office_hours-abc"] = ex
-    service._session_topic_index["office_hours-abc"] = 1  # "Tuples"
+    service._session_topic_index["office_hours-abc"] = 1
 
     await service.on_chat_message(conv_id="office_hours-abc", content="Hello")
 
     system_prompt = llm.complete.call_args.kwargs["system"]
-    assert "Tuples" in system_prompt
-    assert "Lists" not in system_prompt
-    assert "Dicts" not in system_prompt
+    assert "Why use tuples?" in system_prompt
+    assert "Tuples are immutable." in system_prompt
+    assert "Why use lists?" not in system_prompt
+    assert "Why use dicts?" not in system_prompt
+    assert "Never reveal" in system_prompt
 
 
 async def test_on_chat_message_student_no_topic_index_uses_all_topics():
     """Without a topic_index, student prompt includes all topics."""
-    topics_str = "Lists\n---\nTuples\n---\nDicts"
-    ex = _ta_exercise(exercise_id=1, topics=topics_str)
+    ex = _ta_exercise(exercise_id=1)
     exercise_repo = FakeExerciseRepo({1: ex})
     llm_reply = '{"response_message": "Hi", "code": {"language": "none", "content": "", "args": ""}}'
     service, repo, ws, llm = _make_service(exercise_repo, llm_reply)
@@ -289,6 +310,6 @@ async def test_on_chat_message_student_no_topic_index_uses_all_topics():
     await service.on_chat_message(conv_id="office_hours-abc", content="Hello")
 
     system_prompt = llm.complete.call_args.kwargs["system"]
-    assert "Lists" in system_prompt
-    assert "Tuples" in system_prompt
-    assert "Dicts" in system_prompt
+    assert "Why use lists?" in system_prompt
+    assert "Why use tuples?" in system_prompt
+    assert "Why use dicts?" in system_prompt

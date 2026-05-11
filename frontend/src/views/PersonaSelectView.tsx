@@ -7,6 +7,7 @@ type Exercise = {
   kind: string;
   title: string;
   topics: string | null;
+  ta_topics?: Array<{ uid: string; question: string }>;
   persona_names: string | null;
   updated_at: string;
   [key: string]: unknown;
@@ -17,9 +18,7 @@ type Props = {
 };
 
 export function PersonaSelectView({ exercise }: Props) {
-  const topics = exercise.topics
-    ? exercise.topics.split('\n---\n').map((t) => t.trim()).filter(Boolean)
-    : [];
+  const topics = exercise.ta_topics?.length ? exercise.ta_topics : [];
   const names = exercise.persona_names
     ? exercise.persona_names.split('\n').map((n) => n.trim()).filter(Boolean)
     : [];
@@ -49,12 +48,13 @@ export function PersonaSelectView({ exercise }: Props) {
         <div className="card-grid">
           {topics.map((topic, i) => (
             <div
-              key={i}
+              key={topic.uid}
               className="card card--active"
               role="button"
               onClick={() => handlePersonaClick(i)}
             >
               <p className="persona-card__name">{names[i] ?? `Student ${i + 1}`}</p>
+              <p className="persona-card__description">{topic.question}</p>
               {exercise.description && <p className="persona-card__description">{exercise.description}</p>}
             </div>
           ))}

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import asdict
 from datetime import datetime, timezone
 import json
 import logging
 import re
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 if TYPE_CHECKING:
     from ..manager.analytics_service import ManagerAnalyticsService
@@ -16,6 +18,7 @@ if TYPE_CHECKING:
 from pydantic import BaseModel
 
 from ..execution.base import CodeRunner
+from ..course.objective_extraction_service import ObjectiveExtractionService
 from ..execution.hidden_tests import (
     HiddenTestExecutor,
     HiddenTestRequest,
@@ -108,15 +111,32 @@ CREATE_EXERCISE_TOOL: dict = {
                 "maxLength": 2000,
                 "description": "Short summary visible to students. Only include for pair_coding exercises — do not set for ta_office_hours.",
             },
-            "topics": {
-                "type": "string",
-                "maxLength": 8000,
+            "ta_topics": {
+                "type": "array",
                 "description": (
-                    "List of topics. Optionally also specifics of how to pose questions or details that answers must include before the question should be considered answered. "
-                    r"If more than one distinct topic, delimit topics with \n---\n and ensure manager prompt is generic enough to be independently relevant to each topic. "
-                    "Topics separated by the delimiter will be asigned to distinct personas. Group related concepts into single topics and only delimit topics if a separate conversation is warranted. "
-                    "Required for ta_office_hours exercises."
+                    "Structured TA office-hours topics. Each topic has the question the AI "
+                    "student should ask and hidden expected-answer components linked to "
+                    "objective slugs."
                 ),
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "uid": {"type": "string"},
+                        "question": {"type": "string"},
+                        "expected_components": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "objective_slug": {"type": "string"},
+                                    "component": {"type": "string"},
+                                },
+                                "required": ["objective_slug", "component"],
+                            },
+                        },
+                    },
+                    "required": ["uid", "question", "expected_components"],
+                },
             },
             "mode": {
                 "type": "string",
@@ -169,7 +189,7 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "string",
                 "maxLength": 4000,
                 "description": (
-                    "Explicit criteria for when this custom exercise/session should be considered complete."
+                    "Explicit criteria for pair_coding completion. For ta_office_hours, use ta_topics expected_components."
                 ),
             },
             "hidden_tests": {
@@ -456,8 +476,7 @@ GET_EXERCISE_EFFECTIVENESS_TOOL: dict = {
 GET_CONVERSATION_EVIDENCE_TOOL: dict = {
     "name": "get_conversation_evidence",
     "description": (
-        "Return the transcript, session summary, and unified profile evidence links for one "
-        "conversation."
+        "Return transcript and session-summary evidence links for one conversation."
     ),
     "input_schema": {
         "type": "object",
@@ -468,17 +487,114 @@ GET_CONVERSATION_EVIDENCE_TOOL: dict = {
     },
 }
 
-GET_UNIFIED_PROFILE_TOOL: dict = {
-    "name": "get_unified_profile",
+LIST_COURSE_RUNS_TOOL: dict = {
+    "name": "list_course_runs",
+    "description": "Return manager course runs available for collaborative course authoring.",
+    "input_schema": {"type": "object", "properties": {}, "required": []},
+}
+
+GET_COURSE_RUN_TOOL: dict = {
+    "name": "get_course_run",
+    "description": "Return one course run with modules, materials, objectives, and objective candidates.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"course_run_slug": {"type": "string"}},
+        "required": ["course_run_slug"],
+    },
+}
+
+CREATE_COURSE_MODULE_DRAFT_TOOL: dict = {
+    "name": "create_course_module_draft",
+    "description": "Create a draft module shell in a course run for manager review.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "slug": {"type": "string"},
+            "title": {"type": "string"},
+            "position": {"type": "integer"},
+        },
+        "required": ["course_run_slug", "slug", "title"],
+    },
+}
+
+DRAFT_COURSE_MATERIAL_TOOL: dict = {
+    "name": "draft_course_material",
+    "description": "Create draft course material from manager-provided text. The material is saved with status=draft.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "module_id": {"type": "integer"},
+            "slug": {"type": "string"},
+            "title": {"type": "string"},
+            "content_type": {"type": "string", "enum": ["markdown", "text"]},
+            "body": {"type": "string"},
+        },
+        "required": ["course_run_slug", "slug", "title", "content_type", "body"],
+    },
+}
+
+TRIGGER_OBJECTIVE_EXTRACTION_TOOL: dict = {
+    "name": "trigger_objective_extraction",
+    "description": "Run the objective extraction pipeline for a module and return candidate objectives for manager review.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "module_slug": {"type": "string"},
+        },
+        "required": ["course_run_slug", "module_slug"],
+    },
+}
+
+LIST_OBJECTIVE_CANDIDATES_TOOL: dict = {
+    "name": "list_objective_candidates",
+    "description": "List extracted objective candidates for a course run. This does not approve, reject, or merge candidates.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "module_id": {"type": "integer"},
+        },
+        "required": ["course_run_slug"],
+    },
+}
+
+DRAFT_TA_TOPIC_SPECS_TOOL: dict = {
+    "name": "draft_ta_topic_specs",
     "description": (
-        "Return the student's unified learning profile text plus ready-to-cite evidence links."
+        "Validate and echo draft TA office-hours topic specs using approved objective slugs. "
+        "This tool does not create or publish an exercise."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
-            "user_id": {"type": "string", "description": "The student's numeric user ID."}
+            "course_run_slug": {"type": "string"},
+            "topics": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "uid": {"type": "string"},
+                        "question": {"type": "string"},
+                        "expected_components": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "objective_slug": {"type": "string"},
+                                    "component": {"type": "string"},
+                                },
+                                "required": ["objective_slug", "component"],
+                            },
+                        },
+                    },
+                    "required": ["uid", "question", "expected_components"],
+                },
+            },
         },
-        "required": ["user_id"],
+        "required": ["course_run_slug", "topics"],
     },
 }
 
@@ -567,6 +683,7 @@ class ChatService:
         manager_analytics_service: "ManagerAnalyticsService | None" = None,
         evidence_repo: EvidenceRepository | None = None,
         course_repo: CourseRepository | None = None,
+        objective_extraction_service: ObjectiveExtractionService | None = None,
         learning_state_service: LearningStateService | None = None,
     ) -> None:
         self._repo = repo
@@ -582,6 +699,7 @@ class ChatService:
         self._manager_analytics_service = manager_analytics_service
         self._evidence_repo = evidence_repo
         self._course_repo = course_repo
+        self._objective_extraction_service = objective_extraction_service
         self._learning_state_service = learning_state_service
         # conv_id → (language, content); latest code snapshot per conversation.
         self._code_state: dict[str, tuple[str, str]] = {}
@@ -738,7 +856,7 @@ class ChatService:
         """
         owner = await self._repo.get_session_owner(conv_id)
         if owner is None:
-            return True  # unowned session — allow (legacy / no-auth paths)
+            return True  # unowned session; allow unauthenticated local/test paths
         if user_id is None or owner != user_id:
             return False
         session = await self._repo.get_session(conv_id)
@@ -987,7 +1105,6 @@ class ChatService:
                 "title": 200,
                 "description": 2000,
                 "manager_prompt": 4000,
-                "topics": 8000,
                 "starter_code": 32000,
                 "completion_criteria": 4000,
                 "hidden_tests": 32000,
@@ -1015,13 +1132,44 @@ class ChatService:
                             None if kind == "ta_office_hours"
                             else tool_input.get("description")
                         )
+                        topics = None
+                        ta_topics_json = "[]"
+                        objective_references = tool_input.get("objective_references")
+                        if kind == "ta_office_hours":
+                            if tool_input.get("completion_criteria") is not None:
+                                return "Error: use ta_topics expected_components for TA office-hours completion criteria."
+                            ta_topics = tool_input.get("ta_topics")
+                            if not isinstance(ta_topics, list) or not ta_topics:
+                                return "Error: ta_office_hours exercises require structured ta_topics."
+                            derived_refs: dict[str, list[str]] = {}
+                            for topic in ta_topics:
+                                if not isinstance(topic, dict):
+                                    return "Error: each ta_topics item must be an object."
+                                if not str(topic.get("uid") or "").strip():
+                                    return "Error: each ta_topics item requires a uid."
+                                if not str(topic.get("question") or "").strip():
+                                    return "Error: each ta_topics item requires a question."
+                                components = topic.get("expected_components")
+                                if not isinstance(components, list) or not components:
+                                    return "Error: each ta_topics item requires expected_components."
+                                for component in components:
+                                    if not isinstance(component, dict):
+                                        return "Error: each expected component must be an object."
+                                    slug = str(component.get("objective_slug") or "").strip()
+                                    text = str(component.get("component") or "").strip()
+                                    if not slug or not text:
+                                        return "Error: each expected component requires objective_slug and component."
+                                    derived_refs.setdefault(slug, []).append(text)
+                            objective_references = [
+                                {"objective_slug": slug, "success_criteria": criteria}
+                                for slug, criteria in derived_refs.items()
+                            ]
+                            ta_topics_json = json.dumps(ta_topics, separators=(",", ":"))
                         objective_ids_json, objective_success_criteria_json = (
-                            _objective_references_to_storage(
-                                tool_input.get("objective_references")
-                            )
+                            _objective_references_to_storage(objective_references)
                         )
                         criteria_fields: dict[str, Any] = {}
-                        if tool_input.get("objective_references"):
+                        if objective_references:
                             criteria_fields["objective_ids_json"] = objective_ids_json
                             criteria_fields["objective_success_criteria_json"] = (
                                 objective_success_criteria_json
@@ -1040,7 +1188,8 @@ class ChatService:
                             title=tool_input.get("title", "Custom Exercise"),
                             description=description,
                             manager_prompt=tool_input.get("manager_prompt"),
-                            topics=tool_input.get("topics"),
+                            topics=topics,
+                            ta_topics_json=ta_topics_json,
                             mode=tool_input.get("mode"),
                             focus=tool_input.get("focus"),
                             starter_code=tool_input.get("starter_code"),
@@ -1258,6 +1407,16 @@ class ChatService:
             system = self._prompts.render(persona.prompt_template)
 
             async def _manager_tool_executor(tool_name: str, tool_input: dict) -> str:
+                if tool_name in {
+                    "list_course_runs",
+                    "get_course_run",
+                    "create_course_module_draft",
+                    "draft_course_material",
+                    "trigger_objective_extraction",
+                    "list_objective_candidates",
+                    "draft_ta_topic_specs",
+                }:
+                    return await self._execute_manager_course_tool(tool_name, tool_input)
                 service = self._manager_analytics_service
                 if service is None:
                     return "Error: manager analytics service is not available."
@@ -1299,9 +1458,6 @@ class ChatService:
                     if tool_name == "get_conversation_evidence":
                         conv = await service.get_evidence(str(tool_input.get("conv_id", "")).strip())
                         return self._format_manager_conversation_evidence(conv)
-                    if tool_name == "get_unified_profile":
-                        student = await service.get_student_detail(str(tool_input.get("user_id", "")).strip())
-                        return self._format_manager_unified_profile(student)
                 except Exception as exc:
                     logger.error("manager assistant tool %s failed: %s", tool_name, exc)
                     return f"Error: failed to retrieve manager analytics data — {exc}"
@@ -1321,7 +1477,13 @@ class ChatService:
                         GET_TOPIC_OVERVIEW_TOOL,
                         GET_EXERCISE_EFFECTIVENESS_TOOL,
                         GET_CONVERSATION_EVIDENCE_TOOL,
-                        GET_UNIFIED_PROFILE_TOOL,
+                        LIST_COURSE_RUNS_TOOL,
+                        GET_COURSE_RUN_TOOL,
+                        CREATE_COURSE_MODULE_DRAFT_TOOL,
+                        DRAFT_COURSE_MATERIAL_TOOL,
+                        TRIGGER_OBJECTIVE_EXTRACTION_TOOL,
+                        LIST_OBJECTIVE_CANDIDATES_TOOL,
+                        DRAFT_TA_TOPIC_SPECS_TOOL,
                     ],
                     tool_executor=_manager_tool_executor,
                     model=await self._model_for("mentor_model"),
@@ -1396,6 +1558,131 @@ class ChatService:
             and bool(exercise.hidden_tests)
             and self._evidence_repo is not None
         )
+
+    async def _execute_manager_course_tool(self, tool_name: str, tool_input: dict) -> str:
+        if self._course_repo is None:
+            return "Error: course repository is not available."
+        repo = self._course_repo
+        try:
+            if tool_name == "list_course_runs":
+                runs = await repo.list_runs()
+                return json.dumps([asdict(run) for run in runs], indent=2, sort_keys=True)
+
+            if tool_name == "get_course_run":
+                run_slug = str(tool_input.get("course_run_slug", "")).strip()
+                run = await repo.get_run_by_slug(run_slug)
+                if run is None:
+                    return f"Error: course run not found: {run_slug}"
+                payload = {
+                    "run": asdict(run),
+                    "modules": [asdict(item) for item in await repo.list_modules(run.id)],
+                    "materials": [asdict(item) for item in await repo.list_materials(run.id)],
+                    "objectives": [asdict(item) for item in await repo.list_objectives(run.id)],
+                    "objective_candidates": [
+                        asdict(item)
+                        for item in await repo.list_objective_candidates(course_run_id=run.id)
+                    ],
+                }
+                return json.dumps(payload, indent=2, sort_keys=True)
+
+            if tool_name == "create_course_module_draft":
+                run = await self._manager_tool_course_run(tool_input)
+                if run is None:
+                    return "Error: course run not found."
+                module = await repo.create_module(
+                    module_uid=f"module_{uuid4().hex}",
+                    course_run_id=run.id,
+                    slug=str(tool_input.get("slug", "")).strip(),
+                    title=str(tool_input.get("title", "")).strip(),
+                    position=int(tool_input.get("position", 0)),
+                )
+                return "Draft module created:\n" + json.dumps(asdict(module), indent=2, sort_keys=True)
+
+            if tool_name == "draft_course_material":
+                run = await self._manager_tool_course_run(tool_input)
+                if run is None:
+                    return "Error: course run not found."
+                module_id = tool_input.get("module_id")
+                if module_id is not None:
+                    module = await repo.get_module(int(module_id))
+                    if module is None or module.course_run_id != run.id:
+                        return "Error: module_id is not in the requested course run."
+                material = await repo.create_material(
+                    material_uid=f"material_{uuid4().hex}",
+                    course_run_id=run.id,
+                    module_id=int(module_id) if module_id is not None else None,
+                    slug=str(tool_input.get("slug", "")).strip(),
+                    title=str(tool_input.get("title", "")).strip(),
+                    content_type=str(tool_input.get("content_type", "markdown")).strip(),
+                    body=str(tool_input.get("body", "")),
+                    status="draft",
+                )
+                return "Draft material saved for manager review:\n" + json.dumps(
+                    asdict(material),
+                    indent=2,
+                    sort_keys=True,
+                )
+
+            if tool_name == "trigger_objective_extraction":
+                if self._objective_extraction_service is None:
+                    return "Error: objective extraction service is not available."
+                candidates = await self._objective_extraction_service.extract_for_module(
+                    course_run_slug=str(tool_input.get("course_run_slug", "")).strip(),
+                    module_slug=str(tool_input.get("module_slug", "")).strip(),
+                )
+                return "Objective candidates created for manager review:\n" + json.dumps(
+                    [asdict(candidate) for candidate in candidates],
+                    indent=2,
+                    sort_keys=True,
+                )
+
+            if tool_name == "list_objective_candidates":
+                run = await self._manager_tool_course_run(tool_input)
+                if run is None:
+                    return "Error: course run not found."
+                module_id = tool_input.get("module_id")
+                candidates = await repo.list_objective_candidates(
+                    course_run_id=run.id,
+                    module_id=int(module_id) if module_id is not None else None,
+                )
+                return json.dumps([asdict(candidate) for candidate in candidates], indent=2, sort_keys=True)
+
+            if tool_name == "draft_ta_topic_specs":
+                run = await self._manager_tool_course_run(tool_input)
+                if run is None:
+                    return "Error: course run not found."
+                objectives = {objective.slug for objective in await repo.list_objectives(run.id)}
+                topics = tool_input.get("topics")
+                if not isinstance(topics, list) or not topics:
+                    return "Error: topics must be a non-empty array."
+                unknown = sorted(
+                    {
+                        str(component.get("objective_slug", "")).strip()
+                        for topic in topics
+                        if isinstance(topic, dict)
+                        for component in topic.get("expected_components", [])
+                        if isinstance(component, dict)
+                        and str(component.get("objective_slug", "")).strip() not in objectives
+                    }
+                )
+                if unknown:
+                    return "Error: unknown objective_slug values: " + ", ".join(unknown)
+                return (
+                    "Validated draft TA topic specs. Use Course Configuration to create or publish the exercise:\n"
+                    + json.dumps({"course_run_slug": run.slug, "topics": topics}, indent=2, sort_keys=True)
+                )
+        except Exception as exc:
+            logger.error("manager course tool %s failed: %s", tool_name, exc)
+            return f"Error: manager course tool failed — {exc}"
+        return "Error: unknown tool."
+
+    async def _manager_tool_course_run(self, tool_input: dict):
+        if self._course_repo is None:
+            return None
+        slug = str(tool_input.get("course_run_slug", "")).strip()
+        if not slug:
+            return None
+        return await self._course_repo.get_run_by_slug(slug)
 
     async def _execute_pair_tool(
         self,
@@ -1932,8 +2219,7 @@ class ChatService:
             for item in confusion[:10]:
                 lines.append(
                     f"- exercise_id {item.get('exercise_id')}; topics={', '.join(item.get('topics', [])) or 'none'}; "
-                    f"summary: [Session summary]({item.get('summary_link')}); "
-                    f"profile: [Unified profile]({item.get('profile_link')})"
+                    f"summary: [Session summary]({item.get('summary_link')})"
                 )
         return "\n".join(lines)
 
@@ -2047,26 +2333,9 @@ class ChatService:
                 f"- session kind: {payload.get('session_kind')}",
                 f"- transcript excerpt: {excerpt}",
                 f"- Links: [Transcript]({links.get('transcript')}) | "
-                f"[Session summary]({links.get('summary')}) | "
-                f"[Unified profile]({links.get('profile')})",
+                f"[Session summary]({links.get('summary')})",
             ]
         )
-
-    @staticmethod
-    def _format_manager_unified_profile(payload: dict[str, Any]) -> str:
-        lines = [
-            f"Unified profile for user_id {payload.get('user_id')}",
-            payload.get("profile_text") or "_No unified profile available yet._",
-        ]
-        confusion = payload.get("completed_followed_by_persistent_confusion", [])
-        if confusion:
-            latest = confusion[0]
-            lines.append(
-                "Citations: "
-                f"[Session summary]({latest.get('summary_link')}) | "
-                f"[Unified profile]({latest.get('profile_link')})"
-            )
-        return "\n".join(lines)
 
     @staticmethod
     def _student_profile_block(profile: str) -> str:

@@ -1,4 +1,4 @@
-export type EvidenceTab = 'transcript' | 'summary' | 'profile';
+export type EvidenceTab = 'transcript' | 'summary';
 
 export interface EvidenceLinkTarget {
   convId: string;
@@ -7,7 +7,7 @@ export interface EvidenceLinkTarget {
   quote?: string;
 }
 
-const VALID_TABS = new Set<EvidenceTab>(['transcript', 'summary', 'profile']);
+const VALID_TABS = new Set<EvidenceTab>(['transcript', 'summary']);
 const REQUIRED_KEYS = new Set(['conv_id', 'user_id', 'tab']);
 const OPTIONAL_KEYS = new Set(['quote']);
 

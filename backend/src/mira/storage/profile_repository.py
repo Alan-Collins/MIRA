@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 import aiosqlite
@@ -80,7 +81,7 @@ class ProfileRepository:
     async def list_exercises_with_sessions(self, user_id: str) -> list[dict]:
         """Return exercises the user has session history for, most recent first."""
         async with self._conn.execute(
-            "SELECT DISTINCT e.id, e.title, e.kind, e.description, e.topics,"
+            "SELECT DISTINCT e.id, e.title, e.kind, e.description, e.topics, e.ta_topics_json,"
             " MAX(s.created_at) as last_session"
             " FROM sessions s"
             " JOIN exercises e ON s.exercise_id = e.id"
@@ -92,8 +93,12 @@ class ProfileRepository:
             rows = await cur.fetchall()
         result = []
         for row in rows:
-            ex_id, title, kind, description, topics, last_session = row
-            short_desc = description or (topics.split("\n")[0] if topics else "")
+            ex_id, title, kind, description, topics, ta_topics_json, last_session = row
+            short_desc = (
+                description
+                or _first_ta_topic_question(ta_topics_json)
+                or (topics.split("\n")[0] if topics else "")
+            )
             result.append({
                 "id": ex_id,
                 "title": title,
@@ -117,3 +122,18 @@ class ProfileRepository:
         ) as cur:
             row = await cur.fetchone()
         return row[0] if row is not None else None
+
+
+def _first_ta_topic_question(ta_topics_json: str | None) -> str:
+    try:
+        topics = json.loads(ta_topics_json or "[]")
+    except json.JSONDecodeError:
+        return ""
+    if not isinstance(topics, list):
+        return ""
+    for topic in topics:
+        if isinstance(topic, dict):
+            question = str(topic.get("question") or "").strip()
+            if question:
+                return question
+    return ""

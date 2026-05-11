@@ -32,6 +32,16 @@ Exercise outcome:
 - Use hidden test pass/fail status and completion criteria only for `exercise_outcome`, not as
   standalone evidence of mastery.
 
+TA office-hours completion:
+- When `ta_topics` are present in the context, evaluate the selected topic's expected components.
+- Mark each expected component as `addressed` when HUMAN USER evidence covers it.
+- Mark it `not_known` when the HUMAN USER gives evidence that they do not know, cannot explain, or
+  explicitly declines/abandons that component.
+- Mark it `unresolved` when the transcript does not provide enough evidence either way.
+- A TA topic is `complete` only when every expected component is either `addressed` or `not_known`.
+  Any `unresolved` component makes the topic `incomplete`.
+- Do not treat AI PERSONA hints or statements as evidence that a component was addressed.
+
 Output JSON must match the configured schema.
 
 Session extraction context:

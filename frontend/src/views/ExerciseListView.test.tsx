@@ -24,14 +24,22 @@ function makeResponse(body: unknown, ok = true): Promise<Response> {
 
 const EXERCISE_1 = {
   id: 1, kind: 'ta_office_hours', title: 'Intro Python',
-  description: 'Learn basic Python', topics: 'Lists\nTuples',
+  description: 'Learn basic Python', topics: null,
+  ta_topics: [
+    { uid: 'lists', question: 'Why use lists?' },
+    { uid: 'tuples', question: 'Why use tuples?' },
+  ],
   persona_names: 'Kai\nAisha', is_active: true,
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 };
 
 const EXERCISE_2 = {
   id: 2, kind: 'ta_office_hours', title: 'Bash Basics',
-  description: 'Shell scripting', topics: 'stdin\nstdout',
+  description: 'Shell scripting', topics: null,
+  ta_topics: [
+    { uid: 'stdin', question: 'What is stdin?' },
+    { uid: 'stdout', question: 'What is stdout?' },
+  ],
   persona_names: 'Raid\nShai', is_active: true,
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 };

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -187,19 +188,43 @@ async def test_auto_greeting_uses_topic_index_in_system_prompt() -> None:
 
     ex = Exercise(
         id=1, kind="ta_office_hours", title="T", description=None,
-        manager_prompt=None, topics="Lists\n---\nTuples\n---\nDicts",
+        manager_prompt=None, topics=None,
+        ta_topics_json=json.dumps([
+            {
+                "uid": "lists",
+                "question": "Why use lists?",
+                "expected_components": [
+                    {"objective_slug": "tuple-mutability", "component": "Lists are mutable."}
+                ],
+            },
+            {
+                "uid": "tuples",
+                "question": "Why use tuples?",
+                "expected_components": [
+                    {"objective_slug": "tuple-mutability", "component": "Tuples are immutable."}
+                ],
+            },
+            {
+                "uid": "dicts",
+                "question": "Why use dicts?",
+                "expected_components": [
+                    {"objective_slug": "tuple-mutability", "component": "Dicts map keys to values."}
+                ],
+            },
+        ]),
         is_active=True, created_at="t", updated_at="t",
     )
     service._session_exercise["office_hours-abc"] = ex
-    service._session_topic_index["office_hours-abc"] = 1  # "Tuples"
+    service._session_topic_index["office_hours-abc"] = 1
 
     await repo.ensure_session("office_hours-abc", kind="student")
     await service._send_auto_greeting("office_hours-abc")
 
     system_prompt = llm.complete.call_args.kwargs["system"]
-    assert "Tuples" in system_prompt
-    assert "Lists" not in system_prompt
-    assert "Dicts" not in system_prompt
+    assert "Why use tuples?" in system_prompt
+    assert "Tuples are immutable." in system_prompt
+    assert "Why use lists?" not in system_prompt
+    assert "Why use dicts?" not in system_prompt
 
 
 async def test_history_snapshot_excludes_hidden_messages() -> None:

@@ -66,7 +66,7 @@ export function ManagerHomeView() {
             onClick={() => navigate('instructor-assistant')}
           >
             <h3>Instructor Assistant</h3>
-            <p>Review cohort progress and ask manager-only questions with an AI assistant.</p>
+            <p>Review cohort progress and collaborate on course materials, objectives, and exercise drafts.</p>
           </div>
 
           <div

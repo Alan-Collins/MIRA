@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS exercises (
     description    TEXT,
     manager_prompt TEXT,
     topics         TEXT,
+    ta_topics_json TEXT NOT NULL DEFAULT '[]',
     is_active      INTEGER NOT NULL DEFAULT 0,
     status         TEXT NOT NULL DEFAULT 'available'
                    CHECK (status IN ('draft', 'scheduled', 'available', 'archived')),

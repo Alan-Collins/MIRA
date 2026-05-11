@@ -12,9 +12,13 @@ from pydantic import BaseModel, Field
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
 from ..course.visibility import is_window_visible
+from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise
 from .service import screen_exercise_content
-from .utils import assign_persona_names as _assign_persona_names
+from .utils import (
+    assign_persona_names as _assign_persona_names,
+    assign_persona_names_for_ta_topics as _assign_persona_names_for_ta_topics,
+)
 
 router = APIRouter(prefix="/exercises")
 
@@ -38,6 +42,22 @@ def _parse_at(at: str | None) -> datetime:
 class ObjectiveReference(BaseModel):
     objective_slug: str
     success_criteria: list[str] = Field(default_factory=list)
+
+
+class TaExpectedComponent(BaseModel):
+    objective_slug: Annotated[str, Field(max_length=120)]
+    component: Annotated[str, Field(max_length=500)]
+
+
+class TaTopic(BaseModel):
+    uid: Annotated[str, Field(max_length=120)]
+    question: Annotated[str, Field(max_length=1000)]
+    expected_components: list[TaExpectedComponent] = Field(default_factory=list)
+
+
+class StudentTaTopic(BaseModel):
+    uid: str
+    question: str
 
 
 def _references_to_storage(refs: list[ObjectiveReference] | None) -> tuple[str, str]:
@@ -77,6 +97,103 @@ def _references_from_exercise(ex: Exercise) -> list[ObjectiveReference]:
     ]
 
 
+def _ta_topics_from_storage(text: str | None) -> list[TaTopic]:
+    try:
+        raw = json.loads(text or "[]")
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(raw, list):
+        return []
+    result: list[TaTopic] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            result.append(TaTopic.model_validate(item))
+        except Exception:
+            continue
+    return result
+
+
+def _student_ta_topics_from_storage(text: str | None) -> list[StudentTaTopic]:
+    return [
+        StudentTaTopic(uid=topic.uid, question=topic.question)
+        for topic in _ta_topics_from_storage(text)
+    ]
+
+
+def _ta_topics_to_storage(topics: list[TaTopic]) -> str:
+    return json.dumps(
+        [topic.model_dump() for topic in topics],
+        separators=(",", ":"),
+    )
+
+
+async def _ta_topics_to_objective_storage(
+    *,
+    course_repo: CourseRepository,
+    course_run_id: int | None,
+    topics: list[TaTopic],
+) -> tuple[str, str]:
+    if not topics:
+        raise HTTPException(status_code=422, detail="TA office hours require at least one topic")
+    if course_run_id is None:
+        raise HTTPException(
+            status_code=422,
+            detail="TA office hours expected components require a course_run_id",
+        )
+    seen_uids: set[str] = set()
+    slugs: list[str] = []
+    criteria: dict[str, list[str]] = {}
+    for topic in topics:
+        uid = topic.uid.strip()
+        question = topic.question.strip()
+        if not uid:
+            raise HTTPException(status_code=422, detail="TA topic uid is required")
+        if uid in seen_uids:
+            raise HTTPException(status_code=422, detail=f"Duplicate TA topic uid: {uid}")
+        seen_uids.add(uid)
+        if not question:
+            raise HTTPException(status_code=422, detail=f"TA topic {uid} question is required")
+        if not topic.expected_components:
+            raise HTTPException(
+                status_code=422,
+                detail=f"TA topic {uid} requires at least one expected component",
+            )
+        for component in topic.expected_components:
+            objective_slug = component.objective_slug.strip()
+            text = component.component.strip()
+            if not objective_slug:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"TA topic {uid} component requires an objective_slug",
+                )
+            if not text:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"TA topic {uid} component text is required",
+                )
+            objective = await course_repo.get_objective_by_slug(course_run_id, objective_slug)
+            if objective is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unknown objective_slug for course run: {objective_slug}",
+                )
+            if getattr(objective, "status", None) != "approved":
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"TA topic component objective_slug must reference an approved objective: {objective_slug}",
+                )
+            if objective_slug not in criteria:
+                slugs.append(objective_slug)
+                criteria[objective_slug] = []
+            criteria[objective_slug].append(text)
+    return (
+        json.dumps(slugs, separators=(",", ":")),
+        json.dumps(criteria, separators=(",", ":"), sort_keys=True),
+    )
+
+
 class ExerciseResponse(BaseModel):
     id: int
     kind: str
@@ -84,6 +201,7 @@ class ExerciseResponse(BaseModel):
     description: str | None
     manager_prompt: str | None
     topics: str | None
+    ta_topics: list[TaTopic] = Field(default_factory=list)
     is_active: bool
     created_at: str
     updated_at: str
@@ -117,6 +235,7 @@ class ExerciseResponse(BaseModel):
             description=ex.description,
             manager_prompt=ex.manager_prompt,
             topics=ex.topics,
+            ta_topics=_ta_topics_from_storage(ex.ta_topics_json),
             is_active=ex.is_active,
             created_at=ex.created_at,
             updated_at=ex.updated_at,
@@ -149,6 +268,7 @@ class StudentExerciseResponse(BaseModel):
     title: str
     description: str | None
     topics: str | None
+    ta_topics: list[StudentTaTopic] = Field(default_factory=list)
     is_active: bool
     created_at: str
     updated_at: str
@@ -178,6 +298,7 @@ class StudentExerciseResponse(BaseModel):
             title=ex.title,
             description=ex.description,
             topics=ex.topics,
+            ta_topics=_student_ta_topics_from_storage(ex.ta_topics_json),
             is_active=ex.is_active,
             created_at=ex.created_at,
             updated_at=ex.updated_at,
@@ -196,8 +317,8 @@ class StudentExerciseResponse(BaseModel):
             available_from=ex.available_from,
             available_until=ex.available_until,
             archived_at=ex.archived_at,
-            objective_references=_references_from_exercise(ex),
-            completion_criteria=ex.completion_criteria,
+            objective_references=[] if ex.kind == "ta_office_hours" else _references_from_exercise(ex),
+            completion_criteria=None if ex.kind == "ta_office_hours" else ex.completion_criteria,
         )
 
 
@@ -227,6 +348,7 @@ class CreateExerciseRequest(BaseModel):
     description: Annotated[str | None, Field(max_length=2000)] = None
     manager_prompt: Annotated[str | None, Field(max_length=4000)] = None
     topics: Annotated[str | None, Field(max_length=8000)] = None
+    ta_topics: list[TaTopic] = Field(default_factory=list)
     mode: str | None = None
     focus: str | None = None
     starter_code: Annotated[str | None, Field(max_length=32000)] = None
@@ -250,6 +372,7 @@ class UpdateExerciseRequest(BaseModel):
     description: Annotated[str | None, Field(max_length=2000)] = None
     manager_prompt: Annotated[str | None, Field(max_length=4000)] = None
     topics: Annotated[str | None, Field(max_length=8000)] = None
+    ta_topics: list[TaTopic] | None = None
     mode: str | None = None
     focus: str | None = None
     starter_code: Annotated[str | None, Field(max_length=32000)] = None
@@ -270,6 +393,10 @@ class UpdateExerciseRequest(BaseModel):
 
 def _exercise_repo(request: Request):
     return request.app.state.exercise_repo
+
+
+def _course_repo(request: Request):
+    return request.app.state.course_repo
 
 
 def _conv_repo(request: Request):
@@ -311,7 +438,7 @@ async def list_custom_exercises(
     for r in records:
         ex = r.exercise
         if ex.kind == "ta_office_hours":
-            details = ex.topics
+            details = "\n".join(topic.question for topic in _ta_topics_from_storage(ex.ta_topics_json))
         else:
             details = ex.description
         result.append(CustomExerciseReportItem(
@@ -347,21 +474,37 @@ async def create_exercise(
             detail=f"Exercise prompt was flagged as potentially unsafe: {reason}. Please rephrase.",
         )
     repo = _exercise_repo(request)
-    objective_ids_json, objective_success_criteria_json = _references_to_storage(
-        body.objective_references
-    )
+    topics = body.topics
+    ta_topics_json = "[]"
+    persona_names = _assign_persona_names(body.topics)
+    if body.kind == "ta_office_hours":
+        if body.topics is not None:
+            raise HTTPException(status_code=422, detail="Use ta_topics for TA office hours")
+        objective_ids_json, objective_success_criteria_json = await _ta_topics_to_objective_storage(
+            course_repo=_course_repo(request),
+            course_run_id=body.course_run_id,
+            topics=body.ta_topics,
+        )
+        ta_topics_json = _ta_topics_to_storage(body.ta_topics)
+        persona_names = _assign_persona_names_for_ta_topics(ta_topics_json)
+        topics = None
+    else:
+        objective_ids_json, objective_success_criteria_json = _references_to_storage(
+            body.objective_references
+        )
     ex = await repo.create(
         kind=body.kind,
         title=body.title,
         description=body.description,
         manager_prompt=body.manager_prompt,
-        topics=body.topics,
+        topics=topics,
+        ta_topics_json=ta_topics_json,
         mode=body.mode,
         focus=body.focus,
         starter_code=body.starter_code,
         starter_code_language=body.starter_code_language,
         allow_student_reset=body.allow_student_reset,
-        persona_names=_assign_persona_names(body.topics),
+        persona_names=persona_names,
         slug=body.slug,
         course_run_id=body.course_run_id,
         module_id=body.module_id,
@@ -389,17 +532,17 @@ async def list_exercises(
     return [ExerciseResponse.from_exercise(ex) for ex in exercises]
 
 
-@router.get("/active", response_model=ExerciseResponse | None)
+@router.get("/active", response_model=StudentExerciseResponse | None)
 async def get_active_exercise(
     kind: str,
     request: Request,
     _user: User = Depends(require_auth),
-) -> ExerciseResponse | None:
+) -> StudentExerciseResponse | None:
     repo = _exercise_repo(request)
     ex = await repo.get_active(kind)
     if ex is None:
         return None
-    return ExerciseResponse.from_exercise(ex)
+    return StudentExerciseResponse.from_exercise(ex)
 
 
 @router.get("/counts", response_model=ExerciseCountsResponse)
@@ -420,12 +563,6 @@ async def update_exercise(
     _user: User = Depends(require_role("manager")),
 ) -> ExerciseResponse:
     fields = body.model_dump(exclude_unset=True)
-    if "objective_references" in fields:
-        refs = body.objective_references
-        objective_ids_json, objective_success_criteria_json = _references_to_storage(refs)
-        fields["objective_ids_json"] = objective_ids_json
-        fields["objective_success_criteria_json"] = objective_success_criteria_json
-        fields.pop("objective_references", None)
     if "manager_prompt" in fields:
         is_safe, reason = await screen_exercise_content(
             _llm_client(request), _prompt_loader(request), fields["manager_prompt"]
@@ -439,7 +576,33 @@ async def update_exercise(
     existing = await repo.get(exercise_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
-    if "topics" in fields:
+    if existing.kind == "ta_office_hours":
+        if "topics" in fields and fields["topics"] is not None:
+            raise HTTPException(status_code=422, detail="Use ta_topics for TA office hours")
+        fields.pop("topics", None)
+        ta_topics = body.ta_topics if body.ta_topics is not None else _ta_topics_from_storage(existing.ta_topics_json)
+        course_run_id = fields.get("course_run_id", existing.course_run_id)
+        if "ta_topics" in fields or "course_run_id" in fields or "objective_references" in fields:
+            objective_ids_json, objective_success_criteria_json = await _ta_topics_to_objective_storage(
+                course_repo=_course_repo(request),
+                course_run_id=course_run_id,
+                topics=ta_topics,
+            )
+            fields["objective_ids_json"] = objective_ids_json
+            fields["objective_success_criteria_json"] = objective_success_criteria_json
+        if "ta_topics" in fields:
+            fields["ta_topics_json"] = _ta_topics_to_storage(ta_topics)
+            fields["persona_names"] = _assign_persona_names_for_ta_topics(fields["ta_topics_json"])
+            fields["topics"] = None
+        fields.pop("ta_topics", None)
+        fields.pop("objective_references", None)
+    elif "objective_references" in fields:
+        refs = body.objective_references
+        objective_ids_json, objective_success_criteria_json = _references_to_storage(refs)
+        fields["objective_ids_json"] = objective_ids_json
+        fields["objective_success_criteria_json"] = objective_success_criteria_json
+        fields.pop("objective_references", None)
+    if "topics" in fields and existing.kind != "ta_office_hours":
         fields["persona_names"] = _assign_persona_names(fields["topics"])
     ex = await repo.update(exercise_id, **fields)
     conv_repo = _conv_repo(request)

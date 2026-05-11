@@ -11,6 +11,7 @@ type Exercise = {
   description: string | null;
   manager_prompt: string | null;
   topics: string | null;
+  ta_topics: TaTopic[];
   persona_names: string | null;
   mode: string | null;
   focus: string | null;
@@ -67,6 +68,17 @@ type ObjectiveReference = {
   success_criteria: string[];
 };
 
+type TaExpectedComponent = {
+  objective_slug: string;
+  component: string;
+};
+
+type TaTopic = {
+  uid: string;
+  question: string;
+  expected_components: TaExpectedComponent[];
+};
+
 type MetaFormState = {
   slug: string;
   course_run_id: string;
@@ -85,7 +97,7 @@ type TabKind = 'ta_office_hours' | 'pair_coding';
 
 type TaFormState = {
   title: string;
-  topics: string[];
+  ta_topics: TaTopic[];
   manager_prompt: string;
   allow_student_reset: boolean;
 };
@@ -101,7 +113,17 @@ type PairFormState = {
   allow_student_reset: boolean;
 };
 
-const EMPTY_TA_FORM: TaFormState = { title: '', topics: [''], manager_prompt: '', allow_student_reset: true };
+function makeTaTopic(): TaTopic {
+  return {
+    uid: `topic-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    question: '',
+    expected_components: [{ objective_slug: '', component: '' }],
+  };
+}
+
+function emptyTaForm(): TaFormState {
+  return { title: '', ta_topics: [makeTaTopic()], manager_prompt: '', allow_student_reset: true };
+}
 const EMPTY_PAIR_FORM: PairFormState = {
   title: '', description: '', manager_prompt: '',
   mode: 'driver', focus: 'medium', starter_code: '', starter_code_language: 'python', allow_student_reset: true,
@@ -155,7 +177,7 @@ export function ExerciseConfigView() {
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [taForm, setTaForm] = useState<TaFormState>(EMPTY_TA_FORM);
+  const [taForm, setTaForm] = useState<TaFormState>(() => emptyTaForm());
   const [pairForm, setPairForm] = useState<PairFormState>(EMPTY_PAIR_FORM);
   const [metaForm, setMetaForm] = useState<MetaFormState>(EMPTY_META_FORM);
   const [courseRuns, setCourseRuns] = useState<CourseRun[]>([]);
@@ -215,7 +237,7 @@ export function ExerciseConfigView() {
 
   function openCreate() {
     setEditingId(null);
-    setTaForm(EMPTY_TA_FORM);
+    setTaForm(emptyTaForm());
     setPairForm(EMPTY_PAIR_FORM);
     setMetaForm(EMPTY_META_FORM);
     setShowForm(true);
@@ -227,7 +249,7 @@ export function ExerciseConfigView() {
     if (activeTab === 'ta_office_hours') {
       setTaForm({
         title: ex.title,
-        topics: ex.topics ? ex.topics.split('\n---\n').map((t) => t.trim()).filter(Boolean) : [''],
+        ta_topics: ex.ta_topics?.length ? ex.ta_topics : [makeTaTopic()],
         manager_prompt: ex.manager_prompt ?? '',
         allow_student_reset: ex.allow_student_reset ?? true,
       });
@@ -288,7 +310,24 @@ export function ExerciseConfigView() {
       completion_criteria: metaForm.completion_criteria || null,
     };
     const shared = activeTab === 'ta_office_hours'
-      ? { kind: activeTab, title: taForm.title, description: null, topics: taForm.topics.filter(Boolean).join('\n---\n') || null, manager_prompt: taForm.manager_prompt || null, allow_student_reset: taForm.allow_student_reset, ...schedule }
+      ? {
+          kind: activeTab,
+          title: taForm.title,
+          description: null,
+          ta_topics: taForm.ta_topics.map((topic) => ({
+            ...topic,
+            question: topic.question.trim(),
+            expected_components: topic.expected_components
+              .map((component) => ({
+                objective_slug: component.objective_slug.trim(),
+                component: component.component.trim(),
+              }))
+              .filter((component) => component.objective_slug && component.component),
+          })),
+          manager_prompt: taForm.manager_prompt || null,
+          allow_student_reset: taForm.allow_student_reset,
+          ...schedule,
+        }
       : {
           kind: activeTab,
           title: pairForm.title,
@@ -497,37 +536,41 @@ export function ExerciseConfigView() {
                   <input type="datetime-local" value={metaForm.archived_at} onChange={(e) => setMetaForm((f) => ({ ...f, archived_at: e.target.value }))} />
                 </label>
               )}
-              <label>
-                Completion criteria
-                <textarea value={metaForm.completion_criteria} onChange={(e) => setMetaForm((f) => ({ ...f, completion_criteria: e.target.value }))} />
-              </label>
-              <div className="objectives-field">
-                <span className="topics-field__label">Approved objectives</span>
-                {safeObjectives.length ? safeObjectives.map((objective) => {
-                  const ref = metaForm.objective_references.find((item) => item.objective_slug === objective.slug);
-                  return (
-                    <div key={objective.slug} className="objective-link-row">
-                      <label className="checkbox-label">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(ref)}
-                          onChange={(e) => toggleObjective(objective, e.target.checked)}
-                        />
-                        {objective.label}
-                      </label>
-                      {ref && (
-                        <label>
-                          Success criteria for {objective.label}
-                          <textarea
-                            value={ref.success_criteria.join('\n')}
-                            onChange={(e) => updateObjectiveCriteria(objective.slug, e.target.value)}
-                          />
-                        </label>
-                      )}
-                    </div>
-                  );
-                }) : <p className="exercise-card__meta">No approved objectives loaded.</p>}
-              </div>
+              {activeTab === 'pair_coding' && (
+                <>
+                  <label>
+                    Completion criteria
+                    <textarea value={metaForm.completion_criteria} onChange={(e) => setMetaForm((f) => ({ ...f, completion_criteria: e.target.value }))} />
+                  </label>
+                  <div className="objectives-field">
+                    <span className="topics-field__label">Approved objectives</span>
+                    {safeObjectives.length ? safeObjectives.map((objective) => {
+                      const ref = metaForm.objective_references.find((item) => item.objective_slug === objective.slug);
+                      return (
+                        <div key={objective.slug} className="objective-link-row">
+                          <label className="checkbox-label">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(ref)}
+                              onChange={(e) => toggleObjective(objective, e.target.checked)}
+                            />
+                            {objective.label}
+                          </label>
+                          {ref && (
+                            <label>
+                              Success criteria for {objective.label}
+                              <textarea
+                                value={ref.success_criteria.join('\n')}
+                                onChange={(e) => updateObjectiveCriteria(objective.slug, e.target.value)}
+                              />
+                            </label>
+                          )}
+                        </div>
+                      );
+                    }) : <p className="exercise-card__meta">No approved objectives loaded.</p>}
+                  </div>
+                </>
+              )}
             </section>
 
             {activeTab === 'ta_office_hours' ? (
@@ -538,48 +581,127 @@ export function ExerciseConfigView() {
                 </label>
                 <div className="topics-field">
                   <span className="topics-field__label">
-                    Topics
-                    <HelpIcon text="Each topic is assigned to a separate AI persona. Add one topic per row. Use the delimiter ↕ arrows to reorder." />
+                    Office-hours topics
+                    <HelpIcon text="Each topic becomes a separate AI student. Expected answer components are hidden from students and must link to approved objectives." />
                   </span>
-                  {taForm.topics.map((topic, i) => (
-                    <div key={i} className="topics-field__row">
-                      <textarea
-                        value={topic}
-                        placeholder="Topic description"
-                        onChange={(e) => setTaForm((f) => {
-                          const topics = [...f.topics];
-                          topics[i] = e.target.value;
-                          return { ...f, topics };
-                        })}
-                      />
+                  {safeObjectives.length === 0 && (
+                    <p className="exercise-card__meta">Select a course run with approved objectives before saving TA topics.</p>
+                  )}
+                  {taForm.ta_topics.map((topic, i) => (
+                    <div key={topic.uid} className="topics-field__row topics-field__row--stacked">
+                      <label>
+                        Question
+                        <textarea
+                          value={topic.question}
+                          placeholder="What would you ask the TA?"
+                          onChange={(e) => setTaForm((f) => {
+                            const ta_topics = [...f.ta_topics];
+                            ta_topics[i] = { ...ta_topics[i], question: e.target.value };
+                            return { ...f, ta_topics };
+                          })}
+                        />
+                      </label>
+                      <div className="objectives-field">
+                        <span className="topics-field__label">Expected answer components</span>
+                        {topic.expected_components.map((component, componentIndex) => (
+                          <div key={`${topic.uid}-${componentIndex}`} className="objective-link-row">
+                            <label>
+                              Objective
+                              <select
+                                value={component.objective_slug}
+                                onChange={(e) => setTaForm((f) => {
+                                  const ta_topics = [...f.ta_topics];
+                                  const expected_components = [...ta_topics[i].expected_components];
+                                  expected_components[componentIndex] = {
+                                    ...expected_components[componentIndex],
+                                    objective_slug: e.target.value,
+                                  };
+                                  ta_topics[i] = { ...ta_topics[i], expected_components };
+                                  return { ...f, ta_topics };
+                                })}
+                              >
+                                <option value="">Select objective</option>
+                                {safeObjectives.map((objective) => (
+                                  <option key={objective.slug} value={objective.slug}>{objective.label}</option>
+                                ))}
+                              </select>
+                            </label>
+                            <label>
+                              Component
+                              <textarea
+                                value={component.component}
+                                placeholder="Required point the TA should address"
+                                onChange={(e) => setTaForm((f) => {
+                                  const ta_topics = [...f.ta_topics];
+                                  const expected_components = [...ta_topics[i].expected_components];
+                                  expected_components[componentIndex] = {
+                                    ...expected_components[componentIndex],
+                                    component: e.target.value,
+                                  };
+                                  ta_topics[i] = { ...ta_topics[i], expected_components };
+                                  return { ...f, ta_topics };
+                                })}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              disabled={topic.expected_components.length === 1}
+                              onClick={() => setTaForm((f) => {
+                                const ta_topics = [...f.ta_topics];
+                                ta_topics[i] = {
+                                  ...ta_topics[i],
+                                  expected_components: ta_topics[i].expected_components.filter((_, j) => j !== componentIndex),
+                                };
+                                return { ...f, ta_topics };
+                              })}
+                            >Remove component</button>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          onClick={() => setTaForm((f) => {
+                            const ta_topics = [...f.ta_topics];
+                            ta_topics[i] = {
+                              ...ta_topics[i],
+                              expected_components: [
+                                ...ta_topics[i].expected_components,
+                                { objective_slug: '', component: '' },
+                              ],
+                            };
+                            return { ...f, ta_topics };
+                          })}
+                        >Add component</button>
+                      </div>
                       <div className="topics-field__row-controls">
                         <button
                           type="button"
                           aria-label="Move topic up"
                           disabled={i === 0}
                           onClick={() => setTaForm((f) => {
-                            const topics = [...f.topics];
-                            [topics[i - 1], topics[i]] = [topics[i], topics[i - 1]];
-                            return { ...f, topics };
+                            const ta_topics = [...f.ta_topics];
+                            [ta_topics[i - 1], ta_topics[i]] = [ta_topics[i], ta_topics[i - 1]];
+                            return { ...f, ta_topics };
                           })}
                         >↑</button>
                         <button
                           type="button"
                           aria-label="Move topic down"
-                          disabled={i === taForm.topics.length - 1}
+                          disabled={i === taForm.ta_topics.length - 1}
                           onClick={() => setTaForm((f) => {
-                            const topics = [...f.topics];
-                            [topics[i], topics[i + 1]] = [topics[i + 1], topics[i]];
-                            return { ...f, topics };
+                            const ta_topics = [...f.ta_topics];
+                            [ta_topics[i], ta_topics[i + 1]] = [ta_topics[i + 1], ta_topics[i]];
+                            return { ...f, ta_topics };
                           })}
                         >↓</button>
                         <button
                           type="button"
                           aria-label="Remove topic"
-                          disabled={taForm.topics.length === 1}
+                          disabled={taForm.ta_topics.length === 1}
                           onClick={() => setTaForm((f) => ({
                             ...f,
-                            topics: f.topics.filter((_, j) => j !== i),
+                            ta_topics: f.ta_topics.filter((_, j) => j !== i),
                           }))}
                         >Remove</button>
                       </div>
@@ -588,7 +710,7 @@ export function ExerciseConfigView() {
                   <button
                     type="button"
                     className="btn-secondary btn-sm"
-                    onClick={() => setTaForm((f) => ({ ...f, topics: [...f.topics, ''] }))}
+                    onClick={() => setTaForm((f) => ({ ...f, ta_topics: [...f.ta_topics, makeTaTopic()] }))}
                   >Add Topic</button>
                 </div>
                 <label>

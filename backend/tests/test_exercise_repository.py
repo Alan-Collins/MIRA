@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -395,11 +396,14 @@ async def test_create_user_exercise_manager_prompt_defaults_to_none(repo: Exerci
 # persona_names in create_user_exercise
 # ---------------------------------------------------------------------------
 
-async def test_create_user_exercise_with_topics_assigns_persona_names(repo: ExerciseRepository):
+async def test_create_user_exercise_with_ta_topics_assigns_persona_names(repo: ExerciseRepository):
     ex = await repo.create_user_exercise(
         kind="ta_office_hours",
         title="Topic Exercise",
-        topics="Recursion\n---\nSorting",
+        ta_topics_json=json.dumps([
+            {"uid": "recursion", "question": "Recursion?", "expected_components": []},
+            {"uid": "sorting", "question": "Sorting?", "expected_components": []},
+        ]),
         created_by_user_id="alice",
         target_user_id="alice",
     )
@@ -411,11 +415,13 @@ async def test_create_user_exercise_with_topics_assigns_persona_names(repo: Exer
     assert all(n.strip() for n in names)
 
 
-async def test_create_user_exercise_single_topic_assigns_one_persona_name(repo: ExerciseRepository):
+async def test_create_user_exercise_single_ta_topic_assigns_one_persona_name(repo: ExerciseRepository):
     ex = await repo.create_user_exercise(
         kind="ta_office_hours",
         title="Single Topic",
-        topics="Linked Lists",
+        ta_topics_json=json.dumps([
+            {"uid": "linked-lists", "question": "Linked lists?", "expected_components": []},
+        ]),
         created_by_user_id="alice",
         target_user_id="alice",
     )

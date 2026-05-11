@@ -13,7 +13,12 @@ vi.mock('../lib/convId', () => ({
 
 const EXERCISE = {
   id: 1, kind: 'ta_office_hours', title: 'Intro Python',
-  description: 'Learn Python basics', topics: 'Lists\n---\nTuples\n---\nDicts',
+  description: 'Learn Python basics', topics: null,
+  ta_topics: [
+    { uid: 'lists', question: 'Can you explain lists?' },
+    { uid: 'tuples', question: 'Can you explain tuples?' },
+    { uid: 'dicts', question: 'Can you explain dictionaries?' },
+  ],
   persona_names: 'Kai\nAisha\nRaid', is_active: true,
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 };
@@ -44,11 +49,11 @@ describe('PersonaSelectView — renders personas', () => {
     expect(descriptions).toHaveLength(3);
   });
 
-  it('does not show raw topic text on persona cards', async () => {
+  it('shows topic questions without expected answer components', async () => {
     await renderView();
-    expect(screen.queryByText('Lists')).not.toBeInTheDocument();
-    expect(screen.queryByText('Tuples')).not.toBeInTheDocument();
-    expect(screen.queryByText('Dicts')).not.toBeInTheDocument();
+    expect(screen.getByText('Can you explain lists?')).toBeInTheDocument();
+    expect(screen.getByText('Can you explain tuples?')).toBeInTheDocument();
+    expect(screen.queryByText(/expected/i)).not.toBeInTheDocument();
   });
 
   it('shows the exercise title', async () => {

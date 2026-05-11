@@ -77,6 +77,7 @@ _OBJECTIVE_STATUS_ENUM = [
     "insufficient_evidence",
 ]
 _CONFIDENCE_ENUM = ["low", "medium", "high"]
+_TA_COMPONENT_STATUS_ENUM = ["addressed", "not_known", "unresolved"]
 _EVIDENCE_KIND_ENUM = [
     "student_statement",
     "student_code",
@@ -136,6 +137,45 @@ LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
                 "freeform_observations": {"type": "array", "items": {"type": "string"}},
                 "anchors": {"type": "array", "items": {"type": "string"}},
                 "open_threads": {"type": "array", "items": {"type": "string"}},
+                "ta_topic_completion": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "topic_uid": {"type": "string", "minLength": 1},
+                            "status": {
+                                "type": "string",
+                                "enum": ["complete", "incomplete", "insufficient_evidence"],
+                            },
+                            "rationale": {"type": "string", "minLength": 1},
+                            "components": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "objective_slug": {"type": "string", "minLength": 1},
+                                        "component": {"type": "string", "minLength": 1},
+                                        "status": {"type": "string", "enum": _TA_COMPONENT_STATUS_ENUM},
+                                        "evidence_excerpt": {"type": "string", "minLength": 1},
+                                        "interpretation": {"type": "string", "minLength": 1},
+                                        "confidence": {"type": "string", "enum": _CONFIDENCE_ENUM},
+                                    },
+                                    "required": [
+                                        "objective_slug",
+                                        "component",
+                                        "status",
+                                        "evidence_excerpt",
+                                        "interpretation",
+                                        "confidence",
+                                    ],
+                                    "additionalProperties": False,
+                                },
+                            },
+                        },
+                        "required": ["topic_uid", "status", "rationale", "components"],
+                        "additionalProperties": False,
+                    },
+                },
             },
             "required": [
                 "exercise_outcome",
@@ -184,12 +224,29 @@ class ExtractedExerciseOutcome(BaseModel):
     rationale: str = Field(min_length=1)
 
 
+class ExtractedTaTopicComponentCompletion(BaseModel):
+    objective_slug: str = Field(min_length=1)
+    component: str = Field(min_length=1)
+    status: Literal["addressed", "not_known", "unresolved"]
+    evidence_excerpt: str = Field(min_length=1)
+    interpretation: str = Field(min_length=1)
+    confidence: Literal["low", "medium", "high"]
+
+
+class ExtractedTaTopicCompletion(BaseModel):
+    topic_uid: str = Field(min_length=1)
+    status: Literal["complete", "incomplete", "insufficient_evidence"]
+    rationale: str = Field(min_length=1)
+    components: list[ExtractedTaTopicComponentCompletion] = Field(default_factory=list)
+
+
 class ExtractedLearningEvidence(BaseModel):
     exercise_outcome: ExtractedExerciseOutcome
     objective_evidence: list[ExtractedObjectiveEvidence]
     freeform_observations: list[str] = Field(default_factory=list)
     anchors: list[str] = Field(default_factory=list)
     open_threads: list[str] = Field(default_factory=list)
+    ta_topic_completion: list[ExtractedTaTopicCompletion] = Field(default_factory=list)
 
 
 class Summarizer:
@@ -304,6 +361,7 @@ class Summarizer:
             parsed_output = json.loads(raw_output.strip())
             extracted = ExtractedLearningEvidence.model_validate(parsed_output)
             self._validate_objective_slugs(extracted, input_json)
+            self._normalize_ta_topic_completion(extracted, input_json)
         except ValidationError as exc:
             await self._write_learning_evidence_audit(
                 status="failed",
@@ -385,6 +443,36 @@ class Summarizer:
                     },
                 )
             )
+        for topic in extracted.ta_topic_completion:
+            for component in topic.components:
+                objective = objective_by_slug.get(component.objective_slug)
+                events.append(
+                    await self._evidence_repo.append_event(
+                        event_uid=f"ev_{uuid4().hex}",
+                        user_id=user_id,
+                        course_run_id=course_run_id,
+                        objective_id=objective.id if objective is not None else None,
+                        exercise_id=exercise_id,
+                        conv_id=conv_id,
+                        session_id=session_id,
+                        status=component.status,
+                        evidence_kind="completion_signal",
+                        evidence_excerpt=component.evidence_excerpt,
+                        interpretation=component.interpretation,
+                        confidence=component.confidence,
+                        source_json={
+                            "pipeline": LEARNING_EVIDENCE_PIPELINE_NAME,
+                            "audit_log_id": audit_id,
+                            "objective_slug": component.objective_slug,
+                            "session_kind": session_kind,
+                            "ta_topic_uid": topic.topic_uid,
+                            "ta_topic_status": topic.status,
+                            "ta_topic_rationale": topic.rationale,
+                            "expected_component": component.component,
+                            "exercise_outcome": extracted.exercise_outcome.model_dump(),
+                        },
+                    )
+                )
         return events
 
     @staticmethod
@@ -421,6 +509,16 @@ class Summarizer:
         ):
             lines.extend(["", f"## {title}"])
             lines.extend(f"- {value}" for value in values) if values else lines.append("- None.")
+        lines.extend(["", "## TA Topic Completion"])
+        if extracted.ta_topic_completion:
+            for topic in extracted.ta_topic_completion:
+                lines.append(f"- `{topic.topic_uid}`: {topic.status} — {topic.rationale}")
+                for component in topic.components:
+                    lines.append(
+                        f"  - `{component.objective_slug}` {component.status}: {component.component}"
+                    )
+        else:
+            lines.append("- None.")
         return "\n".join(lines)
 
     async def summarize_session(
@@ -702,6 +800,7 @@ class Summarizer:
             "scenario_context": scenario_description,
             "transcript": self._format_transcript(messages),
             "exercise": self._exercise_context(exercise),
+            "ta_topics": Summarizer._decode_json_array(exercise.ta_topics_json) if exercise is not None else [],
             "objectives": [self._objective_context(objective, exercise) for objective in objectives.values()],
             "completion_criteria": exercise.completion_criteria if exercise is not None else None,
             "code_snapshot": {
@@ -750,6 +849,7 @@ class Summarizer:
             "kind": exercise.kind,
             "description": exercise.description,
             "topics": exercise.topics,
+            "ta_topics": Summarizer._decode_json_array(exercise.ta_topics_json),
             "manager_prompt": exercise.manager_prompt,
             "starter_code_language": exercise.starter_code_language,
             "starter_code": exercise.starter_code,
@@ -793,11 +893,102 @@ class Summarizer:
     def _validate_objective_slugs(extracted: ExtractedLearningEvidence, input_json: dict) -> None:
         known = {objective["slug"] for objective in input_json.get("objectives", [])}
         unknown = sorted(
-            item.objective_slug for item in extracted.objective_evidence
-            if item.objective_slug not in known
+            {
+                item.objective_slug
+                for item in extracted.objective_evidence
+                if item.objective_slug not in known
+            }
+            | {
+                component.objective_slug
+                for topic in extracted.ta_topic_completion
+                for component in topic.components
+                if component.objective_slug not in known
+            }
         )
         if unknown:
             raise ValueError(f"unknown objective_slug(s): {', '.join(unknown)}")
+
+    @staticmethod
+    def _normalize_ta_topic_completion(
+        extracted: ExtractedLearningEvidence,
+        input_json: dict,
+    ) -> None:
+        configured_topics = {
+            str(topic.get("uid") or "").strip(): topic
+            for topic in input_json.get("ta_topics", [])
+            if isinstance(topic, dict) and str(topic.get("uid") or "").strip()
+        }
+        if not configured_topics:
+            return
+        unknown_topics = sorted(
+            {
+                topic.topic_uid
+                for topic in extracted.ta_topic_completion
+                if topic.topic_uid not in configured_topics
+            }
+        )
+        if unknown_topics:
+            raise ValueError(f"unknown ta_topic uid(s): {', '.join(unknown_topics)}")
+
+        normalized: list[ExtractedTaTopicCompletion] = []
+        for topic in extracted.ta_topic_completion:
+            configured = configured_topics[topic.topic_uid]
+            expected_components = [
+                component for component in configured.get("expected_components", [])
+                if isinstance(component, dict)
+            ]
+            extracted_by_key = {
+                (
+                    component.objective_slug.strip(),
+                    component.component.strip(),
+                ): component
+                for component in topic.components
+            }
+            components: list[ExtractedTaTopicComponentCompletion] = []
+            for expected in expected_components:
+                objective_slug = str(expected.get("objective_slug") or "").strip()
+                component_text = str(expected.get("component") or "").strip()
+                if not objective_slug or not component_text:
+                    continue
+                component = extracted_by_key.get((objective_slug, component_text))
+                if component is None:
+                    component = ExtractedTaTopicComponentCompletion(
+                        objective_slug=objective_slug,
+                        component=component_text,
+                        status="unresolved",
+                        evidence_excerpt="No direct evidence for this expected component.",
+                        interpretation="The session did not resolve this expected component.",
+                        confidence="medium",
+                    )
+                components.append(component)
+            topic.components = components
+            topic.status = (
+                "complete"
+                if components and all(component.status in {"addressed", "not_known"} for component in components)
+                else "incomplete"
+            )
+            normalized.append(topic)
+        extracted.ta_topic_completion = normalized
+        if not normalized:
+            if extracted.exercise_outcome.status == "completed":
+                extracted.exercise_outcome = ExtractedExerciseOutcome(
+                    status="in_progress",
+                    rationale=(
+                        "TA office-hours completion requires per-topic component "
+                        "evidence, but no topic completion was extracted."
+                    ),
+                )
+            return
+        if all(topic.status == "complete" for topic in normalized):
+            extracted.exercise_outcome = ExtractedExerciseOutcome(
+                status="completed",
+                rationale="Every assessed TA topic component was addressed or marked not_known.",
+            )
+        elif extracted.exercise_outcome.status == "completed":
+            extracted.exercise_outcome = ExtractedExerciseOutcome(
+                status="in_progress",
+                rationale="One or more assessed TA topic components remains unresolved.",
+            )
 
     async def _write_learning_evidence_audit(
         self,
@@ -843,6 +1034,13 @@ class Summarizer:
             return []
         decoded = json.loads(value)
         return [str(item) for item in decoded] if isinstance(decoded, list) else []
+
+    @staticmethod
+    def _decode_json_array(value: str | None) -> list:
+        if not value:
+            return []
+        decoded = json.loads(value)
+        return decoded if isinstance(decoded, list) else []
 
     @staticmethod
     def _decode_json_object(value: str | None) -> dict:

@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from mira.execution.types import RunResult
 from mira.storage.evidence_repository import EvidenceRepository
-from mira.storage.manager_analytics_repository import ManagerConcernFlagInput
+from mira.storage.manager_analytics_repository import ManagerConcernEventInput, ManagerConcernFlagInput
 from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 
 
@@ -264,6 +264,21 @@ def _seed_manager_analytics_fixture(client: TestClient) -> dict[str, int]:
                 )
             ],
         )
+        await manager_repo.apply_concern_events(
+            user_id=str(bob.id),
+            conv_id="student-abandon-1",
+            exercise_id=recursion.id,
+            events=[
+                ManagerConcernEventInput(
+                    event_type="opened",
+                    category="stress",
+                    severity="high",
+                    description="The student sounded overwhelmed by recursion.",
+                    evidence_excerpt="I am giving up on recursion.",
+                    topic="recursion",
+                )
+            ],
+        )
 
         await manager_repo.upsert_session_insight(
             conv_id="student-insufficient-1",
@@ -385,9 +400,7 @@ def test_overview_returns_aggregate_signals_from_persisted_analytics(client: Tes
     assert confusion["summary_link"] == (
         f"mira://evidence?conv_id=student-complete-1&user_id={ids['alice_id']}&tab=summary"
     )
-    assert confusion["profile_link"] == (
-        f"mira://evidence?conv_id=student-complete-1&user_id={ids['alice_id']}&tab=profile"
-    )
+    assert "profile_link" not in confusion
 
 
 def test_concerns_returns_flagged_items_with_evidence_links(client: TestClient):
@@ -435,7 +448,7 @@ def test_exercise_detail_distinguishes_completed_abandoned_and_insufficient(clie
     assert student_map[str(ids["alice_id"])]["latest_status"] == "insufficient_evidence"
 
 
-def test_student_detail_uses_persisted_analytics_and_unified_profile(client: TestClient):
+def test_student_detail_uses_persisted_structured_analytics(client: TestClient):
     token = _manager_token(client)
     ids = _seed_manager_analytics_fixture(client)
 
@@ -453,9 +466,7 @@ def test_student_detail_uses_persisted_analytics_and_unified_profile(client: Tes
     )
     assert username_resp.status_code == 200
     assert username_resp.json()["user_id"] == data["user_id"]
-    assert data["profile_text"] == (
-        "Alice still shows persistent confusion about loops and tracing control flow."
-    )
+    assert "profile_text" not in data
     assert data["high_repeat_mentor"] is True
     assert data["mentor_session_count"] == 3
     assert data["most_missed_topics"][0]["topic"] == "loops"
@@ -467,7 +478,7 @@ def test_student_detail_uses_persisted_analytics_and_unified_profile(client: Tes
     assert exercise_map[ids["recursion_id"]]["latest_status"] == "insufficient_evidence"
 
 
-def test_evidence_returns_transcript_summary_and_profile_without_ws_access(client: TestClient):
+def test_evidence_returns_transcript_and_summary_without_ws_access(client: TestClient):
     token = _manager_token(client)
     ids = _seed_manager_analytics_fixture(client)
 
@@ -482,7 +493,7 @@ def test_evidence_returns_transcript_summary_and_profile_without_ws_access(clien
     assert data["user_id"] == str(ids["alice_id"])
     assert data["session_kind"] == "student"
     assert data["summary_text"].startswith("Completed the loops drill")
-    assert data["profile_text"].startswith("Alice still shows persistent confusion about loops")
+    assert "profile_text" not in data
     assert [message["role"] for message in data["transcript_messages"]] == ["user", "assistant"]
     assert data["transcript_messages"][1]["content"] == "You reached the expected output."
     assert data["code_history"] == [
@@ -498,7 +509,6 @@ def test_evidence_returns_transcript_summary_and_profile_without_ws_access(clien
     assert data["links"] == {
         "transcript": f"mira://evidence?conv_id=student-complete-1&user_id={ids['alice_id']}&tab=transcript",
         "summary": f"mira://evidence?conv_id=student-complete-1&user_id={ids['alice_id']}&tab=summary",
-        "profile": f"mira://evidence?conv_id=student-complete-1&user_id={ids['alice_id']}&tab=profile",
     }
 
 

@@ -25,7 +25,6 @@ const payload = {
   ],
   highlight_candidates: ['loop tracing'],
   summary_text: 'Student needed help with loop tracing.',
-  profile_text: '**Prefers** concrete examples.',
 };
 
 const pairPayload = {
@@ -69,7 +68,7 @@ describe('EvidenceModal', () => {
     expect(screen.getByRole('tab', { name: 'Session Summary' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('renders transcript, summary, and learning profile tabs from one payload', async () => {
+  it('renders transcript and summary tabs from one payload', async () => {
     const user = userEvent.setup();
     mockFetch.mockResolvedValue({
       ok: true,
@@ -89,10 +88,7 @@ describe('EvidenceModal', () => {
 
     await user.click(screen.getByRole('tab', { name: 'Session Summary' }));
     expect(screen.getByText('Student needed help with loop tracing.')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('tab', { name: 'Learning Profile' }));
-    expect(screen.getByText('Prefers')).toBeInTheDocument();
-    expect(screen.getByText('concrete examples.')).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Learning Profile' })).not.toBeInTheDocument();
   });
 
   it('renders a read-only replay layout and runs selected code snapshots', async () => {

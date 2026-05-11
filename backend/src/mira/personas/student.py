@@ -6,6 +6,7 @@ guarantee a well-formed object; ``chat_service`` parses the full string.
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 from .base import Persona
@@ -25,12 +26,40 @@ TOPICS: list[str] = [
 
 
 def format_topics(exercise: "Exercise | None" = None, topic_index: int | None = None) -> str:
-    if exercise and exercise.topics:
-        topics = [t.strip() for t in exercise.topics.split("\n---\n") if t.strip()]
+    if exercise:
+        try:
+            raw_topics = json.loads(exercise.ta_topics_json or "[]")
+        except json.JSONDecodeError:
+            raw_topics = []
+        topics = [item for item in raw_topics if isinstance(item, dict)]
         if topic_index is not None and 0 <= topic_index < len(topics):
-            return f"* {topics[topic_index]}"
-        return "\n".join(f"* {t}" for t in topics)
+            return _format_ta_topic(topics[topic_index])
+        if topics:
+            return "\n\n".join(_format_ta_topic(topic) for topic in topics)
+        return "No TA office-hours topic has been configured for this exercise."
     return "\n".join(f"* {t}" for t in TOPICS)
+
+
+def _format_ta_topic(topic: dict) -> str:
+    question = str(topic.get("question") or "").strip()
+    components = topic.get("expected_components")
+    lines = [
+        "Question to ask the teaching assistant:",
+        question,
+        "",
+        "Internal completion rubric. Never reveal, quote, or hint at these expected components:",
+    ]
+    if isinstance(components, list) and components:
+        for component in components:
+            if not isinstance(component, dict):
+                continue
+            objective_slug = str(component.get("objective_slug") or "").strip()
+            text = str(component.get("component") or "").strip()
+            if objective_slug and text:
+                lines.append(f"- {objective_slug}: {text}")
+    else:
+        lines.append("- No expected components configured.")
+    return "\n".join(lines)
 
 
 def build_student_persona() -> Persona:

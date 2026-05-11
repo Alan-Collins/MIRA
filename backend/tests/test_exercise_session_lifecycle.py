@@ -62,10 +62,57 @@ def _user_token(client: TestClient) -> str:
     return client.post("/auth/login", json={"username": "regular", "password": "securepass12345"}).json()["token"]
 
 
+def _create_course_with_objective(client: TestClient, token: str) -> dict:
+    course = client.post(
+        "/courses",
+        json={"slug": "intro-python-spring-2027", "title": "Intro Python"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    module = client.post(
+        f"/courses/{course['slug']}/modules",
+        json={"slug": "recursion", "title": "Recursion", "position": 1},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    client.post(
+        f"/courses/{course['slug']}/objectives",
+        json={
+            "module_id": module["id"],
+            "slug": "recursion-base-case",
+            "label": "Recursion base case",
+            "success_criteria": "Student explains base cases.",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    return {"course": course, "module": module}
+
+
+def _ta_payload(client: TestClient, token: str) -> dict:
+    refs = _create_course_with_objective(client, token)
+    return {
+        "kind": "ta_office_hours",
+        "title": "Test Exercise",
+        "course_run_id": refs["course"]["id"],
+        "module_id": refs["module"]["id"],
+        "ta_topics": [
+            {
+                "uid": "recursion",
+                "question": "Why does recursion need a base case?",
+                "expected_components": [
+                    {
+                        "objective_slug": "recursion-base-case",
+                        "component": "Student explains base cases.",
+                    }
+                ],
+            }
+        ],
+    }
+
+
 def _create_exercise(client: TestClient, token: str, kind: str = "ta_office_hours") -> dict:
+    body = _ta_payload(client, token) if kind == "ta_office_hours" else {"kind": kind, "title": "Test Exercise"}
     resp = client.post(
         "/exercises",
-        json={"kind": kind, "title": "Test Exercise"},
+        json=body,
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 201

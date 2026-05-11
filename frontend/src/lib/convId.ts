@@ -60,7 +60,7 @@ async function createConversation(kind: ConvKind, parentConvId?: string): Promis
 }
 
 // ---------------------------------------------------------------------------
-// getOrCreateConvId / freshConvId (exercise-level, legacy interface)
+// getOrCreateConvId / freshConvId (exercise-level conversation keys)
 // ---------------------------------------------------------------------------
 
 export async function getOrCreateConvId(kind: Kind, exercise: ExerciseRef): Promise<string> {

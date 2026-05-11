@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import aiosqlite
@@ -238,6 +239,70 @@ async def _seed_evidence_exercise(conn) -> int:
     await conn.commit()
     return exercise.id
 
+
+async def _seed_ta_evidence_exercise(conn) -> int:
+    course_repo = CourseRepository(conn)
+    run = await course_repo.create_run(
+        run_uid="run_ta",
+        template_id=None,
+        slug="intro-python-ta",
+        title="Intro Python TA",
+    )
+    module = await course_repo.create_module(
+        module_uid="mod_ta",
+        course_run_id=run.id,
+        slug="recursion-ta",
+        title="Recursion TA",
+    )
+    await course_repo.create_objective(
+        objective_uid="obj_ta",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug="recursion-base-case",
+        label="Reason about recursion base cases",
+        success_criteria="Student explains why a base case stops recursion.",
+    )
+    ta_topics = [
+        {
+            "uid": "base-case",
+            "question": "Why does recursion need a base case?",
+            "expected_components": [
+                {
+                    "objective_slug": "recursion-base-case",
+                    "component": "A base case stops recursive calls.",
+                },
+                {
+                    "objective_slug": "recursion-base-case",
+                    "component": "Without a base case recursion may not terminate.",
+                },
+            ],
+        }
+    ]
+    exercise = await ExerciseRepository(conn).create(
+        kind="ta_office_hours",
+        title="Base Case Office Hours",
+        topics=None,
+        ta_topics_json=json.dumps(ta_topics),
+        course_run_id=run.id,
+        module_id=module.id,
+        objective_ids_json='["recursion-base-case"]',
+        objective_success_criteria_json=json.dumps(
+            {
+                "recursion-base-case": [
+                    "A base case stops recursive calls.",
+                    "Without a base case recursion may not terminate.",
+                ]
+            },
+            separators=(",", ":"),
+        ),
+    )
+    await conn.execute(
+        "UPDATE sessions SET kind = 'student', exercise_id = ? WHERE conv_id = 'conv-1'",
+        (exercise.id,),
+    )
+    await conn.commit()
+    return exercise.id
+
 async def test_run_pipeline_writes_structured_evidence_and_debug_summary(
     make_summarizer, repo: ProfileRepository, conn
 ) -> None:
@@ -256,6 +321,52 @@ async def test_run_pipeline_writes_structured_evidence_and_debug_summary(
     assert await repo.count_persona_sessions("alice", "pair_coder") == 1
     assert "output_config" in llm.calls[0]["kwargs"]
     assert llm.calls[0]["kwargs"]["label"] == "learning_evidence_extraction"
+
+
+async def test_ta_topic_completion_requires_each_component_resolved(
+    make_summarizer, repo: ProfileRepository, conn
+) -> None:
+    await _seed_ta_evidence_exercise(conn)
+    response = json.dumps(
+        {
+            "exercise_outcome": {
+                "status": "completed",
+                "rationale": "The response mentioned base cases.",
+            },
+            "objective_evidence": [],
+            "freeform_observations": [],
+            "anchors": [],
+            "open_threads": [],
+            "ta_topic_completion": [
+                {
+                    "topic_uid": "base-case",
+                    "status": "complete",
+                    "rationale": "The student addressed one point.",
+                    "components": [
+                        {
+                            "objective_slug": "recursion-base-case",
+                            "component": "A base case stops recursive calls.",
+                            "status": "addressed",
+                            "evidence_excerpt": "The base case stops the calls.",
+                            "interpretation": "The student stated the stopping role.",
+                            "confidence": "high",
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    summarizer, _ = make_summarizer([response], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "student", _MESSAGES)
+
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    assert [event.status for event in events] == ["addressed", "unresolved"]
+    assert events[1].source_json["ta_topic_status"] == "incomplete"
+    assert events[1].source_json["exercise_outcome"]["status"] == "in_progress"
+    summary = await repo.get_latest_session_summary_for_exercise("alice", events[0].exercise_id)
+    assert summary is not None
+    assert "- Status: in_progress" in summary
 
 
 async def test_run_pipeline_audit_log_written_on_success(make_summarizer, conn) -> None:

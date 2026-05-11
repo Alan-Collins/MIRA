@@ -350,7 +350,16 @@ describe('MainView — Leave Session', () => {
 
   it('clicking I\'ll be back navigates to persona-select when routeState has exercise', async () => {
     const user = userEvent.setup();
-    const exercise = { id: 5, kind: 'ta_office_hours', title: 'My Exercise', topics: 'Topic A', persona_names: 'Alice', updated_at: '2026-01-01T00:00:00Z', allow_student_reset: true };
+    const exercise = {
+      id: 5,
+      kind: 'ta_office_hours',
+      title: 'My Exercise',
+      topics: null,
+      ta_topics: [{ uid: 'topic-a', question: 'Topic A?' }],
+      persona_names: 'Alice',
+      updated_at: '2026-01-01T00:00:00Z',
+      allow_student_reset: true,
+    };
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
@@ -649,7 +658,16 @@ describe('MainView — End instead button', () => {
 
   it('End instead button navigates to persona-select when routeState has exercise', async () => {
     const user = userEvent.setup();
-    const exercise = { id: 5, kind: 'ta_office_hours', title: 'My Exercise', topics: 'Topic A', persona_names: 'Alice', updated_at: '2026-01-01T00:00:00Z', allow_student_reset: true };
+    const exercise = {
+      id: 5,
+      kind: 'ta_office_hours',
+      title: 'My Exercise',
+      topics: null,
+      ta_topics: [{ uid: 'topic-a', question: 'Topic A?' }],
+      persona_names: 'Alice',
+      updated_at: '2026-01-01T00:00:00Z',
+      allow_student_reset: true,
+    };
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);

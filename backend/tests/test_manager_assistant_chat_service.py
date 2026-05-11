@@ -11,6 +11,13 @@ from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry, kind_for_conv_id
 from mira.storage.base import Message, Session
+from mira.storage.course_repository import (
+    CourseMaterial,
+    CourseModule,
+    CourseObjective,
+    CourseRun,
+    ObjectiveExtractionCandidate,
+)
 from mira.ws.connection_manager import ConnectionManager
 
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
@@ -145,7 +152,6 @@ class FakeManagerAnalyticsService:
             "user_id": user_id,
             "username": "alice",
             "preferred_name": "Alice",
-            "profile_text": "Unified profile text.",
             "mentor_session_count": 2,
             "high_repeat_mentor": True,
             "most_missed_topics": [{"topic": "loops", "session_count": 2, "user_count": 1}],
@@ -166,7 +172,6 @@ class FakeManagerAnalyticsService:
                     "exercise_id": 11,
                     "topics": ["loops"],
                     "summary_link": f"mira://evidence?conv_id=student-1&user_id={user_id}&tab=summary",
-                    "profile_link": f"mira://evidence?conv_id=student-1&user_id={user_id}&tab=profile",
                 }
             ],
             "objective_states": [
@@ -233,11 +238,9 @@ class FakeManagerAnalyticsService:
                 {"role": "user", "content": "I still do not trust my answer.", "ts": "t"}
             ],
             "summary_text": "The student finished but remained uncertain.",
-            "profile_text": "Unified profile text.",
             "links": {
                 "transcript": f"mira://evidence?conv_id={conv_id}&user_id=7&tab=transcript",
                 "summary": f"mira://evidence?conv_id={conv_id}&user_id=7&tab=summary",
-                "profile": f"mira://evidence?conv_id={conv_id}&user_id=7&tab=profile",
             },
         }
 
@@ -274,7 +277,143 @@ class FakeLLMManagerTools:
         return f"Tool reply:\n\n{self.tool_result}"
 
 
-def _make_service(llm: FakeLLMManagerTools) -> tuple[ChatService, FakeRepo, FakeWS]:
+class FakeCourseRepo:
+    def __init__(self) -> None:
+        self.run = CourseRun(
+            id=1,
+            run_uid="run_1",
+            template_id=None,
+            slug="intro-python",
+            title="Intro Python",
+            starts_at=None,
+            ends_at=None,
+            timezone="America/New_York",
+            created_at="t",
+            updated_at="t",
+        )
+        self.module = CourseModule(
+            id=2,
+            module_uid="module_1",
+            course_run_id=1,
+            slug="recursion",
+            title="Recursion",
+            position=1,
+            starts_at=None,
+            ends_at=None,
+            created_at="t",
+            updated_at="t",
+        )
+        self.objective = CourseObjective(
+            id=3,
+            objective_uid="objective_1",
+            course_run_id=1,
+            module_id=2,
+            slug="recursion-base-case",
+            label="Recursion base cases",
+            description=None,
+            success_criteria="Student explains base cases.",
+            source="manual",
+            status="approved",
+            created_at="t",
+            updated_at="t",
+        )
+        self.candidate = ObjectiveExtractionCandidate(
+            id=4,
+            candidate_uid="candidate_1",
+            course_run_id=1,
+            module_id=2,
+            material_id=None,
+            slug="recursion-progress",
+            label="Recursion progress",
+            description=None,
+            success_criteria=["Trace recursive calls."],
+            rationale="Found in course material.",
+            status="pending",
+            approved_objective_id=None,
+            source_material_slugs=[],
+            audit_log_id=None,
+            created_at="t",
+            updated_at="t",
+        )
+        self.materials: list[CourseMaterial] = []
+        self.modules = [self.module]
+
+    async def list_runs(self):
+        return [self.run]
+
+    async def get_run_by_slug(self, slug):
+        return self.run if slug == self.run.slug else None
+
+    async def list_modules(self, course_run_id):
+        return list(self.modules)
+
+    async def list_materials(self, course_run_id):
+        return list(self.materials)
+
+    async def list_objectives(self, course_run_id):
+        return [self.objective]
+
+    async def list_objective_candidates(self, *, course_run_id, module_id=None):
+        if module_id is not None and module_id != self.candidate.module_id:
+            return []
+        return [self.candidate]
+
+    async def create_module(self, **kwargs):
+        module = CourseModule(
+            id=5,
+            module_uid=kwargs["module_uid"],
+            course_run_id=kwargs["course_run_id"],
+            slug=kwargs["slug"],
+            title=kwargs["title"],
+            position=kwargs["position"],
+            starts_at=None,
+            ends_at=None,
+            created_at="t",
+            updated_at="t",
+        )
+        self.modules.append(module)
+        return module
+
+    async def get_module(self, module_id):
+        return next((module for module in self.modules if module.id == module_id), None)
+
+    async def create_material(self, **kwargs):
+        material = CourseMaterial(
+            id=6,
+            material_uid=kwargs["material_uid"],
+            course_run_id=kwargs["course_run_id"],
+            module_id=kwargs["module_id"],
+            slug=kwargs["slug"],
+            title=kwargs["title"],
+            content_type=kwargs["content_type"],
+            body=kwargs["body"],
+            status=kwargs["status"],
+            available_from=None,
+            available_until=None,
+            archived_at=None,
+            created_at="t",
+            updated_at="t",
+        )
+        self.materials.append(material)
+        return material
+
+
+class FakeObjectiveExtractionService:
+    def __init__(self, candidate: ObjectiveExtractionCandidate) -> None:
+        self.candidate = candidate
+        self.calls: list[dict[str, str]] = []
+
+    async def extract_for_module(self, *, course_run_slug: str, module_slug: str):
+        self.calls.append({"course_run_slug": course_run_slug, "module_slug": module_slug})
+        return [self.candidate]
+
+
+def _make_service(
+    llm: FakeLLMManagerTools,
+    *,
+    course_repo=None,
+    objective_extraction_service=None,
+) -> tuple[ChatService, FakeRepo, FakeWS]:
     repo = FakeRepo()
     conn_manager = ConnectionManager()
     service = ChatService(
@@ -286,6 +425,8 @@ def _make_service(llm: FakeLLMManagerTools) -> tuple[ChatService, FakeRepo, Fake
         conn_manager=conn_manager,
         user_repo=FakeUserRepo(),
         manager_analytics_service=FakeManagerAnalyticsService(),
+        course_repo=course_repo,
+        objective_extraction_service=objective_extraction_service,
     )
     ws = FakeWS()
     return service, repo, ws
@@ -329,21 +470,101 @@ async def test_manager_assistant_uses_complete_with_tools_for_student_overview()
         "get_topic_overview",
         "get_exercise_effectiveness",
         "get_conversation_evidence",
-        "get_unified_profile",
+        "list_course_runs",
+        "get_course_run",
+        "create_course_module_draft",
+        "draft_course_material",
+        "trigger_objective_extraction",
+        "list_objective_candidates",
+        "draft_ta_topic_specs",
     }
 
     assert llm.tool_result is not None
     assert "Objective states:" in llm.tool_result
     assert "tuple-mutability" in llm.tool_result
     assert "mira://evidence?conv_id=student-1&user_id=7&tab=summary" in llm.tool_result
-    assert "mira://evidence?conv_id=student-1&user_id=7&tab=profile" in llm.tool_result
+    assert "Unified profile" not in llm.tool_result
 
     messages = await repo.list_messages("manager-assistant-1")
     assert messages[-1].role == "assistant"
     assert "Tool reply:" in messages[-1].content
 
 
-async def test_manager_assistant_conversation_evidence_tool_returns_all_tabs() -> None:
+async def test_manager_assistant_course_authoring_tools_are_draft_only() -> None:
+    course_repo = FakeCourseRepo()
+    extraction = FakeObjectiveExtractionService(course_repo.candidate)
+    service, _, _ = _make_service(
+        FakeLLMManagerTools("list_course_runs", {}),
+        course_repo=course_repo,
+        objective_extraction_service=extraction,
+    )
+
+    material_result = await service._execute_manager_course_tool(
+        "draft_course_material",
+        {
+            "course_run_slug": "intro-python",
+            "module_id": 2,
+            "slug": "recursion-notes",
+            "title": "Recursion Notes",
+            "body": "# Recursion",
+        },
+    )
+    assert "Draft material saved" in material_result
+    assert course_repo.materials[0].status == "draft"
+
+    extraction_result = await service._execute_manager_course_tool(
+        "trigger_objective_extraction",
+        {"course_run_slug": "intro-python", "module_slug": "recursion"},
+    )
+    assert "Objective candidates created" in extraction_result
+    assert extraction.calls == [{"course_run_slug": "intro-python", "module_slug": "recursion"}]
+
+    candidates_result = await service._execute_manager_course_tool(
+        "list_objective_candidates",
+        {"course_run_slug": "intro-python", "module_id": 2},
+    )
+    assert "recursion-progress" in candidates_result
+
+    topic_result = await service._execute_manager_course_tool(
+        "draft_ta_topic_specs",
+        {
+            "course_run_slug": "intro-python",
+            "topics": [
+                {
+                    "uid": "base-case",
+                    "question": "Why does recursion need a base case?",
+                    "expected_components": [
+                        {
+                            "objective_slug": "recursion-base-case",
+                            "component": "Student explains base cases.",
+                        }
+                    ],
+                }
+            ],
+        },
+    )
+    assert "Validated draft TA topic specs" in topic_result
+    assert "publish" in topic_result.lower()
+
+    unknown_result = await service._execute_manager_course_tool(
+        "draft_ta_topic_specs",
+        {
+            "course_run_slug": "intro-python",
+            "topics": [
+                {
+                    "uid": "unknown",
+                    "question": "What is unknown?",
+                    "expected_components": [
+                        {"objective_slug": "missing-objective", "component": "Missing."}
+                    ],
+                }
+            ],
+        },
+    )
+    assert "unknown objective_slug" in unknown_result
+
+
+async def test_manager_assistant_conversation_evidence_tool_returns_transcript_and_summary() -> None:
     llm = FakeLLMManagerTools("get_conversation_evidence", {"conv_id": "student-1"})
     service, _, ws = _make_service(llm)
     service._conns.register("manager-assistant-2", ws)
@@ -366,7 +587,7 @@ async def test_manager_assistant_conversation_evidence_tool_returns_all_tabs() -
     assert llm.tool_result is not None
     assert "[Transcript](mira://evidence?conv_id=student-1&user_id=7&tab=transcript)" in llm.tool_result
     assert "[Session summary](mira://evidence?conv_id=student-1&user_id=7&tab=summary)" in llm.tool_result
-    assert "[Unified profile](mira://evidence?conv_id=student-1&user_id=7&tab=profile)" in llm.tool_result
+    assert "Unified profile" not in llm.tool_result
 
 
 async def test_manager_assistant_student_lookup_matches_username_and_preferred_name() -> None:
