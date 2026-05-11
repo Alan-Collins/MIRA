@@ -104,3 +104,5 @@ Use a concise subject line that explains what changed. Add a longer body only wh
 tradeoffs, or follow-up details would help a future reader.
 
 Always commit changes to code files that are not in git-ignored locations. Never end a session without committing your code changes.
+
+When creating commits, always use `--author="Codex <codex@localhost>"`
