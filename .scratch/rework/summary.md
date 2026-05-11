@@ -563,6 +563,92 @@ Commit hashes created during the session:
 - `8f9d217` - Add learning evidence extraction pipeline
 - Summary entry committed separately after this implementation commit.
 
+### Session 8: Manager Analytics Rework
+
+Date: 2026-05-11
+
+Files changed:
+
+- `backend/scripts/debug_manager_analytics.py`
+- `backend/src/mira/manager/analytics_routes.py`
+- `backend/src/mira/manager/analytics_service.py`
+- `backend/src/mira/orchestration/chat_service.py`
+- `backend/src/mira/server.py`
+- `backend/tests/test_manager_analytics_routes.py`
+- `backend/tests/test_manager_assistant_chat_service.py`
+- `docs/prompts/manager_assistant_persona.md`
+- `frontend/src/views/ReportingView.test.tsx`
+- `frontend/src/views/ReportingView.tsx`
+
+Behavior implemented:
+
+- Rebuilt manager analytics overview around structured objective reports sourced from
+  `learning_evidence_events`, `student_objective_states`, exercise completion records,
+  hidden-test runs, and course assignments/objectives.
+- Added objective status-by-student rows with stable objective IDs/slugs, latest evidence links,
+  full event payloads, and debug links.
+- Added objective mastery distribution, misconception frequency by objective, regression cases,
+  completion-versus-mastery rows, hidden-test pass/fail summaries, due-date-gated assignment gaps,
+  and students needing follow-up by objective.
+- Kept legacy topic/profile analytics available as secondary compatibility fields, but manager
+  reporting and manager assistant formatting now prefer objective/evidence records.
+- Added manager-only objective debug endpoint:
+  `GET /manager/analytics/debug/objectives/{objective_id}` with optional `user_id`,
+  `exercise_id`, and `at`, returning the source objective, derived state, evidence events, hidden
+  test runs, and assignment gate explanations.
+- Extended `GET /manager/analytics/overview` with optional `at` for assignment date-gate preview.
+- Updated manager assistant tool formatting and prompt guidance to use structured objectives and
+  to distinguish functional completion/hidden-test passing from conceptual mastery.
+- Updated Reporting UI with objective analytics tables, evidence links, completion-vs-mastery,
+  hidden-test summaries, assignment gaps, and row-level raw debug drilldown.
+- Added CLI utility:
+  `uv run python scripts/debug_manager_analytics.py --course-run <run_slug>`.
+
+Tests added or revised:
+
+- Extended `backend/tests/test_manager_analytics_routes.py` for objective aggregation by stable
+  slug/id, freeform topic drift not creating buckets, completion separate from mastery, hidden-test
+  pass not implying mastery, regression from derived state/evidence, assignment due-date gates, and
+  objective debug source payloads.
+- Extended `backend/tests/test_manager_assistant_chat_service.py` so manager assistant tools return
+  and format new structured objective data.
+- Extended `frontend/src/views/ReportingView.test.tsx` for objective analytics rendering and
+  debug drilldown fetch/display behavior while preserving existing navigation/reporting tests.
+
+Tests run and results:
+
+- `uv run pytest tests/test_manager_analytics_routes.py::test_overview_returns_objective_structured_analytics_with_evidence_links tests/test_manager_analytics_routes.py::test_structured_analytics_keep_completion_hidden_tests_and_mastery_separate tests/test_manager_analytics_routes.py::test_assignment_gaps_respect_due_date_gate tests/test_manager_analytics_routes.py::test_objective_debug_endpoint_returns_row_sources` - 4 passed after implementation.
+- `uv run pytest tests/test_manager_assistant_chat_service.py` - 4 passed.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test -- ReportingView.test.tsx` - 5 passed.
+- `uv run pytest tests/test_manager_analytics_routes.py tests/test_manager_assistant_chat_service.py tests/test_learning_state_service.py` - 26 passed.
+- `python -m py_compile scripts/debug_manager_analytics.py` - passed.
+- `git diff --check` - passed.
+- `uv run pytest` - 652 passed, 1 existing coroutine warning in `test_profile_repository.py`.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` - 552 passed. Existing jsdom
+  Settings navigation warnings, PreferredNameForm act warnings, and CodeMirror measurement warnings
+  still appear but do not fail the suite.
+
+Known limitations:
+
+- Assignment-objective linkage is currently inferred through shared course run and module because
+  assignments do not yet have an explicit objective-reference field.
+- The debug UI shows a raw JSON drilldown payload; richer filtering, layout, and per-artifact tabs
+  can be added once real courses produce larger analytics payloads.
+- Legacy topic/profile report fields remain present for manager continuity and older tests, but
+  they are secondary to the new objective/evidence payload.
+
+Follow-up notes for session 9:
+
+- Import/export should include objective analytics source tables and stable slugs/UIDs so manager
+  reports survive course template/run portability.
+- Consider adding explicit assignment objective references during import/export schema hardening.
+- Consider promoting the objective debug JSON panel into a shared manager debug component with
+  tabs for events, derived state, hidden tests, and assignment gates.
+
+Commit hashes created during the session:
+
+- `acf2db8` - Rework manager analytics around objectives
+
 ### Session 7: Derived Student State And Mentor Tools
 
 Date: 2026-05-11
