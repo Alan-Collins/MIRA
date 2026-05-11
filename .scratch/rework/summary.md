@@ -753,3 +753,102 @@ Follow-up notes for session 8:
 Commit hashes created during the session:
 
 - `0447ca3` - Add derived learning state mentor tools
+
+### Session 9: Import/Export Course Packages
+
+Date: 2026-05-11
+
+Files changed:
+
+- `backend/scripts/export_course.py`
+- `backend/scripts/import_course.py`
+- `backend/src/mira/course/package_export.py`
+- `backend/src/mira/course/package_import.py`
+- `backend/src/mira/course/routes.py`
+- `backend/src/mira/storage/exercise_repository.py`
+- `backend/src/mira/storage/schema.sql`
+- `backend/tests/test_course_package.py`
+- `backend/tests/test_course_routes.py`
+- `frontend/src/views/CourseConfigView.test.tsx`
+- `frontend/src/views/CourseConfigView.tsx`
+
+Behavior implemented:
+
+- Added ZIP course package export with `course.json`, `materials/`, `assignments/`,
+  `exercises/`, and `tests/` entries.
+- Exported reusable course content using stable slugs/logical IDs: template/run metadata,
+  modules, materials, assignments, objectives, exercises, completion criteria, hidden tests, and
+  help/solution policies.
+- Kept student sessions, evidence events, derived student state, manager analytics, and private
+  student state out of course packages.
+- Added package validation with explicit path/message errors for invalid ZIPs, bad
+  `course.json`, missing referenced files, duplicate slugs, unsupported format versions, and
+  module-reference errors.
+- Added safe import preview and execute services. Preview reports creates/conflicts/skips and a
+  parse tree; execution creates fresh records only and refuses conflicting imports instead of
+  overwriting existing course data.
+- Added import options for fresh runs/templates, selected modules, target slug/title, and date
+  shifting for new semesters.
+- Preserved assignment solution bodies and help policies through round-trip import/export.
+- Preserved exercise hidden tests in hidden-test fields/files only, separate from starter code.
+- Allowed course exercise slugs to be reused across course runs in the fresh schema so stable
+  exercise slugs can travel between semester runs.
+- Added manager routes:
+  `GET /courses/{run_slug}/package`,
+  `POST /courses/packages/preview`, and
+  `POST /courses/packages/import`.
+- Added CLI utilities:
+  `uv run python scripts/export_course.py --course-run <run_slug> --out <path.zip>` and
+  `uv run python scripts/import_course.py --package <path.zip> --preview`.
+- Extended `CourseConfigView` with package export, ZIP upload, preview, selected-module toggles,
+  date shift input, execute import, and validation/conflict display.
+
+Tests added or revised:
+
+- Added `backend/tests/test_course_package.py` for package contents, exclusion of student data,
+  validation errors, conflict preview, partial module import, date remapping, and round-trip
+  preservation of assignments/objectives/exercises/hidden tests/policies.
+- Extended `backend/tests/test_course_routes.py` for manager export/preview/import endpoints.
+- Extended `frontend/src/views/CourseConfigView.test.tsx` for package export, import preview
+  rendering, happy-path execution, and validation-error display.
+
+Tests run and results:
+
+- `uv run pytest tests/test_course_package.py` - 4 passed.
+- `uv run pytest tests/test_course_routes.py::test_manager_can_export_preview_and_import_course_package tests/test_course_package.py` -
+  5 passed.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test -- CourseConfigView.test.tsx` -
+  11 passed.
+- `uv run pytest tests/test_course_package.py tests/test_course_routes.py tests/test_exercise_repository.py::test_create_persists_scheduled_exercise_fields` -
+  15 passed.
+- `python -m py_compile scripts/export_course.py scripts/import_course.py` - passed.
+- `git diff --check` - passed.
+- `uv run pytest` - 657 passed, 1 existing coroutine warning in `test_prompt_loader.py`.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test -- MainView.test.tsx` -
+  46 passed after one full-suite run exposed an existing full-suite-load-only MainView timing
+  failure.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` - 554 passed. Existing jsdom
+  Settings export navigation warnings, PreferredNameForm act warnings, and CodeMirror measurement
+  warnings still appear but do not fail the suite.
+
+Known limitations:
+
+- Import execution intentionally does not overwrite or delete existing records. Conflicts are
+  previewed and returned as blocking errors; destructive merge/overwrite policy should remain a
+  future explicit product decision.
+- Existing databases created before this session may still have SQLite's old global unique
+  constraint on `exercises.slug`; fresh databases use reusable exercise slugs across course runs.
+- Package upload uses base64 JSON in the manager route/UI to avoid adding multipart dependencies.
+
+Follow-up notes:
+
+- Consider adding an explicit non-destructive merge mode once instructors have real conflict
+  resolution needs.
+- If large packages become common, switch import endpoints to multipart or direct ZIP request
+  bodies.
+- Consider a dedicated package debug page if parse trees become too large for the embedded course
+  configuration panel.
+
+Commit hashes created during the session:
+
+- `7414b5a` - Add course package import export
