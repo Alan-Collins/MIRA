@@ -464,3 +464,101 @@ Commit hashes created during the session:
 
 - `3a92b27` - Add private pair hidden tests
 - Summary entry committed separately after this implementation commit.
+
+### Session 6: Evidence Record Extraction Pipeline
+
+Date: 2026-05-11
+
+Files changed:
+
+- `backend/scripts/extract_evidence.py`
+- `backend/src/mira/manager/analytics_routes.py`
+- `backend/src/mira/server.py`
+- `backend/src/mira/storage/evidence_repository.py`
+- `backend/src/mira/storage/pipeline_audit_repository.py`
+- `backend/src/mira/storage/schema.sql`
+- `backend/src/mira/summarization/summarizer.py`
+- `backend/tests/test_extract_evidence_cli.py`
+- `backend/tests/test_manager_analytics_extraction.py`
+- `backend/tests/test_manager_analytics_routes.py`
+- `backend/tests/test_mentor_summarization.py`
+- `backend/tests/test_summarization.py`
+- `docs/prompts/extract_learning_evidence.md`
+
+Behavior implemented:
+
+- Added the `extract_learning_evidence` prompt for conservative structured session extraction.
+- Added `LEARNING_EVIDENCE_OUTPUT_CONFIG` and Pydantic validation for structured LLM output,
+  including objective statuses `mastered`, `partial`, `misconception`, `struggling`,
+  `not_observed`, and `insufficient_evidence`.
+- Reworked `Summarizer.run_pipeline` so the canonical session pipeline now extracts structured
+  learning evidence, writes `learning_evidence_events`, records full `pipeline_audit_logs`, and
+  saves only a derived Markdown debug summary in `session_summaries`.
+- Preserved attribution rules in the prompt and tests: AI persona statements/discoveries and
+  hidden-test results do not count as human mastery without HUMAN USER confirmation, explanation,
+  application, correction, or rejection.
+- Built extraction context from transcript, exercise objective references and success criteria,
+  completion criteria, current code snapshot, hidden-test runs, course run/module/material context,
+  and scenario description.
+- Made reruns append-only: every rerun creates a fresh audit batch and fresh immutable evidence
+  events; no prior extraction batch is superseded or deleted.
+- Kept legacy Markdown summarization and merge helpers available for direct derived/debug use, but
+  removed Markdown profile merging from the canonical `run_pipeline` path.
+- Added manager-only extraction debug endpoint:
+  `GET /manager/analytics/evidence/{conv_id}/extraction-debug`, returning transcript, extraction
+  context, rendered prompt, raw output, parsed output, validation errors, audit logs, evidence
+  events, and rendered Markdown debug summary.
+- Added CLI utility:
+  `uv run python scripts/extract_evidence.py --conv-id <conv_id>`.
+- Promoted migrated session/exercise columns into the base schema so tests and fresh databases have
+  code snapshots, exercise links, archive fields, hidden message flags, and exercise detail fields
+  without relying on migration-only setup.
+
+Tests added or revised:
+
+- Rewrote `backend/tests/test_summarization.py` around structured evidence as canonical behavior:
+  output-config pass-through, success audit logging, failed validation audit logging, objective
+  references, append-only reruns, hidden/code/completion context, and derived Markdown debug
+  rendering.
+- Updated `backend/tests/test_manager_analytics_extraction.py` so manager analytics consumes the
+  derived debug summary while structured evidence remains canonical.
+- Updated `backend/tests/test_mentor_summarization.py` so legacy mentor Markdown template checks
+  exercise the helper renderers directly rather than the canonical pipeline.
+- Added `backend/tests/test_extract_evidence_cli.py` for CLI-triggered session extraction.
+- Extended `backend/tests/test_manager_analytics_routes.py` for the manager extraction debug
+  endpoint.
+
+Tests run and results:
+
+- `uv run pytest tests/test_summarization.py tests/test_manager_analytics_extraction.py tests/test_evidence_repository.py tests/test_pipeline_audit_repository.py` - 33 passed initially after the core rewrite.
+- `uv run pytest tests/test_summarization.py tests/test_manager_analytics_extraction.py tests/test_extract_evidence_cli.py tests/test_manager_analytics_routes.py::test_extraction_debug_endpoint_returns_audit_and_events` - 29 passed.
+- `uv run pytest tests/test_mentor_summarization.py` - 6 passed.
+- `uv run pytest tests/test_summarization.py tests/test_manager_analytics_extraction.py tests/test_extract_evidence_cli.py` - 28 passed after tightening enum validation.
+- `uv run pytest` - 637 passed, 1 existing coroutine warning in `test_pipeline_trigger.py`.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` - 550 passed. Existing jsdom
+  Settings navigation warnings, PreferredNameForm act warnings, and CodeMirror measurement warnings
+  still appear but do not fail the suite.
+- `git diff --check` - passed.
+
+Known limitations:
+
+- The manager debug UI itself was not expanded in this session; the backend endpoint now exposes
+  the artifacts needed for a UI tab/view.
+- Derived `student_objective_states` are not rebuilt from evidence events yet; that remains part of
+  the later deterministic state/analytics sessions.
+- Existing manager analytics tables remain as compatibility/reporting surfaces and still store a
+  debug-summary text field, but the canonical learning record is now `learning_evidence_events`.
+- Session debug summaries are stored in the legacy `session_summaries` table for existing tools,
+  but they are rendered from structured extraction output and are not the source of truth.
+
+Follow-up notes for session 7:
+
+- Build deterministic objective-state derivation from immutable evidence events.
+- Point manager reports toward objective/event/state data instead of legacy topic-progress strings.
+- Add frontend manager debug controls for the new extraction endpoint, ideally from the existing
+  Evidence modal.
+
+Commit hashes created during the session:
+
+- `8f9d217` - Add learning evidence extraction pipeline
+- Summary entry committed separately after this implementation commit.
