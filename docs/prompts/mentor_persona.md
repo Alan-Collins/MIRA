@@ -7,3 +7,7 @@ You should not simply provide me with the answers directly and do not give me a 
 My conversation so far with the student (most recent last):
 
 {student_transcript}
+
+When prior learning or course context is available in the system prompt, use it as concise
+continuity only. Do not infer locked assignment solutions or hidden course material from context
+that is not explicitly provided.

@@ -6,10 +6,14 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
+from mira.learning.state_service import LearningStateService
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
 from mira.storage.base import Message, Session
+from mira.storage.course_repository import CourseRepository
+from mira.storage.evidence_repository import EvidenceRepository
+from mira.storage.sqlite import SqliteRepository
 from mira.ws.connection_manager import ConnectionManager
 
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
@@ -424,3 +428,129 @@ async def test_get_exercise_code_returns_not_found_message() -> None:
     assert result is not None
     assert "99" in result
     assert "no code" in result.lower() or "not found" in result.lower()
+
+
+# ---------------------------------------------------------------------------
+# structured learning/course tools
+# ---------------------------------------------------------------------------
+
+
+async def _seed_learning_context(tmp_path):
+    real_repo = SqliteRepository(tmp_path / "learning.sqlite")
+    await real_repo.connect()
+    course_repo = CourseRepository(real_repo._conn)
+    evidence_repo = EvidenceRepository(real_repo._conn)
+    state_service = LearningStateService(
+        evidence_repo=evidence_repo,
+        course_repo=course_repo,
+    )
+    run = await course_repo.create_run(
+        run_uid="run-learning",
+        template_id=None,
+        slug="cs1-spring",
+        title="CS1 Spring",
+    )
+    objective = await course_repo.create_objective(
+        objective_uid="obj-tuples",
+        course_run_id=run.id,
+        module_id=None,
+        slug="tuple-mutability",
+        label="Tuple mutability",
+    )
+    await evidence_repo.append_event(
+        event_uid="ev-mastered",
+        user_id="alice",
+        course_run_id=run.id,
+        objective_id=objective.id,
+        exercise_id=None,
+        conv_id="pair-learning",
+        session_id="session-learning",
+        status="mastered",
+        evidence_kind="student_statement",
+        evidence_excerpt="Tuples cannot be mutated in place.",
+        interpretation="Direct positive evidence.",
+        confidence="high",
+    )
+    await state_service.derive_for_student(user_id="alice")
+    return real_repo, course_repo, evidence_repo, state_service, run, objective
+
+
+def _make_service_with_learning_tools(real_repo, course_repo, evidence_repo, state_service, llm):
+    conn_manager = ConnectionManager()
+    service = ChatService(
+        repo=real_repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        profile_repo=FakeProfileRepoWithExercises(),
+        course_repo=course_repo,
+        evidence_repo=evidence_repo,
+        learning_state_service=state_service,
+    )
+    ws = FakeWS()
+    return service, ws
+
+
+async def test_mentor_initial_brief_includes_high_priority_current_state(tmp_path) -> None:
+    real_repo, course_repo, evidence_repo, state_service, _run, _objective = await _seed_learning_context(tmp_path)
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value="auto title")
+    llm.complete_with_tools = AsyncMock(return_value="Hello!")
+    service, ws = _make_service_with_learning_tools(
+        real_repo, course_repo, evidence_repo, state_service, llm
+    )
+    service._conns.register("mentor-standalone-brief", ws)
+
+    try:
+        await service.on_join(
+            conv_id="mentor-standalone-brief",
+            is_popup=False,
+            parent_conv_id=None,
+            user_id="alice",
+            ws=ws,
+        )
+        await service.on_chat_message(
+            conv_id="mentor-standalone-brief",
+            content="where am I doing well?",
+            user_id="alice",
+        )
+
+        system = llm.complete_with_tools.call_args.kwargs["system"]
+        assert "<current_learning_brief>" in system
+        assert "Tuple mutability: mastered" in system
+    finally:
+        await real_repo.close()
+
+
+async def test_get_objective_history_tool_returns_ordered_timeline(tmp_path) -> None:
+    real_repo, course_repo, evidence_repo, state_service, _run, objective = await _seed_learning_context(tmp_path)
+    llm = FakeLLMCapturingToolResult(
+        "get_objective_history",
+        {"objective_id": objective.id},
+    )
+    service, ws = _make_service_with_learning_tools(
+        real_repo, course_repo, evidence_repo, state_service, llm
+    )
+    service._conns.register("mentor-standalone-history", ws)
+
+    try:
+        await service.on_join(
+            conv_id="mentor-standalone-history",
+            is_popup=False,
+            parent_conv_id=None,
+            user_id="alice",
+            ws=ws,
+        )
+        await service.on_chat_message(
+            conv_id="mentor-standalone-history",
+            content="show objective history",
+            user_id="alice",
+        )
+
+        assert llm.tool_result is not None
+        assert "ev-mastered" in llm.tool_result
+        assert "Direct positive evidence established mastery" in llm.tool_result
+    finally:
+        await real_repo.close()

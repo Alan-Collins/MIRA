@@ -136,6 +136,31 @@ type CandidateDebug = {
   } | null;
 };
 
+type MentorToolPreview = {
+  at: string;
+  initial_learning_brief_preview?: {
+    states: Array<{
+      objective_id: number;
+      objective_label: string | null;
+      objective_slug: string | null;
+      current_status: string;
+      trend: string;
+    }>;
+  };
+  course_context: {
+    materials: Array<Partial<CourseMaterial>>;
+    assignments: Array<Partial<CourseAssignment> & { solution_visible?: boolean; solution_locked_reason?: string | null }>;
+    withheld_content: Array<{ kind?: string; field?: string; slug?: string; title?: string; reason: string }>;
+  };
+  assignment_context?: {
+    slug: string;
+    title: string;
+    solution_body: string | null;
+    solution_locked_reason: string | null;
+    withheld_content: Array<{ field: string; reason: string | null }>;
+  };
+};
+
 const EMPTY_COURSE = { slug: '', title: '', starts_at: '', ends_at: '', timezone: 'America/New_York' };
 const EMPTY_MODULE = { slug: '', title: '', position: 0, starts_at: '', ends_at: '' };
 const EMPTY_MATERIAL = {
@@ -211,6 +236,9 @@ export function CourseConfigView() {
   const [candidateDebug, setCandidateDebug] = useState<CandidateDebug | null>(null);
   const [debugAt, setDebugAt] = useState('2026-05-10T12:00:00+00:00');
   const [debug, setDebug] = useState<DebugVisibility | null>(null);
+  const [mentorPreviewUserId, setMentorPreviewUserId] = useState('');
+  const [mentorPreviewAssignment, setMentorPreviewAssignment] = useState('');
+  const [mentorPreview, setMentorPreview] = useState<MentorToolPreview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -431,6 +459,21 @@ export function CourseConfigView() {
     setDebug(await resp.json());
   }
 
+  async function refreshMentorPreview() {
+    if (!selectedSlug) return;
+    const params = new URLSearchParams({ at: debugAt });
+    if (mentorPreviewUserId.trim()) params.set('user_id', mentorPreviewUserId.trim());
+    if (mentorPreviewAssignment.trim()) params.set('assignment_slug', mentorPreviewAssignment.trim());
+    const resp = await fetch(`/courses/${selectedSlug}/debug/mentor-tools?${params.toString()}`, {
+      headers: authHeaders(),
+    });
+    if (!resp.ok) {
+      setError(`Mentor tool preview failed (${resp.status})`);
+      return;
+    }
+    setMentorPreview(await resp.json());
+  }
+
   async function handleMaterialFile(file: File | undefined) {
     if (!file) return;
     const body = typeof file.text === 'function'
@@ -646,6 +689,49 @@ export function CourseConfigView() {
                       {debug.materials.map((item) => <div key={item.record.slug} className="record-row"><strong>{item.record.title}</strong><FieldId label="slug" value={item.record.slug ?? null} /><span>{item.visible ? 'visible' : 'hidden'}</span><span>{item.reason}</span></div>)}
                       <h3>Assignments</h3>
                       {debug.assignments.map((item) => <div key={item.record.slug} className="record-row"><strong>{item.record.title}</strong><FieldId label="slug" value={item.record.slug ?? null} /><span>{item.visible ? 'visible' : 'hidden'}</span><span>{item.reason}</span><span>{item.solution_visible ? 'solution unlocked' : 'solution locked'}</span><span>{item.solution_locked_reason}</span></div>)}
+                    </div>
+                  )}
+                  <h2>Mentor tool preview</h2>
+                  <div className="debug-toolbar">
+                    <label>Student ID<input value={mentorPreviewUserId} onChange={(e) => setMentorPreviewUserId(e.target.value)} placeholder="optional" /></label>
+                    <label>Assignment to preview<input value={mentorPreviewAssignment} onChange={(e) => setMentorPreviewAssignment(e.target.value)} placeholder="optional slug" /></label>
+                    <button type="button" className="btn-primary" onClick={refreshMentorPreview}>Preview mentor tools</button>
+                  </div>
+                  {mentorPreview && (
+                    <div className="debug-results">
+                      <h3>Initial brief</h3>
+                      {(mentorPreview.initial_learning_brief_preview?.states ?? []).map((state) => (
+                        <div key={state.objective_id} className="record-row">
+                          <strong>{state.objective_label ?? state.objective_slug ?? state.objective_id}</strong>
+                          <span>{state.current_status}</span>
+                          <span>{state.trend}</span>
+                        </div>
+                      ))}
+                      <h3>Course context</h3>
+                      {mentorPreview.course_context.materials.map((material) => (
+                        <div key={material.slug} className="record-row"><strong>{material.title}</strong><FieldId label="slug" value={material.slug ?? null} /></div>
+                      ))}
+                      {mentorPreview.course_context.assignments.map((assignment) => (
+                        <div key={assignment.slug} className="record-row"><strong>{assignment.title}</strong><FieldId label="slug" value={assignment.slug ?? null} /><span>{assignment.solution_visible ? 'solution unlocked' : 'solution locked'}</span><span>{assignment.solution_locked_reason}</span></div>
+                      ))}
+                      <h3>Withheld content</h3>
+                      {mentorPreview.course_context.withheld_content.map((item, index) => (
+                        <div key={`${item.slug ?? item.field}-${index}`} className="record-row"><strong>{item.title ?? item.slug ?? item.field}</strong><span>{item.reason}</span></div>
+                      ))}
+                      {mentorPreview.assignment_context && (
+                        <>
+                          <h3>Assignment context</h3>
+                          <div className="record-row">
+                            <strong>{mentorPreview.assignment_context.title}</strong>
+                            <FieldId label="slug" value={mentorPreview.assignment_context.slug} />
+                            <span>{mentorPreview.assignment_context.solution_body ? 'solution included' : 'solution withheld'}</span>
+                            <span>{mentorPreview.assignment_context.solution_locked_reason}</span>
+                          </div>
+                          {mentorPreview.assignment_context.withheld_content.map((item) => (
+                            <div key={item.field} className="record-row"><strong>{item.field}</strong><span>{item.reason}</span></div>
+                          ))}
+                        </>
+                      )}
                     </div>
                   )}
                 </section>

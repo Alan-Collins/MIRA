@@ -181,14 +181,19 @@ class EvidenceRepository:
         self,
         *,
         user_id: str | None = None,
+        course_run_id: int | None = None,
         objective_id: int | None = None,
         conv_id: str | None = None,
+        limit: int | None = None,
     ) -> list[LearningEvidenceEvent]:
         clauses = []
         params: list[Any] = []
         if user_id is not None:
             clauses.append("user_id = ?")
             params.append(user_id)
+        if course_run_id is not None:
+            clauses.append("course_run_id = ?")
+            params.append(course_run_id)
         if objective_id is not None:
             clauses.append("objective_id = ?")
             params.append(objective_id)
@@ -196,9 +201,33 @@ class EvidenceRepository:
             clauses.append("conv_id = ?")
             params.append(conv_id)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        limit_clause = ""
+        if limit is not None:
+            limit_clause = " LIMIT ?"
+            params.append(limit)
         async with self._conn.execute(
-            f"SELECT {_EVENT_COLS} FROM learning_evidence_events{where} ORDER BY id",
+            f"SELECT {_EVENT_COLS} FROM learning_evidence_events{where} ORDER BY id{limit_clause}",
             tuple(params),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_event(row) for row in rows]
+
+    async def list_recent_events(
+        self,
+        *,
+        user_id: str,
+        course_run_id: int | None = None,
+        limit: int = 10,
+    ) -> list[LearningEvidenceEvent]:
+        clauses = ["user_id = ?"]
+        params: list[Any] = [user_id]
+        if course_run_id is not None:
+            clauses.append("course_run_id = ?")
+            params.append(course_run_id)
+        async with self._conn.execute(
+            f"SELECT {_EVENT_COLS} FROM learning_evidence_events"
+            f" WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT ?",
+            (*params, limit),
         ) as cur:
             rows = await cur.fetchall()
         return [_row_to_event(row) for row in rows]
@@ -263,6 +292,25 @@ class EvidenceRepository:
         ) as cur:
             row = await cur.fetchone()
         return _row_to_state(row) if row is not None else None
+
+    async def list_objective_states(
+        self,
+        *,
+        user_id: str,
+        course_run_id: int | None = None,
+    ) -> list[StudentObjectiveState]:
+        clauses = ["user_id = ?"]
+        params: list[Any] = [user_id]
+        if course_run_id is not None:
+            clauses.append("course_run_id = ?")
+            params.append(course_run_id)
+        async with self._conn.execute(
+            f"SELECT {_STATE_COLS} FROM student_objective_states"
+            f" WHERE {' AND '.join(clauses)} ORDER BY course_run_id, objective_id",
+            tuple(params),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_state(row) for row in rows]
 
     async def create_hidden_test_run(
         self,

@@ -15,6 +15,11 @@ from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
 from ..course.objective_extraction_service import ObjectiveExtractionService
 from ..course.visibility import assignment_solution_visible, is_window_visible
+from ..learning.mentor_tools import (
+    get_assignment_context as build_assignment_context,
+    get_current_course_context as build_current_course_context,
+)
+from ..learning.state_service import LearningStateService
 from ..storage.course_repository import (
     CourseAssignment,
     CourseRepository,
@@ -53,6 +58,10 @@ def _audit_repo(request: Request) -> PipelineAuditRepository:
 
 def _objective_extraction_service(request: Request) -> ObjectiveExtractionService:
     return request.app.state.objective_extraction_service
+
+
+def _learning_state_service(request: Request) -> LearningStateService:
+    return request.app.state.learning_state_service
 
 
 async def _run_or_404(repo: CourseRepository, run_slug: str):
@@ -841,3 +850,46 @@ async def debug_visibility(
         ],
         "assignments": assignments,
     }
+
+
+@router.get("/{run_slug}/debug/mentor-tools")
+async def debug_mentor_tools(
+    run_slug: str,
+    request: Request,
+    user_id: Annotated[str | None, Query()] = None,
+    assignment_slug: Annotated[str | None, Query()] = None,
+    objective_id: Annotated[int | None, Query()] = None,
+    at: Annotated[str | None, Query()] = None,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    at_dt = _parse_at(at)
+    result: dict[str, Any] = {
+        "run": _dump(run),
+        "at": at_dt.isoformat(),
+        "course_context": await build_current_course_context(
+            course_repo=repo,
+            course_run_slug=run.slug,
+            at=at_dt,
+        ),
+    }
+    if assignment_slug:
+        result["assignment_context"] = await build_assignment_context(
+            course_repo=repo,
+            course_run_slug=run.slug,
+            assignment_slug=assignment_slug,
+            at=at_dt,
+        )
+    if user_id:
+        service = _learning_state_service(request)
+        result["initial_learning_brief_preview"] = await service.learning_brief(
+            user_id=user_id,
+            course_run_id=run.id,
+        )
+        if objective_id is not None:
+            result["objective_history"] = await service.objective_history(
+                user_id=user_id,
+                objective_id=objective_id,
+            )
+    return result

@@ -29,6 +29,7 @@ from .course.objective_extraction_service import ObjectiveExtractionService
 from .export.routes import router as export_router
 from .execution.docker_runner import DockerCodeRunner
 from .exercise.routes import router as exercise_router
+from .learning.state_service import LearningStateService
 from .llm.anthropic_client import AnthropicClient
 from .logging_setup import configure_logging
 from .manager.analytics_routes import router as manager_analytics_router
@@ -80,6 +81,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     manager_analytics_repo = ManagerAnalyticsRepository(repo._conn)
     pipeline_audit_repo = PipelineAuditRepository(repo._conn)
     usage_repo = UsageRepository(repo._conn)
+    learning_state_service = LearningStateService(
+        evidence_repo=evidence_repo,
+        course_repo=course_repo,
+    )
 
     llm = AnthropicClient(
         api_key=settings.anthropic_api_key,
@@ -150,6 +155,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         user_repo=user_repo,
         manager_analytics_service=manager_analytics_service,
         evidence_repo=evidence_repo,
+        course_repo=course_repo,
+        learning_state_service=learning_state_service,
     )
     ws_handler = WSHandler(chat_service=chat_service, conn_manager=conn_manager)
 
@@ -167,6 +174,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.manager_analytics_service = manager_analytics_service
     app.state.manager_profile_service = manager_profile_service
     app.state.objective_extraction_service = objective_extraction_service
+    app.state.learning_state_service = learning_state_service
     app.state.summarizer = summarizer
     app.state.runner = runner
     app.state.chat_service = chat_service

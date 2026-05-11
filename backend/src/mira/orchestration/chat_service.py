@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import json
 import logging
 import re
@@ -22,6 +23,14 @@ from ..execution.hidden_tests import (
 )
 from ..exercise.service import screen_exercise_content
 from ..llm.anthropic_client import AnthropicClient
+from ..learning.mentor_tools import (
+    get_assignment_context,
+    get_current_course_context,
+    get_objective_history,
+    get_recent_learning_evidence,
+    get_student_learning_brief,
+)
+from ..learning.state_service import LearningStateService
 from ..personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
 from ..personas.pair_coder import build_pair_coder_persona
 from ..personas.prompt_loader import PromptLoader
@@ -30,6 +39,7 @@ from ..personas.student import RESPONSE_OUTPUT_CONFIG as STUDENT_OUTPUT_CONFIG
 from ..personas.student import format_topics
 from ..storage.base import ConversationRepository, Message
 from ..storage.config_repository import ConfigRepository
+from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise, ExerciseRepository
 from ..storage.evidence_repository import EvidenceRepository
 from ..storage.profile_repository import ProfileRepository
@@ -232,6 +242,75 @@ GET_EXERCISE_CODE_TOOL: dict = {
             }
         },
         "required": ["exercise_id"],
+    },
+}
+
+GET_STUDENT_LEARNING_BRIEF_TOOL: dict = {
+    "name": "get_student_learning_brief",
+    "description": (
+        "Return a compact current objective-state brief for this student. Use this first "
+        "when the student asks about progress, strengths, gaps, or what to practice next."
+    ),
+    "input_schema": {"type": "object", "properties": {}, "required": []},
+}
+
+GET_OBJECTIVE_HISTORY_TOOL: dict = {
+    "name": "get_objective_history",
+    "description": (
+        "Return the ordered evidence timeline and derived-state transition rationale for "
+        "one approved objective."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "objective_id": {"type": "integer", "description": "Approved objective ID."}
+        },
+        "required": ["objective_id"],
+    },
+}
+
+GET_RECENT_LEARNING_EVIDENCE_TOOL: dict = {
+    "name": "get_recent_learning_evidence",
+    "description": "Return recent structured learning evidence events for this student.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "limit": {"type": "integer", "minimum": 1, "maximum": 25}
+        },
+        "required": [],
+    },
+}
+
+GET_CURRENT_COURSE_CONTEXT_TOOL: dict = {
+    "name": "get_current_course_context",
+    "description": (
+        "Return currently visible course materials and assignments for a course run. "
+        "Backend gates date-hidden content and explains withheld records."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "at": {"type": "string", "description": "Optional ISO datetime for preview/debug."},
+        },
+        "required": ["course_run_slug"],
+    },
+}
+
+GET_ASSIGNMENT_CONTEXT_TOOL: dict = {
+    "name": "get_assignment_context",
+    "description": (
+        "Return assignment context for a course run. Backend withholds locked solutions "
+        "before solution_visible_from and explains withheld fields."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "assignment_slug": {"type": "string"},
+            "at": {"type": "string", "description": "Optional ISO datetime for preview/debug."},
+        },
+        "required": ["course_run_slug", "assignment_slug"],
     },
 }
 
@@ -487,6 +566,8 @@ class ChatService:
         user_repo: Any | None = None,
         manager_analytics_service: "ManagerAnalyticsService | None" = None,
         evidence_repo: EvidenceRepository | None = None,
+        course_repo: CourseRepository | None = None,
+        learning_state_service: LearningStateService | None = None,
     ) -> None:
         self._repo = repo
         self._llm = llm
@@ -500,6 +581,8 @@ class ChatService:
         self._user_repo = user_repo
         self._manager_analytics_service = manager_analytics_service
         self._evidence_repo = evidence_repo
+        self._course_repo = course_repo
+        self._learning_state_service = learning_state_service
         # conv_id → (language, content); latest code snapshot per conversation.
         self._code_state: dict[str, tuple[str, str]] = {}
         # conv_id → active exercise at join time (None means use defaults).
@@ -518,6 +601,11 @@ class ChatService:
         self._pipeline_started: set[str] = set()
         # conv_id → preferred name fetched at mentor_standalone join time.
         self._session_preferred_name: dict[str, str | None] = {}
+
+    def _parse_tool_datetime(self, value: Any) -> datetime:
+        if not value:
+            return datetime.now(timezone.utc)
+        return datetime.fromisoformat(str(value).replace(" ", "+"))
 
     async def _model_for(self, config_key: str) -> str | None:
         if self._config_repo is None:
@@ -882,6 +970,18 @@ class ChatService:
                 learning_profile=self._wrap_profile_for_template(profile),
             )
             user_id = self._session_user_id.get(conv_id)
+            if user_id and self._learning_state_service is not None:
+                try:
+                    brief = await self._learning_state_service.format_learning_brief(
+                        user_id=user_id
+                    )
+                    system += (
+                        "\n\n<current_learning_brief>\n"
+                        f"{brief}\n"
+                        "</current_learning_brief>"
+                    )
+                except Exception as exc:
+                    logger.error("Failed to build mentor learning brief: %s", exc)
 
             _EXERCISE_FIELD_LIMITS: dict[str, int] = {
                 "title": 200,
@@ -1037,6 +1137,89 @@ class ChatService:
                     except Exception as exc:
                         logger.error("Failed to get exercise code: %s", exc)
                         return f"Error: {exc}"
+                elif tool_name == "get_student_learning_brief":
+                    if self._learning_state_service is None or not user_id:
+                        return "Error: tool not available."
+                    try:
+                        return json.dumps(
+                            await get_student_learning_brief(
+                                state_service=self._learning_state_service,
+                                user_id=user_id,
+                            ),
+                            indent=2,
+                            sort_keys=True,
+                        )
+                    except Exception as exc:
+                        logger.error("Failed to get learning brief: %s", exc)
+                        return f"Error: {exc}"
+                elif tool_name == "get_objective_history":
+                    if self._learning_state_service is None or not user_id:
+                        return "Error: tool not available."
+                    objective_id = tool_input.get("objective_id")
+                    if objective_id is None:
+                        return "Error: objective_id is required."
+                    try:
+                        return json.dumps(
+                            await get_objective_history(
+                                state_service=self._learning_state_service,
+                                user_id=user_id,
+                                objective_id=int(objective_id),
+                            ),
+                            indent=2,
+                            sort_keys=True,
+                        )
+                    except Exception as exc:
+                        logger.error("Failed to get objective history: %s", exc)
+                        return f"Error: {exc}"
+                elif tool_name == "get_recent_learning_evidence":
+                    if self._evidence_repo is None or not user_id:
+                        return "Error: tool not available."
+                    try:
+                        return json.dumps(
+                            await get_recent_learning_evidence(
+                                evidence_repo=self._evidence_repo,
+                                user_id=user_id,
+                                limit=int(tool_input.get("limit", 10)),
+                            ),
+                            indent=2,
+                            sort_keys=True,
+                        )
+                    except Exception as exc:
+                        logger.error("Failed to get recent learning evidence: %s", exc)
+                        return f"Error: {exc}"
+                elif tool_name == "get_current_course_context":
+                    if self._course_repo is None:
+                        return "Error: tool not available."
+                    try:
+                        return json.dumps(
+                            await get_current_course_context(
+                                course_repo=self._course_repo,
+                                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                                at=self._parse_tool_datetime(tool_input.get("at")),
+                            ),
+                            indent=2,
+                            sort_keys=True,
+                        )
+                    except Exception as exc:
+                        logger.error("Failed to get course context: %s", exc)
+                        return f"Error: {exc}"
+                elif tool_name == "get_assignment_context":
+                    if self._course_repo is None:
+                        return "Error: tool not available."
+                    try:
+                        return json.dumps(
+                            await get_assignment_context(
+                                course_repo=self._course_repo,
+                                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                                assignment_slug=str(tool_input.get("assignment_slug", "")),
+                                at=self._parse_tool_datetime(tool_input.get("at")),
+                            ),
+                            indent=2,
+                            sort_keys=True,
+                        )
+                    except Exception as exc:
+                        logger.error("Failed to get assignment context: %s", exc)
+                        return f"Error: {exc}"
                 return "Error: unknown tool."
 
             try:
@@ -1044,7 +1227,11 @@ class ChatService:
                     system=system, messages=history,
                     tools=[CREATE_EXERCISE_TOOL, SET_STUDENT_NAME_TOOL,
                            LIST_STUDENT_EXERCISES_TOOL, GET_EXERCISE_SUMMARY_TOOL,
-                           GET_EXERCISE_CODE_TOOL],
+                           GET_EXERCISE_CODE_TOOL, GET_STUDENT_LEARNING_BRIEF_TOOL,
+                           GET_OBJECTIVE_HISTORY_TOOL,
+                           GET_RECENT_LEARNING_EVIDENCE_TOOL,
+                           GET_CURRENT_COURSE_CONTEXT_TOOL,
+                           GET_ASSIGNMENT_CONTEXT_TOOL],
                     tool_executor=_exercise_tool_executor,
                     model=await self._model_for("mentor_model"),
                     cache=True,

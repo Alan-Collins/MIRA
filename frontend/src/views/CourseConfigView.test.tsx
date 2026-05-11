@@ -178,6 +178,45 @@ describe('CourseConfigView', () => {
     expect(screen.getByText(/before_solution_visible_from/)).toBeInTheDocument();
   });
 
+  it('debug mentor tool preview displays state and withheld reasons', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({
+      ...COURSE_DETAIL,
+      assignments: [{ id: 5, assignment_uid: 'assign', course_run_id: 1, module_id: null, slug: 'locked-hw', title: 'Locked HW', prompt_body: 'Solve', solution_body: 'Secret', status: 'available', release_at: null, due_at: null, solution_visible_from: '2026-05-12T12:00:00+00:00', pre_due_help_policy: '', post_due_help_policy: '', archived_at: null, created_at: '', updated_at: '' }],
+    }));
+    mockFetch.mockReturnValueOnce(makeResponse({
+      at: '2026-05-10T12:00:00+00:00',
+      initial_learning_brief_preview: {
+        states: [{ objective_id: 9, objective_label: 'Tuple mutability', objective_slug: 'tuple-mutability', current_status: 'struggling', trend: 'regression' }],
+      },
+      course_context: {
+        materials: [{ slug: 'visible-notes', title: 'Visible Notes' }],
+        assignments: [{ slug: 'locked-hw', title: 'Locked HW', solution_visible: false, solution_locked_reason: 'before_solution_visible_from' }],
+        withheld_content: [{ kind: 'material', slug: 'future-notes', title: 'Future Notes', reason: 'before_available_from' }],
+      },
+      assignment_context: {
+        slug: 'locked-hw',
+        title: 'Locked HW',
+        solution_body: null,
+        solution_locked_reason: 'before_solution_visible_from',
+        withheld_content: [{ field: 'solution_body', reason: 'before_solution_visible_from' }],
+      },
+    }));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await user.type(screen.getByLabelText(/student id/i), 'alice');
+    await user.type(screen.getByLabelText(/assignment to preview/i), 'locked-hw');
+    await user.click(screen.getByRole('button', { name: /preview mentor tools/i }));
+
+    await waitFor(() => expect(screen.getByText('Tuple mutability')).toBeInTheDocument());
+    expect(screen.getByText('regression')).toBeInTheDocument();
+    expect(screen.getByText('Future Notes')).toBeInTheDocument();
+    expect(screen.getAllByText('before_solution_visible_from')[0]).toBeInTheDocument();
+    expect(screen.queryByText('Secret')).not.toBeInTheDocument();
+  });
+
   it('triggers objective extraction and renders candidate rationale and sources', async () => {
     const user = userEvent.setup();
     const candidate = {

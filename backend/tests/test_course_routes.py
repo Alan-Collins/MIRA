@@ -230,6 +230,105 @@ def test_locked_assignment_solution_withheld_from_student_context(client: TestCl
     assert debug.json()["solution_visible"] is False
 
 
+def test_assignment_context_includes_solution_after_visible_from(client: TestClient) -> None:
+    manager_headers = _manager_headers(client)
+    user_headers = _user_headers(client)
+    course = _create_course(client, manager_headers)
+    client.post(
+        f"/courses/{course['slug']}/assignments",
+        json={
+            "slug": "released-hw",
+            "title": "Released HW",
+            "prompt_body": "Solve it",
+            "solution_body": "Secret solution",
+            "release_at": "2026-05-09T12:00:00+00:00",
+            "solution_visible_from": "2026-05-10T12:00:00+00:00",
+        },
+        headers=manager_headers,
+    )
+
+    resp = client.get(
+        f"/courses/{course['slug']}/assignments/released-hw/context?at=2026-05-11T12:00:00+00:00",
+        headers=user_headers,
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["solution_visible"] is True
+    assert resp.json()["solution_body"] == "Secret solution"
+
+
+def test_debug_mentor_tool_preview_explains_withheld_assignment_content(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    client.post(
+        f"/courses/{course['slug']}/assignments",
+        json={
+            "slug": "locked-hw",
+            "title": "Locked HW",
+            "prompt_body": "Solve it",
+            "solution_body": "Do the secret thing",
+            "release_at": "2026-05-09T12:00:00+00:00",
+            "solution_visible_from": "2026-05-12T12:00:00+00:00",
+        },
+        headers=headers,
+    )
+
+    resp = client.get(
+        f"/courses/{course['slug']}/debug/mentor-tools"
+        "?user_id=alice&assignment_slug=locked-hw&at=2026-05-10T12:00:00+00:00",
+        headers=headers,
+    )
+
+    assert resp.status_code == 200
+    assignment = resp.json()["assignment_context"]
+    assert assignment["solution_body"] is None
+    assert assignment["solution_locked_reason"] == "before_solution_visible_from"
+    assert {
+        "field": "solution_body",
+        "reason": "before_solution_visible_from",
+    } in assignment["withheld_content"]
+    assert "Do the secret thing" not in resp.text
+
+
+def test_debug_mentor_course_context_returns_only_date_visible_material(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    client.post(
+        f"/courses/{course['slug']}/materials",
+        json={
+            "slug": "visible-notes",
+            "title": "Visible Notes",
+            "content_type": "text",
+            "body": "Visible body",
+            "available_from": "2026-05-09T12:00:00+00:00",
+        },
+        headers=headers,
+    )
+    client.post(
+        f"/courses/{course['slug']}/materials",
+        json={
+            "slug": "future-notes",
+            "title": "Future Notes",
+            "content_type": "text",
+            "body": "Future body",
+            "available_from": "2026-05-12T12:00:00+00:00",
+        },
+        headers=headers,
+    )
+
+    resp = client.get(
+        f"/courses/{course['slug']}/debug/mentor-tools?at=2026-05-10T12:00:00+00:00",
+        headers=headers,
+    )
+
+    assert resp.status_code == 200
+    context = resp.json()["course_context"]
+    assert [item["slug"] for item in context["materials"]] == ["visible-notes"]
+    assert "Visible body" in resp.text
+    assert "Future body" not in resp.text
+    assert context["withheld_content"][0]["reason"] == "before_available_from"
+
+
 def test_manager_can_trigger_and_review_objective_candidates(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)
