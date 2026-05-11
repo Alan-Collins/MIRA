@@ -104,6 +104,40 @@ class FakeManagerAnalyticsService:
             "high_repeat_mentor_users": [],
             "high_abandonment_exercises": [],
             "completed_followed_by_persistent_confusion": [],
+            "objectives": {
+                "mastery_distribution": [
+                    {
+                        "objective_id": 21,
+                        "objective_slug": "tuple-mutability",
+                        "objective_label": "Tuple mutability",
+                        "student_count": 2,
+                        "mastered_count": 1,
+                        "misconception_count": 1,
+                        "evidence_link": "mira://evidence?conv_id=pair-1&user_id=7&tab=transcript",
+                    }
+                ],
+                "misconception_frequency": [
+                    {
+                        "objective_slug": "tuple-mutability",
+                        "event_count": 1,
+                        "student_count": 1,
+                        "evidence_link": "mira://evidence?conv_id=pair-1&user_id=7&tab=transcript",
+                    }
+                ],
+                "exercise_completion_vs_mastery": [
+                    {
+                        "exercise_id": 11,
+                        "exercise_title": "Loops Drill",
+                        "completed_count": 1,
+                        "mastered_student_count": 0,
+                        "completed_without_mastery_count": 1,
+                        "evidence_link": "mira://evidence?conv_id=student-1&user_id=7&tab=summary",
+                    }
+                ],
+                "regression_cases": [],
+                "assignment_gaps": [],
+                "students_needing_follow_up": [],
+            },
         }
 
     async def get_student_detail(self, user_id: str) -> dict[str, Any]:
@@ -133,6 +167,16 @@ class FakeManagerAnalyticsService:
                     "topics": ["loops"],
                     "summary_link": f"mira://evidence?conv_id=student-1&user_id={user_id}&tab=summary",
                     "profile_link": f"mira://evidence?conv_id=student-1&user_id={user_id}&tab=profile",
+                }
+            ],
+            "objective_states": [
+                {
+                    "objective_id": 21,
+                    "objective_slug": "tuple-mutability",
+                    "objective_label": "Tuple mutability",
+                    "current_status": "misconception",
+                    "trend": "regression",
+                    "evidence_link": f"mira://evidence?conv_id=pair-1&user_id={user_id}&tab=transcript",
                 }
             ],
         }
@@ -289,6 +333,8 @@ async def test_manager_assistant_uses_complete_with_tools_for_student_overview()
     }
 
     assert llm.tool_result is not None
+    assert "Objective states:" in llm.tool_result
+    assert "tuple-mutability" in llm.tool_result
     assert "mira://evidence?conv_id=student-1&user_id=7&tab=summary" in llm.tool_result
     assert "mira://evidence?conv_id=student-1&user_id=7&tab=profile" in llm.tool_result
 

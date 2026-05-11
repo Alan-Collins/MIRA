@@ -141,6 +141,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         runner=runner,
         evidence_repo=evidence_repo,
         exercise_repo=exercise_repo,
+        course_repo=course_repo,
     )
     chat_service = ChatService(
         repo=repo,

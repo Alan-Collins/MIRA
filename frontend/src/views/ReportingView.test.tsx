@@ -98,6 +98,76 @@ const OVERVIEW_RESPONSE = {
       profile_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=profile',
     },
   ],
+  objectives: {
+    status_by_student: [
+      {
+        objective_id: 21,
+        objective_slug: 'tuple-mutability',
+        objective_label: 'Tuple mutability',
+        user_id: '2',
+        username: 'alice',
+        preferred_name: 'Alice',
+        current_status: 'misconception',
+        trend: 'regression',
+        evidence_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=transcript',
+      },
+    ],
+    mastery_distribution: [
+      {
+        objective_id: 21,
+        objective_slug: 'tuple-mutability',
+        objective_label: 'Tuple mutability',
+        student_count: 2,
+        mastered_count: 1,
+        misconception_count: 1,
+        struggling_count: 0,
+        partial_count: 0,
+        evidence_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=transcript',
+      },
+    ],
+    misconception_frequency: [
+      {
+        objective_id: 21,
+        objective_slug: 'tuple-mutability',
+        objective_label: 'Tuple mutability',
+        event_count: 1,
+        student_count: 1,
+        evidence_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=transcript',
+      },
+    ],
+    exercise_completion_vs_mastery: [
+      {
+        exercise_id: 10,
+        exercise_title: 'Loop Drill',
+        completed_count: 1,
+        mastered_student_count: 0,
+        completed_without_mastery_count: 1,
+        evidence_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=summary',
+      },
+    ],
+    hidden_test_results: [
+      {
+        exercise_id: 10,
+        exercise_title: 'Loop Drill',
+        run_count: 1,
+        passed_count: 1,
+        passed_without_mastery_count: 1,
+        runs: [],
+      },
+    ],
+    regression_cases: [],
+    assignment_gaps: [
+      {
+        objective_id: 21,
+        objective_slug: 'tuple-mutability',
+        objective_label: 'Tuple mutability',
+        assignment_slug: 'tuple-homework',
+        assignment_title: 'Tuple Homework',
+        gap_student_count: 1,
+      },
+    ],
+    students_needing_follow_up: [],
+  },
 };
 
 const CONCERNS_RESPONSE = {
@@ -240,6 +310,21 @@ const EVIDENCE_RESPONSE = {
   profile_text: 'Needs more scaffolding around recursion.',
 };
 
+const OBJECTIVE_DEBUG_RESPONSE = {
+  objective: { objective_id: 21, slug: 'tuple-mutability', label: 'Tuple mutability' },
+  state: { current_status: 'misconception', trend: 'regression' },
+  evidence_events: [
+    {
+      event_uid: 'ev-regression',
+      evidence_excerpt: 'We can append to the tuple later.',
+      status: 'misconception',
+      conv_id: 'student-complete-1',
+    },
+  ],
+  hidden_test_runs: [{ run_uid: 'htr-pass', status: 'passed', exit_code: 0 }],
+  assignment_gate_explanations: [{ assignment_slug: 'tuple-homework', date_gate: 'after_due' }],
+};
+
 async function renderView() {
   vi.resetModules();
   const { ReportingView } = await import('./ReportingView');
@@ -258,6 +343,9 @@ function installFetchMock() {
     if (url === '/manager/analytics/students/2') return makeResponse(STUDENT_ANALYTICS_RESPONSE);
     if (url === '/manager/stats/user/2/tokens') return makeResponse([]);
     if (url === '/manager/analytics/exercises/11') return makeResponse(EXERCISE_DETAIL_RESPONSE);
+    if (typeof url === 'string' && url.includes('/manager/analytics/debug/objectives/21')) {
+      return makeResponse(OBJECTIVE_DEBUG_RESPONSE);
+    }
     if (typeof url === 'string' && url.includes('/manager/analytics/evidence/student-abandon-1')) {
       return makeResponse(EVIDENCE_RESPONSE);
     }
@@ -292,6 +380,9 @@ describe('ReportingView', () => {
     await renderView();
 
     expect(await screen.findByRole('heading', { name: 'Manager Analytics Overview' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Objective Analytics' })).toBeInTheDocument();
+    expect(screen.getAllByText('tuple-mutability').length).toBeGreaterThan(0);
+    expect(screen.getByText('misconception')).toBeInTheDocument();
     expect(screen.getByText(/6 analyzed sessions\./)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Concern Inbox' })).toBeInTheDocument();
     expect(screen.getByText('Repeatedly expressed panic about recursion.')).toBeInTheDocument();
@@ -304,6 +395,22 @@ describe('ReportingView', () => {
       expect(mockFetch).toHaveBeenCalledWith('/manager/analytics/overview', expect.anything());
       expect(mockFetch).toHaveBeenCalledWith('/manager/analytics/concerns', expect.anything());
     });
+  });
+
+  it('opens objective debug drilldown from structured analytics rows', async () => {
+    const user = userEvent.setup();
+    await renderView();
+
+    const objectiveSection = (await screen.findByRole('heading', { name: 'Objective Analytics' })).closest('section');
+    if (!objectiveSection) throw new Error('Objective analytics section not found');
+
+    await user.click(within(objectiveSection).getByRole('button', { name: 'Debug tuple-mutability for Alice' }));
+
+    await waitFor(() =>
+      expect(mockFetch).toHaveBeenCalledWith('/manager/analytics/debug/objectives/21?user_id=2', expect.anything()),
+    );
+    expect(await screen.findByText(/ev-regression/)).toBeInTheDocument();
+    expect(screen.getByText(/after_due/)).toBeInTheDocument();
   });
 
   it('loads exercise analytics on demand from the overview section', async () => {

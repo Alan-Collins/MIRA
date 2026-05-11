@@ -1819,6 +1819,29 @@ class ChatService:
                     f"mastered={item.get('mastered_count', 0)}, students={item.get('student_count', 0)}. "
                     f"Cite: [Session summary]({item.get('evidence_link')})"
                 )
+        objectives = payload.get("objectives", {})
+        if isinstance(objectives, dict):
+            distribution = objectives.get("mastery_distribution", [])
+            if distribution:
+                lines.append("Objective mastery distribution:")
+                for item in distribution[:8]:
+                    lines.append(
+                        f"- {item.get('objective_slug')}: mastered={item.get('mastered_count', 0)}, "
+                        f"misconception={item.get('misconception_count', 0)}, "
+                        f"students={item.get('student_count', 0)}. "
+                        f"Cite: [Evidence]({item.get('evidence_link')})"
+                    )
+            completion = objectives.get("exercise_completion_vs_mastery", [])
+            if completion:
+                lines.append("Completion versus mastery:")
+                for item in completion[:5]:
+                    lines.append(
+                        f"- {item.get('exercise_title') or item.get('exercise_id')}: "
+                        f"completed={item.get('completed_count', 0)}, "
+                        f"mastered_students={item.get('mastered_student_count', 0)}, "
+                        f"completed_without_mastery={item.get('completed_without_mastery_count', 0)}. "
+                        f"Cite: [Evidence]({item.get('evidence_link')})"
+                    )
         return "\n".join(lines)
 
     @staticmethod
@@ -1853,6 +1876,14 @@ class ChatService:
             f"- high repeat mentor: {payload.get('high_repeat_mentor')}",
         ]
         manager_profile = payload.get("manager_profile")
+        objective_states = payload.get("objective_states", [])
+        if objective_states:
+            lines.append("Objective states:")
+            for item in objective_states[:10]:
+                lines.append(
+                    f"- {item.get('objective_slug')}: state={item.get('current_status')}, "
+                    f"trend={item.get('trend')}. Cite: [Evidence]({item.get('evidence_link')})"
+                )
         if isinstance(manager_profile, dict):
             topics = manager_profile.get("topics", [])
             if topics:
@@ -1970,6 +2001,24 @@ class ChatService:
 
     @staticmethod
     def _format_manager_exercise_effectiveness(payload: dict[str, Any]) -> str:
+        objective_reports = payload.get("objectives", {})
+        structured = (
+            objective_reports.get("exercise_completion_vs_mastery", [])
+            if isinstance(objective_reports, dict)
+            else []
+        )
+        if structured:
+            lines = ["Exercise completion versus objective mastery:"]
+            for item in structured[:10]:
+                title = item.get("exercise_title") or f"exercise {item.get('exercise_id')}"
+                lines.append(
+                    f"- {title} (exercise_id {item.get('exercise_id')}): "
+                    f"completed={item.get('completed_count', 0)}, "
+                    f"mastered_students={item.get('mastered_student_count', 0)}, "
+                    f"completed_without_mastery={item.get('completed_without_mastery_count', 0)}. "
+                    f"Cite: [Evidence]({item.get('evidence_link')})"
+                )
+            return "\n".join(lines)
         items = payload.get("exercise_effectiveness", [])
         if not items:
             return "No exercise effectiveness analytics are available yet."

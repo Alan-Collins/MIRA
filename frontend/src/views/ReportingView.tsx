@@ -106,6 +106,69 @@ type PersistentConfusionCase = {
   summary_link: string | null;
   profile_link: string | null;
 };
+type ObjectiveStatusRow = {
+  objective_id: number;
+  objective_slug: string;
+  objective_label: string | null;
+  user_id: string;
+  username: string | null;
+  preferred_name: string | null;
+  current_status: string;
+  trend: string;
+  evidence_link: string | null;
+};
+type ObjectiveDistributionRow = {
+  objective_id: number;
+  objective_slug: string;
+  objective_label: string | null;
+  student_count: number;
+  mastered_count: number;
+  partial_count?: number;
+  misconception_count: number;
+  struggling_count?: number;
+  evidence_link: string | null;
+};
+type ObjectiveMisconceptionRow = {
+  objective_id: number;
+  objective_slug: string;
+  objective_label: string | null;
+  event_count: number;
+  student_count: number;
+  evidence_link: string | null;
+};
+type CompletionMasteryRow = {
+  exercise_id: number;
+  exercise_title: string | null;
+  completed_count: number;
+  mastered_student_count: number;
+  completed_without_mastery_count: number;
+  evidence_link: string | null;
+};
+type HiddenTestResultRow = {
+  exercise_id: number;
+  exercise_title: string | null;
+  run_count: number;
+  passed_count: number;
+  passed_without_mastery_count: number;
+};
+type AssignmentGapRow = {
+  objective_id: number;
+  objective_slug: string;
+  objective_label: string | null;
+  assignment_slug: string;
+  assignment_title: string | null;
+  gap_student_count: number;
+};
+type ObjectiveAnalytics = {
+  status_by_student: ObjectiveStatusRow[];
+  mastery_distribution: ObjectiveDistributionRow[];
+  misconception_frequency: ObjectiveMisconceptionRow[];
+  exercise_completion_vs_mastery: CompletionMasteryRow[];
+  hidden_test_results: HiddenTestResultRow[];
+  regression_cases: ObjectiveStatusRow[];
+  assignment_gaps: AssignmentGapRow[];
+  students_needing_follow_up: ObjectiveStatusRow[];
+};
 type AnalyticsOverview = {
   totals: {
     session_count: number;
@@ -123,6 +186,7 @@ type AnalyticsOverview = {
   high_repeat_mentor_users: RepeatMentorUser[];
   high_abandonment_exercises: HighAbandonmentExercise[];
   completed_followed_by_persistent_confusion: PersistentConfusionCase[];
+  objectives?: ObjectiveAnalytics;
 };
 type ConcernItem = {
   id: number;
@@ -211,6 +275,13 @@ type StudentAnalyticsResponse = {
   exercises: StudentExerciseItem[];
   completed_followed_by_persistent_confusion: PersistentConfusionCase[];
 };
+type ObjectiveDebugPayload = {
+  objective?: Record<string, unknown>;
+  state?: Record<string, unknown> | null;
+  evidence_events?: Array<Record<string, unknown>>;
+  hidden_test_runs?: Array<Record<string, unknown>>;
+  assignment_gate_explanations?: Array<Record<string, unknown>>;
+};
 
 function authHeaders(): Record<string, string> {
   return { Authorization: `Bearer ${getToken()}` };
@@ -270,6 +341,8 @@ export function ReportingView() {
     useState<ExerciseDetailResponse | null>(null);
   const [analyticsExerciseLoading, setAnalyticsExerciseLoading] = useState(false);
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceLinkTarget | null>(null);
+  const [objectiveDebug, setObjectiveDebug] = useState<ObjectiveDebugPayload | null>(null);
+  const [objectiveDebugKey, setObjectiveDebugKey] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -308,6 +381,21 @@ export function ReportingView() {
       setSelectedAnalyticsExercise(null);
     } finally {
       setAnalyticsExerciseLoading(false);
+    }
+  }
+
+  async function loadObjectiveDebug(row: ObjectiveStatusRow) {
+    const key = `${row.objective_id}-${row.user_id}`;
+    setObjectiveDebugKey(key);
+    try {
+      const resp = await fetch(
+        `/manager/analytics/debug/objectives/${row.objective_id}?user_id=${encodeURIComponent(row.user_id)}`,
+        { headers: authHeaders() },
+      );
+      setObjectiveDebug(await resp.json() as ObjectiveDebugPayload);
+    } catch {
+      setError('Failed to load objective debug details');
+      setObjectiveDebug(null);
     }
   }
 
@@ -464,6 +552,151 @@ function usernameFor(userId: string): string {
                 )}
               </tbody>
             </table>
+
+            {analyticsOverview.objectives && (
+              <>
+                <h3>Objective Analytics</h3>
+                <table className="reporting-table">
+                  <thead>
+                    <tr>
+                      <th>Objective</th>
+                      <th>Student</th>
+                      <th>Status</th>
+                      <th>Trend</th>
+                      <th>Evidence</th>
+                      <th>Debug</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {analyticsOverview.objectives.status_by_student.map((item) => (
+                      <tr key={`${item.objective_id}-${item.user_id}`}>
+                        <td>{item.objective_slug}</td>
+                        <td>{displayUserName(item)}</td>
+                        <td>{item.current_status}</td>
+                        <td>{item.trend}</td>
+                        <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
+                        <td>
+                          <button
+                            className="btn-secondary btn-small"
+                            onClick={() => void loadObjectiveDebug(item)}
+                          >
+                            Debug {item.objective_slug} for {displayUserName(item)}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {analyticsOverview.objectives.status_by_student.length === 0 && (
+                      <tr>
+                        <td colSpan={6}>No objective states derived yet.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+
+                {objectiveDebug && (
+                  <div className="custom-exercise-detail" aria-live="polite">
+                    <h4>Objective Debug</h4>
+                    {objectiveDebugKey && <p>Selected row: {objectiveDebugKey}</p>}
+                    <pre className="profile-text">{JSON.stringify(objectiveDebug, null, 2)}</pre>
+                  </div>
+                )}
+
+                <h3>Objective Mastery Distribution</h3>
+                <table className="reporting-table">
+                  <thead>
+                    <tr>
+                      <th>Objective</th>
+                      <th>Students</th>
+                      <th>Mastered</th>
+                      <th>Misconceptions</th>
+                      <th>Evidence</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {analyticsOverview.objectives.mastery_distribution.map((item) => (
+                      <tr key={item.objective_id}>
+                        <td>{item.objective_slug}</td>
+                        <td>{item.student_count}</td>
+                        <td>{item.mastered_count}</td>
+                        <td>{item.misconception_count}</td>
+                        <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                <h3>Completion vs Mastery</h3>
+                <table className="reporting-table">
+                  <thead>
+                    <tr>
+                      <th>Exercise</th>
+                      <th>Completed</th>
+                      <th>Mastered</th>
+                      <th>Completed Without Mastery</th>
+                      <th>Evidence</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {analyticsOverview.objectives.exercise_completion_vs_mastery.map((item) => (
+                      <tr key={item.exercise_id}>
+                        <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
+                        <td>{item.completed_count}</td>
+                        <td>{item.mastered_student_count}</td>
+                        <td>{item.completed_without_mastery_count}</td>
+                        <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                <h3>Hidden Tests</h3>
+                <table className="reporting-table">
+                  <thead>
+                    <tr>
+                      <th>Exercise</th>
+                      <th>Runs</th>
+                      <th>Passed</th>
+                      <th>Passed Without Mastery</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {analyticsOverview.objectives.hidden_test_results.map((item) => (
+                      <tr key={item.exercise_id}>
+                        <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
+                        <td>{item.run_count}</td>
+                        <td>{item.passed_count}</td>
+                        <td>{item.passed_without_mastery_count}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                <h3>Assignment Gaps</h3>
+                <table className="reporting-table">
+                  <thead>
+                    <tr>
+                      <th>Assignment</th>
+                      <th>Objective</th>
+                      <th>Students Needing Follow-up</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {analyticsOverview.objectives.assignment_gaps.map((item) => (
+                      <tr key={`${item.assignment_slug}-${item.objective_id}`}>
+                        <td>{item.assignment_title ?? item.assignment_slug}</td>
+                        <td>{item.objective_slug}</td>
+                        <td>{item.gap_student_count}</td>
+                      </tr>
+                    ))}
+                    {analyticsOverview.objectives.assignment_gaps.length === 0 && (
+                      <tr>
+                        <td colSpan={3}>No due-date-gated assignment gaps.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </>
+            )}
 
             <h3>High Repeat Mentor Usage</h3>
             <table className="reporting-table">

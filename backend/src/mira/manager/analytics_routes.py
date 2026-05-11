@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
@@ -19,6 +21,15 @@ class EvidenceRunCodeRequest(BaseModel):
 
 def _service(request: Request) -> ManagerAnalyticsService:
     return request.app.state.manager_analytics_service
+
+
+def _parse_datetime(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    normalized = value.replace("Z", "+00:00")
+    if " " in normalized:
+        normalized = normalized.replace(" ", "+", 1)
+    return datetime.fromisoformat(normalized)
 
 
 def _event_payload(event) -> dict:
@@ -68,9 +79,10 @@ def _audit_payload(log) -> dict:
 @router.get("/overview")
 async def get_overview(
     request: Request,
+    at: str | None = None,
     _user: User = Depends(require_role("manager")),
 ) -> dict:
-    return await _service(request).get_overview()
+    return await _service(request).get_overview(at=_parse_datetime(at))
 
 
 @router.get("/concerns")
@@ -128,6 +140,23 @@ async def get_topic_detail(
     _user: User = Depends(require_role("manager")),
 ) -> dict:
     return await _service(request).get_topic_detail(topic)
+
+
+@router.get("/debug/objectives/{objective_id}")
+async def get_objective_debug(
+    objective_id: int,
+    request: Request,
+    user_id: str | None = None,
+    exercise_id: int | None = None,
+    at: str | None = None,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).get_objective_debug(
+        objective_id,
+        user_id=user_id,
+        exercise_id=exercise_id,
+        at=_parse_datetime(at),
+    )
 
 
 @router.get("/evidence/{conv_id}")

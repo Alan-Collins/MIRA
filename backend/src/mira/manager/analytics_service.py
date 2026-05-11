@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 import re
 from typing import Any
@@ -12,8 +13,9 @@ from fastapi import HTTPException
 
 from .identity import resolve_student_key
 from ..execution.base import CodeRunner
+from ..storage.course_repository import CourseRepository
 from ..storage.base import Message
-from ..storage.evidence_repository import EvidenceRepository
+from ..storage.evidence_repository import EvidenceRepository, LearningEvidenceEvent
 from ..storage.exercise_repository import ExerciseRepository
 from ..storage.manager_analytics_repository import (
     ManagerAnalyticsRepository,
@@ -42,6 +44,10 @@ class _UserSummary:
 class _ExerciseSummary:
     exercise_id: int
     title: str
+    slug: str | None = None
+    course_run_id: int | None = None
+    module_id: int | None = None
+    objective_slugs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -165,6 +171,7 @@ class ManagerAnalyticsService:
         runner: CodeRunner | None = None,
         evidence_repo: EvidenceRepository | None = None,
         exercise_repo: ExerciseRepository | None = None,
+        course_repo: CourseRepository | None = None,
     ) -> None:
         self._repo = repo
         self._manager_analytics_repo = manager_analytics_repo
@@ -172,8 +179,9 @@ class ManagerAnalyticsService:
         self._runner = runner
         self._evidence_repo = evidence_repo
         self._exercise_repo = exercise_repo
+        self._course_repo = course_repo
 
-    async def get_overview(self) -> dict[str, Any]:
+    async def get_overview(self, *, at: datetime | None = None) -> dict[str, Any]:
         insights = await self._manager_analytics_repo.list_session_insights()
         active_concerns = await self._manager_analytics_repo.list_concerns("active")
         all_concerns = await self._manager_analytics_repo.list_concerns("all")
@@ -203,6 +211,12 @@ class ManagerAnalyticsService:
                 profiles=profiles,
                 users=users,
                 exercises=exercises,
+            ),
+            "objectives": await self._build_objective_reports(
+                insights=insights,
+                exercises=exercises,
+                users=users,
+                at=at,
             ),
         }
 
@@ -430,6 +444,7 @@ class ManagerAnalyticsService:
                 users=users,
                 exercises=exercises,
             ),
+            "objective_states": await self._student_objective_state_rows(aliases),
         }
 
     async def get_evidence(self, conv_id: str) -> dict[str, Any]:
@@ -546,6 +561,47 @@ class ManagerAnalyticsService:
             )
         return {"conv_id": conv_id, "runs": payload}
 
+    async def get_objective_debug(
+        self,
+        objective_id: int,
+        *,
+        user_id: str | None = None,
+        exercise_id: int | None = None,
+        at: datetime | None = None,
+    ) -> dict[str, Any]:
+        objective = await self._objective_by_id(objective_id)
+        if objective is None:
+            raise HTTPException(status_code=404, detail="Objective not found")
+        events = await self._evidence_events(
+            objective_id=objective_id,
+            user_id=user_id,
+        )
+        state = None
+        if user_id is not None and self._evidence_repo is not None:
+            state_obj = await self._evidence_repo.get_objective_state(
+                user_id=user_id,
+                course_run_id=objective["course_run_id"],
+                objective_id=objective_id,
+            )
+            state = self._state_payload(state_obj) if state_obj is not None else None
+        hidden_runs = []
+        if self._evidence_repo is not None and exercise_id is not None:
+            hidden_runs = [
+                self._hidden_run_payload(run)
+                for run in await self._evidence_repo.list_hidden_test_runs(exercise_id=exercise_id, user_id=user_id)
+            ]
+        return {
+            "objective": objective,
+            "state": state,
+            "evidence_events": [self._learning_event_payload(event) for event in events],
+            "hidden_test_runs": hidden_runs,
+            "assignment_gate_explanations": await self._assignment_gate_explanations(
+                objective=objective,
+                user_id=user_id,
+                at=at,
+            ),
+        }
+
     async def search_students(
         self,
         *,
@@ -639,9 +695,25 @@ class ManagerAnalyticsService:
         return users
 
     async def _load_exercises(self) -> dict[int, _ExerciseSummary]:
-        async with self._repo._conn.execute("SELECT id, title FROM exercises ORDER BY id") as cur:
+        async with self._repo._conn.execute(
+            "SELECT id, title, slug, course_run_id, module_id, objective_ids_json FROM exercises ORDER BY id"
+        ) as cur:
             rows = await cur.fetchall()
-        return {row[0]: _ExerciseSummary(exercise_id=row[0], title=row[1]) for row in rows}
+        exercises: dict[int, _ExerciseSummary] = {}
+        for row in rows:
+            try:
+                slugs = json.loads(row[5] or "[]")
+            except json.JSONDecodeError:
+                slugs = []
+            exercises[row[0]] = _ExerciseSummary(
+                exercise_id=row[0],
+                title=row[1],
+                slug=row[2],
+                course_run_id=row[3],
+                module_id=row[4],
+                objective_slugs=tuple(str(item) for item in slugs if str(item).strip()),
+            )
+        return exercises
 
     async def _load_unified_profiles(self) -> dict[str, str]:
         async with self._repo._conn.execute(
@@ -800,6 +872,508 @@ class ManagerAnalyticsService:
             )
         values.sort(key=lambda item: (-item["improvement_rate"], -item["completion_rate"], item["exercise_id"]))
         return values[:limit]
+
+    async def _build_objective_reports(
+        self,
+        *,
+        insights: list[ManagerSessionInsight],
+        exercises: dict[int, _ExerciseSummary],
+        users: dict[str, _UserSummary],
+        at: datetime | None,
+    ) -> dict[str, Any]:
+        if self._evidence_repo is None:
+            return {
+                "status_by_student": [],
+                "mastery_distribution": [],
+                "misconception_frequency": [],
+                "regression_cases": [],
+                "exercise_completion_vs_mastery": [],
+                "hidden_test_results": [],
+                "assignment_gaps": [],
+                "students_needing_follow_up": [],
+            }
+        objectives = await self._objectives_by_id()
+        states = await self._all_objective_states()
+        events = await self._evidence_events()
+        events_by_id = {event.id: event for event in events}
+        events_by_objective: dict[int, list[LearningEvidenceEvent]] = defaultdict(list)
+        events_by_objective_user: dict[tuple[int, str], list[LearningEvidenceEvent]] = defaultdict(list)
+        for event in events:
+            if event.objective_id is None:
+                continue
+            events_by_objective[event.objective_id].append(event)
+            events_by_objective_user[(event.objective_id, event.user_id)].append(event)
+
+        status_by_student = []
+        distribution: dict[int, dict[str, Any]] = {}
+        regression_cases = []
+        follow_up = []
+        for state in states:
+            objective = objectives.get(state["objective_id"])
+            if objective is None:
+                continue
+            latest = events_by_id.get(state["latest_evidence_event_id"])
+            user = users.get(state["user_id"])
+            row = {
+                **self._objective_identity(objective),
+                "user_id": state["user_id"],
+                "username": user.username if user else None,
+                "preferred_name": user.preferred_name if user else None,
+                "current_status": state["current_status"],
+                "trend": state["trend"],
+                "latest_evidence_event_id": state["latest_evidence_event_id"],
+                "mastered_at": state["mastered_at"],
+                "regressed_at": state["regressed_at"],
+                "evidence_events": [
+                    self._learning_event_payload(event)
+                    for event in reversed(events_by_objective_user[(state["objective_id"], state["user_id"])])
+                ],
+                "evidence_link": self._event_link(latest),
+                "debug_link": f"/manager/analytics/debug/objectives/{state['objective_id']}?user_id={state['user_id']}",
+            }
+            status_by_student.append(row)
+            bucket = distribution.setdefault(
+                state["objective_id"],
+                {
+                    **self._objective_identity(objective),
+                    "student_count": 0,
+                    "mastered_count": 0,
+                    "partial_count": 0,
+                    "misconception_count": 0,
+                    "struggling_count": 0,
+                    "insufficient_evidence_count": 0,
+                    "not_observed_count": 0,
+                    "evidence_link": self._event_link(latest),
+                },
+            )
+            bucket["student_count"] += 1
+            count_key = f"{state['current_status']}_count"
+            if count_key in bucket:
+                bucket[count_key] += 1
+            if state["trend"] == "regression":
+                regression_cases.append(row)
+            if state["current_status"] in {"misconception", "struggling", "partial"} or state["trend"] == "regression":
+                follow_up.append(row)
+
+        misconception_frequency = []
+        for objective_id, objective_events in events_by_objective.items():
+            objective = objectives.get(objective_id)
+            if objective is None:
+                continue
+            matching = [event for event in objective_events if event.status == "misconception"]
+            if not matching:
+                continue
+            users_with_events = {event.user_id for event in matching}
+            sample = matching[-1]
+            misconception_frequency.append(
+                {
+                    **self._objective_identity(objective),
+                    "event_count": len(matching),
+                    "student_count": len(users_with_events),
+                    "evidence_events": [self._learning_event_payload(event) for event in matching],
+                    "evidence_link": self._event_link(sample),
+                }
+            )
+
+        exercise_completion = self._objective_exercise_completion_vs_mastery(
+            insights=insights,
+            exercises=exercises,
+            objectives=objectives,
+            states=states,
+        )
+        hidden_results = await self._objective_hidden_test_results(
+            exercises=exercises,
+            objectives=objectives,
+            states=states,
+        )
+        assignment_gaps = await self._objective_assignment_gaps(
+            objectives=objectives,
+            states=states,
+            users=users,
+            at=at,
+        )
+
+        status_by_student.sort(key=lambda item: (item["objective_slug"], item["user_id"]))
+        misconception_frequency.sort(key=lambda item: (-item["event_count"], item["objective_slug"]))
+        regression_cases.sort(key=lambda item: (item["objective_slug"], item["user_id"]))
+        follow_up.sort(key=lambda item: (item["objective_slug"], item["user_id"]))
+        return {
+            "status_by_student": status_by_student,
+            "mastery_distribution": sorted(distribution.values(), key=lambda item: item["objective_slug"]),
+            "misconception_frequency": misconception_frequency,
+            "regression_cases": regression_cases,
+            "exercise_completion_vs_mastery": exercise_completion,
+            "hidden_test_results": hidden_results,
+            "assignment_gaps": assignment_gaps,
+            "students_needing_follow_up": follow_up,
+        }
+
+    def _objective_exercise_completion_vs_mastery(
+        self,
+        *,
+        insights: list[ManagerSessionInsight],
+        exercises: dict[int, _ExerciseSummary],
+        objectives: dict[int, dict[str, Any]],
+        states: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        state_by_user_objective = {
+            (state["user_id"], state["objective_id"]): state
+            for state in states
+        }
+        objective_by_run_slug = {
+            (objective["course_run_id"], objective["slug"]): objective
+            for objective in objectives.values()
+        }
+        completed_by_exercise: dict[int, set[str]] = defaultdict(set)
+        sample_by_exercise: dict[int, ManagerSessionInsight] = {}
+        for insight in insights:
+            if insight.exercise_id is None or self._status_of(insight) != "completed":
+                continue
+            completed_by_exercise[insight.exercise_id].add(insight.user_id)
+            sample_by_exercise.setdefault(insight.exercise_id, insight)
+
+        rows = []
+        for exercise_id, user_ids in completed_by_exercise.items():
+            exercise = exercises.get(exercise_id)
+            if exercise is None:
+                continue
+            objective_rows = [
+                objective_by_run_slug[(exercise.course_run_id, slug)]
+                for slug in exercise.objective_slugs
+                if (exercise.course_run_id, slug) in objective_by_run_slug
+            ]
+            if not objective_rows:
+                continue
+            mastered_students = set()
+            completed_without_mastery = []
+            for user_id in sorted(user_ids):
+                mastered_any = any(
+                    state_by_user_objective.get((user_id, objective["id"]), {}).get("current_status") == "mastered"
+                    for objective in objective_rows
+                )
+                if mastered_any:
+                    mastered_students.add(user_id)
+                else:
+                    completed_without_mastery.append({"user_id": user_id})
+            sample = sample_by_exercise[exercise_id]
+            rows.append(
+                {
+                    "exercise_id": exercise_id,
+                    "exercise_slug": exercise.slug,
+                    "exercise_title": exercise.title,
+                    "objectives": [self._objective_identity(objective) for objective in objective_rows],
+                    "completed_count": len(user_ids),
+                    "mastered_student_count": len(mastered_students),
+                    "completed_without_mastery_count": len(completed_without_mastery),
+                    "students_completed_without_mastery": completed_without_mastery,
+                    "evidence_link": _evidence_link(sample.conv_id, sample.user_id, "summary"),
+                    "debug_link": f"/manager/analytics/debug/objectives/{objective_rows[0]['id']}?exercise_id={exercise_id}",
+                }
+            )
+        rows.sort(key=lambda item: (-item["completed_without_mastery_count"], item["exercise_title"] or ""))
+        return rows
+
+    async def _objective_hidden_test_results(
+        self,
+        *,
+        exercises: dict[int, _ExerciseSummary],
+        objectives: dict[int, dict[str, Any]],
+        states: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        if self._evidence_repo is None:
+            return []
+        state_by_user_objective = {
+            (state["user_id"], state["objective_id"]): state
+            for state in states
+        }
+        objective_by_run_slug = {
+            (objective["course_run_id"], objective["slug"]): objective
+            for objective in objectives.values()
+        }
+        buckets: dict[int, dict[str, Any]] = {}
+        for run in await self._evidence_repo.list_hidden_test_runs():
+            exercise = exercises.get(run.exercise_id)
+            if exercise is None:
+                continue
+            objective_rows = [
+                objective_by_run_slug[(exercise.course_run_id, slug)]
+                for slug in exercise.objective_slugs
+                if (exercise.course_run_id, slug) in objective_by_run_slug
+            ]
+            bucket = buckets.setdefault(
+                run.exercise_id,
+                {
+                    "exercise_id": run.exercise_id,
+                    "exercise_slug": exercise.slug,
+                    "exercise_title": exercise.title,
+                    "objectives": [self._objective_identity(objective) for objective in objective_rows],
+                    "run_count": 0,
+                    "passed_count": 0,
+                    "failed_count": 0,
+                    "passed_without_mastery_count": 0,
+                    "runs": [],
+                },
+            )
+            bucket["run_count"] += 1
+            if run.status == "passed":
+                bucket["passed_count"] += 1
+                mastered = bool(run.user_id) and any(
+                    state_by_user_objective.get((run.user_id, objective["id"]), {}).get("current_status") == "mastered"
+                    for objective in objective_rows
+                )
+                if not mastered:
+                    bucket["passed_without_mastery_count"] += 1
+            elif run.status in {"failed", "timeout", "error", "runner_busy"}:
+                bucket["failed_count"] += 1
+            bucket["runs"].append(self._hidden_run_payload(run))
+        rows = list(buckets.values())
+        rows.sort(key=lambda item: (-item["passed_without_mastery_count"], item["exercise_title"] or ""))
+        return rows
+
+    async def _objective_assignment_gaps(
+        self,
+        *,
+        objectives: dict[int, dict[str, Any]],
+        states: list[dict[str, Any]],
+        users: dict[str, _UserSummary],
+        at: datetime | None,
+    ) -> list[dict[str, Any]]:
+        now = at or datetime.now(timezone.utc)
+        state_by_objective: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        for state in states:
+            state_by_objective[state["objective_id"]].append(state)
+        rows = []
+        async with self._repo._conn.execute(
+            "SELECT id, slug, title, course_run_id, module_id, due_at FROM course_assignments"
+            " WHERE due_at IS NOT NULL ORDER BY due_at, slug"
+        ) as cur:
+            assignments = await cur.fetchall()
+        for assignment_id, slug, title, course_run_id, module_id, due_at in assignments:
+            due = self._parse_datetime(due_at)
+            if due is None or now <= due:
+                continue
+            linked_objectives = [
+                objective for objective in objectives.values()
+                if objective["course_run_id"] == course_run_id and objective["module_id"] == module_id
+            ]
+            for objective in linked_objectives:
+                gap_students = []
+                for state in state_by_objective.get(objective["id"], []):
+                    if state["current_status"] == "mastered":
+                        continue
+                    user = users.get(state["user_id"])
+                    gap_students.append(
+                        {
+                            "user_id": state["user_id"],
+                            "username": user.username if user else None,
+                            "preferred_name": user.preferred_name if user else None,
+                            "current_status": state["current_status"],
+                            "trend": state["trend"],
+                        }
+                    )
+                if gap_students:
+                    rows.append(
+                        {
+                            **self._objective_identity(objective),
+                            "assignment_id": assignment_id,
+                            "assignment_slug": slug,
+                            "assignment_title": title,
+                            "due_at": due_at,
+                            "date_gate": "after_due",
+                            "gap_student_count": len(gap_students),
+                            "students": gap_students,
+                        }
+                    )
+        return rows
+
+    async def _objectives_by_id(self) -> dict[int, dict[str, Any]]:
+        async with self._repo._conn.execute(
+            "SELECT id, course_run_id, module_id, slug, label, description, success_criteria"
+            " FROM course_objectives WHERE status = 'approved' ORDER BY slug"
+        ) as cur:
+            rows = await cur.fetchall()
+        return {
+            row[0]: {
+                "id": row[0],
+                "course_run_id": row[1],
+                "module_id": row[2],
+                "slug": row[3],
+                "label": row[4],
+                "description": row[5],
+                "success_criteria": row[6],
+            }
+            for row in rows
+        }
+
+    async def _objective_by_id(self, objective_id: int) -> dict[str, Any] | None:
+        return (await self._objectives_by_id()).get(objective_id)
+
+    async def _all_objective_states(self) -> list[dict[str, Any]]:
+        async with self._repo._conn.execute(
+            "SELECT user_id, course_run_id, objective_id, current_status, trend,"
+            " latest_evidence_event_id, mastered_at, regressed_at, updated_at"
+            " FROM student_objective_states ORDER BY objective_id, user_id"
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            {
+                "user_id": row[0],
+                "course_run_id": row[1],
+                "objective_id": row[2],
+                "current_status": row[3],
+                "trend": row[4],
+                "latest_evidence_event_id": row[5],
+                "mastered_at": row[6],
+                "regressed_at": row[7],
+                "updated_at": row[8],
+            }
+            for row in rows
+        ]
+
+    async def _evidence_events(
+        self,
+        *,
+        objective_id: int | None = None,
+        user_id: str | None = None,
+    ) -> list[LearningEvidenceEvent]:
+        if self._evidence_repo is None:
+            return []
+        return await self._evidence_repo.list_events(objective_id=objective_id, user_id=user_id)
+
+    async def _student_objective_state_rows(self, user_ids: set[str]) -> list[dict[str, Any]]:
+        if self._evidence_repo is None:
+            return []
+        objectives = await self._objectives_by_id()
+        states = await self._all_objective_states()
+        latest_ids = [state["latest_evidence_event_id"] for state in states if state["user_id"] in user_ids]
+        events = {event.id: event for event in await self._evidence_events() if event.id in latest_ids}
+        rows = []
+        for state in states:
+            if state["user_id"] not in user_ids:
+                continue
+            objective = objectives.get(state["objective_id"])
+            if objective is None:
+                continue
+            latest = events.get(state["latest_evidence_event_id"])
+            rows.append(
+                {
+                    **self._objective_identity(objective),
+                    "current_status": state["current_status"],
+                    "trend": state["trend"],
+                    "latest_evidence_event_id": state["latest_evidence_event_id"],
+                    "mastered_at": state["mastered_at"],
+                    "regressed_at": state["regressed_at"],
+                    "evidence_link": self._event_link(latest),
+                }
+            )
+        rows.sort(key=lambda item: (item["objective_slug"], item["current_status"]))
+        return rows
+
+    def _objective_identity(self, objective: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "objective_id": objective["id"],
+            "objective_slug": objective["slug"],
+            "objective_label": objective["label"],
+            "course_run_id": objective["course_run_id"],
+            "module_id": objective["module_id"],
+        }
+
+    def _learning_event_payload(self, event: LearningEvidenceEvent) -> dict[str, Any]:
+        return {
+            "id": event.id,
+            "event_uid": event.event_uid,
+            "user_id": event.user_id,
+            "course_run_id": event.course_run_id,
+            "objective_id": event.objective_id,
+            "exercise_id": event.exercise_id,
+            "conv_id": event.conv_id,
+            "session_id": event.session_id,
+            "status": event.status,
+            "evidence_kind": event.evidence_kind,
+            "evidence_excerpt": event.evidence_excerpt,
+            "interpretation": event.interpretation,
+            "confidence": event.confidence,
+            "source_json": event.source_json,
+            "created_at": event.created_at,
+            "evidence_link": self._event_link(event),
+        }
+
+    def _hidden_run_payload(self, run: Any) -> dict[str, Any]:
+        return {
+            "id": run.id,
+            "run_uid": run.run_uid,
+            "conv_id": run.conv_id,
+            "exercise_id": run.exercise_id,
+            "user_id": run.user_id,
+            "status": run.status,
+            "exit_code": run.exit_code,
+            "stdout": run.stdout,
+            "stderr": run.stderr,
+            "created_at": run.created_at,
+            "evidence_link": _evidence_link(run.conv_id, run.user_id or "", "transcript") if run.user_id else None,
+        }
+
+    def _state_payload(self, state: Any) -> dict[str, Any]:
+        return {
+            "user_id": state.user_id,
+            "course_run_id": state.course_run_id,
+            "objective_id": state.objective_id,
+            "current_status": state.current_status,
+            "trend": state.trend,
+            "latest_evidence_event_id": state.latest_evidence_event_id,
+            "mastered_at": state.mastered_at,
+            "regressed_at": state.regressed_at,
+            "updated_at": state.updated_at,
+        }
+
+    async def _assignment_gate_explanations(
+        self,
+        *,
+        objective: dict[str, Any],
+        user_id: str | None,
+        at: datetime | None,
+    ) -> list[dict[str, Any]]:
+        now = at or datetime.now(timezone.utc)
+        async with self._repo._conn.execute(
+            "SELECT slug, title, due_at FROM course_assignments"
+            " WHERE course_run_id = ? AND module_id IS ? ORDER BY slug",
+            (objective["course_run_id"], objective["module_id"]),
+        ) as cur:
+            rows = await cur.fetchall()
+        explanations = []
+        for slug, title, due_at in rows:
+            due = self._parse_datetime(due_at)
+            if due is None:
+                status = "no_due_date"
+            elif now > due:
+                status = "after_due"
+            else:
+                status = "before_due"
+            explanations.append(
+                {
+                    "assignment_slug": slug,
+                    "assignment_title": title,
+                    "objective_slug": objective["slug"],
+                    "user_id": user_id,
+                    "due_at": due_at,
+                    "date_gate": status,
+                }
+            )
+        return explanations
+
+    def _event_link(self, event: LearningEvidenceEvent | None) -> str | None:
+        if event is None or event.conv_id is None:
+            return None
+        return _evidence_link(event.conv_id, event.user_id, "transcript")
+
+    @staticmethod
+    def _parse_datetime(value: str | None) -> datetime | None:
+        if not value:
+            return None
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed
 
     @staticmethod
     def _count_concerns_by(concerns: list[ManagerConcern], attr: str) -> dict[str, int]:

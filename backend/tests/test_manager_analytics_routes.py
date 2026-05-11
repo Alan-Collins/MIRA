@@ -613,3 +613,251 @@ def test_hidden_test_runs_endpoint_returns_debug_artifacts(client: TestClient):
     assert data["runs"][0]["test_code"].startswith("assert split_words")
     assert data["runs"][0]["exit_code"] == 0
     assert data["runs"][0]["created_at"]
+
+
+def _seed_structured_objective_fixture(client: TestClient) -> dict[str, int]:
+    repo = client.app.state.repo
+    user_repo = client.app.state.user_repo
+    course_repo = client.app.state.course_repo
+    exercise_repo = client.app.state.exercise_repo
+    evidence_repo = client.app.state.evidence_repo
+    manager_repo = client.app.state.manager_analytics_repo
+    state_service = client.app.state.learning_state_service
+
+    async def _setup() -> dict[str, int]:
+        alice = await user_repo.create_user("objective-alice", "securepass12345", "user")
+        bob = await user_repo.create_user("objective-bob", "securepass12345", "user")
+        template = await course_repo.create_template(
+            template_uid="tmpl-structured",
+            slug="intro-python",
+            title="Intro Python",
+        )
+        run = await course_repo.create_run(
+            run_uid="run-structured",
+            template_id=template.id,
+            slug="intro-python-spring-2027",
+            title="Intro Python Spring 2027",
+        )
+        module = await course_repo.create_module(
+            module_uid="mod-tuples",
+            course_run_id=run.id,
+            slug="week-03",
+            title="Week 03",
+        )
+        objective = await course_repo.create_objective(
+            objective_uid="obj-tuple-mutability",
+            course_run_id=run.id,
+            module_id=module.id,
+            slug="tuple-mutability",
+            label="Tuple mutability",
+            description="Distinguish mutable and immutable sequence types.",
+            success_criteria='["Explains tuples are immutable"]',
+        )
+        exercise = await exercise_repo.create(
+            kind="pair_coding",
+            title="Tuple Sorter",
+            slug="tuple-sorter",
+            course_run_id=run.id,
+            module_id=module.id,
+            objective_ids_json='["tuple-mutability"]',
+            completion_criteria="Return sorted tuple data.",
+            hidden_tests='assert normalize((2, 1)) == (1, 2)',
+            hidden_test_language="python",
+        )
+        await course_repo.create_assignment(
+            assignment_uid="assign-tuples",
+            course_run_id=run.id,
+            module_id=module.id,
+            slug="tuple-homework",
+            title="Tuple Homework",
+            prompt_body="Explain tuple immutability.",
+            release_at="2027-02-01T00:00:00+00:00",
+            due_at="2027-02-10T00:00:00+00:00",
+        )
+
+        await repo.ensure_session("pair-structured-a1", kind="pair_coder", user_id=str(alice.id))
+        await repo.set_session_exercise("pair-structured-a1", exercise.id)
+        await repo.ensure_session("pair-structured-a2", kind="pair_coder", user_id=str(alice.id))
+        await repo.set_session_exercise("pair-structured-a2", exercise.id)
+        await repo.ensure_session("pair-structured-b1", kind="pair_coder", user_id=str(bob.id))
+        await repo.set_session_exercise("pair-structured-b1", exercise.id)
+
+        await manager_repo.upsert_session_insight(
+            conv_id="pair-structured-a1",
+            user_id=str(alice.id),
+            session_kind="pair_coder",
+            exercise_id=exercise.id,
+            summary_text="Completed functionally but with a misconception.",
+            exercise_outcome={"status": "completed"},
+            effectiveness={"rating": "mixed"},
+            difficulty_topics=[{"topic": "Tuples are immutable"}],
+            concerns=[],
+            engagement_signals={},
+        )
+        await manager_repo.upsert_session_insight(
+            conv_id="pair-structured-b1",
+            user_id=str(bob.id),
+            session_kind="pair_coder",
+            exercise_id=exercise.id,
+            summary_text="Completed with mastery evidence.",
+            exercise_outcome={"status": "completed"},
+            effectiveness={"rating": "effective"},
+            difficulty_topics=[{"topic": "tuple mutation"}],
+            concerns=[],
+            engagement_signals={},
+        )
+
+        await evidence_repo.create_hidden_test_run(
+            run_uid="htr-pass-a1",
+            conv_id="pair-structured-a1",
+            exercise_id=exercise.id,
+            user_id=str(alice.id),
+            code_snapshot="def normalize(value): return tuple(sorted(value))",
+            test_code="assert normalize((2, 1)) == (1, 2)",
+            exit_code=0,
+            status="passed",
+        )
+        await evidence_repo.append_event(
+            event_uid="ev-alice-mastered",
+            user_id=str(alice.id),
+            course_run_id=run.id,
+            objective_id=objective.id,
+            exercise_id=exercise.id,
+            conv_id="pair-structured-a1",
+            session_id="alice-session-1",
+            status="mastered",
+            evidence_kind="student_explanation",
+            evidence_excerpt="A tuple cannot be changed in place.",
+            interpretation="Student correctly explained immutability.",
+            confidence="high",
+            source_json={"message_index": 2},
+        )
+        await evidence_repo.append_event(
+            event_uid="ev-alice-regressed",
+            user_id=str(alice.id),
+            course_run_id=run.id,
+            objective_id=objective.id,
+            exercise_id=exercise.id,
+            conv_id="pair-structured-a2",
+            session_id="alice-session-2",
+            status="misconception",
+            evidence_kind="student_statement",
+            evidence_excerpt="We can append to the tuple later.",
+            interpretation="Student contradicted prior mastery.",
+            confidence="high",
+            source_json={"message_index": 4},
+        )
+        await evidence_repo.append_event(
+            event_uid="ev-bob-mastered",
+            user_id=str(bob.id),
+            course_run_id=run.id,
+            objective_id=objective.id,
+            exercise_id=exercise.id,
+            conv_id="pair-structured-b1",
+            session_id="bob-session-1",
+            status="mastered",
+            evidence_kind="student_explanation",
+            evidence_excerpt="Tuples are immutable, lists are mutable.",
+            interpretation="Student contrasted tuples and lists correctly.",
+            confidence="high",
+            source_json={"message_index": 3},
+        )
+        await state_service.derive_for_student(user_id=str(alice.id), course_run_id=run.id)
+        await state_service.derive_for_student(user_id=str(bob.id), course_run_id=run.id)
+        return {
+            "run_id": run.id,
+            "objective_id": objective.id,
+            "exercise_id": exercise.id,
+            "alice_id": alice.id,
+            "bob_id": bob.id,
+        }
+
+    return asyncio.run(_setup())
+
+
+def test_overview_returns_objective_structured_analytics_with_evidence_links(client: TestClient):
+    token = _manager_token(client)
+    ids = _seed_structured_objective_fixture(client)
+
+    resp = client.get("/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"})
+
+    assert resp.status_code == 200
+    data = resp.json()
+    objective = data["objectives"]["status_by_student"][0]
+    assert objective["objective_id"] == ids["objective_id"]
+    assert objective["objective_slug"] == "tuple-mutability"
+    assert objective["user_id"] == str(ids["alice_id"])
+    assert objective["current_status"] == "misconception"
+    assert objective["trend"] == "regression"
+    assert objective["evidence_events"][0]["event_uid"] == "ev-alice-regressed"
+    assert objective["evidence_link"] == (
+        f"mira://evidence?conv_id=pair-structured-a2&user_id={ids['alice_id']}&tab=transcript"
+    )
+
+    distribution = data["objectives"]["mastery_distribution"][0]
+    assert distribution["objective_slug"] == "tuple-mutability"
+    assert distribution["mastered_count"] == 1
+    assert distribution["misconception_count"] == 1
+
+    misconception = data["objectives"]["misconception_frequency"][0]
+    assert misconception["objective_slug"] == "tuple-mutability"
+    assert misconception["event_count"] == 1
+
+
+def test_structured_analytics_keep_completion_hidden_tests_and_mastery_separate(client: TestClient):
+    token = _manager_token(client)
+    ids = _seed_structured_objective_fixture(client)
+
+    resp = client.get("/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"})
+
+    assert resp.status_code == 200
+    data = resp.json()
+    exercise_row = data["objectives"]["exercise_completion_vs_mastery"][0]
+    assert exercise_row["exercise_id"] == ids["exercise_id"]
+    assert exercise_row["completed_count"] == 2
+    assert exercise_row["mastered_student_count"] == 1
+    assert exercise_row["students_completed_without_mastery"][0]["user_id"] == str(ids["alice_id"])
+
+    hidden_row = data["objectives"]["hidden_test_results"][0]
+    assert hidden_row["exercise_id"] == ids["exercise_id"]
+    assert hidden_row["passed_count"] == 1
+    assert hidden_row["passed_without_mastery_count"] == 1
+
+
+def test_assignment_gaps_respect_due_date_gate(client: TestClient):
+    token = _manager_token(client)
+    _seed_structured_objective_fixture(client)
+
+    before_due = client.get(
+        "/manager/analytics/overview?at=2027-02-09T00:00:00+00:00",
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    after_due = client.get(
+        "/manager/analytics/overview?at=2027-02-11T00:00:00+00:00",
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+
+    assert before_due["objectives"]["assignment_gaps"] == []
+    assert after_due["objectives"]["assignment_gaps"][0]["assignment_slug"] == "tuple-homework"
+    assert after_due["objectives"]["assignment_gaps"][0]["objective_slug"] == "tuple-mutability"
+
+
+def test_objective_debug_endpoint_returns_row_sources(client: TestClient):
+    token = _manager_token(client)
+    ids = _seed_structured_objective_fixture(client)
+
+    resp = client.get(
+        f"/manager/analytics/debug/objectives/{ids['objective_id']}?user_id={ids['alice_id']}&exercise_id={ids['exercise_id']}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["objective"]["slug"] == "tuple-mutability"
+    assert data["state"]["trend"] == "regression"
+    assert [event["event_uid"] for event in data["evidence_events"]] == [
+        "ev-alice-mastered",
+        "ev-alice-regressed",
+    ]
+    assert data["hidden_test_runs"][0]["status"] == "passed"
+    assert data["assignment_gate_explanations"][0]["assignment_slug"] == "tuple-homework"
