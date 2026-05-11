@@ -9,7 +9,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from mira.execution.types import RunResult
+from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.manager_analytics_repository import ManagerConcernFlagInput
+from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 
 
 class FakeRunner:
@@ -57,6 +59,66 @@ def _user_token(client: TestClient) -> str:
     return client.post(
         "/auth/login", json={"username": "regular", "password": "securepass12345"}
     ).json()["token"]
+
+
+def test_extraction_debug_endpoint_returns_audit_and_events(client: TestClient) -> None:
+    token = _manager_token(client)
+
+    async def _setup() -> None:
+        repo = client.app.state.repo
+        await repo.ensure_session("pair-debug-1", kind="pair_coder", user_id="alice")
+        await repo.append_message("pair-debug-1", "user", "I think tuples are mutable.")
+        audit = await PipelineAuditRepository(repo._conn).create_log(
+            audit_uid="aud-debug",
+            pipeline_name="learning_evidence_extraction",
+            status="succeeded",
+            entity_type="session",
+            entity_id="pair-debug-1",
+            conv_id="pair-debug-1",
+            user_id="alice",
+            rendered_prompt="prompt text",
+            input_json={"transcript": "HUMAN USER: I think tuples are mutable."},
+            output_config_json={"format": {"type": "json_schema"}},
+            raw_output='{"ok": true}',
+            parsed_output_json={"ok": True},
+        )
+        await EvidenceRepository(repo._conn).append_event(
+            event_uid="ev-debug",
+            user_id="alice",
+            course_run_id=None,
+            objective_id=None,
+            exercise_id=None,
+            conv_id="pair-debug-1",
+            session_id="alice_pair_1",
+            status="misconception",
+            evidence_kind="student_statement",
+            evidence_excerpt="I think tuples are mutable.",
+            interpretation="Student described tuples as mutable.",
+            confidence="high",
+            source_json={"audit_log_id": audit.id, "objective_slug": "tuple-mutability"},
+        )
+        await client.app.state.profile_repo.save_session_summary(
+            conv_id="pair-debug-1",
+            user_id="alice",
+            persona_name="pair_coder",
+            session_id="alice_pair_1",
+            summary_text="# Learning Evidence Debug Summary",
+        )
+
+    asyncio.run(_setup())
+
+    resp = client.get(
+        "/manager/analytics/evidence/pair-debug-1/extraction-debug",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["transcript"] == "HUMAN USER: I think tuples are mutable."
+    assert payload["rendered_prompt"] == "prompt text"
+    assert payload["parsed_output"] == {"ok": True}
+    assert payload["evidence_events"][0]["event_uid"] == "ev-debug"
+    assert payload["rendered_markdown_debug_summary"].startswith("# Learning Evidence")
 
 
 def _seed_manager_analytics_fixture(client: TestClient) -> dict[str, int]:

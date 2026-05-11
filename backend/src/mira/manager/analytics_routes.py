@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_role
 from ..auth.models import User
+from ..summarization.summarizer import LEARNING_EVIDENCE_PIPELINE_NAME
 from .analytics_service import ManagerAnalyticsService
 
 router = APIRouter(prefix="/manager/analytics")
@@ -18,6 +19,50 @@ class EvidenceRunCodeRequest(BaseModel):
 
 def _service(request: Request) -> ManagerAnalyticsService:
     return request.app.state.manager_analytics_service
+
+
+def _event_payload(event) -> dict:
+    return {
+        "id": event.id,
+        "event_uid": event.event_uid,
+        "user_id": event.user_id,
+        "course_run_id": event.course_run_id,
+        "objective_id": event.objective_id,
+        "exercise_id": event.exercise_id,
+        "conv_id": event.conv_id,
+        "session_id": event.session_id,
+        "status": event.status,
+        "evidence_kind": event.evidence_kind,
+        "evidence_excerpt": event.evidence_excerpt,
+        "interpretation": event.interpretation,
+        "confidence": event.confidence,
+        "source_json": event.source_json,
+        "created_at": event.created_at,
+    }
+
+
+def _audit_payload(log) -> dict:
+    return {
+        "id": log.id,
+        "audit_uid": log.audit_uid,
+        "pipeline_name": log.pipeline_name,
+        "entity_type": log.entity_type,
+        "entity_id": log.entity_id,
+        "conv_id": log.conv_id,
+        "user_id": log.user_id,
+        "model": log.model,
+        "label": log.label,
+        "rendered_prompt": log.rendered_prompt,
+        "input_json": log.input_json,
+        "output_config_json": log.output_config_json,
+        "raw_output": log.raw_output,
+        "parsed_output_json": log.parsed_output_json,
+        "validation_error": log.validation_error,
+        "screener_result_json": log.screener_result_json,
+        "status": log.status,
+        "duration_ms": log.duration_ms,
+        "created_at": log.created_at,
+    }
 
 
 @router.get("/overview")
@@ -111,3 +156,37 @@ async def get_hidden_test_runs(
     _user: User = Depends(require_role("manager")),
 ) -> dict:
     return await _service(request).get_hidden_test_runs(conv_id)
+
+
+@router.get("/evidence/{conv_id}/extraction-debug")
+async def get_extraction_debug(
+    conv_id: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    audit_repo = request.app.state.pipeline_audit_repo
+    evidence_repo = request.app.state.evidence_repo
+    profile_repo = request.app.state.profile_repo
+    logs = await audit_repo.list_logs(
+        pipeline_name=LEARNING_EVIDENCE_PIPELINE_NAME,
+        conv_id=conv_id,
+    )
+    events = await evidence_repo.list_events(conv_id=conv_id)
+    async with profile_repo._conn.execute(
+        "SELECT summary_text FROM session_summaries WHERE conv_id = ? ORDER BY id DESC LIMIT 1",
+        (conv_id,),
+    ) as cur:
+        row = await cur.fetchone()
+    latest = logs[-1] if logs else None
+    return {
+        "conv_id": conv_id,
+        "transcript": latest.input_json.get("transcript") if latest and latest.input_json else None,
+        "extraction_context": latest.input_json if latest else None,
+        "rendered_prompt": latest.rendered_prompt if latest else None,
+        "raw_output": latest.raw_output if latest else None,
+        "parsed_output": latest.parsed_output_json if latest else None,
+        "validation_errors": latest.validation_error if latest else None,
+        "audit_logs": [_audit_payload(log) for log in logs],
+        "evidence_events": [_event_payload(event) for event in events],
+        "rendered_markdown_debug_summary": row[0] if row is not None else None,
+    }

@@ -15,6 +15,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id             TEXT,
     created_at          TEXT NOT NULL,
     conversation_title  TEXT,
+    code_snapshot_language TEXT,
+    code_snapshot_content TEXT,
+    exercise_id         INTEGER,
+    archived            INTEGER DEFAULT 0,
+    archive_reason      TEXT,
     pipeline_status     TEXT,
     FOREIGN KEY (parent_conv_id) REFERENCES sessions(conv_id)
 );
@@ -42,7 +47,15 @@ CREATE TABLE IF NOT EXISTS exercises (
     hidden_tests   TEXT,
     hidden_test_language TEXT,
     created_at     TEXT NOT NULL,
-    updated_at     TEXT NOT NULL
+    updated_at     TEXT NOT NULL,
+    mode           TEXT,
+    focus          TEXT,
+    starter_code   TEXT,
+    starter_code_language TEXT,
+    allow_student_reset INTEGER DEFAULT 1,
+    persona_names  TEXT,
+    created_by_user_id TEXT,
+    target_user_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS course_templates (
@@ -254,6 +267,7 @@ CREATE TABLE IF NOT EXISTS messages (
     role     TEXT NOT NULL,
     content  TEXT NOT NULL,
     ts       TEXT NOT NULL,
+    hidden   INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (conv_id) REFERENCES sessions(conv_id)
 );
 

@@ -151,13 +151,22 @@ class PipelineAuditRepository:
             row = await cur.fetchone()
         return _row_to_log(row) if row is not None else None
 
-    async def list_logs(self, *, pipeline_name: str | None = None) -> list[PipelineAuditLog]:
-        if pipeline_name is None:
-            sql = f"SELECT {_COLS} FROM pipeline_audit_logs ORDER BY created_at, id"
-            params = ()
-        else:
-            sql = f"SELECT {_COLS} FROM pipeline_audit_logs WHERE pipeline_name = ? ORDER BY created_at, id"
-            params = (pipeline_name,)
+    async def list_logs(
+        self,
+        *,
+        pipeline_name: str | None = None,
+        conv_id: str | None = None,
+    ) -> list[PipelineAuditLog]:
+        clauses = []
+        params = []
+        if pipeline_name is not None:
+            clauses.append("pipeline_name = ?")
+            params.append(pipeline_name)
+        if conv_id is not None:
+            clauses.append("conv_id = ?")
+            params.append(conv_id)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"SELECT {_COLS} FROM pipeline_audit_logs{where} ORDER BY created_at, id"
         async with self._conn.execute(sql, params) as cur:
             rows = await cur.fetchall()
         return [_row_to_log(row) for row in rows]

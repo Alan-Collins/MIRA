@@ -96,14 +96,22 @@ _UNIFIED = (
 
 _SCREEN_SAFE = '{"is_safe": true}'
 
-async def test_run_pipeline_mentor_standalone_uses_summarize_mentor_template(
+async def test_summarize_session_mentor_standalone_uses_summarize_mentor_template(
     make_summarizer,
 ) -> None:
-    """run_pipeline for mentor_standalone loads summarize_mentor_session.md."""
-    summarizer, llm = make_summarizer([_SUPERVISOR_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
+    """mentor_standalone can still render the mentor debug-summary template directly."""
+    summarizer, llm = make_summarizer([_SUPERVISOR_SUMMARY])
 
-    await summarizer.run_pipeline(
-        "mentor-standalone-1", "alice", "mentor_standalone", _MESSAGES
+    await summarizer.summarize_session(
+        messages=_MESSAGES,
+        persona_name="mentor_standalone",
+        session_id="alice_mentor_standalone_1",
+        scenario_description=(
+            "The HUMAN USER is a student receiving mentorship and guidance. "
+            "The AI PERSONA is a genuine academic mentor — not playing a pedagogical "
+            "role and not introducing deliberate errors."
+        ),
+        template_name="summarize_mentor_session",
     )
 
     # [SUPERVISOR_EXERCISE:] only appears in the mentor template, not summarize_session.md
@@ -115,14 +123,17 @@ async def test_run_pipeline_mentor_standalone_uses_summarize_mentor_template(
 # ---------------------------------------------------------------------------
 
 
-async def test_run_pipeline_mentor_standalone_no_persona_error_in_summary_prompt(
+async def test_summarize_mentor_session_no_persona_error_in_summary_prompt(
     make_summarizer,
 ) -> None:
     """summarize_mentor_session.md must not contain [PERSONA_ERROR] instructions."""
-    summarizer, llm = make_summarizer([_SUPERVISOR_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
+    summarizer, llm = make_summarizer([_SUPERVISOR_SUMMARY])
 
-    await summarizer.run_pipeline(
-        "mentor-standalone-1", "alice", "mentor_standalone", _MESSAGES
+    await summarizer.summarize_session(
+        messages=_MESSAGES,
+        persona_name="mentor_standalone",
+        session_id="alice_mentor_standalone_1",
+        template_name="summarize_mentor_session",
     )
 
     assert "[PERSONA_ERROR]" not in llm.calls[0]
@@ -133,14 +144,22 @@ async def test_run_pipeline_mentor_standalone_no_persona_error_in_summary_prompt
 # ---------------------------------------------------------------------------
 
 
-async def test_run_pipeline_mentor_standalone_scenario_description_no_deliberate_errors(
+async def test_summarize_mentor_session_scenario_description_no_deliberate_errors(
     make_summarizer,
 ) -> None:
     """Mentor scenario description must state there are no deliberate errors."""
-    summarizer, llm = make_summarizer([_SUPERVISOR_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
+    summarizer, llm = make_summarizer([_SUPERVISOR_SUMMARY])
 
-    await summarizer.run_pipeline(
-        "mentor-standalone-1", "alice", "mentor_standalone", _MESSAGES
+    await summarizer.summarize_session(
+        messages=_MESSAGES,
+        persona_name="mentor_standalone",
+        session_id="alice_mentor_standalone_1",
+        scenario_description=(
+            "The HUMAN USER is a student receiving mentorship and guidance. "
+            "The AI PERSONA is a genuine academic mentor — not playing a pedagogical "
+            "role and not introducing deliberate errors."
+        ),
+        template_name="summarize_mentor_session",
     )
 
     assert "not introducing deliberate errors" in llm.calls[0].lower()
@@ -151,29 +170,23 @@ async def test_run_pipeline_mentor_standalone_scenario_description_no_deliberate
 # ---------------------------------------------------------------------------
 
 
-async def test_run_pipeline_mentor_standalone_uses_merge_mentor_template(
+async def test_merge_persona_profile_can_use_merge_mentor_template(
     make_summarizer, repo: ProfileRepository
 ) -> None:
-    """Second mentor_standalone session uses merge_mentor template (not merge_persona)."""
-    await repo.upsert_profile("alice", "mentor_standalone", _SUPERVISOR_SUMMARY)
-    await repo.save_session_summary(
-        conv_id="mentor-standalone-1",
-        user_id="alice",
+    """The legacy mentor merge renderer remains available for derived/debug Markdown."""
+    summarizer, llm = make_summarizer([_MERGED_SUPERVISOR])
+
+    await summarizer.merge_persona_profile(
         persona_name="mentor_standalone",
-        session_id="alice_mentor_standalone_1",
-        summary_text=_SUPERVISOR_SUMMARY,
+        existing_profile=_SUPERVISOR_SUMMARY,
+        new_session_summary=_SUPERVISOR_SUMMARY,
+        earliest_session_id="alice_mentor_standalone_1",
+        most_recent_session_id="alice_mentor_standalone_2",
+        new_session_id="alice_mentor_standalone_2",
+        template_name="merge_mentor",
     )
 
-    summarizer, llm = make_summarizer(
-        [_SUPERVISOR_SUMMARY, _MERGED_SUPERVISOR, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE]
-    )
-
-    await summarizer.run_pipeline(
-        "mentor-standalone-2", "alice", "mentor_standalone", _MESSAGES
-    )
-
-    # Second LLM call is the persona merge — must come from merge_mentor.md
-    assert "[FOLLOW_UP]" in llm.calls[1]
+    assert "[FOLLOW_UP]" in llm.calls[0]
 
 
 # ---------------------------------------------------------------------------

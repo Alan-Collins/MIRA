@@ -106,6 +106,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         manager_analytics_repo=manager_analytics_repo,
         manager_profile_service=manager_profile_service,
         evidence_repo=evidence_repo,
+        exercise_repo=exercise_repo,
+        course_repo=course_repo,
+        audit_repo=pipeline_audit_repo,
+        model=settings.model,
     )
 
     try:

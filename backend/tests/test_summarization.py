@@ -10,6 +10,10 @@ import pytest
 from mira.storage.profile_repository import ProfileRepository
 from mira.storage.sqlite import SCHEMA_PATH
 from mira.storage.base import Message
+from mira.storage.course_repository import CourseRepository
+from mira.storage.evidence_repository import EvidenceRepository
+from mira.storage.exercise_repository import ExerciseRepository
+from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 from mira.summarization.summarizer import Summarizer
 
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
@@ -44,10 +48,10 @@ class MockLLM:
     def __init__(self, responses: list[str]) -> None:
         self._responses = list(responses)
         self._index = 0
-        self.calls: list[str] = []  # system prompts received
+        self.calls: list[dict] = []
 
     async def complete(self, *, system: str, messages: list, **kwargs) -> str:
-        self.calls.append(system)
+        self.calls.append({"system": system, "messages": messages, "kwargs": kwargs})
         response = self._responses[self._index]
         self._index += 1
         return response
@@ -145,10 +149,19 @@ async def test_get_all_persona_profiles_empty_when_none(repo: ProfileRepository)
 
 
 @pytest.fixture
-def make_summarizer(repo: ProfileRepository):
-    def _factory(responses: list[str]) -> tuple[Summarizer, MockLLM]:
+def make_summarizer(repo: ProfileRepository, conn):
+    def _factory(responses: list[str], *, full: bool = False) -> tuple[Summarizer, MockLLM]:
         llm = MockLLM(responses)
-        s = Summarizer(llm=llm, profile_repo=repo, prompts_dir=PROMPTS_DIR)
+        kwargs = {}
+        if full:
+            kwargs = {
+                "evidence_repo": EvidenceRepository(conn),
+                "exercise_repo": ExerciseRepository(conn),
+                "course_repo": CourseRepository(conn),
+                "audit_repo": PipelineAuditRepository(conn),
+                "model": "test-model",
+            }
+        s = Summarizer(llm=llm, profile_repo=repo, prompts_dir=PROMPTS_DIR, **kwargs)
         return s, llm
     return _factory
 
@@ -161,98 +174,143 @@ _MESSAGES = [
 _SESSION_SUMMARY = "CONCEPT MAP\nrecursion: [MASTERED]"
 _MERGED_PERSONA = "CONCEPT MAP\nrecursion: [MASTERED]\nsorting: [MASTERED]"
 _UNIFIED = "CONCEPT MAP\nrecursion: [MASTERED] (unified)"
+_EVIDENCE_RESPONSE = (
+    '{"exercise_outcome":{"status":"completed","rationale":"Hidden tests passed and the task was finished."},'
+    '"objective_evidence":[{"objective_slug":"recursion-base-case","status":"partial",'
+    '"evidence_kind":"student_statement","evidence_excerpt":"I think I can trace it now.",'
+    '"interpretation":"Student showed some uptake but did not fully explain the base case.",'
+    '"confidence":"medium"}],"freeform_observations":[],"anchors":[],"open_threads":[]}'
+)
 
 
 _SCREEN_SAFE = '{"is_safe": true}'
 
-async def test_run_pipeline_first_session_stores_summary_as_profile(
-    make_summarizer, repo: ProfileRepository
-) -> None:
-    """First session: no merge needed — session summary becomes the profile."""
-    summarizer, _ = make_summarizer([_SESSION_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
 
-    await summarizer.run_pipeline("conv-1", "alice", "TA", _MESSAGES)
-
-    assert await repo.get_profile("alice", "TA") == _SESSION_SUMMARY
-    assert await repo.get_profile("alice", "unified") == _UNIFIED
-
-
-async def test_run_pipeline_first_session_makes_four_llm_calls(
-    make_summarizer,
-) -> None:
-    """First session: summarize + screen(persona) + unified merge + screen(unified)."""
-    summarizer, llm = make_summarizer([_SESSION_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
-
-    await summarizer.run_pipeline("conv-1", "alice", "TA", _MESSAGES)
-
-    assert len(llm.calls) == 4
-
-
-async def test_run_pipeline_second_session_calls_persona_merge(
-    make_summarizer, repo: ProfileRepository, conn
-) -> None:
-    """Second session: summarize + persona merge + screen(persona) + unified merge + screen(unified)."""
+async def _seed_evidence_exercise(conn) -> int:
+    course_repo = CourseRepository(conn)
+    run = await course_repo.create_run(
+        run_uid="run_1",
+        template_id=None,
+        slug="intro-python",
+        title="Intro Python",
+    )
+    module = await course_repo.create_module(
+        module_uid="mod_1",
+        course_run_id=run.id,
+        slug="recursion",
+        title="Recursion",
+    )
+    await course_repo.create_material(
+        material_uid="mat_1",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug="recursion-notes",
+        title="Recursion Notes",
+        content_type="markdown",
+        body="Base cases stop recursive calls.",
+    )
+    await course_repo.create_objective(
+        objective_uid="obj_1",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug="recursion-base-case",
+        label="Reason about recursion base cases",
+        success_criteria="Student explains why a base case stops recursion.",
+    )
+    exercise = await ExerciseRepository(conn).create(
+        kind="pair_coding",
+        title="Trace recursion",
+        course_run_id=run.id,
+        module_id=module.id,
+        objective_ids_json='["recursion-base-case"]',
+        objective_success_criteria_json='{"recursion-base-case":["Explain the base case."]}',
+        completion_criteria="Implement the function and explain the base case.",
+        hidden_tests="assert f(0) == 0",
+        hidden_test_language="python",
+        starter_code="def f(n):\n    return n\n",
+        starter_code_language="python",
+    )
     await conn.execute(
-        "INSERT INTO sessions (conv_id, kind, created_at) VALUES ('conv-2', 'ta', '2024-01-01T00:00:00')"
+        "UPDATE sessions SET exercise_id = ?, code_snapshot_language = 'python',"
+        " code_snapshot_content = 'def f(n):\\n    return n\\n' WHERE conv_id = 'conv-1'",
+        (exercise.id,),
     )
     await conn.commit()
+    return exercise.id
 
-    # Seed an existing profile for the first session.
-    await repo.upsert_profile("alice", "TA", _SESSION_SUMMARY)
-    await repo.save_session_summary(
-        conv_id="conv-1", user_id="alice", persona_name="TA",
-        session_id="alice_TA_1", summary_text=_SESSION_SUMMARY,
-    )
-
-    summarizer, llm = make_summarizer(
-        [_SESSION_SUMMARY, _MERGED_PERSONA, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE]
-    )
-
-    await summarizer.run_pipeline("conv-2", "alice", "TA", _MESSAGES)
-
-    assert len(llm.calls) == 5
-    assert await repo.get_profile("alice", "TA") == _MERGED_PERSONA
-    assert await repo.get_profile("alice", "unified") == _UNIFIED
-
-
-async def test_run_pipeline_saves_session_summary(
-    make_summarizer, repo: ProfileRepository
-) -> None:
-    summarizer, _ = make_summarizer([_SESSION_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
-
-    await summarizer.run_pipeline("conv-1", "alice", "TA", _MESSAGES)
-
-    count = await repo.count_persona_sessions("alice", "TA")
-    assert count == 1
-
-
-async def test_run_pipeline_session_id_increments_per_user_persona(
+async def test_run_pipeline_writes_structured_evidence_and_debug_summary(
     make_summarizer, repo: ProfileRepository, conn
 ) -> None:
-    """Session IDs use 1-based count: alice_TA_1, alice_TA_2, …"""
-    await conn.execute(
-        "INSERT INTO sessions (conv_id, kind, created_at) VALUES ('conv-2', 'ta', '2024-01-01T00:00:00')"
+    await _seed_evidence_exercise(conn)
+    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    assert len(events) == 1
+    assert events[0].status == "partial"
+    assert events[0].evidence_kind == "student_statement"
+    assert events[0].objective_id is not None
+    assert events[0].source_json["objective_slug"] == "recursion-base-case"
+    assert await repo.get_profile("alice", "pair_coder") is None
+    assert await repo.count_persona_sessions("alice", "pair_coder") == 1
+    assert "output_config" in llm.calls[0]["kwargs"]
+    assert llm.calls[0]["kwargs"]["label"] == "learning_evidence_extraction"
+
+
+async def test_run_pipeline_audit_log_written_on_success(make_summarizer, conn) -> None:
+    await _seed_evidence_exercise(conn)
+    summarizer, _ = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    logs = await PipelineAuditRepository(conn).list_logs(
+        pipeline_name="learning_evidence_extraction",
+        conv_id="conv-1",
     )
-    await conn.commit()
-
-    s1, _ = make_summarizer([_SESSION_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
-    await s1.run_pipeline("conv-1", "alice", "TA", _MESSAGES)
-
-    s2, _ = make_summarizer([_SESSION_SUMMARY, _MERGED_PERSONA, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
-    await s2.run_pipeline("conv-2", "alice", "TA", _MESSAGES)
-
-    assert await repo.count_persona_sessions("alice", "TA") == 2
+    assert len(logs) == 1
+    assert logs[0].status == "succeeded"
+    assert logs[0].raw_output == _EVIDENCE_RESPONSE
+    assert logs[0].input_json["completion_criteria"] == "Implement the function and explain the base case."
+    assert logs[0].input_json["code_snapshot"]["content"].startswith("def f")
+    assert logs[0].output_config_json is not None
 
 
-async def test_run_pipeline_summarize_system_prompt_contains_persona_name(
-    make_summarizer,
-) -> None:
-    summarizer, llm = make_summarizer([_SESSION_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
+async def test_run_pipeline_audit_log_written_on_invalid_output(make_summarizer, conn) -> None:
+    await _seed_evidence_exercise(conn)
+    summarizer, _ = make_summarizer(['{"objective_evidence": []}'], full=True)
 
-    await summarizer.run_pipeline("conv-1", "alice", "TA", _MESSAGES)
+    with pytest.raises(ValueError):
+        await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
 
-    # The first LLM call is summarize_session — its system prompt must mention persona.
-    assert "TA" in llm.calls[0]
+    logs = await PipelineAuditRepository(conn).list_logs(
+        pipeline_name="learning_evidence_extraction",
+        conv_id="conv-1",
+    )
+    assert len(logs) == 1
+    assert logs[0].status == "failed"
+    assert "validation failed" in logs[0].validation_error
+
+
+async def test_run_pipeline_appends_evidence_on_rerun(make_summarizer, conn) -> None:
+    await _seed_evidence_exercise(conn)
+    summarizer, _ = make_summarizer([_EVIDENCE_RESPONSE, _EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    assert len(events) == 2
+    assert events[0].event_uid != events[1].event_uid
+
+
+async def test_run_pipeline_includes_scenario_description(make_summarizer, conn) -> None:
+    await _seed_evidence_exercise(conn)
+    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "student", _MESSAGES)
+
+    assert "teaching assistant" in llm.calls[0]["system"].lower()
 
 
 async def test_format_transcript_produces_role_colon_content() -> None:
@@ -262,29 +320,6 @@ async def test_format_transcript_produces_role_colon_content() -> None:
     ]
     result = Summarizer._format_transcript(msgs)
     assert result == "HUMAN USER: hello\n\nAI PERSONA: hi"
-
-
-async def test_run_pipeline_student_persona_includes_scenario_description(
-    make_summarizer,
-) -> None:
-    """run_pipeline for the 'student' persona passes a student-specific scenario description."""
-    summarizer, llm = make_summarizer([_SESSION_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
-
-    await summarizer.run_pipeline("conv-1", "alice", "student", _MESSAGES)
-
-    # First LLM call is the summarize_session system prompt.
-    assert "teaching assistant" in llm.calls[0].lower()
-
-
-async def test_run_pipeline_unknown_persona_uses_default_scenario_description(
-    make_summarizer,
-) -> None:
-    """Unknown persona names fall back to the default scenario description."""
-    summarizer, llm = make_summarizer([_SESSION_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE])
-
-    await summarizer.run_pipeline("conv-1", "alice", "unknown_persona", _MESSAGES)
-
-    assert "HUMAN USER is the student" in llm.calls[0]
 
 
 async def test_summarize_session_contains_marker_in_system_prompt(
@@ -297,7 +332,7 @@ async def test_summarize_session_contains_marker_in_system_prompt(
         messages=_MESSAGES, persona_name="TA", session_id="alice_TA_1"
     )
 
-    assert "[MASTERED]" in llm.calls[0]
+    assert "[MASTERED]" in llm.calls[0]["system"]
 
 
 async def test_merge_unified_profile_contains_persona_error_marker_docs(
@@ -310,7 +345,7 @@ async def test_merge_unified_profile_contains_persona_error_marker_docs(
         persona_profiles={"TA": "[MASTERED] recursion"}
     )
 
-    assert "[PERSONA_ERROR]" in llm.calls[0]
+    assert "[PERSONA_ERROR]" in llm.calls[0]["system"]
 
 
 # ---------------------------------------------------------------------------
@@ -344,29 +379,3 @@ async def test_screen_profile_llm_error_fails_open(repo: ProfileRepository) -> N
     s = Summarizer(llm=ErrorLLM(), profile_repo=repo, prompts_dir=PROMPTS_DIR)
     result = await s._screen_profile("some profile text")
     assert result is True
-
-
-async def test_unsafe_profile_not_persisted(
-    make_summarizer, repo: ProfileRepository
-) -> None:
-    """When _screen_profile returns False for the persona profile, upsert_profile is not called."""
-    # First session: summarize → session_summary, then screen → false → no persona profile saved.
-    # With no persona profile saved, get_all_persona_profiles returns {} → no unified merge.
-    upsert_calls: list[tuple[str, str, str]] = []
-    original_upsert = repo.upsert_profile
-
-    async def spy_upsert(user_id: str, persona_name: str, profile_text: str) -> None:
-        upsert_calls.append((user_id, persona_name, profile_text))
-        return await original_upsert(user_id, persona_name, profile_text)
-
-    repo.upsert_profile = spy_upsert  # type: ignore[method-assign]
-
-    # LLM call 1: summarize_session → session_summary
-    # LLM call 2: _screen_profile(persona) → {"is_safe": false}
-    llm = MockLLM([_SESSION_SUMMARY, '{"is_safe": false, "reason": "injection attempt"}'])
-    s = Summarizer(llm=llm, profile_repo=repo, prompts_dir=PROMPTS_DIR)
-
-    await s.run_pipeline("conv-1", "alice", "TA", _MESSAGES)
-
-    # Nothing should have been persisted — screen rejected the persona profile
-    assert upsert_calls == []

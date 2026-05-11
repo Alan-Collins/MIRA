@@ -182,6 +182,7 @@ class EvidenceRepository:
         *,
         user_id: str | None = None,
         objective_id: int | None = None,
+        conv_id: str | None = None,
     ) -> list[LearningEvidenceEvent]:
         clauses = []
         params: list[Any] = []
@@ -191,6 +192,9 @@ class EvidenceRepository:
         if objective_id is not None:
             clauses.append("objective_id = ?")
             params.append(objective_id)
+        if conv_id is not None:
+            clauses.append("conv_id = ?")
+            params.append(conv_id)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         async with self._conn.execute(
             f"SELECT {_EVENT_COLS} FROM learning_evidence_events{where} ORDER BY id",

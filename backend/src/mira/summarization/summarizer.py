@@ -1,23 +1,30 @@
-"""Pipeline: summarize a session transcript and merge it into learning profiles."""
+"""Pipeline: extract structured learning evidence from session transcripts."""
 
 from __future__ import annotations
 
 import json
 import logging
+from dataclasses import asdict
 from pathlib import Path
-from typing import TYPE_CHECKING
+from time import perf_counter
+from typing import TYPE_CHECKING, Literal
+from uuid import uuid4
 
 from mira.llm.anthropic_client import AnthropicClient
 from mira.personas.profile_screener import RESPONSE_OUTPUT_CONFIG as _SCREEN_OUTPUT_CONFIG
 from mira.personas.prompt_loader import PromptLoader
 from mira.storage.base import Message
+from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository, HiddenTestRun
+from mira.storage.exercise_repository import ExerciseRepository
 from mira.storage.manager_analytics_repository import (
     ManagerConcernEventInput,
     ManagerAnalyticsRepository,
     ManagerConcernFlagInput,
 )
+from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 from mira.storage.profile_repository import ProfileRepository
+from pydantic import BaseModel, Field, ValidationError
 
 if TYPE_CHECKING:
     from mira.manager.profile_service import ManagerProfileService
@@ -27,6 +34,8 @@ logger = logging.getLogger(__name__)
 _SUMMARIZE_MAX_TOKENS = 4096
 _MERGE_MAX_TOKENS = 4096
 _MANAGER_ANALYTICS_MAX_TOKENS = 2048
+_EVIDENCE_EXTRACTION_MAX_TOKENS = 4096
+LEARNING_EVIDENCE_PIPELINE_NAME = "learning_evidence_extraction"
 
 # Sentinel passed as the user turn to the summarization LLM calls.
 _USER_TURN = "Generate the profile now."
@@ -59,6 +68,129 @@ _DEFAULT_SCENARIO_DESCRIPTION = (
     "The AI PERSONA is playing a role in the exercise."
 )
 
+_OBJECTIVE_STATUS_ENUM = [
+    "mastered",
+    "partial",
+    "misconception",
+    "struggling",
+    "not_observed",
+    "insufficient_evidence",
+]
+_CONFIDENCE_ENUM = ["low", "medium", "high"]
+_EVIDENCE_KIND_ENUM = [
+    "student_statement",
+    "student_code",
+    "student_action",
+    "hidden_test",
+    "completion_signal",
+    "not_observed",
+]
+
+LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
+    "format": {
+        "type": "json_schema",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "exercise_outcome": {
+                    "type": "object",
+                    "properties": {
+                        "status": {
+                            "type": "string",
+                            "enum": [
+                                "completed",
+                                "abandoned",
+                                "in_progress",
+                                "not_applicable",
+                                "insufficient_evidence",
+                            ],
+                        },
+                        "rationale": {"type": "string", "minLength": 1},
+                    },
+                    "required": ["status", "rationale"],
+                    "additionalProperties": False,
+                },
+                "objective_evidence": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "objective_slug": {"type": "string", "minLength": 1},
+                            "status": {"type": "string", "enum": _OBJECTIVE_STATUS_ENUM},
+                            "evidence_kind": {"type": "string", "enum": _EVIDENCE_KIND_ENUM},
+                            "evidence_excerpt": {"type": "string", "minLength": 1},
+                            "interpretation": {"type": "string", "minLength": 1},
+                            "confidence": {"type": "string", "enum": _CONFIDENCE_ENUM},
+                        },
+                        "required": [
+                            "objective_slug",
+                            "status",
+                            "evidence_kind",
+                            "evidence_excerpt",
+                            "interpretation",
+                            "confidence",
+                        ],
+                        "additionalProperties": False,
+                    },
+                },
+                "freeform_observations": {"type": "array", "items": {"type": "string"}},
+                "anchors": {"type": "array", "items": {"type": "string"}},
+                "open_threads": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": [
+                "exercise_outcome",
+                "objective_evidence",
+                "freeform_observations",
+                "anchors",
+                "open_threads",
+            ],
+            "additionalProperties": False,
+        },
+    }
+}
+
+
+class ExtractedObjectiveEvidence(BaseModel):
+    objective_slug: str = Field(min_length=1)
+    status: Literal[
+        "mastered",
+        "partial",
+        "misconception",
+        "struggling",
+        "not_observed",
+        "insufficient_evidence",
+    ]
+    evidence_kind: Literal[
+        "student_statement",
+        "student_code",
+        "student_action",
+        "hidden_test",
+        "completion_signal",
+        "not_observed",
+    ]
+    evidence_excerpt: str = Field(min_length=1)
+    interpretation: str = Field(min_length=1)
+    confidence: Literal["low", "medium", "high"]
+
+
+class ExtractedExerciseOutcome(BaseModel):
+    status: Literal[
+        "completed",
+        "abandoned",
+        "in_progress",
+        "not_applicable",
+        "insufficient_evidence",
+    ]
+    rationale: str = Field(min_length=1)
+
+
+class ExtractedLearningEvidence(BaseModel):
+    exercise_outcome: ExtractedExerciseOutcome
+    objective_evidence: list[ExtractedObjectiveEvidence]
+    freeform_observations: list[str] = Field(default_factory=list)
+    anchors: list[str] = Field(default_factory=list)
+    open_threads: list[str] = Field(default_factory=list)
+
 
 class Summarizer:
     def __init__(
@@ -70,12 +202,20 @@ class Summarizer:
         manager_analytics_repo: ManagerAnalyticsRepository | None = None,
         manager_profile_service: "ManagerProfileService | None" = None,
         evidence_repo: EvidenceRepository | None = None,
+        exercise_repo: ExerciseRepository | None = None,
+        course_repo: CourseRepository | None = None,
+        audit_repo: PipelineAuditRepository | None = None,
+        model: str | None = None,
     ) -> None:
         self._llm = llm
         self._profile_repo = profile_repo
         self._manager_analytics_repo = manager_analytics_repo
         self._manager_profile_service = manager_profile_service
         self._evidence_repo = evidence_repo
+        self._exercise_repo = exercise_repo
+        self._course_repo = course_repo
+        self._audit_repo = audit_repo
+        self._model = model
         self._loader = PromptLoader(prompts_dir)
 
     # ------------------------------------------------------------------
@@ -83,26 +223,32 @@ class Summarizer:
     # ------------------------------------------------------------------
 
     async def run_pipeline(self, conv_id: str, user_id: str, persona_name: str, messages: list[Message]) -> None:
-        """Summarize *messages*, merge into per-persona profile, then rebuild unified profile."""
+        """Extract structured evidence and persist a derived Markdown debug summary."""
 
-        # 1. Assign a session ID (1-based count for this user+persona pair).
         count = await self._profile_repo.count_persona_sessions(user_id, persona_name)
         session_id = f"{user_id}_{persona_name}_{count + 1}"
-
-        # 2. Summarise the session transcript.
         scenario_description = _SCENARIO_DESCRIPTIONS.get(persona_name, _DEFAULT_SCENARIO_DESCRIPTION)
-        is_mentor = persona_name == "mentor_standalone"
-        summarize_template = "summarize_mentor_session" if is_mentor else "summarize_session"
-        merge_template = "merge_mentor" if is_mentor else "merge_persona"
-        session_summary = await self.summarize_session(
+
+        extracted, audit = await self.extract_learning_evidence(
+            conv_id=conv_id,
+            user_id=user_id,
             messages=messages,
             persona_name=persona_name,
             session_id=session_id,
             scenario_description=scenario_description,
-            template_name=summarize_template,
         )
-
-        # 3. Persist the raw session summary.
+        events = await self._persist_learning_evidence(
+            conv_id=conv_id,
+            user_id=user_id,
+            session_id=session_id,
+            extracted=extracted,
+            audit_id=audit.id if audit is not None else None,
+        )
+        session_summary = self.render_markdown_debug_summary(
+            extracted=extracted,
+            session_id=session_id,
+            events=events,
+        )
         await self._profile_repo.save_session_summary(
             conv_id=conv_id,
             user_id=user_id,
@@ -119,37 +265,163 @@ class Summarizer:
             messages=messages,
         )
 
-        # 4. Merge into per-persona profile.
-        existing = await self._profile_repo.get_profile(user_id, persona_name)
-        if existing is None:
-            updated_persona_profile = session_summary
-        else:
-            earliest = await self._profile_repo.get_earliest_session_id(user_id, persona_name)
-            updated_persona_profile = await self.merge_persona_profile(
-                persona_name=persona_name,
-                existing_profile=existing,
-                new_session_summary=session_summary,
-                earliest_session_id=earliest or session_id,
-                most_recent_session_id=session_id,
-                new_session_id=session_id,
-                template_name=merge_template,
-            )
+    async def extract_learning_evidence(
+        self,
+        *,
+        conv_id: str,
+        user_id: str,
+        messages: list[Message],
+        persona_name: str,
+        session_id: str,
+        scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
+    ) -> tuple[ExtractedLearningEvidence, object | None]:
+        if self._evidence_repo is None or self._audit_repo is None:
+            raise RuntimeError("learning evidence extraction requires evidence and audit repositories")
 
-        if await self._screen_profile(updated_persona_profile):
-            await self._profile_repo.upsert_profile(user_id, persona_name, updated_persona_profile)
-        else:
-            logger.info(
-                "persona profile update suppressed for user %s, persona %s", user_id, persona_name
+        started = perf_counter()
+        input_json = await self._build_learning_evidence_context(
+            conv_id=conv_id,
+            user_id=user_id,
+            messages=messages,
+            persona_name=persona_name,
+            session_id=session_id,
+            scenario_description=scenario_description,
+        )
+        rendered_prompt = self._loader.render(
+            "extract_learning_evidence",
+            input_json=json.dumps(input_json, indent=2, sort_keys=True),
+        )
+        raw_output: str | None = None
+        parsed_output: dict | None = None
+        try:
+            raw_output = await self._llm.complete(
+                system=rendered_prompt,
+                messages=[{"role": "user", "content": _USER_TURN}],
+                output_config=LEARNING_EVIDENCE_OUTPUT_CONFIG,
+                max_tokens=_EVIDENCE_EXTRACTION_MAX_TOKENS,
+                label=LEARNING_EVIDENCE_PIPELINE_NAME,
             )
+            parsed_output = json.loads(raw_output.strip())
+            extracted = ExtractedLearningEvidence.model_validate(parsed_output)
+            self._validate_objective_slugs(extracted, input_json)
+        except ValidationError as exc:
+            await self._write_learning_evidence_audit(
+                status="failed",
+                conv_id=conv_id,
+                user_id=user_id,
+                rendered_prompt=rendered_prompt,
+                input_json=input_json,
+                raw_output=raw_output,
+                parsed_output=parsed_output,
+                validation_error=f"validation failed: {exc}",
+                duration_ms=self._duration_ms(started),
+            )
+            raise ValueError("Learning evidence extraction validation failed") from exc
+        except Exception as exc:
+            await self._write_learning_evidence_audit(
+                status="failed",
+                conv_id=conv_id,
+                user_id=user_id,
+                rendered_prompt=rendered_prompt,
+                input_json=input_json,
+                raw_output=raw_output,
+                parsed_output=parsed_output,
+                validation_error=str(exc),
+                duration_ms=self._duration_ms(started),
+            )
+            raise
 
-        # 5. Rebuild unified profile from all per-persona profiles.
-        all_profiles = await self._profile_repo.get_all_persona_profiles(user_id)
-        if all_profiles:
-            unified = await self.merge_unified_profile(persona_profiles=all_profiles)
-            if await self._screen_profile(unified):
-                await self._profile_repo.upsert_profile(user_id, "unified", unified)
-            else:
-                logger.info("unified profile update suppressed for user %s", user_id)
+        audit = await self._write_learning_evidence_audit(
+            status="succeeded",
+            conv_id=conv_id,
+            user_id=user_id,
+            rendered_prompt=rendered_prompt,
+            input_json=input_json,
+            raw_output=raw_output,
+            parsed_output=parsed_output,
+            validation_error=None,
+            duration_ms=self._duration_ms(started),
+        )
+        return extracted, audit
+
+    async def _persist_learning_evidence(
+        self,
+        *,
+        conv_id: str,
+        user_id: str,
+        session_id: str,
+        extracted: ExtractedLearningEvidence,
+        audit_id: int | None,
+    ):
+        if self._evidence_repo is None:
+            return []
+        session_kind, exercise_id = await self._get_session_metadata(conv_id, fallback_kind="")
+        exercise = await self._exercise_repo.get(exercise_id) if self._exercise_repo and exercise_id else None
+        course_run_id = exercise.course_run_id if exercise is not None else None
+        objective_by_slug = await self._objectives_for_exercise(exercise)
+        events = []
+        for item in extracted.objective_evidence:
+            objective = objective_by_slug.get(item.objective_slug)
+            events.append(
+                await self._evidence_repo.append_event(
+                    event_uid=f"ev_{uuid4().hex}",
+                    user_id=user_id,
+                    course_run_id=course_run_id,
+                    objective_id=objective.id if objective is not None else None,
+                    exercise_id=exercise_id,
+                    conv_id=conv_id,
+                    session_id=session_id,
+                    status=item.status,
+                    evidence_kind=item.evidence_kind,
+                    evidence_excerpt=item.evidence_excerpt,
+                    interpretation=item.interpretation,
+                    confidence=item.confidence,
+                    source_json={
+                        "pipeline": LEARNING_EVIDENCE_PIPELINE_NAME,
+                        "audit_log_id": audit_id,
+                        "objective_slug": item.objective_slug,
+                        "session_kind": session_kind,
+                        "exercise_outcome": extracted.exercise_outcome.model_dump(),
+                    },
+                )
+            )
+        return events
+
+    @staticmethod
+    def render_markdown_debug_summary(
+        *,
+        extracted: ExtractedLearningEvidence,
+        session_id: str,
+        events: list | None = None,
+    ) -> str:
+        lines = [
+            f"# Learning Evidence Debug Summary: {session_id}",
+            "",
+            "## Exercise Outcome",
+            f"- Status: {extracted.exercise_outcome.status}",
+            f"- Rationale: {extracted.exercise_outcome.rationale}",
+            "",
+            "## Objective Evidence",
+        ]
+        event_uids = [getattr(event, "event_uid", None) for event in events or []]
+        for index, item in enumerate(extracted.objective_evidence):
+            suffix = f" ({event_uids[index]})" if index < len(event_uids) and event_uids[index] else ""
+            lines.extend([
+                f"- `{item.objective_slug}`: {item.status}{suffix}",
+                f"  - Evidence: {item.evidence_excerpt}",
+                f"  - Interpretation: {item.interpretation}",
+                f"  - Confidence: {item.confidence}",
+            ])
+        if not extracted.objective_evidence:
+            lines.append("- None.")
+        for title, values in (
+            ("Freeform Observations", extracted.freeform_observations),
+            ("Anchors", extracted.anchors),
+            ("Open Threads", extracted.open_threads),
+        ):
+            lines.extend(["", f"## {title}"])
+            lines.extend(f"- {value}" for value in values) if values else lines.append("- None.")
+        return "\n".join(lines)
 
     async def summarize_session(
         self,
@@ -383,6 +655,201 @@ class Summarizer:
         if not runs:
             return "_No hidden test runs available._"
         return "\n\n".join(self._format_hidden_test_run(run) for run in runs)
+
+    async def _build_learning_evidence_context(
+        self,
+        *,
+        conv_id: str,
+        user_id: str,
+        messages: list[Message],
+        persona_name: str,
+        session_id: str,
+        scenario_description: str,
+    ) -> dict:
+        session_kind, exercise_id = await self._get_session_metadata(conv_id, fallback_kind=persona_name)
+        exercise = await self._exercise_repo.get(exercise_id) if self._exercise_repo and exercise_id else None
+        snapshot = await self._get_code_snapshot(conv_id)
+        hidden_runs = (
+            await self._evidence_repo.list_hidden_test_runs(conv_id=conv_id)
+            if self._evidence_repo is not None
+            else []
+        )
+        objectives = await self._objectives_for_exercise(exercise)
+        course_materials = []
+        course_run = None
+        module = None
+        if self._course_repo is not None and exercise is not None and exercise.course_run_id is not None:
+            course_run = await self._course_repo.get_run(exercise.course_run_id)
+            if exercise.module_id is not None:
+                module = await self._course_repo.get_module(exercise.module_id)
+            materials = await self._course_repo.list_materials(exercise.course_run_id)
+            course_materials = [
+                {
+                    "slug": material.slug,
+                    "title": material.title,
+                    "content_type": material.content_type,
+                    "body": material.body,
+                }
+                for material in materials
+                if exercise.module_id is None or material.module_id == exercise.module_id
+            ]
+        return {
+            "conv_id": conv_id,
+            "user_id": user_id,
+            "session_id": session_id,
+            "session_kind": session_kind,
+            "persona_name": persona_name,
+            "scenario_context": scenario_description,
+            "transcript": self._format_transcript(messages),
+            "exercise": self._exercise_context(exercise),
+            "objectives": [self._objective_context(objective, exercise) for objective in objectives.values()],
+            "completion_criteria": exercise.completion_criteria if exercise is not None else None,
+            "code_snapshot": {
+                "language": snapshot[0],
+                "content": snapshot[1],
+            } if snapshot is not None else None,
+            "hidden_test_runs": [self._hidden_test_context(run) for run in hidden_runs],
+            "course_context": {
+                "course_run": asdict(course_run) if course_run is not None else None,
+                "module": asdict(module) if module is not None else None,
+                "materials": course_materials,
+            },
+        }
+
+    async def _get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:
+        async with self._profile_repo._conn.execute(
+            "SELECT code_snapshot_language, code_snapshot_content FROM sessions WHERE conv_id = ?",
+            (conv_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None or row[0] is None or row[1] is None:
+            return None
+        return row[0], row[1]
+
+    async def _objectives_for_exercise(self, exercise) -> dict[str, object]:
+        if self._course_repo is None or exercise is None or exercise.course_run_id is None:
+            return {}
+        slugs = self._decode_json_list(exercise.objective_ids_json)
+        if not slugs:
+            return {}
+        result = {}
+        for slug in slugs:
+            objective = await self._course_repo.get_objective_by_slug(exercise.course_run_id, slug)
+            if objective is not None:
+                result[slug] = objective
+        return result
+
+    @staticmethod
+    def _exercise_context(exercise) -> dict | None:
+        if exercise is None:
+            return None
+        return {
+            "id": exercise.id,
+            "slug": exercise.slug,
+            "title": exercise.title,
+            "kind": exercise.kind,
+            "description": exercise.description,
+            "topics": exercise.topics,
+            "manager_prompt": exercise.manager_prompt,
+            "starter_code_language": exercise.starter_code_language,
+            "starter_code": exercise.starter_code,
+            "objective_slugs": Summarizer._decode_json_list(exercise.objective_ids_json),
+            "objective_success_criteria": Summarizer._decode_json_object(
+                exercise.objective_success_criteria_json
+            ),
+            "completion_criteria": exercise.completion_criteria,
+            "has_hidden_tests": bool(exercise.hidden_tests),
+            "hidden_test_language": exercise.hidden_test_language,
+        }
+
+    @staticmethod
+    def _objective_context(objective, exercise) -> dict:
+        success_by_slug = (
+            Summarizer._decode_json_object(exercise.objective_success_criteria_json)
+            if exercise is not None
+            else {}
+        )
+        return {
+            "slug": objective.slug,
+            "label": objective.label,
+            "description": objective.description,
+            "approved_success_criteria": objective.success_criteria,
+            "exercise_success_criteria": success_by_slug.get(objective.slug, []),
+        }
+
+    @staticmethod
+    def _hidden_test_context(run: HiddenTestRun) -> dict:
+        return {
+            "run_uid": run.run_uid,
+            "status": run.status,
+            "exit_code": run.exit_code,
+            "stdout": run.stdout,
+            "stderr": run.stderr,
+            "created_at": run.created_at,
+            "code_snapshot": run.code_snapshot,
+        }
+
+    @staticmethod
+    def _validate_objective_slugs(extracted: ExtractedLearningEvidence, input_json: dict) -> None:
+        known = {objective["slug"] for objective in input_json.get("objectives", [])}
+        unknown = sorted(
+            item.objective_slug for item in extracted.objective_evidence
+            if item.objective_slug not in known
+        )
+        if unknown:
+            raise ValueError(f"unknown objective_slug(s): {', '.join(unknown)}")
+
+    async def _write_learning_evidence_audit(
+        self,
+        *,
+        status: str,
+        conv_id: str,
+        user_id: str,
+        rendered_prompt: str,
+        input_json: dict,
+        raw_output: str | None,
+        parsed_output: dict | None,
+        validation_error: str | None,
+        duration_ms: int,
+    ):
+        if self._audit_repo is None:
+            return None
+        return await self._audit_repo.create_log(
+            audit_uid=f"aud_{uuid4().hex}",
+            pipeline_name=LEARNING_EVIDENCE_PIPELINE_NAME,
+            entity_type="session",
+            entity_id=conv_id,
+            conv_id=conv_id,
+            user_id=user_id,
+            model=self._model,
+            label=LEARNING_EVIDENCE_PIPELINE_NAME,
+            rendered_prompt=rendered_prompt,
+            input_json=input_json,
+            output_config_json=LEARNING_EVIDENCE_OUTPUT_CONFIG,
+            raw_output=raw_output,
+            parsed_output_json=parsed_output,
+            validation_error=validation_error,
+            status=status,
+            duration_ms=duration_ms,
+        )
+
+    @staticmethod
+    def _duration_ms(started: float) -> int:
+        return int((perf_counter() - started) * 1000)
+
+    @staticmethod
+    def _decode_json_list(value: str | None) -> list[str]:
+        if not value:
+            return []
+        decoded = json.loads(value)
+        return [str(item) for item in decoded] if isinstance(decoded, list) else []
+
+    @staticmethod
+    def _decode_json_object(value: str | None) -> dict:
+        if not value:
+            return {}
+        decoded = json.loads(value)
+        return decoded if isinstance(decoded, dict) else {}
 
     # ------------------------------------------------------------------
     # Helpers

@@ -9,7 +9,11 @@ import aiosqlite
 import pytest
 
 from mira.storage.base import Message
+from mira.storage.course_repository import CourseRepository
+from mira.storage.evidence_repository import EvidenceRepository
+from mira.storage.exercise_repository import ExerciseRepository
 from mira.storage.manager_analytics_repository import ManagerAnalyticsRepository
+from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 from mira.storage.profile_repository import ProfileRepository
 from mira.storage.sqlite import SCHEMA_PATH
 from mira.summarization.summarizer import Summarizer
@@ -22,7 +26,6 @@ async def conn(tmp_path: Path):
     async with aiosqlite.connect(tmp_path / "test.sqlite") as db:
         schema = SCHEMA_PATH.read_text(encoding="utf-8")
         await db.executescript(schema)
-        await db.execute("ALTER TABLE sessions ADD COLUMN exercise_id INTEGER")
         await db.execute(
             "INSERT INTO sessions (conv_id, kind, user_id, exercise_id, created_at) VALUES "
             "('student-1', 'student', 'alice', 11, '2024-01-01T00:00:00+00:00'),"
@@ -66,6 +69,45 @@ _MESSAGES = [
 _SESSION_SUMMARY = "CONCEPT MAP\nrecursion: [PARTIAL: base case reasoning]"
 _UNIFIED = "CONCEPT MAP\nrecursion: [PARTIAL: unified]"
 _SCREEN_SAFE = '{"is_safe": true, "reason": ""}'
+_EVIDENCE_RESPONSE = (
+    '{"exercise_outcome":{"status":"in_progress","rationale":"The student was still working."},'
+    '"objective_evidence":[{"objective_slug":"recursion-base-case","status":"partial",'
+    '"evidence_kind":"student_statement","evidence_excerpt":"I think I can trace it now.",'
+    '"interpretation":"Student showed partial uptake.","confidence":"medium"}],'
+    '"freeform_observations":[],"anchors":[],"open_threads":[]}'
+)
+
+
+async def _seed_course_exercise(conn, exercise_id: int) -> None:
+    course_repo = CourseRepository(conn)
+    run = await course_repo.create_run(
+        run_uid=f"run_{exercise_id}",
+        template_id=None,
+        slug=f"intro-python-{exercise_id}",
+        title="Intro Python",
+    )
+    module = await course_repo.create_module(
+        module_uid=f"mod_{exercise_id}",
+        course_run_id=run.id,
+        slug="recursion",
+        title="Recursion",
+    )
+    await course_repo.create_objective(
+        objective_uid=f"obj_{exercise_id}",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug="recursion-base-case",
+        label="Reason about recursion base cases",
+    )
+    exercise = await ExerciseRepository(conn).create(
+        kind="pair_coding",
+        title="Trace recursion",
+        course_run_id=run.id,
+        module_id=module.id,
+        objective_ids_json='["recursion-base-case"]',
+    )
+    await conn.execute("UPDATE exercises SET id = ? WHERE id = ?", (exercise_id, exercise.id))
+    await conn.commit()
 
 
 def _manager_response(conv_id: str) -> str:
@@ -139,6 +181,7 @@ def _manager_response(conv_id: str) -> str:
 def _make_summarizer(
     profile_repo: ProfileRepository,
     manager_repo: ManagerAnalyticsRepository,
+    conn,
     responses: list[str],
 ) -> tuple[Summarizer, MockLLM]:
     llm = MockLLM(responses)
@@ -146,6 +189,10 @@ def _make_summarizer(
         llm=llm,
         profile_repo=profile_repo,
         manager_analytics_repo=manager_repo,
+        evidence_repo=EvidenceRepository(conn),
+        exercise_repo=ExerciseRepository(conn),
+        course_repo=CourseRepository(conn),
+        audit_repo=PipelineAuditRepository(conn),
         prompts_dir=PROMPTS_DIR,
     )
     return summarizer, llm
@@ -162,14 +209,22 @@ def _make_summarizer(
 async def test_manager_extractor_runs_for_each_eligible_kind(
     profile_repo: ProfileRepository,
     manager_repo: ManagerAnalyticsRepository,
+    conn,
     conv_id: str,
     persona_name: str,
     exercise_id: int | None,
 ) -> None:
+    if exercise_id is not None:
+        await _seed_course_exercise(conn, exercise_id)
+    evidence_response = _EVIDENCE_RESPONSE if exercise_id is not None else (
+        '{"exercise_outcome":{"status":"not_applicable","rationale":"No exercise."},'
+        '"objective_evidence":[],"freeform_observations":[],"anchors":[],"open_threads":[]}'
+    )
     summarizer, llm = _make_summarizer(
         profile_repo,
         manager_repo,
-        [_SESSION_SUMMARY, _manager_response(conv_id), _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE],
+        conn,
+        [evidence_response, _manager_response(conv_id)],
     )
 
     await summarizer.run_pipeline(conv_id, "alice", persona_name, _MESSAGES)
@@ -180,7 +235,7 @@ async def test_manager_extractor_runs_for_each_eligible_kind(
     assert insight.user_id == "alice"
     assert insight.session_kind == persona_name
     assert insight.exercise_id == exercise_id
-    assert insight.summary_text == _SESSION_SUMMARY
+    assert insight.summary_text.startswith("# Learning Evidence Debug Summary")
     assert insight.difficulty_topics == [
         {"topic": "recursion", "evidence_excerpt": "I still don't get recursion."}
     ]
@@ -231,11 +286,14 @@ async def test_manager_extractor_runs_for_each_eligible_kind(
 async def test_concern_flags_persist_conv_id_and_evidence_excerpt(
     profile_repo: ProfileRepository,
     manager_repo: ManagerAnalyticsRepository,
+    conn,
 ) -> None:
+    await _seed_course_exercise(conn, 11)
     summarizer, _ = _make_summarizer(
         profile_repo,
         manager_repo,
-        [_SESSION_SUMMARY, _manager_response("student-1"), _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE],
+        conn,
+        [_EVIDENCE_RESPONSE, _manager_response("student-1")],
     )
 
     await summarizer.run_pipeline("student-1", "alice", "student", _MESSAGES)
@@ -249,11 +307,16 @@ async def test_concern_flags_persist_conv_id_and_evidence_excerpt(
 async def test_popup_mentor_sessions_do_not_produce_manager_analytics(
     profile_repo: ProfileRepository,
     manager_repo: ManagerAnalyticsRepository,
+    conn,
 ) -> None:
     summarizer, llm = _make_summarizer(
         profile_repo,
         manager_repo,
-        [_SESSION_SUMMARY, _SCREEN_SAFE, _UNIFIED, _SCREEN_SAFE],
+        conn,
+        [
+            '{"exercise_outcome":{"status":"not_applicable","rationale":"No exercise."},'
+            '"objective_evidence":[],"freeform_observations":[],"anchors":[],"open_threads":[]}'
+        ],
     )
 
     await summarizer.run_pipeline("mentor-1", "alice", "mentor", _MESSAGES)
@@ -261,8 +324,5 @@ async def test_popup_mentor_sessions_do_not_produce_manager_analytics(
     assert await manager_repo.get_session_insight("mentor-1") is None
     assert await manager_repo.get_concern_flags("mentor-1") == []
     assert [call["kwargs"]["label"] for call in llm.calls] == [
-        "summarizer",
-        "screener",
-        "merge_unified",
-        "screener",
+        "learning_evidence_extraction",
     ]
