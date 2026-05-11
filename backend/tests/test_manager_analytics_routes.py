@@ -488,3 +488,66 @@ def test_evidence_run_code_rejects_invalid_snapshot_index(client: TestClient):
     )
 
     assert resp.status_code == 400
+
+
+def test_hidden_test_runs_require_manager(client: TestClient):
+    user_token = _user_token(client)
+    resp = client.get(
+        "/manager/analytics/evidence/pair-hidden-1/hidden-test-runs",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp.status_code == 403
+
+
+def test_hidden_test_runs_endpoint_returns_debug_artifacts(client: TestClient):
+    token = _manager_token(client)
+    repo = client.app.state.repo
+    user_repo = client.app.state.user_repo
+    exercise_repo = client.app.state.exercise_repo
+    evidence_repo = client.app.state.evidence_repo
+
+    async def _setup() -> None:
+        alice = await user_repo.create_user("alice-hidden", "securepass12345", "user")
+        exercise = await exercise_repo.create(
+            kind="pair_coding",
+            title="Split Words",
+            slug="split-words",
+            hidden_tests='assert split_words("a  b") == ["a", "b"]',
+            hidden_test_language="python",
+        )
+        await repo.ensure_session(
+            "pair-hidden-1",
+            kind="pair_coder",
+            parent_conv_id=None,
+            user_id=str(alice.id),
+        )
+        await repo.set_session_exercise("pair-hidden-1", exercise.id)
+        await evidence_repo.create_hidden_test_run(
+            run_uid="htr-debug-1",
+            conv_id="pair-hidden-1",
+            exercise_id=exercise.id,
+            user_id=str(alice.id),
+            code_snapshot="def split_words(text):\n    return text.split()",
+            test_code='assert split_words("a  b") == ["a", "b"]',
+            stdout="",
+            stderr="",
+            exit_code=0,
+            status="passed",
+        )
+
+    asyncio.run(_setup())
+
+    resp = client.get(
+        "/manager/analytics/evidence/pair-hidden-1/hidden-test-runs",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["conv_id"] == "pair-hidden-1"
+    assert data["runs"][0]["exercise"]["id"] > 0
+    assert data["runs"][0]["exercise"]["slug"] == "split-words"
+    assert data["runs"][0]["code_snapshot"].startswith("def split_words")
+    assert data["runs"][0]["test_code"].startswith("assert split_words")
+    assert data["runs"][0]["exit_code"] == 0
+    assert data["runs"][0]["created_at"]

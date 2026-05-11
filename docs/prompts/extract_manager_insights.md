@@ -83,3 +83,12 @@ Session summary:
 
 Transcript:
 {conversation}
+
+Private hidden-test runs:
+{hidden_test_context}
+
+Hidden-test interpretation rule:
+- Hidden tests are private functional checks, not proof of conceptual mastery.
+- You may use hidden-test pass/fail status as context for exercise outcome, but do not infer
+  HUMAN USER understanding unless the transcript or session summary shows the HUMAN USER's
+  reasoning, explanation, correction, or uptake.

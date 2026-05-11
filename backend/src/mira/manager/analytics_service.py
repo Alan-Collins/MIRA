@@ -13,6 +13,8 @@ from fastapi import HTTPException
 from .identity import resolve_student_key
 from ..execution.base import CodeRunner
 from ..storage.base import Message
+from ..storage.evidence_repository import EvidenceRepository
+from ..storage.exercise_repository import ExerciseRepository
 from ..storage.manager_analytics_repository import (
     ManagerAnalyticsRepository,
     ManagerConcern,
@@ -161,11 +163,15 @@ class ManagerAnalyticsService:
         manager_analytics_repo: ManagerAnalyticsRepository,
         profile_repo: ProfileRepository,
         runner: CodeRunner | None = None,
+        evidence_repo: EvidenceRepository | None = None,
+        exercise_repo: ExerciseRepository | None = None,
     ) -> None:
         self._repo = repo
         self._manager_analytics_repo = manager_analytics_repo
         self._profile_repo = profile_repo
         self._runner = runner
+        self._evidence_repo = evidence_repo
+        self._exercise_repo = exercise_repo
 
     async def get_overview(self) -> dict[str, Any]:
         insights = await self._manager_analytics_repo.list_session_insights()
@@ -500,6 +506,45 @@ class ManagerAnalyticsService:
         if result.stderr:
             lines.append({"stream": "stderr", "text": result.stderr})
         return {"exit_code": result.exit_code, "lines": lines}
+
+    async def get_hidden_test_runs(self, conv_id: str) -> dict[str, Any]:
+        if self._evidence_repo is None:
+            raise HTTPException(status_code=503, detail="Hidden test repository unavailable")
+
+        runs = await self._evidence_repo.list_hidden_test_runs(conv_id=conv_id)
+        exercises: dict[int, Any] = {}
+        payload = []
+        for run in runs:
+            exercise = exercises.get(run.exercise_id)
+            if exercise is None and self._exercise_repo is not None:
+                exercise = await self._exercise_repo.get(run.exercise_id)
+                exercises[run.exercise_id] = exercise
+            payload.append(
+                {
+                    "id": run.id,
+                    "run_uid": run.run_uid,
+                    "conv_id": run.conv_id,
+                    "exercise_id": run.exercise_id,
+                    "exercise": (
+                        {
+                            "id": exercise.id,
+                            "title": exercise.title,
+                            "slug": exercise.slug,
+                        }
+                        if exercise is not None
+                        else {"id": run.exercise_id, "title": None, "slug": None}
+                    ),
+                    "user_id": run.user_id,
+                    "code_snapshot": run.code_snapshot,
+                    "test_code": run.test_code,
+                    "stdout": run.stdout,
+                    "stderr": run.stderr,
+                    "exit_code": run.exit_code,
+                    "status": run.status,
+                    "created_at": run.created_at,
+                }
+            )
+        return {"conv_id": conv_id, "runs": payload}
 
     async def search_students(
         self,

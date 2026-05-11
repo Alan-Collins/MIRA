@@ -306,3 +306,29 @@ class EvidenceRepository:
         ) as cur:
             row = await cur.fetchone()
         return _row_to_hidden_test_run(row) if row is not None else None
+
+    async def list_hidden_test_runs(
+        self,
+        *,
+        conv_id: str | None = None,
+        exercise_id: int | None = None,
+        user_id: str | None = None,
+    ) -> list[HiddenTestRun]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if conv_id is not None:
+            clauses.append("conv_id = ?")
+            params.append(conv_id)
+        if exercise_id is not None:
+            clauses.append("exercise_id = ?")
+            params.append(exercise_id)
+        if user_id is not None:
+            clauses.append("user_id = ?")
+            params.append(user_id)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        async with self._conn.execute(
+            f"SELECT {_HIDDEN_TEST_COLS} FROM hidden_test_runs{where} ORDER BY id",
+            tuple(params),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_hidden_test_run(row) for row in rows]

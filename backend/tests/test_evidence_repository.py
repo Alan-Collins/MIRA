@@ -163,3 +163,53 @@ async def test_hidden_test_run_persistence(
     assert fetched.run_uid == "htr-1"
     assert fetched.user_id == "alice"
     assert fetched.stdout == "ok"
+
+
+async def test_list_hidden_test_runs_for_conversation(
+    evidence_repo: EvidenceRepository, sqlite_repo: SqliteRepository
+) -> None:
+    exercise = await ExerciseRepository(sqlite_repo._conn).create(
+        kind="pair_coding",
+        title="Hidden test exercise",
+    )
+    await evidence_repo.create_hidden_test_run(
+        run_uid="htr-1",
+        conv_id="conv-1",
+        exercise_id=exercise.id,
+        user_id="alice",
+        code_snapshot="print('first')",
+        test_code="assert True",
+        stdout="",
+        stderr="",
+        exit_code=0,
+        status="passed",
+    )
+    await evidence_repo.create_hidden_test_run(
+        run_uid="htr-2",
+        conv_id="conv-2",
+        exercise_id=exercise.id,
+        user_id="alice",
+        code_snapshot="print('other')",
+        test_code="assert True",
+        stdout="",
+        stderr="",
+        exit_code=0,
+        status="passed",
+    )
+    await evidence_repo.create_hidden_test_run(
+        run_uid="htr-3",
+        conv_id="conv-1",
+        exercise_id=exercise.id,
+        user_id="alice",
+        code_snapshot="print('second')",
+        test_code="assert False",
+        stdout="",
+        stderr="failed",
+        exit_code=1,
+        status="failed",
+    )
+
+    runs = await evidence_repo.list_hidden_test_runs(conv_id="conv-1")
+
+    assert [run.run_uid for run in runs] == ["htr-1", "htr-3"]
+    assert runs[1].stderr == "failed"

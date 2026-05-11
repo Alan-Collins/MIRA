@@ -43,6 +43,7 @@ from .personas.registry import build_default_registry
 from .storage.config_repository import ConfigRepository
 from .storage.course_repository import CourseRepository
 from .storage.exercise_repository import ExerciseRepository
+from .storage.evidence_repository import EvidenceRepository
 from .storage.manager_analytics_repository import ManagerAnalyticsRepository
 from .storage.pipeline_audit_repository import PipelineAuditRepository
 from .storage.profile_repository import ProfileRepository
@@ -72,6 +73,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await user_repo.initialize(admin_password=settings.admin_password)
 
     exercise_repo = ExerciseRepository(repo._conn)
+    evidence_repo = EvidenceRepository(repo._conn)
     course_repo = CourseRepository(repo._conn)
     config_repo = ConfigRepository(repo._conn)
     profile_repo = ProfileRepository(repo._conn)
@@ -103,6 +105,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         prompts_dir=settings.prompts_dir,
         manager_analytics_repo=manager_analytics_repo,
         manager_profile_service=manager_profile_service,
+        evidence_repo=evidence_repo,
     )
 
     try:
@@ -127,6 +130,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         manager_analytics_repo=manager_analytics_repo,
         profile_repo=profile_repo,
         runner=runner,
+        evidence_repo=evidence_repo,
+        exercise_repo=exercise_repo,
     )
     chat_service = ChatService(
         repo=repo,
@@ -140,6 +145,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         profile_repo=profile_repo,
         user_repo=user_repo,
         manager_analytics_service=manager_analytics_service,
+        evidence_repo=evidence_repo,
     )
     ws_handler = WSHandler(chat_service=chat_service, conn_manager=conn_manager)
 
@@ -147,6 +153,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.repo = repo
     app.state.user_repo = user_repo
     app.state.exercise_repo = exercise_repo
+    app.state.evidence_repo = evidence_repo
     app.state.course_repo = course_repo
     app.state.config_repo = config_repo
     app.state.conv_repo = repo

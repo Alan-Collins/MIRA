@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -39,6 +40,8 @@ def _make_exercise(
     starter_code: str | None = "# starter\nprint('hello')",
     starter_code_language: str | None = None,
     manager_prompt: str | None = None,
+    hidden_tests: str | None = None,
+    hidden_test_language: str | None = None,
 ) -> Exercise:
     return Exercise(
         id=1,
@@ -54,6 +57,8 @@ def _make_exercise(
         focus=focus,
         starter_code=starter_code,
         starter_code_language=starter_code_language,
+        hidden_tests=hidden_tests,
+        hidden_test_language=hidden_test_language,
     )
 
 
@@ -88,6 +93,9 @@ class FakeRepo(ConversationRepository):
     async def get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:
         return self._snapshots.get(conv_id)
 
+    async def has_any_mentor_messages(self, user_id: str) -> bool:
+        return True
+
 
 class FakeExerciseRepo:
     def __init__(self, exercise: Exercise | None) -> None:
@@ -99,6 +107,16 @@ class FakeExerciseRepo:
         return None
 
 
+class FakeEvidenceRepo:
+    def __init__(self) -> None:
+        self.hidden_test_runs: list[dict[str, Any]] = []
+
+    async def create_hidden_test_run(self, **kwargs: Any) -> Any:
+        record = {"id": len(self.hidden_test_runs) + 1, **kwargs}
+        self.hidden_test_runs.append(record)
+        return SimpleNamespace(**record)
+
+
 class FakeRunner:
     def __init__(self, result: RunResult | None = None) -> None:
         self._result = result or RunResult(stdout="ok", stderr="", exit_code=0)
@@ -107,6 +125,29 @@ class FakeRunner:
     async def run(self, script: str, language: str, args: str = "") -> RunResult:
         self.calls.append((script, language, args))
         return self._result
+
+
+class ToolCallingLLM:
+    def __init__(self, final_reply: str = "Hidden checks are done.") -> None:
+        self.final_reply = final_reply
+        self.tools_seen: list[list[dict[str, Any]]] = []
+        self.tool_result: str | None = None
+
+    async def complete(self, **kwargs: Any) -> str:
+        return "Auto greeting"
+
+    async def complete_with_tools(self, **kwargs: Any) -> str:
+        tools = kwargs["tools"]
+        self.tools_seen.append(tools)
+        executor = kwargs["tool_executor"]
+        self.tool_result = await executor("run_hidden_tests", {})
+        return self.final_reply
+
+
+class RecordingToolsLLM(ToolCallingLLM):
+    async def complete_with_tools(self, **kwargs: Any) -> str:
+        self.tools_seen.append(kwargs["tools"])
+        return self.final_reply
 
 
 class FakeWS:
@@ -137,6 +178,32 @@ def _make_service(exercise: Exercise | None, llm_reply: str = "{}") -> tuple[Cha
     )
     ws = FakeWS()
     return service, ws, runner
+
+
+def _make_tool_service(
+    exercise: Exercise | None,
+    *,
+    runner_result: RunResult | None = None,
+    llm: ToolCallingLLM | None = None,
+) -> tuple[ChatService, FakeWS, FakeRunner, FakeEvidenceRepo, ToolCallingLLM]:
+    prompts_dir = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+    repo = FakeRepo()
+    runner = FakeRunner(runner_result)
+    conn_manager = ConnectionManager()
+    tool_llm = llm or ToolCallingLLM()
+    evidence_repo = FakeEvidenceRepo()
+    service = ChatService(
+        repo=repo,
+        llm=tool_llm,
+        runner=runner,
+        prompt_loader=PromptLoader(prompts_dir),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        exercise_repo=FakeExerciseRepo(exercise),
+        evidence_repo=evidence_repo,
+    )
+    ws = FakeWS()
+    return service, ws, runner, evidence_repo, tool_llm
 
 
 # ---------------------------------------------------------------------------
@@ -329,6 +396,259 @@ async def test_driver_mode_does_not_emit_code_update():
     await service.on_chat_message(conv_id="pair-drv", content="I updated the loop")
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
     assert len(code_updates) == 0
+
+
+# ---------------------------------------------------------------------------
+# Hidden test tool
+# ---------------------------------------------------------------------------
+
+
+async def test_hidden_test_tool_available_for_pair_coder_with_hidden_tests():
+    ex = _make_exercise(
+        mode="driver",
+        starter_code="def add(a, b):\n    return a + b",
+        hidden_tests="assert add(1, 2) == 3",
+        hidden_test_language="python",
+    )
+    service, ws, _runner, _evidence_repo, llm = _make_tool_service(ex)
+    await service.on_join(conv_id="pair-hidden", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws)
+    ws.sent.clear()
+    service._conns.register("pair-hidden", ws)
+
+    await service.on_chat_message(conv_id="pair-hidden", content="Can you check my solution?", user_id="alice")
+
+    assert llm.tools_seen
+    assert any(tool["name"] == "run_hidden_tests" for tool in llm.tools_seen[0])
+
+
+async def test_hidden_test_tool_not_available_without_hidden_tests():
+    ex = _make_exercise(mode="driver", hidden_tests=None)
+    service, ws, _runner, _evidence_repo, llm = _make_tool_service(ex)
+    await service.on_join(conv_id="pair-no-hidden", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws)
+    ws.sent.clear()
+    service._conns.register("pair-no-hidden", ws)
+
+    await service.on_chat_message(conv_id="pair-no-hidden", content="Can you check it?", user_id="alice")
+
+    assert llm.tools_seen == []
+
+
+async def test_hidden_test_tool_runs_privately_and_persists_success():
+    ex = _make_exercise(
+        mode="driver",
+        starter_code="def add(a, b):\n    return a + b",
+        hidden_tests="assert add(1, 2) == 3",
+        hidden_test_language="python",
+    )
+    service, ws, runner, evidence_repo, llm = _make_tool_service(
+        ex,
+        runner_result=RunResult(stdout="secret pass\n", stderr="", exit_code=0),
+    )
+    await service.on_join(conv_id="pair-private-pass", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws)
+    ws.sent.clear()
+    service._conns.register("pair-private-pass", ws)
+
+    await service.on_chat_message(conv_id="pair-private-pass", content="Run the checks.", user_id="alice")
+
+    assert runner.calls == [
+        (
+            "# solution under test\n"
+            "def add(a, b):\n    return a + b"
+            "\n\n# hidden tests\n"
+            "assert add(1, 2) == 3\n",
+            "python",
+            "",
+        )
+    ]
+    assert evidence_repo.hidden_test_runs[0]["status"] == "passed"
+    assert evidence_repo.hidden_test_runs[0]["stdout"] == "secret pass\n"
+    assert "secret pass" in (llm.tool_result or "")
+    assert [m for m in ws.sent if m.get("type") == "terminal_output"] == []
+    assert all("secret pass" not in m.get("content", "") for m in ws.sent)
+
+
+async def test_hidden_test_tool_uses_current_code_snapshot_over_starter_code():
+    ex = _make_exercise(
+        mode="driver",
+        starter_code="def add(a, b):\n    return 0",
+        hidden_tests="assert add(1, 2) == 3",
+        hidden_test_language="python",
+    )
+    service, ws, runner, _evidence_repo, _llm = _make_tool_service(
+        ex,
+        runner_result=RunResult(stdout="", stderr="", exit_code=0),
+    )
+    await service.on_join(conv_id="pair-current-code", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws)
+    await service._repo.save_code_snapshot(
+        "pair-current-code",
+        "python",
+        "def add(a, b):\n    return a + b",
+    )
+    ws.sent.clear()
+    service._conns.register("pair-current-code", ws)
+
+    await service.on_chat_message(conv_id="pair-current-code", content="Run hidden checks.", user_id="alice")
+
+    script = runner.calls[0][0]
+    assert "return a + b" in script
+    assert "return 0" not in script
+
+
+async def test_hidden_test_tool_runs_privately_and_persists_failure():
+    ex = _make_exercise(
+        mode="driver",
+        starter_code="def split_words(text):\n    return text.split(' ')",
+        hidden_tests=(
+            'assert split_words("a  b") == ["a", "b"], '
+            '"Expected repeated spaces to be ignored."'
+        ),
+        hidden_test_language="python",
+    )
+    service, ws, _runner, evidence_repo, llm = _make_tool_service(
+        ex,
+        runner_result=RunResult(
+            stdout="",
+            stderr="AssertionError: Expected repeated spaces to be ignored.\n",
+            exit_code=1,
+        ),
+    )
+    await service.on_join(conv_id="pair-private-fail", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws)
+    ws.sent.clear()
+    service._conns.register("pair-private-fail", ws)
+
+    await service.on_chat_message(conv_id="pair-private-fail", content="Run hidden checks.", user_id="alice")
+
+    run = evidence_repo.hidden_test_runs[0]
+    assert run["status"] == "failed"
+    assert run["exit_code"] == 1
+    assert "Expected repeated spaces" in run["stderr"]
+    assert "Expected repeated spaces" in (llm.tool_result or "")
+    assert [m for m in ws.sent if m.get("type") == "terminal_output"] == []
+    visible_messages = [m for m in await service._repo.list_messages("pair-private-fail") if not m.hidden]
+    assert all("Expected repeated spaces" not in m.content for m in visible_messages)
+
+
+async def test_hidden_test_tool_reports_runner_busy_privately():
+    ex = _make_exercise(
+        mode="driver",
+        starter_code="print('hi')",
+        hidden_tests="assert True",
+        hidden_test_language="python",
+    )
+    service, ws, _runner, evidence_repo, llm = _make_tool_service(
+        ex,
+        runner_result=RunResult(stdout="", stderr="code runner busy — queue full", exit_code=1),
+    )
+    await service.on_join(conv_id="pair-hidden-busy", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws)
+    ws.sent.clear()
+    service._conns.register("pair-hidden-busy", ws)
+
+    await service.on_chat_message(conv_id="pair-hidden-busy", content="Check it.", user_id="alice")
+
+    assert evidence_repo.hidden_test_runs[0]["status"] == "runner_error"
+    assert "temporarily busy" in (llm.tool_result or "")
+    assert [m for m in ws.sent if m.get("type") == "terminal_output"] == []
+
+
+async def test_hidden_test_tool_reports_timeout_privately():
+    ex = _make_exercise(
+        mode="driver",
+        starter_code="print('hi')",
+        hidden_tests="assert True",
+        hidden_test_language="python",
+    )
+    service, ws, _runner, evidence_repo, llm = _make_tool_service(
+        ex,
+        runner_result=RunResult(stdout="", stderr="Execution timed out.", exit_code=1),
+    )
+    await service.on_join(conv_id="pair-hidden-timeout", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws)
+    ws.sent.clear()
+    service._conns.register("pair-hidden-timeout", ws)
+
+    await service.on_chat_message(conv_id="pair-hidden-timeout", content="Check it.", user_id="alice")
+
+    assert evidence_repo.hidden_test_runs[0]["status"] == "timeout"
+    assert "timed out" in (llm.tool_result or "").lower()
+    assert [m for m in ws.sent if m.get("type") == "terminal_output"] == []
+
+
+async def test_hidden_test_tool_not_offered_to_ta_office_hours():
+    service, ws, _runner, _evidence_repo, llm = _make_tool_service(
+        None,
+        llm=RecordingToolsLLM(final_reply=json.dumps({
+            "response_message": "hello",
+            "code": {"language": "none", "content": "", "args": ""},
+        })),
+    )
+    await service.on_join(
+        conv_id="office_hours-hidden-guard",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="alice",
+        ws=ws,
+    )
+    service._conns.register("office_hours-hidden-guard", ws)
+
+    await service.on_chat_message(
+        conv_id="office_hours-hidden-guard",
+        content="Can you help?",
+        user_id="alice",
+    )
+
+    assert llm.tools_seen == []
+
+
+async def test_hidden_test_tool_not_offered_to_mentor_popup():
+    service, ws, _runner, _evidence_repo, llm = _make_tool_service(
+        None,
+        llm=RecordingToolsLLM(final_reply="Mentor response"),
+    )
+    await service.on_join(
+        conv_id="mentor-hidden-guard",
+        is_popup=True,
+        parent_conv_id="pair-hidden-guard",
+        user_id="alice",
+        ws=ws,
+    )
+    service._conns.register("mentor-hidden-guard", ws)
+
+    await service.on_chat_message(
+        conv_id="mentor-hidden-guard",
+        content="Can you debrief?",
+        user_id="alice",
+    )
+
+    assert llm.tools_seen == []
+
+
+async def test_hidden_test_tool_not_offered_to_mentor_standalone():
+    service, ws, _runner, _evidence_repo, llm = _make_tool_service(
+        None,
+        llm=RecordingToolsLLM(final_reply="Mentor response"),
+    )
+    await service.on_join(
+        conv_id="mentor-standalone-hidden-guard",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="alice",
+        numeric_user_id=7,
+        ws=ws,
+    )
+    service._conns.register("mentor-standalone-hidden-guard", ws)
+
+    await service.on_chat_message(
+        conv_id="mentor-standalone-hidden-guard",
+        content="Can you advise me?",
+        user_id="alice",
+        numeric_user_id=7,
+    )
+
+    assert llm.tools_seen
+    assert all(
+        tool["name"] != "run_hidden_tests"
+        for tool_list in llm.tools_seen
+        for tool in tool_list
+    )
 
 
 # ---------------------------------------------------------------------------

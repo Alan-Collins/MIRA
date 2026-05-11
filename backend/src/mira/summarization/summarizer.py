@@ -11,6 +11,7 @@ from mira.llm.anthropic_client import AnthropicClient
 from mira.personas.profile_screener import RESPONSE_OUTPUT_CONFIG as _SCREEN_OUTPUT_CONFIG
 from mira.personas.prompt_loader import PromptLoader
 from mira.storage.base import Message
+from mira.storage.evidence_repository import EvidenceRepository, HiddenTestRun
 from mira.storage.manager_analytics_repository import (
     ManagerConcernEventInput,
     ManagerAnalyticsRepository,
@@ -68,11 +69,13 @@ class Summarizer:
         prompts_dir: str | Path,
         manager_analytics_repo: ManagerAnalyticsRepository | None = None,
         manager_profile_service: "ManagerProfileService | None" = None,
+        evidence_repo: EvidenceRepository | None = None,
     ) -> None:
         self._llm = llm
         self._profile_repo = profile_repo
         self._manager_analytics_repo = manager_analytics_repo
         self._manager_profile_service = manager_profile_service
+        self._evidence_repo = evidence_repo
         self._loader = PromptLoader(prompts_dir)
 
     # ------------------------------------------------------------------
@@ -340,6 +343,7 @@ class Summarizer:
         scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
     ) -> dict:
         transcript = self._format_transcript(messages)
+        hidden_test_context = await self._format_hidden_test_context(conv_id)
         system = self._loader.render(
             "extract_manager_insights",
             conv_id=conv_id,
@@ -349,6 +353,7 @@ class Summarizer:
             scenario_description=scenario_description,
             session_summary=session_summary,
             conversation=transcript,
+            hidden_test_context=hidden_test_context,
         )
         response = await self._llm.complete(
             system=system,
@@ -371,9 +376,30 @@ class Summarizer:
             return fallback_kind, None
         return (row[0] or fallback_kind), row[1]
 
+    async def _format_hidden_test_context(self, conv_id: str) -> str:
+        if self._evidence_repo is None:
+            return "_No hidden test runs available._"
+        runs = await self._evidence_repo.list_hidden_test_runs(conv_id=conv_id)
+        if not runs:
+            return "_No hidden test runs available._"
+        return "\n\n".join(self._format_hidden_test_run(run) for run in runs)
+
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _format_hidden_test_run(run: HiddenTestRun) -> str:
+        parts = [
+            f"- run_uid: {run.run_uid}",
+            f"- status: {run.status}",
+            f"- exit_code: {run.exit_code}",
+        ]
+        if run.stdout:
+            parts.append("- stdout:\n" + run.stdout)
+        if run.stderr:
+            parts.append("- stderr:\n" + run.stderr)
+        return "\n".join(parts)
 
     @staticmethod
     def _format_transcript(messages: list[Message]) -> str:

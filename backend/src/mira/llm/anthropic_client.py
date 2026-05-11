@@ -147,6 +147,7 @@ class AnthropicClient:
         messages: list[dict],
         tools: list[dict],
         tool_executor: Callable[[str, dict], Awaitable[str]],
+        output_config: dict | None = None,
         model: str | None = None,
         max_tokens: int | None = None,
         cache: bool = False,
@@ -158,6 +159,8 @@ class AnthropicClient:
             "tool_use_loop_cap", MAX_TOOL_ITERATIONS_DEFAULT
         )
         kwargs: dict = {}
+        if output_config is not None:
+            kwargs["output_config"] = output_config
         if cache:
             kwargs["cache_control"] = {"type": "ephemeral"}
         msgs = list(messages)

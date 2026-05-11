@@ -38,6 +38,25 @@ interface EvidenceRunPayload {
   lines: TerminalLineData[];
 }
 
+interface HiddenTestRunPayload {
+  id: number;
+  run_uid: string;
+  exercise: { id: number; title: string | null; slug: string | null };
+  user_id: string | null;
+  code_snapshot: string;
+  test_code: string;
+  stdout: string;
+  stderr: string;
+  exit_code: number;
+  status: string;
+  created_at: string;
+}
+
+interface HiddenTestRunsPayload {
+  conv_id: string;
+  runs: HiddenTestRunPayload[];
+}
+
 interface EvidenceModalProps {
   convId: string;
   userId: string;
@@ -46,10 +65,13 @@ interface EvidenceModalProps {
   onClose: () => void;
 }
 
-const TAB_LABELS: Record<EvidenceTab, string> = {
+type EvidenceModalTab = EvidenceTab | 'hidden-tests';
+
+const TAB_LABELS: Record<EvidenceModalTab, string> = {
   transcript: 'Transcript',
   summary: 'Session Summary',
   profile: 'Learning Profile',
+  'hidden-tests': 'Hidden Tests',
 };
 
 function normalize(text: string): string {
@@ -149,9 +171,11 @@ function EvidenceChatTranscript({
 }
 
 export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: EvidenceModalProps) {
-  const [activeTab, setActiveTab] = useState<EvidenceTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<EvidenceModalTab>(initialTab);
   const [payload, setPayload] = useState<EvidencePayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [hiddenRuns, setHiddenRuns] = useState<HiddenTestRunPayload[] | null>(null);
+  const [hiddenRunsError, setHiddenRunsError] = useState<string | null>(null);
   const [codeIndex, setCodeIndex] = useState(0);
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
@@ -172,6 +196,8 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
     setTermLines([]);
     setLastRunAt(null);
     setRunError(null);
+    setHiddenRuns(null);
+    setHiddenRunsError(null);
 
     fetch(`${API_BASE}/manager/analytics/evidence/${encodeURIComponent(convId)}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -197,6 +223,37 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
     };
   }, [convId]);
 
+  useEffect(() => {
+    if (activeTab !== 'hidden-tests' || payload?.session_kind !== 'pair_coder' || hiddenRuns !== null) {
+      return;
+    }
+    let cancelled = false;
+    const token = getToken();
+    setHiddenRunsError(null);
+
+    fetch(`${API_BASE}/manager/analytics/evidence/${encodeURIComponent(convId)}/hidden-test-runs`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+      .then(async (resp) => {
+        if (!resp.ok) {
+          throw new Error(`Failed to load hidden test runs: ${resp.status}`);
+        }
+        const data = await resp.json() as HiddenTestRunsPayload;
+        if (!cancelled) {
+          setHiddenRuns(data.runs);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHiddenRunsError('Failed to load hidden test runs.');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, convId, hiddenRuns, payload?.session_kind]);
+
   const entries = useMemo(
     () => entriesFromTranscript(payload?.transcript_messages ?? [], payload?.session_kind ?? ''),
     [payload],
@@ -213,6 +270,12 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
   const codeHistory = payload?.code_history ?? [];
   const canReplayCode = payload?.session_kind === 'student' || payload?.session_kind === 'pair_coder';
   const selectedSnapshot = codeHistory[codeIndex];
+  const tabs = useMemo<EvidenceModalTab[]>(
+    () => (payload?.session_kind === 'pair_coder'
+      ? ['transcript', 'summary', 'profile', 'hidden-tests']
+      : ['transcript', 'summary', 'profile']),
+    [payload?.session_kind],
+  );
 
   const handleHistoryBack = () => setCodeIndex((prev) => Math.max(0, prev - 1));
   const handleHistoryForward = () => setCodeIndex((prev) => Math.min(codeHistory.length - 1, prev + 1));
@@ -269,7 +332,7 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
         </div>
 
         <div className="detail-tabs" role="tablist" aria-label="Evidence tabs">
-          {(Object.keys(TAB_LABELS) as EvidenceTab[]).map((tab) => (
+          {tabs.map((tab) => (
             <button
               key={tab}
               role="tab"
@@ -328,13 +391,52 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
             ) : (
               <p>No session summary available.</p>
             )
-          ) : payload.profile_text ? (
+          ) : activeTab === 'profile' ? (
+            payload.profile_text ? (
+              <article
+                className="evidence-markdown"
+                dangerouslySetInnerHTML={{ __html: renderMarkdown(payload.profile_text) }}
+              />
+            ) : (
+              <p>No learning profile available.</p>
+            )
+          ) : hiddenRunsError ? (
+            <p className="alert alert--error">{hiddenRunsError}</p>
+          ) : hiddenRuns === null ? (
+            <p>Loading hidden test runs...</p>
+          ) : hiddenRuns.length === 0 ? (
+            <p>No hidden test runs recorded.</p>
+          ) : (
             <article
               className="evidence-markdown"
-              dangerouslySetInnerHTML={{ __html: renderMarkdown(payload.profile_text) }}
-            />
-          ) : (
-            <p>No learning profile available.</p>
+              aria-label="Hidden test runs"
+            >
+              {hiddenRuns.map((run) => (
+                <section key={run.id}>
+                  <h4>{run.status} - exit {run.exit_code}</h4>
+                  <p>
+                    <strong>{run.exercise.slug ?? run.exercise.title ?? `Exercise ${run.exercise.id}`}</strong>
+                    {' '}at {run.created_at}
+                  </p>
+                  <h5>Code snapshot</h5>
+                  <pre><code>{run.code_snapshot}</code></pre>
+                  <h5>Hidden test code</h5>
+                  <pre><code>{run.test_code}</code></pre>
+                  {run.stdout ? (
+                    <>
+                      <h5>Stdout</h5>
+                      <pre><code>{run.stdout}</code></pre>
+                    </>
+                  ) : null}
+                  {run.stderr ? (
+                    <>
+                      <h5>Stderr</h5>
+                      <pre><code>{run.stderr}</code></pre>
+                    </>
+                  ) : null}
+                </section>
+              ))}
+            </article>
           )}
         </div>
       </div>

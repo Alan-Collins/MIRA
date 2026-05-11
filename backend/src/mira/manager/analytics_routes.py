@@ -102,3 +102,12 @@ async def run_evidence_code(
     _user: User = Depends(require_role("manager")),
 ) -> dict:
     return await _service(request).run_evidence_code(conv_id, body.snapshot_index)
+
+
+@router.get("/evidence/{conv_id}/hidden-test-runs")
+async def get_hidden_test_runs(
+    conv_id: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).get_hidden_test_runs(conv_id)

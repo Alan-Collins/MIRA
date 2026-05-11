@@ -28,6 +28,13 @@ const payload = {
   profile_text: '**Prefers** concrete examples.',
 };
 
+const pairPayload = {
+  ...payload,
+  conv_id: 'pair-1',
+  session_kind: 'pair_coder',
+  exercise: { id: 9, title: 'Split Words' },
+};
+
 describe('EvidenceModal', () => {
   beforeEach(() => {
     mockFetch.mockReset();
@@ -177,5 +184,62 @@ describe('EvidenceModal', () => {
     await user.click(screen.getByRole('button', { name: 'Close evidence' }));
 
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('loads hidden test debug artifacts for pair-coding evidence', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('/hidden-test-runs')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({
+            conv_id: 'pair-1',
+            runs: [
+              {
+                id: 1,
+                run_uid: 'htr-1',
+                exercise: { id: 9, title: 'Split Words', slug: 'split-words' },
+                user_id: '7',
+                code_snapshot: 'def split_words(text):\n    return text.split()',
+                test_code: 'assert split_words("a  b") == ["a", "b"]',
+                stdout: '',
+                stderr: 'AssertionError: Expected repeated spaces to be ignored.',
+                exit_code: 1,
+                status: 'failed',
+                created_at: '2026-05-10T12:00:00+00:00',
+              },
+            ],
+          }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(pairPayload),
+      });
+    });
+
+    render(
+      <EvidenceModal
+        convId="pair-1"
+        userId="7"
+        initialTab="transcript"
+        onClose={vi.fn()}
+      />,
+    );
+
+    await screen.findByText('I am stuck on loop tracing');
+    await user.click(screen.getByRole('tab', { name: 'Hidden Tests' }));
+
+    expect(await screen.findByLabelText('Hidden test runs')).toBeInTheDocument();
+    expect(screen.getByText('failed - exit 1')).toBeInTheDocument();
+    expect(screen.getByText('split-words')).toBeInTheDocument();
+    expect(screen.getByText(/def split_words/)).toBeInTheDocument();
+    expect(screen.getByText(/Expected repeated spaces/)).toBeInTheDocument();
+    expect(mockFetch).toHaveBeenCalledWith(
+      expect.stringContaining('/manager/analytics/evidence/pair-1/hidden-test-runs'),
+      expect.objectContaining({
+        headers: { Authorization: 'Bearer manager-token' },
+      }),
+    );
   });
 });

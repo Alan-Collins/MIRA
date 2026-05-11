@@ -15,6 +15,11 @@ if TYPE_CHECKING:
 from pydantic import BaseModel
 
 from ..execution.base import CodeRunner
+from ..execution.hidden_tests import (
+    HiddenTestExecutor,
+    HiddenTestRequest,
+    format_hidden_test_result,
+)
 from ..exercise.service import screen_exercise_content
 from ..llm.anthropic_client import AnthropicClient
 from ..personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
@@ -26,6 +31,7 @@ from ..personas.student import format_topics
 from ..storage.base import ConversationRepository, Message
 from ..storage.config_repository import ConfigRepository
 from ..storage.exercise_repository import Exercise, ExerciseRepository
+from ..storage.evidence_repository import EvidenceRepository
 from ..storage.profile_repository import ProfileRepository
 from ..ws.connection_manager import ConnectionManager
 from ..llm.anthropic_client import DailyCapExceededError, MaxTokensExceededError
@@ -226,6 +232,21 @@ GET_EXERCISE_CODE_TOOL: dict = {
             }
         },
         "required": ["exercise_id"],
+    },
+}
+
+RUN_HIDDEN_TESTS_TOOL: dict = {
+    "name": "run_hidden_tests",
+    "description": (
+        "Privately run the exercise's hidden functional tests against the current code snapshot. "
+        "Use this only when you need a private correctness signal to guide the student. "
+        "Do not quote hidden test code or raw hidden output to the student; use the result to "
+        "decide what hint, debugging question, or encouragement to give next."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
     },
 }
 
@@ -465,6 +486,7 @@ class ChatService:
         profile_repo: ProfileRepository | None = None,
         user_repo: Any | None = None,
         manager_analytics_service: "ManagerAnalyticsService | None" = None,
+        evidence_repo: EvidenceRepository | None = None,
     ) -> None:
         self._repo = repo
         self._llm = llm
@@ -477,6 +499,7 @@ class ChatService:
         self._profile_repo = profile_repo
         self._user_repo = user_repo
         self._manager_analytics_service = manager_analytics_service
+        self._evidence_repo = evidence_repo
         # conv_id → (language, content); latest code snapshot per conversation.
         self._code_state: dict[str, tuple[str, str]] = {}
         # conv_id → active exercise at join time (None means use defaults).
@@ -736,14 +759,32 @@ class ChatService:
             )
             pair_output_config = PAIR_OUTPUT_CONFIG if mode == "navigator" else None
             try:
-                raw = await self._llm.complete(
-                    system=system, messages=history,
-                    output_config=pair_output_config,
-                    model=await self._model_for("pair_coder_model"),
-                    cache=True,
-                    user_id=numeric_user_id,
-                    label="pair_coder",
-                )
+                if self._has_hidden_test_tool(exercise):
+                    raw = await self._llm.complete_with_tools(
+                        system=system,
+                        messages=history,
+                        tools=[RUN_HIDDEN_TESTS_TOOL],
+                        tool_executor=lambda tool_name, tool_input: self._execute_pair_tool(
+                            conv_id=conv_id,
+                            user_id=user_id,
+                            tool_name=tool_name,
+                            tool_input=tool_input,
+                        ),
+                        output_config=pair_output_config,
+                        model=await self._model_for("pair_coder_model"),
+                        cache=True,
+                        user_id=numeric_user_id,
+                        label="pair_coder",
+                    )
+                else:
+                    raw = await self._llm.complete(
+                        system=system, messages=history,
+                        output_config=pair_output_config,
+                        model=await self._model_for("pair_coder_model"),
+                        cache=True,
+                        user_id=numeric_user_id,
+                        label="pair_coder",
+                    )
             except MaxTokensExceededError as exc:
                 if mode != "navigator":
                     await self._broadcast(conv_id, SystemMessage(
@@ -759,14 +800,32 @@ class ChatService:
                     )},
                 ]
                 try:
-                    raw = await self._llm.complete(
-                        system=system, messages=retry_messages,
-                        output_config=pair_output_config,
-                        model=await self._model_for("pair_coder_model"),
-                        cache=True,
-                        user_id=numeric_user_id,
-                        label="pair_coder",
-                    )
+                    if self._has_hidden_test_tool(exercise):
+                        raw = await self._llm.complete_with_tools(
+                            system=system,
+                            messages=retry_messages,
+                            tools=[RUN_HIDDEN_TESTS_TOOL],
+                            tool_executor=lambda tool_name, tool_input: self._execute_pair_tool(
+                                conv_id=conv_id,
+                                user_id=user_id,
+                                tool_name=tool_name,
+                                tool_input=tool_input,
+                            ),
+                            output_config=pair_output_config,
+                            model=await self._model_for("pair_coder_model"),
+                            cache=True,
+                            user_id=numeric_user_id,
+                            label="pair_coder",
+                        )
+                    else:
+                        raw = await self._llm.complete(
+                            system=system, messages=retry_messages,
+                            output_config=pair_output_config,
+                            model=await self._model_for("pair_coder_model"),
+                            cache=True,
+                            user_id=numeric_user_id,
+                            label="pair_coder",
+                        )
                 except MaxTokensExceededError:
                     await self._broadcast(conv_id, SystemMessage(
                         content="The AI response was too long and could not be parsed. Please ask for a shorter response."
@@ -1142,6 +1201,69 @@ class ChatService:
         for conv_id, exercise in list(self._session_exercise.items()):
             if exercise is not None and exercise.id == exercise_id:
                 await self._broadcast(conv_id, msg)
+
+    def _has_hidden_test_tool(self, exercise: Exercise | None) -> bool:
+        return (
+            exercise is not None
+            and exercise.kind == "pair_coding"
+            and bool(exercise.hidden_tests)
+            and self._evidence_repo is not None
+        )
+
+    async def _execute_pair_tool(
+        self,
+        *,
+        conv_id: str,
+        user_id: str | None,
+        tool_name: str,
+        tool_input: dict,
+    ) -> str:
+        if tool_name != "run_hidden_tests":
+            return "Error: unknown tool."
+        exercise = self._session_exercise.get(conv_id)
+        if not self._has_hidden_test_tool(exercise) or exercise is None:
+            return "Error: hidden tests are not available for this session."
+        if self._evidence_repo is None:
+            return "Error: hidden test persistence is not available."
+
+        language = (
+            exercise.hidden_test_language
+            or exercise.starter_code_language
+            or "python"
+        )
+        if language not in ("python", "bash"):
+            return f"Error: unsupported hidden test language: {language}."
+
+        snapshot = await self._repo.get_code_snapshot(conv_id)
+        if snapshot is None:
+            snapshot = self._code_state.get(conv_id)
+        if snapshot is not None and snapshot[0] != language:
+            return (
+                "Error: current code language does not match the hidden test language "
+                f"({snapshot[0]} vs {language})."
+            )
+        code_snapshot = snapshot[1] if snapshot is not None else (exercise.starter_code or "")
+        if not code_snapshot.strip():
+            return "Error: no code snapshot is available to test yet."
+
+        try:
+            run = await HiddenTestExecutor(
+                runner=self._runner,
+                evidence_repo=self._evidence_repo,
+            ).run(
+                HiddenTestRequest(
+                    conv_id=conv_id,
+                    exercise_id=exercise.id,
+                    user_id=user_id,
+                    code_snapshot=code_snapshot,
+                    test_code=exercise.hidden_tests or "",
+                    language=language,
+                )
+            )
+        except Exception as exc:
+            logger.exception("hidden test tool failed for %s", conv_id)
+            return f"Error: failed to run hidden tests — {exc}"
+        return format_hidden_test_result(run)
 
     # ---- Student reply handling --------------------------------------------
 
