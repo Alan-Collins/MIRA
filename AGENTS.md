@@ -102,3 +102,5 @@ When making commits from Codex, use `--author="Codex <codex@localhost>"`.
 
 Use a concise subject line that explains what changed. Add a longer body only when extra context,
 tradeoffs, or follow-up details would help a future reader.
+
+Always commit changes to code files that are not in git-ignored locations. Never end a session without committing your code changes.
