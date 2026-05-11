@@ -562,3 +562,108 @@ Commit hashes created during the session:
 
 - `8f9d217` - Add learning evidence extraction pipeline
 - Summary entry committed separately after this implementation commit.
+
+### Session 7: Derived Student State And Mentor Tools
+
+Date: 2026-05-11
+
+Files changed:
+
+- `backend/scripts/derive_student_state.py`
+- `backend/src/mira/course/routes.py`
+- `backend/src/mira/learning/__init__.py`
+- `backend/src/mira/learning/mentor_tools.py`
+- `backend/src/mira/learning/state_service.py`
+- `backend/src/mira/orchestration/chat_service.py`
+- `backend/src/mira/server.py`
+- `backend/src/mira/storage/evidence_repository.py`
+- `backend/tests/test_course_routes.py`
+- `backend/tests/test_derive_student_state_cli.py`
+- `backend/tests/test_learning_state_service.py`
+- `backend/tests/test_mentor_exercise_tools.py`
+- `docs/prompts/mentor_persona.md`
+- `docs/prompts/mentor_standalone_persona.md`
+- `frontend/src/views/CourseConfigView.test.tsx`
+- `frontend/src/views/CourseConfigView.tsx`
+
+Behavior implemented:
+
+- Added `LearningStateService` to deterministically derive current objective state from immutable
+  `learning_evidence_events` and persist results into `student_objective_states`.
+- Implemented the session 7 state rules: `not_observed` and `insufficient_evidence` do not
+  downgrade, `mastered` requires direct positive evidence, regression only occurs after prior
+  mastery with direct `misconception`/`struggling` evidence, and latest meaningful evidence is
+  tracked.
+- Added transition rationale generation for debug views without making evidence events mutable.
+- Added evidence repository filters for course runs, recent evidence, and current state listing.
+- Added CLI utility:
+  `uv run python scripts/derive_student_state.py --user-id <user_id>`.
+- Added backend-gated mentor context helpers and mentor standalone tools:
+  `get_student_learning_brief`, `get_objective_history`, `get_recent_learning_evidence`,
+  `get_current_course_context`, and `get_assignment_context`.
+- Loaded a compact current learning brief into mentor standalone system prompts while leaving
+  deeper history retrieval to tools.
+- Enforced assignment solution visibility in mentor assignment tool output, with explicit
+  `withheld_content`/lock-reason payloads before `solution_visible_from`.
+- Added manager debug route:
+  `GET /courses/{run_slug}/debug/mentor-tools`, which previews mentor course/assignment/brief
+  tool output at a selected datetime.
+- Extended the manager course configuration debug panel with mentor tool preview controls for
+  selected datetime, optional student ID, and optional assignment slug.
+- Updated mentor prompts to prefer the short current brief plus retrieval tools and to honor
+  backend withheld-content explanations.
+
+Tests added or revised:
+
+- Added `backend/tests/test_learning_state_service.py` for improvement to mastery, regression
+  after prior mastery only, non-downgrading weak evidence, high-priority brief ordering, and
+  ordered objective history transition rationale.
+- Added `backend/tests/test_derive_student_state_cli.py` for CLI-triggered derivation and
+  persistence for one student.
+- Extended `backend/tests/test_mentor_exercise_tools.py` for mentor initial brief injection and
+  `get_objective_history` tool output.
+- Extended `backend/tests/test_course_routes.py` for solution release after
+  `solution_visible_from`, mentor debug withheld-solution explanations, and date-visible course
+  material filtering.
+- Extended `frontend/src/views/CourseConfigView.test.tsx` for manager mentor-tool preview display
+  of derived state and withheld-content reasons.
+
+Tests run and results:
+
+- `uv run pytest tests/test_learning_state_service.py tests/test_derive_student_state_cli.py` -
+  6 passed.
+- `uv run pytest tests/test_mentor_exercise_tools.py::test_mentor_initial_brief_includes_high_priority_current_state tests/test_mentor_exercise_tools.py::test_get_objective_history_tool_returns_ordered_timeline` -
+  2 passed.
+- `uv run pytest tests/test_course_routes.py::test_assignment_context_includes_solution_after_visible_from tests/test_course_routes.py::test_debug_mentor_tool_preview_explains_withheld_assignment_content tests/test_course_routes.py::test_debug_mentor_course_context_returns_only_date_visible_material` -
+  3 passed.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test -- CourseConfigView.test.tsx` -
+  9 passed.
+- `uv run pytest tests/test_learning_state_service.py tests/test_derive_student_state_cli.py tests/test_mentor_exercise_tools.py tests/test_chat_service_mentor.py tests/test_course_routes.py` -
+  39 passed.
+- `git diff --check` - passed.
+- `uv run pytest` - 648 passed, 1 existing coroutine warning in `test_pipeline_trigger.py`.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` - 551 passed. Existing jsdom
+  Settings navigation warnings, PreferredNameForm act warnings, and CodeMirror measurement
+  warnings still appear but do not fail the suite.
+
+Known limitations:
+
+- Transition rationale is computed for debug output but not stored in a separate transition table;
+  this kept the schema stable while still making derivation explainable.
+- Mentor tools require explicit course run/assignment identifiers for course context retrieval;
+  automatic course-run selection remains a future product decision.
+- Manager debug preview is compact operational tooling inside course configuration rather than a
+  dedicated analytics timeline view.
+
+Follow-up notes for session 8:
+
+- Point manager analytics/reporting surfaces at `student_objective_states` and
+  `learning_evidence_events` instead of legacy topic-progress fields.
+- Consider adding a dedicated manager objective timeline/reporting screen if the compact course
+  debug panel becomes too dense.
+- If transition rationale needs historical auditability, add an explicit derivation-run/transition
+  table rather than mutating evidence events.
+
+Commit hashes created during the session:
+
+- `0447ca3` - Add derived learning state mentor tools
