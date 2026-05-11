@@ -364,3 +364,103 @@ Commit hashes created during the session:
 
 - `f4f62bd` - Add scheduled exercise criteria workflow
 - Summary entry committed separately after this implementation commit.
+
+### Session 5: Hidden Pair-Coding Test Tool
+
+Date: 2026-05-11
+
+Files changed:
+
+- `backend/scripts/run_hidden_tests.py`
+- `backend/src/mira/execution/hidden_tests.py`
+- `backend/src/mira/llm/anthropic_client.py`
+- `backend/src/mira/manager/analytics_routes.py`
+- `backend/src/mira/manager/analytics_service.py`
+- `backend/src/mira/orchestration/chat_service.py`
+- `backend/src/mira/server.py`
+- `backend/src/mira/storage/evidence_repository.py`
+- `backend/src/mira/summarization/summarizer.py`
+- `backend/tests/test_chat_service_pair.py`
+- `backend/tests/test_evidence_repository.py`
+- `backend/tests/test_manager_analytics_routes.py`
+- `backend/tests/test_run_hidden_tests_cli.py`
+- `docs/prompts/extract_manager_insights.md`
+- `docs/prompts/pair_coder_driver_persona.md`
+- `docs/prompts/pair_coder_nav_persona.md`
+- `frontend/src/components/manager/EvidenceModal.tsx`
+- `frontend/src/components/manager/EvidenceModal.test.tsx`
+
+Behavior implemented:
+
+- Added a private `run_hidden_tests` tool for pair-coder sessions when the active exercise has
+  hidden tests and hidden-test persistence is available.
+- Kept the hidden-test language model to the obvious v1 supported by the existing runner:
+  Python and Bash only, with a simple combined script harness.
+- Hidden tests run against the current saved conversation code snapshot, falling back to starter
+  code only when no snapshot exists.
+- Hidden-test results are returned only through the LLM tool-result path; they are not broadcast as
+  `terminal_output` and are not appended as visible chat messages.
+- Persisted every hidden-test run to `hidden_test_runs` with code snapshot, private test code,
+  stdout, stderr, exit code, status, user, exercise, and timestamp.
+- Added runner status classification for pass, fail, timeout, and runner-busy cases.
+- Added `EvidenceRepository.list_hidden_test_runs` for later evidence extraction and debug access.
+- Added hidden-test run context to manager analytics extraction prompts with explicit guidance that
+  functional checks are not proof of conceptual mastery.
+- Added manager-only hidden-test debug endpoint:
+  `GET /manager/analytics/evidence/{conv_id}/hidden-test-runs`.
+- Added a manager Evidence modal `Hidden Tests` tab for pair-coding evidence, showing exercise
+  slug/title, code snapshot, hidden test code, stdout, stderr, exit code, status, and timestamp.
+- Added CLI utility:
+  `uv run python scripts/run_hidden_tests.py --conv-id <conv_id>`.
+- Updated pair-coder prompt guidance so personas may use hidden-test results internally but must not
+  disclose hidden test code, raw hidden output, or exact private assertions to students.
+
+Tests added or revised:
+
+- Extended `backend/tests/test_chat_service_pair.py` for hidden-tool availability only in
+  pair-coder hidden-test sessions, absence from TA office hours/mentor popup/mentor standalone,
+  current-code snapshot usage, private success/failure results, runner-busy handling, timeout
+  handling, persistence, and no terminal/chat leakage.
+- Extended `backend/tests/test_evidence_repository.py` for hidden-test run retrieval by
+  conversation.
+- Extended `backend/tests/test_manager_analytics_routes.py` for manager authorization and debug
+  artifact payloads.
+- Added `backend/tests/test_run_hidden_tests_cli.py` for CLI execution and persistence.
+- Extended `frontend/src/components/manager/EvidenceModal.test.tsx` for the manager hidden-test
+  debug tab.
+
+Tests run and results:
+
+- `uv run pytest tests/test_chat_service_pair.py::test_hidden_test_tool_available_for_pair_coder_with_hidden_tests tests/test_chat_service_pair.py::test_hidden_test_tool_not_available_without_hidden_tests tests/test_chat_service_pair.py::test_hidden_test_tool_runs_privately_and_persists_success tests/test_chat_service_pair.py::test_hidden_test_tool_runs_privately_and_persists_failure tests/test_chat_service_pair.py::test_hidden_test_tool_reports_runner_busy_privately tests/test_chat_service_pair.py::test_hidden_test_tool_reports_timeout_privately tests/test_evidence_repository.py::test_list_hidden_test_runs_for_conversation tests/test_manager_analytics_routes.py::test_hidden_test_runs_endpoint_returns_debug_artifacts` - 8 passed.
+- `uv run pytest tests/test_chat_service_pair.py::test_hidden_test_tool_not_offered_to_ta_office_hours tests/test_chat_service_pair.py::test_hidden_test_tool_not_offered_to_mentor_popup tests/test_chat_service_pair.py::test_hidden_test_tool_not_offered_to_mentor_standalone` - 3 passed.
+- `uv run pytest tests/test_chat_service_pair.py tests/test_anthropic_client.py tests/test_evidence_repository.py tests/test_manager_analytics_routes.py tests/test_manager_analytics_extraction.py tests/test_summarization.py` - 95 passed.
+- `uv run pytest tests/test_run_hidden_tests_cli.py` - 1 passed.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test -- EvidenceModal.test.tsx` - 6 passed.
+- `git diff --check` - passed.
+- `PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` - 550 passed. Existing jsdom
+  Settings export navigation warnings, PreferredNameForm act warnings, and CodeMirror measurement
+  warnings still appear but do not fail the suite.
+- `uv run pytest` - 639 passed, 1 existing coroutine warning in pipeline-related tests.
+
+Known limitations:
+
+- The hidden-test harness is intentionally the simple v1 combined-script model for Python/Bash.
+  Import-oriented two-file semantics for `solution.py` were not added.
+- Hidden-test results are available to manager debug surfaces and pipeline context, but hidden
+  tests still should not be treated as proof of conceptual mastery without transcript evidence.
+- Direct WebSocket joins to unavailable exercise IDs remain a broader gating follow-up from
+  session 4.
+
+Follow-up notes for session 6:
+
+- Reuse `hidden_test_runs` as an auxiliary signal for evidence extraction while preserving the
+  "functional check, not mastery proof" rule.
+- Consider whether manager analytics should show hidden-test status summaries in higher-level
+  reports after evidence records are introduced.
+- If future course authors need `solution.py` import semantics, design that as an explicit runner
+  interface extension rather than stretching the combined-script harness.
+
+Commit hashes created during the session:
+
+- `3a92b27` - Add private pair hidden tests
+- Summary entry committed separately after this implementation commit.
