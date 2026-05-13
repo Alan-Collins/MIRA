@@ -1,0 +1,70 @@
+"""Tests for mentor and mentor_standalone persona prompt content."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from mira.personas.prompt_loader import PromptLoader
+
+PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+
+# A trivial substitution context covering all placeholders in both templates.
+_PERSONALITY = "Be patient and clear."
+_NAME_BLOCK = "You are speaking with Jordan."
+_LEARNING_PROFILE = "<student_profile>\nempty\n</student_profile>"
+_STUDENT_TRANSCRIPT = "Student: I am confused."
+
+
+def _loader() -> PromptLoader:
+    return PromptLoader(PROMPTS_DIR)
+
+
+def _render_standalone() -> str:
+    return _loader().render(
+        "mentor_standalone_persona",
+        personality_description=_PERSONALITY,
+        student_name_block=_NAME_BLOCK,
+        learning_profile=_LEARNING_PROFILE,
+    )
+
+
+def _render_mentor() -> str:
+    return _loader().render(
+        "mentor_persona",
+        student_transcript=_STUDENT_TRANSCRIPT,
+    )
+
+
+def test_mentor_standalone_persona_describes_tool_chain() -> None:
+    rendered = _render_standalone()
+    assert "get_objective_summary" in rendered
+    assert "get_objective_material" in rendered
+    assert "get_material_section" in rendered
+    assert "get_current_course_context" in rendered
+
+
+def test_mentor_standalone_persona_includes_mastery_criteria_guidance() -> None:
+    rendered = _render_standalone()
+    assert "Never quote them verbatim" in rendered
+
+
+def test_mentor_standalone_persona_includes_repeat_fetches_guidance() -> None:
+    rendered = _render_standalone()
+    assert "Do not refetch" in rendered
+
+
+def test_mentor_persona_describes_tool_chain() -> None:
+    rendered = _render_mentor()
+    assert "get_objective_summary" in rendered
+    assert "get_objective_material" in rendered
+    assert "get_material_section" in rendered
+
+
+def test_mentor_persona_includes_mastery_criteria_guidance() -> None:
+    rendered = _render_mentor()
+    assert "Never quote them verbatim" in rendered
+
+
+def test_mentor_persona_includes_repeat_fetches_guidance() -> None:
+    rendered = _render_mentor()
+    assert "Do not refetch" in rendered
