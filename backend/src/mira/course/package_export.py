@@ -52,6 +52,12 @@ class CoursePackageExporter:
         objectives = await self._course_repo.list_objectives(run.id)
         exercises = await self._exercise_repo.list_by_course_run(run.id)
 
+        serialized_objectives = []
+        for objective in objectives:
+            serialized_objectives.append(
+                await self._serialize_objective(objective, module_slug_by_id)
+            )
+
         course_json = {
             "format_version": FORMAT_VERSION,
             "template": (
@@ -99,13 +105,7 @@ class CoursePackageExporter:
                 }
                 for assignment in assignments
             ],
-            "objectives": [
-                {
-                    **_clean_record(objective, drop={"id", "course_run_id", "module_id", "created_at", "updated_at"}),
-                    "module_slug": module_slug_by_id.get(objective.module_id),
-                }
-                for objective in objectives
-            ],
+            "objectives": serialized_objectives,
             "exercises": [
                 {
                     "exercise_uid": exercise.exercise_uid,
@@ -169,3 +169,48 @@ class CoursePackageExporter:
                         exercise.hidden_tests,
                     )
         return buf.getvalue()
+
+    async def _serialize_objective(self, objective, module_slug_by_id: dict) -> dict:
+        criteria = await self._course_repo.list_criteria_for_objective(objective.id)
+        summaries = await self._course_repo.list_summaries_for_objective(objective.id)
+        criteria_by_id = {c.id: c for c in criteria}
+        materials_by_id: dict = {}
+        for s in summaries:
+            if s.source_material_id not in materials_by_id:
+                mat = await self._course_repo.get_material(s.source_material_id)
+                if mat is not None:
+                    materials_by_id[mat.id] = mat
+        return {
+            **_clean_record(objective, drop={"id", "course_run_id", "module_id", "created_at", "updated_at"}),
+            "module_slug": module_slug_by_id.get(objective.module_id),
+            "criteria": [
+                {
+                    "criterion_uid": c.criterion_uid,
+                    "position": c.position,
+                    "label": c.label,
+                    "description": c.description,
+                    "visible_to_persona": c.visible_to_persona,
+                }
+                for c in criteria
+            ],
+            "summaries": [
+                {
+                    "summary_uid": s.summary_uid,
+                    "criterion_position": (
+                        criteria_by_id[s.criterion_id].position
+                        if s.criterion_id and s.criterion_id in criteria_by_id
+                        else None
+                    ),
+                    "summary_body": s.summary_body,
+                    "source_material_slug": (
+                        materials_by_id[s.source_material_id].slug
+                        if s.source_material_id in materials_by_id
+                        else None
+                    ),
+                    "source_anchor": s.source_anchor,
+                    "support_status": s.support_status,
+                    "status": s.status,
+                }
+                for s in summaries
+            ],
+        }

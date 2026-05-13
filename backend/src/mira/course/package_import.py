@@ -136,9 +136,12 @@ class CoursePackageValidator:
                 if module_slug is not None and module_slug not in seen_modules:
                     errors.append(_err(f"{path}.module_slug", "Referenced module slug is not in this package"))
 
+        seen_material_slugs: set[str] = set()
         for index, material in enumerate(manifest.get("materials") or []):
             if isinstance(material, dict):
                 _read_text(zf, material.get("body_path"), errors)
+                if isinstance(material.get("slug"), str):
+                    seen_material_slugs.add(material["slug"])
         for index, assignment in enumerate(manifest.get("assignments") or []):
             if isinstance(assignment, dict):
                 _read_text(zf, assignment.get("prompt_path"), errors)
@@ -147,6 +150,18 @@ class CoursePackageValidator:
             if isinstance(exercise, dict):
                 _read_text(zf, exercise.get("starter_code_path"), errors)
                 _read_text(zf, exercise.get("hidden_tests_path"), errors)
+        for obj_index, objective in enumerate(manifest.get("objectives") or []):
+            if not isinstance(objective, dict):
+                continue
+            for s_index, summary in enumerate(objective.get("summaries") or []):
+                if not isinstance(summary, dict):
+                    continue
+                mat_slug = summary.get("source_material_slug")
+                if mat_slug and mat_slug not in seen_material_slugs:
+                    errors.append(_err(
+                        f"objectives[{obj_index}].summaries[{s_index}].source_material_slug",
+                        f"source_material_slug {mat_slug!r} is not present in this package",
+                    ))
 
 
 class CoursePackageImporter:
@@ -204,7 +219,6 @@ class CoursePackageImporter:
                 creates.append({"kind": "module", "slug": slug})
 
         if run_id is not None:
-            existing_modules = {m.slug for m in await self._course_repo.list_modules(run_id)}
             existing_materials = {m.slug for m in await self._course_repo.list_materials(run_id)}
             existing_assignments = {a.slug for a in await self._course_repo.list_assignments(run_id)}
             existing_objectives = {o.slug for o in await self._course_repo.list_objectives(run_id)}
@@ -212,7 +226,7 @@ class CoursePackageImporter:
                 e.slug for e in await self._exercise_repo.list_by_course_run(run_id) if e.slug
             }
         else:
-            existing_modules = existing_materials = existing_assignments = existing_objectives = existing_exercises = set()
+            existing_materials = existing_assignments = existing_objectives = existing_exercises = set()
 
         for collection, kind, existing in [
             ("materials", "material", existing_materials),
@@ -345,6 +359,8 @@ class CoursePackageImporter:
             )
             created.append({"kind": "assignment", "slug": created_assignment.slug})
 
+        material_by_slug = {m.slug: m for m in await self._course_repo.list_materials(run.id)}
+
         for objective in manifest.get("objectives") or []:
             module_slug = objective.get("module_slug")
             if selected and module_slug not in selected:
@@ -361,6 +377,47 @@ class CoursePackageImporter:
                 status=objective.get("status") or "approved",
             )
             created.append({"kind": "objective", "slug": created_objective.slug})
+
+            # Import criteria
+            criteria_by_position: dict[int, object] = {}
+            for crit in objective.get("criteria") or []:
+                c = await self._course_repo.create_criterion(
+                    created_objective.id,
+                    position=int(crit["position"]),
+                    label=crit["label"],
+                    description=crit.get("description"),
+                    visible_to_persona=bool(crit.get("visible_to_persona", True)),
+                )
+                # Preserve the original criterion_uid by updating directly
+                await self._course_repo._conn.execute(
+                    "UPDATE objective_mastery_criteria SET criterion_uid = ? WHERE id = ?",
+                    (crit["criterion_uid"], c.id),
+                )
+                await self._course_repo._conn.commit()
+                criteria_by_position[c.position] = c
+
+            # Import summaries
+            for s in objective.get("summaries") or []:
+                mat_slug = s.get("source_material_slug")
+                mat = material_by_slug.get(mat_slug) if mat_slug else None
+                if mat is None:
+                    # Validation already caught this; skip gracefully
+                    continue
+                crit_pos = s.get("criterion_position")
+                criterion_id = (
+                    criteria_by_position[crit_pos].id
+                    if crit_pos is not None and crit_pos in criteria_by_position
+                    else None
+                )
+                await self._course_repo.create_summary(
+                    objective_id=created_objective.id,
+                    criterion_id=criterion_id,
+                    summary_body=s.get("summary_body") or "",
+                    source_material_id=mat.id,
+                    source_anchor=s.get("source_anchor"),
+                    support_status=s.get("support_status") or "weak",
+                    status=s.get("status") or "draft",
+                )
 
         for exercise in manifest.get("exercises") or []:
             module_slug = exercise.get("module_slug")
