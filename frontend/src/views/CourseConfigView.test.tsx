@@ -196,9 +196,10 @@ describe('CourseConfigView', () => {
         states: [{ objective_id: 9, objective_label: 'Tuple mutability', objective_slug: 'tuple-mutability', current_status: 'struggling', trend: 'regression' }],
       },
       course_context: {
-        materials: [{ slug: 'visible-notes', title: 'Visible Notes' }],
-        assignments: [{ slug: 'locked-hw', title: 'Locked HW', solution_visible: false, solution_locked_reason: 'before_solution_visible_from' }],
-        withheld_content: [{ kind: 'material', slug: 'future-notes', title: 'Future Notes', reason: 'before_available_from' }],
+        course_run: { slug: 'cs1-spring', title: 'CS1 Spring' },
+        materials: [{ slug: 'visible-notes', title: 'Visible Notes', module_slug: null }],
+        assignments: [{ slug: 'locked-hw', title: 'Locked HW', due_at: null, release_at: null, visible: false, solution_visible: false, lock_reason: 'before_solution_visible_from' }],
+        withheld_content_summary: 'Material bodies and assignment prompts are available via get_objective_summary / get_assignment_context.',
       },
       assignment_context: {
         slug: 'locked-hw',
@@ -217,7 +218,6 @@ describe('CourseConfigView', () => {
 
     await waitFor(() => expect(screen.getByText('Tuple mutability')).toBeInTheDocument());
     expect(screen.getByText('regression')).toBeInTheDocument();
-    expect(screen.getByText('Future Notes')).toBeInTheDocument();
     expect(screen.getAllByText('before_solution_visible_from')[0]).toBeInTheDocument();
     expect(screen.queryByText('Secret')).not.toBeInTheDocument();
   });

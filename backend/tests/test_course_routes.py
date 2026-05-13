@@ -305,9 +305,10 @@ def test_debug_mentor_course_context_returns_only_date_visible_material(client: 
     assert resp.status_code == 200
     context = resp.json()["course_context"]
     assert [item["slug"] for item in context["materials"]] == ["visible-notes"]
-    assert "Visible body" in resp.text
+    # Material bodies are deliberately omitted from the mentor-facing payload.
+    assert "Visible body" not in resp.text
     assert "Future body" not in resp.text
-    assert context["withheld_content"][0]["reason"] == "before_available_from"
+    assert "get_objective_summary" in context["withheld_content_summary"]
 
 
 def test_manager_can_export_preview_and_import_course_package(client: TestClient) -> None:

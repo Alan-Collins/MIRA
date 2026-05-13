@@ -200,9 +200,10 @@ type MentorToolPreview = {
     }>;
   };
   course_context: {
-    materials: Array<Partial<CourseMaterial>>;
-    assignments: Array<Partial<CourseAssignment> & { solution_visible?: boolean; solution_locked_reason?: string | null }>;
-    withheld_content: Array<{ kind?: string; field?: string; slug?: string; title?: string; reason: string }>;
+    course_run?: { slug: string; title: string };
+    materials: Array<{ slug?: string; title?: string; module_slug?: string | null }>;
+    assignments: Array<{ slug?: string; title?: string; due_at?: string | null; release_at?: string | null; visible?: boolean; solution_visible?: boolean; lock_reason?: string | null }>;
+    withheld_content_summary?: string;
   };
   assignment_context?: {
     slug: string;
@@ -1426,12 +1427,11 @@ export function CourseConfigView() {
                         <div key={material.slug} className="record-row"><strong>{material.title}</strong><FieldId label="slug" value={material.slug ?? null} /></div>
                       ))}
                       {mentorPreview.course_context.assignments.map((assignment) => (
-                        <div key={assignment.slug} className="record-row"><strong>{assignment.title}</strong><FieldId label="slug" value={assignment.slug ?? null} /><span>{assignment.solution_visible ? 'solution unlocked' : 'solution locked'}</span><span>{assignment.solution_locked_reason}</span></div>
+                        <div key={assignment.slug} className="record-row"><strong>{assignment.title}</strong><FieldId label="slug" value={assignment.slug ?? null} /><span>{assignment.visible ? 'visible' : 'hidden'}</span><span>{assignment.solution_visible ? 'solution unlocked' : 'solution locked'}</span><span>{assignment.lock_reason}</span></div>
                       ))}
-                      <h3>Withheld content</h3>
-                      {mentorPreview.course_context.withheld_content.map((item, index) => (
-                        <div key={`${item.slug ?? item.field}-${index}`} className="record-row"><strong>{item.title ?? item.slug ?? item.field}</strong><span>{item.reason}</span></div>
-                      ))}
+                      {mentorPreview.course_context.withheld_content_summary && (
+                        <p className="muted">{mentorPreview.course_context.withheld_content_summary}</p>
+                      )}
                       {mentorPreview.assignment_context && (
                         <>
                           <h3>Assignment context</h3>
