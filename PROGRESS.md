@@ -1018,3 +1018,31 @@ Prevents students from starting a **new** mentor_standalone conversation while t
 - Tests: `test_pipeline_status_endpoint.py` (3 new), `test_pipeline_trigger.py` (2 new), `MentorStandaloneView.test.tsx` (4 new)
 
 **Test counts: 559 backend passing (14 pre-existing Docker errors), 511 frontend passing (7 pre-existing failures in SystemConfigView.test.tsx from uncommitted changes in that file)**
+
+## Session 11 — Objective extraction with reconciliation 🔄
+
+See `.scratch/rework/new_summary.md` for the full log.
+
+- Replaced `objective_extraction_candidates.success_criteria` TEXT with `criteria_json`
+  (ordered `[{label, description?}]` objects). Schema rename + idempotent
+  `ALTER TABLE … RENAME COLUMN` migration.
+- `ExtractedObjectives` pydantic model now requires 2-5 `criteria` per objective and an
+  optional top-level `reconciliation` array
+  (`added_by_llm` | `instructor_objective_unsupported` | `merged`).
+- `OBJECTIVE_EXTRACTION_OUTPUT_CONFIG` enforces the same shape at the Anthropic API level.
+- Approve route writes `objective_mastery_criteria` rows preserving order; merge route
+  does not auto-merge criteria. Objective `PUT` accepts a `criteria` array and reorders in
+  place when labels match (IDs preserved); otherwise deletes-and-recreates.
+- New routes: `GET /courses/{run}/objectives/{id}/criteria` and
+  `GET /courses/{run}/objective-candidates/findings` (latest reconciliation by audit_log_id).
+- `docs/prompts/extract_course_objectives.md` rewritten with four-step framing
+  (Read → Independent → Reconcile → Criteria) and a worked example covering both finding
+  kinds.
+- `CourseConfigView` renders reconciliation badges next to matching candidates (looked up
+  by `unified_slug`) and an "Other findings" section for orphans; the criterion editor
+  replaces the success-criteria textarea with 2-5 rows (label + description + move/remove).
+- Tests: 4 new extraction-service tests, 3 new prompt-render tests, 1 new repository test,
+  5 new route tests, 3 new frontend tests. Existing tests migrated to new fixture shape.
+
+**Test counts so far: 466 backend passing (200 pre-existing Docker errors); 561 frontend
+passing across 38 files.**
