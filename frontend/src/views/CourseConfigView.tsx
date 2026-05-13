@@ -122,6 +122,36 @@ type MasteryCriterion = {
   updated_at: string;
 };
 
+type MaterialSummary = {
+  id: number;
+  summary_uid: string;
+  objective_id: number;
+  criterion_id: number | null;
+  summary_body: string;
+  source_material_id: number;
+  source_material_slug: string | null;
+  source_anchor: string | null;
+  support_status: 'supported' | 'weak' | 'unsupported';
+  status: 'draft' | 'approved' | 'flagged';
+  audit_log_id: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type ObjectiveSummariesGroup = {
+  id: number;
+  slug: string;
+  label: string;
+  status: string;
+  criteria: MasteryCriterion[];
+  summaries: MaterialSummary[];
+};
+
+type ModuleSummariesResponse = {
+  module: CourseModule;
+  objectives: ObjectiveSummariesGroup[];
+};
+
 type CourseDetail = {
   run: CourseRun;
   modules: CourseModule[];
@@ -386,6 +416,12 @@ export function CourseConfigView() {
   const [selectedImportModules, setSelectedImportModules] = useState<Record<string, boolean>>({});
   const [packagePreview, setPackagePreview] = useState<PackagePreview | null>(null);
   const [packageResult, setPackageResult] = useState<PackageImportResult | null>(null);
+  const [moduleSummaries, setModuleSummaries] = useState<Record<string, ModuleSummariesResponse>>({});
+  const [summaryBrowserModule, setSummaryBrowserModule] = useState<string | null>(null);
+  const [summaryFilter, setSummaryFilter] = useState({ objective_slug: '', criterion_id: '', flagged_only: false });
+  const [editingSummaryUid, setEditingSummaryUid] = useState<string | null>(null);
+  const [editingSummaryBody, setEditingSummaryBody] = useState('');
+  const [pendingForceModule, setPendingForceModule] = useState<{ module: CourseModule; existingCount: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -602,6 +638,124 @@ export function CourseConfigView() {
     }
     await resp.json();
     await loadDetail(selectedSlug);
+  }
+
+  function moduleObjectivesReady(module: CourseModule): boolean {
+    if (!detail) return false;
+    const moduleObjectives = detail.objectives.filter(
+      (o) => o.module_id === module.id && o.status === 'approved',
+    );
+    if (moduleObjectives.length === 0) return false;
+    const group = moduleSummaries[module.slug];
+    if (!group) return true; // Best-effort if we haven't loaded summaries yet.
+    return moduleObjectives.every((o) => {
+      const found = group.objectives.find((og) => og.id === o.id);
+      // If we haven't loaded summaries for this module yet, allow indexing.
+      if (!found) return true;
+      return found.criteria.length >= 1;
+    });
+  }
+
+  async function loadModuleSummaries(module: CourseModule) {
+    if (!selectedSlug) return;
+    try {
+      const resp = await fetch(`/courses/${selectedSlug}/modules/${module.slug}/summaries`, {
+        headers: authHeaders(),
+      });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as ModuleSummariesResponse;
+      setModuleSummaries((prev) => ({ ...prev, [module.slug]: data }));
+    } catch {
+      // ignored
+    }
+  }
+
+  async function triggerIndexing(module: CourseModule, force = false) {
+    if (!selectedSlug) return;
+    const qs = force ? '?force=true' : '';
+    const resp = await fetch(`/courses/${selectedSlug}/modules/${module.slug}/material-indexing${qs}`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    if (resp.status === 409) {
+      const data = await resp.json().catch(() => ({}));
+      const detail = (data as { detail?: { existing_summary_count?: number } }).detail;
+      setPendingForceModule({ module, existingCount: detail?.existing_summary_count ?? 0 });
+      return;
+    }
+    if (!resp.ok) {
+      setError(`Material indexing failed (${resp.status})`);
+      return;
+    }
+    await resp.json();
+    setPendingForceModule(null);
+    setSummaryBrowserModule(module.slug);
+    await loadModuleSummaries(module);
+  }
+
+  async function reindexObjective(objectiveSlug: string, moduleSlug: string) {
+    if (!selectedSlug) return;
+    const resp = await fetch(`/courses/${selectedSlug}/objectives/${objectiveSlug}/reindex`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    if (!resp.ok) {
+      setError(`Reindex objective failed (${resp.status})`);
+      return;
+    }
+    await resp.json();
+    const module = detail?.modules.find((m) => m.slug === moduleSlug);
+    if (module) await loadModuleSummaries(module);
+  }
+
+  async function patchSummary(summaryUid: string, body: Partial<Pick<MaterialSummary, 'summary_body' | 'source_anchor' | 'support_status' | 'status'>>) {
+    if (!selectedSlug) return null;
+    const resp = await fetch(`/courses/${selectedSlug}/summaries/${summaryUid}`, {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      setError(`Update summary failed (${resp.status})`);
+      return null;
+    }
+    return (await resp.json()) as MaterialSummary;
+  }
+
+  async function saveSummaryEdit() {
+    if (!editingSummaryUid || !summaryBrowserModule) return;
+    const trimmed = editingSummaryBody.trim();
+    if (trimmed.length === 0) {
+      setEditingSummaryUid(null);
+      return;
+    }
+    await patchSummary(editingSummaryUid, { summary_body: trimmed });
+    setEditingSummaryUid(null);
+    setEditingSummaryBody('');
+    const module = detail?.modules.find((m) => m.slug === summaryBrowserModule);
+    if (module) await loadModuleSummaries(module);
+  }
+
+  async function approveSummary(summaryUid: string) {
+    if (!summaryBrowserModule) return;
+    await patchSummary(summaryUid, { status: 'approved' });
+    const module = detail?.modules.find((m) => m.slug === summaryBrowserModule);
+    if (module) await loadModuleSummaries(module);
+  }
+
+  async function deleteSummary(summaryUid: string) {
+    if (!selectedSlug) return;
+    const resp = await fetch(`/courses/${selectedSlug}/summaries/${summaryUid}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    if (!resp.ok) {
+      setError(`Delete summary failed (${resp.status})`);
+      return;
+    }
+    if (!summaryBrowserModule) return;
+    const module = detail?.modules.find((m) => m.slug === summaryBrowserModule);
+    if (module) await loadModuleSummaries(module);
   }
 
   async function candidateAction(candidate: ObjectiveCandidate, action: 'approve' | 'reject') {
@@ -837,16 +991,45 @@ export function CourseConfigView() {
                     <label>Position<input type="number" value={moduleForm.position} onChange={(e) => setModuleForm((f) => ({ ...f, position: Number(e.target.value) }))} /></label>
                     <button className="btn-primary" type="submit">Add module</button>
                     <div className="record-list">
-                      {modules.map((m) => (
-                        <div key={m.id} className="record-row">
-                          <strong>{m.title}</strong>
-                          <FieldId label="slug" value={m.slug} />
-                          <FieldId label="id" value={m.id} />
-                          <button type="button" className="btn-secondary btn-sm" onClick={() => triggerExtraction(m)}>
-                            Extract objectives for {m.slug}
-                          </button>
-                        </div>
-                      ))}
+                      {modules.map((m) => {
+                        const indexed = moduleSummaries[m.slug];
+                        const indexedCount = indexed
+                          ? indexed.objectives.reduce((sum, o) => sum + o.summaries.length, 0)
+                          : null;
+                        const ready = moduleObjectivesReady(m);
+                        return (
+                          <div key={m.id} className="record-row">
+                            <strong>{m.title}</strong>
+                            <FieldId label="slug" value={m.slug} />
+                            <FieldId label="id" value={m.id} />
+                            <button type="button" className="btn-secondary btn-sm" onClick={() => triggerExtraction(m)}>
+                              Extract objectives for {m.slug}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              disabled={!ready}
+                              onClick={() => triggerIndexing(m)}
+                              aria-label={`Index materials for ${m.slug}`}
+                            >
+                              Index materials
+                            </button>
+                            {indexedCount !== null && indexedCount > 0 && (
+                              <span className="indexing-status">{indexedCount} summaries</span>
+                            )}
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => {
+                                setSummaryBrowserModule(m.slug);
+                                loadModuleSummaries(m);
+                              }}
+                            >
+                              Browse summaries
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   </form>
 
@@ -980,6 +1163,187 @@ export function CourseConfigView() {
                     );
                   })()}
                 </section>
+
+                {pendingForceModule && (
+                  <section className="course-panel" role="dialog" aria-label="Force re-index confirmation">
+                    <h2>Module already indexed</h2>
+                    <p>
+                      Re-running indexing for{' '}
+                      <strong>{pendingForceModule.module.slug}</strong> will delete{' '}
+                      {pendingForceModule.existingCount} existing summaries (including any manager
+                      edits) and rewrite them. Per-objective re-index is available on each summary
+                      row if you only want to refresh one objective.
+                    </p>
+                    <div className="debug-toolbar">
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => setPendingForceModule(null)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => triggerIndexing(pendingForceModule.module, true)}
+                      >
+                        Replace all summaries
+                      </button>
+                    </div>
+                  </section>
+                )}
+
+                {summaryBrowserModule && (() => {
+                  const group = moduleSummaries[summaryBrowserModule];
+                  if (!group) return null;
+                  let visibleObjectives = group.objectives;
+                  if (summaryFilter.objective_slug) {
+                    visibleObjectives = visibleObjectives.filter(
+                      (o) => o.slug === summaryFilter.objective_slug,
+                    );
+                  }
+                  return (
+                    <section className="course-panel summary-browser" aria-label="Summary browser">
+                      <h2>Summary browser — {group.module.slug}</h2>
+                      <div className="debug-toolbar summary-browser__filters">
+                        <label>
+                          Objective
+                          <select
+                            value={summaryFilter.objective_slug}
+                            onChange={(e) =>
+                              setSummaryFilter((f) => ({ ...f, objective_slug: e.target.value, criterion_id: '' }))
+                            }
+                            aria-label="Filter by objective"
+                          >
+                            <option value="">(all)</option>
+                            {group.objectives.map((o) => (
+                              <option key={o.id} value={o.slug}>{o.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          Criterion
+                          <select
+                            value={summaryFilter.criterion_id}
+                            onChange={(e) => setSummaryFilter((f) => ({ ...f, criterion_id: e.target.value }))}
+                            disabled={!summaryFilter.objective_slug}
+                            aria-label="Filter by criterion"
+                          >
+                            <option value="">(all)</option>
+                            {(() => {
+                              const selectedObj = group.objectives.find((o) => o.slug === summaryFilter.objective_slug);
+                              return (selectedObj?.criteria ?? []).map((c) => (
+                                <option key={c.id} value={String(c.id)}>
+                                  {c.position}: {c.label}
+                                </option>
+                              ));
+                            })()}
+                          </select>
+                        </label>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={summaryFilter.flagged_only}
+                            onChange={(e) => setSummaryFilter((f) => ({ ...f, flagged_only: e.target.checked }))}
+                            aria-label="Show only flagged"
+                          />
+                          Show only flagged
+                        </label>
+                      </div>
+                      {visibleObjectives.map((objectiveGroup) => {
+                        let summaries = objectiveGroup.summaries;
+                        if (summaryFilter.criterion_id) {
+                          const cid = Number(summaryFilter.criterion_id);
+                          summaries = summaries.filter((s) => s.criterion_id === cid);
+                        }
+                        if (summaryFilter.flagged_only) {
+                          summaries = summaries.filter((s) => s.status === 'flagged');
+                        }
+                        if (summaries.length === 0) return null;
+                        return (
+                          <div key={objectiveGroup.id} className="summary-objective-group">
+                            <h3>{objectiveGroup.label}</h3>
+                            {summaries.map((summary) => {
+                              const criterion = objectiveGroup.criteria.find((c) => c.id === summary.criterion_id);
+                              const headerLabel = criterion
+                                ? `criterion ${criterion.position}: ${criterion.label}`
+                                : 'overall';
+                              const isEditing = editingSummaryUid === summary.summary_uid;
+                              return (
+                                <div
+                                  key={summary.summary_uid}
+                                  className={`record-row summary-row summary-row--${summary.support_status}`}
+                                  data-testid="summary-row"
+                                >
+                                  <span className="summary-row__header">{headerLabel}</span>
+                                  <span>status: <span className={`summary-status summary-status--${summary.status}`}>{summary.status}</span></span>
+                                  <span>support: <span className={`summary-support summary-support--${summary.support_status}`}>{summary.support_status}</span></span>
+                                  <span>source: {summary.source_material_slug ?? '—'}{summary.source_anchor ? ` #${summary.source_anchor}` : ''}</span>
+                                  {isEditing ? (
+                                    <textarea
+                                      aria-label="Edit summary body"
+                                      value={editingSummaryBody}
+                                      onChange={(e) => setEditingSummaryBody(e.target.value)}
+                                    />
+                                  ) : (
+                                    <span className="summary-row__body">{summary.summary_body}</span>
+                                  )}
+                                  <div className="summary-row__actions">
+                                    {isEditing ? (
+                                      <>
+                                        <button type="button" className="btn-primary btn-sm" onClick={saveSummaryEdit}>Save</button>
+                                        <button type="button" className="btn-secondary btn-sm" onClick={() => setEditingSummaryUid(null)}>Cancel</button>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="btn-secondary btn-sm"
+                                          onClick={() => {
+                                            setEditingSummaryUid(summary.summary_uid);
+                                            setEditingSummaryBody(summary.summary_body);
+                                          }}
+                                          aria-label="Edit summary"
+                                        >
+                                          Edit
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn-secondary btn-sm"
+                                          onClick={() => reindexObjective(objectiveGroup.slug, group.module.slug)}
+                                          aria-label="Re-run objective indexing"
+                                        >
+                                          Re-run objective
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn-secondary btn-sm"
+                                          onClick={() => approveSummary(summary.summary_uid)}
+                                          aria-label="Approve summary"
+                                          disabled={summary.status === 'approved'}
+                                        >
+                                          Approve
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn-secondary btn-sm"
+                                          onClick={() => deleteSummary(summary.summary_uid)}
+                                          aria-label="Delete summary"
+                                        >
+                                          Delete
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
+                    </section>
+                  );
+                })()}
 
                 <section className="course-panel course-debug-panel">
                   <h2>Course packages</h2>

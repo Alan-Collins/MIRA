@@ -305,6 +305,68 @@
   gap: 4px;
 }
 
+.indexing-status {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.summary-browser__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+}
+
+.summary-objective-group {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.summary-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-left: 4px solid transparent;
+  padding-left: 8px;
+}
+
+.summary-row--unsupported {
+  border-left-color: var(--danger, #d44);
+}
+
+.summary-row--weak {
+  border-left-color: var(--warning, #d80);
+}
+
+.summary-row--supported {
+  border-left-color: var(--success, #4a4);
+}
+
+.summary-row__header {
+  font-weight: 600;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.summary-row__body {
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+.summary-row__actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.summary-status,
+.summary-support {
+  font-weight: 600;
+}
+
 @media (max-width: 980px) {
   .course-config-layout,
   .course-grid {

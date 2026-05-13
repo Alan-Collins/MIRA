@@ -535,4 +535,269 @@ describe('CourseConfigView', () => {
       ],
     });
   });
+
+  // -------------------------------------------------------------------------
+  // Material indexing (Session 12)
+  // -------------------------------------------------------------------------
+
+  const APPROVED_OBJECTIVE = {
+    id: 9,
+    objective_uid: 'obj_tuple',
+    course_run_id: 1,
+    module_id: 2,
+    slug: 'tuple-mutability',
+    label: 'Tuple mutability',
+    description: null,
+    success_criteria: null,
+    source: 'manual',
+    status: 'approved',
+    created_at: '',
+    updated_at: '',
+  };
+
+  function makeSummary(overrides: Partial<Record<string, unknown>> = {}) {
+    return {
+      id: 1,
+      summary_uid: 'sum_overall',
+      objective_id: 9,
+      criterion_id: null,
+      summary_body: 'Overall summary body.',
+      source_material_id: 10,
+      source_material_slug: 'week-03-data-structures-notes',
+      source_anchor: 'tuples',
+      support_status: 'supported',
+      status: 'draft',
+      audit_log_id: 11,
+      created_at: '',
+      updated_at: '',
+      ...overrides,
+    };
+  }
+
+  it('Index materials button is disabled until module objectives have criteria', async () => {
+    const detail = { ...COURSE_DETAIL, objectives: [{ ...APPROVED_OBJECTIVE, status: 'pending' }] };
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(detail);
+      return makeResponse({});
+    });
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    const indexBtn = screen.getByRole('button', { name: /index materials for week-01/i });
+    expect(indexBtn).toBeDisabled();
+  });
+
+  it('clicking Index materials triggers indexing and shows summary browser', async () => {
+    const user = userEvent.setup();
+    const detail = { ...COURSE_DETAIL, objectives: [APPROVED_OBJECTIVE] };
+    const summary = makeSummary();
+    const summariesResp = {
+      module: detail.modules[0],
+      objectives: [
+        {
+          id: 9, slug: 'tuple-mutability', label: 'Tuple mutability', status: 'approved',
+          criteria: [{ id: 100, criterion_uid: 'c100', objective_id: 9, position: 0, label: 'Predicts TypeError', description: null, visible_to_persona: true, created_at: '', updated_at: '' }],
+          summaries: [summary],
+        },
+      ],
+    };
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(detail);
+      if (String(url).endsWith('/material-indexing') && init?.method === 'POST') {
+        return makeResponse([summary], true, 201);
+      }
+      if (String(url).endsWith('/modules/week-01/summaries') && !init?.method) {
+        return makeResponse(summariesResp);
+      }
+      return makeResponse({});
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await user.click(screen.getByRole('button', { name: /index materials for week-01/i }));
+    await waitFor(() =>
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/courses/cs1-spring/modules/week-01/material-indexing',
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    );
+    await waitFor(() => screen.getByRole('heading', { name: /summary browser/i }));
+    expect(screen.getByText(/Overall summary body\./)).toBeInTheDocument();
+  });
+
+  it('shows force-reindex confirmation on 409 and replaces when confirmed', async () => {
+    const user = userEvent.setup();
+    const detail = { ...COURSE_DETAIL, objectives: [APPROVED_OBJECTIVE] };
+    const summary = makeSummary();
+    let forceCalled = false;
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(detail);
+      if (String(url) === '/courses/cs1-spring/modules/week-01/material-indexing' && init?.method === 'POST') {
+        return makeResponse({ detail: { existing_summary_count: 3, force_required: true } }, false, 409);
+      }
+      if (String(url) === '/courses/cs1-spring/modules/week-01/material-indexing?force=true' && init?.method === 'POST') {
+        forceCalled = true;
+        return makeResponse([summary], true, 201);
+      }
+      if (String(url).endsWith('/summaries') && !init?.method) {
+        return makeResponse({ module: detail.modules[0], objectives: [] });
+      }
+      return makeResponse({});
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await user.click(screen.getByRole('button', { name: /index materials for week-01/i }));
+
+    await waitFor(() => screen.getByRole('heading', { name: /module already indexed/i }));
+    expect(screen.getByText(/3 existing summaries/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /replace all summaries/i }));
+    await waitFor(() => expect(forceCalled).toBe(true));
+  });
+
+  it('summary browser renders filters and summary rows with actions', async () => {
+    const user = userEvent.setup();
+    const detail = { ...COURSE_DETAIL, objectives: [APPROVED_OBJECTIVE] };
+    const overall = makeSummary({ summary_uid: 'sum_overall', criterion_id: null });
+    const c0 = makeSummary({
+      id: 2, summary_uid: 'sum_c0', criterion_id: 100,
+      summary_body: 'Criterion 0 evidence.', support_status: 'weak',
+    });
+    const flagged = makeSummary({
+      id: 3, summary_uid: 'sum_c1', criterion_id: 101,
+      summary_body: 'No evidence found.', support_status: 'unsupported', status: 'flagged',
+    });
+    const summariesResp = {
+      module: detail.modules[0],
+      objectives: [
+        {
+          id: 9, slug: 'tuple-mutability', label: 'Tuple mutability', status: 'approved',
+          criteria: [
+            { id: 100, criterion_uid: 'c100', objective_id: 9, position: 0, label: 'C0', description: null, visible_to_persona: true, created_at: '', updated_at: '' },
+            { id: 101, criterion_uid: 'c101', objective_id: 9, position: 1, label: 'C1', description: null, visible_to_persona: true, created_at: '', updated_at: '' },
+          ],
+          summaries: [overall, c0, flagged],
+        },
+      ],
+    };
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(detail);
+      if (String(url).endsWith('/material-indexing') && init?.method === 'POST') {
+        return makeResponse([overall, c0, flagged], true, 201);
+      }
+      if (String(url).endsWith('/modules/week-01/summaries') && !init?.method) {
+        return makeResponse(summariesResp);
+      }
+      return makeResponse({});
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await user.click(screen.getByRole('button', { name: /index materials for week-01/i }));
+    await waitFor(() => screen.getByRole('heading', { name: /summary browser/i }));
+
+    expect(screen.getByLabelText(/filter by objective/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/filter by criterion/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/show only flagged/i)).toBeInTheDocument();
+
+    const rows = screen.getAllByTestId('summary-row');
+    expect(rows.length).toBe(3);
+    // Toggle flagged filter; only the flagged row remains.
+    await user.click(screen.getByLabelText(/show only flagged/i));
+    expect(screen.getAllByTestId('summary-row').length).toBe(1);
+    expect(screen.getByText(/No evidence found\./)).toBeInTheDocument();
+  });
+
+  it('re-run objective button calls per-objective reindex endpoint', async () => {
+    const user = userEvent.setup();
+    const detail = { ...COURSE_DETAIL, objectives: [APPROVED_OBJECTIVE] };
+    const summary = makeSummary();
+    const summariesResp = {
+      module: detail.modules[0],
+      objectives: [
+        {
+          id: 9, slug: 'tuple-mutability', label: 'Tuple mutability', status: 'approved',
+          criteria: [{ id: 100, criterion_uid: 'c100', objective_id: 9, position: 0, label: 'C0', description: null, visible_to_persona: true, created_at: '', updated_at: '' }],
+          summaries: [summary],
+        },
+      ],
+    };
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(detail);
+      if (String(url).endsWith('/material-indexing') && init?.method === 'POST') {
+        return makeResponse([summary], true, 201);
+      }
+      if (String(url).endsWith('/modules/week-01/summaries') && !init?.method) {
+        return makeResponse(summariesResp);
+      }
+      if (String(url).endsWith('/objectives/tuple-mutability/reindex') && init?.method === 'POST') {
+        return makeResponse([summary], true, 201);
+      }
+      return makeResponse({});
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await user.click(screen.getByRole('button', { name: /index materials for week-01/i }));
+    await waitFor(() => screen.getByRole('heading', { name: /summary browser/i }));
+    const reRun = screen.getAllByRole('button', { name: /re-run objective indexing/i })[0];
+    await user.click(reRun);
+
+    await waitFor(() =>
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/courses/cs1-spring/objectives/tuple-mutability/reindex',
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    );
+  });
+
+  it('edit summary submits PATCH with new body', async () => {
+    const user = userEvent.setup();
+    const detail = { ...COURSE_DETAIL, objectives: [APPROVED_OBJECTIVE] };
+    const summary = makeSummary();
+    const summariesResp = {
+      module: detail.modules[0],
+      objectives: [
+        {
+          id: 9, slug: 'tuple-mutability', label: 'Tuple mutability', status: 'approved',
+          criteria: [{ id: 100, criterion_uid: 'c100', objective_id: 9, position: 0, label: 'C0', description: null, visible_to_persona: true, created_at: '', updated_at: '' }],
+          summaries: [summary],
+        },
+      ],
+    };
+    const seenPatches: Array<{ url: string; body: unknown }> = [];
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(detail);
+      if (String(url).endsWith('/material-indexing') && init?.method === 'POST') {
+        return makeResponse([summary], true, 201);
+      }
+      if (String(url).endsWith('/modules/week-01/summaries') && !init?.method) {
+        return makeResponse(summariesResp);
+      }
+      if (String(url).endsWith(`/summaries/${summary.summary_uid}`) && init?.method === 'PATCH') {
+        seenPatches.push({ url: String(url), body: JSON.parse(String(init?.body ?? '{}')) });
+        return makeResponse({ ...summary, summary_body: 'EDITED' });
+      }
+      return makeResponse({});
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await user.click(screen.getByRole('button', { name: /index materials for week-01/i }));
+    await waitFor(() => screen.getByRole('heading', { name: /summary browser/i }));
+
+    await user.click(screen.getByRole('button', { name: /edit summary/i }));
+    const textarea = screen.getByLabelText(/edit summary body/i);
+    await user.clear(textarea);
+    await user.type(textarea, 'EDITED');
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(seenPatches.length).toBeGreaterThan(0));
+    expect(seenPatches[0].body).toMatchObject({ summary_body: 'EDITED' });
+  });
 });
