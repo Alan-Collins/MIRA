@@ -81,6 +81,8 @@ type CourseObjective = {
   updated_at: string;
 };
 
+type CriterionPayload = { label: string; description: string | null };
+
 type ObjectiveCandidate = {
   id: number;
   candidate_uid: string;
@@ -90,12 +92,32 @@ type ObjectiveCandidate = {
   slug: string;
   label: string;
   description: string | null;
-  success_criteria: string[];
+  criteria: CriterionPayload[];
   source_material_slugs: string[];
   rationale: string | null;
   status: string;
   approved_objective_id: number | null;
   audit_log_id: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type ReconciliationFinding = {
+  kind: 'instructor_objective_unsupported' | 'added_by_llm' | 'merged';
+  instructor_label: string | null;
+  unified_slug: string | null;
+  note: string;
+  audit_log_id?: number | null;
+};
+
+type MasteryCriterion = {
+  id: number;
+  criterion_uid: string;
+  objective_id: number;
+  position: number;
+  label: string;
+  description: string | null;
+  visible_to_persona: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -265,6 +287,80 @@ function FieldId({ label, value }: { label: string; value: string | number | nul
   return <span className="course-id">{label}: {value ?? 'none'}</span>;
 }
 
+const RECONCILIATION_BADGE_TEXT: Record<ReconciliationFinding['kind'], string> = {
+  added_by_llm: 'Added by LLM',
+  instructor_objective_unsupported: 'Instructor: support weak',
+  merged: 'Merged',
+};
+
+function ReconciliationBadge({ finding }: { finding: ReconciliationFinding }) {
+  return (
+    <span
+      className={`reconciliation-badge reconciliation-badge--${finding.kind}`}
+      title={finding.note}
+      aria-label={`Reconciliation finding: ${RECONCILIATION_BADGE_TEXT[finding.kind]}`}
+    >
+      {RECONCILIATION_BADGE_TEXT[finding.kind]}
+    </span>
+  );
+}
+
+function CriterionEditor({
+  criteria,
+  onChange,
+}: {
+  criteria: CriterionPayload[];
+  onChange: (next: CriterionPayload[]) => void;
+}) {
+  function setLabel(index: number, label: string) {
+    onChange(criteria.map((c, i) => (i === index ? { ...c, label } : c)));
+  }
+  function setDescription(index: number, description: string) {
+    onChange(criteria.map((c, i) => (i === index ? { ...c, description: description || null } : c)));
+  }
+  function addRow() {
+    if (criteria.length >= 5) return;
+    onChange([...criteria, { label: '', description: null }]);
+  }
+  function removeRow(index: number) {
+    onChange(criteria.filter((_, i) => i !== index));
+  }
+  function move(index: number, delta: -1 | 1) {
+    const target = index + delta;
+    if (target < 0 || target >= criteria.length) return;
+    const next = criteria.slice();
+    const tmp = next[index];
+    next[index] = next[target];
+    next[target] = tmp;
+    onChange(next);
+  }
+  return (
+    <div className="criterion-editor">
+      <span className="criterion-editor__header">Mastery criteria (2–5)</span>
+      {criteria.map((c, index) => (
+        <div key={index} className="criterion-editor__row">
+          <label>
+            Criterion label
+            <input value={c.label} onChange={(e) => setLabel(index, e.target.value)} />
+          </label>
+          <label>
+            Criterion description
+            <textarea value={c.description ?? ''} onChange={(e) => setDescription(index, e.target.value)} />
+          </label>
+          <div className="criterion-editor__row-actions">
+            <button type="button" className="btn-secondary btn-sm" aria-label="Move criterion up" disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
+            <button type="button" className="btn-secondary btn-sm" aria-label="Move criterion down" disabled={index === criteria.length - 1} onClick={() => move(index, 1)}>↓</button>
+            <button type="button" className="btn-secondary btn-sm" aria-label="Remove criterion" disabled={criteria.length <= 2} onClick={() => removeRow(index)}>Remove</button>
+          </div>
+        </div>
+      ))}
+      <button type="button" className="btn-secondary btn-sm" onClick={addRow} disabled={criteria.length >= 5}>
+        Add criterion
+      </button>
+    </div>
+  );
+}
+
 export function CourseConfigView() {
   const [courses, setCourses] = useState<CourseRun[]>([]);
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
@@ -275,8 +371,10 @@ export function CourseConfigView() {
   const [assignmentForm, setAssignmentForm] = useState(EMPTY_ASSIGNMENT);
   const [objectiveForm, setObjectiveForm] = useState(EMPTY_OBJECTIVE);
   const [editingObjective, setEditingObjective] = useState<CourseObjective | null>(null);
+  const [editingCriteria, setEditingCriteria] = useState<CriterionPayload[]>([]);
   const [mergeTargets, setMergeTargets] = useState<Record<number, string>>({});
   const [candidateDebug, setCandidateDebug] = useState<CandidateDebug | null>(null);
+  const [reconciliationFindings, setReconciliationFindings] = useState<ReconciliationFinding[]>([]);
   const [debugAt, setDebugAt] = useState('2026-05-10T12:00:00+00:00');
   const [debug, setDebug] = useState<DebugVisibility | null>(null);
   const [mentorPreviewUserId, setMentorPreviewUserId] = useState('');
@@ -321,11 +419,59 @@ export function CourseConfigView() {
 
   async function loadDetail(slug: string) {
     try {
-      setDetail(await fetchCourse(slug));
+      const fresh = await fetchCourse(slug);
+      setDetail(fresh);
+      if ((fresh.objective_candidates ?? []).length > 0) {
+        await loadReconciliationFindings(slug);
+      } else {
+        setReconciliationFindings([]);
+      }
     } catch (e) {
       setError((e as Error).message);
       setDetail(null);
     }
+  }
+
+  async function loadReconciliationFindings(slug: string) {
+    try {
+      const resp = await fetch(`/courses/${slug}/objective-candidates/findings`, {
+        headers: authHeaders(),
+      });
+      if (!resp || !resp.ok) {
+        setReconciliationFindings([]);
+        return;
+      }
+      const data = (await resp.json()) as ReconciliationFinding[];
+      setReconciliationFindings(Array.isArray(data) ? data : []);
+    } catch {
+      setReconciliationFindings([]);
+    }
+  }
+
+  async function beginEditObjective(objective: CourseObjective) {
+    setEditingObjective(objective);
+    if (!selectedSlug) {
+      setEditingCriteria([{ label: '', description: null }, { label: '', description: null }]);
+      return;
+    }
+    try {
+      const resp = await fetch(
+        `/courses/${selectedSlug}/objectives/${objective.id}/criteria`,
+        { headers: authHeaders() },
+      );
+      if (resp.ok) {
+        const rows = (await resp.json()) as MasteryCriterion[];
+        if (rows.length === 0) {
+          setEditingCriteria([{ label: '', description: null }, { label: '', description: null }]);
+        } else {
+          setEditingCriteria(rows.map((r) => ({ label: r.label, description: r.description })));
+        }
+        return;
+      }
+    } catch {
+      // fall through to empty default
+    }
+    setEditingCriteria([{ label: '', description: null }, { label: '', description: null }]);
   }
 
   async function submitCourse(e: FormEvent) {
@@ -419,17 +565,20 @@ export function CourseConfigView() {
 
   async function saveObjective() {
     if (!selectedSlug || !editingObjective) return;
+    const submittedCriteria = editingCriteria
+      .map((c) => ({ label: c.label.trim(), description: c.description }))
+      .filter((c) => c.label.length > 0);
     const resp = await fetch(`/courses/${selectedSlug}/objectives/${editingObjective.id}`, {
       method: 'PUT',
       headers: authHeaders(),
-      body: jsonBody({
-        module_id: editingObjective.module_id ?? '',
+      body: JSON.stringify({
+        module_id: editingObjective.module_id,
         slug: editingObjective.slug,
         label: editingObjective.label,
-        description: editingObjective.description ?? '',
-        success_criteria: editingObjective.success_criteria ?? '',
+        description: editingObjective.description,
         source: editingObjective.source,
         status: editingObjective.status,
+        criteria: submittedCriteria,
       }),
     });
     if (!resp.ok) {
@@ -437,6 +586,7 @@ export function CourseConfigView() {
       return;
     }
     setEditingObjective(null);
+    setEditingCriteria([]);
     await loadDetail(selectedSlug);
   }
 
@@ -744,6 +894,10 @@ export function CourseConfigView() {
                           <div key={o.id} className="record-row record-row--edit" data-testid="objective-edit-row">
                             <label>Objective label<input value={editingObjective.label} onChange={(e) => setEditingObjective((v) => v && { ...v, label: e.target.value })} /></label>
                             <label>Objective slug<input value={editingObjective.slug} onChange={(e) => setEditingObjective((v) => v && { ...v, slug: e.target.value })} /></label>
+                            <CriterionEditor
+                              criteria={editingCriteria}
+                              onChange={setEditingCriteria}
+                            />
                             <button className="btn-primary" type="button" onClick={saveObjective}>Save objective</button>
                           </div>
                         ) : (
@@ -751,7 +905,7 @@ export function CourseConfigView() {
                             <strong>{o.label}</strong>
                             <FieldId label="slug" value={o.slug} />
                             <FieldId label="id" value={o.id} />
-                            <button type="button" className="btn-secondary btn-sm" onClick={() => setEditingObjective(o)}>Edit objective</button>
+                            <button type="button" className="btn-secondary btn-sm" onClick={() => beginEditObjective(o)}>Edit objective</button>
                           </div>
                         )
                       ))}
@@ -771,6 +925,11 @@ export function CourseConfigView() {
                           <FieldId label="status" value={candidate.status} />
                           {candidate.rationale && <p>{candidate.rationale}</p>}
                           <span>Sources: {candidate.source_material_slugs.join(', ') || 'none'}</span>
+                          {reconciliationFindings
+                            .filter((f) => f.unified_slug === candidate.slug)
+                            .map((finding, index) => (
+                              <ReconciliationBadge key={`${candidate.id}-${index}`} finding={finding} />
+                            ))}
                         </div>
                         <div className="candidate-actions">
                           <button type="button" className="btn-secondary btn-sm" onClick={() => candidateAction(candidate, 'approve')}>Approve candidate</button>
@@ -801,6 +960,25 @@ export function CourseConfigView() {
                       </div>
                     ))}
                   </div>
+                  {(() => {
+                    const candidateSlugs = new Set(candidates.map((c) => c.slug));
+                    const orphans = reconciliationFindings.filter(
+                      (f) => !f.unified_slug || !candidateSlugs.has(f.unified_slug),
+                    );
+                    if (orphans.length === 0) return null;
+                    return (
+                      <div className="reconciliation-orphans">
+                        <h3>Other findings</h3>
+                        {orphans.map((finding, index) => (
+                          <div key={index} className="record-row">
+                            <ReconciliationBadge finding={finding} />
+                            {finding.instructor_label && <span>{finding.instructor_label}</span>}
+                            <span>{finding.note}</span>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </section>
 
                 <section className="course-panel course-debug-panel">

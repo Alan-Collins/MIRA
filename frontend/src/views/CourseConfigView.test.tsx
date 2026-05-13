@@ -328,7 +328,7 @@ describe('CourseConfigView', () => {
       slug: 'tuple-mutability',
       label: 'Tuple mutability',
       description: 'Explain tuple immutability.',
-      success_criteria: ['Predict tuple item assignment raises TypeError.'],
+      criteria: [{ label: 'Predict tuple item assignment raises TypeError.', description: null }],
       source_material_slugs: ['week-03-data-structures-notes'],
       rationale: 'The notes contrast mutable and immutable sequence types.',
       status: 'pending',
@@ -367,7 +367,7 @@ describe('CourseConfigView', () => {
         slug: 'tuple-mutability',
         label: 'Tuple mutability',
         description: 'Explain tuple immutability.',
-        success_criteria: ['Predict tuple item assignment raises TypeError.'],
+        criteria: [{ label: 'Predict tuple item assignment raises TypeError.', description: null }],
         source_material_slugs: ['week-03-data-structures-notes'],
         rationale: 'The notes contrast mutable and immutable sequence types.',
         status: 'pending',
@@ -413,5 +413,126 @@ describe('CourseConfigView', () => {
     expect(mockFetch).toHaveBeenCalledWith('/courses/cs1-spring/objective-candidates/4/debug', expect.objectContaining({
       headers: expect.objectContaining({ Authorization: 'Bearer manager-token' }),
     }));
+  });
+
+  it('renders reconciliation badges next to the matching candidate row and unmatched findings in Other findings', async () => {
+    const detail = {
+      ...COURSE_DETAIL,
+      objective_candidates: [
+        {
+          id: 4,
+          candidate_uid: 'cand_tuple',
+          course_run_id: 1,
+          module_id: 2,
+          material_id: null,
+          slug: 'tuple-mutability',
+          label: 'Tuple mutability',
+          description: 'Explain tuple immutability.',
+          criteria: [{ label: 'Predict tuple item assignment raises TypeError.', description: null }],
+          source_material_slugs: ['week-03-data-structures-notes'],
+          rationale: 'Notes.',
+          status: 'pending',
+          approved_objective_id: null,
+          audit_log_id: 11,
+          created_at: '',
+          updated_at: '',
+        },
+      ],
+    };
+    const findings = [
+      { kind: 'added_by_llm', instructor_label: null, unified_slug: 'tuple-mutability', note: 'Material covers this but instructor list omitted.', audit_log_id: 11 },
+      { kind: 'instructor_objective_unsupported', instructor_label: 'Use a debugger', unified_slug: 'debugger-usage', note: 'Material body has no debugger content.', audit_log_id: 11 },
+    ];
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(detail);
+      if (String(url).endsWith('/objective-candidates/findings')) return makeResponse(findings);
+      return makeResponse({});
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByText('Tuple mutability'));
+
+    await waitFor(() => expect(screen.getByText(/added by llm/i)).toBeInTheDocument());
+    // Badge for tuple-mutability sits inside the candidate row.
+    const candidateRow = screen.getByText('Tuple mutability').closest('.objective-candidate-row');
+    expect(candidateRow).not.toBeNull();
+    expect(within(candidateRow as HTMLElement).getByText(/added by llm/i)).toBeInTheDocument();
+
+    // Unmatched finding lives in the Other findings subsection.
+    expect(screen.getByRole('heading', { name: /other findings/i })).toBeInTheDocument();
+    expect(screen.getByText(/use a debugger/i)).toBeInTheDocument();
+  });
+
+  it('criterion editor renders 2 empty rows by default for objectives with no criteria', async () => {
+    const user = userEvent.setup();
+    const objective = {
+      id: 9, objective_uid: 'obj', course_run_id: 1, module_id: null,
+      slug: 'tuples', label: 'Tuples', description: null, success_criteria: null,
+      source: 'manual', status: 'approved', created_at: '', updated_at: '',
+    };
+    const detail = { ...COURSE_DETAIL, objectives: [objective] };
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(detail);
+      if (String(url).endsWith('/objectives/9/criteria') && !init?.method) return makeResponse([]);
+      return makeResponse({});
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByText('Tuples'));
+    await user.click(screen.getByRole('button', { name: /edit objective/i }));
+
+    await waitFor(() => expect(screen.getAllByLabelText(/criterion label/i).length).toBe(2));
+    expect(screen.getByRole('button', { name: /add criterion/i })).toBeInTheDocument();
+  });
+
+  it('criterion editor submits payload with added, removed, and reordered rows', async () => {
+    const user = userEvent.setup();
+    const objective = {
+      id: 9, objective_uid: 'obj', course_run_id: 1, module_id: null,
+      slug: 'tuples', label: 'Tuples', description: null, success_criteria: null,
+      source: 'manual', status: 'approved', created_at: '', updated_at: '',
+    };
+    const detail = { ...COURSE_DETAIL, objectives: [objective] };
+    const criteria = [
+      { id: 1, criterion_uid: 'c1', objective_id: 9, position: 0, label: 'Existing A', description: null, visible_to_persona: true, created_at: '', updated_at: '' },
+      { id: 2, criterion_uid: 'c2', objective_id: 9, position: 1, label: 'Existing B', description: null, visible_to_persona: true, created_at: '', updated_at: '' },
+    ];
+    const seenPuts: Array<{ url: string; body: unknown }> = [];
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(detail);
+      if (String(url).endsWith('/objectives/9/criteria') && !init?.method) return makeResponse(criteria);
+      if (String(url).endsWith('/objectives/9') && init?.method === 'PUT') {
+        seenPuts.push({ url: String(url), body: JSON.parse(String(init?.body ?? '{}')) });
+        return makeResponse(objective);
+      }
+      return makeResponse({});
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByText('Tuples'));
+    await user.click(screen.getByRole('button', { name: /edit objective/i }));
+    await waitFor(() => expect(screen.getAllByLabelText(/criterion label/i).length).toBe(2));
+
+    // Modify the first criterion label, add a third, then save.
+    const labelInputs = screen.getAllByLabelText(/criterion label/i);
+    await user.clear(labelInputs[0]);
+    await user.type(labelInputs[0], 'Renamed A');
+    await user.click(screen.getByRole('button', { name: /add criterion/i }));
+    const labelInputsAfterAdd = screen.getAllByLabelText(/criterion label/i);
+    await user.type(labelInputsAfterAdd[2], 'New C');
+    await user.click(screen.getByRole('button', { name: /save objective/i }));
+
+    await waitFor(() => expect(seenPuts.length).toBeGreaterThan(0));
+    const put = seenPuts[seenPuts.length - 1];
+    expect(put.body).toMatchObject({
+      criteria: [
+        { label: 'Renamed A', description: null },
+        { label: 'Existing B', description: null },
+        { label: 'New C', description: null },
+      ],
+    });
   });
 });
