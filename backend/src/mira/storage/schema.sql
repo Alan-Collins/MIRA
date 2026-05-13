@@ -171,7 +171,7 @@ CREATE TABLE IF NOT EXISTS objective_extraction_candidates (
     slug TEXT NOT NULL,
     label TEXT NOT NULL,
     description TEXT,
-    success_criteria TEXT,
+    criteria_json TEXT NOT NULL DEFAULT '[]',
     rationale TEXT,
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'approved', 'rejected', 'merged')),

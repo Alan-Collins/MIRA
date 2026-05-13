@@ -120,7 +120,7 @@ class ObjectiveExtractionCandidate:
     slug: str
     label: str
     description: str | None
-    success_criteria: list[str]
+    criteria: list[dict]
     rationale: str | None
     status: str
     approved_objective_id: int | None
@@ -190,7 +190,7 @@ _OBJECTIVE_COLS = (
 )
 _CANDIDATE_COLS = (
     "id, candidate_uid, course_run_id, module_id, material_id, slug, label,"
-    " description, success_criteria, rationale, status, approved_objective_id,"
+    " description, criteria_json, rationale, status, approved_objective_id,"
     " source_material_slugs_json, audit_log_id, created_at, updated_at"
 )
 _CRITERION_COLS = (
@@ -258,6 +258,28 @@ def _encode_list(value: list[str]) -> str:
     return json.dumps(value, separators=(",", ":"), sort_keys=True)
 
 
+def _decode_criteria(value: str | None) -> list[dict]:
+    if not value:
+        return []
+    decoded = json.loads(value)
+    if not isinstance(decoded, list):
+        return []
+    out: list[dict] = []
+    for item in decoded:
+        if isinstance(item, dict):
+            out.append({"label": str(item.get("label", "")), "description": item.get("description")})
+        else:
+            out.append({"label": str(item), "description": None})
+    return out
+
+
+def _encode_criteria(value: list[dict]) -> str:
+    cleaned: list[dict] = []
+    for item in value:
+        cleaned.append({"label": str(item.get("label", "")), "description": item.get("description")})
+    return json.dumps(cleaned, separators=(",", ":"))
+
+
 def _candidate(row: tuple) -> ObjectiveExtractionCandidate:
     return ObjectiveExtractionCandidate(
         id=row[0],
@@ -268,7 +290,7 @@ def _candidate(row: tuple) -> ObjectiveExtractionCandidate:
         slug=row[5],
         label=row[6],
         description=row[7],
-        success_criteria=_decode_list(row[8]),
+        criteria=_decode_criteria(row[8]),
         rationale=row[9],
         status=row[10],
         approved_objective_id=row[11],
@@ -677,7 +699,7 @@ class CourseRepository:
         slug: str,
         label: str,
         description: str | None = None,
-        success_criteria: list[str] | None = None,
+        criteria: list[dict] | None = None,
         rationale: str | None = None,
         source_material_slugs: list[str] | None = None,
         material_id: int | None = None,
@@ -689,7 +711,7 @@ class CourseRepository:
         async with self._conn.execute(
             "INSERT INTO objective_extraction_candidates"
             " (candidate_uid, course_run_id, module_id, material_id, slug, label,"
-            " description, success_criteria, rationale, status, approved_objective_id,"
+            " description, criteria_json, rationale, status, approved_objective_id,"
             " source_material_slugs_json, audit_log_id, created_at, updated_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
@@ -700,7 +722,7 @@ class CourseRepository:
                 slug,
                 label,
                 description,
-                _encode_list(success_criteria or []),
+                _encode_criteria(criteria or []),
                 rationale,
                 status,
                 approved_objective_id,
@@ -747,9 +769,9 @@ class CourseRepository:
         self, candidate_id: int, **fields
     ) -> ObjectiveExtractionCandidate:
         encoded_fields = dict(fields)
-        if "success_criteria" in encoded_fields:
-            encoded_fields["success_criteria"] = _encode_list(
-                encoded_fields["success_criteria"] or []
+        if "criteria" in encoded_fields:
+            encoded_fields["criteria_json"] = _encode_criteria(
+                encoded_fields.pop("criteria") or []
             )
         if "source_material_slugs" in encoded_fields:
             encoded_fields["source_material_slugs_json"] = _encode_list(
@@ -765,7 +787,7 @@ class CourseRepository:
                 "slug",
                 "label",
                 "description",
-                "success_criteria",
+                "criteria_json",
                 "rationale",
                 "status",
                 "approved_objective_id",

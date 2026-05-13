@@ -326,7 +326,7 @@ class FakeCourseRepo:
             slug="recursion-progress",
             label="Recursion progress",
             description=None,
-            success_criteria=["Trace recursive calls."],
+            criteria=[{"label": "Trace recursive calls.", "description": None}],
             rationale="Found in course material.",
             status="pending",
             approved_objective_id=None,

@@ -22,7 +22,16 @@ class FakeLLM:
                         "slug": "tuple-mutability",
                         "label": "Tuple mutability",
                         "description": "Explain tuple immutability.",
-                        "success_criteria": ["Predict tuple item assignment raises TypeError."],
+                        "criteria": [
+                            {
+                                "label": "Predict tuple item assignment raises TypeError.",
+                                "description": None,
+                            },
+                            {
+                                "label": "Distinguish tuples from lists by mutability.",
+                                "description": None,
+                            },
+                        ],
                         "source_material_slugs": ["week-03-data-structures-notes"],
                         "rationale": "The notes contrast mutable and immutable sequence types.",
                     }

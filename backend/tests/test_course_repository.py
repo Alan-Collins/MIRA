@@ -239,3 +239,28 @@ async def test_legacy_migration_skips_objectives_with_existing_criteria(
     # Should still be exactly 1 row — the pre-seeded one, not duplicated or replaced
     assert len(criteria) == 1
     assert criteria[0].id == pre.id
+
+
+async def test_objective_candidate_persists_criteria_as_objects(
+    repo: CourseRepository,
+) -> None:
+    run = await repo.create_run(run_uid="run-c", template_id=None, slug="cand-run", title="Cand")
+    module = await repo.create_module(
+        module_uid="mod-c", course_run_id=run.id, slug="m1", title="M1"
+    )
+    criteria = [
+        {"label": "First criterion", "description": "explained"},
+        {"label": "Second criterion", "description": None},
+    ]
+    candidate = await repo.create_objective_candidate(
+        candidate_uid="cand-1",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug="obj",
+        label="An objective",
+        criteria=criteria,
+    )
+
+    assert candidate.criteria == criteria
+    listed = await repo.list_objective_candidates(course_run_id=run.id)
+    assert listed[0].criteria == criteria

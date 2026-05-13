@@ -247,6 +247,7 @@ class SqliteRepository:
             "ALTER TABLE manager_session_insights ADD COLUMN extraction_version INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE objective_extraction_candidates ADD COLUMN source_material_slugs_json TEXT NOT NULL DEFAULT '[]'",
             "ALTER TABLE objective_extraction_candidates ADD COLUMN audit_log_id INTEGER",
+            "ALTER TABLE objective_extraction_candidates RENAME COLUMN success_criteria TO criteria_json",
         ]:
             try:
                 await self._db.execute(stmt)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from time import perf_counter
 import json
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, ValidationError
@@ -32,12 +32,21 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
                         "type": "object",
                         "properties": {
                             "slug": {"type": "string", "minLength": 1},
-                            "label": {"type": "string", "minLength": 1},
+                            "label": {"type": "string", "minLength": 3},
                             "description": {"type": "string", "minLength": 1},
-                            "success_criteria": {
+                            "criteria": {
                                 "type": "array",
-                                "items": {"type": "string", "minLength": 1},
-                                "minItems": 1,
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": {"type": "string", "minLength": 3},
+                                        "description": {"type": ["string", "null"]},
+                                    },
+                                    "required": ["label"],
+                                    "additionalProperties": False,
+                                },
+                                "minItems": 2,
+                                "maxItems": 5,
                             },
                             "source_material_slugs": {
                                 "type": "array",
@@ -50,13 +59,34 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
                             "slug",
                             "label",
                             "description",
-                            "success_criteria",
+                            "criteria",
                             "source_material_slugs",
                             "rationale",
                         ],
                         "additionalProperties": False,
                     },
-                }
+                },
+                "reconciliation": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "kind": {
+                                "type": "string",
+                                "enum": [
+                                    "instructor_objective_unsupported",
+                                    "added_by_llm",
+                                    "merged",
+                                ],
+                            },
+                            "instructor_label": {"type": ["string", "null"]},
+                            "unified_slug": {"type": ["string", "null"]},
+                            "note": {"type": "string", "minLength": 1},
+                        },
+                        "required": ["kind", "note"],
+                        "additionalProperties": False,
+                    },
+                },
             },
             "required": ["objectives"],
             "additionalProperties": False,
@@ -65,17 +95,30 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
 }
 
 
+class ExtractedCriterion(BaseModel):
+    label: str = Field(min_length=3)
+    description: str | None = None
+
+
 class ExtractedObjective(BaseModel):
     slug: str = Field(min_length=1)
-    label: str = Field(min_length=1)
+    label: str = Field(min_length=3)
     description: str = Field(min_length=1)
-    success_criteria: list[str] = Field(min_length=1)
+    criteria: list[ExtractedCriterion] = Field(min_length=2, max_length=5)
     source_material_slugs: list[str] = Field(min_length=1)
     rationale: str = Field(min_length=1)
 
 
+class ReconciliationFinding(BaseModel):
+    kind: Literal["instructor_objective_unsupported", "added_by_llm", "merged"]
+    instructor_label: str | None = None
+    unified_slug: str | None = None
+    note: str = Field(min_length=1)
+
+
 class ExtractedObjectives(BaseModel):
     objectives: list[ExtractedObjective]
+    reconciliation: list[ReconciliationFinding] = Field(default_factory=list)
 
 
 class ObjectiveExtractionService:
@@ -183,7 +226,7 @@ class ObjectiveExtractionService:
                     slug=objective.slug,
                     label=objective.label,
                     description=objective.description,
-                    success_criteria=objective.success_criteria,
+                    criteria=[c.model_dump() for c in objective.criteria],
                     source_material_slugs=objective.source_material_slugs,
                     rationale=objective.rationale,
                     audit_log_id=audit.id,
