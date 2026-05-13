@@ -210,3 +210,167 @@ async def test_bad_package_returns_useful_validation_errors(
 
     assert result["valid"] is False
     assert result["errors"] == [{"path": "package", "message": "Package must be a valid ZIP file"}]
+
+
+# ---------------------------------------------------------------------------
+# Criteria and summaries round-trip tests
+# ---------------------------------------------------------------------------
+
+async def _seed_course_with_criteria(
+    course_repo: CourseRepository, exercise_repo: ExerciseRepository
+):
+    """Seed a minimal course run with one objective that has criteria and summaries."""
+    run = await course_repo.create_run(
+        run_uid="run-criteria-test",
+        template_id=None,
+        slug="criteria-test",
+        title="Criteria Test Course",
+    )
+    mat = await course_repo.create_material(
+        material_uid="mat-criteria",
+        course_run_id=run.id,
+        module_id=None,
+        slug="lecture-notes",
+        title="Lecture Notes",
+        content_type="markdown",
+        body="# Notes",
+    )
+    obj = await course_repo.create_objective(
+        objective_uid="obj-loops",
+        course_run_id=run.id,
+        module_id=None,
+        slug="loops",
+        label="Understands loops",
+    )
+    c0 = await course_repo.create_criterion(obj.id, position=0, label="Can write a for loop")
+    c1 = await course_repo.create_criterion(obj.id, position=1, label="Can write a while loop")
+    await course_repo.create_summary(
+        objective_id=obj.id,
+        criterion_id=c0.id,
+        summary_body="Notes cover for-loops in section 2",
+        source_material_id=mat.id,
+        source_anchor="section-2",
+        support_status="supported",
+        status="approved",
+    )
+    await course_repo.create_summary(
+        objective_id=obj.id,
+        criterion_id=None,
+        summary_body="Overall coverage is good",
+        source_material_id=mat.id,
+        support_status="weak",
+        status="draft",
+    )
+    return run, obj, [c0, c1], mat
+
+
+async def test_export_includes_criteria_and_summaries(
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    run, obj, criteria, mat = await _seed_course_with_criteria(course_repo, exercise_repo)
+    package = await CoursePackageExporter(
+        course_repo=course_repo,
+        exercise_repo=exercise_repo,
+    ).build_package(run.slug)
+
+    with zipfile.ZipFile(io.BytesIO(package)) as zf:
+        manifest = json.loads(zf.read("course.json"))
+
+    exported_obj = next(o for o in manifest["objectives"] if o["slug"] == obj.slug)
+    assert len(exported_obj["criteria"]) == 2
+    assert exported_obj["criteria"][0]["label"] == "Can write a for loop"
+    assert exported_obj["criteria"][1]["label"] == "Can write a while loop"
+
+    assert len(exported_obj["summaries"]) == 2
+    criterion_summary = next(s for s in exported_obj["summaries"] if s["criterion_position"] == 0)
+    assert criterion_summary["summary_body"] == "Notes cover for-loops in section 2"
+    assert criterion_summary["source_material_slug"] == mat.slug
+    assert criterion_summary["source_anchor"] == "section-2"
+    assert criterion_summary["support_status"] == "supported"
+    assert criterion_summary["status"] == "approved"
+
+    overall_summary = next(s for s in exported_obj["summaries"] if s["criterion_position"] is None)
+    assert overall_summary["summary_body"] == "Overall coverage is good"
+
+
+async def test_import_round_trips_criteria_and_summaries(
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+    tmp_path: Path,
+) -> None:
+    run, obj, criteria, mat = await _seed_course_with_criteria(course_repo, exercise_repo)
+    exporter = CoursePackageExporter(course_repo=course_repo, exercise_repo=exercise_repo)
+    package = await exporter.build_package(run.slug)
+
+    # Import to a fresh DB
+    from mira.storage.sqlite import SqliteRepository as FreshSqliteRepo
+    fresh_sqlite = FreshSqliteRepo(tmp_path / "fresh.sqlite")
+    await fresh_sqlite.connect()
+    try:
+        fresh_course_repo = CourseRepository(fresh_sqlite._conn)
+        fresh_exercise_repo = type(exercise_repo)(fresh_sqlite._conn)
+        importer = CoursePackageImporter(
+            course_repo=fresh_course_repo,
+            exercise_repo=fresh_exercise_repo,
+        )
+        result = await importer.execute(package, ImportOptions(target_slug="criteria-test-imported"))
+        assert result["valid"] is True
+        assert result["errors"] == []
+
+        imported_run = await fresh_course_repo.get_run_by_slug("criteria-test-imported")
+        assert imported_run is not None
+        imported_objectives = await fresh_course_repo.list_objectives(imported_run.id)
+        assert len(imported_objectives) == 1
+        imported_obj = imported_objectives[0]
+
+        imported_criteria = await fresh_course_repo.list_criteria_for_objective(imported_obj.id)
+        assert len(imported_criteria) == 2
+        assert imported_criteria[0].label == "Can write a for loop"
+        assert imported_criteria[1].label == "Can write a while loop"
+        assert imported_criteria[0].criterion_uid == criteria[0].criterion_uid
+        assert imported_criteria[1].criterion_uid == criteria[1].criterion_uid
+
+        imported_summaries = await fresh_course_repo.list_summaries_for_objective(imported_obj.id)
+        assert len(imported_summaries) == 2
+        criterion_specific = next(
+            s for s in imported_summaries if s.criterion_id is not None
+        )
+        assert criterion_specific.summary_body == "Notes cover for-loops in section 2"
+        assert criterion_specific.source_anchor == "section-2"
+        # criterion_uid is preserved so linkage is intact
+        linked_crit = await fresh_course_repo.get_criterion(criterion_specific.criterion_id)
+        assert linked_crit.criterion_uid == criteria[0].criterion_uid
+    finally:
+        await fresh_sqlite.close()
+
+
+async def test_import_handles_missing_source_material_slug(
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    run, obj, criteria, mat = await _seed_course_with_criteria(course_repo, exercise_repo)
+    exporter = CoursePackageExporter(course_repo=course_repo, exercise_repo=exercise_repo)
+    package_bytes = await exporter.build_package(run.slug)
+
+    # Tamper: replace the material slug in summaries with a nonexistent one
+    with zipfile.ZipFile(io.BytesIO(package_bytes)) as zf:
+        manifest = json.loads(zf.read("course.json"))
+    for o in manifest["objectives"]:
+        for s in o.get("summaries", []):
+            s["source_material_slug"] = "does-not-exist"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(package_bytes)) as src_zf:
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as dst_zf:
+            for name in src_zf.namelist():
+                if name == "course.json":
+                    dst_zf.writestr("course.json", json.dumps(manifest).encode())
+                else:
+                    dst_zf.writestr(name, src_zf.read(name))
+    tampered = buf.getvalue()
+
+    importer = CoursePackageImporter(course_repo=course_repo, exercise_repo=exercise_repo)
+    result = await importer.execute(tampered, ImportOptions(target_slug="bad-import"))
+    assert result["valid"] is False
+    assert any("does-not-exist" in e["message"] or "source_material_slug" in e["path"]
+               for e in result["errors"])
