@@ -125,7 +125,8 @@ Tests run and results:
 - `cd backend && uv run pytest tests/test_manager_assistant_chat_service.py
    tests/test_extract_objectives_cli.py` — 6 passed.
 - `cd backend && uv run pytest --ignore=tests/test_course_routes.py` —
-  pending final pass (see "Known limitations" below for why route tests are excluded).
+  468 passed, 15 skipped, 200 errors (all pre-existing Docker startup failures per the
+  `project_docker_env.md` memory). 0 failures.
 - `cd frontend && npm test` — 561 passed across 38 files.
 
 Known limitations:

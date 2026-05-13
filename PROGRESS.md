@@ -1044,5 +1044,5 @@ See `.scratch/rework/new_summary.md` for the full log.
 - Tests: 4 new extraction-service tests, 3 new prompt-render tests, 1 new repository test,
   5 new route tests, 3 new frontend tests. Existing tests migrated to new fixture shape.
 
-**Test counts so far: 466 backend passing (200 pre-existing Docker errors); 561 frontend
-passing across 38 files.**
+**Test counts: 468 backend passing, 0 failures (200 pre-existing Docker errors ignored per
+`memory/project_docker_env.md`); 561 frontend passing across 38 files.**
