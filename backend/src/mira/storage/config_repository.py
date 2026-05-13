@@ -20,7 +20,7 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "ws_min_message_interval": "3.0",
     "daily_input_token_cap": "200000",
     "daily_output_token_cap": "50000",
-    "tool_use_loop_cap": "10",
+    "tool_use_loop_cap": "20",
 }
 
 

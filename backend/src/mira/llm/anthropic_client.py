@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-MAX_TOOL_ITERATIONS_DEFAULT = 10
+MAX_TOOL_ITERATIONS_DEFAULT = 20
 
 # High enough to prevent truncation in practice across haiku/sonnet/opus models.
 # Responses must never be truncated mid-token when using structured JSON output.

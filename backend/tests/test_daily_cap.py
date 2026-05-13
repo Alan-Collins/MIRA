@@ -232,8 +232,8 @@ async def test_tool_loop_cap_terminates():
         assert "[Response truncated" in result
 
 
-async def test_tool_loop_cap_default_is_ten():
-    """Without config, tool-use loop cap defaults to 10."""
+async def test_tool_loop_cap_default_is_twenty():
+    """Without config, tool-use loop cap defaults to 20."""
     with patch("mira.llm.anthropic_client.AsyncAnthropic") as MockAnthropic:
         mock_api = MockAnthropic.return_value
         mock_api.messages.create = AsyncMock(return_value=_make_tool_use_response())
@@ -249,4 +249,4 @@ async def test_tool_loop_cap_default_is_ten():
             user_id=None,
         )
 
-        assert mock_api.messages.create.call_count == 10
+        assert mock_api.messages.create.call_count == 20
