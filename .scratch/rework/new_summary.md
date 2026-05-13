@@ -377,3 +377,127 @@ Commit hashes created during the session:
 - `afb22c5` - Add Index Materials button and summary browser to CourseConfigView
 - `5b50fdb` - Send per-objective payload in user turn so model sees the objective
   (empirical-run bug fix + regression test)
+
+### Session 13: Mentor Course-Lookup Tools and Course-Context Trim
+
+Date: 2026-05-13
+
+Files changed:
+
+- `backend/src/mira/learning/mentor_tools.py` — added `get_objective_summary`,
+  `get_objective_material`, `get_material_section`; rewrote `get_current_course_context` to
+  return slugs + assignment metadata only.
+- `backend/src/mira/llm/anthropic_client.py` — `MAX_TOOL_ITERATIONS_DEFAULT` raised 10 → 20.
+- `backend/src/mira/storage/config_repository.py` — seeded `tool_use_loop_cap` default
+  raised to "20" to match.
+- `backend/src/mira/orchestration/chat_service.py` — registered the three new tool schemas,
+  executor branches, and added them to the `mentor_standalone` tool list. (Per user
+  decision, the `mentor` non-standalone branch still uses `complete()` without tools — the
+  prompt-template change ships ahead of any future tool wiring there.)
+- `backend/tests/test_mentor_course_tools.py` (new, 16 tests).
+- `backend/tests/test_mentor_persona_prompt.py` (new, 6 tests).
+- `backend/tests/test_chat_service_mentor.py` — three new tests: tool-registration
+  membership, absence from student/pair_coder branches, ceiling default, and a synthetic
+  tool-chain integration that walks `get_objective_summary` → `get_material_section`
+  against a real SQLite fixture.
+- `backend/tests/test_daily_cap.py` — updated `test_tool_loop_cap_default_is_ten` →
+  `_is_twenty` for the new default.
+- `backend/tests/test_course_routes.py` — the `/debug/mentor-tools` route test now asserts
+  the trimmed shape (no `body`, `withheld_content_summary` instead of the legacy structured
+  list).
+- `docs/prompts/mentor_persona.md` and `docs/prompts/mentor_standalone_persona.md` — added
+  the four-step course-content lookup section, mastery-criteria guidance, and no-refetch
+  rule.
+- `frontend/src/views/CourseConfigView.tsx` and `.test.tsx` — updated the manager mentor-
+  tool preview to render the new `course_run`/`materials`/`assignments`/
+  `withheld_content_summary` shape.
+
+Behavior implemented:
+
+- `get_objective_summary(course_run_slug, objective_slug)` returns the objective, its
+  `visible_to_persona=True` criteria, and per-summary digests (criterion position + body +
+  source material slug + anchor + support_status). Criteria with `visible_to_persona=False`
+  and their criterion-specific summaries are filtered. Overall-objective summaries (those
+  with `criterion_id=None`) are always returned. `summary_body` is truncated to 600 chars
+  at a sentence boundary.
+- `get_objective_material(...)` returns the same source-material pointers without summary
+  bodies. An optional `criterion_index` filters pointers to that criterion plus the
+  overall summary; mismatched indices return a `criterion_not_found` error.
+- `get_material_section(course_run_slug, material_slug, anchor)` tries a markdown
+  heading-slug match first (regex over `^#+\s+...$` plus a small slugify) and falls back
+  to a case-insensitive literal substring search. Excerpts are centred on the anchor
+  position, target ~1500 chars, hard-capped at 3000. Unknown material or anchor return
+  structured errors.
+- `get_current_course_context` now returns `{course_run, materials, assignments,
+  withheld_content_summary}` with materials carrying only `slug/title/module_slug` and
+  assignments carrying `slug/title/due_at/release_at/visible/solution_visible/lock_reason`.
+  Material bodies, assignment prompts, and solution bodies are no longer in the payload.
+- Tool-use loop cap default raised to 20 so the new lookup chain has headroom.
+
+Persona-prompt notes:
+
+The biggest behavior shift is the new "Course-content lookup" section, which forms a
+four-step ladder: an optional overview from `get_current_course_context`, then the default
+`get_objective_summary`, then pointer-only `get_objective_material`, then exact-quote
+`get_material_section`. The prompt explicitly tells the model that `get_current_course_context`
+no longer carries bodies and that "drilling in" is intentional. Mastery criteria are framed
+as an internal evaluation lens — "Never quote them verbatim to the student" — and the
+"Repeat fetches" subsection enforces tool-call discipline ("Do not refetch the same data in
+the same turn"). The `mentor_persona` (in-popup) template gets the same three subsections so
+the standalone-only tool description does not bleed concepts that the popup mentor cannot
+exercise; the lookup section there is forward-looking until the popup mentor is upgraded to
+use `complete_with_tools`.
+
+Tests added / run:
+
+- New: 16 in `test_mentor_course_tools.py`, 6 in `test_mentor_persona_prompt.py`,
+  3 in `test_chat_service_mentor.py` (registration, absence, ceiling) plus 1
+  end-to-end tool-chain test.
+- Updated: `test_tool_loop_cap_default_is_twenty`, the course-route test for the trimmed
+  mentor-tools debug payload, and one frontend test fixture for the new shape.
+- `cd backend && uv run pytest tests/test_mentor_exercise_tools.py
+  tests/test_mentor_persona_prompt.py tests/test_chat_service_mentor.py
+  tests/test_mentor_course_tools.py` — 50 passed.
+- `cd backend && uv run pytest` — **742 passed**. The 2 failures and 2 teardown errors
+  observed are all in `tests/test_docker_runner.py` and `tests/test_*manager*` and trace to
+  Docker socket conflicts in the sandbox (see `project_docker_env.md`), not these changes.
+- `cd frontend && npm test` — **567 passed** across 38 files.
+
+Known limitations / follow-up:
+
+- `get_material_section` excerpt heuristic. The heading-slug match relies on the body
+  using `#`/`##`/etc. markdown headings; bodies without explicit headings will only resolve
+  via the literal-substring fallback. The slug normalisation strips punctuation but does
+  not handle Unicode — adequate for the current English-only course content. The excerpt
+  window is symmetric around the anchor position; if the anchor is near the end of the
+  body the window will be biased earlier (acceptable, but worth flagging).
+- The `mentor` (non-standalone, in-popup) persona received the same prompt section but
+  still uses `complete()` without tools. The prompt is aspirational there until the popup
+  mentor is converted to `complete_with_tools` — a follow-up tracked separately.
+- `get_objective_summary` payload size has been verified compact on a 1-material,
+  1-assignment fixture (<2 KB); a 5-criterion objective with maximal-length summaries would
+  still fit comfortably within the ~3 KB target (5 × 600-char cap = 3 KB body, plus light
+  metadata).
+- The frontend manager debug preview no longer shows the structured withheld_content list
+  with per-record reasons (it was tied to the now-removed payload). The narrative
+  `withheld_content_summary` shows in its place; if managers need the structured
+  withheld list back for debugging, expose it via a separate manager-only endpoint
+  (consideration #1 in the plan) rather than re-bloating the mentor tool.
+
+Follow-up notes for Session 14:
+
+- The "open in material" action on summary rows (Session 12 follow-up) is still
+  unimplemented. Now that mentor tools can resolve anchors via `get_material_section`,
+  the frontend can use the same anchor-resolution logic to scroll the material body view.
+- Wiring the in-popup `mentor` branch to `complete_with_tools` would enable the same
+  course-lookup chain. The persona prompt is already aligned.
+- The `weak` support_status bucket from Session 12 remains untested empirically; if a
+  borderline-coverage objective is added to the test corpus, the mentor tools will surface
+  whichever summaries the indexer emits with that status — no extra plumbing needed.
+
+Commit hashes created during the session:
+
+- `06543f1` - Add mentor course-lookup tools and trim get_current_course_context
+- `75fc955` - Raise tool-use loop cap default to 20
+- `c467b81` - Teach mentor personas the course-content lookup tool chain
+- `f0301af` - Wire mentor course-lookup tools into mentor_standalone sessions
