@@ -852,3 +852,105 @@ Follow-up notes:
 Commit hashes created during the session:
 
 - `7414b5a` - Add course package import export
+
+### Session 10: Schema and Repository Foundation
+
+Date: 2026-05-13
+
+Files changed:
+
+- `backend/src/mira/storage/schema.sql`
+- `backend/src/mira/storage/sqlite.py`
+- `backend/src/mira/storage/course_repository.py`
+- `backend/src/mira/course/package_export.py`
+- `backend/src/mira/course/package_import.py`
+- `backend/tests/test_objective_mastery_criteria.py` (new)
+- `backend/tests/test_objective_material_summaries.py` (new)
+- `backend/tests/test_course_repository.py`
+- `backend/tests/test_course_package.py`
+
+Schema/repo decisions:
+
+- `objective_mastery_criteria`: `UNIQUE(objective_id, position)` enforced; reorder uses a
+  two-phase negative-sentinel update to satisfy the constraint atomically.
+- `objective_material_summaries`: `ON DELETE CASCADE` from both `course_objectives` and
+  `course_materials` (summaries are derived — deletion is expected and matches user expectation).
+  `ON DELETE SET NULL` on `criterion_id` so a deleted criterion does not orphan its summaries.
+- `success_criteria` column intentionally left in place; later steps will migrate readers.
+- `audit_log_id` is nullable in Step 1; Step 3 will set it when the pipeline creates summaries.
+- Migration function `migrate_success_criteria_to_rows` is idempotent (skips objectives that
+  already have criterion rows) and is exported so tests can call it directly after seeding.
+- Package export: criteria serialized as an ordered list; summaries keyed to criteria via
+  `criterion_position` (position is stable; DB id is not).
+- Package import: creates criteria first preserving `criterion_uid`, then resolves
+  `source_material_slug` to the freshly-imported material id. Validator rejects packages where a
+  summary references a material slug absent from the manifest.
+
+Behavior implemented:
+
+- Two new SQLite tables with all indexes.
+- Async `migrate_success_criteria_to_rows` runs on every `SqliteRepository.connect()` (idempotent).
+  Logs a sample of original-vs-parsed criterion labels at INFO on first migration of each process.
+- `_parse_legacy_criteria` strips bullet/numbered-list prefixes from the legacy TEXT field.
+- `CourseRepository.create_criterion`, `get_criterion`, `get_criterion_by_uid`,
+  `list_criteria_for_objective`, `update_criterion`, `delete_criterion`, `reorder_criteria`.
+- `CourseRepository.create_summary`, `get_summary`, `get_summary_by_uid`,
+  `list_summaries_for_objective`, `list_summaries_for_criterion`, `list_flagged_summaries`,
+  `update_summary`, `delete_summary`.
+- `CoursePackageExporter._serialize_objective` extended to include `criteria` and `summaries`
+  lists per objective.
+- `CoursePackageImporter._import_manifest` creates criteria (preserving original UIDs) and
+  summaries during objective import.
+- `CoursePackageValidator._validate_manifest` checks that each summary's `source_material_slug`
+  is present in the package's material list.
+
+Tests added or revised:
+
+- `test_objective_mastery_criteria.py` (9 tests): uid/position assignment, ordered list, partial
+  update, reorder permutation, reorder foreign-criterion rejection, cascade-to-null on delete,
+  visible_to_persona default and toggle, get_by_uid.
+- `test_objective_material_summaries.py` (8 tests): all-fields persistence, default status draft,
+  check-constraint rejection for invalid support_status/status, objective list includes
+  criterion-specific and overall rows, criterion list excludes overall rows, flagged-summary
+  scoping by course run, partial update, delete.
+- `test_course_repository.py` extended (3 tests): parse + migrate legacy criteria, migration
+  idempotency, skip if pre-seeded.
+- `test_course_package.py` extended (3 tests): export shape (criteria list + summaries with
+  criterion_position), import round-trip (UID preservation + criterion linkage), missing
+  source_material_slug validation error.
+
+Tests run and results:
+
+- `uv run pytest tests/test_objective_mastery_criteria.py tests/test_objective_material_summaries.py` — 17 passed.
+- `uv run pytest tests/test_objective_mastery_criteria.py tests/test_objective_material_summaries.py tests/test_course_repository.py tests/test_course_package.py` — 32 passed.
+- `uv run pytest` — 460 passed, 15 skipped, 210 errors (all pre-existing Docker-unavailable RuntimeErrors; no new failures).
+
+Known limitations:
+
+- `success_criteria` text column is not dropped; it will be removed once all readers have
+  migrated (planned for Step 2 or Step 4).
+- `audit_log_id` is always NULL on summaries created in Step 1; the pipeline that sets it is
+  Step 3 work.
+- Criterion UID is preserved on import by updating the row after creation (a secondary UPDATE
+  rather than passing uid through `create_criterion`). This is a minor implementation detail that
+  could be cleaned up by adding a `criterion_uid` parameter to `create_criterion`.
+- Package importer silently skips summaries whose `source_material_slug` cannot be resolved
+  after validation (validation should have caught them, but the import path is defensive).
+
+Follow-up notes for Session 11:
+
+- Step 2: Migrate LLM pipeline callers from reading `success_criteria` text to reading
+  `objective_mastery_criteria` rows.
+- Step 3: Wire `audit_log_id` when the summarizer or evidence pipeline creates summaries.
+- Step 4: Once all readers have been migrated, drop `success_criteria` from the schema.
+- Consider adding `criterion_uid` as a first-class parameter to `create_criterion` to avoid the
+  post-create UID update during import.
+- `list_flagged_summaries` joins on `course_objectives` to scope by `course_run_id`; if this
+  becomes a hot path, a partial index on `(status)` filtered to `status = 'flagged'` could help.
+
+Commit hashes created during the session:
+
+- `81b6ffa` - Add objective_mastery_criteria and objective_material_summaries tables
+- `4b300db` - Add MasteryCriterion and ObjectiveMaterialSummary repository methods
+- `2b531cc` - Include criteria and summaries in course package export/import
+- `0fce42f` - Add tests for mastery criteria, summaries, migration, and package round-trip
