@@ -220,6 +220,11 @@ class ObjectiveRequest(BaseModel):
     status: str = "approved"
 
 
+class CriterionPayload(BaseModel):
+    label: Annotated[str, Field(min_length=1, max_length=400)]
+    description: str | None = None
+
+
 class ObjectiveUpdateRequest(BaseModel):
     module_id: int | None = None
     slug: Annotated[str | None, Field(max_length=120)] = None
@@ -228,6 +233,7 @@ class ObjectiveUpdateRequest(BaseModel):
     success_criteria: str | None = None
     source: str | None = None
     status: str | None = None
+    criteria: list[CriterionPayload] | None = None
 
 
 class MergeCandidateRequest(BaseModel):
@@ -778,8 +784,63 @@ async def update_objective(
     if objective is None or objective.course_run_id != run.id:
         raise HTTPException(status_code=404, detail="Objective not found")
     fields = body.model_dump(exclude_unset=True)
+    new_criteria = fields.pop("criteria", None)
     await _check_module(repo, run.id, fields.get("module_id"))
-    return _dump(await repo.update_objective(objective_id, **fields))
+    if fields:
+        updated = await repo.update_objective(objective_id, **fields)
+    else:
+        updated = objective
+    if new_criteria is not None:
+        await _reconcile_criteria(repo, objective_id, new_criteria)
+    return _dump(updated)
+
+
+async def _reconcile_criteria(
+    repo: "CourseRepository", objective_id: int, payload: list[dict[str, Any]]
+) -> None:
+    existing = await repo.list_criteria_for_objective(objective_id)
+    existing_by_label = {c.label: c for c in existing}
+    payload_labels = [item["label"] for item in payload]
+    payload_set = set(payload_labels)
+    existing_set = set(existing_by_label.keys())
+
+    if existing_set == payload_set and len(payload_labels) == len(payload_set):
+        # Same labels in possibly different order — reorder without delete-and-recreate.
+        ordered_ids = [existing_by_label[label].id for label in payload_labels]
+        await repo.reorder_criteria(objective_id, ordered_ids)
+        # Update descriptions in place if they changed.
+        for position, item in enumerate(payload):
+            criterion = existing_by_label[item["label"]]
+            if criterion.description != item.get("description"):
+                await repo.update_criterion(
+                    criterion.id, description=item.get("description")
+                )
+        return
+
+    for criterion in existing:
+        await repo.delete_criterion(criterion.id)
+    for position, item in enumerate(payload):
+        await repo.create_criterion(
+            objective_id,
+            position=position,
+            label=item["label"],
+            description=item.get("description"),
+        )
+
+
+@router.get("/{run_slug}/objectives/{objective_id}/criteria")
+async def list_objective_criteria(
+    run_slug: str,
+    objective_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    objective = await repo.get_objective(objective_id)
+    if objective is None or objective.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Objective not found")
+    return [_dump(c) for c in await repo.list_criteria_for_objective(objective_id)]
 
 
 @router.delete("/{run_slug}/objectives/{objective_id}", status_code=204)
@@ -817,6 +878,35 @@ async def list_objective_candidates(
     ]
 
 
+@router.get("/{run_slug}/objective-candidates/findings")
+async def list_objective_candidate_findings(
+    run_slug: str,
+    request: Request,
+    module_id: Annotated[int | None, Query()] = None,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    """Return reconciliation findings from the most recent extraction audit log per module."""
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    if module_id is not None:
+        await _check_module(repo, run.id, module_id)
+    candidates = await repo.list_objective_candidates(
+        course_run_id=run.id, module_id=module_id
+    )
+    seen_audit_ids: set[int] = set()
+    findings: list[dict[str, Any]] = []
+    for candidate in candidates:
+        if candidate.audit_log_id is None or candidate.audit_log_id in seen_audit_ids:
+            continue
+        seen_audit_ids.add(candidate.audit_log_id)
+        audit = await _audit_repo(request).get_log(candidate.audit_log_id)
+        if audit is None or not audit.parsed_output_json:
+            continue
+        for finding in audit.parsed_output_json.get("reconciliation", []) or []:
+            findings.append({**finding, "audit_log_id": candidate.audit_log_id})
+    return findings
+
+
 @router.post("/{run_slug}/objective-candidates/{candidate_id:int}/approve")
 async def approve_objective_candidate(
     run_slug: str,
@@ -835,12 +925,22 @@ async def approve_objective_candidate(
             slug=candidate.slug,
             label=candidate.label,
             description=candidate.description,
-            success_criteria="\n".join(candidate.success_criteria),
+            success_criteria=None,
             source="extracted_candidate",
             status="approved",
         )
     except aiosqlite.IntegrityError as exc:
         raise HTTPException(status_code=409, detail="Objective slug already exists") from exc
+    for position, criterion in enumerate(candidate.criteria):
+        label = criterion.get("label") if isinstance(criterion, dict) else None
+        if not label:
+            continue
+        await repo.create_criterion(
+            objective.id,
+            position=position,
+            label=label,
+            description=criterion.get("description") if isinstance(criterion, dict) else None,
+        )
     updated = await repo.update_objective_candidate(
         candidate.id,
         status="approved",

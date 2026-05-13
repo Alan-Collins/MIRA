@@ -411,7 +411,12 @@ def test_manager_can_trigger_and_review_objective_candidates(client: TestClient)
                     slug="tuple-mutability",
                     label="Tuple mutability",
                     description="Explain tuple immutability.",
-                    success_criteria=["Predict tuple item assignment raises TypeError."],
+                    criteria=[
+                        {
+                            "label": "Predict tuple item assignment raises TypeError.",
+                            "description": None,
+                        }
+                    ],
                     source_material_slugs=["week-03-data-structures-notes"],
                     rationale="The notes contrast mutable and immutable sequence types.",
                     audit_log_id=audit.id,
@@ -459,7 +464,10 @@ def test_manager_can_approve_reject_and_merge_objective_candidates(client: TestC
                     slug=slug,
                     label=label,
                     description=label,
-                    success_criteria=[f"{label} criterion"],
+                    criteria=[
+                        {"label": f"{label} criterion A", "description": None},
+                        {"label": f"{label} criterion B", "description": None},
+                    ],
                     source_material_slugs=["week-03-data-structures-notes"],
                     rationale=f"{label} rationale",
                 )
@@ -508,3 +516,217 @@ def test_manager_can_approve_reject_and_merge_objective_candidates(client: TestC
         "sequence-model",
         "tuple-mutability",
     ]
+
+
+def _seed_candidate_with_criteria(client: TestClient, headers: dict[str, str], criteria: list[dict]):
+    course = _create_course(client, headers)
+    module = _create_module_with_material(client, headers, course)
+
+    captured_criteria = list(criteria)
+
+    class FakeExtractionService:
+        async def extract_for_module(self, *, course_run_slug: str, module_slug: str):
+            repo = client.app.state.course_repo
+            run = await repo.get_run_by_slug(course_run_slug)
+            return [
+                await repo.create_objective_candidate(
+                    candidate_uid="cand-tuple",
+                    course_run_id=run.id,
+                    module_id=module["id"],
+                    slug="tuple-mutability",
+                    label="Tuple mutability",
+                    description="Explain tuple immutability.",
+                    criteria=captured_criteria,
+                    source_material_slugs=["week-03-data-structures-notes"],
+                    rationale="Notes contrast mutable and immutable sequences.",
+                )
+            ]
+
+    client.app.state.objective_extraction_service = FakeExtractionService()
+    resp = client.post(
+        f"/courses/{course['slug']}/modules/{module['id']}/objective-extraction",
+        headers=headers,
+    )
+    assert resp.status_code == 201
+    return course, module, resp.json()[0]
+
+
+def test_approve_candidate_writes_criterion_rows(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    criteria = [
+        {"label": "Identify tuple type", "description": "Differentiate tuples from lists."},
+        {"label": "Predict TypeError", "description": None},
+        {"label": "Explain immutability", "description": "Articulate why tuples cannot be mutated."},
+    ]
+    course, _module, candidate = _seed_candidate_with_criteria(client, headers, criteria)
+
+    approved = client.post(
+        f"/courses/{course['slug']}/objective-candidates/{candidate['id']}/approve",
+        headers=headers,
+    )
+
+    assert approved.status_code == 200
+    approved_id = approved.json()["approved_objective_id"]
+    rows = client.get(
+        f"/courses/{course['slug']}/objectives/{approved_id}/criteria",
+        headers=headers,
+    )
+    assert rows.status_code == 200
+    payload = rows.json()
+    assert [c["label"] for c in payload] == [
+        "Identify tuple type",
+        "Predict TypeError",
+        "Explain immutability",
+    ]
+    assert [c["position"] for c in payload] == [0, 1, 2]
+    assert payload[0]["description"] == "Differentiate tuples from lists."
+    assert payload[1]["description"] is None
+
+
+def test_approve_candidate_with_no_criteria_succeeds(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, _module, candidate = _seed_candidate_with_criteria(client, headers, [])
+
+    approved = client.post(
+        f"/courses/{course['slug']}/objective-candidates/{candidate['id']}/approve",
+        headers=headers,
+    )
+
+    assert approved.status_code == 200
+    approved_id = approved.json()["approved_objective_id"]
+    rows = client.get(
+        f"/courses/{course['slug']}/objectives/{approved_id}/criteria",
+        headers=headers,
+    )
+    assert rows.status_code == 200
+    assert rows.json() == []
+
+
+def test_merge_candidate_does_not_auto_merge_criteria(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    criteria_b = [
+        {"label": "Candidate B criterion", "description": None},
+        {"label": "Candidate B criterion 2", "description": None},
+    ]
+    course, module, candidate_b = _seed_candidate_with_criteria(client, headers, criteria_b)
+    # Create objective A with its own criteria.
+    objective_a = client.post(
+        f"/courses/{course['slug']}/objectives",
+        json={"module_id": module["id"], "slug": "sequence-model", "label": "Sequence model"},
+        headers=headers,
+    ).json()
+    seeded = client.put(
+        f"/courses/{course['slug']}/objectives/{objective_a['id']}",
+        json={
+            "criteria": [
+                {"label": "A1", "description": None},
+                {"label": "A2", "description": None},
+            ]
+        },
+        headers=headers,
+    )
+    assert seeded.status_code == 200
+
+    merged = client.post(
+        f"/courses/{course['slug']}/objective-candidates/{candidate_b.id}/merge",
+        json={"objective_id": objective_a["id"]},
+        headers=headers,
+    )
+
+    assert merged.status_code == 200
+    rows = client.get(
+        f"/courses/{course['slug']}/objectives/{objective_a['id']}/criteria",
+        headers=headers,
+    ).json()
+    assert [c["label"] for c in rows] == ["A1", "A2"]
+
+
+def test_objective_update_replaces_criteria_via_endpoint(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module_with_material(client, headers, course)
+    objective = client.post(
+        f"/courses/{course['slug']}/objectives",
+        json={"module_id": module["id"], "slug": "tuple", "label": "Tuples"},
+        headers=headers,
+    ).json()
+
+    first = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={
+            "criteria": [
+                {"label": "Old A", "description": None},
+                {"label": "Old B", "description": None},
+            ]
+        },
+        headers=headers,
+    )
+    assert first.status_code == 200
+    second = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={
+            "criteria": [
+                {"label": "New X", "description": "explained"},
+                {"label": "New Y", "description": None},
+            ]
+        },
+        headers=headers,
+    )
+    assert second.status_code == 200
+
+    rows = client.get(
+        f"/courses/{course['slug']}/objectives/{objective['id']}/criteria",
+        headers=headers,
+    ).json()
+    assert [c["label"] for c in rows] == ["New X", "New Y"]
+    assert rows[0]["description"] == "explained"
+
+
+def test_objective_update_partial_reorder_preserves_ids(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module_with_material(client, headers, course)
+    objective = client.post(
+        f"/courses/{course['slug']}/objectives",
+        json={"module_id": module["id"], "slug": "tuple", "label": "Tuples"},
+        headers=headers,
+    ).json()
+    seed = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={
+            "criteria": [
+                {"label": "C1", "description": None},
+                {"label": "C2", "description": None},
+                {"label": "C3", "description": None},
+            ]
+        },
+        headers=headers,
+    )
+    assert seed.status_code == 200
+    initial_ids = [c["id"] for c in client.get(
+        f"/courses/{course['slug']}/objectives/{objective['id']}/criteria",
+        headers=headers,
+    ).json()]
+
+    # Same labels, reordered.
+    reordered = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={
+            "criteria": [
+                {"label": "C3", "description": None},
+                {"label": "C1", "description": None},
+                {"label": "C2", "description": None},
+            ]
+        },
+        headers=headers,
+    )
+    assert reordered.status_code == 200
+
+    rows = client.get(
+        f"/courses/{course['slug']}/objectives/{objective['id']}/criteria",
+        headers=headers,
+    ).json()
+    assert [c["label"] for c in rows] == ["C3", "C1", "C2"]
+    # IDs preserved (set equality), positions updated.
+    assert sorted(c["id"] for c in rows) == sorted(initial_ids)
+    assert [c["position"] for c in rows] == [0, 1, 2]
