@@ -292,22 +292,47 @@ Tests run and results:
   `project_docker_env.md` memory's "200 errors" note from Session 11 did not apply here).
 - `cd frontend && npm test` — **567 passed** across 38 files.
 
-Empirical validation (partial):
+Empirical validation:
 
 - The week-2 sample files at `/mnt/c/Users/alanc/Downloads/temp/week2/` (`1_environments.md`,
-  `2_installations.md`, `3_bash_scripts.md`, `assignment.md`) are available and load
-  correctly. `1_environments.md` is 35.8 KB — exactly the kind of context bloat the indexing
-  pipeline is designed to compress.
-- I ran a **prompt-rendering smoke test** with a synthetic objective and the real week-2
-  content, confirming the prompt loads, substitutes the objective JSON, and produces ~7.3 KB
-  of structured prompt text. The `support_status` rubric and worked example survive
-  unchanged after substitution.
-- I did **not** make actual LLM calls against the week-2 content — that would require
-  spending real API credits and a running backend with a live API key. The end-to-end run
-  against the week-2 module (extraction → approval → indexing → inspection of
-  `support_status` distribution) is the manager's first real-world exercise; the prompt's
-  `support_status` rubric may need iteration after that run, per the prompt's "do not adjust
-  the prompt to make every criterion supported" guidance.
+  `2_installations.md`, `3_bash_scripts.md`) were loaded as module materials.
+  `1_environments.md` is 35.8 KB — exactly the kind of context bloat the indexing pipeline
+  is designed to compress.
+- **First run uncovered a real bug.** I seeded four objectives (variable-expansion,
+  path-variable, bash-scripts, and a deliberately-unsupported debugger-traps) with 2
+  criteria each and ran `MaterialIndexingService.index_module` against `claude-haiku-4-5`.
+  The first pass marked every single summary `supported`, including the debugger-traps one,
+  with bodies that all talked about generic bash script execution. The root cause: the
+  per-objective payload was only used to build the `rendered_prompt_for_audit` string;
+  `_USER_TURN` (a static "Produce the indexed summaries for the supplied objective." line)
+  was the only thing sent to the LLM, so every call had identical user content and the
+  model hallucinated.
+- **Fix.** Replaced `_USER_TURN` with `_build_user_turn(objective, criteria)`, which renders
+  the per-objective instruction + objective JSON. The cached materials block stays in the
+  system prompt; the per-call user message now carries the specific objective and criteria.
+  Added a regression test (`test_user_turn_contains_per_objective_payload`) that asserts
+  the rendered user content for each call contains the matching objective slug and at
+  least one criterion label.
+- **Second run results.** After the fix, against the same week-2 inputs and Haiku 4.5:
+  - 12 summary rows produced (4 objectives × 3 summaries each).
+  - `support_status` distribution: 9 `supported` / 0 `weak` / 3 `unsupported`.
+  - `status` distribution: 9 `draft` / 3 `flagged`.
+  - The three `unsupported` summaries are exactly the three debugger-traps rows. The bodies
+    correctly say "materials do not provide instruction on using Bash debugger trap
+    signals" and similar. `source_anchor` is `null` and `source_material_slug` falls back to
+    the closest module material — matching the prompt's instructions.
+  - The other three objectives all got contextually-correct summaries pointing at the right
+    anchors (e.g., `path-variable` summaries cite `week-2-environments#$PATH variable...`,
+    `bash-scripts#shebang`, `bash-scripts#using-command-line-inputs-in-scripts`).
+  - Cache effect visible: first call 10.9 s, subsequent calls 4.5 s (≥2× speedup from the
+    cached materials block).
+- **Rubric calibration note.** All non-debugger summaries came back `supported`; none came
+  back `weak`. The seeded objectives may have been a bit on-the-nose for the materials.
+  A more realistic test (e.g., a criterion that's partially covered) would exercise the
+  `weak` middle bucket. The current rubric — with its "Pick weak when in doubt between
+  supported and weak" tie-breaker — has not yet been stressed against a borderline case.
+  Reasonable to leave the rubric as-is for now; manager review of real production runs is
+  the right next signal for iteration.
 
 Known limitations:
 
@@ -350,3 +375,5 @@ Commit hashes created during the session:
 - `1d4f77b` - Add material indexing service with per-objective summaries
 - `336fa9b` - Add material indexing routes, CLI, and server wiring
 - `afb22c5` - Add Index Materials button and summary browser to CourseConfigView
+- `5b50fdb` - Send per-objective payload in user turn so model sees the objective
+  (empirical-run bug fix + regression test)
