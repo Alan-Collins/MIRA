@@ -379,6 +379,11 @@ async def test_archive_session_skips_pipeline_too_few_messages() -> None:
             {"type": "archive_session", "conv_id": "office_hours-arc2", "reason": "student_reset"},
             user_id=None,
         )
+        # The handler always schedules maybe_run_pipeline via create_task; the eligibility
+        # check lives inside maybe_run_pipeline itself. Close the coroutine we patched away
+        # to keep the test free of "never awaited" warnings.
+        if mock_create_task.call_args is not None:
+            mock_create_task.call_args.args[0].close()
         # Simpler: call maybe_run_pipeline directly and assert it skips.
         await service.maybe_run_pipeline("office_hours-arc2", "alice", mock_summarizer)
         assert len(mock_summarizer.run_pipeline_calls) == 0

@@ -628,7 +628,7 @@ def test_merge_candidate_does_not_auto_merge_criteria(client: TestClient) -> Non
     assert seeded.status_code == 200
 
     merged = client.post(
-        f"/courses/{course['slug']}/objective-candidates/{candidate_b.id}/merge",
+        f"/courses/{course['slug']}/objective-candidates/{candidate_b['id']}/merge",
         json={"objective_id": objective_a["id"]},
         headers=headers,
     )
