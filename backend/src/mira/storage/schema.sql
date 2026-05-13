@@ -392,6 +392,51 @@ CREATE TABLE IF NOT EXISTS manager_student_profiles (
     updated_at                      TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS objective_mastery_criteria (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    criterion_uid TEXT NOT NULL UNIQUE,
+    objective_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    description TEXT,
+    visible_to_persona INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (objective_id, position),
+    FOREIGN KEY (objective_id) REFERENCES course_objectives(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_obj_mastery_criteria_objective
+    ON objective_mastery_criteria(objective_id);
+
+CREATE TABLE IF NOT EXISTS objective_material_summaries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    summary_uid TEXT NOT NULL UNIQUE,
+    objective_id INTEGER NOT NULL,
+    criterion_id INTEGER,
+    summary_body TEXT NOT NULL,
+    source_material_id INTEGER NOT NULL,
+    source_anchor TEXT,
+    support_status TEXT NOT NULL CHECK (support_status IN
+        ('supported', 'weak', 'unsupported')),
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN
+        ('draft', 'approved', 'flagged')),
+    audit_log_id INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (objective_id) REFERENCES course_objectives(id) ON DELETE CASCADE,
+    FOREIGN KEY (criterion_id) REFERENCES objective_mastery_criteria(id) ON DELETE SET NULL,
+    FOREIGN KEY (source_material_id) REFERENCES course_materials(id) ON DELETE CASCADE,
+    FOREIGN KEY (audit_log_id) REFERENCES pipeline_audit_logs(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_obj_material_summaries_objective
+    ON objective_material_summaries(objective_id);
+CREATE INDEX IF NOT EXISTS idx_obj_material_summaries_criterion
+    ON objective_material_summaries(criterion_id);
+CREATE INDEX IF NOT EXISTS idx_obj_material_summaries_status
+    ON objective_material_summaries(status);
+
 CREATE TABLE IF NOT EXISTS llm_usage (
     user_id               INTEGER NOT NULL REFERENCES users(id),
     date                  TEXT NOT NULL,
