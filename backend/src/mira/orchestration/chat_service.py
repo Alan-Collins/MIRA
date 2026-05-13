@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 from pydantic import BaseModel
 
 from ..execution.base import CodeRunner
+from ..course.active_assignment_policies import render_active_assignment_block
 from ..course.objective_extraction_service import ObjectiveExtractionService
 from ..execution.hidden_tests import (
     HiddenTestExecutor,
@@ -1107,6 +1108,19 @@ class ChatService:
             profile = self._unified_profiles.get(conv_id)
             if profile:
                 system += self._student_profile_block(profile)
+            active = await self._active_assignment_for_student()
+            if active is not None:
+                assignment, is_pre_due = active
+                addendum = (
+                    assignment.pre_due_help_policy if is_pre_due
+                    else assignment.post_due_help_policy
+                ) or None
+                system += "\n\n" + render_active_assignment_block(
+                    assignment_slug=assignment.slug,
+                    due_at=assignment.due_at or "",
+                    is_pre_due=is_pre_due,
+                    manager_addendum=addendum,
+                )
             try:
                 reply = await self._llm.complete(
                     system=system, messages=history,
@@ -1158,6 +1172,19 @@ class ChatService:
                     )
                 except Exception as exc:
                     logger.error("Failed to build mentor learning brief: %s", exc)
+            active = await self._active_assignment_for_student()
+            if active is not None:
+                assignment, is_pre_due = active
+                addendum = (
+                    assignment.pre_due_help_policy if is_pre_due
+                    else assignment.post_due_help_policy
+                ) or None
+                system += "\n\n" + render_active_assignment_block(
+                    assignment_slug=assignment.slug,
+                    due_at=assignment.due_at or "",
+                    is_pre_due=is_pre_due,
+                    manager_addendum=addendum,
+                )
 
             _EXERCISE_FIELD_LIMITS: dict[str, int] = {
                 "title": 200,
@@ -2107,6 +2134,47 @@ class ChatService:
         return _format_transcript(messages)
 
     # ---- Helpers -----------------------------------------------------------
+
+    async def _active_assignment_for_student(
+        self,
+    ) -> "tuple[object, bool] | None":
+        """Return (assignment, is_pre_due) for the soonest-due released assignment, or None.
+
+        Released = release_at <= now.  is_pre_due = now < due_at.
+
+        # TODO: when enrollment is modeled, look up the student's enrolled run
+        #       instead of using the first available course run.
+        """
+        if self._course_repo is None:
+            return None
+        now = datetime.now(timezone.utc)
+        runs = await self._course_repo.list_runs()
+        if not runs:
+            return None
+        course_run_id = runs[0].id  # TODO: use enrollment to determine correct run
+        assignments = await self._course_repo.list_assignments(course_run_id)
+        released: list = []
+        for assignment in assignments:
+            if not assignment.release_at:
+                continue
+            try:
+                release_at = datetime.fromisoformat(assignment.release_at)
+            except (ValueError, AttributeError):
+                continue
+            if release_at > now:
+                continue
+            is_pre_due = True
+            if assignment.due_at:
+                try:
+                    due_at = datetime.fromisoformat(assignment.due_at)
+                    is_pre_due = now < due_at
+                except (ValueError, AttributeError):
+                    pass
+            released.append((assignment, is_pre_due))
+        if not released:
+            return None
+        released.sort(key=lambda x: x[0].due_at or "")
+        return released[0]
 
     async def _load_personality_block(self) -> str:
         personality = "warm"
