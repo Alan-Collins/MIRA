@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
+from ..course.material_indexing_service import MaterialIndexingService
 from ..course.objective_extraction_service import ObjectiveExtractionService
 from ..course.package_export import CoursePackageExporter
 from ..course.package_import import CoursePackageImporter, ImportOptions
@@ -66,6 +67,10 @@ def _audit_repo(request: Request) -> PipelineAuditRepository:
 
 def _objective_extraction_service(request: Request) -> ObjectiveExtractionService:
     return request.app.state.objective_extraction_service
+
+
+def _material_indexing_service(request: Request) -> MaterialIndexingService:
+    return request.app.state.material_indexing_service
 
 
 def _learning_state_service(request: Request) -> LearningStateService:
@@ -1001,6 +1006,216 @@ async def debug_objective_candidate(
         if audit is not None:
             audit_log = _dump(audit)
     return {"candidate": _dump(candidate), "audit_log": audit_log}
+
+
+async def _objective_or_404(
+    repo: CourseRepository, course_run_id: int, objective_slug: str
+):
+    objective = await repo.get_objective_by_slug(course_run_id, objective_slug)
+    if objective is None or objective.course_run_id != course_run_id:
+        raise HTTPException(status_code=404, detail="Objective not found")
+    return objective
+
+
+async def _module_or_404(
+    repo: CourseRepository, course_run_id: int, module_slug: str
+):
+    module = await repo.get_module_by_slug(course_run_id, module_slug)
+    if module is None:
+        raise HTTPException(status_code=404, detail="Module not found")
+    return module
+
+
+async def _summary_by_uid_or_404(repo: CourseRepository, course_run_id: int, summary_uid: str):
+    summary = await repo.get_summary_by_uid(summary_uid)
+    if summary is None:
+        raise HTTPException(status_code=404, detail="Summary not found")
+    objective = await repo.get_objective(summary.objective_id)
+    if objective is None or objective.course_run_id != course_run_id:
+        raise HTTPException(status_code=404, detail="Summary not found")
+    return summary
+
+
+def _summary_dict(summary, *, material_slug: str | None = None) -> dict[str, Any]:
+    data = _dump(summary)
+    if material_slug is not None:
+        data["source_material_slug"] = material_slug
+    return data
+
+
+async def _attach_material_slug(repo: CourseRepository, summary) -> dict[str, Any]:
+    material = await repo.get_material(summary.source_material_id)
+    return _summary_dict(summary, material_slug=material.slug if material else None)
+
+
+@router.post("/{run_slug}/modules/{module_slug}/material-indexing", status_code=201)
+async def trigger_material_indexing(
+    run_slug: str,
+    module_slug: str,
+    request: Request,
+    force: Annotated[bool, Query()] = False,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await _module_or_404(repo, run.id, module_slug)
+
+    objectives = [
+        o
+        for o in await repo.list_objectives(run.id)
+        if o.module_id == module.id and o.status == "approved"
+    ]
+    existing_count = 0
+    for objective in objectives:
+        existing_count += len(await repo.list_summaries_for_objective(objective.id))
+    if existing_count > 0 and not force:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Module already has summaries. Pass ?force=true to replace them.",
+                "existing_summary_count": existing_count,
+                "force_required": True,
+            },
+        )
+
+    if force and existing_count > 0:
+        for objective in objectives:
+            for row in await repo.list_summaries_for_objective(objective.id):
+                await repo.delete_summary(row.id)
+
+    try:
+        created = await _material_indexing_service(request).index_module(
+            course_run_slug=run.slug, module_slug=module.slug
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return [await _attach_material_slug(repo, summary) for summary in created]
+
+
+@router.get("/{run_slug}/modules/{module_slug}/summaries")
+async def list_module_summaries(
+    run_slug: str,
+    module_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await _module_or_404(repo, run.id, module_slug)
+    objectives = [
+        o
+        for o in await repo.list_objectives(run.id)
+        if o.module_id == module.id
+    ]
+    out: list[dict[str, Any]] = []
+    for objective in objectives:
+        rows = await repo.list_summaries_for_objective(objective.id)
+        summaries = [await _attach_material_slug(repo, s) for s in rows]
+        criteria = await repo.list_criteria_for_objective(objective.id)
+        out.append(
+            {
+                "id": objective.id,
+                "slug": objective.slug,
+                "label": objective.label,
+                "status": objective.status,
+                "criteria": [_dump(c) for c in criteria],
+                "summaries": summaries,
+            }
+        )
+    return {"module": _dump(module), "objectives": out}
+
+
+@router.get("/{run_slug}/objectives/{objective_slug}/summaries")
+async def list_objective_summaries(
+    run_slug: str,
+    objective_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    objective = await _objective_or_404(repo, run.id, objective_slug)
+    rows = await repo.list_summaries_for_objective(objective.id)
+    return [await _attach_material_slug(repo, s) for s in rows]
+
+
+@router.get("/{run_slug}/summaries/flagged")
+async def list_flagged_summaries(
+    run_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    rows = await repo.list_flagged_summaries(run.id)
+    return [await _attach_material_slug(repo, s) for s in rows]
+
+
+class SummaryUpdateRequest(BaseModel):
+    summary_body: str | None = None
+    source_anchor: str | None = None
+    support_status: str | None = Field(default=None)
+    status: str | None = None
+
+
+@router.patch("/{run_slug}/summaries/{summary_uid}")
+async def update_summary_row(
+    run_slug: str,
+    summary_uid: str,
+    body: SummaryUpdateRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    summary = await _summary_by_uid_or_404(repo, run.id, summary_uid)
+    fields = body.model_dump(exclude_unset=True)
+    if not fields:
+        raise HTTPException(status_code=422, detail="No fields to update")
+    if "support_status" in fields and fields["support_status"] not in (
+        "supported", "weak", "unsupported"
+    ):
+        raise HTTPException(status_code=422, detail="Invalid support_status")
+    if "status" in fields and fields["status"] not in ("draft", "approved", "flagged"):
+        raise HTTPException(status_code=422, detail="Invalid status")
+    updated = await repo.update_summary(summary.id, **fields)
+    audit_log_id = updated.audit_log_id
+    response = await _attach_material_slug(repo, updated)
+    if audit_log_id is not None:
+        response["audit_log_id"] = audit_log_id
+    return response
+
+
+@router.post("/{run_slug}/objectives/{objective_slug}/reindex", status_code=201)
+async def reindex_objective(
+    run_slug: str,
+    objective_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    await _objective_or_404(repo, run.id, objective_slug)
+    try:
+        created = await _material_indexing_service(request).reindex_objective(
+            course_run_slug=run.slug, objective_slug=objective_slug
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return [await _attach_material_slug(repo, summary) for summary in created]
+
+
+@router.delete("/{run_slug}/summaries/{summary_uid}", status_code=204)
+async def delete_summary_row(
+    run_slug: str,
+    summary_uid: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> None:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    summary = await _summary_by_uid_or_404(repo, run.id, summary_uid)
+    await repo.delete_summary(summary.id)
 
 
 @router.get("/{run_slug}/debug/visibility")

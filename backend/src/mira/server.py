@@ -25,6 +25,7 @@ from .config import get_settings
 from .conversations.routes import router as conversations_router
 from .course.routes import router as course_router
 from .course.routes import template_router as course_template_router
+from .course.material_indexing_service import MaterialIndexingService
 from .course.objective_extraction_service import ObjectiveExtractionService
 from .export.routes import router as export_router
 from .execution.docker_runner import DockerCodeRunner
@@ -104,6 +105,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         prompt_loader=PromptLoader(settings.prompts_dir),
         model=settings.model,
     )
+    material_indexing_service = MaterialIndexingService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=pipeline_audit_repo,
+        prompt_loader=PromptLoader(settings.prompts_dir),
+        model=settings.model,
+    )
     summarizer = Summarizer(
         llm=llm,
         profile_repo=profile_repo,
@@ -176,6 +184,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.manager_analytics_service = manager_analytics_service
     app.state.manager_profile_service = manager_profile_service
     app.state.objective_extraction_service = objective_extraction_service
+    app.state.material_indexing_service = material_indexing_service
     app.state.learning_state_service = learning_state_service
     app.state.summarizer = summarizer
     app.state.runner = runner

@@ -2,33 +2,11 @@
 
 from __future__ import annotations
 
-import os
 import base64
-from pathlib import Path
 import zipfile
 import io
 
-import pytest
 from fastapi.testclient import TestClient
-
-
-@pytest.fixture
-def client(tmp_path: Path):
-    os.environ["ANTHROPIC_API_KEY"] = "test-key"
-    os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-purposes-only"
-    os.environ["MIRA_ADMIN_PASSWORD"] = "StrongAdminPass1"
-    os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
-
-    from mira.config import get_settings
-    get_settings.cache_clear()
-
-    from mira.server import create_app
-    app = create_app()
-    with TestClient(app, raise_server_exceptions=True) as c:
-        yield c
-
-    get_settings.cache_clear()
-    del os.environ["MIRA_DB_PATH"]
 
 
 def _manager_headers(client: TestClient) -> dict[str, str]:
@@ -730,3 +708,384 @@ def test_objective_update_partial_reorder_preserves_ids(client: TestClient) -> N
     # IDs preserved (set equality), positions updated.
     assert sorted(c["id"] for c in rows) == sorted(initial_ids)
     assert [c["position"] for c in rows] == [0, 1, 2]
+
+
+# ---------------------------------------------------------------------------
+# Material indexing routes (Session 12)
+# ---------------------------------------------------------------------------
+
+
+def _seed_module_with_approved_objective(
+    client: TestClient,
+    headers: dict[str, str],
+    *,
+    objective_slug: str = "tuple-mutability",
+    criteria: list[dict] | None = None,
+) -> tuple[dict, dict, dict]:
+    """Create course, module, material, objective + criterion rows; return them."""
+    course = _create_course(client, headers)
+    module = _create_module_with_material(client, headers, course)
+    objective = client.post(
+        f"/courses/{course['slug']}/objectives",
+        json={
+            "module_id": module["id"],
+            "slug": objective_slug,
+            "label": objective_slug.replace("-", " ").title(),
+        },
+        headers=headers,
+    ).json()
+    crits = criteria or [
+        {"label": "Predicts TypeError on item assignment", "description": None},
+        {"label": "Explains immutability", "description": None},
+    ]
+    client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={"criteria": crits},
+        headers=headers,
+    )
+    return course, module, objective
+
+
+def _install_fake_indexing_service(client: TestClient, responses_by_objective: dict[str, list[dict]] | None = None):
+    """Install a fake MaterialIndexingService into app.state.
+
+    `responses_by_objective` maps objective slug -> the list of summary dicts the fake will persist.
+    """
+    import uuid
+    responses = responses_by_objective or {}
+
+    class FakeIndexingService:
+        async def index_module(self, *, course_run_slug: str, module_slug: str):
+            from mira.storage.course_repository import ObjectiveMaterialSummary
+            repo = client.app.state.course_repo
+            audit_repo = client.app.state.pipeline_audit_repo
+            run = await repo.get_run_by_slug(course_run_slug)
+            module = await repo.get_module_by_slug(run.id, module_slug)
+            materials = [m for m in await repo.list_materials(run.id) if m.module_id == module.id]
+            material = materials[0]
+            objectives = [
+                o
+                for o in await repo.list_objectives(run.id)
+                if o.module_id == module.id and o.status == "approved"
+            ]
+            created: list[ObjectiveMaterialSummary] = []
+            for objective in objectives:
+                payload = responses.get(objective.slug, [
+                    {"criterion_position": None, "body": "Overall.", "support_status": "supported"},
+                    {"criterion_position": 0, "body": "C0.", "support_status": "supported"},
+                ])
+                audit = await audit_repo.create_log(
+                    audit_uid=f"aud-{objective.slug}-{uuid.uuid4().hex[:8]}",
+                    pipeline_name="course_material_indexing",
+                    entity_type="course_objective",
+                    entity_id=f"{run.slug}/{module.slug}/{objective.slug}",
+                    rendered_prompt="rendered",
+                    input_json={"objective": {"slug": objective.slug}},
+                    raw_output="{}",
+                    parsed_output_json={"objective_slug": objective.slug},
+                    status="succeeded",
+                )
+                criteria = await repo.list_criteria_for_objective(objective.id)
+                criteria_by_pos = {c.position: c for c in criteria}
+                for item in payload:
+                    criterion_id = (
+                        criteria_by_pos[item["criterion_position"]].id
+                        if item.get("criterion_position") is not None
+                        else None
+                    )
+                    status = (
+                        "flagged"
+                        if item.get("support_status") == "unsupported"
+                        else "draft"
+                    )
+                    created.append(
+                        await repo.create_summary(
+                            objective_id=objective.id,
+                            criterion_id=criterion_id,
+                            summary_body=item["body"],
+                            source_material_id=material.id,
+                            source_anchor=item.get("source_anchor"),
+                            support_status=item.get("support_status", "supported"),
+                            status=status,
+                            audit_log_id=audit.id,
+                        )
+                    )
+            return created
+
+        async def reindex_objective(self, *, course_run_slug: str, objective_slug: str):
+            from mira.storage.course_repository import ObjectiveMaterialSummary
+            repo = client.app.state.course_repo
+            audit_repo = client.app.state.pipeline_audit_repo
+            run = await repo.get_run_by_slug(course_run_slug)
+            objective = await repo.get_objective_by_slug(run.id, objective_slug)
+            module = await repo.get_module(objective.module_id)
+            materials = [m for m in await repo.list_materials(run.id) if m.module_id == module.id]
+            material = materials[0]
+            # Wipe existing.
+            for row in await repo.list_summaries_for_objective(objective.id):
+                await repo.delete_summary(row.id)
+            audit = await audit_repo.create_log(
+                audit_uid=f"aud-reindex-{objective.slug}-{uuid.uuid4().hex[:8]}",
+                pipeline_name="course_material_indexing",
+                entity_type="course_objective",
+                entity_id=f"{run.slug}/{module.slug}/{objective.slug}",
+                rendered_prompt="rendered",
+                input_json={"objective": {"slug": objective.slug}},
+                raw_output="{}",
+                parsed_output_json={"objective_slug": objective.slug},
+                status="succeeded",
+            )
+            criteria = await repo.list_criteria_for_objective(objective.id)
+            created: list[ObjectiveMaterialSummary] = []
+            created.append(
+                await repo.create_summary(
+                    objective_id=objective.id,
+                    criterion_id=None,
+                    summary_body="Re-indexed overall.",
+                    source_material_id=material.id,
+                    source_anchor="re",
+                    support_status="supported",
+                    status="draft",
+                    audit_log_id=audit.id,
+                )
+            )
+            for c in criteria:
+                created.append(
+                    await repo.create_summary(
+                        objective_id=objective.id,
+                        criterion_id=c.id,
+                        summary_body=f"Re-indexed criterion {c.position}.",
+                        source_material_id=material.id,
+                        source_anchor="re",
+                        support_status="supported",
+                        status="draft",
+                        audit_log_id=audit.id,
+                    )
+                )
+            return created
+
+    client.app.state.material_indexing_service = FakeIndexingService()
+
+
+def test_manager_can_trigger_module_indexing(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, module, _objective = _seed_module_with_approved_objective(client, headers)
+    _install_fake_indexing_service(client)
+
+    triggered = client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=headers,
+    )
+    assert triggered.status_code == 201
+    body = triggered.json()
+    assert len(body) >= 1
+    assert all("summary_uid" in row for row in body)
+
+
+def test_module_indexing_requires_manager_role(client: TestClient) -> None:
+    user_headers = _user_headers(client)
+    manager_headers = _manager_headers(client)
+    course, module, _objective = _seed_module_with_approved_objective(client, manager_headers)
+
+    resp = client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=user_headers,
+    )
+    assert resp.status_code == 403
+
+
+def test_module_indexing_refuses_when_summaries_exist_without_force(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, module, _objective = _seed_module_with_approved_objective(client, headers)
+    _install_fake_indexing_service(client)
+
+    first = client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=headers,
+    )
+    assert first.status_code == 201
+
+    second = client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=headers,
+    )
+    assert second.status_code == 409
+    detail = second.json()["detail"]
+    if isinstance(detail, dict):
+        assert detail.get("force_required") is True
+        assert "existing_summary_count" in detail
+
+    forced = client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing?force=true",
+        headers=headers,
+    )
+    assert forced.status_code == 201
+
+
+def test_manager_can_list_summaries_by_module(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, module, objective = _seed_module_with_approved_objective(client, headers)
+    _install_fake_indexing_service(client)
+    client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=headers,
+    )
+
+    resp = client.get(
+        f"/courses/{course['slug']}/modules/{module['slug']}/summaries",
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "objectives" in body
+    assert len(body["objectives"]) == 1
+    obj = body["objectives"][0]
+    assert obj["slug"] == objective["slug"]
+    assert len(obj["summaries"]) >= 2
+    assert all("summary_body" in s for s in obj["summaries"])
+
+
+def test_manager_can_list_summaries_for_objective(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, module, objective = _seed_module_with_approved_objective(client, headers)
+    _install_fake_indexing_service(client)
+    client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=headers,
+    )
+
+    resp = client.get(
+        f"/courses/{course['slug']}/objectives/{objective['slug']}/summaries",
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    rows = resp.json()
+    assert len(rows) >= 2
+    assert all(r["objective_id"] == objective["id"] for r in rows)
+
+
+def test_manager_can_list_flagged_summaries_for_run(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, module, objective = _seed_module_with_approved_objective(client, headers)
+    _install_fake_indexing_service(client, responses_by_objective={
+        objective["slug"]: [
+            {"criterion_position": None, "body": "Overall.", "support_status": "supported"},
+            {"criterion_position": 0, "body": "Missing.", "support_status": "unsupported"},
+            {"criterion_position": 1, "body": "Found.", "support_status": "supported"},
+        ]
+    })
+    client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=headers,
+    )
+
+    resp = client.get(
+        f"/courses/{course['slug']}/summaries/flagged",
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    rows = resp.json()
+    assert len(rows) == 1
+    assert rows[0]["support_status"] == "unsupported"
+    assert rows[0]["status"] == "flagged"
+
+
+def test_manager_can_edit_summary_body_and_status(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, module, _objective = _seed_module_with_approved_objective(client, headers)
+    _install_fake_indexing_service(client)
+    summaries = client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=headers,
+    ).json()
+    target_uid = summaries[0]["summary_uid"]
+
+    patched = client.patch(
+        f"/courses/{course['slug']}/summaries/{target_uid}",
+        json={"summary_body": "edited body", "support_status": "weak"},
+        headers=headers,
+    )
+    assert patched.status_code == 200
+    assert patched.json()["summary_body"] == "edited body"
+    assert patched.json()["support_status"] == "weak"
+
+
+def test_manager_can_mark_flagged_summary_approved(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, module, objective = _seed_module_with_approved_objective(client, headers)
+    _install_fake_indexing_service(client, responses_by_objective={
+        objective["slug"]: [
+            {"criterion_position": None, "body": "Overall.", "support_status": "supported"},
+            {"criterion_position": 0, "body": "Missing.", "support_status": "unsupported"},
+            {"criterion_position": 1, "body": "Ok.", "support_status": "supported"},
+        ]
+    })
+    client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=headers,
+    )
+    flagged = client.get(
+        f"/courses/{course['slug']}/summaries/flagged",
+        headers=headers,
+    ).json()
+    assert flagged
+    target_uid = flagged[0]["summary_uid"]
+
+    patched = client.patch(
+        f"/courses/{course['slug']}/summaries/{target_uid}",
+        json={"status": "approved"},
+        headers=headers,
+    )
+    assert patched.status_code == 200
+    assert patched.json()["status"] == "approved"
+
+    new_flagged = client.get(
+        f"/courses/{course['slug']}/summaries/flagged",
+        headers=headers,
+    ).json()
+    assert all(s["summary_uid"] != target_uid for s in new_flagged)
+
+
+def test_manager_can_reindex_single_objective(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, module, objective = _seed_module_with_approved_objective(client, headers)
+    _install_fake_indexing_service(client)
+    initial = client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=headers,
+    ).json()
+    initial_uids = {s["summary_uid"] for s in initial if s["objective_id"] == objective["id"]}
+
+    reindex = client.post(
+        f"/courses/{course['slug']}/objectives/{objective['slug']}/reindex",
+        headers=headers,
+    )
+    assert reindex.status_code == 201
+    new_rows = reindex.json()
+    assert new_rows
+    new_uids = {s["summary_uid"] for s in new_rows}
+    assert new_uids.isdisjoint(initial_uids)
+
+
+def test_manager_can_delete_summary(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, module, _objective = _seed_module_with_approved_objective(client, headers)
+    _install_fake_indexing_service(client)
+    summaries = client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=headers,
+    ).json()
+    target_uid = summaries[0]["summary_uid"]
+
+    resp = client.delete(
+        f"/courses/{course['slug']}/summaries/{target_uid}",
+        headers=headers,
+    )
+    assert resp.status_code == 204
+
+    by_module = client.get(
+        f"/courses/{course['slug']}/modules/{module['slug']}/summaries",
+        headers=headers,
+    ).json()
+    remaining = [s for o in by_module["objectives"] for s in o["summaries"]]
+    assert all(s["summary_uid"] != target_uid for s in remaining)
