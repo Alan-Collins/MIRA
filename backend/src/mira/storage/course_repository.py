@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
+from uuid import uuid4
 
 import aiosqlite
 
@@ -130,6 +131,35 @@ class ObjectiveExtractionCandidate:
 
 
 @dataclass(frozen=True)
+class MasteryCriterion:
+    id: int
+    criterion_uid: str
+    objective_id: int
+    position: int
+    label: str
+    description: str | None
+    visible_to_persona: bool
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class ObjectiveMaterialSummary:
+    id: int
+    summary_uid: str
+    objective_id: int
+    criterion_id: int | None
+    summary_body: str
+    source_material_id: int
+    source_anchor: str | None
+    support_status: str
+    status: str
+    audit_log_id: int | None
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
 class VisibilityPreviewItem:
     record: CourseMaterial | CourseAssignment
     visible: bool
@@ -163,6 +193,14 @@ _CANDIDATE_COLS = (
     " description, success_criteria, rationale, status, approved_objective_id,"
     " source_material_slugs_json, audit_log_id, created_at, updated_at"
 )
+_CRITERION_COLS = (
+    "id, criterion_uid, objective_id, position, label, description,"
+    " visible_to_persona, created_at, updated_at"
+)
+_SUMMARY_COLS = (
+    "id, summary_uid, objective_id, criterion_id, summary_body, source_material_id,"
+    " source_anchor, support_status, status, audit_log_id, created_at, updated_at"
+)
 
 
 def _template(row: tuple) -> CourseTemplate:
@@ -183,6 +221,24 @@ def _material(row: tuple) -> CourseMaterial:
 
 def _assignment(row: tuple) -> CourseAssignment:
     return CourseAssignment(*row)
+
+
+def _criterion(row: tuple) -> MasteryCriterion:
+    return MasteryCriterion(
+        id=row[0],
+        criterion_uid=row[1],
+        objective_id=row[2],
+        position=row[3],
+        label=row[4],
+        description=row[5],
+        visible_to_persona=bool(row[6]),
+        created_at=row[7],
+        updated_at=row[8],
+    )
+
+
+def _summary(row: tuple) -> ObjectiveMaterialSummary:
+    return ObjectiveMaterialSummary(*row)
 
 
 def _objective(row: tuple) -> CourseObjective:
@@ -752,6 +808,228 @@ class CourseRepository:
         result = await getter(row_id)
         assert result is not None
         return result
+
+    # ------------------------------------------------------------------
+    # MasteryCriterion methods
+    # ------------------------------------------------------------------
+
+    async def create_criterion(
+        self,
+        objective_id: int,
+        *,
+        position: int,
+        label: str,
+        description: str | None = None,
+        visible_to_persona: bool = True,
+    ) -> MasteryCriterion:
+        now = _now_iso()
+        criterion_uid = f"crit_{uuid4().hex}"
+        async with self._conn.execute(
+            "INSERT INTO objective_mastery_criteria"
+            " (criterion_uid, objective_id, position, label, description,"
+            "  visible_to_persona, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (criterion_uid, objective_id, position, label, description,
+             int(visible_to_persona), now, now),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_criterion(row_id)
+        assert result is not None
+        return result
+
+    async def get_criterion(self, criterion_id: int) -> MasteryCriterion | None:
+        return await self._fetch_one(
+            f"SELECT {_CRITERION_COLS} FROM objective_mastery_criteria WHERE id = ?",
+            (criterion_id,),
+            _criterion,
+        )
+
+    async def get_criterion_by_uid(self, criterion_uid: str) -> MasteryCriterion | None:
+        return await self._fetch_one(
+            f"SELECT {_CRITERION_COLS} FROM objective_mastery_criteria WHERE criterion_uid = ?",
+            (criterion_uid,),
+            _criterion,
+        )
+
+    async def list_criteria_for_objective(self, objective_id: int) -> list[MasteryCriterion]:
+        return await self._fetch_all(
+            f"SELECT {_CRITERION_COLS} FROM objective_mastery_criteria"
+            " WHERE objective_id = ? ORDER BY position",
+            (objective_id,),
+            _criterion,
+        )
+
+    async def update_criterion(
+        self,
+        criterion_id: int,
+        *,
+        label: str | None = None,
+        description: str | None = None,
+        position: int | None = None,
+        visible_to_persona: bool | None = None,
+    ) -> MasteryCriterion:
+        fields: dict = {}
+        if label is not None:
+            fields["label"] = label
+        if description is not None:
+            fields["description"] = description
+        if position is not None:
+            fields["position"] = position
+        if visible_to_persona is not None:
+            fields["visible_to_persona"] = int(visible_to_persona)
+        return await self._update(
+            "objective_mastery_criteria",
+            criterion_id,
+            fields,
+            {"label", "description", "position", "visible_to_persona"},
+            self.get_criterion,
+        )
+
+    async def delete_criterion(self, criterion_id: int) -> None:
+        await self._conn.execute(
+            "DELETE FROM objective_mastery_criteria WHERE id = ?", (criterion_id,)
+        )
+        await self._conn.commit()
+
+    async def reorder_criteria(
+        self, objective_id: int, criterion_ids_in_order: list[int]
+    ) -> list[MasteryCriterion]:
+        existing = await self.list_criteria_for_objective(objective_id)
+        existing_ids = {c.id for c in existing}
+        for cid in criterion_ids_in_order:
+            if cid not in existing_ids:
+                raise ValueError(
+                    f"Criterion {cid} does not belong to objective {objective_id}"
+                )
+        # Use negative sentinel positions to avoid UNIQUE (objective_id, position) violations
+        # during the two-phase update.
+        for idx, cid in enumerate(criterion_ids_in_order):
+            await self._conn.execute(
+                "UPDATE objective_mastery_criteria SET position = ? WHERE id = ?",
+                (-(idx + 1), cid),
+            )
+        for idx, cid in enumerate(criterion_ids_in_order):
+            await self._conn.execute(
+                "UPDATE objective_mastery_criteria SET position = ?, updated_at = ? WHERE id = ?",
+                (idx, _now_iso(), cid),
+            )
+        await self._conn.commit()
+        return await self.list_criteria_for_objective(objective_id)
+
+    # ------------------------------------------------------------------
+    # ObjectiveMaterialSummary methods
+    # ------------------------------------------------------------------
+
+    async def create_summary(
+        self,
+        *,
+        objective_id: int,
+        criterion_id: int | None = None,
+        summary_body: str,
+        source_material_id: int,
+        source_anchor: str | None = None,
+        support_status: str,
+        status: str = "draft",
+        audit_log_id: int | None = None,
+    ) -> ObjectiveMaterialSummary:
+        now = _now_iso()
+        summary_uid = f"sum_{uuid4().hex}"
+        async with self._conn.execute(
+            "INSERT INTO objective_material_summaries"
+            " (summary_uid, objective_id, criterion_id, summary_body, source_material_id,"
+            "  source_anchor, support_status, status, audit_log_id, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (summary_uid, objective_id, criterion_id, summary_body, source_material_id,
+             source_anchor, support_status, status, audit_log_id, now, now),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_summary(row_id)
+        assert result is not None
+        return result
+
+    async def get_summary(self, summary_id: int) -> ObjectiveMaterialSummary | None:
+        return await self._fetch_one(
+            f"SELECT {_SUMMARY_COLS} FROM objective_material_summaries WHERE id = ?",
+            (summary_id,),
+            _summary,
+        )
+
+    async def get_summary_by_uid(self, summary_uid: str) -> ObjectiveMaterialSummary | None:
+        return await self._fetch_one(
+            f"SELECT {_SUMMARY_COLS} FROM objective_material_summaries WHERE summary_uid = ?",
+            (summary_uid,),
+            _summary,
+        )
+
+    async def list_summaries_for_objective(
+        self, objective_id: int
+    ) -> list[ObjectiveMaterialSummary]:
+        return await self._fetch_all(
+            f"SELECT {_SUMMARY_COLS} FROM objective_material_summaries"
+            " WHERE objective_id = ? ORDER BY id",
+            (objective_id,),
+            _summary,
+        )
+
+    async def list_summaries_for_criterion(
+        self, criterion_id: int
+    ) -> list[ObjectiveMaterialSummary]:
+        return await self._fetch_all(
+            f"SELECT {_SUMMARY_COLS} FROM objective_material_summaries"
+            " WHERE criterion_id = ? ORDER BY id",
+            (criterion_id,),
+            _summary,
+        )
+
+    async def list_flagged_summaries(self, course_run_id: int) -> list[ObjectiveMaterialSummary]:
+        cols = ", ".join(f"s.{c.strip()}" for c in _SUMMARY_COLS.split(","))
+        return await self._fetch_all(
+            f"SELECT {cols}"
+            " FROM objective_material_summaries s"
+            " JOIN course_objectives o ON o.id = s.objective_id"
+            " WHERE s.status = 'flagged' AND o.course_run_id = ?"
+            " ORDER BY s.id",
+            (course_run_id,),
+            _summary,
+        )
+
+    async def update_summary(
+        self,
+        summary_id: int,
+        *,
+        summary_body: str | None = None,
+        source_anchor: str | None = None,
+        support_status: str | None = None,
+        status: str | None = None,
+    ) -> ObjectiveMaterialSummary:
+        fields: dict = {}
+        if summary_body is not None:
+            fields["summary_body"] = summary_body
+        if source_anchor is not None:
+            fields["source_anchor"] = source_anchor
+        if support_status is not None:
+            fields["support_status"] = support_status
+        if status is not None:
+            fields["status"] = status
+        return await self._update(
+            "objective_material_summaries",
+            summary_id,
+            fields,
+            {"summary_body", "source_anchor", "support_status", "status"},
+            self.get_summary,
+        )
+
+    async def delete_summary(self, summary_id: int) -> None:
+        await self._conn.execute(
+            "DELETE FROM objective_material_summaries WHERE id = ?", (summary_id,)
+        )
+        await self._conn.commit()
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
 
     async def _fetch_one(self, sql: str, params: tuple, mapper):
         async with self._conn.execute(sql, params) as cur:
