@@ -105,7 +105,7 @@ class AnthropicClient:
     async def complete(
         self,
         *,
-        system: str,
+        system: str | list[dict],
         messages: list[dict[str, str]],
         output_config: dict | None = None,
         model: str | None = None,

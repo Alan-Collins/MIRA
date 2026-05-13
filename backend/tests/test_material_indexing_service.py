@@ -1,0 +1,442 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from mira.course.material_indexing_service import (
+    MATERIAL_INDEXING_OUTPUT_CONFIG,
+    IndexedObjective,
+    MaterialIndexingService,
+)
+from mira.personas.prompt_loader import PromptLoader
+from mira.storage.course_repository import CourseRepository
+from mira.storage.pipeline_audit_repository import PipelineAuditRepository
+from mira.storage.sqlite import SqliteRepository
+
+
+PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+
+
+@pytest.fixture
+async def sqlite_repo(tmp_path: Path):
+    repo = SqliteRepository(tmp_path / "test.sqlite")
+    await repo.connect()
+    try:
+        yield repo
+    finally:
+        await repo.close()
+
+
+@pytest.fixture
+def course_repo(sqlite_repo: SqliteRepository) -> CourseRepository:
+    return CourseRepository(sqlite_repo._conn)
+
+
+@pytest.fixture
+def audit_repo(sqlite_repo: SqliteRepository) -> PipelineAuditRepository:
+    return PipelineAuditRepository(sqlite_repo._conn)
+
+
+class FakeLLM:
+    """Returns a sequence of responses, one per `complete` call."""
+
+    def __init__(self, responses: list[str | BaseException]) -> None:
+        self.responses = list(responses)
+        self.calls: list[dict] = []
+
+    async def complete(self, *, system, messages, **kwargs) -> str:
+        self.calls.append({"system": system, "messages": messages, "kwargs": kwargs})
+        if not self.responses:
+            raise RuntimeError("FakeLLM exhausted")
+        item = self.responses.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+
+async def _seed_module_with_objectives(
+    repo: CourseRepository,
+    *,
+    objective_count: int = 3,
+    criteria_per_objective: int = 2,
+):
+    run = await repo.create_run(
+        run_uid="run-cs1",
+        template_id=None,
+        slug="cs1-spring",
+        title="CS1 Spring",
+    )
+    module = await repo.create_module(
+        module_uid="mod-week-03",
+        course_run_id=run.id,
+        slug="week-03",
+        title="Week 3",
+        position=3,
+    )
+    material = await repo.create_material(
+        material_uid="mat-tuples",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug="week-03-notes",
+        title="Week 3 notes",
+        content_type="markdown",
+        body=(
+            "# Tuples\n"
+            "Tuples cannot be mutated.\n\n"
+            "## Indexing\n"
+            "Tuple indexing is zero-based.\n"
+        ),
+    )
+    objectives = []
+    for i in range(objective_count):
+        slug = f"obj-{i}"
+        objective = await repo.create_objective(
+            objective_uid=f"obj-uid-{i}",
+            course_run_id=run.id,
+            module_id=module.id,
+            slug=slug,
+            label=f"Objective {i}",
+            description=f"Objective {i} description",
+            source="manual",
+            status="approved",
+        )
+        for j in range(criteria_per_objective):
+            await repo.create_criterion(
+                objective.id,
+                position=j,
+                label=f"Criterion {i}-{j}",
+                description=None,
+            )
+        objectives.append(objective)
+    return run, module, material, objectives
+
+
+def _summary_payload(
+    *,
+    objective_slug: str,
+    criteria_count: int = 2,
+    source_slug: str = "week-03-notes",
+    overall_support: str = "supported",
+    criterion_supports: list[str] | None = None,
+) -> dict:
+    supports = criterion_supports or [overall_support] * criteria_count
+    summaries = [
+        {
+            "criterion_position": None,
+            "summary_body": f"Overall summary for {objective_slug}.",
+            "source_material_slug": source_slug,
+            "source_anchor": "tuples",
+            "support_status": overall_support,
+        }
+    ]
+    for i in range(criteria_count):
+        summaries.append(
+            {
+                "criterion_position": i,
+                "summary_body": f"Criterion {i} summary for {objective_slug}.",
+                "source_material_slug": source_slug,
+                "source_anchor": "indexing",
+                "support_status": supports[i],
+            }
+        )
+    return {"objective_slug": objective_slug, "summaries": summaries}
+
+
+def _service(
+    *,
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+    llm: FakeLLM,
+) -> MaterialIndexingService:
+    return MaterialIndexingService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        model="claude-test",
+    )
+
+
+async def test_index_module_runs_per_objective(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=3
+    )
+    responses = [json.dumps(_summary_payload(objective_slug=o.slug)) for o in objectives]
+    llm = FakeLLM(responses)
+    service = _service(course_repo=course_repo, audit_repo=audit_repo, llm=llm)
+
+    created = await service.index_module(
+        course_run_slug="cs1-spring", module_slug=module.slug
+    )
+
+    assert len(llm.calls) == 3
+    assert len(created) == 3 * (1 + 2)
+    for call in llm.calls:
+        assert call["kwargs"].get("cache", False) is False
+        assert call["kwargs"]["output_config"] is MATERIAL_INDEXING_OUTPUT_CONFIG
+
+
+async def test_index_module_persists_summaries_per_criterion(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=1, criteria_per_objective=2
+    )
+    objective = objectives[0]
+    response = json.dumps(_summary_payload(objective_slug=objective.slug, criteria_count=2))
+    llm = FakeLLM([response])
+    service = _service(course_repo=course_repo, audit_repo=audit_repo, llm=llm)
+
+    created = await service.index_module(
+        course_run_slug="cs1-spring", module_slug=module.slug
+    )
+
+    persisted = await course_repo.list_summaries_for_objective(objective.id)
+    assert len(persisted) == 3
+    overall = [s for s in persisted if s.criterion_id is None]
+    crit_specific = [s for s in persisted if s.criterion_id is not None]
+    assert len(overall) == 1
+    assert len(crit_specific) == 2
+    assert all(s.source_material_id is not None for s in persisted)
+    assert all(s.audit_log_id is not None for s in persisted)
+    assert {s.summary_uid for s in created} == {s.summary_uid for s in persisted}
+
+
+async def test_support_status_unsupported_marks_status_flagged(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=1, criteria_per_objective=2
+    )
+    objective = objectives[0]
+    payload = _summary_payload(
+        objective_slug=objective.slug,
+        criteria_count=2,
+        overall_support="supported",
+        criterion_supports=["unsupported", "weak"],
+    )
+    llm = FakeLLM([json.dumps(payload)])
+    service = _service(course_repo=course_repo, audit_repo=audit_repo, llm=llm)
+
+    await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
+
+    rows = await course_repo.list_summaries_for_objective(objective.id)
+    by_support = {s.support_status: s for s in rows}
+    assert by_support["unsupported"].status == "flagged"
+    assert by_support["weak"].status == "draft"
+    assert by_support["supported"].status == "draft"
+
+
+async def test_support_status_supported_marks_status_draft(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=1, criteria_per_objective=2
+    )
+    objective = objectives[0]
+    payload = _summary_payload(
+        objective_slug=objective.slug,
+        criteria_count=2,
+        overall_support="supported",
+        criterion_supports=["supported", "supported"],
+    )
+    llm = FakeLLM([json.dumps(payload)])
+    service = _service(course_repo=course_repo, audit_repo=audit_repo, llm=llm)
+
+    await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
+
+    rows = await course_repo.list_summaries_for_objective(objective.id)
+    assert {r.status for r in rows} == {"draft"}
+
+
+async def test_audit_log_written_per_objective_call(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=2
+    )
+    responses = [json.dumps(_summary_payload(objective_slug=o.slug)) for o in objectives]
+    llm = FakeLLM(responses)
+    service = _service(course_repo=course_repo, audit_repo=audit_repo, llm=llm)
+
+    await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
+
+    logs = await audit_repo.list_logs(pipeline_name="course_material_indexing")
+    assert len(logs) == 2
+    for log in logs:
+        assert log.status == "succeeded"
+        assert log.label == "course_material_indexing"
+        assert log.rendered_prompt
+        assert log.input_json["module"]["slug"] == module.slug
+        assert log.parsed_output_json["objective_slug"].startswith("obj-")
+
+
+async def test_invalid_source_material_slug_records_validation_error(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=1, criteria_per_objective=2
+    )
+    objective = objectives[0]
+    payload = {
+        "objective_slug": objective.slug,
+        "summaries": [
+            {
+                "criterion_position": None,
+                "summary_body": "Overall ok.",
+                "source_material_slug": "week-03-notes",
+                "source_anchor": "tuples",
+                "support_status": "supported",
+            },
+            {
+                "criterion_position": 0,
+                "summary_body": "Bad slug.",
+                "source_material_slug": "does-not-exist",
+                "source_anchor": None,
+                "support_status": "supported",
+            },
+            {
+                "criterion_position": 1,
+                "summary_body": "Ok.",
+                "source_material_slug": "week-03-notes",
+                "source_anchor": "indexing",
+                "support_status": "supported",
+            },
+        ],
+    }
+    llm = FakeLLM([json.dumps(payload)])
+    service = _service(course_repo=course_repo, audit_repo=audit_repo, llm=llm)
+
+    await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
+
+    rows = await course_repo.list_summaries_for_objective(objective.id)
+    # Two rows persisted (overall + criterion 1). The bad slug summary is dropped.
+    assert len(rows) == 2
+    assert all(r.source_material_id is not None for r in rows)
+    logs = await audit_repo.list_logs(pipeline_name="course_material_indexing")
+    assert "validation" in (logs[0].validation_error or "").lower() or \
+           "does-not-exist" in (logs[0].validation_error or "")
+
+
+async def test_invalid_support_status_raises_validation_error(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=1, criteria_per_objective=2
+    )
+    objective = objectives[0]
+    payload = {
+        "objective_slug": objective.slug,
+        "summaries": [
+            {
+                "criterion_position": None,
+                "summary_body": "Overall.",
+                "source_material_slug": "week-03-notes",
+                "source_anchor": None,
+                "support_status": "bogus-value",
+            }
+        ],
+    }
+    llm = FakeLLM([json.dumps(payload)])
+    service = _service(course_repo=course_repo, audit_repo=audit_repo, llm=llm)
+
+    with pytest.raises(ValueError):
+        await service.index_module(
+            course_run_slug="cs1-spring", module_slug=module.slug
+        )
+
+    logs = await audit_repo.list_logs(pipeline_name="course_material_indexing")
+    assert logs[0].status == "failed"
+    assert logs[0].validation_error is not None
+
+
+async def test_index_module_includes_materials_block_in_system_prompt(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    """The materials body should appear in the system blocks for cache reuse."""
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=2
+    )
+    responses = [json.dumps(_summary_payload(objective_slug=o.slug)) for o in objectives]
+    llm = FakeLLM(responses)
+    service = _service(course_repo=course_repo, audit_repo=audit_repo, llm=llm)
+
+    await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
+
+    # system passed as list of blocks; the materials block should be present and identical.
+    for call in llm.calls:
+        system = call["system"]
+        assert isinstance(system, list)
+        # Find a block containing the materials body.
+        joined = "\n".join(block["text"] for block in system if isinstance(block, dict))
+        assert "Tuple indexing is zero-based." in joined
+        # The block holding materials should have cache_control set.
+        cached_blocks = [b for b in system if isinstance(b, dict) and b.get("cache_control")]
+        assert cached_blocks, "expected at least one cache_control block (materials)"
+
+
+async def test_indexed_objective_model_rejects_bad_support_status() -> None:
+    payload = {
+        "objective_slug": "x",
+        "summaries": [
+            {
+                "criterion_position": None,
+                "summary_body": "body",
+                "source_material_slug": "m",
+                "source_anchor": None,
+                "support_status": "not-a-real-value",
+            }
+        ],
+    }
+    with pytest.raises(Exception):
+        IndexedObjective.model_validate(payload)
+
+
+async def test_reindex_objective_replaces_existing_summaries(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=2, criteria_per_objective=2
+    )
+    objective = objectives[0]
+    other = objectives[1]
+    responses = [json.dumps(_summary_payload(objective_slug=o.slug)) for o in objectives]
+    llm = FakeLLM(responses)
+    service = _service(course_repo=course_repo, audit_repo=audit_repo, llm=llm)
+    await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
+
+    original = await course_repo.list_summaries_for_objective(objective.id)
+    other_original = await course_repo.list_summaries_for_objective(other.id)
+    original_uids = {s.summary_uid for s in original}
+
+    # Re-run for one objective; ensure summaries are replaced (new uids) and other untouched.
+    new_payload = _summary_payload(objective_slug=objective.slug)
+    new_payload["summaries"][0]["summary_body"] = "REPLACED overall."
+    llm2 = FakeLLM([json.dumps(new_payload)])
+    service2 = _service(course_repo=course_repo, audit_repo=audit_repo, llm=llm2)
+
+    await service2.reindex_objective(
+        course_run_slug="cs1-spring", objective_slug=objective.slug
+    )
+
+    refreshed = await course_repo.list_summaries_for_objective(objective.id)
+    refreshed_uids = {s.summary_uid for s in refreshed}
+    assert refreshed_uids.isdisjoint(original_uids)
+    overall = next(s for s in refreshed if s.criterion_id is None)
+    assert overall.summary_body == "REPLACED overall."
+
+    other_after = await course_repo.list_summaries_for_objective(other.id)
+    assert {s.summary_uid for s in other_after} == {s.summary_uid for s in other_original}
