@@ -30,7 +30,6 @@ from ..storage.pipeline_audit_repository import PipelineAuditRepository
 
 
 PIPELINE_NAME = "course_material_indexing"
-_USER_TURN = "Produce the indexed summaries for the supplied objective."
 _MAX_TOKENS = 4096
 
 
@@ -210,9 +209,15 @@ class MaterialIndexingService:
             },
         ]
 
-    def _render_objective_user_turn(
+    def _build_user_turn(
         self, objective, criteria: list[MasteryCriterion]
     ) -> str:
+        """Build the per-objective user-turn content.
+
+        Sends the objective + criteria payload after a short instruction so the model has the
+        specific objective in hand. The system blocks above carry the static prompt body and
+        the cached materials.
+        """
         objective_payload = {
             "objective": {
                 "slug": objective.slug,
@@ -228,9 +233,13 @@ class MaterialIndexingService:
                 for c in criteria
             ],
         }
-        return self._prompts.render(
-            "index_course_materials",
-            objective_json=json.dumps(objective_payload, indent=2, sort_keys=True),
+        payload_json = json.dumps(objective_payload, indent=2, sort_keys=True)
+        return (
+            "Produce the indexed summaries for the objective below. Use ONLY this objective and"
+            " its criteria; do not invent or substitute others. Refer to the module materials"
+            " block in the system prompt for evidence.\n\n"
+            "Objective and criteria:\n"
+            f"{payload_json}"
         )
 
     async def _index_one_objective(
@@ -243,12 +252,12 @@ class MaterialIndexingService:
         materials: list[CourseMaterial],
         system_blocks: list[dict],
     ) -> list[ObjectiveMaterialSummary]:
-        rendered_user_prompt = self._render_objective_user_turn(objective, criteria)
+        user_turn = self._build_user_turn(objective, criteria)
         # Compose the rendered prompt text for audit purposes.
         rendered_prompt_for_audit = (
             "\n\n".join(block.get("text", "") for block in system_blocks)
             + "\n\n---\n\n"
-            + rendered_user_prompt
+            + user_turn
         )
         input_json = {
             "course_run": {"slug": run.slug, "title": run.title},
@@ -272,7 +281,7 @@ class MaterialIndexingService:
         try:
             raw_output = await self._llm.complete(
                 system=system_blocks,
-                messages=[{"role": "user", "content": _USER_TURN}],
+                messages=[{"role": "user", "content": user_turn}],
                 output_config=MATERIAL_INDEXING_OUTPUT_CONFIG,
                 max_tokens=_MAX_TOKENS,
                 label=PIPELINE_NAME,

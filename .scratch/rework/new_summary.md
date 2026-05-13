@@ -168,3 +168,185 @@ Commit hashes created during the session:
 - `2b884ee` - Rewrite objective extraction prompt with four-step reconciliation flow
 - `0b80bc5` - Wire approve and update routes to objective_mastery_criteria rows
 - `52377f6` - Add reconciliation badges and criterion editor to CourseConfigView
+
+### Session 12: Material Indexing Pipeline and Manager Debug UI
+
+Date: 2026-05-13
+
+Files changed:
+
+- `backend/src/mira/course/material_indexing_service.py` (new)
+- `backend/src/mira/course/routes.py`
+- `backend/src/mira/llm/anthropic_client.py` (widened `system` parameter)
+- `backend/src/mira/server.py` (wired the new service into `app.state`)
+- `backend/scripts/index_course_materials.py` (new)
+- `backend/tests/test_material_indexing_service.py` (new, 10 tests)
+- `backend/tests/test_index_course_materials_cli.py` (new, 1 test)
+- `backend/tests/test_course_routes.py` (extended with 10 new route tests)
+- `docs/prompts/index_course_materials.md` (new)
+- `frontend/src/views/CourseConfigView.tsx`
+- `frontend/src/views/CourseConfigView.test.tsx` (5 new tests)
+- `frontend/src/styles/course-config.css`
+
+Architecture decisions:
+
+- The new service `MaterialIndexingService` mirrors `ObjectiveExtractionService` but runs once per
+  approved objective in a module (vs. once per module for extraction). For each objective it
+  produces one whole-objective summary (`criterion_position: null`) plus one per criterion. Each
+  summary carries a `support_status` flag (`supported` / `weak` / `unsupported`). Summaries with
+  `support_status='unsupported'` persist with `status='flagged'`; everything else is `draft`
+  (auto-published).
+- **Materials caching.** I extended `AnthropicClient.complete()` to accept `system: str | list[dict]`
+  so callers can hand in content blocks with their own `cache_control` markers (the existing
+  conversation-persona shortcut — top-level `cache_control` kwarg — was kept untouched). The
+  service then builds two system blocks: a static prefix from the prompt template, then a
+  cache-controlled block containing the JSON-serialized module materials. Subsequent
+  per-objective calls reuse the same materials block, so the prompt cache hits even though the
+  per-objective tail (objective + criteria) differs. The user-turn message stays trivial
+  (`"Produce the indexed summaries for the supplied objective."`); the objective and criteria
+  ride in the rendered prompt body the loader produces. This was the user-confirmed approach.
+- **Re-index policy.** The route refuses module-level re-runs that would overwrite existing
+  summaries unless `?force=true` is passed. The 409 response carries
+  `{detail: {force_required: true, existing_summary_count: N}}`. The frontend catches it and
+  shows a confirm dialog, then re-submits with `force=true`. Per-objective re-index has no such
+  guard — always wipes and rewrites that objective's summaries; that's the affordance for
+  targeted refreshes. This is the user-confirmed UX.
+- **Validation of `source_material_slug`.** The service drops individual summaries whose
+  `source_material_slug` does not exist in the module's materials (and logs a validation
+  warning to the audit row), rather than failing the whole call. This keeps a single bad slug
+  from killing the indexing run for an objective with otherwise-valid output.
+- **Audit logs.** One `pipeline_audit_logs` row per objective per indexing run. Each summary
+  row references its `audit_log_id`. Pipeline name is `course_material_indexing`. Entity type
+  is `course_objective`; entity ID is `<run_slug>/<module_slug>/<objective_slug>`.
+- **Routes.** All new routes are manager-only:
+  - `POST /courses/{run_slug}/modules/{module_slug}/material-indexing[?force=true]`
+  - `GET  /courses/{run_slug}/modules/{module_slug}/summaries` (nested by objective)
+  - `GET  /courses/{run_slug}/objectives/{objective_slug}/summaries`
+  - `GET  /courses/{run_slug}/summaries/flagged`
+  - `PATCH /courses/{run_slug}/summaries/{summary_uid}` (body/anchor/support_status/status)
+  - `POST  /courses/{run_slug}/objectives/{objective_slug}/reindex`
+  - `DELETE /courses/{run_slug}/summaries/{summary_uid}`
+- **Material slug exposure.** The DB has `source_material_id` (FK to `course_materials`). The
+  routes resolve and attach the material's `slug` to each response row so the UI doesn't have
+  to do a second lookup.
+
+Prompt design (the high-leverage piece):
+
+- The prompt opens with a brief role + inputs + output section that is identical across every
+  objective call, then ends with the per-objective inputs block (`{objective_json}`). The
+  service splits at "## Inputs (this call)" to build a stable cache prefix block. Everything
+  before the split lives in the cached block.
+- The `support_status` rubric is the part most likely to drift. I wrote it as three explicit
+  bullets ("explicitly and completely teaches" → supported; "mentions or implies, partially
+  covers" → weak; "does not teach, passing mention is not weak" → unsupported) with a
+  tie-breaker rule ("Pick weak when in doubt between supported and weak"). The worked example
+  intentionally uses all three values, with a debugger-trap criterion deliberately included so
+  the example demonstrates an `unsupported` case with a `null` `source_anchor` and a fallback
+  `source_material_slug` to the module's primary material.
+- The worked example originally used `${NAME}` and `${a}_b` literal forms; the `PromptLoader`
+  treats `{identifier}` as a placeholder, so those broke. Rewrote the example to use `$NAME`
+  and prose for the disambiguation case so the placeholder regex no longer matches.
+
+UI:
+
+- Per-module "Index materials" button next to the existing "Extract objectives for X" button.
+  The button is disabled until every approved objective in the module has at least one
+  criterion row (criteria are loaded lazily — if we haven't fetched summaries for the module,
+  the button is enabled and a stale read is acceptable since the backend has its own guards).
+- "Browse summaries" button on each module row that fetches summaries and opens the new
+  Summary browser section.
+- **Force-reindex confirm dialog** appears as a separate panel when the trigger route returns
+  409. It quotes the existing summary count and explains that manager edits will be lost,
+  with [Cancel] and [Replace all summaries] buttons.
+- **Summary browser** has objective + criterion + flagged-only filters and renders rows
+  grouped by objective. Each row shows status, support, source (slug + anchor), body, and
+  four actions: Edit, Re-run objective, Approve, Delete. Editing swaps the body for a
+  textarea; Save submits a PATCH. Re-run objective hits the per-objective reindex endpoint.
+- The "open in material" action mentioned in the prompt plan is not yet implemented — the
+  current frontend doesn't have a material-detail view to scroll to. I left this as a
+  follow-up note rather than building a dedicated material viewer in this session (per the
+  prompt's "use the existing material-view component if one exists, or add a lightweight one"
+  — none exists yet; a lightweight one belongs in a later session).
+
+Tests added or revised:
+
+- `test_material_indexing_service.py` (new, 10 tests): per-objective LLM calls, persistence
+  per criterion, support_status → row status mapping, audit logging, invalid source slug
+  validation, invalid support_status rejection, cache-controlled system block, model schema
+  rejection, reindex-replaces-not-appends behavior.
+- `test_index_course_materials_cli.py` (new, 1 test): CLI end-to-end smoke test that seeds a
+  DB, runs the CLI with a fake LLM, and confirms summary rows were written.
+- `test_course_routes.py` (extended, 10 new tests): manager-role gating, force-reindex 409
+  flow, list-by-module, list-by-objective, flagged listing, PATCH body/status, approve
+  flagged, per-objective reindex preserves other objectives, delete summary.
+- `CourseConfigView.test.tsx` (5 new tests): disabled-state of Index button, trigger flow +
+  summary browser render, 409 + force confirm dialog, filters + flagged-only toggle,
+  re-run-objective endpoint call, edit-summary PATCH payload.
+
+Tests run and results:
+
+- `cd backend && uv run pytest tests/test_material_indexing_service.py
+   tests/test_index_course_materials_cli.py tests/test_course_routes.py` — 36 passed.
+- `cd backend && uv run pytest` — **717 passed**, 15 skipped, 0 errors, 0 failures (this run
+  was performed with Docker available so the route tests ran successfully — the
+  `project_docker_env.md` memory's "200 errors" note from Session 11 did not apply here).
+- `cd frontend && npm test` — **567 passed** across 38 files.
+
+Empirical validation (partial):
+
+- The week-2 sample files at `/mnt/c/Users/alanc/Downloads/temp/week2/` (`1_environments.md`,
+  `2_installations.md`, `3_bash_scripts.md`, `assignment.md`) are available and load
+  correctly. `1_environments.md` is 35.8 KB — exactly the kind of context bloat the indexing
+  pipeline is designed to compress.
+- I ran a **prompt-rendering smoke test** with a synthetic objective and the real week-2
+  content, confirming the prompt loads, substitutes the objective JSON, and produces ~7.3 KB
+  of structured prompt text. The `support_status` rubric and worked example survive
+  unchanged after substitution.
+- I did **not** make actual LLM calls against the week-2 content — that would require
+  spending real API credits and a running backend with a live API key. The end-to-end run
+  against the week-2 module (extraction → approval → indexing → inspection of
+  `support_status` distribution) is the manager's first real-world exercise; the prompt's
+  `support_status` rubric may need iteration after that run, per the prompt's "do not adjust
+  the prompt to make every criterion supported" guidance.
+
+Known limitations:
+
+- `source_anchor` rendering. When `support_status='unsupported'`, the LLM is told to set
+  `source_anchor=null` and pick the module's primary material for `source_material_slug` as a
+  starting-point fallback. The "open in material" action (scroll-to-anchor on the underlying
+  material) is **not implemented** — there's no material-detail view to scroll yet. The
+  rendered row shows the slug + `#anchor` but clicking it does nothing. Adding a lightweight
+  material viewer or wiring scroll-to-heading into an existing material panel is a follow-up.
+- Empirical `support_status` distribution against the week-2 sample is unverified (see above).
+  If the LLM marks far too many criteria `unsupported` for content that's clearly covered,
+  the prompt's rubric needs refinement. Concrete refinement levers: add a second worked
+  example showing a borderline `weak` vs. `supported` case; tighten the language on the
+  `unsupported` definition; the current text "does not teach" might be read too literally.
+- The materials-block cache hit relies on Anthropic SDK accepting `system: list[dict]` with
+  `cache_control` on individual blocks. The thin `AnthropicClient` wrapper passes this through
+  verbatim and the existing conversation-persona shortcut (top-level `cache_control` kwarg)
+  is untouched. If the SDK ever rejects the new shape, the indexing pipeline will fall back to
+  uncached calls — costs will rise but correctness won't.
+- Module-level force re-index wipes manager edits. The 409 response and confirm dialog warn
+  about this; per-objective reindex is the surgical alternative.
+- The `objective_id` column on `objective_material_summaries` is referenced by `audit_log_id`
+  (nullable FK to `pipeline_audit_logs.id`). When a summary's parent objective is deleted, the
+  cascade behavior of the existing schema removes the summary too — this matches the existing
+  approved-objective deletion path and was not changed.
+
+Follow-up notes for Session 13:
+
+- Mentor tools (`get_objective_summary`, `get_objective_material`, `get_material_section`)
+  must read from `objective_material_summaries` joined to `course_materials`. The route
+  helpers in `course/routes.py` already attach `source_material_slug` to summary responses —
+  reuse the same pattern in the tool implementations.
+- Criteria with `visible_to_persona=False` must be omitted by the mentor tools. The
+  repository currently exposes all criteria; the tool layer needs to filter.
+- The `summary_uid` is the addressable handle for summaries in the UI; if mentor tools want
+  to log "I saw summary X", expose `summary_uid` in the tool output for traceability.
+
+Commit hashes created during the session:
+
+- `1d4f77b` - Add material indexing service with per-objective summaries
+- `336fa9b` - Add material indexing routes, CLI, and server wiring
+- `afb22c5` - Add Index Materials button and summary browser to CourseConfigView

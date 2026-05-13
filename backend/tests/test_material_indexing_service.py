@@ -387,6 +387,32 @@ async def test_index_module_includes_materials_block_in_system_prompt(
         assert cached_blocks, "expected at least one cache_control block (materials)"
 
 
+async def test_user_turn_contains_per_objective_payload(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    """The user turn must carry the specific objective + criteria so the model isn't blind."""
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=2, criteria_per_objective=2
+    )
+    responses = [json.dumps(_summary_payload(objective_slug=o.slug)) for o in objectives]
+    llm = FakeLLM(responses)
+    service = _service(course_repo=course_repo, audit_repo=audit_repo, llm=llm)
+
+    await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
+
+    assert len(llm.calls) == 2
+    for call, expected in zip(llm.calls, objectives):
+        messages = call["messages"]
+        assert messages and messages[-1]["role"] == "user"
+        body = messages[-1]["content"]
+        assert isinstance(body, str)
+        # The user turn must include the specific objective slug and at least one criterion label.
+        assert expected.slug in body, f"objective slug {expected.slug} missing from user turn"
+        criteria = await course_repo.list_criteria_for_objective(expected.id)
+        assert criteria[0].label in body, "criterion label missing from user turn"
+
+
 async def test_indexed_objective_model_rejects_bad_support_status() -> None:
     payload = {
         "objective_slug": "x",
