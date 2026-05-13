@@ -29,7 +29,10 @@ from ..llm.anthropic_client import AnthropicClient
 from ..learning.mentor_tools import (
     get_assignment_context,
     get_current_course_context,
+    get_material_section,
     get_objective_history,
+    get_objective_material,
+    get_objective_summary,
     get_recent_learning_evidence,
     get_student_learning_brief,
 )
@@ -314,6 +317,61 @@ GET_CURRENT_COURSE_CONTEXT_TOOL: dict = {
             "at": {"type": "string", "description": "Optional ISO datetime for preview/debug."},
         },
         "required": ["course_run_slug"],
+    },
+}
+
+GET_OBJECTIVE_SUMMARY_TOOL: dict = {
+    "name": "get_objective_summary",
+    "description": (
+        "Return the objective, its visible mastery criteria, and 1-3 sentence summaries of "
+        "how the materials teach each criterion. Use this whenever a specific topic is in "
+        "play to learn what the student has been taught about it."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "objective_slug": {"type": "string"},
+        },
+        "required": ["course_run_slug", "objective_slug"],
+    },
+}
+
+GET_OBJECTIVE_MATERIAL_TOOL: dict = {
+    "name": "get_objective_material",
+    "description": (
+        "Return source-material pointers (slug + anchor) for an objective without the "
+        "summary text. Use this when you want to direct the student to a section without "
+        "reading the summary into your context."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "objective_slug": {"type": "string"},
+            "criterion_index": {
+                "type": "integer",
+                "description": "Optional 0-based criterion position to filter pointers.",
+            },
+        },
+        "required": ["course_run_slug", "objective_slug"],
+    },
+}
+
+GET_MATERIAL_SECTION_TOOL: dict = {
+    "name": "get_material_section",
+    "description": (
+        "Return a roughly 1-3 paragraph excerpt of a course material centred on an anchor "
+        "(heading slug or literal substring). Use only when you need exact wording."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "material_slug": {"type": "string"},
+            "anchor": {"type": "string"},
+        },
+        "required": ["course_run_slug", "material_slug", "anchor"],
     },
 }
 
@@ -1352,6 +1410,61 @@ class ChatService:
                     except Exception as exc:
                         logger.error("Failed to get course context: %s", exc)
                         return f"Error: {exc}"
+                elif tool_name == "get_objective_summary":
+                    if self._course_repo is None:
+                        return "Error: tool not available."
+                    try:
+                        return json.dumps(
+                            await get_objective_summary(
+                                course_repo=self._course_repo,
+                                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                                objective_slug=str(tool_input.get("objective_slug", "")),
+                            ),
+                            indent=2,
+                            sort_keys=True,
+                        )
+                    except Exception as exc:
+                        logger.error("Failed to get objective summary: %s", exc)
+                        return f"Error: {exc}"
+                elif tool_name == "get_objective_material":
+                    if self._course_repo is None:
+                        return "Error: tool not available."
+                    criterion_index = tool_input.get("criterion_index")
+                    try:
+                        return json.dumps(
+                            await get_objective_material(
+                                course_repo=self._course_repo,
+                                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                                objective_slug=str(tool_input.get("objective_slug", "")),
+                                criterion_index=(
+                                    int(criterion_index)
+                                    if criterion_index is not None
+                                    else None
+                                ),
+                            ),
+                            indent=2,
+                            sort_keys=True,
+                        )
+                    except Exception as exc:
+                        logger.error("Failed to get objective material: %s", exc)
+                        return f"Error: {exc}"
+                elif tool_name == "get_material_section":
+                    if self._course_repo is None:
+                        return "Error: tool not available."
+                    try:
+                        return json.dumps(
+                            await get_material_section(
+                                course_repo=self._course_repo,
+                                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                                material_slug=str(tool_input.get("material_slug", "")),
+                                anchor=str(tool_input.get("anchor", "")),
+                            ),
+                            indent=2,
+                            sort_keys=True,
+                        )
+                    except Exception as exc:
+                        logger.error("Failed to get material section: %s", exc)
+                        return f"Error: {exc}"
                 elif tool_name == "get_assignment_context":
                     if self._course_repo is None:
                         return "Error: tool not available."
@@ -1380,6 +1493,9 @@ class ChatService:
                            GET_OBJECTIVE_HISTORY_TOOL,
                            GET_RECENT_LEARNING_EVIDENCE_TOOL,
                            GET_CURRENT_COURSE_CONTEXT_TOOL,
+                           GET_OBJECTIVE_SUMMARY_TOOL,
+                           GET_OBJECTIVE_MATERIAL_TOOL,
+                           GET_MATERIAL_SECTION_TOOL,
                            GET_ASSIGNMENT_CONTEXT_TOOL],
                     tool_executor=_exercise_tool_executor,
                     model=await self._model_for("mentor_model"),

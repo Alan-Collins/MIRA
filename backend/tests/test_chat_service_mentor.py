@@ -669,3 +669,202 @@ async def test_unknown_preferred_name_prompts_mentor_to_ask() -> None:
 
     system = service._llm.complete_with_tools.call_args.kwargs["system"]
     assert "do not yet know" in system.lower() or "preferred name" in system.lower()
+
+
+# ---------------------------------------------------------------------------
+# Course-lookup tool registration on the mentor_standalone session
+# ---------------------------------------------------------------------------
+
+
+async def test_mentor_tools_include_new_course_lookup_tools() -> None:
+    """mentor_standalone session exposes the three new course-lookup tools."""
+    repo = FakeRepo()
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value="auto title")
+    llm.complete_with_tools = AsyncMock(return_value="ok")
+    conn_manager = ConnectionManager()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+    )
+    ws = FakeWS()
+    service._conns.register("mentor-standalone-tools", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-tools",
+        is_popup=False,
+        parent_conv_id=None,
+        user_id="alice",
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="mentor-standalone-tools", content="hi")
+
+    tools = llm.complete_with_tools.call_args.kwargs["tools"]
+    tool_names = {t["name"] for t in tools}
+    assert "get_objective_summary" in tool_names
+    assert "get_objective_material" in tool_names
+    assert "get_material_section" in tool_names
+
+
+async def test_new_tools_not_offered_to_student_or_pair_coder() -> None:
+    """Student and pair_coder branches do not register the new course-lookup tools."""
+    from mira.orchestration import chat_service as cs_mod
+
+    source = Path(cs_mod.__file__).read_text(encoding="utf-8")
+    student_block = source.split('if kind == "student"')[1].split('elif kind ==')[0]
+    pair_block = source.split('elif kind == "pair_coder"')[1].split('elif kind ==')[0]
+    for token in ("GET_OBJECTIVE_SUMMARY_TOOL", "GET_OBJECTIVE_MATERIAL_TOOL",
+                  "GET_MATERIAL_SECTION_TOOL"):
+        assert token not in student_block
+        assert token not in pair_block
+
+
+def test_max_tool_iterations_default_is_twenty() -> None:
+    from mira.llm.anthropic_client import MAX_TOOL_ITERATIONS_DEFAULT
+    assert MAX_TOOL_ITERATIONS_DEFAULT == 20
+
+
+# ---------------------------------------------------------------------------
+# Synthetic tool-chain integration
+# ---------------------------------------------------------------------------
+
+
+class FakeLLMRunsToolChain:
+    """Stub Anthropic client that calls a scripted sequence of tools on its first
+    invocation, and returns text only on subsequent calls (used so background
+    side-effects like auto-greeting do not re-trigger the chain)."""
+
+    def __init__(self, tool_script: list[tuple[str, dict]], final_reply: str) -> None:
+        self.tool_script = tool_script
+        self.final_reply = final_reply
+        self.calls: list[tuple[str, dict]] = []
+        self.tool_results: list[str] = []
+        self._fired = False
+        self.complete = AsyncMock(return_value="auto title")
+
+    async def complete_with_tools(self, *, system, messages, tools, tool_executor,
+                                   model=None, max_tokens=None, cache=False, **kwargs):
+        if self._fired:
+            return self.final_reply
+        self._fired = True
+        for tool_name, tool_input in self.tool_script:
+            self.calls.append((tool_name, tool_input))
+            self.tool_results.append(await tool_executor(tool_name, tool_input))
+        return self.final_reply
+
+
+async def test_mentor_session_walks_tool_chain_for_topic_question(tmp_path) -> None:
+    """Mentor calls get_objective_summary then get_material_section in sequence."""
+    from mira.learning.state_service import LearningStateService
+    from mira.storage.course_repository import CourseRepository
+    from mira.storage.evidence_repository import EvidenceRepository
+    from mira.storage.sqlite import SqliteRepository
+
+    real_repo = SqliteRepository(tmp_path / "chain.sqlite")
+    await real_repo.connect()
+    try:
+        course_repo = CourseRepository(real_repo._conn)
+        evidence_repo = EvidenceRepository(real_repo._conn)
+        state_service = LearningStateService(
+            evidence_repo=evidence_repo,
+            course_repo=course_repo,
+        )
+        run = await course_repo.create_run(
+            run_uid="run-chain",
+            template_id=None,
+            slug="cs1-chain",
+            title="CS1",
+        )
+        objective = await course_repo.create_objective(
+            objective_uid="obj-path",
+            course_run_id=run.id,
+            module_id=None,
+            slug="path-variable",
+            label="$PATH",
+            description="What $PATH does",
+        )
+        material = await course_repo.create_material(
+            material_uid="mat-shell",
+            course_run_id=run.id,
+            module_id=None,
+            slug="shell-notes",
+            title="Shell Notes",
+            content_type="markdown",
+            body=(
+                "# Intro\n\nSomething.\n\n"
+                "## Shell Path Lookup\n\nThe shell uses PATH for executables.\n\n"
+                "## Wrap Up\n\nDone."
+            ),
+        )
+        await course_repo.create_summary(
+            objective_id=objective.id,
+            criterion_id=None,
+            summary_body="The shell uses PATH to find executables.",
+            source_material_id=material.id,
+            source_anchor="shell-path-lookup",
+            support_status="supported",
+            status="approved",
+        )
+
+        llm = FakeLLMRunsToolChain(
+            tool_script=[
+                ("get_objective_summary", {
+                    "course_run_slug": "cs1-chain",
+                    "objective_slug": "path-variable",
+                }),
+                ("get_material_section", {
+                    "course_run_slug": "cs1-chain",
+                    "material_slug": "shell-notes",
+                    "anchor": "shell-path-lookup",
+                }),
+            ],
+            final_reply="Here's the gist.",
+        )
+
+        conn_manager = ConnectionManager()
+        service = ChatService(
+            repo=real_repo,
+            llm=llm,
+            runner=FakeRunner(),
+            prompt_loader=PromptLoader(PROMPTS_DIR),
+            personas=build_default_registry(),
+            conn_manager=conn_manager,
+            course_repo=course_repo,
+            evidence_repo=evidence_repo,
+            learning_state_service=state_service,
+        )
+        ws = FakeWS()
+        service._conns.register("mentor-standalone-chain", ws)
+
+        # Seed a stored mentor message so the auto-greeting branch is skipped.
+        await real_repo.ensure_session(
+            "mentor-standalone-chain", "mentor_standalone", user_id="alice"
+        )
+        await real_repo.append_message("mentor-standalone-chain", "assistant", "hi")
+
+        await service.on_join(
+            conv_id="mentor-standalone-chain",
+            is_popup=False,
+            parent_conv_id=None,
+            user_id="alice",
+            ws=ws,
+        )
+        await service.on_chat_message(
+            conv_id="mentor-standalone-chain",
+            content="Explain $PATH",
+            user_id="alice",
+        )
+
+        # The tools were called in order.
+        called = [name for name, _ in llm.calls]
+        assert called == ["get_objective_summary", "get_material_section"]
+        # The summary result included the objective text.
+        assert "PATH to find executables" in llm.tool_results[0]
+        # The section excerpt included the heading.
+        assert "Shell Path Lookup" in llm.tool_results[1]
+    finally:
+        await real_repo.close()
