@@ -18,18 +18,19 @@ class UsageRepository:
         output_tokens: int,
         cache_read_tokens: int = 0,
         cache_creation_tokens: int = 0,
+        label: str = "",
     ) -> None:
         await self._conn.execute(
             """INSERT INTO llm_usage
-               (user_id, date, model, input_tokens, output_tokens,
+               (user_id, date, model, label, input_tokens, output_tokens,
                 cache_read_tokens, cache_creation_tokens)
-               VALUES (?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT (user_id, date, model) DO UPDATE SET
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT (user_id, date, model, label) DO UPDATE SET
                    input_tokens = input_tokens + excluded.input_tokens,
                    output_tokens = output_tokens + excluded.output_tokens,
                    cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,
                    cache_creation_tokens = cache_creation_tokens + excluded.cache_creation_tokens""",
-            (user_id, date, model, input_tokens, output_tokens,
+            (user_id, date, model, label, input_tokens, output_tokens,
              cache_read_tokens, cache_creation_tokens),
         )
         await self._conn.commit()

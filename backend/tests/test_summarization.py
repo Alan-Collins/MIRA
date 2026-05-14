@@ -323,6 +323,32 @@ async def test_run_pipeline_writes_structured_evidence_and_debug_summary(
     assert llm.calls[0]["kwargs"]["label"] == "learning_evidence_extraction"
 
 
+async def test_run_pipeline_propagates_numeric_user_id_to_evidence_llm_call(
+    make_summarizer, conn
+) -> None:
+    """When numeric_user_id is provided, it flows through to the LLM call for capping/tracking."""
+    await _seed_evidence_exercise(conn)
+    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline(
+        "conv-1", "alice", "pair_coder", _MESSAGES, numeric_user_id=42
+    )
+
+    assert llm.calls[0]["kwargs"].get("user_id") == 42
+
+
+async def test_run_pipeline_omits_user_id_when_numeric_user_id_not_provided(
+    make_summarizer, conn
+) -> None:
+    """Back-compat: omitting numeric_user_id keeps user_id absent / None on the LLM call."""
+    await _seed_evidence_exercise(conn)
+    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    assert llm.calls[0]["kwargs"].get("user_id") in (None,)
+
+
 async def test_ta_topic_completion_requires_each_component_resolved(
     make_summarizer, repo: ProfileRepository, conn
 ) -> None:

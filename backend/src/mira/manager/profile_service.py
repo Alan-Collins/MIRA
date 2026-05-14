@@ -206,6 +206,7 @@ class ManagerProfileService:
         *,
         user_id: str,
         insight: ManagerSessionInsight,
+        numeric_user_id: int | None = None,
     ) -> None:
         previous = await self._manager_analytics_repo.get_student_profile(user_id)
         insights = [
@@ -236,6 +237,7 @@ class ManagerProfileService:
                 output_config=MANAGER_STUDENT_PROFILE_OUTPUT_CONFIG,
                 max_tokens=_MAX_TOKENS,
                 label="manager_profile",
+                user_id=numeric_user_id,
             )
             profile = json.loads(raw.strip())
         except Exception:

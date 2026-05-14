@@ -1543,7 +1543,11 @@ class ChatService:
             # Fire auto-title after the very first exchange (1 user + 1 assistant message).
             all_messages = await self._repo.list_messages(conv_id)
             if len(all_messages) == 2:
-                asyncio.create_task(self._generate_auto_title(conv_id, all_messages))
+                asyncio.create_task(
+                    self._generate_auto_title(
+                        conv_id, all_messages, numeric_user_id=numeric_user_id
+                    )
+                )
 
         elif kind == "manager_assistant":
             persona = self._personas.resolve(conv_id)
@@ -1653,6 +1657,8 @@ class ChatService:
         conv_id: str,
         user_id: str,
         summarizer: "Summarizer",
+        *,
+        numeric_user_id: int | None = None,
     ) -> None:
         """Fire the summarization pipeline if session kind and length are eligible."""
         if conv_id in self._pipeline_started:
@@ -1675,7 +1681,10 @@ class ChatService:
         persona_name = self._personas.resolve(conv_id).name
         await self._repo.set_pipeline_status(conv_id, "running")
         try:
-            await summarizer.run_pipeline(conv_id, user_id, persona_name, messages)
+            await summarizer.run_pipeline(
+                conv_id, user_id, persona_name, messages,
+                numeric_user_id=numeric_user_id,
+            )
             await self._repo.set_pipeline_status(conv_id, "complete")
         except Exception:
             logger.error("summarization pipeline failed for %s", conv_id, exc_info=True)
@@ -1980,18 +1989,29 @@ class ChatService:
 
     # ---- Auto-title --------------------------------------------------------
 
-    async def _generate_auto_title(self, conv_id: str, messages: list[Message]) -> None:
+    async def _generate_auto_title(
+        self,
+        conv_id: str,
+        messages: list[Message],
+        *,
+        numeric_user_id: int | None = None,
+    ) -> None:
         try:
             convo = "\n".join(f"{m.role.upper()}: {m.content}" for m in messages)
             history = [
                 {
-                    "role": "user", 
+                    "role": "user",
                     "content": f"Conversation:\n{convo}\n\nSummarize the main topic discussed in 5 words or fewer. "
                         "A reader of your summary should understand what was discussed. Reply with only the title, no punctuation."
                 }
             ]
             system = "You are a helpful assistant."
-            title = await self._llm.complete(system=system, messages=history, label="auto_title")
+            title = await self._llm.complete(
+                system=system,
+                messages=history,
+                label="auto_title",
+                user_id=numeric_user_id,
+            )
             stripped = title.strip()
             if stripped:
                 await self._repo.set_conversation_title(conv_id, stripped)

@@ -82,7 +82,7 @@ class MockSummarizer:
     def __init__(self) -> None:
         self.run_pipeline_calls: list[tuple] = []
 
-    async def run_pipeline(self, conv_id, user_id, persona_name, messages):
+    async def run_pipeline(self, conv_id, user_id, persona_name, messages, **kwargs):
         self.run_pipeline_calls.append((conv_id, user_id, persona_name, messages))
 
 
@@ -300,7 +300,7 @@ async def test_maybe_run_pipeline_retries_after_failure() -> None:
     calls = 0
 
     class FailThenSucceedSummarizer:
-        async def run_pipeline(self, conv_id, user_id, persona_name, messages):
+        async def run_pipeline(self, conv_id, user_id, persona_name, messages, **kwargs):
             nonlocal calls
             calls += 1
             if calls == 1:

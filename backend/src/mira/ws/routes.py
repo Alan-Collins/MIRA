@@ -80,5 +80,8 @@ async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
         summarizer = ws.app.state.summarizer
         for conv_id in joined:
             asyncio.create_task(
-                handler._chat.maybe_run_pipeline(conv_id, user.username, summarizer)
+                handler._chat.maybe_run_pipeline(
+                    conv_id, user.username, summarizer,
+                    numeric_user_id=user.id,
+                )
             )

@@ -291,7 +291,15 @@ class Summarizer:
     # Public API
     # ------------------------------------------------------------------
 
-    async def run_pipeline(self, conv_id: str, user_id: str, persona_name: str, messages: list[Message]) -> None:
+    async def run_pipeline(
+        self,
+        conv_id: str,
+        user_id: str,
+        persona_name: str,
+        messages: list[Message],
+        *,
+        numeric_user_id: int | None = None,
+    ) -> None:
         """Extract structured evidence and persist a derived Markdown debug summary."""
 
         count = await self._profile_repo.count_persona_sessions(user_id, persona_name)
@@ -305,6 +313,7 @@ class Summarizer:
             persona_name=persona_name,
             session_id=session_id,
             scenario_description=scenario_description,
+            numeric_user_id=numeric_user_id,
         )
         events = await self._persist_learning_evidence(
             conv_id=conv_id,
@@ -332,6 +341,7 @@ class Summarizer:
             persona_name=persona_name,
             session_summary=session_summary,
             messages=messages,
+            numeric_user_id=numeric_user_id,
         )
 
     async def extract_learning_evidence(
@@ -343,6 +353,7 @@ class Summarizer:
         persona_name: str,
         session_id: str,
         scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
+        numeric_user_id: int | None = None,
     ) -> tuple[ExtractedLearningEvidence, object | None]:
         if self._evidence_repo is None or self._audit_repo is None:
             raise RuntimeError("learning evidence extraction requires evidence and audit repositories")
@@ -371,6 +382,7 @@ class Summarizer:
                 max_tokens=_EVIDENCE_EXTRACTION_MAX_TOKENS,
                 label=LEARNING_EVIDENCE_PIPELINE_NAME,
                 model=model,
+                user_id=numeric_user_id,
             )
             parsed_output = json.loads(raw_output.strip())
             extracted = ExtractedLearningEvidence.model_validate(parsed_output)
@@ -636,6 +648,7 @@ class Summarizer:
         persona_name: str,
         session_summary: str,
         messages: list[Message],
+        numeric_user_id: int | None = None,
     ) -> None:
         if self._manager_analytics_repo is None:
             return
@@ -657,6 +670,7 @@ class Summarizer:
                 ),
                 session_summary=session_summary,
                 messages=messages,
+                numeric_user_id=numeric_user_id,
             )
             await self._manager_analytics_repo.upsert_session_insight(
                 conv_id=conv_id,
@@ -717,6 +731,7 @@ class Summarizer:
                     await self._manager_profile_service.update_student_profile(
                         user_id=user_id,
                         insight=insight,
+                        numeric_user_id=numeric_user_id,
                     )
         except Exception:
             logger.exception("manager analytics extraction failed for conv_id=%s", conv_id)
@@ -731,6 +746,7 @@ class Summarizer:
         session_summary: str,
         messages: list[Message],
         scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
+        numeric_user_id: int | None = None,
     ) -> dict:
         transcript = self._format_transcript(messages)
         hidden_test_context = await self._format_hidden_test_context(conv_id)
@@ -752,6 +768,7 @@ class Summarizer:
             max_tokens=_MANAGER_ANALYTICS_MAX_TOKENS,
             label="manager_analytics",
             model=await self._resolve_model(),
+            user_id=numeric_user_id,
         )
         return json.loads(response.strip())
 

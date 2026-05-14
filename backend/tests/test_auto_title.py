@@ -170,6 +170,29 @@ async def test_auto_title_not_regenerated_on_second_exchange():
 
 
 @pytest.mark.asyncio
+async def test_auto_title_propagates_numeric_user_id_to_llm():
+    """When the chat caller provides numeric_user_id, the auto-title LLM call carries user_id."""
+    repo = FakeRepo()
+    conv_id = "mentor-standalone-uid"
+    await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None, user_id="alice")
+
+    llm = AsyncMock()
+    llm.complete_with_tools = AsyncMock(return_value="Hello there.")
+    llm.complete.side_effect = ["Topic title"]
+    service = _make_service(repo, llm)
+
+    await service.on_chat_message(
+        conv_id=conv_id, content="Hi", user_id="alice", numeric_user_id=77
+    )
+    await asyncio.sleep(0.05)
+
+    # The single `complete` call is the auto-title call.
+    assert llm.complete.call_count == 1
+    auto_title_kwargs = llm.complete.call_args.kwargs
+    assert auto_title_kwargs.get("user_id") == 77
+
+
+@pytest.mark.asyncio
 async def test_auto_title_does_not_store_empty_string():
     """When the LLM returns an empty string, set_conversation_title is NOT called."""
     repo = FakeRepo()

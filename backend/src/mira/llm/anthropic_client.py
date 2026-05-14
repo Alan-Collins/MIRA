@@ -98,6 +98,7 @@ class AnthropicClient:
             user_id, today, model,
             usage.input_tokens, usage.output_tokens,
             cache_read, cache_create,
+            label=label,
         )
 
     # ---- Public API --------------------------------------------------------

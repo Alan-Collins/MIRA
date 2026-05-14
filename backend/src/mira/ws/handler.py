@@ -94,7 +94,10 @@ class WSHandler:
         if isinstance(msg, ChatCleared):
             summarizer = ws.app.state.summarizer
             asyncio.create_task(
-                self._chat.maybe_run_pipeline(msg.conv_id, user_id, summarizer)
+                self._chat.maybe_run_pipeline(
+                    msg.conv_id, user_id, summarizer,
+                    numeric_user_id=numeric_user_id,
+                )
             )
             await self._chat.on_chat_cleared(conv_id=msg.conv_id, user_id=user_id)
             return None
@@ -119,7 +122,10 @@ class WSHandler:
         if isinstance(msg, ArchiveSession):
             summarizer = ws.app.state.summarizer
             asyncio.create_task(
-                self._chat.maybe_run_pipeline(msg.conv_id, user_id, summarizer)
+                self._chat.maybe_run_pipeline(
+                    msg.conv_id, user_id, summarizer,
+                    numeric_user_id=numeric_user_id,
+                )
             )
             await self._chat.on_archive_session(msg.conv_id, msg.reason, user_id=user_id)
             return None
@@ -127,7 +133,10 @@ class WSHandler:
         if isinstance(msg, EndSession):
             summarizer = ws.app.state.summarizer
             asyncio.create_task(
-                self._chat.maybe_run_pipeline(msg.conv_id, user_id, summarizer)
+                self._chat.maybe_run_pipeline(
+                    msg.conv_id, user_id, summarizer,
+                    numeric_user_id=numeric_user_id,
+                )
             )
             return None
 

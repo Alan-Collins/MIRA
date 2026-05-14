@@ -95,6 +95,31 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
             ALTER TABLE llm_usage_new RENAME TO llm_usage;
             COMMIT;
         """)
+        cols.add("model")
+    if "label" not in cols:
+        await conn.executescript("""
+            BEGIN;
+            CREATE TABLE llm_usage_new (
+                user_id               INTEGER NOT NULL REFERENCES users(id),
+                date                  TEXT NOT NULL,
+                model                 TEXT NOT NULL DEFAULT '',
+                label                 TEXT NOT NULL DEFAULT '',
+                input_tokens          INTEGER NOT NULL DEFAULT 0,
+                output_tokens         INTEGER NOT NULL DEFAULT 0,
+                cache_read_tokens     INTEGER NOT NULL DEFAULT 0,
+                cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (user_id, date, model, label)
+            );
+            INSERT INTO llm_usage_new
+                (user_id, date, model, label, input_tokens, output_tokens,
+                 cache_read_tokens, cache_creation_tokens)
+                SELECT user_id, date, model, '', input_tokens, output_tokens,
+                       cache_read_tokens, cache_creation_tokens
+                FROM llm_usage;
+            DROP TABLE llm_usage;
+            ALTER TABLE llm_usage_new RENAME TO llm_usage;
+            COMMIT;
+        """)
     await conn.executescript("""
         CREATE TABLE IF NOT EXISTS manager_session_insights (
             conv_id             TEXT PRIMARY KEY,

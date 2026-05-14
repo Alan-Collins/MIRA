@@ -151,3 +151,58 @@ async def test_manager_profile_service_passes_output_config_to_llm() -> None:
     assert "Do not say the student discovered" in llm.kwargs["system"]
     assert repo.saved is not None
     assert repo.saved["profile_json"]["topics"][0]["current_state"] == "partial"
+
+
+async def test_manager_profile_service_propagates_numeric_user_id_to_llm() -> None:
+    """When numeric_user_id is provided, the LLM call sees user_id for capping/tracking."""
+    response = {
+        "profile_json": {
+            "student": {"user_id": "alice", "username": "alice", "preferred_name": None},
+            "topics": [],
+            "exercise_history": [],
+            "support_recommendations": [],
+            "active_concern_count": 0,
+            "reduced_concern_count": 0,
+        },
+        "narrative_summary": "Empty.",
+    }
+    insight = _insight()
+    llm = FakeLLM(response)
+    repo = FakeRepo(insight)
+    service = ManagerProfileService(
+        llm=llm,
+        manager_analytics_repo=repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+    )
+
+    await service.update_student_profile(user_id="alice", insight=insight, numeric_user_id=99)
+
+    assert llm.kwargs is not None
+    assert llm.kwargs.get("user_id") == 99
+
+
+async def test_manager_profile_service_omits_user_id_when_not_provided() -> None:
+    response = {
+        "profile_json": {
+            "student": {"user_id": "alice", "username": "alice", "preferred_name": None},
+            "topics": [],
+            "exercise_history": [],
+            "support_recommendations": [],
+            "active_concern_count": 0,
+            "reduced_concern_count": 0,
+        },
+        "narrative_summary": "Empty.",
+    }
+    insight = _insight()
+    llm = FakeLLM(response)
+    repo = FakeRepo(insight)
+    service = ManagerProfileService(
+        llm=llm,
+        manager_analytics_repo=repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+    )
+
+    await service.update_student_profile(user_id="alice", insight=insight)
+
+    assert llm.kwargs is not None
+    assert llm.kwargs.get("user_id") is None
