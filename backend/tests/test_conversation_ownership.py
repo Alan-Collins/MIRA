@@ -229,25 +229,6 @@ async def test_get_session_owner_returns_none_when_no_user_id(repo: SqliteReposi
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-def client(tmp_path: Path):
-    os.environ["ANTHROPIC_API_KEY"] = "test-key"
-    os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-purposes-only"
-    os.environ["MIRA_ADMIN_PASSWORD"] = "StrongAdminPass1"
-    os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
-
-    from mira.config import get_settings
-    get_settings.cache_clear()
-
-    from mira.server import create_app
-    app = create_app()
-    with TestClient(app, raise_server_exceptions=True) as c:
-        yield c
-
-    get_settings.cache_clear()
-    del os.environ["MIRA_DB_PATH"]
-
-
 def _token(client: TestClient, username: str = "alice", role: str = "user") -> str:
     mgr_token = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"}).json()["token"]
     if role == "user":

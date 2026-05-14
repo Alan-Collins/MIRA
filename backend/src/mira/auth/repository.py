@@ -29,34 +29,11 @@ class UserRepository:
         self._conn = conn
 
     async def initialize(self, admin_password: str | None = None) -> None:
-        """Create the users table and seed the default admin account.
+        """Seed the default admin account if no admin row exists yet.
 
-        admin_password is required only when no admin row exists yet (first run).
-        On subsequent startups the argument is ignored.
+        The users table itself is created by ``storage/schema.sql``.
+        admin_password is required only on first run; ignored thereafter.
         """
-        await self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                id              INTEGER PRIMARY KEY AUTOINCREMENT,
-                username        TEXT UNIQUE NOT NULL,
-                hashed_password TEXT NOT NULL,
-                role            TEXT NOT NULL CHECK (role IN ('user', 'manager')),
-                preferred_name  TEXT,
-                created_at      TEXT NOT NULL
-            )
-            """
-        )
-        await self._conn.commit()
-        try:
-            await self._conn.execute("ALTER TABLE users ADD COLUMN preferred_name TEXT")
-            await self._conn.commit()
-        except Exception:
-            pass  # column already exists
-        try:
-            await self._conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0")
-            await self._conn.commit()
-        except Exception:
-            pass  # column already exists
         existing = await self.get_by_username("admin")
         if existing is None:
             if not admin_password or len(admin_password) < 12:

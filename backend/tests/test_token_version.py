@@ -32,26 +32,6 @@ async def user_repo(sqlite_repo: SqliteRepository):
     return repo
 
 
-@pytest.fixture
-def client(tmp_path: Path):
-    import os
-    os.environ["ANTHROPIC_API_KEY"] = "test-key"
-    os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-purposes-only"
-    os.environ["MIRA_ADMIN_PASSWORD"] = TEST_ADMIN_PASSWORD
-    os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
-
-    from mira.config import get_settings
-    get_settings.cache_clear()
-
-    from mira.server import create_app
-    app = create_app()
-    with TestClient(app, raise_server_exceptions=True) as c:
-        yield c
-
-    get_settings.cache_clear()
-    del os.environ["MIRA_DB_PATH"]
-
-
 def _admin_headers(client: TestClient) -> dict:
     resp = client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
     return {"Authorization": f"Bearer {resp.json()['token']}"}

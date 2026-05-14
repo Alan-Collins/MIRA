@@ -209,51 +209,6 @@ class SqliteRepository:
 
     async def _apply_migrations(self) -> None:
         await run_migrations(self._db)
-        for stmt in [
-            "ALTER TABLE sessions ADD COLUMN user_id TEXT",
-            "ALTER TABLE sessions ADD COLUMN code_snapshot_language TEXT",
-            "ALTER TABLE sessions ADD COLUMN code_snapshot_content TEXT",
-            "ALTER TABLE exercises ADD COLUMN exercise_uid TEXT",
-            "ALTER TABLE exercises ADD COLUMN slug TEXT",
-            "ALTER TABLE exercises ADD COLUMN course_run_id INTEGER",
-            "ALTER TABLE exercises ADD COLUMN module_id INTEGER",
-            "ALTER TABLE exercises ADD COLUMN mode TEXT",
-            "ALTER TABLE exercises ADD COLUMN competence TEXT",
-            "ALTER TABLE exercises RENAME COLUMN competence TO focus",
-            "ALTER TABLE exercises ADD COLUMN starter_code TEXT",
-            "ALTER TABLE exercises ADD COLUMN starter_code_language TEXT",
-            "ALTER TABLE exercises ADD COLUMN status TEXT NOT NULL DEFAULT 'available'",
-            "ALTER TABLE exercises ADD COLUMN available_from TEXT",
-            "ALTER TABLE exercises ADD COLUMN available_until TEXT",
-            "ALTER TABLE exercises ADD COLUMN archived_at TEXT",
-            "ALTER TABLE exercises ADD COLUMN objective_ids_json TEXT NOT NULL DEFAULT '[]'",
-            "ALTER TABLE exercises ADD COLUMN objective_success_criteria_json TEXT NOT NULL DEFAULT '{}'",
-            "ALTER TABLE exercises ADD COLUMN ta_topics_json TEXT NOT NULL DEFAULT '[]'",
-            "ALTER TABLE exercises ADD COLUMN completion_criteria TEXT",
-            "ALTER TABLE exercises ADD COLUMN hidden_tests TEXT",
-            "ALTER TABLE exercises ADD COLUMN hidden_test_language TEXT",
-            "ALTER TABLE sessions ADD COLUMN exercise_id INTEGER",
-            "ALTER TABLE sessions ADD COLUMN archived INTEGER DEFAULT 0",
-            "ALTER TABLE sessions ADD COLUMN archive_reason TEXT",
-            "ALTER TABLE exercises ADD COLUMN allow_student_reset INTEGER DEFAULT 1",
-            "ALTER TABLE sessions ADD COLUMN conversation_title TEXT",
-            "ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0",
-            "ALTER TABLE exercises ADD COLUMN persona_names TEXT",
-            "ALTER TABLE exercises ADD COLUMN created_by_user_id TEXT",
-            "ALTER TABLE exercises ADD COLUMN target_user_id TEXT",
-            "ALTER TABLE sessions ADD COLUMN pipeline_status TEXT",
-            "ALTER TABLE manager_session_insights ADD COLUMN topic_progress TEXT NOT NULL DEFAULT '[]'",
-            "ALTER TABLE manager_session_insights ADD COLUMN support_recommendations TEXT NOT NULL DEFAULT '[]'",
-            "ALTER TABLE manager_session_insights ADD COLUMN extraction_version INTEGER NOT NULL DEFAULT 1",
-            "ALTER TABLE objective_extraction_candidates ADD COLUMN source_material_slugs_json TEXT NOT NULL DEFAULT '[]'",
-            "ALTER TABLE objective_extraction_candidates ADD COLUMN audit_log_id INTEGER",
-            "ALTER TABLE objective_extraction_candidates RENAME COLUMN success_criteria TO criteria_json",
-        ]:
-            try:
-                await self._db.execute(stmt)
-                await self._db.commit()
-            except Exception:
-                pass  # column already exists
         await self._reset_stale_pipeline_statuses()
         await self._seed_system_config()
         await migrate_success_criteria_to_rows(self._db)

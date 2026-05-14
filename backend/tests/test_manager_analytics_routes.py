@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import os
-from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 from mira.execution.types import RunResult
 from mira.storage.evidence_repository import EvidenceRepository
@@ -21,27 +18,6 @@ class FakeRunner:
     async def run(self, script: str, language: str, args: str = "") -> RunResult:
         self.calls.append((script, language, args))
         return RunResult(stdout="ran\n", stderr="", exit_code=0)
-
-
-@pytest.fixture
-def client(tmp_path: Path):
-    os.environ["ANTHROPIC_API_KEY"] = "test-key"
-    os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-purposes-only"
-    os.environ["MIRA_ADMIN_PASSWORD"] = "StrongAdminPass1"
-    os.environ["MIRA_DB_PATH"] = str(tmp_path / "test.sqlite")
-
-    from mira.config import get_settings
-
-    get_settings.cache_clear()
-
-    from mira.server import create_app
-
-    app = create_app()
-    with TestClient(app, raise_server_exceptions=True) as c:
-        yield c
-
-    get_settings.cache_clear()
-    del os.environ["MIRA_DB_PATH"]
 
 
 def _manager_token(client: TestClient) -> str:
