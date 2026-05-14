@@ -2,14 +2,38 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from ..auth.middleware import require_role
 from ..auth.models import User
+from ..llm import pricing
 from .identity import resolve_student_key
 
 router = APIRouter(prefix="/manager/stats")
+
+
+_DEFAULT_CACHE_READ_WEIGHT = 0.10
+_DEFAULT_CACHE_CREATION_WEIGHT = 1.25
+
+
+async def _resolve_cache_weights(config_repo) -> tuple[float, float]:
+    """Read the cache-weight config keys with safe fallbacks."""
+    if config_repo is None:
+        return _DEFAULT_CACHE_READ_WEIGHT, _DEFAULT_CACHE_CREATION_WEIGHT
+    read_val = await config_repo.get("cap_cache_read_weight")
+    write_val = await config_repo.get("cap_cache_creation_weight")
+    try:
+        read_w = float(read_val) if read_val is not None else _DEFAULT_CACHE_READ_WEIGHT
+    except ValueError:
+        read_w = _DEFAULT_CACHE_READ_WEIGHT
+    try:
+        write_w = float(write_val) if write_val is not None else _DEFAULT_CACHE_CREATION_WEIGHT
+    except ValueError:
+        write_w = _DEFAULT_CACHE_CREATION_WEIGHT
+    return read_w, write_w
 
 
 class KindStat(BaseModel):
@@ -27,6 +51,9 @@ class UserStat(BaseModel):
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_creation_tokens: int = 0
+    effective_input_tokens: int = 0
+    estimated_spend_usd: float = 0.0
+    cache_hit_rate: float = 0.0
 
 
 class ModelTokenStat(BaseModel):
@@ -69,6 +96,8 @@ async def get_summary(
     _user: User = Depends(require_role("manager")),
 ) -> SummaryResponse:
     conn = request.app.state.repo._conn
+    config_repo = getattr(request.app.state, "config_repo", None)
+    cache_read_w, cache_creation_w = await _resolve_cache_weights(config_repo)
 
     async with conn.execute(
         """
@@ -86,24 +115,11 @@ async def get_summary(
     async with conn.execute(
         """
         SELECT s.user_id,
-               COUNT(DISTINCT s.conv_id)             AS total_sessions,
-               COUNT(m.id)                           AS total_messages,
-               MAX(m.ts)                             AS last_active,
-               COALESCE(usage.input_tokens, 0)           AS input_tokens,
-               COALESCE(usage.output_tokens, 0)          AS output_tokens,
-               COALESCE(usage.cache_read_tokens, 0)      AS cache_read_tokens,
-               COALESCE(usage.cache_creation_tokens, 0)  AS cache_creation_tokens
+               COUNT(DISTINCT s.conv_id) AS total_sessions,
+               COUNT(m.id)               AS total_messages,
+               MAX(m.ts)                 AS last_active
         FROM sessions s
         LEFT JOIN messages m ON m.conv_id = s.conv_id
-        LEFT JOIN users user_row ON user_row.username = s.user_id OR CAST(user_row.id AS TEXT) = s.user_id
-        LEFT JOIN (
-            SELECT user_id,
-                   SUM(input_tokens)           AS input_tokens,
-                   SUM(output_tokens)          AS output_tokens,
-                   SUM(cache_read_tokens)      AS cache_read_tokens,
-                   SUM(cache_creation_tokens)  AS cache_creation_tokens
-            FROM llm_usage GROUP BY user_id
-        ) usage ON usage.user_id = user_row.id
         WHERE s.user_id IS NOT NULL
         GROUP BY s.user_id
         ORDER BY last_active DESC NULLS LAST
@@ -111,20 +127,160 @@ async def get_summary(
     ) as cur:
         user_rows = await cur.fetchall()
 
+    # Per-(user, model) token sums let us apply model-aware pricing while still
+    # rolling totals up to one row per user.
+    async with conn.execute(
+        """
+        SELECT u.user_id, u.model,
+               SUM(u.input_tokens), SUM(u.output_tokens),
+               SUM(u.cache_read_tokens), SUM(u.cache_creation_tokens)
+        FROM llm_usage u
+        GROUP BY u.user_id, u.model
+        """
+    ) as cur:
+        usage_rows = await cur.fetchall()
+
+    # numeric user id -> aggregated token / spend record
+    usage_by_user_id: dict[int, dict] = {}
+    for uid_int, model, inp, out, cr, cc in usage_rows:
+        bucket = usage_by_user_id.setdefault(
+            uid_int,
+            {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0, "spend": 0.0},
+        )
+        bucket["input"] += inp or 0
+        bucket["output"] += out or 0
+        bucket["cache_read"] += cr or 0
+        bucket["cache_creation"] += cc or 0
+        bucket["spend"] += pricing.estimated_spend_usd(
+            model=model or "",
+            input_tokens=inp or 0,
+            output_tokens=out or 0,
+            cache_creation_tokens=cc or 0,
+            cache_read_tokens=cr or 0,
+        )
+
+    # Map session.user_id (stored as the string username or numeric-id-as-text)
+    # to the numeric users.id, so the usage rows above can be looked up.
+    async with conn.execute("SELECT id, username FROM users") as cur:
+        user_lookup_rows = await cur.fetchall()
+    numeric_id_for_session_key: dict[str, int] = {}
+    for uid, username in user_lookup_rows:
+        numeric_id_for_session_key[str(uid)] = uid
+        if username:
+            numeric_id_for_session_key[username] = uid
+
+    by_user: list[UserStat] = []
+    for r in user_rows:
+        session_key, total_sessions, total_messages, last_active = r
+        numeric_id = numeric_id_for_session_key.get(session_key)
+        bucket = usage_by_user_id.get(numeric_id) if numeric_id is not None else None
+
+        input_tokens = bucket["input"] if bucket else 0
+        output_tokens = bucket["output"] if bucket else 0
+        cache_read_tokens = bucket["cache_read"] if bucket else 0
+        cache_creation_tokens = bucket["cache_creation"] if bucket else 0
+        spend = bucket["spend"] if bucket else 0.0
+
+        effective_input = (
+            input_tokens
+            + int(round(cache_read_tokens * cache_read_w))
+            + int(round(cache_creation_tokens * cache_creation_w))
+        )
+        input_total = input_tokens + cache_read_tokens + cache_creation_tokens
+        cache_hit_rate = (cache_read_tokens / input_total) if input_total > 0 else 0.0
+
+        by_user.append(
+            UserStat(
+                user_id=session_key,
+                total_sessions=total_sessions,
+                total_messages=total_messages,
+                last_active=last_active,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cache_read_tokens=cache_read_tokens,
+                cache_creation_tokens=cache_creation_tokens,
+                effective_input_tokens=effective_input,
+                estimated_spend_usd=spend,
+                cache_hit_rate=cache_hit_rate,
+            )
+        )
+
     return SummaryResponse(
         by_kind=[
             KindStat(kind=r[0], session_count=r[1], message_count=r[2])
             for r in kind_rows
         ],
-        by_user=[
-            UserStat(
-                user_id=r[0], total_sessions=r[1], total_messages=r[2], last_active=r[3],
-                input_tokens=r[4], output_tokens=r[5],
-                cache_read_tokens=r[6], cache_creation_tokens=r[7],
-            )
-            for r in user_rows
-        ],
+        by_user=by_user,
     )
+
+
+class SpendTrendPoint(BaseModel):
+    date: str
+    spend_usd: float
+    effective_input_tokens: int
+
+
+@router.get("/spend-trend", response_model=list[SpendTrendPoint])
+async def get_spend_trend(
+    request: Request,
+    days: int = 30,
+    user_id: int | None = None,
+    _user: User = Depends(require_role("manager")),
+) -> list[SpendTrendPoint]:
+    """Daily spend series. Returns class-wide totals unless `user_id` is given."""
+    conn = request.app.state.repo._conn
+    config_repo = getattr(request.app.state, "config_repo", None)
+    cache_read_w, cache_creation_w = await _resolve_cache_weights(config_repo)
+
+    if days < 1:
+        days = 1
+    cutoff = (datetime.now(timezone.utc).date() - timedelta(days=days - 1)).isoformat()
+
+    params: list = [cutoff]
+    where = "WHERE date >= ?"
+    if user_id is not None:
+        where += " AND user_id = ?"
+        params.append(user_id)
+
+    sql = (
+        f"SELECT date, model,"
+        f" SUM(input_tokens), SUM(output_tokens),"
+        f" SUM(cache_read_tokens), SUM(cache_creation_tokens)"
+        f" FROM llm_usage {where}"
+        f" GROUP BY date, model ORDER BY date"
+    )
+    async with conn.execute(sql, params) as cur:
+        rows = await cur.fetchall()
+
+    # Aggregate per-day across models (model-aware pricing).
+    per_day: dict[str, dict] = {}
+    for date, model, inp, out, cr, cc in rows:
+        bucket = per_day.setdefault(
+            date, {"spend": 0.0, "effective": 0, "input": 0, "cache_read": 0, "cache_creation": 0}
+        )
+        bucket["spend"] += pricing.estimated_spend_usd(
+            model=model or "",
+            input_tokens=inp or 0,
+            output_tokens=out or 0,
+            cache_creation_tokens=cc or 0,
+            cache_read_tokens=cr or 0,
+        )
+        bucket["input"] += inp or 0
+        bucket["cache_read"] += cr or 0
+        bucket["cache_creation"] += cc or 0
+
+    return [
+        SpendTrendPoint(
+            date=date,
+            spend_usd=b["spend"],
+            effective_input_tokens=(
+                b["input"]
+                + int(round(b["cache_read"] * cache_read_w))
+                + int(round(b["cache_creation"] * cache_creation_w))
+            ),
+        )
+        for date, b in sorted(per_day.items())
+    ]
 
 
 @router.get("/hourly-active", response_model=list[HourlyStat])

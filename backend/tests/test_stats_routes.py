@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -242,6 +243,216 @@ def test_hourly_active_empty_database(client: TestClient):
     data = resp.json()
     assert len(data) == 24
     assert all(d["unique_users"] == 0 for d in data)
+
+
+def test_summary_includes_effective_input_and_spend(client: TestClient):
+    """by_user rows expose effective_input_tokens, estimated_spend_usd, cache_hit_rate."""
+    token = _manager_token(client)
+    ids = _seed_data(client, token)
+    user_id = ids["user_id"]
+
+    repo = client.app.state.repo
+    import asyncio
+
+    async def _seed_usage():
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, "2025-01-01", "claude-sonnet-4-6", 1000, 400, 2000, 400),
+        )
+        await repo._conn.commit()
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_seed_usage())
+    loop.close()
+
+    resp = client.get("/manager/stats/summary", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    data = resp.json()
+
+    by_user = {row["user_id"]: row for row in data["by_user"]}
+    alice = by_user[str(user_id)]
+
+    # Effective input: 1000 + 2000*0.10 + 400*1.25 = 1000 + 200 + 500 = 1700
+    assert alice["effective_input_tokens"] == 1700
+
+    # Spend (Sonnet): 1000*$3 + 400*$15 + 2000*$0.30 + 400*$3.75, all per MTok
+    expected_spend = (
+        1000 * 3.00 + 400 * 15.00 + 2000 * 0.30 + 400 * 3.75
+    ) / 1_000_000
+    assert alice["estimated_spend_usd"] == pytest.approx(expected_spend)
+
+    # Cache hit rate: cache_read / (input + cache_read + cache_creation) = 2000 / 3400
+    assert alice["cache_hit_rate"] == pytest.approx(2000 / 3400)
+
+
+def test_summary_zero_tokens_has_zero_spend_and_zero_rate(client: TestClient):
+    """User with no LLM usage gets 0 spend and 0.0 cache hit rate (no division by zero)."""
+    token = _manager_token(client)
+    ids = _seed_data(client, token)
+    resp = client.get("/manager/stats/summary", headers={"Authorization": f"Bearer {token}"})
+    by_user = {row["user_id"]: row for row in resp.json()["by_user"]}
+    alice = by_user[str(ids["user_id"])]
+    assert alice["effective_input_tokens"] == 0
+    assert alice["estimated_spend_usd"] == 0.0
+    assert alice["cache_hit_rate"] == 0.0
+
+
+def test_summary_spend_combines_sonnet_and_haiku_correctly(client: TestClient):
+    """When a user has spend across two models, the dollar total uses each model's rates."""
+    token = _manager_token(client)
+    ids = _seed_data(client, token)
+    user_id = ids["user_id"]
+
+    repo = client.app.state.repo
+    import asyncio
+
+    async def _seed_usage():
+        # 1M input on Sonnet => $3.00
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, "2025-01-01", "claude-sonnet-4-6", 1_000_000, 0, 0, 0),
+        )
+        # 1M output on Haiku => $5.00
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, "2025-01-01", "claude-haiku-4-5-20251001", 0, 1_000_000, 0, 0),
+        )
+        await repo._conn.commit()
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_seed_usage())
+    loop.close()
+
+    resp = client.get("/manager/stats/summary", headers={"Authorization": f"Bearer {token}"})
+    by_user = {row["user_id"]: row for row in resp.json()["by_user"]}
+    alice = by_user[str(user_id)]
+    assert alice["estimated_spend_usd"] == pytest.approx(3.00 + 5.00)
+
+
+# ---------------------------------------------------------------------------
+# GET /manager/stats/spend-trend
+# ---------------------------------------------------------------------------
+
+
+def test_spend_trend_requires_auth(client: TestClient):
+    resp = client.get("/manager/stats/spend-trend")
+    assert resp.status_code == 401
+
+
+def test_spend_trend_requires_manager(client: TestClient):
+    token = _user_token(client)
+    resp = client.get("/manager/stats/spend-trend", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 403
+
+
+def test_spend_trend_empty_database(client: TestClient):
+    token = _manager_token(client)
+    resp = client.get("/manager/stats/spend-trend", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    assert resp.json() == []
+
+
+def test_spend_trend_returns_per_day_class_total(client: TestClient):
+    """Without user_id, returns one row per date with class-wide spend."""
+    token = _manager_token(client)
+    ids = _seed_data(client, token)
+    user_id = ids["user_id"]
+
+    repo = client.app.state.repo
+    import asyncio
+
+    async def _seed_usage():
+        # 100k input on Sonnet on day 1 => 100k * $3 / 1M = $0.30
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, "2025-04-01", "claude-sonnet-4-6", 100_000, 0, 0, 0),
+        )
+        # 200k output on Sonnet on day 2 => 200k * $15 / 1M = $3.00
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, "2025-04-02", "claude-sonnet-4-6", 0, 200_000, 0, 0),
+        )
+        await repo._conn.commit()
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_seed_usage())
+    loop.close()
+
+    resp = client.get(
+        "/manager/stats/spend-trend?days=10000",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    by_date = {row["date"]: row for row in resp.json()}
+    assert by_date["2025-04-01"]["spend_usd"] == pytest.approx(0.30)
+    assert by_date["2025-04-02"]["spend_usd"] == pytest.approx(3.00)
+
+
+def test_spend_trend_filters_by_user(client: TestClient):
+    """With user_id param, only rows for that user appear."""
+    token = _manager_token(client)
+    ids = _seed_data(client, token)
+    user_id = ids["user_id"]
+
+    repo = client.app.state.repo
+    user_repo = client.app.state.user_repo
+    import asyncio
+
+    async def _seed_usage():
+        bob = await user_repo.create_user("bob", "securepass12345", "user")
+        # Alice spends $0.30 on day 1
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, "2025-04-01", "claude-sonnet-4-6", 100_000, 0, 0, 0),
+        )
+        # Bob spends $1.50 on day 1
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (bob.id, "2025-04-01", "claude-sonnet-4-6", 500_000, 0, 0, 0),
+        )
+        await repo._conn.commit()
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_seed_usage())
+    loop.close()
+
+    # Class-wide: $0.30 + $1.50 = $1.80
+    resp = client.get(
+        "/manager/stats/spend-trend?days=10000",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    by_date = {row["date"]: row for row in resp.json()}
+    assert by_date["2025-04-01"]["spend_usd"] == pytest.approx(1.80)
+
+    # Filtered to Alice only: $0.30
+    resp = client.get(
+        f"/manager/stats/spend-trend?days=10000&user_id={user_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    by_date = {row["date"]: row for row in resp.json()}
+    assert by_date["2025-04-01"]["spend_usd"] == pytest.approx(0.30)
 
 
 def test_user_token_detail_returns_per_model(client: TestClient):
