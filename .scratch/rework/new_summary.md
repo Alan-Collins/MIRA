@@ -501,3 +501,89 @@ Commit hashes created during the session:
 - `75fc955` - Raise tool-use loop cap default to 20
 - `c467b81` - Teach mentor personas the course-content lookup tool chain
 - `f0301af` - Wire mentor course-lookup tools into mentor_standalone sessions
+
+---
+
+## Session 14 — 2026-05-13
+
+**Model:** Sonnet 4.6 (1M context)
+
+### Files changed
+
+**New:**
+- `backend/src/mira/course/active_assignment_policies.py`
+- `backend/tests/test_active_assignment_block.py` (4 tests)
+- `backend/tests/test_mentor_persona_active_assignment.py` (6 tests)
+- `backend/tests/test_tiered_evidence_scope.py` (7 tests)
+- `backend/tests/test_extract_learning_evidence_prompt.py` (4 tests)
+
+**Modified:**
+- `backend/src/mira/orchestration/chat_service.py` — `_active_assignment_for_student()` helper + injection in mentor and mentor_standalone branches
+- `backend/src/mira/summarization/summarizer.py` — `_tiered_objectives_for_exercise()`, updated `_objectives_for_exercise()`, updated `_build_learning_evidence_context()`
+- `docs/prompts/mentor_persona.md` — "Active assignments" section
+- `docs/prompts/mentor_standalone_persona.md` — same "Active assignments" section
+- `docs/prompts/extract_learning_evidence.md` — "Priority objectives vs broader scope" section
+- `backend/tests/test_chat_service_mentor.py` — +8 injection tests
+
+### Behavior implemented
+
+**Active assignment block:** When any assignment in the course run has `release_at ≤ now`,
+both mentor and mentor_standalone sessions receive a structured `<active_assignment>` XML
+block in the system prompt. Before the due date: `<pre_due_policy>` (Socratic, no solution).
+After the due date: `<post_due_policy>` (free discussion). The assignment's
+`pre_due_help_policy` / `post_due_help_policy` field populates `<manager_addendum>`.
+Multiple active assignments → pick soonest-due. Student and pair-coder sessions unaffected.
+
+**Tiered evidence scope:** Evidence extractor now assembles primary (exercise-linked) and
+secondary (earlier/current module, approved, not linked) objective lists. Both are passed to
+the prompt; only primary objectives are required to have `insufficient_evidence` rows emitted
+when unobserved — secondary are omitted if the transcript doesn't engage them.
+
+### Prompt design notes
+
+**Active assignment persona section:** Placed after "Repeat fetches" in both persona prompts
+so it follows the course-content lookup chain established in Session 13. Uses bullet points
+for pre/post-due behavior and a short sentence on addendum priority.
+
+**Evidence prompt:** New section placed before "Objective evidence" to frame scope before
+rules. Explicitly says "do not speculate or infer" and "omit" for secondary without direct
+evidence. Kept the original "Objective evidence" block intact beneath it.
+
+### Product decision made
+
+Course-run resolution for mentor sessions: v1 uses `list_runs()[0]` (single-run assumption)
+with a `# TODO` comment for enrollment modeling. This was confirmed by the user.
+
+Behavioral test heuristic: asserts redirection language in stub response (contains "think",
+"what", "walk", etc.) rather than checking for absence of code blocks.
+
+### Tests added
+
+| File | Count | Notes |
+|---|---|---|
+| test_active_assignment_block.py | 4 | Unit tests for renderer |
+| test_chat_service_mentor.py | +8 | Injection in mentor_standalone; student/pair exclusion; behavioral |
+| test_mentor_persona_active_assignment.py | 6 | Both persona prompts contain required framing |
+| test_tiered_evidence_scope.py | 7 | Primary/secondary scenarios; context key assertions |
+| test_extract_learning_evidence_prompt.py | 4 | Prompt contains required language |
+
+### Full-suite result
+
+725 backend tests passing. 2 pre-existing Docker errors (unchanged). 0 new failures.
+
+### Known limitations / follow-up notes
+
+- `_active_assignment_for_student` uses `list_runs()[0]` — needs enrollment modeling when
+  multi-run is introduced (TODO comment left in code).
+- The `mentor` popup branch (kind="mentor") also gets the injection, but test coverage only
+  exercises `mentor_standalone`. The popup uses `llm.complete` rather than
+  `complete_with_tools`; a future test should cover that path explicitly.
+- The `success_criteria` TEXT column on `course_objectives` was NOT dropped this session
+  (noted in the plan as a cleanup candidate). Still safe because `_tiered_objectives_for_exercise`
+  reads from the `objective_ids_json` field on the exercise, not from the column.
+- No new schema changes in this session.
+
+### Commit hashes
+
+- `70bb78c` - Inject <active_assignment> policy block into mentor system prompt
+- `2e23c1e` - Expand evidence extractor to tiered primary/secondary objective scope

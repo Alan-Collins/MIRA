@@ -996,7 +996,7 @@ async def test_active_assignment_block_injected_when_assignment_is_active() -> N
     llm = FakeLLMCapturingSystem()
     service, _, ws = _make_mentor_standalone_service(course_repo=course_repo, llm=llm)
     await _join_and_message(service, ws, conv_id="mentor-standalone-asn-pre")
-    assert "<active_assignment" in llm.system
+    assert '<active_assignment slug=' in llm.system
     assert "<pre_due_policy>" in llm.system
 
 
@@ -1009,7 +1009,7 @@ async def test_active_assignment_block_uses_post_due_after_due_date() -> None:
     llm = FakeLLMCapturingSystem()
     service, _, ws = _make_mentor_standalone_service(course_repo=course_repo, llm=llm)
     await _join_and_message(service, ws, conv_id="mentor-standalone-asn-post")
-    assert "<active_assignment" in llm.system
+    assert '<active_assignment slug=' in llm.system
     assert "<post_due_policy>" in llm.system
 
 
@@ -1022,7 +1022,7 @@ async def test_no_active_assignment_block_when_no_active_assignment() -> None:
     llm = FakeLLMCapturingSystem()
     service, _, ws = _make_mentor_standalone_service(course_repo=course_repo, llm=llm)
     await _join_and_message(service, ws, conv_id="mentor-standalone-asn-none")
-    assert "<active_assignment" not in llm.system
+    assert '<active_assignment slug=' not in llm.system
 
 
 async def test_active_assignment_block_uses_assignment_with_soonest_due_at() -> None:
@@ -1072,7 +1072,7 @@ async def test_active_assignment_block_not_injected_for_student_persona() -> Non
         user_id="alice", ws=ws,
     )
     await service.on_chat_message(conv_id="office_hours-stud", content="hi")
-    assert "<active_assignment" not in llm.system
+    assert '<active_assignment slug=' not in llm.system
 
 
 async def test_active_assignment_block_not_injected_for_pair_coder_persona() -> None:
@@ -1098,7 +1098,7 @@ async def test_active_assignment_block_not_injected_for_pair_coder_persona() -> 
         user_id="alice", ws=ws,
     )
     await service.on_chat_message(conv_id="pair-coder-pair", content="hi")
-    assert "<active_assignment" not in llm.system
+    assert '<active_assignment slug=' not in llm.system
 
 
 async def test_active_assignment_block_includes_manager_addendum_from_assignment_field() -> None:

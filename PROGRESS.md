@@ -1046,3 +1046,50 @@ See `.scratch/rework/new_summary.md` for the full log.
 
 **Test counts: 468 backend passing, 0 failures (200 pre-existing Docker errors ignored per
 `memory/project_docker_env.md`); 561 frontend passing across 38 files.**
+
+## Session 14 — Active Assignment Policy and Evidence Scope ✅
+
+### Active assignment block injection
+
+When any course assignment has been released (`release_at ≤ now`), mentor and
+mentor_standalone sessions now receive an `<active_assignment>` XML block in their
+system prompt.
+
+- `backend/src/mira/course/active_assignment_policies.py` (new): `DEFAULT_PRE_DUE_POLICY`,
+  `DEFAULT_POST_DUE_POLICY`, `render_active_assignment_block()`.
+- `chat_service._active_assignment_for_student()`: queries `list_runs()[0]` (v1 single-run
+  assumption, TODO for enrollment), finds the soonest-due released assignment, renders the
+  block. Pre-due → `<pre_due_policy>`; post-due → `<post_due_policy>`. Manager's
+  `pre_due_help_policy` / `post_due_help_policy` field feeds `<manager_addendum>`.
+- Block is injected for `mentor` and `mentor_standalone` only; student and pair-coder
+  sessions are unaffected.
+
+### Persona prompts
+
+Both `mentor_persona.md` and `mentor_standalone_persona.md` gain an **"Active
+assignments"** section. Before the due date: Socratic guidance only, never a runnable
+solution. After the due date: free discussion. `<manager_addendum>` overrides defaults.
+
+### Tiered evidence scope
+
+`Summarizer._tiered_objectives_for_exercise()` returns a `(primary, secondary)` pair:
+- Primary: objectives linked directly to the exercise.
+- Secondary: all other approved objectives from earlier or current modules in the run.
+
+`_build_learning_evidence_context()` now emits `primary_objectives`,
+`secondary_objectives`, and the merged `objectives` (for slug-validation backward compat).
+
+`extract_learning_evidence.md` adds a "Priority objectives vs broader scope" section:
+always emit `insufficient_evidence` for primary; emit secondary only when direct
+transcript evidence exists; omit otherwise.
+
+### Tests
+
+- `test_active_assignment_block.py` — 4 unit tests for the renderer
+- `test_chat_service_mentor.py` — +8 tests (pre/post-due injection, no-assignment,
+  soonest-due tie-break, student/pair-coder exclusion, addendum, behavioral)
+- `test_mentor_persona_active_assignment.py` — 6 prompt content tests
+- `test_tiered_evidence_scope.py` — 7 tests (primary/secondary scenarios, context keys)
+- `test_extract_learning_evidence_prompt.py` — 4 prompt content tests
+
+**Test counts: 725 backend passing, 2 pre-existing Docker errors (unchanged)**
