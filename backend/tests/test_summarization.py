@@ -490,3 +490,59 @@ async def test_screen_profile_llm_error_fails_open(repo: ProfileRepository) -> N
     s = Summarizer(llm=ErrorLLM(), profile_repo=repo, prompts_dir=PROMPTS_DIR)
     result = await s._screen_profile("some profile text")
     assert result is True
+
+
+# ---------------------------------------------------------------------------
+# Per-role model override via config_repo
+# ---------------------------------------------------------------------------
+
+
+async def test_summarizer_uses_config_repo_model_override(repo: ProfileRepository, conn) -> None:
+    """When summarizer_model is set in config_repo, summarize_session passes it to the LLM."""
+    from mira.storage.config_repository import ConfigRepository
+
+    config_repo = ConfigRepository(conn)
+    await config_repo.set("summarizer_model", "claude-opus-4-7")
+    llm = MockLLM([_SESSION_SUMMARY])
+    s = Summarizer(
+        llm=llm,
+        profile_repo=repo,
+        prompts_dir=PROMPTS_DIR,
+        model="constructor-fallback",
+        config_repo=config_repo,
+    )
+    await s.summarize_session(messages=_MESSAGES, persona_name="TA", session_id="alice_TA_1")
+    assert llm.calls[0]["kwargs"]["model"] == "claude-opus-4-7"
+
+
+async def test_summarizer_falls_back_to_constructor_model_without_config(repo: ProfileRepository) -> None:
+    """When no config_repo is supplied, summarize_session uses the constructor model."""
+    llm = MockLLM([_SESSION_SUMMARY])
+    s = Summarizer(
+        llm=llm,
+        profile_repo=repo,
+        prompts_dir=PROMPTS_DIR,
+        model="constructor-fallback",
+    )
+    await s.summarize_session(messages=_MESSAGES, persona_name="TA", session_id="alice_TA_1")
+    assert llm.calls[0]["kwargs"]["model"] == "constructor-fallback"
+
+
+async def test_summarizer_falls_back_when_config_key_missing(repo: ProfileRepository, conn) -> None:
+    """When config_repo lacks the summarizer_model key, fall back to constructor model."""
+    from mira.storage.config_repository import ConfigRepository
+
+    # The test conn fixture runs schema.sql but does not seed CONFIG_DEFAULTS,
+    # so summarizer_model is absent from system_config — get() returns None.
+    config_repo = ConfigRepository(conn)
+    assert await config_repo.get("summarizer_model") is None
+    llm = MockLLM([_SESSION_SUMMARY])
+    s = Summarizer(
+        llm=llm,
+        profile_repo=repo,
+        prompts_dir=PROMPTS_DIR,
+        model="constructor-fallback",
+        config_repo=config_repo,
+    )
+    await s.summarize_session(messages=_MESSAGES, persona_name="TA", session_id="alice_TA_1")
+    assert llm.calls[0]["kwargs"]["model"] == "constructor-fallback"

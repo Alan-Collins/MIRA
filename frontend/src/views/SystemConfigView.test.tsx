@@ -92,6 +92,27 @@ describe('SystemConfigView — config loading', () => {
     expect(screen.queryByText(/pair_coder_model/i)).not.toBeInTheDocument();
   });
 
+  it('does not render pipeline model fields (summarizer_model, objective_extraction_model, material_indexing_model)', async () => {
+    const configWithPipelineModels = {
+      config: {
+        ...CONFIG_RESPONSE.config,
+        summarizer_model: 'claude-sonnet-4-6',
+        objective_extraction_model: 'claude-sonnet-4-6',
+        material_indexing_model: 'claude-sonnet-4-6',
+      },
+    };
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/manager/config') return makeResponse(configWithPipelineModels);
+      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+      return makeResponse({});
+    });
+    await renderView();
+    await waitForMentorPersonalityField();
+    expect(screen.queryByText(/summarizer_model/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/objective_extraction_model/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/material_indexing_model/i)).not.toBeInTheDocument();
+  });
+
   it('does not render mentor_tool_use_cap field', async () => {
     const configWithCap = {
       config: {

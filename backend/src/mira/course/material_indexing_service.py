@@ -17,6 +17,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, ValidationError
+from typing import TYPE_CHECKING
 
 from ..llm.anthropic_client import AnthropicClient
 from ..personas.prompt_loader import PromptLoader
@@ -27,6 +28,11 @@ from ..storage.course_repository import (
     ObjectiveMaterialSummary,
 )
 from ..storage.pipeline_audit_repository import PipelineAuditRepository
+
+if TYPE_CHECKING:
+    from ..storage.config_repository import ConfigRepository
+
+_MODEL_CONFIG_KEY = "material_indexing_model"
 
 
 PIPELINE_NAME = "course_material_indexing"
@@ -95,12 +101,21 @@ class MaterialIndexingService:
         audit_repo: PipelineAuditRepository,
         prompt_loader: PromptLoader,
         model: str | None = None,
+        config_repo: "ConfigRepository | None" = None,
     ) -> None:
         self._llm = llm
         self._course_repo = course_repo
         self._audit_repo = audit_repo
         self._prompts = prompt_loader
         self._model = model
+        self._config_repo = config_repo
+
+    async def _resolve_model(self) -> str | None:
+        if self._config_repo is not None:
+            value = await self._config_repo.get(_MODEL_CONFIG_KEY)
+            if value:
+                return value
+        return self._model
 
     # -- Public entry points ------------------------------------------------
 
@@ -274,6 +289,7 @@ class MaterialIndexingService:
             "material_slugs": [m.slug for m in materials],
         }
         started = perf_counter()
+        model = await self._resolve_model()
         raw_output: str | None = None
         parsed_output: dict[str, Any] | None = None
         materials_by_slug = {m.slug: m for m in materials}
@@ -285,6 +301,7 @@ class MaterialIndexingService:
                 output_config=MATERIAL_INDEXING_OUTPUT_CONFIG,
                 max_tokens=_MAX_TOKENS,
                 label=PIPELINE_NAME,
+                model=model,
             )
             parsed_output = json.loads(raw_output.strip())
             parsed_model = IndexedObjective.model_validate(parsed_output)
@@ -300,6 +317,7 @@ class MaterialIndexingService:
                 parsed_output=parsed_output,
                 validation_error=f"validation failed: {exc}",
                 duration_ms=self._duration_ms(started),
+                model=model,
             )
             raise ValueError("Material indexing validation failed") from exc
         except Exception as exc:
@@ -314,6 +332,7 @@ class MaterialIndexingService:
                 parsed_output=parsed_output,
                 validation_error=str(exc),
                 duration_ms=self._duration_ms(started),
+                model=model,
             )
             raise
 
@@ -344,6 +363,7 @@ class MaterialIndexingService:
             parsed_output=parsed_output,
             validation_error=validation_error,
             duration_ms=self._duration_ms(started),
+            model=model,
         )
 
         criteria_by_position = {c.position: c for c in criteria}
@@ -388,13 +408,14 @@ class MaterialIndexingService:
         parsed_output: dict[str, Any] | None,
         validation_error: str | None,
         duration_ms: int,
+        model: str | None = None,
     ):
         return await self._audit_repo.create_log(
             audit_uid=f"aud_{uuid4().hex}",
             pipeline_name=PIPELINE_NAME,
             entity_type="course_objective",
             entity_id=f"{run_slug}/{module_slug}/{objective_slug}",
-            model=self._model,
+            model=model if model is not None else self._model,
             label=PIPELINE_NAME,
             rendered_prompt=rendered_prompt,
             input_json=input_json,

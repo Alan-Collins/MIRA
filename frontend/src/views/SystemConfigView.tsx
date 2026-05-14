@@ -34,6 +34,9 @@ const HIDDEN_KEYS = new Set([
   'student_model',
   'mentor_model',
   'pair_coder_model',
+  'summarizer_model',
+  'objective_extraction_model',
+  'material_indexing_model',
   'mentor_tool_use_cap',
 ]);
 

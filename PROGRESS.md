@@ -1128,3 +1128,50 @@ first render so there is no flash of the default theme on page load.
 - `frontend/src/styles/settings.css`: theme grid, swatch, and tag styles.
 
 **Test counts: 567 frontend passing (no regressions)**
+
+## Default to Sonnet across roles + per-role pipeline override
+
+**Why:** Haiku 4.5 was drifting on persona maintenance and code-state tracking past ~15-20
+turns in role-play sessions. Switching the conversation personas and the multi-step pipeline
+workers (summarizer, objective extraction, material indexing) to Sonnet 4.6 stabilises long
+sessions; screening calls (cheap classification) stay on Haiku.
+
+**Defaults**
+- `backend/src/mira/config.py` — `MIRA_MODEL` default flipped from `claude-haiku-4-5`
+  to `claude-sonnet-4-6`.
+- `backend/src/mira/storage/config_repository.py` — `CONFIG_DEFAULTS` switched
+  `student_model` / `mentor_model` / `pair_coder_model` to `claude-sonnet-4-6`; added
+  `summarizer_model`, `objective_extraction_model`, `material_indexing_model` (all Sonnet).
+
+**Pipeline-worker per-role override (new)**
+- `Summarizer`, `ObjectiveExtractionService`, `MaterialIndexingService` now accept
+  `config_repo` in their constructors and resolve their model at call time via a private
+  `_resolve_model()` helper that reads the role's config key, falling back to the
+  constructor `model` (and ultimately the `AnthropicClient` default).
+- Each LLM `complete()` call site now passes `model=` explicitly; audit log entries record
+  the resolved model rather than always `self._model`.
+- `backend/src/mira/server.py` wires `config_repo` to all three pipeline services in
+  `lifespan`.
+
+**Hardcoded Haiku (intentional, kept)**
+- `backend/src/mira/personas/profile_screener.py` (used by `Summarizer._screen_profile`)
+  and `backend/src/mira/exercise/service.py::screen_exercise_content` keep
+  `claude-haiku-4-5-20251001` — these are fast safety screens, not user-facing reasoning.
+
+**Frontend**
+- `frontend/src/views/SystemConfigView.tsx` — added the three new pipeline model keys to
+  `HIDDEN_KEYS` so they stay DB-/API-only (consistent with existing persona model keys).
+
+**Tests added (TDD)**
+- `tests/test_config_repository.py` — explicit assertions on Sonnet defaults for personas
+  and the three new pipeline keys.
+- `tests/test_summarization.py` — `summarize_session` uses `summarizer_model` override
+  when set in `config_repo`; falls back to constructor model when no `config_repo` is
+  supplied or the key is absent.
+- `tests/test_objective_extraction_service.py` — same pattern for
+  `objective_extraction_model`; verifies audit log records the resolved model.
+- `tests/test_material_indexing_service.py` — same pattern for `material_indexing_model`.
+- `frontend/src/views/SystemConfigView.test.tsx` — verifies the three new pipeline model
+  keys are hidden from the manager UI.
+
+**Test counts: 782 backend passing, 568 frontend passing (no regressions)**

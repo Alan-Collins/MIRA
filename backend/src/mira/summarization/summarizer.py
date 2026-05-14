@@ -28,6 +28,9 @@ from pydantic import BaseModel, Field, ValidationError
 
 if TYPE_CHECKING:
     from mira.manager.profile_service import ManagerProfileService
+    from mira.storage.config_repository import ConfigRepository
+
+_MODEL_CONFIG_KEY = "summarizer_model"
 
 logger = logging.getLogger(__name__)
 
@@ -263,6 +266,7 @@ class Summarizer:
         course_repo: CourseRepository | None = None,
         audit_repo: PipelineAuditRepository | None = None,
         model: str | None = None,
+        config_repo: "ConfigRepository | None" = None,
     ) -> None:
         self._llm = llm
         self._profile_repo = profile_repo
@@ -273,7 +277,15 @@ class Summarizer:
         self._course_repo = course_repo
         self._audit_repo = audit_repo
         self._model = model
+        self._config_repo = config_repo
         self._loader = PromptLoader(prompts_dir)
+
+    async def _resolve_model(self) -> str | None:
+        if self._config_repo is not None:
+            value = await self._config_repo.get(_MODEL_CONFIG_KEY)
+            if value:
+                return value
+        return self._model
 
     # ------------------------------------------------------------------
     # Public API
@@ -348,6 +360,7 @@ class Summarizer:
             "extract_learning_evidence",
             input_json=json.dumps(input_json, indent=2, sort_keys=True),
         )
+        model = await self._resolve_model()
         raw_output: str | None = None
         parsed_output: dict | None = None
         try:
@@ -357,6 +370,7 @@ class Summarizer:
                 output_config=LEARNING_EVIDENCE_OUTPUT_CONFIG,
                 max_tokens=_EVIDENCE_EXTRACTION_MAX_TOKENS,
                 label=LEARNING_EVIDENCE_PIPELINE_NAME,
+                model=model,
             )
             parsed_output = json.loads(raw_output.strip())
             extracted = ExtractedLearningEvidence.model_validate(parsed_output)
@@ -373,6 +387,7 @@ class Summarizer:
                 parsed_output=parsed_output,
                 validation_error=f"validation failed: {exc}",
                 duration_ms=self._duration_ms(started),
+                model=model,
             )
             raise ValueError("Learning evidence extraction validation failed") from exc
         except Exception as exc:
@@ -386,6 +401,7 @@ class Summarizer:
                 parsed_output=parsed_output,
                 validation_error=str(exc),
                 duration_ms=self._duration_ms(started),
+                model=model,
             )
             raise
 
@@ -399,6 +415,7 @@ class Summarizer:
             parsed_output=parsed_output,
             validation_error=None,
             duration_ms=self._duration_ms(started),
+            model=model,
         )
         return extracted, audit
 
@@ -543,6 +560,7 @@ class Summarizer:
             messages=[{"role": "user", "content": _USER_TURN}],
             max_tokens=_SUMMARIZE_MAX_TOKENS,
             label="summarizer",
+            model=await self._resolve_model(),
         )
 
     async def merge_persona_profile(
@@ -570,6 +588,7 @@ class Summarizer:
             messages=[{"role": "user", "content": _USER_TURN}],
             max_tokens=_MERGE_MAX_TOKENS,
             label="merge_persona",
+            model=await self._resolve_model(),
         )
 
     async def merge_unified_profile(self, *, persona_profiles: dict[str, str]) -> str:
@@ -585,6 +604,7 @@ class Summarizer:
             messages=[{"role": "user", "content": _USER_TURN}],
             max_tokens=_MERGE_MAX_TOKENS,
             label="merge_unified",
+            model=await self._resolve_model(),
         )
 
     async def _screen_profile(self, profile_text: str) -> bool:
@@ -731,6 +751,7 @@ class Summarizer:
             output_config=self._manager_analytics_output_config(conv_id),
             max_tokens=_MANAGER_ANALYTICS_MAX_TOKENS,
             label="manager_analytics",
+            model=await self._resolve_model(),
         )
         return json.loads(response.strip())
 
@@ -1025,6 +1046,7 @@ class Summarizer:
         parsed_output: dict | None,
         validation_error: str | None,
         duration_ms: int,
+        model: str | None = None,
     ):
         if self._audit_repo is None:
             return None
@@ -1035,7 +1057,7 @@ class Summarizer:
             entity_id=conv_id,
             conv_id=conv_id,
             user_id=user_id,
-            model=self._model,
+            model=model if model is not None else self._model,
             label=LEARNING_EVIDENCE_PIPELINE_NAME,
             rendered_prompt=rendered_prompt,
             input_json=input_json,

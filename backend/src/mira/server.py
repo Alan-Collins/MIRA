@@ -104,6 +104,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         audit_repo=pipeline_audit_repo,
         prompt_loader=PromptLoader(settings.prompts_dir),
         model=settings.model,
+        config_repo=config_repo,
     )
     material_indexing_service = MaterialIndexingService(
         llm=llm,
@@ -111,6 +112,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         audit_repo=pipeline_audit_repo,
         prompt_loader=PromptLoader(settings.prompts_dir),
         model=settings.model,
+        config_repo=config_repo,
     )
     summarizer = Summarizer(
         llm=llm,
@@ -123,6 +125,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         course_repo=course_repo,
         audit_repo=pipeline_audit_repo,
         model=settings.model,
+        config_repo=config_repo,
     )
 
     try:

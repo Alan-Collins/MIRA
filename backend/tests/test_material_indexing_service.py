@@ -159,6 +159,58 @@ def _service(
     )
 
 
+async def test_index_module_uses_config_repo_model_override(
+    sqlite_repo: SqliteRepository,
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    """When material_indexing_model is set in config_repo, the LLM call uses it."""
+    from mira.storage.config_repository import ConfigRepository
+
+    config_repo = ConfigRepository(sqlite_repo._conn)
+    await config_repo.set("material_indexing_model", "claude-opus-4-7")
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=1
+    )
+    response = json.dumps(_summary_payload(objective_slug=objectives[0].slug))
+    llm = FakeLLM([response])
+    service = MaterialIndexingService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        model="constructor-fallback",
+        config_repo=config_repo,
+    )
+
+    await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
+
+    assert llm.calls[0]["kwargs"]["model"] == "claude-opus-4-7"
+
+
+async def test_index_module_falls_back_to_constructor_model_without_config(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    """When no config_repo is supplied, the LLM call uses the constructor model."""
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=1
+    )
+    response = json.dumps(_summary_payload(objective_slug=objectives[0].slug))
+    llm = FakeLLM([response])
+    service = MaterialIndexingService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        model="constructor-fallback",
+    )
+
+    await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
+
+    assert llm.calls[0]["kwargs"]["model"] == "constructor-fallback"
+
+
 async def test_index_module_runs_per_objective(
     course_repo: CourseRepository,
     audit_repo: PipelineAuditRepository,

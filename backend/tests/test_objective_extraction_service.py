@@ -168,6 +168,54 @@ async def test_invalid_output_writes_failed_audit(
     assert await course_repo.list_objective_candidates(course_run_id=1) == []
 
 
+async def test_extraction_uses_config_repo_model_override(
+    sqlite_repo: SqliteRepository,
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    """When objective_extraction_model is set in config_repo, the LLM call uses it."""
+    from mira.storage.config_repository import ConfigRepository
+
+    config_repo = ConfigRepository(sqlite_repo._conn)
+    await config_repo.set("objective_extraction_model", "claude-opus-4-7")
+    await _seed_module(course_repo)
+    llm = FakeLLM(_valid_response())
+    service = ObjectiveExtractionService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        model="constructor-fallback",
+        config_repo=config_repo,
+    )
+
+    await service.extract_for_module(course_run_slug="cs1-spring", module_slug="week-03")
+
+    assert llm.calls[0]["kwargs"]["model"] == "claude-opus-4-7"
+    logs = await audit_repo.list_logs(pipeline_name="course_objective_extraction")
+    assert logs[0].model == "claude-opus-4-7"
+
+
+async def test_extraction_falls_back_to_constructor_model_without_config(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    """When no config_repo is supplied, the LLM call uses the constructor model."""
+    await _seed_module(course_repo)
+    llm = FakeLLM(_valid_response())
+    service = ObjectiveExtractionService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        model="constructor-fallback",
+    )
+
+    await service.extract_for_module(course_run_slug="cs1-spring", module_slug="week-03")
+
+    assert llm.calls[0]["kwargs"]["model"] == "constructor-fallback"
+
+
 async def test_llm_exception_writes_failed_audit(
     course_repo: CourseRepository,
     audit_repo: PipelineAuditRepository,

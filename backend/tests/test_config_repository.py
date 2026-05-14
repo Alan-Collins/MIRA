@@ -68,6 +68,20 @@ async def test_set_then_list_reflects_change(repo: ConfigRepository):
     assert all_config["mentor_model"] == "claude-sonnet-4-6"
 
 
+async def test_persona_model_defaults_are_sonnet(repo: ConfigRepository):
+    """Conversation personas must default to Sonnet for reliable persona maintenance over long sessions."""
+    assert await repo.get("student_model") == "claude-sonnet-4-6"
+    assert await repo.get("pair_coder_model") == "claude-sonnet-4-6"
+    assert await repo.get("mentor_model") == "claude-sonnet-4-6"
+
+
+async def test_pipeline_worker_model_defaults_exist_and_are_sonnet(repo: ConfigRepository):
+    """Pipeline workers (summarizer, extraction, indexing) must be runtime-overridable via config keys."""
+    assert await repo.get("summarizer_model") == "claude-sonnet-4-6"
+    assert await repo.get("objective_extraction_model") == "claude-sonnet-4-6"
+    assert await repo.get("material_indexing_model") == "claude-sonnet-4-6"
+
+
 async def test_defaults_not_overwritten_on_reconnect(tmp_path: Path):
     r = SqliteRepository(tmp_path / "t.sqlite")
     await r.connect()
