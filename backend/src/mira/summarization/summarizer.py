@@ -772,7 +772,7 @@ class Summarizer:
             if self._evidence_repo is not None
             else []
         )
-        objectives = await self._objectives_for_exercise(exercise)
+        primary, secondary = await self._tiered_objectives_for_exercise(exercise)
         course_materials = []
         course_run = None
         module = None
@@ -791,6 +791,7 @@ class Summarizer:
                 for material in materials
                 if exercise.module_id is None or material.module_id == exercise.module_id
             ]
+        all_objectives = {**primary, **secondary}
         return {
             "conv_id": conv_id,
             "user_id": user_id,
@@ -801,7 +802,9 @@ class Summarizer:
             "transcript": self._format_transcript(messages),
             "exercise": self._exercise_context(exercise),
             "ta_topics": Summarizer._decode_json_array(exercise.ta_topics_json) if exercise is not None else [],
-            "objectives": [self._objective_context(objective, exercise) for objective in objectives.values()],
+            "primary_objectives": [self._objective_context(o, exercise) for o in primary.values()],
+            "secondary_objectives": [self._objective_context(o, exercise) for o in secondary.values()],
+            "objectives": [self._objective_context(o, exercise) for o in all_objectives.values()],
             "completion_criteria": exercise.completion_criteria if exercise is not None else None,
             "code_snapshot": {
                 "language": snapshot[0],
@@ -825,18 +828,38 @@ class Summarizer:
             return None
         return row[0], row[1]
 
-    async def _objectives_for_exercise(self, exercise) -> dict[str, object]:
+    async def _tiered_objectives_for_exercise(
+        self, exercise
+    ) -> tuple[dict[str, object], dict[str, object]]:
+        """Return (primary_by_slug, secondary_by_slug).
+
+        Primary: approved objectives directly linked to the exercise.
+        Secondary: all other approved objectives from earlier or current modules
+                   in the same course run (excluded when exercise has no module_id).
+        """
         if self._course_repo is None or exercise is None or exercise.course_run_id is None:
-            return {}
-        slugs = self._decode_json_list(exercise.objective_ids_json)
-        if not slugs:
-            return {}
-        result = {}
-        for slug in slugs:
-            objective = await self._course_repo.get_objective_by_slug(exercise.course_run_id, slug)
-            if objective is not None:
-                result[slug] = objective
-        return result
+            return {}, {}
+        all_objectives = await self._course_repo.list_objectives(exercise.course_run_id)
+        approved = [o for o in all_objectives if o.status == "approved"]
+        primary_slugs = set(self._decode_json_list(exercise.objective_ids_json))
+        primary = {o.slug: o for o in approved if o.slug in primary_slugs}
+        if exercise.module_id is None:
+            return primary, {}
+        current_module = await self._course_repo.get_module(exercise.module_id)
+        if current_module is None:
+            return primary, {}
+        secondary: dict[str, object] = {}
+        for obj in approved:
+            if obj.slug in primary_slugs or obj.module_id is None:
+                continue
+            obj_module = await self._course_repo.get_module(obj.module_id)
+            if obj_module is not None and obj_module.position <= current_module.position:
+                secondary[obj.slug] = obj
+        return primary, secondary
+
+    async def _objectives_for_exercise(self, exercise) -> dict[str, object]:
+        primary, secondary = await self._tiered_objectives_for_exercise(exercise)
+        return {**primary, **secondary}
 
     @staticmethod
     def _exercise_context(exercise) -> dict | None:

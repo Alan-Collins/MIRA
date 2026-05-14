@@ -14,8 +14,23 @@ Attribution rules:
   they are not proof of conceptual mastery without HUMAN USER reasoning or uptake.
 - Prefer `insufficient_evidence` over guessing.
 
-Objective evidence:
-- Extract evidence only for the approved objectives listed in the context.
+## Priority objectives vs broader scope
+
+You will receive two objective lists:
+
+- `primary_objectives` — the objectives this exercise was designed to assess. Focus your
+  evidence extraction here. Score every primary objective you can with at least an
+  `insufficient_evidence` status if the transcript does not speak to it.
+- `secondary_objectives` — other approved objectives from earlier or current modules in
+  the same course run. Score these **only if the transcript shows direct, observed evidence**
+  of the student demonstrating mastery, partial understanding, or a misconception about them.
+  Do not speculate or infer. Do not produce an `insufficient_evidence` event for secondary
+  objectives — omit them entirely if the transcript does not directly engage with them.
+
+## Objective evidence
+
+- Extract evidence only for the approved objectives listed in the context (both primary and
+  secondary combined).
 - Use the exact `objective_slug` from the context.
 - Allowed statuses are `mastered`, `partial`, `misconception`, `struggling`, `not_observed`, and
   `insufficient_evidence`.
