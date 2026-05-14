@@ -1093,3 +1093,38 @@ transcript evidence exists; omit otherwise.
 - `test_extract_learning_evidence_prompt.py` — 4 prompt content tests
 
 **Test counts: 725 backend passing, 2 pre-existing Docker errors (unchanged)**
+
+## Theme system ✅
+
+User-selectable themes in Settings → Appearance. Clicking a theme applies it immediately
+(live preview, no Save button). Choice is persisted in localStorage and applied before
+first render so there is no flash of the default theme on page load.
+
+### Themes
+
+| ID | Name | Mode | Tags |
+|---|---|---|---|
+| `carbon` | Carbon | dark | — |
+| `slate` | Slate | dark | — |
+| `ember` | Ember | dark | warm |
+| `obsidian` | Obsidian | dark | high contrast |
+| `daylight` | Daylight | light | — |
+| `parchment` | Parchment | light | warm |
+| `studio` | Studio | light | minimal |
+| `chalk` | Chalk | light | high contrast |
+
+### Implementation
+
+- `frontend/src/lib/theme.ts` (new): `THEMES` array, `ThemeId` type, `getSavedTheme()`,
+  `initTheme()` (read + apply, no write), `applyTheme()` (apply + persist).
+- `frontend/src/styles/tokens.css`: added `--user-text` to `:root` (was hardcoded in
+  `chat.css`); added 7 `html[data-theme="x"]` override blocks — each block only sets
+  the tokens that differ from Carbon.
+- `frontend/src/styles/chat.css`: `.msg-row.user .msg-bubble` now uses `var(--user-text)`
+  instead of the hardcoded `#cce0ff` that would have been invisible in light themes.
+- `frontend/src/main.tsx`: calls `initTheme()` before `createRoot().render()`.
+- `frontend/src/views/SettingsView.tsx`: added `AppearanceSection` component and an
+  "Appearance" entry in the sidebar nav.
+- `frontend/src/styles/settings.css`: theme grid, swatch, and tag styles.
+
+**Test counts: 567 frontend passing (no regressions)**

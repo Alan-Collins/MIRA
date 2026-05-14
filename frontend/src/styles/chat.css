@@ -62,7 +62,7 @@
   background: var(--user-bubble);
   border: 1px solid var(--user-border);
   border-bottom-right-radius: 3px;
-  color: #cce0ff;
+  color: var(--user-text);
 }
 
 .msg-row.peer .msg-bubble {

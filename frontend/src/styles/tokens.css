@@ -22,4 +22,179 @@
   --radius:       10px;
   --font-code:    'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
   --font-ui:      'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+  /* user-text is not derivable from other tokens — chat.css uses it directly */
+  --user-text:    #cce0ff;
+}
+
+/* ─── Theme overrides ───────────────────────────────────────────────────── */
+/* Each block only sets tokens that differ from the Carbon default above.    */
+
+html[data-theme="slate"] {
+  --bg:           #1e2030;
+  --surface:      #24273a;
+  --surface2:     #1e2030;
+  --border:       #363a4f;
+  --border-hi:    #8aadf455;
+  --text:         #cad3f5;
+  --text-muted:   #8087a2;
+  --accent:       #8aadf4;
+  --accent-glow:  #8aadf422;
+  --user-bubble:  #1a2f50;
+  --user-border:  #8aadf4;
+  --user-text:    #b5d4fb;
+  --peer-bubble:  #1e3328;
+  --peer-border:  #a6da95;
+  --peer-text:    #a6da95;
+  --add-bg:       #1e3328;
+  --add-text:     #a6da95;
+  --del-bg:       #3a1e2a;
+  --del-text:     #ed8796;
+  --btn-bg:       #363a4f;
+  --btn-hover:    #494d64;
+}
+
+html[data-theme="ember"] {
+  --bg:           #130e08;
+  --surface:      #1e1610;
+  --surface2:     #261e14;
+  --border:       #3d2e1e;
+  --border-hi:    #c44a2844;
+  --text:         #f0e0cc;
+  --text-muted:   #9c7a55;
+  --accent:       #c44a28;
+  --accent-glow:  #c44a2820;
+  --user-bubble:  #2a1408;
+  --user-border:  #c44a28;
+  --user-text:    #f0b090;
+  --peer-bubble:  #101a0a;
+  --peer-border:  #5a9e40;
+  --peer-text:    #90cc70;
+  --add-bg:       #101a0a;
+  --add-text:     #90cc70;
+  --del-bg:       #2a0e08;
+  --del-text:     #e07060;
+  --btn-bg:       #261e14;
+  --btn-hover:    #33261a;
+}
+
+html[data-theme="obsidian"] {
+  --bg:           #000000;
+  --surface:      #0d0d0d;
+  --surface2:     #1a1a1a;
+  --border:       #444444;
+  --border-hi:    #00d9ff;
+  --text:         #ffffff;
+  --text-muted:   #c8c8c8;
+  --accent:       #00d9ff;
+  --accent-glow:  #00d9ff22;
+  --user-bubble:  #001f2e;
+  --user-border:  #00d9ff;
+  --user-text:    #99eeff;
+  --peer-bubble:  #001a0a;
+  --peer-border:  #00ff7f;
+  --peer-text:    #99ffcc;
+  --add-bg:       #001a0a;
+  --add-text:     #00ff7f;
+  --del-bg:       #2e0000;
+  --del-text:     #ff6666;
+  --btn-bg:       #1a1a1a;
+  --btn-hover:    #2a2a2a;
+  --radius:       8px;
+}
+
+html[data-theme="daylight"] {
+  --bg:           #f6f8fa;
+  --surface:      #ffffff;
+  --surface2:     #eef1f4;
+  --border:       #d0d7de;
+  --border-hi:    #0969da33;
+  --text:         #1f2328;
+  --text-muted:   #636c76;
+  --accent:       #0969da;
+  --accent-glow:  #0969da1a;
+  --user-bubble:  #dbeafe;
+  --user-border:  #3b82f6;
+  --user-text:    #1e3a6e;
+  --peer-bubble:  #dcfce7;
+  --peer-border:  #16a34a;
+  --peer-text:    #14532d;
+  --add-bg:       #e6ffed;
+  --add-text:     #116329;
+  --del-bg:       #ffebe9;
+  --del-text:     #82071e;
+  --btn-bg:       #f3f4f6;
+  --btn-hover:    #e5e7eb;
+}
+
+html[data-theme="parchment"] {
+  --bg:           #fdf6ef;
+  --surface:      #ffffff;
+  --surface2:     #f5e8d8;
+  --border:       #e0c9b4;
+  --border-hi:    #c1692233;
+  --text:         #2c1a0e;
+  --text-muted:   #9b7155;
+  --accent:       #c16922;
+  --accent-glow:  #c1692218;
+  --user-bubble:  #fff3e6;
+  --user-border:  #c16922;
+  --user-text:    #7a3a06;
+  --peer-bubble:  #f0fbf2;
+  --peer-border:  #2d9e57;
+  --peer-text:    #1a5c32;
+  --add-bg:       #e8f8ed;
+  --add-text:     #1a5c32;
+  --del-bg:       #fdecea;
+  --del-text:     #941b14;
+  --btn-bg:       #f5e8d8;
+  --btn-hover:    #ecd8c3;
+}
+
+html[data-theme="studio"] {
+  --bg:           #ffffff;
+  --surface:      #ffffff;
+  --surface2:     #f7f7f8;
+  --border:       #e8e8e8;
+  --border-hi:    #6366f133;
+  --text:         #111111;
+  --text-muted:   #888888;
+  --accent:       #6366f1;
+  --accent-glow:  #6366f114;
+  --user-bubble:  #ede9ff;
+  --user-border:  #a5b4fc;
+  --user-text:    #3730a3;
+  --peer-bubble:  #f0fdf4;
+  --peer-border:  #86efac;
+  --peer-text:    #166534;
+  --add-bg:       #f0fdf4;
+  --add-text:     #166534;
+  --del-bg:       #fff1f2;
+  --del-text:     #9f1239;
+  --btn-bg:       #f7f7f8;
+  --btn-hover:    #ededef;
+}
+
+html[data-theme="chalk"] {
+  --bg:           #ffffff;
+  --surface:      #ffffff;
+  --surface2:     #f0f0f0;
+  --border:       #767676;
+  --border-hi:    #0044cc;
+  --text:         #000000;
+  --text-muted:   #2a2a2a;
+  --accent:       #0044cc;
+  --accent-glow:  #0044cc18;
+  --user-bubble:  #cce0ff;
+  --user-border:  #0044cc;
+  --user-text:    #001f66;
+  --peer-bubble:  #c8f0d4;
+  --peer-border:  #006620;
+  --peer-text:    #003610;
+  --add-bg:       #c8f0d4;
+  --add-text:     #003610;
+  --del-bg:       #ffe0e0;
+  --del-text:     #8b0000;
+  --btn-bg:       #e0e0e0;
+  --btn-hover:    #c8c8c8;
+  --radius:       6px;
 }

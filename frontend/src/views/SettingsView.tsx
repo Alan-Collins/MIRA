@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { getToken, getUserRole, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
+import { THEMES, type ThemeId, getSavedTheme, applyTheme } from '../lib/theme';
 
-type Category = 'account' | 'data';
+type Category = 'account' | 'appearance' | 'data';
 
 const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'account', label: 'Account' },
+  { id: 'appearance', label: 'Appearance' },
   { id: 'data', label: 'Data' },
 ];
 
@@ -260,6 +262,51 @@ function ExportSection() {
   );
 }
 
+function AppearanceSection() {
+  const [activeTheme, setActiveTheme] = useState<ThemeId>(() => getSavedTheme());
+
+  function handleSelect(id: ThemeId) {
+    setActiveTheme(id);
+    applyTheme(id);
+  }
+
+  return (
+    <div className="appearance-section">
+      <h2 className="settings-section-title">Theme</h2>
+      <div className="theme-grid">
+        {THEMES.map((theme) => (
+          <button
+            key={theme.id}
+            type="button"
+            className={`theme-card${activeTheme === theme.id ? ' theme-card--active' : ''}`}
+            onClick={() => handleSelect(theme.id)}
+            aria-pressed={activeTheme === theme.id}
+          >
+            <div className="theme-swatch" style={{ background: theme.swatch.bg }}>
+              <span className="theme-swatch__label" style={{ color: theme.swatch.text }}>
+                Aa
+              </span>
+              <div className="theme-swatch__accent-bar" style={{ background: theme.swatch.accent }} />
+            </div>
+            <div className="theme-card__info">
+              <span className="theme-card__name">{theme.name}</span>
+              <div className="theme-card__tags">
+                <span className={`theme-tag theme-tag--${theme.mode}`}>{theme.mode}</span>
+                {theme.tags.map((tag) => (
+                  <span key={tag} className="theme-tag">{tag}</span>
+                ))}
+              </div>
+            </div>
+            {activeTheme === theme.id && (
+              <span className="theme-card__check" aria-hidden="true">✓</span>
+            )}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function SettingsView() {
   const [activeCategory, setActiveCategory] = useState<Category>('account');
   const role = getUserRole();
@@ -295,6 +342,7 @@ export function SettingsView() {
               <ChangePasswordForm />
             </>
           )}
+          {activeCategory === 'appearance' && <AppearanceSection />}
           {activeCategory === 'data' && <ExportSection />}
         </main>
       </div>
