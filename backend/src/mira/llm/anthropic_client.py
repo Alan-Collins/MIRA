@@ -70,16 +70,33 @@ class AnthropicClient:
         except ValueError:
             return default
 
+    async def _get_config_float(self, key: str, default: float) -> float:
+        if self._config_repo is None:
+            return default
+        val = await self._config_repo.get(key)
+        if val is None:
+            return default
+        try:
+            return float(val)
+        except ValueError:
+            return default
+
     # ---- Usage helpers (Layer C) -------------------------------------------
 
     async def _is_over_cap(self, user_id: int) -> bool:
         if self._usage_repo is None:
             return False
         today = datetime.now(timezone.utc).date().isoformat()
-        inp, out = await self._usage_repo.get_usage(user_id, today)
+        cache_read_weight = await self._get_config_float("cap_cache_read_weight", 0.10)
+        cache_creation_weight = await self._get_config_float("cap_cache_creation_weight", 1.25)
+        effective_input, out = await self._usage_repo.get_effective_input_usage(
+            user_id, today,
+            cache_read_weight=cache_read_weight,
+            cache_creation_weight=cache_creation_weight,
+        )
         input_cap = await self._get_config_int("daily_input_token_cap", 200_000)
         output_cap = await self._get_config_int("daily_output_token_cap", 50_000)
-        return inp >= input_cap or out >= output_cap
+        return effective_input >= input_cap or out >= output_cap
 
     async def _record_usage(self, user_id: int | None, response: object, label: str = "") -> None:
         usage = response.usage  # type: ignore[attr-defined]

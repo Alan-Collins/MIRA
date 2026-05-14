@@ -219,6 +219,7 @@ async def test_complete_logs_call_with_label(caplog):
     fake_repo = AsyncMock()
     fake_repo.increment_usage = AsyncMock()
     fake_repo.get_usage = AsyncMock(return_value=(0, 0))
+    fake_repo.get_effective_input_usage = AsyncMock(return_value=(0, 0))
 
     fake_response = MagicMock()
     fake_response.content = [MagicMock(type="text", text="hello")]
