@@ -6,8 +6,10 @@ import pytest
 
 from mira.learning.state_service import LearningStateService
 from mira.storage.course_repository import CourseRepository
-from mira.storage.evidence_repository import EvidenceRepository
+from mira.storage.evidence_repository import EvidenceRepository, LearningEvidenceEvent
 from mira.storage.sqlite import SqliteRepository
+
+_SOURCE_JSON_UNSET = object()
 
 
 @pytest.fixture
@@ -78,6 +80,204 @@ async def _event(
         interpretation=f"interpreted as {status}",
         confidence="high",
     )
+
+
+def _learning_event(
+    *,
+    event_id: int,
+    status: str,
+    source_json=_SOURCE_JSON_UNSET,
+    created_at: str = "2026-01-01T00:00:00",
+) -> LearningEvidenceEvent:
+    return LearningEvidenceEvent(
+        id=event_id,
+        event_uid=f"ev{event_id}",
+        user_id="alice",
+        course_run_id=1,
+        objective_id=10,
+        exercise_id=None,
+        conv_id=f"mentor-{event_id}",
+        session_id="s1",
+        status=status,
+        evidence_kind="student_statement",
+        evidence_excerpt=f"evidence {status}",
+        interpretation=f"interpreted as {status}",
+        confidence="medium",
+        source_json={} if source_json is _SOURCE_JSON_UNSET else source_json,
+        created_at=created_at,
+    )
+
+
+async def test_popup_mastered_caps_at_partial(service: LearningStateService) -> None:
+    """A single mastered event tagged mentor_popup yields current_status='partial'."""
+    events = [
+        _learning_event(
+            event_id=1,
+            status="mastered",
+            source_json={"assistance_context": "mentor_popup"},
+        ),
+    ]
+
+    derived = service.derive_objective(
+        user_id="alice",
+        course_run_id=1,
+        objective_id=10,
+        events=events,
+    )
+
+    assert derived.current_status == "partial"
+
+
+async def test_unassisted_mastered_after_popup_assisted_promotes(
+    service: LearningStateService,
+) -> None:
+    events = [
+        _learning_event(
+            event_id=1,
+            status="mastered",
+            source_json={"assistance_context": "mentor_popup"},
+            created_at="2026-01-01T00:00:00",
+        ),
+        _learning_event(
+            event_id=2,
+            status="mastered",
+            source_json={},
+            created_at="2026-01-02T00:00:00",
+        ),
+    ]
+
+    derived = service.derive_objective(
+        user_id="alice",
+        course_run_id=1,
+        objective_id=10,
+        events=events,
+    )
+
+    assert derived.current_status == "mastered"
+    assert derived.mastered_at == "2026-01-02T00:00:00"
+
+
+async def test_popup_assisted_mastered_does_not_downgrade_already_mastered(
+    service: LearningStateService,
+) -> None:
+    events = [
+        _learning_event(
+            event_id=1,
+            status="mastered",
+            source_json={},
+            created_at="2026-01-01T00:00:00",
+        ),
+        _learning_event(
+            event_id=2,
+            status="mastered",
+            source_json={"assistance_context": "mentor_popup"},
+            created_at="2026-01-02T00:00:00",
+        ),
+    ]
+
+    derived = service.derive_objective(
+        user_id="alice",
+        course_run_id=1,
+        objective_id=10,
+        events=events,
+    )
+
+    assert derived.current_status == "mastered"
+    assert derived.mastered_at == "2026-01-01T00:00:00"
+
+
+async def test_popup_assisted_misconception_downgrades_from_mastered(
+    service: LearningStateService,
+) -> None:
+    events = [
+        _learning_event(
+            event_id=1,
+            status="mastered",
+            source_json={},
+            created_at="2026-01-01T00:00:00",
+        ),
+        _learning_event(
+            event_id=2,
+            status="misconception",
+            source_json={"assistance_context": "mentor_popup"},
+            created_at="2026-01-02T00:00:00",
+        ),
+    ]
+
+    derived = service.derive_objective(
+        user_id="alice",
+        course_run_id=1,
+        objective_id=10,
+        events=events,
+    )
+
+    assert derived.current_status == "misconception"
+
+
+async def test_popup_assisted_partial_fires_normally(
+    service: LearningStateService,
+) -> None:
+    events = [
+        _learning_event(
+            event_id=1,
+            status="partial",
+            source_json={"assistance_context": "mentor_popup"},
+        ),
+    ]
+
+    derived = service.derive_objective(
+        user_id="alice",
+        course_run_id=1,
+        objective_id=10,
+        events=events,
+    )
+
+    assert derived.current_status == "partial"
+
+
+async def test_popup_assisted_mastered_promotes_from_not_observed_to_partial(
+    service: LearningStateService,
+) -> None:
+    events = [
+        _learning_event(
+            event_id=1,
+            status="mastered",
+            source_json={"assistance_context": "mentor_popup"},
+        ),
+    ]
+
+    derived = service.derive_objective(
+        user_id="alice",
+        course_run_id=1,
+        objective_id=10,
+        events=events,
+    )
+
+    assert derived.current_status == "partial"
+    assert derived.trend == "improving"
+
+
+@pytest.mark.parametrize("source_json", [None, "legacy-source"])
+async def test_legacy_non_dict_source_json_mastery_is_unassisted(
+    service: LearningStateService,
+    source_json,
+) -> None:
+    events = [
+        _learning_event(
+            event_id=1,
+            status="mastered",
+            source_json=source_json,
+        ),
+    ]
+
+    derived = service.derive_objective(
+        user_id="alice",
+        course_run_id=1,
+        objective_id=10,
+        events=events,
+    )
+
+    assert derived.current_status == "mastered"
 
 
 async def test_derivation_improves_from_struggling_to_mastered(

@@ -66,6 +66,20 @@ def _infer_trend(previous: str, current: str) -> str:
     return "stable"
 
 
+def _is_popup_assisted(event: LearningEvidenceEvent) -> bool:
+    """True iff this event was emitted from a popup mentor session.
+
+    Popup-derived mastery cannot drive `current_status` to `mastered`
+    on its own - the student demonstrated the concept with assistance,
+    so we keep them at `partial` until an unassisted mastery event
+    reinforces it. See `.scratch/in_progress/pedagogical_model.md`.
+    """
+    source = event.source_json or {}
+    if not isinstance(source, dict):
+        return False
+    return source.get("assistance_context") == "mentor_popup"
+
+
 class LearningStateService:
     def __init__(
         self,
@@ -158,10 +172,25 @@ class LearningStateService:
                 continue
 
             if event.status == "mastered":
-                current_status = "mastered"
-                mastered_at = event.created_at
-                trend = "improving"
-                rationale = "Direct positive evidence established mastery."
+                if _is_popup_assisted(event):
+                    if _status_rank(current_status) < _status_rank("partial"):
+                        current_status = "partial"
+                        trend = _infer_trend(previous, "partial")
+                        rationale = (
+                            "Popup-assisted mastery observed; capped at `partial` "
+                            "pending unassisted reinforcement."
+                        )
+                    else:
+                        trend = "stable"
+                        rationale = (
+                            "Popup-assisted mastery observed; current state already "
+                            "at or above `partial`. No promotion."
+                        )
+                else:
+                    current_status = "mastered"
+                    mastered_at = event.created_at
+                    trend = "improving"
+                    rationale = "Direct positive evidence established mastery."
             elif current_status == "mastered" and event.status in REGRESSION_STATUSES:
                 current_status = event.status
                 regressed_at = event.created_at
