@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { getToken, getUserRole } from './lib/auth';
 import type { AppRoute } from './lib/navigate';
 import { LoginView } from './views/LoginView';
@@ -14,9 +14,14 @@ import { PairCodingView } from './views/PairCodingView';
 import { UserManagementView } from './views/UserManagementView';
 import { SettingsView } from './views/SettingsView';
 import { SystemConfigView } from './views/SystemConfigView';
-import { ReportingView } from './views/ReportingView';
 import { ExerciseListView } from './views/ExerciseListView';
 import { PersonaSelectView } from './views/PersonaSelectView';
+
+// ReportingView pulls in Recharts (~140 KB gzipped). It's a manager-only page,
+// so we lazy-load it to keep the student / login bundle small.
+const ReportingView = lazy(() =>
+  import('./views/ReportingView').then((m) => ({ default: m.ReportingView })),
+);
 
 function getInitialRoute(): AppRoute {
   const isPopup = new URLSearchParams(window.location.search).get('popup') === '1';
@@ -71,7 +76,12 @@ export default function App() {
     case 'mentor-standalone': return <MentorStandaloneView />;
     case 'instructor-assistant': return <InstructorAssistantView />;
     case 'system-config': return <SystemConfigView />;
-    case 'reporting': return <ReportingView />;
+    case 'reporting':
+      return (
+        <Suspense fallback={<div className="route-loading">Loading reporting…</div>}>
+          <ReportingView />
+        </Suspense>
+      );
     default: return <LoginView />;
   }
 }

@@ -127,12 +127,16 @@
   margin-top: var(--space-md);
 }
 
-.hourly-bar-chart { display: block; overflow: visible; }
-.bar-rect { fill: var(--accent); opacity: 0.85; }
-.bar-rect:hover { opacity: 1; }
-.bar-axis-label { font: 11px var(--font-code); fill: var(--text-muted); }
-.bar-grid-line { stroke: var(--border); stroke-width: 1; }
-.bar-baseline { stroke: var(--border); stroke-width: 1; }
+/* Recharts owns the chart SVG styling; the wrapper class is kept so layout
+   rules below (margins / overflow) can target the chart row. */
+.hourly-bar-chart { display: block; }
+
+.route-loading {
+  padding: 32px;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
 
 .profile-text {
   white-space: pre-wrap;
