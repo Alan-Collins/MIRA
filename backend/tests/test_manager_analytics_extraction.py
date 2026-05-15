@@ -272,7 +272,7 @@ async def test_manager_extractor_runs_for_each_eligible_kind(
     assert flags[0].evidence_excerpt == "I still don't get recursion."
 
     manager_call = llm.calls[1]
-    assert manager_call["kwargs"]["label"] == "manager_analytics"
+    assert manager_call["kwargs"]["label"] == f"manager_analytics:{persona_name}"
     assert "scenario_context:" in manager_call["system"]
     if persona_name == "student":
         assert "HUMAN USER is playing the role of a teaching assistant" in manager_call["system"]
@@ -324,5 +324,5 @@ async def test_popup_mentor_sessions_do_not_produce_manager_analytics(
     assert await manager_repo.get_session_insight("mentor-1") is None
     assert await manager_repo.get_concern_flags("mentor-1") == []
     assert [call["kwargs"]["label"] for call in llm.calls] == [
-        "learning_evidence_extraction",
+        "learning_evidence_extraction:mentor",
     ]

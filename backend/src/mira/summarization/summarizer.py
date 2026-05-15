@@ -380,7 +380,7 @@ class Summarizer:
                 messages=[{"role": "user", "content": _USER_TURN}],
                 output_config=LEARNING_EVIDENCE_OUTPUT_CONFIG,
                 max_tokens=_EVIDENCE_EXTRACTION_MAX_TOKENS,
-                label=LEARNING_EVIDENCE_PIPELINE_NAME,
+                label=f"{LEARNING_EVIDENCE_PIPELINE_NAME}:{persona_name}",
                 model=model,
                 user_id=numeric_user_id,
             )
@@ -766,7 +766,7 @@ class Summarizer:
             messages=[{"role": "user", "content": _USER_TURN}],
             output_config=self._manager_analytics_output_config(conv_id),
             max_tokens=_MANAGER_ANALYTICS_MAX_TOKENS,
-            label="manager_analytics",
+            label=f"manager_analytics:{session_kind}",
             model=await self._resolve_model(),
             user_id=numeric_user_id,
         )

@@ -183,6 +183,10 @@ class ObjectiveExtractionService:
         raw_output: str | None = None
         parsed_output: dict[str, Any] | None = None
         try:
+            # TODO(multi-manager): attribute course-setup spend to the initiating
+            # manager by passing user_id=<manager numeric id> and/or appending the
+            # manager id to the label (e.g. f"{PIPELINE_NAME}:{manager_id}").
+            # Single-manager deployment treats this spend as system-wide for now.
             raw_output = await self._llm.complete(
                 system=rendered_prompt,
                 messages=[{"role": "user", "content": _USER_TURN}],

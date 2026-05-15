@@ -181,6 +181,34 @@ async def test_manager_profile_service_propagates_numeric_user_id_to_llm() -> No
     assert llm.kwargs.get("user_id") == 99
 
 
+async def test_manager_profile_service_emits_session_kind_in_label() -> None:
+    """Manager profile merge label encodes the originating session kind."""
+    response = {
+        "profile_json": {
+            "student": {"user_id": "alice", "username": "alice", "preferred_name": None},
+            "topics": [],
+            "exercise_history": [],
+            "support_recommendations": [],
+            "active_concern_count": 0,
+            "reduced_concern_count": 0,
+        },
+        "narrative_summary": "Empty.",
+    }
+    insight = _insight()  # session_kind == "student"
+    llm = FakeLLM(response)
+    repo = FakeRepo(insight)
+    service = ManagerProfileService(
+        llm=llm,
+        manager_analytics_repo=repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+    )
+
+    await service.update_student_profile(user_id="alice", insight=insight)
+
+    assert llm.kwargs is not None
+    assert llm.kwargs.get("label") == "manager_profile:student"
+
+
 async def test_manager_profile_service_omits_user_id_when_not_provided() -> None:
     response = {
         "profile_json": {

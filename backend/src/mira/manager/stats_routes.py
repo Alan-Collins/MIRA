@@ -90,6 +90,10 @@ class UserDetailResponse(BaseModel):
     sessions: list[SessionDetail]
 
 
+# TODO(multi-manager): every aggregation in this module spans the full users /
+# sessions / llm_usage tables. When supporting multiple managers, every query
+# below needs a WHERE clause scoping rows to the requesting manager's cohort
+# (a students-per-manager mapping table will be required first).
 @router.get("/summary", response_model=SummaryResponse)
 async def get_summary(
     request: Request,

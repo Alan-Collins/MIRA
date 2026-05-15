@@ -236,7 +236,7 @@ class ManagerProfileService:
                 messages=[{"role": "user", "content": _USER_TURN}],
                 output_config=MANAGER_STUDENT_PROFILE_OUTPUT_CONFIG,
                 max_tokens=_MAX_TOKENS,
-                label="manager_profile",
+                label=f"manager_profile:{insight.session_kind}",
                 user_id=numeric_user_id,
             )
             profile = json.loads(raw.strip())

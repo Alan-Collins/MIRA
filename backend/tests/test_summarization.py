@@ -320,7 +320,36 @@ async def test_run_pipeline_writes_structured_evidence_and_debug_summary(
     assert await repo.get_profile("alice", "pair_coder") is None
     assert await repo.count_persona_sessions("alice", "pair_coder") == 1
     assert "output_config" in llm.calls[0]["kwargs"]
-    assert llm.calls[0]["kwargs"]["label"] == "learning_evidence_extraction"
+    # Compound label encodes the session kind so spend can be attributed back to
+    # the originating exercise type in the manager spend breakdown.
+    assert llm.calls[0]["kwargs"]["label"] == "learning_evidence_extraction:pair_coder"
+
+
+async def test_extract_manager_insights_emits_session_kind_label(
+    make_summarizer, conn
+) -> None:
+    """Manager analytics calls carry the session_kind as a compound label suffix."""
+    await _seed_evidence_exercise(conn)
+    valid_response = (
+        '{"exercise_outcome":{"status":"completed","rationale":"ok"},'
+        '"effectiveness":{"rating":"effective","rationale":"good"},'
+        '"difficulty_topics":[],"topic_progress":[],"concerns":[],'
+        '"support_recommendations":[],'
+        '"engagement_signals":{"level":"high","rationale":"engaged"},'
+        '"concern_flags":[],"concern_events":[]}'
+    )
+    summarizer, llm = make_summarizer([valid_response], full=True)
+
+    await summarizer.extract_manager_insights(
+        conv_id="conv-1",
+        session_kind="pair_coder",
+        persona_name="pair_coder",
+        exercise_id=None,
+        session_summary="summary",
+        messages=_MESSAGES,
+    )
+
+    assert llm.calls[0]["kwargs"]["label"] == "manager_analytics:pair_coder"
 
 
 async def test_run_pipeline_propagates_numeric_user_id_to_evidence_llm_call(

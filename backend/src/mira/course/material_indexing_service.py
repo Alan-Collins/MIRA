@@ -295,6 +295,10 @@ class MaterialIndexingService:
         materials_by_slug = {m.slug: m for m in materials}
 
         try:
+            # TODO(multi-manager): attribute course-setup spend to the initiating
+            # manager by passing user_id=<manager numeric id> and/or appending the
+            # manager id to the label. Single-manager deployment treats this spend
+            # as system-wide for now.
             raw_output = await self._llm.complete(
                 system=system_blocks,
                 messages=[{"role": "user", "content": user_turn}],
