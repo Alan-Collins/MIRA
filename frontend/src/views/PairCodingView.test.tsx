@@ -12,6 +12,9 @@ import {
 let capturedOnMessage: (msg: ServerMessage) => void = () => {};
 const mockSend = vi.fn();
 const mockOnOpen = (h: () => void) => { h(); return () => {}; };
+const { mockGetMentorForParent } = vi.hoisted(() => ({
+  mockGetMentorForParent: vi.fn((_parentConvId: string) => 'mentor-test-id'),
+}));
 
 vi.mock('../hooks/useWebSocket', () => ({
   useWebSocket: (_url: string, onMessage: (msg: ServerMessage) => void) => {
@@ -24,7 +27,7 @@ vi.mock('../lib/convId', () => ({
   getOrCreateConvId: () => 'pair-test-id',
   freshConvId: () => 'pair-test-id-fresh',
   exerciseWasUpdatedSinceLastSession: () => false,
-  getMentorConvId: () => 'mentor-test-id',
+  getOrCreateMentorConvIdForParent: (parentConvId: string) => mockGetMentorForParent(parentConvId),
 }));
 
 vi.mock('../lib/auth', () => ({
@@ -39,6 +42,7 @@ vi.stubGlobal('fetch', mockFetch);
 // Re-stub fetch after any vi.unstubAllGlobals() call in individual tests.
 beforeEach(() => {
   vi.stubGlobal('fetch', mockFetch);
+  mockGetMentorForParent.mockClear();
 });
 
 afterEach(() => {
@@ -90,6 +94,33 @@ describe('PairCodingView — join', () => {
     expect(mockSend).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'join', conv_id: 'pair-test-id' })
     );
+  });
+});
+
+describe('PairCodingView — openMentor', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    mockGetMentorForParent.mockClear();
+    vi.resetModules();
+  });
+
+  it('opens a popup mentor keyed by the pair parent conv_id', async () => {
+    const user = userEvent.setup();
+    const mockOpen = vi.fn(() => ({ focus: vi.fn() } as unknown as Window));
+    vi.stubGlobal('open', mockOpen);
+
+    await renderView();
+    await user.click(screen.getByText('Ask mentor'));
+
+    expect(mockGetMentorForParent).toHaveBeenCalledWith('pair-test-id');
+    expect(mockOpen).toHaveBeenCalledWith(
+      expect.stringContaining('popup=1'),
+      expect.any(String),
+      expect.any(String)
+    );
+    expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('mentor-test-id');
+    expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('pair-test-id');
   });
 });
 

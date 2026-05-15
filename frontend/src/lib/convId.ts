@@ -14,9 +14,15 @@ const STORAGE_KEYS: Record<Kind, string> = {
   pair_coding: 'mira:sessions:pair_coding',
 };
 
-const SUPERVISOR_KEY = 'mira:mentor:conv_id';
 const PERSONA_SESSIONS_KEY = 'mira:sessions:persona';
 const PAIR_SESSIONS_KEY = 'mira:sessions:pair_mode';
+const MENTOR_POPUP_MAP_KEY = 'mira:sessions:mentor_popup';
+const LEGACY_MENTOR_POPUP_KEY = 'mira:mentor:conv_id';
+const MENTOR_POPUP_LRU_LIMIT = 50;
+
+type MentorPopupMap = {
+  entries: Array<{ parentConvId: string; popupConvId: string }>;
+};
 
 function exerciseKey(exercise: ExerciseRef): string {
   return `${exercise.id}_${exercise.updated_at}`;
@@ -205,20 +211,48 @@ export async function freshConvIdForPair(exerciseId: number, mode: string, updat
 }
 
 // ---------------------------------------------------------------------------
-// getMentorConvId (popup mentor in TA office hours)
+// Popup mentor: one conv_id per parent session, capped by LRU.
 // ---------------------------------------------------------------------------
 
-export async function getMentorConvId(): Promise<string> {
-  const key = userKey(SUPERVISOR_KEY);
+function loadMentorPopupMap(): MentorPopupMap {
   try {
-    const existing = localStorage.getItem(key);
-    if (existing) return existing;
-  } catch {
-    return createConversation('mentor');
+    const raw = localStorage.getItem(userKey(MENTOR_POPUP_MAP_KEY));
+    if (raw) {
+      const parsed = JSON.parse(raw) as MentorPopupMap;
+      if (Array.isArray(parsed.entries)) return parsed;
+    }
+  } catch { /* ignore */ }
+  return { entries: [] };
+}
+
+function saveMentorPopupMap(map: MentorPopupMap): void {
+  while (map.entries.length > MENTOR_POPUP_LRU_LIMIT) {
+    map.entries.shift();
   }
-  const next = await createConversation('mentor');
   try {
-    localStorage.setItem(key, next);
+    localStorage.setItem(userKey(MENTOR_POPUP_MAP_KEY), JSON.stringify(map));
   } catch { /* storage unavailable */ }
-  return next;
+}
+
+function migrateLegacyMentorPopupKey(): void {
+  try {
+    localStorage.removeItem(userKey(LEGACY_MENTOR_POPUP_KEY));
+  } catch { /* ignore */ }
+}
+
+export async function getOrCreateMentorConvIdForParent(parentConvId: string): Promise<string> {
+  migrateLegacyMentorPopupKey();
+  const map = loadMentorPopupMap();
+  const existing = map.entries.find((entry) => entry.parentConvId === parentConvId);
+  if (existing) {
+    map.entries = map.entries.filter((entry) => entry.parentConvId !== parentConvId);
+    map.entries.push(existing);
+    saveMentorPopupMap(map);
+    return existing.popupConvId;
+  }
+
+  const popupConvId = await createConversation('mentor', parentConvId);
+  map.entries.push({ parentConvId, popupConvId });
+  saveMentorPopupMap(map);
+  return popupConvId;
 }

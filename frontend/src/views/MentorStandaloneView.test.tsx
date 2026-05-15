@@ -22,7 +22,6 @@ vi.mock('../hooks/useWebSocket', () => ({
 vi.mock('../lib/convId', () => ({
   getMentorStandaloneConvId: (index: number) => `mentor-standalone-slot${index}`,
   freshMentorStandaloneConvId: (index: number) => `mentor-standalone-fresh${index}`,
-  getMentorConvId: () => 'mentor-popup-id',
 }));
 
 // ---- auth mock -------------------------------------------------------------

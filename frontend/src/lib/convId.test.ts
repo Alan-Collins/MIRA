@@ -30,6 +30,14 @@ function mockFetch() {
   }));
 }
 
+function mockFetchConvIds(...convIds: string[]) {
+  const queue = [...convIds];
+  vi.stubGlobal('fetch', vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ conv_id: queue.shift() ?? 'mentor-extra' }),
+  })));
+}
+
 // ---------------------------------------------------------------------------
 // getOrCreateConvId
 // ---------------------------------------------------------------------------
@@ -298,34 +306,91 @@ describe('freshConvIdForPair', () => {
 });
 
 // ---------------------------------------------------------------------------
-// getMentorConvId — now async, calls server on cache miss
+// getOrCreateMentorConvIdForParent
 // ---------------------------------------------------------------------------
 
-describe('getMentorConvId', () => {
+describe('getOrCreateMentorConvIdForParent', () => {
   beforeEach(() => {
     vi.resetModules();
     localStorage.clear();
-    mockFetch();
+    localStorage.setItem('mira:username', 'alice');
+    mockFetchConvIds();
   });
 
-  it('returns a server-generated id starting with "mentor-"', async () => {
-    const { getMentorConvId } = await import('./convId');
-    const id = await getMentorConvId();
-    expect(id).toMatch(/^mentor-/);
+  it('creates a new popup conv_id for a parent on first call', async () => {
+    mockFetchConvIds('mentor-new-1');
+    const { getOrCreateMentorConvIdForParent } = await import('./convId');
+    const id = await getOrCreateMentorConvIdForParent('office_hours-x');
+    expect(id).toBe('mentor-new-1');
+
+    const raw = localStorage.getItem('mira:sessions:mentor_popup:alice');
+    const map = JSON.parse(raw!);
+    expect(map.entries).toEqual([
+      { parentConvId: 'office_hours-x', popupConvId: 'mentor-new-1' },
+    ]);
   });
 
-  it('is stable across repeated calls (cache hit)', async () => {
-    const { getMentorConvId } = await import('./convId');
-    const a = await getMentorConvId();
-    const b = await getMentorConvId();
+  it('passes the parent conv_id when creating the popup conversation', async () => {
+    mockFetchConvIds('mentor-new-1');
+    const { getOrCreateMentorConvIdForParent } = await import('./convId');
+    await getOrCreateMentorConvIdForParent('office_hours-x');
+
+    const request = (fetch as ReturnType<typeof vi.fn>).mock.calls[0][1] as { body: string };
+    expect(JSON.parse(request.body)).toEqual({
+      kind: 'mentor',
+      parent_conv_id: 'office_hours-x',
+    });
+  });
+
+  it('returns the same popup conv_id for repeated calls with the same parent', async () => {
+    mockFetchConvIds('mentor-new-1');
+    const { getOrCreateMentorConvIdForParent } = await import('./convId');
+    const a = await getOrCreateMentorConvIdForParent('office_hours-x');
+    const b = await getOrCreateMentorConvIdForParent('office_hours-x');
     expect(a).toBe(b);
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it('persists under "mira:mentor:conv_id"', async () => {
-    const { getMentorConvId } = await import('./convId');
-    const id = await getMentorConvId();
-    expect(localStorage.getItem('mira:mentor:conv_id')).toBe(id);
+  it('different parents map to different popup conv_ids', async () => {
+    mockFetchConvIds('mentor-1', 'mentor-2');
+    const { getOrCreateMentorConvIdForParent } = await import('./convId');
+    const a = await getOrCreateMentorConvIdForParent('office_hours-a');
+    const b = await getOrCreateMentorConvIdForParent('office_hours-b');
+    expect(a).not.toBe(b);
+  });
+
+  it('removes the legacy mira:mentor:conv_id key on first call', async () => {
+    mockFetchConvIds('mentor-new-1');
+    localStorage.setItem('mira:mentor:conv_id:alice', 'leftover-conv');
+    const { getOrCreateMentorConvIdForParent } = await import('./convId');
+    await getOrCreateMentorConvIdForParent('office_hours-x');
+    expect(localStorage.getItem('mira:mentor:conv_id:alice')).toBeNull();
+  });
+
+  it('caps the map at 50 entries, evicting oldest', async () => {
+    mockFetchConvIds(...Array.from({ length: 55 }, (_, i) => `mentor-${i}`));
+    const { getOrCreateMentorConvIdForParent } = await import('./convId');
+
+    for (let i = 0; i < 55; i += 1) {
+      await getOrCreateMentorConvIdForParent(`office_hours-${i}`);
+    }
+
+    const raw = localStorage.getItem('mira:sessions:mentor_popup:alice');
+    const map = JSON.parse(raw!);
+    expect(map.entries.length).toBe(50);
+    expect(map.entries[0].parentConvId).toBe('office_hours-5');
+    expect(map.entries.at(-1)!.parentConvId).toBe('office_hours-54');
+  });
+
+  it('promotes a re-accessed entry to most-recently-used', async () => {
+    mockFetchConvIds('mentor-A', 'mentor-B');
+    const { getOrCreateMentorConvIdForParent } = await import('./convId');
+    await getOrCreateMentorConvIdForParent('office_hours-a');
+    await getOrCreateMentorConvIdForParent('office_hours-b');
+    await getOrCreateMentorConvIdForParent('office_hours-a');
+
+    const map = JSON.parse(localStorage.getItem('mira:sessions:mentor_popup:alice')!);
+    expect(map.entries.at(-1)!.parentConvId).toBe('office_hours-a');
   });
 });
 
@@ -385,16 +450,16 @@ describe('cross-user isolation', () => {
     expect(aliceId).not.toBe(bobId);
   });
 
-  it('two different users get independent mentor conv_ids', async () => {
+  it('two different users get independent mentor popup conv_ids for the same parent', async () => {
     localStorage.setItem('mira:username', 'alice');
-    const { getMentorConvId: getA } = await import('./convId');
-    const aliceId = await getA();
+    const { getOrCreateMentorConvIdForParent: getA } = await import('./convId');
+    const aliceId = await getA('office_hours-x');
 
     vi.resetModules();
     mockFetch();
     localStorage.setItem('mira:username', 'bob');
-    const { getMentorConvId: getB } = await import('./convId');
-    const bobId = await getB();
+    const { getOrCreateMentorConvIdForParent: getB } = await import('./convId');
+    const bobId = await getB('office_hours-x');
 
     expect(aliceId).not.toBe(bobId);
   });

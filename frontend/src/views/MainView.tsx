@@ -3,7 +3,7 @@ import { ResizeHandle } from '../components/ResizeHandle';
 import type { CodeSnapshot, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
-import { getOrCreateConvId, freshConvId, exerciseWasUpdatedSinceLastSession, getMentorConvId } from '../lib/convId';
+import { getOrCreateConvId, freshConvId, exerciseWasUpdatedSinceLastSession, getOrCreateMentorConvIdForParent } from '../lib/convId';
 import { getToken, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
@@ -225,7 +225,7 @@ export function MainView({ routeState }: Props) {
   };
 
   const openMentor = async () => {
-    const supConvId = await getMentorConvId();
+    const supConvId = await getOrCreateMentorConvIdForParent(convId);
     const url = `${location.pathname}?popup=1&conv=${supConvId}&parent=${convId}`;
     const popup = window.open(url, supConvId, 'width=480,height=620,resizable=yes,scrollbars=no');
     if (!popup) {

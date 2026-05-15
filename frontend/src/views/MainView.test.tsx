@@ -7,7 +7,6 @@ import {
   makeHistoryMessage,
   makeServerChatMessage,
   makeCodeUpdate,
-  makeDiffUpdate,
   makeTerminalOutput,
   makeTerminalClear,
   makeCodeClear,
@@ -32,13 +31,16 @@ vi.mock('../hooks/useWebSocket', () => ({
 
 // Mock convId module with new API — use vi.fn() for exerciseWasUpdatedSinceLastSession
 // so individual tests can override its return value without vi.doMock side effects.
-const mockWasUpdated = vi.fn((_a: unknown, _b: unknown) => false);
+const { mockWasUpdated, mockGetMentorForParent } = vi.hoisted(() => ({
+  mockWasUpdated: vi.fn((_a: unknown, _b: unknown) => false),
+  mockGetMentorForParent: vi.fn((_parentConvId: string) => 'mentor-test-id'),
+}));
 
 vi.mock('../lib/convId', () => ({
   getOrCreateConvId: () => 'office_hours-test-id',
   freshConvId: () => 'office_hours-test-id-fresh',
   exerciseWasUpdatedSinceLastSession: (a: unknown, b: unknown) => mockWasUpdated(a, b),
-  getMentorConvId: () => 'mentor-test-id',
+  getOrCreateMentorConvIdForParent: (parentConvId: string) => mockGetMentorForParent(parentConvId),
 }));
 
 vi.mock('../lib/auth', () => ({
@@ -89,6 +91,7 @@ describe('MainView — protocol dispatch', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
+    mockGetMentorForParent.mockClear();
     vi.resetModules();
   });
 
@@ -391,6 +394,7 @@ describe('MainView — openMentor', () => {
     vi.stubGlobal('open', mockOpen);
     await renderMainView();
     await user.click(screen.getByText('Ask mentor'));
+    expect(mockGetMentorForParent).toHaveBeenCalledWith('office_hours-test-id');
     expect(mockOpen).toHaveBeenCalledWith(
       expect.stringContaining('popup=1'),
       expect.any(String),

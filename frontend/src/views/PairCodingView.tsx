@@ -3,7 +3,7 @@ import { ResizeHandle } from '../components/ResizeHandle';
 import type { CodeSnapshot, Language, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
-import { getOrCreateConvId, freshConvId, exerciseWasUpdatedSinceLastSession } from '../lib/convId';
+import { getOrCreateConvId, freshConvId, exerciseWasUpdatedSinceLastSession, getOrCreateMentorConvIdForParent } from '../lib/convId';
 import { getToken, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
@@ -13,6 +13,7 @@ import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ManagerBanner } from '../components/ManagerBanner';
 import { Tooltip } from '../components/Tooltip';
+import { MentorButton } from '../components/mentor/MentorButton';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
 
@@ -139,7 +140,9 @@ export function PairCodingView({ routeState }: Props) {
           if (pendingCodeIndexRef.current !== null) {
             const idx = pendingCodeIndexRef.current;
             pendingCodeIndexRef.current = null;
-            setMsgCodeMap(prev => new Map([...prev, [msg.timestamp, idx]]));
+            if (msg.timestamp) {
+              setMsgCodeMap(prev => new Map([...prev, [msg.timestamp, idx]]));
+            }
           }
         }
         break;
@@ -294,6 +297,17 @@ export function PairCodingView({ routeState }: Props) {
     setSelectedMsgTs(ts);
   }, [msgCodeMap]);
 
+  const openMentor = async () => {
+    const supConvId = await getOrCreateMentorConvIdForParent(convId);
+    const url = `${location.pathname}?popup=1&conv=${supConvId}&parent=${convId}`;
+    const popup = window.open(url, supConvId, 'width=480,height=620,resizable=yes,scrollbars=no');
+    if (!popup) {
+      alert('Popup blocked. Please allow popups for this page.');
+      return;
+    }
+    history.appendSystem(`Opened mentor chat (conv: ${supConvId})`);
+  };
+
   if (loadState === 'loading') return <div className="loading">Loading exercise…</div>;
   if (loadState === 'no-exercise') return (
     <div className="no-exercise-view">
@@ -379,6 +393,7 @@ export function PairCodingView({ routeState }: Props) {
             onResize={handleVerticalResize}
           />
           <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={handleClearTerminal} style={{ height: termHeight }} />
+          <MentorButton onClick={openMentor} />
         </div>
         <ResizeHandle
           direction="horizontal"
