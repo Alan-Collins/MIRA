@@ -419,6 +419,54 @@ async def test_run_pipeline_includes_scenario_description(make_summarizer, conn)
     assert "teaching assistant" in llm.calls[0]["system"].lower()
 
 
+async def test_run_pipeline_renders_prior_events_in_extraction_context(
+    make_summarizer, conn
+) -> None:
+    """When prior_events is supplied, the rendered prompt surfaces them.
+
+    Subsequent (incremental) summarisation passes need the extractor LLM to
+    know which evidence has already been captured for the session, so it
+    can focus on net-new signal rather than re-emitting old observations.
+    """
+    await _seed_evidence_exercise(conn)
+    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    prior_events = [
+        {
+            "objective_slug": "recursion-base-case",
+            "status": "partial",
+            "evidence_excerpt": "I'm starting to see how the call stack works.",
+            "interpretation": "Earlier pass captured partial uptake.",
+            "confidence": "medium",
+            "created_at": "2026-01-01T00:00:00",
+        }
+    ]
+
+    await summarizer.run_pipeline(
+        "conv-1", "alice", "pair_coder", _MESSAGES,
+        prior_events=prior_events,
+    )
+
+    rendered = llm.calls[0]["system"]
+    assert "prior_events" in rendered
+    assert "I'm starting to see how the call stack works." in rendered
+
+
+async def test_run_pipeline_omits_prior_events_block_when_none(
+    make_summarizer, conn
+) -> None:
+    """When no prior_events are supplied, the context still renders fine."""
+    await _seed_evidence_exercise(conn)
+    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    rendered = llm.calls[0]["system"]
+    # The prior_events key is present (as an empty list) so the prompt is
+    # uniform across first and subsequent passes.
+    assert '"prior_events": []' in rendered
+
+
 async def test_format_transcript_produces_role_colon_content() -> None:
     msgs = [
         Message(role="user", content="hello", ts="t1"),

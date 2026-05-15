@@ -73,7 +73,20 @@ async def migrate_success_criteria_to_rows(conn: aiosqlite.Connection) -> None:
 
 
 async def run_migrations(conn: aiosqlite.Connection) -> None:
-    """Migrate llm_usage to the per-model schema if needed. Idempotent."""
+    """Migrate older DBs to the current schema. Idempotent.
+
+    schema.sql ships the current shape; this function brings pre-existing
+    databases up to that shape using ALTER TABLE for each missing column.
+    """
+    async with conn.execute("PRAGMA table_info(sessions)") as cur:
+        session_cols = {row[1] for row in await cur.fetchall()}
+    if session_cols and "last_summarized_message_id" not in session_cols:
+        await conn.execute(
+            "ALTER TABLE sessions ADD COLUMN last_summarized_message_id"
+            " INTEGER NOT NULL DEFAULT 0"
+        )
+        await conn.commit()
+
     async with conn.execute("PRAGMA table_info(llm_usage)") as cur:
         cols = {row[1] for row in await cur.fetchall()}
     if "model" not in cols:
@@ -354,20 +367,23 @@ class SqliteRepository:
 
     async def list_messages(self, conv_id: str) -> list[Message]:
         async with self._conn.execute(
-            "SELECT role, content, ts, hidden FROM messages WHERE conv_id = ? ORDER BY id",
+            "SELECT id, role, content, ts, hidden FROM messages WHERE conv_id = ? ORDER BY id",
             (conv_id,),
         ) as cur:
             rows = await cur.fetchall()
-        return [Message(role=r[0], content=r[1], ts=r[2], hidden=bool(r[3])) for r in rows]
+        return [
+            Message(id=r[0], role=r[1], content=r[2], ts=r[3], hidden=bool(r[4]))
+            for r in rows
+        ]
 
     async def append_message(self, conv_id: str, role: str, content: str, hidden: bool = False) -> Message:
         ts = _now_iso()
-        await self._conn.execute(
+        cur = await self._conn.execute(
             "INSERT INTO messages (conv_id, role, content, ts, hidden) VALUES (?, ?, ?, ?, ?)",
             (conv_id, role, content, ts, int(hidden)),
         )
         await self._conn.commit()
-        return Message(role=role, content=content, ts=ts, hidden=hidden)
+        return Message(id=cur.lastrowid or 0, role=role, content=content, ts=ts, hidden=hidden)
 
     async def clear_messages(self, conv_id: str) -> None:
         await self._conn.execute("DELETE FROM messages WHERE conv_id = ?", (conv_id,))
@@ -466,6 +482,50 @@ class SqliteRepository:
             (status, conv_id),
         )
         await self._conn.commit()
+
+    async def get_last_summarized_message_id(self, conv_id: str) -> int:
+        async with self._conn.execute(
+            "SELECT last_summarized_message_id FROM sessions WHERE conv_id = ?",
+            (conv_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row is not None else 0
+
+    async def set_last_summarized_message_id(self, conv_id: str, message_id: int) -> None:
+        await self._conn.execute(
+            "UPDATE sessions SET last_summarized_message_id = ? WHERE conv_id = ?",
+            (message_id, conv_id),
+        )
+        await self._conn.commit()
+
+    async def list_sessions_with_unsummarised_messages(
+        self, limit: int = 50
+    ) -> list[tuple[str, str | None]]:
+        """Return (conv_id, user_id) for non-archived sessions whose newest
+        message id exceeds last_summarized_message_id.
+
+        Ordered by largest backlog first so the sweep tackles the most stale
+        sessions before hitting its limit. Sessions with no messages are
+        excluded (the INNER JOIN drops them).
+        """
+        async with self._conn.execute(
+            """
+            SELECT s.conv_id, s.user_id
+            FROM sessions s
+            JOIN (
+                SELECT conv_id, MAX(id) AS max_id
+                FROM messages
+                GROUP BY conv_id
+            ) m ON m.conv_id = s.conv_id
+            WHERE m.max_id > s.last_summarized_message_id
+              AND (s.archived = 0 OR s.archived IS NULL)
+            ORDER BY (m.max_id - s.last_summarized_message_id) DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [(r[0], r[1]) for r in rows]
 
     async def get_user_running_pipeline(self, user_id: str) -> bool:
         """Return True if any session for this user currently has pipeline_status='running'."""

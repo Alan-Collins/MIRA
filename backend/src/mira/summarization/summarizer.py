@@ -296,8 +296,19 @@ class Summarizer:
         messages: list[Message],
         *,
         numeric_user_id: int | None = None,
+        prior_events: list[dict] | None = None,
     ) -> None:
-        """Extract structured evidence and persist a derived Markdown debug summary."""
+        """Extract structured evidence and persist a derived Markdown debug summary.
+
+        ``prior_events`` is an optional list of previously-extracted
+        evidence events for this conversation (as plain dicts). When the
+        caller fires the pipeline incrementally — e.g. after each
+        watermark crossing — passing them lets the extractor LLM focus on
+        net-new signal instead of re-emitting observations it has already
+        captured. Each dict should at minimum carry ``objective_slug``,
+        ``status``, ``evidence_excerpt``, ``interpretation``,
+        ``confidence``, and ``created_at``.
+        """
 
         count = await self._profile_repo.count_persona_sessions(user_id, persona_name)
         session_id = f"{user_id}_{persona_name}_{count + 1}"
@@ -311,6 +322,7 @@ class Summarizer:
             session_id=session_id,
             scenario_description=scenario_description,
             numeric_user_id=numeric_user_id,
+            prior_events=prior_events,
         )
         events = await self._persist_learning_evidence(
             conv_id=conv_id,
@@ -351,6 +363,7 @@ class Summarizer:
         session_id: str,
         scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
         numeric_user_id: int | None = None,
+        prior_events: list[dict] | None = None,
     ) -> tuple[ExtractedLearningEvidence, object | None]:
         if self._evidence_repo is None or self._audit_repo is None:
             raise RuntimeError("learning evidence extraction requires evidence and audit repositories")
@@ -363,6 +376,7 @@ class Summarizer:
             persona_name=persona_name,
             session_id=session_id,
             scenario_description=scenario_description,
+            prior_events=prior_events,
         )
         rendered_prompt = self._loader.render(
             "extract_learning_evidence",
@@ -708,6 +722,7 @@ class Summarizer:
         persona_name: str,
         session_id: str,
         scenario_description: str,
+        prior_events: list[dict] | None = None,
     ) -> dict:
         session_kind, exercise_id = await self._get_session_metadata(conv_id, fallback_kind=persona_name)
         exercise = await self._exercise_repo.get(exercise_id) if self._exercise_repo and exercise_id else None
@@ -761,6 +776,7 @@ class Summarizer:
                 "module": asdict(module) if module is not None else None,
                 "materials": course_materials,
             },
+            "prior_events": list(prior_events or []),
         }
 
     async def _get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:

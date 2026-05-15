@@ -210,3 +210,96 @@ async def test_get_user_running_pipeline_isolated_by_user(repo: SqliteRepository
     await repo.set_pipeline_status("pair-alice", "running")
     assert await repo.get_user_running_pipeline("alice") is True
     assert await repo.get_user_running_pipeline("bob") is False
+
+
+# ---------------------------------------------------------------------------
+# Incremental summarisation: last_summarized_message_id watermark + Message.id
+# ---------------------------------------------------------------------------
+
+
+async def test_append_message_returns_id_from_rowid(repo: SqliteRepository) -> None:
+    await repo.ensure_session("office_hours-a", kind="student", parent_conv_id=None)
+    m1 = await repo.append_message("office_hours-a", "user", "first")
+    m2 = await repo.append_message("office_hours-a", "assistant", "second")
+    assert m1.id > 0
+    assert m2.id > m1.id
+
+
+async def test_list_messages_populates_id_in_insertion_order(repo: SqliteRepository) -> None:
+    await repo.ensure_session("office_hours-a", kind="student", parent_conv_id=None)
+    await repo.append_message("office_hours-a", "user", "one")
+    await repo.append_message("office_hours-a", "assistant", "two")
+    await repo.append_message("office_hours-a", "user", "three")
+    msgs = await repo.list_messages("office_hours-a")
+    assert [m.content for m in msgs] == ["one", "two", "three"]
+    assert msgs[0].id < msgs[1].id < msgs[2].id
+
+
+async def test_get_last_summarized_message_id_defaults_to_zero(repo: SqliteRepository) -> None:
+    await repo.ensure_session("office_hours-a", kind="student", parent_conv_id=None)
+    assert await repo.get_last_summarized_message_id("office_hours-a") == 0
+
+
+async def test_get_last_summarized_message_id_returns_zero_for_unknown_session(
+    repo: SqliteRepository,
+) -> None:
+    assert await repo.get_last_summarized_message_id("does-not-exist") == 0
+
+
+async def test_set_and_get_last_summarized_message_id_round_trip(
+    repo: SqliteRepository,
+) -> None:
+    await repo.ensure_session("office_hours-a", kind="student", parent_conv_id=None)
+    await repo.set_last_summarized_message_id("office_hours-a", 42)
+    assert await repo.get_last_summarized_message_id("office_hours-a") == 42
+    # Advancing the watermark is monotonic in practice, but the API is a
+    # plain UPDATE — it accepts any value the caller supplies.
+    await repo.set_last_summarized_message_id("office_hours-a", 99)
+    assert await repo.get_last_summarized_message_id("office_hours-a") == 99
+
+
+async def test_run_migrations_adds_watermark_column_to_pre_existing_db(
+    tmp_path: Path,
+) -> None:
+    """An older DB that pre-dates last_summarized_message_id is upgraded on connect."""
+    import aiosqlite
+
+    db_path = tmp_path / "old.sqlite"
+    # Build a sessions table matching the production shape immediately before
+    # last_summarized_message_id was added. CREATE TABLE IF NOT EXISTS in
+    # schema.sql will NOT add columns to an existing table, so the migration
+    # is what must do the column addition.
+    async with aiosqlite.connect(db_path) as legacy:
+        await legacy.execute(
+            """
+            CREATE TABLE sessions (
+                conv_id             TEXT PRIMARY KEY,
+                kind                TEXT NOT NULL,
+                parent_conv_id      TEXT,
+                user_id             TEXT,
+                created_at          TEXT NOT NULL,
+                conversation_title  TEXT,
+                code_snapshot_language TEXT,
+                code_snapshot_content TEXT,
+                exercise_id         INTEGER,
+                archived            INTEGER DEFAULT 0,
+                archive_reason      TEXT,
+                pipeline_status     TEXT
+            )
+            """
+        )
+        await legacy.execute(
+            "INSERT INTO sessions (conv_id, kind, created_at) VALUES ('legacy', 'student', '2024-01-01')"
+        )
+        await legacy.commit()
+
+    repo = SqliteRepository(db_path)
+    await repo.connect()
+    try:
+        # Column was added by the migration; the legacy row defaults to 0.
+        assert await repo.get_last_summarized_message_id("legacy") == 0
+        # And the column is writable.
+        await repo.set_last_summarized_message_id("legacy", 17)
+        assert await repo.get_last_summarized_message_id("legacy") == 17
+    finally:
+        await repo.close()

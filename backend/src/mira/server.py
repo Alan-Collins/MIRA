@@ -7,6 +7,7 @@ Builds the ASGI app, opens the SQLite pool, preloads prompts, mounts the
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -170,6 +171,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         course_repo=course_repo,
         objective_extraction_service=objective_extraction_service,
         learning_state_service=learning_state_service,
+        summarizer=summarizer,
     )
     ws_handler = WSHandler(chat_service=chat_service, conn_manager=conn_manager)
 
@@ -199,9 +201,30 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     await runner.start()
 
+    # Backstop sweep: re-fire summarisation for sessions the in-process
+    # triggers missed (server restarts, dropped tasks, idle sessions). The
+    # interval is configurable; the sweep itself is cheap when there is
+    # nothing to do.
+    from .orchestration.sweep import run_periodic_sweep
+    sweep_task = asyncio.create_task(
+        run_periodic_sweep(
+            repo=repo,
+            chat_service=chat_service,
+            summarizer=summarizer,
+            interval_seconds=settings.summarisation_sweep_interval_seconds,
+            limit=settings.summarisation_sweep_limit,
+        )
+    )
+    app.state.summarisation_sweep_task = sweep_task
+
     try:
         yield
     finally:
+        sweep_task.cancel()
+        try:
+            await sweep_task
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
         await runner.stop()
         await repo.close()
 

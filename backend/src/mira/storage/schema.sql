@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     archived            INTEGER DEFAULT 0,
     archive_reason      TEXT,
     pipeline_status     TEXT,
+    last_summarized_message_id INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (parent_conv_id) REFERENCES sessions(conv_id)
 );
 

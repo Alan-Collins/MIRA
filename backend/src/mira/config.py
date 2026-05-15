@@ -50,6 +50,12 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO", alias="MIRA_LOG_LEVEL")
     log_file: str | None = Field(default=None, alias="MIRA_LOG_FILE")
     prompts_dir: Path = Field(default=Path("../docs/prompts"), alias="MIRA_PROMPTS_DIR")
+    summarisation_sweep_interval_seconds: float = Field(
+        default=300.0, alias="MIRA_SUMMARISATION_SWEEP_INTERVAL_SECONDS"
+    )
+    summarisation_sweep_limit: int = Field(
+        default=50, alias="MIRA_SUMMARISATION_SWEEP_LIMIT"
+    )
 
 
 @lru_cache(maxsize=1)

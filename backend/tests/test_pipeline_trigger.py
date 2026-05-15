@@ -28,6 +28,8 @@ class FakeRepo:
     def __init__(self) -> None:
         self._sessions: dict[str, Session] = {}
         self._messages: dict[str, list[Message]] = {}
+        self._watermarks: dict[str, int] = {}
+        self._next_msg_id: int = 0
         self.pipeline_statuses: dict[str, str] = {}
 
     async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None):
@@ -39,10 +41,24 @@ class FakeRepo:
         return self._sessions.get(conv_id)
 
     async def list_messages(self, conv_id):
-        return list(self._messages.get(conv_id, []))
+        # Some tests populate _messages directly with Message instances that
+        # carry no id. Assign rowid-style ids on read so the watermark logic
+        # in maybe_run_pipeline (which depends on Message.id) behaves as it
+        # would against a real SQLite-backed repo.
+        msgs = self._messages.get(conv_id, [])
+        result: list[Message] = []
+        for m in msgs:
+            if m.id == 0:
+                self._next_msg_id += 1
+                m = Message(id=self._next_msg_id, role=m.role, content=m.content, ts=m.ts, hidden=m.hidden)
+            result.append(m)
+        # Persist the id assignment so subsequent reads are stable.
+        self._messages[conv_id] = result
+        return list(result)
 
     async def append_message(self, conv_id, role, content):
-        m = Message(role=role, content=content, ts="t")
+        self._next_msg_id += 1
+        m = Message(id=self._next_msg_id, role=role, content=content, ts="t")
         self._messages.setdefault(conv_id, []).append(m)
         return m
 
@@ -59,6 +75,19 @@ class FakeRepo:
     async def set_pipeline_status(self, conv_id, status): self.pipeline_statuses[conv_id] = status
     async def get_user_running_pipeline(self, user_id): return False
     async def get_code_snapshot_for_exercise(self, user_id, exercise_id): return None
+    async def get_last_summarized_message_id(self, conv_id: str) -> int:
+        return self._watermarks.get(conv_id, 0)
+    async def set_last_summarized_message_id(self, conv_id: str, message_id: int) -> None:
+        self._watermarks[conv_id] = message_id
+    async def list_sessions_with_unsummarised_messages(self, limit: int = 50):
+        rows: list[tuple[str, str | None]] = []
+        for conv_id, msgs in self._messages.items():
+            if not msgs:
+                continue
+            max_id = max(m.id for m in msgs)
+            if max_id > self._watermarks.get(conv_id, 0):
+                rows.append((conv_id, self._sessions[conv_id].user_id))
+        return rows[:limit]
 
 
 class FakeRunner:
@@ -293,7 +322,9 @@ async def test_maybe_run_pipeline_deduplication_mentor_standalone() -> None:
 
 
 async def test_maybe_run_pipeline_retries_after_failure() -> None:
-    """If run_pipeline raises, _pipeline_started is cleared so the next disconnect can retry."""
+    """If run_pipeline raises, the in-flight lock is released and a subsequent
+    call (e.g. the backstop sweep) can retry — and once the retry succeeds, the
+    lock is again released so future runs aren't blocked permanently."""
     repo = FakeRepo()
     service, _ = _make_service(repo)
 
@@ -315,15 +346,15 @@ async def test_maybe_run_pipeline_retries_after_failure() -> None:
 
     summarizer = FailThenSucceedSummarizer()
 
-    # First call — pipeline raises; lock should be cleared.
+    # First call — pipeline raises; the lock releases so the next call can retry.
     await service.maybe_run_pipeline("office_hours-abc", "alice", summarizer)
     assert calls == 1
     assert "office_hours-abc" not in service._pipeline_started
 
-    # Second call — pipeline succeeds; lock should be set.
+    # Second call — pipeline succeeds; lock releases on the success path too.
     await service.maybe_run_pipeline("office_hours-abc", "alice", summarizer)
     assert calls == 2
-    assert "office_hours-abc" in service._pipeline_started
+    assert "office_hours-abc" not in service._pipeline_started
 
 
 # ---------------------------------------------------------------------------

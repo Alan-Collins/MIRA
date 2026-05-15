@@ -57,6 +57,30 @@ TA office-hours completion:
   Any `unresolved` component makes the topic `incomplete`.
 - Do not treat AI PERSONA hints or statements as evidence that a component was addressed.
 
+## Prior events (incremental summarisation)
+
+The context payload contains a `prior_events` list. When this list is non-empty,
+earlier passes of this pipeline have already extracted evidence from earlier
+turns of the same conversation. Each entry includes the `objective_slug`,
+`status`, `evidence_excerpt`, `interpretation`, `confidence`, and `created_at`
+of the prior observation.
+
+- **Treat prior events as part of the record**, not as the transcript. They
+  describe what was concluded last time, not what the HUMAN USER said this
+  time.
+- **Focus this pass on net-new signal** — evidence the HUMAN USER produced
+  in turns that the prior events do not already cover. Do not re-emit an
+  event that simply restates a prior_event without new transcript support.
+- **Status changes are valuable.** If the HUMAN USER now demonstrates a
+  status the prior events did not capture — moving from `struggling` to
+  `partial`, from `partial` to `mastered`, or from `mastered` to a new
+  `misconception` — emit a new event with the updated status and the new
+  evidence excerpt. The state-derivation layer treats your events as a
+  timeline.
+- If the HUMAN USER restates an old idea verbatim without new reasoning, do
+  not emit a fresh `mastered` event — that is review, not new evidence.
+- When `prior_events` is empty, treat the transcript as the full first pass.
+
 Output JSON must match the configured schema.
 
 Session extraction context:

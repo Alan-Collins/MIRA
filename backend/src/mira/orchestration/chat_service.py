@@ -744,6 +744,7 @@ class ChatService:
         course_repo: CourseRepository | None = None,
         objective_extraction_service: ObjectiveExtractionService | None = None,
         learning_state_service: LearningStateService | None = None,
+        summarizer: "Summarizer | None" = None,
     ) -> None:
         self._repo = repo
         self._llm = llm
@@ -760,6 +761,10 @@ class ChatService:
         self._course_repo = course_repo
         self._objective_extraction_service = objective_extraction_service
         self._learning_state_service = learning_state_service
+        # Optional reference used to fire incremental summarisation as a
+        # background task after each user turn. When unset (legacy / unit
+        # tests) the periodic trigger is a no-op.
+        self._summarizer = summarizer
         # conv_id → (language, content); latest code snapshot per conversation.
         self._code_state: dict[str, tuple[str, str]] = {}
         # conv_id → active exercise at join time (None means use defaults).
@@ -960,6 +965,16 @@ class ChatService:
             )
         except DailyCapExceededError:
             await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
+
+        # Periodic incremental summarisation: maybe_run_pipeline's own
+        # watermark + threshold check decides whether to actually fire.
+        if self._summarizer is not None and user_id:
+            asyncio.create_task(
+                self.maybe_run_pipeline(
+                    conv_id, user_id, self._summarizer,
+                    numeric_user_id=numeric_user_id,
+                )
+            )
 
     async def _dispatch_llm(
         self,
@@ -1649,23 +1664,62 @@ class ChatService:
         *,
         numeric_user_id: int | None = None,
     ) -> None:
-        """Fire the summarization pipeline if session kind and length are eligible."""
+        """Fire the summarisation pipeline if there is new unsummarised work.
+
+        Incremental model: the session carries a ``last_summarized_message_id``
+        watermark. Each call extracts only the evidence the watermark hasn't
+        already covered, then advances the watermark to the latest message id
+        seen. Repeated calls are safe — if nothing is new, this is a cheap
+        no-op. The ``_pipeline_started`` set is an in-flight lock (entered at
+        start, released in ``finally``), not a once-ever flag.
+        """
+        # In-flight lock: don't run twice concurrently for the same conv.
         if conv_id in self._pipeline_started:
-            logger.debug("summarization pipeline already started for %s, skipping", conv_id)
+            logger.debug("summarisation pipeline already in flight for %s, skipping", conv_id)
             return
         kind = kind_for_conv_id(conv_id)
         if kind not in ("student", "pair_coder", "mentor_standalone"):
-            logger.debug("summarization pipeline skipped: unsupported kind=%s for %s", kind, conv_id)
+            logger.debug("summarisation pipeline skipped: unsupported kind=%s for %s", kind, conv_id)
             return
+
         messages = await self._repo.list_messages(conv_id)
-        user_messages = [m for m in messages if m.role == "user"]
-        min_turns = 2 if kind == "mentor_standalone" else 3
-        if len(user_messages) < min_turns:
+        if not messages:
+            return
+        watermark = await self._repo.get_last_summarized_message_id(conv_id)
+        max_message_id = max(m.id for m in messages)
+        if max_message_id <= watermark:
             logger.debug(
-                "summarization pipeline skipped: only %d user message(s) for %s (need %d)",
-                len(user_messages), conv_id, min_turns,
+                "summarisation pipeline skipped: nothing new for %s (watermark=%d, latest=%d)",
+                conv_id, watermark, max_message_id,
             )
             return
+        new_user_messages = [
+            m for m in messages if m.role == "user" and m.id > watermark
+        ]
+        min_turns = 2 if kind == "mentor_standalone" else 3
+        if len(new_user_messages) < min_turns:
+            logger.debug(
+                "summarisation pipeline skipped: only %d new user message(s) for %s since "
+                "watermark=%d (need %d)",
+                len(new_user_messages), conv_id, watermark, min_turns,
+            )
+            return
+
+        prior_events: list[dict] = []
+        if self._evidence_repo is not None:
+            existing = await self._evidence_repo.list_events(conv_id=conv_id)
+            prior_events = [
+                {
+                    "objective_slug": (event.source_json or {}).get("objective_slug"),
+                    "status": event.status,
+                    "evidence_excerpt": event.evidence_excerpt,
+                    "interpretation": event.interpretation,
+                    "confidence": event.confidence,
+                    "created_at": event.created_at,
+                }
+                for event in existing
+            ]
+
         self._pipeline_started.add(conv_id)
         persona_name = self._personas.resolve(conv_id).name
         await self._repo.set_pipeline_status(conv_id, "running")
@@ -1673,11 +1727,16 @@ class ChatService:
             await summarizer.run_pipeline(
                 conv_id, user_id, persona_name, messages,
                 numeric_user_id=numeric_user_id,
+                prior_events=prior_events,
             )
+            await self._repo.set_last_summarized_message_id(conv_id, max_message_id)
             await self._repo.set_pipeline_status(conv_id, "complete")
         except Exception:
-            logger.error("summarization pipeline failed for %s", conv_id, exc_info=True)
+            logger.error("summarisation pipeline failed for %s", conv_id, exc_info=True)
             await self._repo.set_pipeline_status(conv_id, "failed")
+        finally:
+            # In-flight lock releases on every exit path so subsequent calls
+            # can re-fire once new messages accumulate.
             self._pipeline_started.discard(conv_id)
 
     async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "", user_id: str | None = None) -> None:
