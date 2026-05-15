@@ -49,5 +49,9 @@ def test_existing_student_and_mentor_prompts_load() -> None:
     loader = PromptLoader(Path(__file__).resolve().parents[2] / "docs" / "prompts")
     rendered = loader.render("student_persona", topics="* a\n* b")
     assert "* a" in rendered and "{topics}" not in rendered
-    rendered = loader.render("mentor_persona", student_transcript="_none_")
+    rendered = loader.render(
+        "mentor_persona",
+        student_transcript="_none_",
+        exercise_context="<exercise_context/>",
+    )
     assert "_none_" in rendered and "{student_transcript}" not in rendered

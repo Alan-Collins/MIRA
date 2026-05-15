@@ -6,10 +6,19 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
-from mira.orchestration.chat_service import ChatService
+from mira.orchestration.chat_service import ChatService, GET_MATERIAL_SECTION_TOOL
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
 from mira.storage.base import Message, Session
+from mira.storage.course_repository import (
+    CourseAssignment,
+    CourseMaterial,
+    CourseObjective,
+    CourseRun,
+    MasteryCriterion,
+    ObjectiveMaterialSummary,
+)
+from mira.storage.exercise_repository import Exercise
 from mira.ws.connection_manager import ConnectionManager
 
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
@@ -54,6 +63,27 @@ class FakeRepo:
     async def set_conversation_title(self, conv_id, title): pass
     async def update_conversation_title(self, conv_id, title, user_id): return False
     async def has_any_mentor_messages(self, user_id: str) -> bool: return True
+
+
+class FakeRepoWithExercises(FakeRepo):
+    async def set_session_exercise(self, conv_id, exercise_id):
+        session = self._sessions[conv_id]
+        self._sessions[conv_id] = Session(
+            conv_id=session.conv_id,
+            kind=session.kind,
+            parent_conv_id=session.parent_conv_id,
+            user_id=session.user_id,
+            created_at=session.created_at,
+            exercise_id=exercise_id,
+            archived=session.archived,
+            archive_reason=session.archive_reason,
+        )
+
+
+class FakeRepoWithOwners(FakeRepoWithExercises):
+    async def get_session_owner(self, conv_id):
+        session = self._sessions.get(conv_id)
+        return session.user_id if session else None
 
 
 class FakeRunner:
@@ -762,10 +792,335 @@ async def test_mentor_session_walks_tool_chain_for_topic_question(tmp_path) -> N
 
 
 # ---------------------------------------------------------------------------
-# Active assignment block injection
+# Popup mentor — exercise-scoped prompt and material-section tool
 # ---------------------------------------------------------------------------
 
-from mira.storage.course_repository import CourseAssignment, CourseRun  # noqa: E402
+
+_POPUP_RUN = CourseRun(
+    id=101,
+    run_uid="run-popup",
+    template_id=None,
+    slug="cs1-popup",
+    title="CS1 Popup",
+    starts_at=None,
+    ends_at=None,
+    timezone="UTC",
+    created_at="t",
+    updated_at="t",
+)
+
+_POPUP_OBJECTIVE = CourseObjective(
+    id=202,
+    objective_uid="obj-popup",
+    course_run_id=_POPUP_RUN.id,
+    module_id=None,
+    slug="recursion-base-case",
+    label="Recursion base cases",
+    description="Explain why recursive functions need a stopping condition.",
+    success_criteria=None,
+    source="manual",
+    status="approved",
+    created_at="t",
+    updated_at="t",
+)
+
+_POPUP_CRITERION = MasteryCriterion(
+    id=303,
+    criterion_uid="crit-popup",
+    objective_id=_POPUP_OBJECTIVE.id,
+    position=0,
+    label="Identifies the base case before the recursive call",
+    description=None,
+    visible_to_persona=True,
+    created_at="t",
+    updated_at="t",
+)
+
+_POPUP_MATERIAL = CourseMaterial(
+    id=404,
+    material_uid="mat-popup",
+    course_run_id=_POPUP_RUN.id,
+    module_id=None,
+    slug="recursion-notes",
+    title="Recursion Notes",
+    content_type="markdown",
+    body="# Base Cases\n\nA base case stops recursion before another recursive call.",
+    status="published",
+    available_from=None,
+    available_until=None,
+    archived_at=None,
+    created_at="t",
+    updated_at="t",
+)
+
+_POPUP_SUMMARY = ObjectiveMaterialSummary(
+    id=505,
+    summary_uid="sum-popup",
+    objective_id=_POPUP_OBJECTIVE.id,
+    criterion_id=_POPUP_CRITERION.id,
+    summary_body="The material teaches that recursive functions need a base case before continuing.",
+    source_material_id=_POPUP_MATERIAL.id,
+    source_anchor="base-cases",
+    support_status="supported",
+    status="approved",
+    audit_log_id=None,
+    created_at="t",
+    updated_at="t",
+)
+
+
+class FakePopupExerciseRepo:
+    def __init__(self, exercise: Exercise | None) -> None:
+        self.exercise = exercise
+
+    async def get(self, exercise_id: int):
+        if self.exercise is not None and self.exercise.id == exercise_id:
+            return self.exercise
+        return None
+
+
+class FakePopupCourseRepo:
+    async def list_runs(self):
+        return []
+
+    async def list_assignments(self, course_run_id: int):
+        return []
+
+    async def get_run(self, run_id: int):
+        return _POPUP_RUN if run_id == _POPUP_RUN.id else None
+
+    async def get_run_by_slug(self, slug: str):
+        return _POPUP_RUN if slug == _POPUP_RUN.slug else None
+
+    async def get_objective_by_slug(self, course_run_id: int, slug: str):
+        if course_run_id == _POPUP_RUN.id and slug == _POPUP_OBJECTIVE.slug:
+            return _POPUP_OBJECTIVE
+        return None
+
+    async def list_criteria_for_objective(self, objective_id: int):
+        return [_POPUP_CRITERION] if objective_id == _POPUP_OBJECTIVE.id else []
+
+    async def list_summaries_for_objective(self, objective_id: int):
+        return [_POPUP_SUMMARY] if objective_id == _POPUP_OBJECTIVE.id else []
+
+    async def get_material(self, material_id: int):
+        return _POPUP_MATERIAL if material_id == _POPUP_MATERIAL.id else None
+
+    async def get_material_by_slug(self, course_run_id: int, slug: str):
+        if course_run_id == _POPUP_RUN.id and slug == _POPUP_MATERIAL.slug:
+            return _POPUP_MATERIAL
+        return None
+
+
+class FakePopupLLM:
+    def __init__(
+        self,
+        *,
+        tool_call: tuple[str, dict] | None = None,
+        reply: str = "Try identifying the stopping condition first.",
+    ) -> None:
+        self.tool_call = tool_call
+        self.reply = reply
+        self.system: str = ""
+        self.tools: list[dict] = []
+        self.tool_results: list[str] = []
+        self.complete = AsyncMock(return_value="wrong path")
+
+    async def complete_with_tools(
+        self,
+        *,
+        system,
+        messages,
+        tools,
+        tool_executor,
+        model=None,
+        max_tokens=None,
+        cache=False,
+        **kwargs,
+    ):
+        self.system = system
+        self.tools = tools
+        if self.tool_call is not None:
+            name, payload = self.tool_call
+            self.tool_results.append(await tool_executor(name, payload))
+        return self.reply
+
+
+class FakeLearningStateService:
+    async def format_learning_brief(self, *, user_id: str) -> str:
+        return f"Learning brief for {user_id}: already mastered loops."
+
+
+def _popup_exercise(*, exercise_id: int = 88, course_run_id: int | None = _POPUP_RUN.id) -> Exercise:
+    return Exercise(
+        id=exercise_id,
+        kind="ta_office_hours",
+        title="Recursion Practice",
+        description="Help the student reason about recursion base cases.",
+        manager_prompt=None,
+        topics=None,
+        ta_topics_json="[]",
+        is_active=True,
+        created_at="t",
+        updated_at="t",
+        course_run_id=course_run_id,
+        objective_ids_json='["recursion-base-case"]',
+    )
+
+
+async def _make_popup_service(
+    *,
+    repo: FakeRepo | None = None,
+    llm: FakePopupLLM | None = None,
+    exercise: Exercise | None = None,
+    learning_state_service=None,
+):
+    exercise = exercise or _popup_exercise()
+    repo = repo or FakeRepoWithExercises()
+    llm = llm or FakePopupLLM()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+        exercise_repo=FakePopupExerciseRepo(exercise),
+        course_repo=FakePopupCourseRepo(),
+        learning_state_service=learning_state_service,
+    )
+    ws = FakeWS()
+    service._conns.register("mentor-popup", ws)
+    await repo.ensure_session("office_hours-parent", "student", user_id="alice")
+    await repo.set_session_exercise("office_hours-parent", exercise.id)
+    await repo.append_message("office_hours-parent", "user", "Parent transcript marker")
+    await service.on_join(
+        conv_id="mentor-popup",
+        is_popup=True,
+        parent_conv_id="office_hours-parent",
+        user_id="alice",
+        ws=ws,
+    )
+    return service, repo, ws, llm
+
+
+async def test_popup_system_prompt_renders_with_exercise_context() -> None:
+    service, _, _, llm = await _make_popup_service()
+
+    await service.on_chat_message(conv_id="mentor-popup", content="I am stuck.")
+
+    assert '<exercise_context exercise_id="88"' in llm.system
+    assert 'slug="recursion-base-case"' in llm.system
+    assert "Recursion base cases" in llm.system
+    assert "Parent transcript marker" in llm.system
+
+
+async def test_popup_uses_complete_with_material_section_tool() -> None:
+    service, _, _, llm = await _make_popup_service()
+
+    await service.on_chat_message(conv_id="mentor-popup", content="Where should I look?")
+
+    llm.complete.assert_not_awaited()
+    assert llm.tools == [GET_MATERIAL_SECTION_TOOL]
+
+
+async def test_popup_get_material_section_tool_executes() -> None:
+    llm = FakePopupLLM(
+        tool_call=(
+            "get_material_section",
+            {
+                "course_run_slug": "cs1-popup",
+                "material_slug": "recursion-notes",
+                "anchor": "base-cases",
+            },
+        )
+    )
+    service, _, _, llm = await _make_popup_service(llm=llm)
+
+    await service.on_chat_message(conv_id="mentor-popup", content="What does the note say?")
+
+    assert len(llm.tool_results) == 1
+    assert "Base Cases" in llm.tool_results[0]
+    assert "stops recursion" in llm.tool_results[0]
+
+
+async def test_popup_exercise_context_empty_when_parent_has_no_exercise() -> None:
+    repo = FakeRepoWithExercises()
+    llm = FakePopupLLM()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+        exercise_repo=FakePopupExerciseRepo(_popup_exercise()),
+        course_repo=FakePopupCourseRepo(),
+    )
+    ws = FakeWS()
+    service._conns.register("mentor-popup", ws)
+    await repo.ensure_session("office_hours-parent", "student", user_id="alice")
+    await service.on_join(
+        conv_id="mentor-popup",
+        is_popup=True,
+        parent_conv_id="office_hours-parent",
+        user_id="alice",
+        ws=ws,
+    )
+
+    await service.on_chat_message(conv_id="mentor-popup", content="help")
+
+    assert "<exercise_context/>" in llm.system
+
+
+async def test_popup_exercise_context_empty_when_no_parent() -> None:
+    repo = FakeRepoWithExercises()
+    llm = FakePopupLLM()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+        exercise_repo=FakePopupExerciseRepo(_popup_exercise()),
+        course_repo=FakePopupCourseRepo(),
+    )
+    ws = FakeWS()
+    service._conns.register("mentor-popup", ws)
+    await service.on_join(
+        conv_id="mentor-popup",
+        is_popup=True,
+        parent_conv_id=None,
+        user_id="alice",
+        ws=ws,
+    )
+
+    await service.on_chat_message(conv_id="mentor-popup", content="help")
+
+    assert "<exercise_context/>" in llm.system
+
+
+async def test_popup_injects_current_learning_brief_for_parent_owner() -> None:
+    repo = FakeRepoWithOwners()
+    service, _, _, llm = await _make_popup_service(
+        repo=repo,
+        learning_state_service=FakeLearningStateService(),
+    )
+
+    await service.on_chat_message(
+        conv_id="mentor-popup",
+        content="help",
+        user_id="alice",
+    )
+
+    assert "<current_learning_brief>" in llm.system
+    assert "already mastered loops" in llm.system
+
+
+# ---------------------------------------------------------------------------
+# Active assignment block injection
+# ---------------------------------------------------------------------------
 
 _PAST = "2025-01-01T00:00:00+00:00"
 _FAR_FUTURE = "2099-12-31T23:59:59+00:00"

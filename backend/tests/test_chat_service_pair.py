@@ -618,7 +618,9 @@ async def test_hidden_test_tool_not_offered_to_mentor_popup():
         user_id="alice",
     )
 
-    assert llm.tools_seen == []
+    tool_names = {tool["name"] for batch in llm.tools_seen for tool in batch}
+    assert tool_names == {"get_material_section"}
+    assert "run_hidden_tests" not in tool_names
 
 
 async def test_hidden_test_tool_not_offered_to_mentor_standalone():

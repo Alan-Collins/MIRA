@@ -139,6 +139,11 @@ def _truncate_to_sentence(text: str, cap: int) -> str:
     return head.rstrip()
 
 
+def truncate_summary_body(text: str) -> str:
+    """Trim an objective material summary with the shared mentor-summary cap."""
+    return _truncate_to_sentence(text, _SUMMARY_BODY_CAP)
+
+
 async def get_objective_summary(
     *,
     course_repo: CourseRepository,

@@ -13,6 +13,7 @@ _PERSONALITY = "Be patient and clear."
 _NAME_BLOCK = "You are speaking with Jordan."
 _LEARNING_PROFILE = "<student_profile>\nempty\n</student_profile>"
 _STUDENT_TRANSCRIPT = "Student: I am confused."
+_EXERCISE_CONTEXT = "<exercise_context/>"
 
 
 def _loader() -> PromptLoader:
@@ -32,6 +33,7 @@ def _render_mentor() -> str:
     return _loader().render(
         "mentor_persona",
         student_transcript=_STUDENT_TRANSCRIPT,
+        exercise_context=_EXERCISE_CONTEXT,
     )
 
 
@@ -55,8 +57,6 @@ def test_mentor_standalone_persona_includes_repeat_fetches_guidance() -> None:
 
 def test_mentor_persona_describes_tool_chain() -> None:
     rendered = _render_mentor()
-    assert "get_objective_summary" in rendered
-    assert "get_objective_material" in rendered
     assert "get_material_section" in rendered
 
 
@@ -65,6 +65,13 @@ def test_mentor_persona_includes_mastery_criteria_guidance() -> None:
     assert "Never quote them verbatim" in rendered
 
 
-def test_mentor_persona_includes_repeat_fetches_guidance() -> None:
+def test_mentor_persona_includes_scoped_help_policy() -> None:
     rendered = _render_mentor()
-    assert "Do not refetch" in rendered
+    assert "Socratic only" in rendered
+    assert "Adjacent / prerequisite" in rendered
+
+
+def test_mentor_persona_no_longer_uses_confused_ta_framing() -> None:
+    rendered = _render_mentor()
+    assert "confused TA" not in rendered
+    assert "having trouble answering" not in rendered

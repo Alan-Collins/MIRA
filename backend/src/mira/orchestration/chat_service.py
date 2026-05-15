@@ -36,6 +36,7 @@ from ..learning.mentor_tools import (
     get_objective_summary,
     get_recent_learning_evidence,
     get_student_learning_brief,
+    truncate_summary_body,
 )
 from ..learning.state_service import LearningStateService
 from ..personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
@@ -669,6 +670,16 @@ _EXERCISE_INSTRUCTIONS_PREAMBLE = (
 )
 
 
+def _xml_escape(value: Any) -> str:
+    text = "" if value is None else str(value)
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
 def _objective_references_to_storage(refs: Any) -> tuple[str, str]:
     if not isinstance(refs, list):
         return "[]", "{}"
@@ -1111,9 +1122,31 @@ class ChatService:
         elif kind == "mentor":
             persona = self._personas.resolve(conv_id)
             transcript = await self._render_student_transcript(conv_id)
+            exercise_context = await self._build_popup_exercise_context(conv_id)
             system = self._prompts.render(
-                persona.prompt_template, student_transcript=transcript
+                persona.prompt_template,
+                student_transcript=transcript,
+                exercise_context=exercise_context,
             )
+            session = await self._repo.get_session(conv_id)
+            parent_user_id = None
+            if session is not None and session.parent_conv_id:
+                parent_user_id = await self._repo.get_session_owner(session.parent_conv_id)
+                if parent_user_id is None:
+                    parent = await self._repo.get_session(session.parent_conv_id)
+                    parent_user_id = parent.user_id if parent is not None else None
+            if parent_user_id and self._learning_state_service is not None:
+                try:
+                    brief = await self._learning_state_service.format_learning_brief(
+                        user_id=parent_user_id
+                    )
+                    system += (
+                        "\n\n<current_learning_brief>\n"
+                        f"{brief}\n"
+                        "</current_learning_brief>"
+                    )
+                except Exception as exc:
+                    logger.error("Failed to build popup learning brief: %s", exc)
             active = await self._active_assignment_for_student()
             if active is not None:
                 assignment, is_pre_due = active
@@ -1127,9 +1160,37 @@ class ChatService:
                     is_pre_due=is_pre_due,
                     manager_addendum=addendum,
                 )
+
+            async def _popup_tool_executor(tool_name: str, tool_input: dict) -> str:
+                if tool_name == "get_material_section":
+                    if self._course_repo is None:
+                        return "Error: tool not available."
+                    course_run_slug = str(tool_input.get("course_run_slug", "")).strip()
+                    material_slug = str(tool_input.get("material_slug", "")).strip()
+                    anchor = str(tool_input.get("anchor", "")).strip()
+                    if not (course_run_slug and material_slug and anchor):
+                        return "Error: course_run_slug, material_slug, and anchor are required."
+                    try:
+                        return json.dumps(
+                            await get_material_section(
+                                course_repo=self._course_repo,
+                                course_run_slug=course_run_slug,
+                                material_slug=material_slug,
+                                anchor=anchor,
+                            ),
+                            indent=2,
+                            sort_keys=True,
+                        )
+                    except Exception as exc:
+                        logger.error("popup get_material_section failed: %s", exc)
+                        return f"Error: {exc}"
+                return "Error: unknown tool."
+
             try:
-                reply = await self._llm.complete(
+                reply = await self._llm.complete_with_tools(
                     system=system, messages=history,
+                    tools=[GET_MATERIAL_SECTION_TOOL],
+                    tool_executor=_popup_tool_executor,
                     model=await self._model_for("mentor_model"),
                     cache=True,
                     user_id=numeric_user_id,
@@ -2203,6 +2264,114 @@ class ChatService:
         if not messages:
             return _EMPTY_TRANSCRIPT
         return _format_transcript(messages)
+
+    async def _build_popup_exercise_context(self, conv_id: str) -> str:
+        """Build the scoped exercise context injected into popup mentor prompts."""
+        session = await self._repo.get_session(conv_id)
+        if session is None or session.parent_conv_id is None:
+            return "<exercise_context/>"
+        parent = await self._repo.get_session(session.parent_conv_id)
+        if parent is None or parent.exercise_id is None:
+            return "<exercise_context/>"
+        if self._exercise_repo is None or self._course_repo is None:
+            return "<exercise_context/>"
+        exercise = await self._exercise_repo.get(parent.exercise_id)
+        if exercise is None or exercise.course_run_id is None:
+            return "<exercise_context/>"
+
+        try:
+            raw_slugs = json.loads(exercise.objective_ids_json or "[]")
+        except (TypeError, json.JSONDecodeError):
+            raw_slugs = []
+        objective_slugs = [
+            str(slug).strip()
+            for slug in raw_slugs
+            if str(slug).strip()
+        ] if isinstance(raw_slugs, list) else []
+
+        objective_blocks: list[str] = []
+        for slug in objective_slugs:
+            objective = await self._course_repo.get_objective_by_slug(
+                exercise.course_run_id,
+                slug,
+            )
+            if objective is None:
+                continue
+
+            criteria = await self._course_repo.list_criteria_for_objective(objective.id)
+            visible_criteria = [criterion for criterion in criteria if criterion.visible_to_persona]
+            visible_criterion_ids = {criterion.id for criterion in visible_criteria}
+            criteria_by_id = {criterion.id: criterion for criterion in visible_criteria}
+
+            criteria_xml = "".join(
+                f'    <criterion position="{criterion.position}">'
+                f"{_xml_escape(criterion.label)}</criterion>\n"
+                for criterion in visible_criteria
+            )
+
+            summaries = await self._course_repo.list_summaries_for_objective(objective.id)
+            summaries_xml_parts: list[str] = []
+            material_slugs: dict[int, str] = {}
+            for summary in summaries:
+                if (
+                    summary.criterion_id is not None
+                    and summary.criterion_id not in visible_criterion_ids
+                ):
+                    continue
+                if summary.source_material_id not in material_slugs:
+                    material = await self._course_repo.get_material(summary.source_material_id)
+                    if material is not None:
+                        material_slugs[summary.source_material_id] = material.slug
+                criterion_position = (
+                    criteria_by_id[summary.criterion_id].position
+                    if summary.criterion_id is not None
+                    else None
+                )
+                attrs = [
+                    f'source_material_slug="{_xml_escape(material_slugs.get(summary.source_material_id, ""))}"',
+                ]
+                if criterion_position is not None:
+                    attrs.append(f'criterion_position="{criterion_position}"')
+                if summary.source_anchor:
+                    attrs.append(f'source_anchor="{_xml_escape(summary.source_anchor)}"')
+                if summary.support_status:
+                    attrs.append(f'support_status="{_xml_escape(summary.support_status)}"')
+                summaries_xml_parts.append(
+                    f"      <summary {' '.join(attrs)}>"
+                    f"{_xml_escape(truncate_summary_body(summary.summary_body))}"
+                    f"</summary>\n"
+                )
+            summaries_xml = "".join(summaries_xml_parts)
+
+            objective_blocks.append(
+                f'  <objective slug="{_xml_escape(slug)}" '
+                f'label="{_xml_escape(objective.label)}">\n'
+                f"    <description>{_xml_escape(objective.description or '')}</description>\n"
+                f"{criteria_xml}"
+                f"    <material_summaries>\n{summaries_xml}    </material_summaries>\n"
+                f"  </objective>\n"
+            )
+
+        targeted = "".join(objective_blocks) if objective_blocks else "  <none/>\n"
+        session_intent = exercise.description or ""
+        if not session_intent:
+            try:
+                ta_topics = json.loads(exercise.ta_topics_json or "[]")
+            except (TypeError, json.JSONDecodeError):
+                ta_topics = []
+            if isinstance(ta_topics, list) and ta_topics:
+                first_topic = ta_topics[0]
+                if isinstance(first_topic, dict):
+                    session_intent = str(first_topic.get("question") or "")
+
+        return (
+            f'<exercise_context exercise_id="{exercise.id}" '
+            f'kind="{_xml_escape(exercise.kind)}" '
+            f'title="{_xml_escape(exercise.title)}">\n'
+            f"  <session_intent>{_xml_escape(session_intent)}</session_intent>\n"
+            f"  <targeted_objectives>\n{targeted}  </targeted_objectives>\n"
+            f"</exercise_context>"
+        )
 
     # ---- Helpers -----------------------------------------------------------
 
