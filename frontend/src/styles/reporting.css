@@ -138,6 +138,130 @@
   font-size: 13px;
 }
 
+/* -- SpendBreakdown ------------------------------------------------------- */
+
+.spend-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.spend-breakdown--empty {
+  color: var(--text-muted);
+  font-size: 13px;
+  padding: 12px 0;
+}
+
+.spend-breakdown-header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.spend-breakdown-total-label {
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.spend-breakdown-total-value {
+  font-family: var(--font-code);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.spend-breakdown-chart {
+  display: block;
+}
+
+.spend-breakdown-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.spend-breakdown-table th {
+  text-align: left;
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.spend-breakdown-table th.num,
+.spend-breakdown-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.spend-breakdown-table td {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.spend-breakdown-category-row td {
+  font-weight: 600;
+  background: var(--surface2);
+}
+
+.spend-breakdown-label-row td {
+  padding-left: 28px;
+}
+
+.spend-breakdown-sub-row td {
+  padding-left: 56px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.spend-breakdown-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 8px;
+  vertical-align: middle;
+}
+
+.spend-breakdown-expand {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 10px;
+  padding: 0 4px;
+  font-family: var(--font-code);
+}
+
+.spend-breakdown-expand:hover {
+  color: var(--text);
+}
+
+.spend-breakdown-bullet {
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+
+.spend-breakdown-sub-indent {
+  display: inline-block;
+  width: 12px;
+  border-left: 1px solid var(--border);
+  margin-right: 8px;
+}
+
+.spend-breakdown-models td {
+  border-top: 1px solid var(--border);
+  border-bottom: none;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .profile-text {
   white-space: pre-wrap;
   font-family: var(--font-code);

@@ -11,6 +11,7 @@ from ..auth.middleware import require_role
 from ..auth.models import User
 from ..llm import pricing
 from .identity import resolve_student_key
+from .spend_breakdown import BreakdownRow, aggregate_spend_breakdown
 
 router = APIRouter(prefix="/manager/stats")
 
@@ -285,6 +286,101 @@ async def get_spend_trend(
         )
         for date, b in sorted(per_day.items())
     ]
+
+
+class SubLabelSpend(BaseModel):
+    sub_label: str
+    spend_usd: float
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_creation_tokens: int
+
+
+class LabelSpend(BaseModel):
+    label: str
+    spend_usd: float
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_creation_tokens: int
+    sub_labels: list[SubLabelSpend]
+
+
+class CategorySpend(BaseModel):
+    category: str
+    spend_usd: float
+    labels: list[LabelSpend]
+
+
+class SpendBreakdownResponse(BaseModel):
+    total_spend_usd: float
+    by_model: dict[str, float]
+    categories: list[CategorySpend]
+
+
+@router.get("/spend-breakdown", response_model=SpendBreakdownResponse)
+async def get_spend_breakdown(
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> SpendBreakdownResponse:
+    """Hierarchical semester-to-date spend split by category / label / sub_label."""
+    conn = request.app.state.repo._conn
+    async with conn.execute(
+        """SELECT label, model,
+                  COALESCE(SUM(input_tokens), 0),
+                  COALESCE(SUM(output_tokens), 0),
+                  COALESCE(SUM(cache_read_tokens), 0),
+                  COALESCE(SUM(cache_creation_tokens), 0)
+           FROM llm_usage
+           GROUP BY label, model"""
+    ) as cur:
+        rows = await cur.fetchall()
+    breakdown_rows = [
+        BreakdownRow(
+            label=r[0] or "",
+            model=r[1] or "",
+            input_tokens=r[2] or 0,
+            output_tokens=r[3] or 0,
+            cache_read_tokens=r[4] or 0,
+            cache_creation_tokens=r[5] or 0,
+        )
+        for r in rows
+    ]
+    result = aggregate_spend_breakdown(breakdown_rows)
+    return SpendBreakdownResponse(
+        total_spend_usd=result.total_spend_usd,
+        by_model=result.by_model,
+        categories=[
+            CategorySpend(
+                category=c.category,
+                spend_usd=c.spend_usd,
+                labels=[
+                    LabelSpend(
+                        label=lb.label,
+                        spend_usd=lb.spend_usd,
+                        input_tokens=lb.input_tokens,
+                        output_tokens=lb.output_tokens,
+                        cache_read_tokens=lb.cache_read_tokens,
+                        cache_creation_tokens=lb.cache_creation_tokens,
+                        sub_labels=[
+                            SubLabelSpend(
+                                sub_label=sl.sub_label,
+                                spend_usd=sl.spend_usd,
+                                input_tokens=sl.input_tokens,
+                                output_tokens=sl.output_tokens,
+                                cache_read_tokens=sl.cache_read_tokens,
+                                cache_creation_tokens=sl.cache_creation_tokens,
+                            )
+                            for sl in lb.sub_labels
+                        ],
+                    )
+                    for lb in c.labels
+                ],
+            )
+            for c in result.categories
+        ],
+    )
 
 
 @router.get("/hourly-active", response_model=list[HourlyStat])

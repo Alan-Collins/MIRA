@@ -330,6 +330,39 @@ const OBJECTIVE_DEBUG_RESPONSE = {
   assignment_gate_explanations: [{ assignment_slug: 'tuple-homework', date_gate: 'after_due' }],
 };
 
+const SPEND_BREAKDOWN_RESPONSE = {
+  total_spend_usd: 4.5,
+  by_model: { 'claude-sonnet-4-6': 4.5 },
+  categories: [
+    {
+      category: 'live_conversation',
+      spend_usd: 3.0,
+      labels: [
+        {
+          label: 'student',
+          spend_usd: 3.0,
+          input_tokens: 1000, output_tokens: 0,
+          cache_read_tokens: 0, cache_creation_tokens: 0,
+          sub_labels: [],
+        },
+      ],
+    },
+    {
+      category: 'utility',
+      spend_usd: 1.5,
+      labels: [
+        {
+          label: 'auto_title',
+          spend_usd: 1.5,
+          input_tokens: 500, output_tokens: 0,
+          cache_read_tokens: 0, cache_creation_tokens: 0,
+          sub_labels: [],
+        },
+      ],
+    },
+  ],
+};
+
 async function renderView() {
   vi.resetModules();
   const { ReportingView } = await import('./ReportingView');
@@ -344,6 +377,7 @@ function installFetchMock() {
     if (url === '/manager/stats/hourly-active') return makeResponse([]);
     if (url === '/manager/analytics/overview') return makeResponse(OVERVIEW_RESPONSE);
     if (url === '/manager/analytics/concerns') return makeResponse(CONCERNS_RESPONSE);
+    if (url === '/manager/stats/spend-breakdown') return makeResponse(SPEND_BREAKDOWN_RESPONSE);
     if (url === '/manager/stats/user/2') return makeResponse(USER_DETAIL_RESPONSE);
     if (url === '/manager/analytics/students/2') return makeResponse(STUDENT_ANALYTICS_RESPONSE);
     if (url === '/manager/stats/user/2/tokens') return makeResponse([]);
@@ -391,8 +425,11 @@ describe('ReportingView', () => {
     expect(screen.getByRole('heading', { name: 'Concern Inbox' })).toBeInTheDocument();
     expect(screen.getByText('Repeatedly expressed panic about recursion.')).toBeInTheDocument();
 
-    expect(screen.getByText('student')).toBeInTheDocument();
-    expect(screen.getByText('pair_coder')).toBeInTheDocument();
+    // 'student' and 'pair_coder' now appear in both the kind table and the
+    // spend-breakdown table, so look for at least one occurrence rather than
+    // a unique one.
+    expect(screen.getAllByText('student').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('pair_coder').length).toBeGreaterThan(0);
     expect(screen.getByText('alice')).toBeInTheDocument();
 
     await waitFor(() => {
@@ -505,6 +542,17 @@ describe('ReportingView', () => {
     // alice spent more, so she should appear first
     expect(usernameCells[0].textContent).toBe('alice');
     expect(usernameCells[1].textContent).toBe('bob');
+  });
+
+  it('renders the spend breakdown section with categories', async () => {
+    await renderView();
+    const heading = await screen.findByRole('heading', { name: /Spend Breakdown/i });
+    const section = heading.closest('section');
+    if (!section) throw new Error('Spend Breakdown section not found');
+    expect(within(section).getByText('live_conversation')).toBeInTheDocument();
+    expect(within(section).getByText('utility')).toBeInTheDocument();
+    // Total appears in the header and the footer; both are valid.
+    expect(within(section).getAllByText('$4.50').length).toBeGreaterThan(0);
   });
 
   it('renders a class totals row with aggregated spend', async () => {

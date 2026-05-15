@@ -455,6 +455,93 @@ def test_spend_trend_filters_by_user(client: TestClient):
     assert by_date["2025-04-01"]["spend_usd"] == pytest.approx(0.30)
 
 
+def test_spend_breakdown_requires_auth(client: TestClient):
+    resp = client.get("/manager/stats/spend-breakdown")
+    assert resp.status_code == 401
+
+
+def test_spend_breakdown_requires_manager(client: TestClient):
+    token = _user_token(client)
+    resp = client.get("/manager/stats/spend-breakdown", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 403
+
+
+def test_spend_breakdown_empty_database(client: TestClient):
+    token = _manager_token(client)
+    resp = client.get("/manager/stats/spend-breakdown", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total_spend_usd"] == 0.0
+    assert data["by_model"] == {}
+    assert data["categories"] == []
+
+
+def test_spend_breakdown_returns_categorized_rows(client: TestClient):
+    """A mix of live-chat, post-pipeline, and setup rows roll up into three categories."""
+    token = _manager_token(client)
+    ids = _seed_data(client, token)
+    user_id = ids["user_id"]
+
+    repo = client.app.state.repo
+    import asyncio
+
+    async def _seed_usage():
+        # 1M Sonnet input on the student persona => live_conversation/student $3.00
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, label, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, "2026-04-01", "claude-sonnet-4-6", "student", 1_000_000, 0, 0, 0),
+        )
+        # 1M Sonnet input on learning_evidence_extraction:pair_coder
+        # => post_session_pipeline/learning_evidence_extraction/pair_coder $3.00
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, label, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                user_id, "2026-04-01", "claude-sonnet-4-6",
+                "learning_evidence_extraction:pair_coder", 1_000_000, 0, 0, 0,
+            ),
+        )
+        # 1M Sonnet input on course_objective_extraction
+        # => course_setup/course_objective_extraction $3.00
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, label, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                user_id, "2026-04-01", "claude-sonnet-4-6",
+                "course_objective_extraction", 1_000_000, 0, 0, 0,
+            ),
+        )
+        await repo._conn.commit()
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_seed_usage())
+    loop.close()
+
+    resp = client.get(
+        "/manager/stats/spend-breakdown",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total_spend_usd"] == pytest.approx(9.00)
+    assert data["by_model"]["claude-sonnet-4-6"] == pytest.approx(9.00)
+
+    cats = {c["category"]: c for c in data["categories"]}
+    assert set(cats.keys()) == {"live_conversation", "post_session_pipeline", "course_setup"}
+    # Verify the sub_label drill-down for the post-session pipeline row
+    pipe = cats["post_session_pipeline"]
+    assert pipe["labels"][0]["label"] == "learning_evidence_extraction"
+    assert pipe["labels"][0]["sub_labels"][0]["sub_label"] == "pair_coder"
+    assert pipe["labels"][0]["sub_labels"][0]["spend_usd"] == pytest.approx(3.00)
+
+
 def test_user_token_detail_returns_per_model(client: TestClient):
     """GET /manager/stats/user/{user_id}/tokens returns per-model token breakdown."""
     token = _manager_token(client)

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
+import { SpendBreakdown, type SpendBreakdownResponse } from '../components/manager/SpendBreakdown';
 import { getToken } from '../lib/auth';
 import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
 import { navigate } from '../lib/navigate';
@@ -345,6 +346,7 @@ export function ReportingView() {
   const [objectiveDebug, setObjectiveDebug] = useState<ObjectiveDebugPayload | null>(null);
   const [objectiveDebugKey, setObjectiveDebugKey] = useState<string | null>(null);
   const [topN, setTopN] = useState<number | 'all'>('all');
+  const [spendBreakdown, setSpendBreakdown] = useState<SpendBreakdownResponse | null>(null);
 
   const sortedByUser = useMemo(
     () => [...byUser].sort((a, b) => b.estimated_spend_usd - a.estimated_spend_usd),
@@ -360,8 +362,9 @@ export function ReportingView() {
       fetch('/manager/stats/hourly-active', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/manager/analytics/overview', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/manager/analytics/concerns', { headers: authHeaders() }).then((r) => r.json()),
+      fetch('/manager/stats/spend-breakdown', { headers: authHeaders() }).then((r) => r.json()),
     ])
-      .then(([summary, usersData, customData, hourlyData, overviewData, concernsData]) => {
+      .then(([summary, usersData, customData, hourlyData, overviewData, concernsData, breakdownData]) => {
         setByKind(summary.by_kind ?? []);
         setByUser(summary.by_user ?? []);
         setUsers(usersData);
@@ -369,6 +372,7 @@ export function ReportingView() {
         setHourlyActive(Array.isArray(hourlyData) ? hourlyData : []);
         setAnalyticsOverview(overviewData);
         setConcerns(Array.isArray(concernsData.items) ? concernsData.items : []);
+        setSpendBreakdown(breakdownData ?? null);
         setLoading(false);
       })
       .catch((e: Error) => {
@@ -927,6 +931,11 @@ function usernameFor(userId: string): string {
             <HourlyActiveBar data={hourlyActive} />
           </section>
         )}
+
+        <section className="reporting-section">
+          <h2>Spend Breakdown — Semester to Date</h2>
+          <SpendBreakdown breakdown={spendBreakdown} />
+        </section>
 
         <section className="reporting-section">
           <h2>Usage by Kind</h2>

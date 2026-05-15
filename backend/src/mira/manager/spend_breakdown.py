@@ -1,0 +1,197 @@
+"""Pure aggregation for the spend-breakdown endpoint.
+
+This module is deliberately I/O-free so it can be unit-tested without a DB.
+The route in `stats_routes.py` queries `llm_usage`, builds a list of
+`BreakdownRow`s, and passes them here.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from ..llm import pricing
+
+
+# ---------------------------------------------------------------------------
+# Category mapping
+# ---------------------------------------------------------------------------
+
+_LIVE_CONVERSATION_LABELS: frozenset[str] = frozenset({
+    "student",
+    "pair_coder",
+    "mentor",
+    "mentor_standalone",
+    "manager_assistant",
+})
+
+_POST_SESSION_PIPELINE_LABELS: frozenset[str] = frozenset({
+    "learning_evidence_extraction",
+    "manager_analytics",
+    "manager_profile",
+})
+
+_COURSE_SETUP_LABELS: frozenset[str] = frozenset({
+    "course_objective_extraction",
+    "course_material_indexing",
+})
+
+_UTILITY_LABELS: frozenset[str] = frozenset({
+    "auto_title",
+})
+
+
+def parse_label(label: str) -> tuple[str, str | None]:
+    """Split a `<top>:<sub>` label. Returns (top_label, sub_label or None).
+
+    If the label has no colon, sub_label is None. If it contains multiple
+    colons, only the first is used as the separator and the rest is kept as
+    a single sub_label string.
+    """
+    if ":" not in label:
+        return label, None
+    top, sub = label.split(":", 1)
+    return top, sub
+
+
+def categorize_label(label: str) -> str:
+    """Map a top-level label to one of the four breakdown categories."""
+    if label in _LIVE_CONVERSATION_LABELS:
+        return "live_conversation"
+    if label in _POST_SESSION_PIPELINE_LABELS:
+        return "post_session_pipeline"
+    if label in _COURSE_SETUP_LABELS:
+        return "course_setup"
+    if label in _UTILITY_LABELS:
+        return "utility"
+    return "other"
+
+
+# ---------------------------------------------------------------------------
+# Data shapes
+# ---------------------------------------------------------------------------
+
+@dataclass
+class BreakdownRow:
+    """A single (label, model) row from llm_usage with summed token counts."""
+    label: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_creation_tokens: int
+
+
+@dataclass
+class SubLabelBreakdown:
+    sub_label: str
+    spend_usd: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
+
+
+@dataclass
+class LabelBreakdown:
+    label: str
+    spend_usd: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
+    sub_labels: list[SubLabelBreakdown] = field(default_factory=list)
+
+
+@dataclass
+class CategoryBreakdown:
+    category: str
+    spend_usd: float = 0.0
+    labels: list[LabelBreakdown] = field(default_factory=list)
+
+
+@dataclass
+class SpendBreakdown:
+    total_spend_usd: float = 0.0
+    by_model: dict[str, float] = field(default_factory=dict)
+    categories: list[CategoryBreakdown] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Aggregation
+# ---------------------------------------------------------------------------
+
+
+def _row_spend(row: BreakdownRow) -> float:
+    return pricing.estimated_spend_usd(
+        model=row.model,
+        input_tokens=row.input_tokens,
+        output_tokens=row.output_tokens,
+        cache_creation_tokens=row.cache_creation_tokens,
+        cache_read_tokens=row.cache_read_tokens,
+    )
+
+
+def aggregate_spend_breakdown(rows: list[BreakdownRow]) -> SpendBreakdown:
+    """Roll up raw (label, model) rows into a hierarchical breakdown."""
+    # category -> top_label -> LabelBreakdown
+    by_category: dict[str, dict[str, LabelBreakdown]] = {}
+    # category -> spend total
+    category_totals: dict[str, float] = {}
+    by_model: dict[str, float] = {}
+    total = 0.0
+
+    for row in rows:
+        spend = _row_spend(row)
+        top_label, sub_label = parse_label(row.label)
+        category = categorize_label(top_label)
+
+        total += spend
+        by_model[row.model] = by_model.get(row.model, 0.0) + spend
+        category_totals[category] = category_totals.get(category, 0.0) + spend
+
+        labels_for_cat = by_category.setdefault(category, {})
+        bucket = labels_for_cat.setdefault(top_label, LabelBreakdown(label=top_label))
+        bucket.spend_usd += spend
+        bucket.input_tokens += row.input_tokens
+        bucket.output_tokens += row.output_tokens
+        bucket.cache_read_tokens += row.cache_read_tokens
+        bucket.cache_creation_tokens += row.cache_creation_tokens
+
+        if sub_label is not None:
+            sub_bucket = _find_or_create_sub(bucket, sub_label)
+            sub_bucket.spend_usd += spend
+            sub_bucket.input_tokens += row.input_tokens
+            sub_bucket.output_tokens += row.output_tokens
+            sub_bucket.cache_read_tokens += row.cache_read_tokens
+            sub_bucket.cache_creation_tokens += row.cache_creation_tokens
+
+    # Build the final ordered structure: categories sorted by spend desc, labels
+    # within each category sorted by spend desc, sub_labels likewise.
+    categories: list[CategoryBreakdown] = []
+    for category, labels_dict in by_category.items():
+        labels_sorted = sorted(labels_dict.values(), key=lambda lb: lb.spend_usd, reverse=True)
+        for lb in labels_sorted:
+            lb.sub_labels.sort(key=lambda s: s.spend_usd, reverse=True)
+        categories.append(
+            CategoryBreakdown(
+                category=category,
+                spend_usd=category_totals[category],
+                labels=labels_sorted,
+            )
+        )
+    categories.sort(key=lambda c: c.spend_usd, reverse=True)
+
+    return SpendBreakdown(
+        total_spend_usd=total,
+        by_model=dict(by_model),
+        categories=categories,
+    )
+
+
+def _find_or_create_sub(label: LabelBreakdown, sub_label: str) -> SubLabelBreakdown:
+    for existing in label.sub_labels:
+        if existing.sub_label == sub_label:
+            return existing
+    new = SubLabelBreakdown(sub_label=sub_label)
+    label.sub_labels.append(new)
+    return new

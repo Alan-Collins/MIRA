@@ -1,0 +1,232 @@
+"""Tests for the spend breakdown aggregator."""
+
+from __future__ import annotations
+
+import pytest
+
+from mira.manager.spend_breakdown import (
+    BreakdownRow,
+    aggregate_spend_breakdown,
+    categorize_label,
+    parse_label,
+)
+
+
+# ---------------------------------------------------------------------------
+# parse_label
+# ---------------------------------------------------------------------------
+
+
+def test_parse_label_flat() -> None:
+    assert parse_label("student") == ("student", None)
+
+
+def test_parse_label_compound() -> None:
+    assert parse_label("learning_evidence_extraction:student") == (
+        "learning_evidence_extraction",
+        "student",
+    )
+
+
+def test_parse_label_only_splits_on_first_colon() -> None:
+    """If a label ever contains multiple colons, the rest is treated as one sub_label."""
+    assert parse_label("manager_analytics:pair_coder:driver") == (
+        "manager_analytics",
+        "pair_coder:driver",
+    )
+
+
+def test_parse_label_empty_string() -> None:
+    assert parse_label("") == ("", None)
+
+
+# ---------------------------------------------------------------------------
+# categorize_label
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "label,expected",
+    [
+        ("student", "live_conversation"),
+        ("pair_coder", "live_conversation"),
+        ("mentor", "live_conversation"),
+        ("mentor_standalone", "live_conversation"),
+        ("manager_assistant", "live_conversation"),
+        ("learning_evidence_extraction", "post_session_pipeline"),
+        ("manager_analytics", "post_session_pipeline"),
+        ("manager_profile", "post_session_pipeline"),
+        ("course_objective_extraction", "course_setup"),
+        ("course_material_indexing", "course_setup"),
+        ("auto_title", "utility"),
+        ("some_future_label", "other"),
+        ("", "other"),
+    ],
+)
+def test_categorize_label(label: str, expected: str) -> None:
+    assert categorize_label(label) == expected
+
+
+# ---------------------------------------------------------------------------
+# aggregate_spend_breakdown
+# ---------------------------------------------------------------------------
+
+
+def test_aggregate_empty_returns_zero_total() -> None:
+    result = aggregate_spend_breakdown([])
+    assert result.total_spend_usd == 0.0
+    assert result.categories == []
+
+
+def test_aggregate_single_live_chat_row() -> None:
+    """A single Sonnet row with 1M input tokens => $3.00 under live_conversation/student."""
+    rows = [
+        BreakdownRow(
+            label="student", model="claude-sonnet-4-6",
+            input_tokens=1_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+    ]
+    result = aggregate_spend_breakdown(rows)
+    assert result.total_spend_usd == pytest.approx(3.00)
+    assert len(result.categories) == 1
+    cat = result.categories[0]
+    assert cat.category == "live_conversation"
+    assert cat.spend_usd == pytest.approx(3.00)
+    assert len(cat.labels) == 1
+    assert cat.labels[0].label == "student"
+    assert cat.labels[0].sub_labels == []
+
+
+def test_aggregate_compound_label_yields_sub_label() -> None:
+    """A `learning_evidence_extraction:pair_coder` row populates a sub_label."""
+    rows = [
+        BreakdownRow(
+            label="learning_evidence_extraction:pair_coder", model="claude-sonnet-4-6",
+            input_tokens=1_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+    ]
+    result = aggregate_spend_breakdown(rows)
+    assert result.total_spend_usd == pytest.approx(3.00)
+    cat = result.categories[0]
+    assert cat.category == "post_session_pipeline"
+    assert len(cat.labels) == 1
+    label = cat.labels[0]
+    assert label.label == "learning_evidence_extraction"
+    assert label.spend_usd == pytest.approx(3.00)
+    assert len(label.sub_labels) == 1
+    sub = label.sub_labels[0]
+    assert sub.sub_label == "pair_coder"
+    assert sub.spend_usd == pytest.approx(3.00)
+
+
+def test_aggregate_multiple_sub_labels_under_same_parent() -> None:
+    """Two different sub_labels for the same parent group correctly and sum into the parent."""
+    rows = [
+        BreakdownRow(
+            label="learning_evidence_extraction:student", model="claude-sonnet-4-6",
+            input_tokens=1_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+        BreakdownRow(
+            label="learning_evidence_extraction:pair_coder", model="claude-sonnet-4-6",
+            input_tokens=2_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+    ]
+    result = aggregate_spend_breakdown(rows)
+    cat = result.categories[0]
+    label = cat.labels[0]
+    assert label.spend_usd == pytest.approx(9.00)  # 1M * $3 + 2M * $3
+    sub_by_name = {s.sub_label: s for s in label.sub_labels}
+    assert sub_by_name["student"].spend_usd == pytest.approx(3.00)
+    assert sub_by_name["pair_coder"].spend_usd == pytest.approx(6.00)
+
+
+def test_aggregate_model_aware_pricing() -> None:
+    """Haiku rate $1/M is applied to Haiku rows; Sonnet $3/M to Sonnet rows."""
+    rows = [
+        BreakdownRow(
+            label="auto_title", model="claude-haiku-4-5-20251001",
+            input_tokens=1_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+        BreakdownRow(
+            label="auto_title", model="claude-sonnet-4-6",
+            input_tokens=1_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+    ]
+    result = aggregate_spend_breakdown(rows)
+    assert result.total_spend_usd == pytest.approx(1.00 + 3.00)
+    # by_model preserves the per-model split
+    assert result.by_model["claude-haiku-4-5-20251001"] == pytest.approx(1.00)
+    assert result.by_model["claude-sonnet-4-6"] == pytest.approx(3.00)
+
+
+def test_aggregate_groups_by_category() -> None:
+    """Rows from different categories appear as separate top-level entries."""
+    rows = [
+        BreakdownRow(
+            label="student", model="claude-sonnet-4-6",
+            input_tokens=1_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+        BreakdownRow(
+            label="course_objective_extraction", model="claude-sonnet-4-6",
+            input_tokens=1_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+        BreakdownRow(
+            label="auto_title", model="claude-sonnet-4-6",
+            input_tokens=1_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+    ]
+    result = aggregate_spend_breakdown(rows)
+    categories = {c.category: c for c in result.categories}
+    assert "live_conversation" in categories
+    assert "course_setup" in categories
+    assert "utility" in categories
+
+
+def test_aggregate_categories_sorted_by_spend_desc() -> None:
+    """Categories appear in descending spend order so the top of the table is the biggest item."""
+    rows = [
+        BreakdownRow(
+            label="auto_title", model="claude-sonnet-4-6",
+            input_tokens=100_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+        BreakdownRow(
+            label="student", model="claude-sonnet-4-6",
+            input_tokens=10_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+        BreakdownRow(
+            label="course_objective_extraction", model="claude-sonnet-4-6",
+            input_tokens=1_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+    ]
+    result = aggregate_spend_breakdown(rows)
+    cat_names = [c.category for c in result.categories]
+    assert cat_names == ["live_conversation", "course_setup", "utility"]
+
+
+def test_aggregate_token_counts_preserved() -> None:
+    """Per-label rows expose raw token counts for diagnostics."""
+    rows = [
+        BreakdownRow(
+            label="student", model="claude-sonnet-4-6",
+            input_tokens=100, output_tokens=50,
+            cache_read_tokens=200, cache_creation_tokens=10,
+        ),
+    ]
+    result = aggregate_spend_breakdown(rows)
+    label = result.categories[0].labels[0]
+    assert label.input_tokens == 100
+    assert label.output_tokens == 50
+    assert label.cache_read_tokens == 200
+    assert label.cache_creation_tokens == 10
