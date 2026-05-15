@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
 import { getToken } from '../lib/auth';
 import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
@@ -15,6 +15,9 @@ type UserStat = {
   output_tokens: number;
   cache_read_tokens: number;
   cache_creation_tokens: number;
+  effective_input_tokens: number;
+  estimated_spend_usd: number;
+  cache_hit_rate: number;
 };
 type ModelTokenStat = {
   model: string;
@@ -341,6 +344,13 @@ export function ReportingView() {
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceLinkTarget | null>(null);
   const [objectiveDebug, setObjectiveDebug] = useState<ObjectiveDebugPayload | null>(null);
   const [objectiveDebugKey, setObjectiveDebugKey] = useState<string | null>(null);
+  const [topN, setTopN] = useState<number | 'all'>('all');
+
+  const sortedByUser = useMemo(
+    () => [...byUser].sort((a, b) => b.estimated_spend_usd - a.estimated_spend_usd),
+    [byUser],
+  );
+  const visibleByUser = topN === 'all' ? sortedByUser : sortedByUser.slice(0, topN);
 
   useEffect(() => {
     Promise.all([
@@ -1028,6 +1038,19 @@ function usernameFor(userId: string): string {
 
         <section className="reporting-section">
           <h2>Usage by User</h2>
+          <div className="reporting-toolbar">
+            <label htmlFor="top-n-select">Show</label>
+            <select
+              id="top-n-select"
+              value={topN === 'all' ? 'all' : String(topN)}
+              onChange={(e) => setTopN(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+            >
+              <option value="10">Top 10</option>
+              <option value="25">Top 25</option>
+              <option value="50">Top 50</option>
+              <option value="all">All</option>
+            </select>
+          </div>
           <table className="reporting-table">
             <thead>
               <tr>
@@ -1038,10 +1061,11 @@ function usernameFor(userId: string): string {
                 <th>Input Tokens</th>
                 <th>Output Tokens</th>
                 <th>Cache Read</th>
+                <th>Spend ($)</th>
               </tr>
             </thead>
             <tbody>
-              {byUser.map((row) => (
+              {visibleByUser.map((row) => (
                 <React.Fragment key={row.user_id}>
                   <tr
                     className={`reporting-row reporting-row--clickable ${
@@ -1056,10 +1080,11 @@ function usernameFor(userId: string): string {
                     <td>{row.input_tokens.toLocaleString()}</td>
                     <td>{row.output_tokens.toLocaleString()}</td>
                     <td>{row.cache_read_tokens.toLocaleString()}</td>
+                    <td>{row.estimated_spend_usd.toLocaleString('en-US', { style: 'currency', currency: 'USD' })}</td>
                   </tr>
                   {selectedUserId === row.user_id && (
                     <tr className="reporting-detail-row">
-                      <td colSpan={7}>
+                      <td colSpan={8}>
                         <div className="detail-tabs">
                           <button
                             className={`detail-tab${detailTab === 'overview' ? ' detail-tab--active' : ''}`}
@@ -1316,9 +1341,26 @@ function usernameFor(userId: string): string {
               ))}
               {byUser.length === 0 && (
                 <tr>
-                  <td colSpan={7}>No user data yet.</td>
+                  <td colSpan={8}>No user data yet.</td>
                 </tr>
               )}
+              {byUser.length > 0 && (() => {
+                const spends = sortedByUser.map((r) => r.estimated_spend_usd);
+                const total = spends.reduce((s, v) => s + v, 0);
+                const mean = total / spends.length;
+                const sorted = [...spends].sort((a, b) => a - b);
+                const median = sorted[Math.floor(sorted.length / 2)];
+                const p90 = sorted[Math.floor(sorted.length * 0.9)];
+                const max = sorted[sorted.length - 1];
+                const fmt = (v: number) =>
+                  v.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+                return (
+                  <tr className="reporting-row reporting-totals-row">
+                    <td colSpan={7}><strong>Total spend</strong> — Mean {fmt(mean)} · Median {fmt(median)} · p90 {fmt(p90)} · Max {fmt(max)}</td>
+                    <td><strong>{fmt(total)}</strong></td>
+                  </tr>
+                );
+              })()}
             </tbody>
           </table>
         </section>

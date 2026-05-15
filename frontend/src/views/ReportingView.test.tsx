@@ -22,17 +22,8 @@ const SUMMARY_RESPONSE = {
     { kind: 'student', session_count: 3, message_count: 10 },
     { kind: 'pair_coder', session_count: 1, message_count: 4 },
   ],
+  // bob listed first to make the spend-sort test meaningful (alice spent more).
   by_user: [
-    {
-      user_id: '2',
-      total_sessions: 3,
-      total_messages: 12,
-      last_active: '2024-03-01T10:00:00Z',
-      input_tokens: 1000,
-      output_tokens: 500,
-      cache_read_tokens: 200,
-      cache_creation_tokens: 50,
-    },
     {
       user_id: '3',
       total_sessions: 1,
@@ -42,6 +33,22 @@ const SUMMARY_RESPONSE = {
       output_tokens: 150,
       cache_read_tokens: 0,
       cache_creation_tokens: 0,
+      effective_input_tokens: 300,
+      estimated_spend_usd: 0.50,
+      cache_hit_rate: 0,
+    },
+    {
+      user_id: '2',
+      total_sessions: 3,
+      total_messages: 12,
+      last_active: '2024-03-01T10:00:00Z',
+      input_tokens: 1000,
+      output_tokens: 500,
+      cache_read_tokens: 200,
+      cache_creation_tokens: 50,
+      effective_input_tokens: 1083,
+      estimated_spend_usd: 2.50,
+      cache_hit_rate: 0.16,
     },
   ],
 };
@@ -477,5 +484,59 @@ describe('ReportingView', () => {
       typeof url === 'string' && url.includes('/manager/analytics/evidence/student-abandon-1'),
     );
     expect(evidenceCalls).toHaveLength(2);
+  });
+
+  it('shows estimated spend in the by-user table', async () => {
+    await renderView();
+    const heading = await screen.findByRole('heading', { name: 'Usage by User' });
+    const section = heading.closest('section');
+    if (!section) throw new Error('Usage by User section not found');
+    // Alice's spend $2.50 and Bob's $0.50 should both be present, formatted as USD.
+    expect(within(section).getByText('$2.50')).toBeInTheDocument();
+    expect(within(section).getByText('$0.50')).toBeInTheDocument();
+  });
+
+  it('sorts the by-user table by spend descending by default', async () => {
+    await renderView();
+    const heading = await screen.findByRole('heading', { name: 'Usage by User' });
+    const section = heading.closest('section');
+    if (!section) throw new Error('Usage by User section not found');
+    const usernameCells = within(section).getAllByText(/^(alice|bob)$/);
+    // alice spent more, so she should appear first
+    expect(usernameCells[0].textContent).toBe('alice');
+    expect(usernameCells[1].textContent).toBe('bob');
+  });
+
+  it('renders a class totals row with aggregated spend', async () => {
+    await renderView();
+    const heading = await screen.findByRole('heading', { name: 'Usage by User' });
+    const section = heading.closest('section');
+    if (!section) throw new Error('Usage by User section not found');
+    // Total class spend = $2.50 + $0.50 = $3.00
+    expect(within(section).getByText(/Total spend/i)).toBeInTheDocument();
+    expect(within(section).getByText('$3.00')).toBeInTheDocument();
+  });
+
+  it('limits visible rows via Top-N filter', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    const heading = await screen.findByRole('heading', { name: 'Usage by User' });
+    const section = heading.closest('section');
+    if (!section) throw new Error('Usage by User section not found');
+
+    // Both users visible by default (all)
+    expect(within(section).getByText('alice')).toBeInTheDocument();
+    expect(within(section).getByText('bob')).toBeInTheDocument();
+
+    // Switch to Top 10 — with only 2 users both remain, confirming no crash/error
+    const filter = within(section).getByLabelText(/^Show/i);
+    await user.selectOptions(filter, '10');
+    expect(within(section).getByText('alice')).toBeInTheDocument();
+    expect(within(section).getByText('bob')).toBeInTheDocument();
+
+    // Switch to Top 50 — same 2 users, still visible
+    await user.selectOptions(filter, '50');
+    expect(within(section).getByText('alice')).toBeInTheDocument();
+    expect(within(section).getByText('bob')).toBeInTheDocument();
   });
 });
