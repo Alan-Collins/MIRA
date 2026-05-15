@@ -1678,7 +1678,7 @@ class ChatService:
             logger.debug("summarisation pipeline already in flight for %s, skipping", conv_id)
             return
         kind = kind_for_conv_id(conv_id)
-        if kind not in ("student", "pair_coder", "mentor_standalone"):
+        if kind not in ("student", "pair_coder", "mentor_standalone", "mentor"):
             logger.debug("summarisation pipeline skipped: unsupported kind=%s for %s", kind, conv_id)
             return
 
@@ -1696,7 +1696,12 @@ class ChatService:
         new_user_messages = [
             m for m in messages if m.role == "user" and m.id > watermark
         ]
-        min_turns = 2 if kind == "mentor_standalone" else 3
+        if kind == "mentor":
+            min_turns = 1
+        elif kind == "mentor_standalone":
+            min_turns = 2
+        else:
+            min_turns = 3
         if len(new_user_messages) < min_turns:
             logger.debug(
                 "summarisation pipeline skipped: only %d new user message(s) for %s since "

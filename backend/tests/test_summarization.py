@@ -14,6 +14,7 @@ from mira.storage.base import Message
 from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.exercise_repository import ExerciseRepository
+from mira.storage.manager_analytics_repository import ManagerAnalyticsRepository
 from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 from mira.summarization.summarizer import Summarizer
 
@@ -125,6 +126,11 @@ _EVIDENCE_RESPONSE = (
     '"evidence_kind":"student_statement","evidence_excerpt":"I think I can trace it now.",'
     '"interpretation":"Student showed some uptake but did not fully explain the base case.",'
     '"confidence":"medium"}],"freeform_observations":[],"anchors":[],"open_threads":[]}'
+)
+
+_NO_EVIDENCE_RESPONSE = (
+    '{"exercise_outcome":{"status":"insufficient_evidence","rationale":"No objective evidence."},'
+    '"objective_evidence":[],"freeform_observations":[],"anchors":[],"open_threads":[]}'
 )
 
 
@@ -244,6 +250,26 @@ async def _seed_ta_evidence_exercise(conn) -> int:
     await conn.commit()
     return exercise.id
 
+
+async def _seed_popup_child_session(conn, *, conv_id: str, parent_conv_id: str | None) -> None:
+    await conn.execute(
+        "INSERT INTO sessions (conv_id, kind, parent_conv_id, user_id, exercise_id, created_at)"
+        " VALUES (?, 'mentor', ?, 'alice', NULL, '2024-01-01T00:00:00')",
+        (conv_id, parent_conv_id),
+    )
+    await conn.commit()
+
+
+async def _objective_id_for_slug(conn, slug: str) -> int:
+    async with conn.execute(
+        "SELECT id FROM course_objectives WHERE slug = ?",
+        (slug,),
+    ) as cur:
+        row = await cur.fetchone()
+    assert row is not None
+    return row[0]
+
+
 async def test_run_pipeline_writes_structured_evidence_and_debug_summary(
     make_summarizer, repo: ProfileRepository, conn
 ) -> None:
@@ -263,6 +289,68 @@ async def test_run_pipeline_writes_structured_evidence_and_debug_summary(
     # Compound label encodes the session kind so spend can be attributed back to
     # the originating exercise type in the manager spend breakdown.
     assert llm.calls[0]["kwargs"]["label"] == "learning_evidence_extraction:pair_coder"
+
+
+async def test_popup_run_pipeline_uses_parent_exercise_and_tags_evidence(
+    make_summarizer, conn
+) -> None:
+    await _seed_evidence_exercise(conn)
+    await _seed_popup_child_session(
+        conn,
+        conv_id="mentor-popup-1",
+        parent_conv_id="conv-1",
+    )
+    expected_objective_id = await _objective_id_for_slug(conn, "recursion-base-case")
+    summarizer, _ = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("mentor-popup-1", "alice", "mentor", _MESSAGES)
+
+    events = await EvidenceRepository(conn).list_events(conv_id="mentor-popup-1")
+    assert len(events) == 1
+    assert events[0].source_json["assistance_context"] == "mentor_popup"
+    assert events[0].objective_id == expected_objective_id
+
+
+async def test_popup_run_pipeline_without_parent_conv_id_does_not_crash(
+    make_summarizer, conn
+) -> None:
+    await _seed_popup_child_session(
+        conn,
+        conv_id="mentor-orphan",
+        parent_conv_id=None,
+    )
+    summarizer, _ = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("mentor-orphan", "alice", "mentor", _MESSAGES)
+
+    assert await EvidenceRepository(conn).list_events(conv_id="mentor-orphan") == []
+
+
+async def test_popup_run_pipeline_does_not_call_manager_analytics(
+    repo: ProfileRepository, conn
+) -> None:
+    await _seed_popup_child_session(
+        conn,
+        conv_id="mentor-no-manager",
+        parent_conv_id=None,
+    )
+    llm = MockLLM([_NO_EVIDENCE_RESPONSE])
+    summarizer = Summarizer(
+        llm=llm,
+        profile_repo=repo,
+        prompts_dir=PROMPTS_DIR,
+        manager_analytics_repo=ManagerAnalyticsRepository(conn),
+        evidence_repo=EvidenceRepository(conn),
+        exercise_repo=ExerciseRepository(conn),
+        course_repo=CourseRepository(conn),
+        audit_repo=PipelineAuditRepository(conn),
+    )
+
+    await summarizer.run_pipeline("mentor-no-manager", "alice", "mentor", _MESSAGES)
+
+    assert [call["kwargs"]["label"] for call in llm.calls] == [
+        "learning_evidence_extraction:mentor",
+    ]
 
 
 async def test_extract_manager_insights_emits_session_kind_label(

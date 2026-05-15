@@ -40,6 +40,7 @@ LEARNING_EVIDENCE_PIPELINE_NAME = "learning_evidence_extraction"
 # Sentinel passed as the user turn to the summarization LLM calls.
 _USER_TURN = "Generate the profile now."
 
+# Popup ("mentor") deliberately excluded — see .scratch/in_progress/pedagogical_model.md
 _ELIGIBLE_MANAGER_ANALYTICS_KINDS = {"student", "pair_coder", "mentor_standalone"}
 
 _SCENARIO_DESCRIPTIONS: dict[str, str] = {
@@ -60,6 +61,14 @@ _SCENARIO_DESCRIPTIONS: dict[str, str] = {
         "The AI PERSONA is a genuine academic mentor — not playing a pedagogical "
         "role and not introducing deliberate errors. "
         "There are no PERSONA_ERRORs in mentor sessions."
+    ),
+    "mentor": (
+        "The HUMAN USER is a student mid-exercise who paused to ask the AI PERSONA "
+        "for clarification. The AI PERSONA is a constrained mentor whose role is "
+        "bounded by the parent exercise's context. There are no PERSONA_ERRORs "
+        "in popup sessions. Evidence here is help-seeking signal — be conservative "
+        "with `mastered`; a student who needed help on a topic and then explained "
+        "it back has at best `partial` mastery of that topic at this point in time."
     ),
 }
 
@@ -327,6 +336,7 @@ class Summarizer:
         events = await self._persist_learning_evidence(
             conv_id=conv_id,
             user_id=user_id,
+            persona_name=persona_name,
             session_id=session_id,
             extracted=extracted,
             audit_id=audit.id if audit is not None else None,
@@ -447,6 +457,7 @@ class Summarizer:
         *,
         conv_id: str,
         user_id: str,
+        persona_name: str,
         session_id: str,
         extracted: ExtractedLearningEvidence,
         audit_id: int | None,
@@ -454,10 +465,13 @@ class Summarizer:
         if self._evidence_repo is None:
             return []
         session_kind, exercise_id = await self._get_session_metadata(conv_id, fallback_kind="")
+        if session_kind == "mentor" and exercise_id is None:
+            exercise_id = await self._resolve_exercise_via_parent(conv_id)
         exercise = await self._exercise_repo.get(exercise_id) if self._exercise_repo and exercise_id else None
         course_run_id = exercise.course_run_id if exercise is not None else None
         objective_by_slug = await self._objectives_for_exercise(exercise)
         events = []
+        is_popup = persona_name == "mentor"
         for item in extracted.objective_evidence:
             objective = objective_by_slug.get(item.objective_slug)
             events.append(
@@ -480,6 +494,7 @@ class Summarizer:
                         "objective_slug": item.objective_slug,
                         "session_kind": session_kind,
                         "exercise_outcome": extracted.exercise_outcome.model_dump(),
+                        **({"assistance_context": "mentor_popup"} if is_popup else {}),
                     },
                 )
             )
@@ -510,6 +525,7 @@ class Summarizer:
                             "ta_topic_rationale": topic.rationale,
                             "expected_component": component.component,
                             "exercise_outcome": extracted.exercise_outcome.model_dump(),
+                            **({"assistance_context": "mentor_popup"} if is_popup else {}),
                         },
                     )
                 )
@@ -705,6 +721,17 @@ class Summarizer:
             return fallback_kind, None
         return (row[0] or fallback_kind), row[1]
 
+    async def _resolve_exercise_via_parent(self, conv_id: str) -> int | None:
+        """For popup mentor sessions, exercise_id lives on the parent row."""
+        async with self._profile_repo._conn.execute(
+            "SELECT s2.exercise_id"
+            " FROM sessions s1 JOIN sessions s2 ON s2.conv_id = s1.parent_conv_id"
+            " WHERE s1.conv_id = ?",
+            (conv_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row is not None else None
+
     async def _format_hidden_test_context(self, conv_id: str) -> str:
         if self._evidence_repo is None:
             return "_No hidden test runs available._"
@@ -725,6 +752,8 @@ class Summarizer:
         prior_events: list[dict] | None = None,
     ) -> dict:
         session_kind, exercise_id = await self._get_session_metadata(conv_id, fallback_kind=persona_name)
+        if session_kind == "mentor" and exercise_id is None:
+            exercise_id = await self._resolve_exercise_via_parent(conv_id)
         exercise = await self._exercise_repo.get(exercise_id) if self._exercise_repo and exercise_id else None
         snapshot = await self._get_code_snapshot(conv_id)
         hidden_runs = (

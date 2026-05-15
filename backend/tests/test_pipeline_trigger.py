@@ -273,18 +273,34 @@ async def test_maybe_run_pipeline_skips_mentor_standalone_below_threshold() -> N
 
 
 # ---------------------------------------------------------------------------
-# Test 7 — popup mentor is never eligible
+# Test 7 — popup mentor triggers at one user turn
 # ---------------------------------------------------------------------------
 
 
-async def test_maybe_run_pipeline_skips_mentor_popup() -> None:
-    """Popup mentor sessions are never eligible for the pipeline."""
+async def test_maybe_run_pipeline_triggers_mentor_popup_at_one_user_turn() -> None:
+    """Popup mentor sessions with one user turn trigger the pipeline."""
     repo = FakeRepo()
     service, _ = _make_service(repo)
     mock_summarizer = MockSummarizer()
 
     repo._messages["mentor-abc"] = [
-        Message(role="user", content=f"msg {i}", ts="t") for i in range(5)
+        Message(role="user", content="Why does Python need a colon here?", ts="t"),
+        Message(role="assistant", content="The colon starts the block.", ts="t"),
+    ]
+
+    await service.maybe_run_pipeline("mentor-abc", "alice", mock_summarizer)
+
+    assert len(mock_summarizer.run_pipeline_calls) == 1
+
+
+async def test_maybe_run_pipeline_skips_mentor_popup_with_zero_user_turns() -> None:
+    """Popup mentor sessions still skip when no user message has arrived."""
+    repo = FakeRepo()
+    service, _ = _make_service(repo)
+    mock_summarizer = MockSummarizer()
+
+    repo._messages["mentor-abc"] = [
+        Message(role="assistant", content="How can I help?", ts="t"),
     ]
 
     await service.maybe_run_pipeline("mentor-abc", "alice", mock_summarizer)
