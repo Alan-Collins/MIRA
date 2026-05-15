@@ -732,6 +732,37 @@ class Summarizer:
             row = await cur.fetchone()
         return row[0] if row is not None else None
 
+    async def _load_popup_evidence_for_parent(self, parent_conv_id: str) -> list[dict]:
+        """Return popup-derived events emitted during child popup sessions of this parent."""
+        async with self._profile_repo._conn.execute(
+            """
+            SELECT
+                json_extract(e.source_json, '$.objective_slug') AS objective_slug,
+                e.status, e.evidence_kind, e.evidence_excerpt, e.interpretation,
+                e.confidence, e.created_at, e.conv_id AS popup_conv_id
+            FROM learning_evidence_events e
+            JOIN sessions s ON s.conv_id = e.conv_id
+            WHERE s.parent_conv_id = ?
+              AND json_extract(e.source_json, '$.assistance_context') = 'mentor_popup'
+            ORDER BY e.created_at
+            """,
+            (parent_conv_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            {
+                "objective_slug": row[0],
+                "status": row[1],
+                "evidence_kind": row[2],
+                "evidence_excerpt": row[3],
+                "interpretation": row[4],
+                "confidence": row[5],
+                "created_at": row[6],
+                "popup_conv_id": row[7],
+            }
+            for row in rows
+        ]
+
     async def _format_hidden_test_context(self, conv_id: str) -> str:
         if self._evidence_repo is None:
             return "_No hidden test runs available._"
@@ -762,6 +793,9 @@ class Summarizer:
             else []
         )
         primary, secondary = await self._tiered_objectives_for_exercise(exercise)
+        mentor_popup_evidence: list[dict] = []
+        if session_kind != "mentor":
+            mentor_popup_evidence = await self._load_popup_evidence_for_parent(conv_id)
         course_materials = []
         course_run = None
         module = None
@@ -806,6 +840,7 @@ class Summarizer:
                 "materials": course_materials,
             },
             "prior_events": list(prior_events or []),
+            "mentor_popup_evidence": mentor_popup_evidence,
         }
 
     async def _get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:

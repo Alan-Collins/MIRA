@@ -81,6 +81,27 @@ of the prior observation.
   not emit a fresh `mastered` event — that is review, not new evidence.
 - When `prior_events` is empty, treat the transcript as the full first pass.
 
+## Mentor popup evidence (parent sessions only)
+
+The context payload contains a `mentor_popup_evidence` list. For non-popup
+sessions, this lists the evidence events that were extracted from child popup
+sessions of *this exercise*. Each entry is an objective-tagged observation the
+student produced while the popup mentor was actively helping them.
+
+When this list is non-empty:
+
+- **Be more conservative about emitting `mastered`** for the objectives named
+  in `mentor_popup_evidence`. A clean explanation in the parent transcript
+  shortly after popup help on that objective is *expected* — the student was
+  just walked through it. Prefer `partial` with an interpretation that notes
+  the help received, unless the parent transcript shows unmistakable
+  independent demonstration (the student applies the concept in a new context,
+  corrects an unrelated peer mistake, etc.).
+- **Other objectives are unaffected.** A student who asked one unrelated syntax
+  question during popup should not see all their evidence on the rest of the
+  exercise downgraded.
+- When the list is empty, this rule does not apply.
+
 Output JSON must match the configured schema.
 
 Session extraction context:

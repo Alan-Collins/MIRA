@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from uuid import uuid4
 
 import aiosqlite
 import pytest
@@ -268,6 +269,30 @@ async def _objective_id_for_slug(conn, slug: str) -> int:
         row = await cur.fetchone()
     assert row is not None
     return row[0]
+
+
+async def _append_evidence_event(
+    conn,
+    *,
+    conv_id: str,
+    source_json: dict,
+    evidence_excerpt: str = "The popup helped me see why the base case stops recursion.",
+) -> None:
+    await EvidenceRepository(conn).append_event(
+        event_uid=f"ev_test_{uuid4().hex}",
+        user_id="alice",
+        course_run_id=None,
+        objective_id=None,
+        exercise_id=None,
+        conv_id=conv_id,
+        session_id="popup_session",
+        status="partial",
+        evidence_kind="student_statement",
+        evidence_excerpt=evidence_excerpt,
+        interpretation="Popup session evidence captured assisted uptake.",
+        confidence="medium",
+        source_json=source_json,
+    )
 
 
 async def test_run_pipeline_writes_structured_evidence_and_debug_summary(
@@ -553,6 +578,145 @@ async def test_run_pipeline_omits_prior_events_block_when_none(
     # The prior_events key is present (as an empty list) so the prompt is
     # uniform across first and subsequent passes.
     assert '"prior_events": []' in rendered
+
+
+async def test_parent_run_pipeline_renders_popup_evidence_in_extraction_context(
+    make_summarizer, conn
+) -> None:
+    await _seed_evidence_exercise(conn)
+    await _seed_popup_child_session(
+        conn,
+        conv_id="mentor-popup-context",
+        parent_conv_id="conv-1",
+    )
+    await _append_evidence_event(
+        conn,
+        conv_id="mentor-popup-context",
+        source_json={
+            "assistance_context": "mentor_popup",
+            "objective_slug": "recursion-base-case",
+        },
+    )
+    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    rendered = llm.calls[0]["system"]
+    assert "mentor_popup_evidence" in rendered
+    assert "recursion-base-case" in rendered
+    assert "The popup helped me see why the base case stops recursion." in rendered
+
+
+async def test_popup_run_pipeline_renders_empty_popup_evidence_context(
+    make_summarizer, conn
+) -> None:
+    await _seed_evidence_exercise(conn)
+    await _seed_popup_child_session(
+        conn,
+        conv_id="mentor-popup-self",
+        parent_conv_id="conv-1",
+    )
+    await _append_evidence_event(
+        conn,
+        conv_id="mentor-popup-self",
+        source_json={
+            "assistance_context": "mentor_popup",
+            "objective_slug": "recursion-base-case",
+        },
+    )
+    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("mentor-popup-self", "alice", "mentor", _MESSAGES)
+
+    assert '"mentor_popup_evidence": []' in llm.calls[0]["system"]
+
+
+async def test_parent_popup_evidence_excludes_other_parent_sessions(
+    make_summarizer, conn
+) -> None:
+    await _seed_evidence_exercise(conn)
+    await conn.execute(
+        "INSERT INTO sessions (conv_id, kind, user_id, created_at)"
+        " VALUES ('conv-other-parent', 'pair_coder', 'alice', '2024-01-01T00:00:00')"
+    )
+    await _seed_popup_child_session(
+        conn,
+        conv_id="mentor-popup-other-parent",
+        parent_conv_id="conv-other-parent",
+    )
+    await _append_evidence_event(
+        conn,
+        conv_id="mentor-popup-other-parent",
+        source_json={
+            "assistance_context": "mentor_popup",
+            "objective_slug": "recursion-base-case",
+        },
+        evidence_excerpt="Evidence from another parent should stay scoped.",
+    )
+    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    rendered = llm.calls[0]["system"]
+    assert '"mentor_popup_evidence": []' in rendered
+    assert "Evidence from another parent should stay scoped." not in rendered
+
+
+async def test_parent_popup_evidence_excludes_popup_events_without_assistance_context(
+    make_summarizer, conn
+) -> None:
+    await _seed_evidence_exercise(conn)
+    await _seed_popup_child_session(
+        conn,
+        conv_id="mentor-popup-mixed",
+        parent_conv_id="conv-1",
+    )
+    await _append_evidence_event(
+        conn,
+        conv_id="mentor-popup-mixed",
+        source_json={
+            "assistance_context": "mentor_popup",
+            "objective_slug": "recursion-base-case",
+        },
+        evidence_excerpt="Included assisted popup evidence.",
+    )
+    await _append_evidence_event(
+        conn,
+        conv_id="mentor-popup-mixed",
+        source_json={"objective_slug": "recursion-base-case"},
+        evidence_excerpt="Defensive untagged popup evidence should be excluded.",
+    )
+    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    rendered = llm.calls[0]["system"]
+    assert "Included assisted popup evidence." in rendered
+    assert "Defensive untagged popup evidence should be excluded." not in rendered
+
+
+async def test_parent_popup_evidence_excludes_empty_source_json(
+    make_summarizer, conn
+) -> None:
+    await _seed_evidence_exercise(conn)
+    await _seed_popup_child_session(
+        conn,
+        conv_id="mentor-popup-empty-source",
+        parent_conv_id="conv-1",
+    )
+    await _append_evidence_event(
+        conn,
+        conv_id="mentor-popup-empty-source",
+        source_json={},
+        evidence_excerpt="Empty source metadata should be excluded.",
+    )
+    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    rendered = llm.calls[0]["system"]
+    assert '"mentor_popup_evidence": []' in rendered
+    assert "Empty source metadata should be excluded." not in rendered
 
 
 async def test_format_transcript_produces_role_colon_content() -> None:
