@@ -476,6 +476,114 @@ def test_evidence_returns_transcript_and_summary_without_ws_access(client: TestC
     }
 
 
+def test_evidence_returns_learning_events_with_assistance_context(client: TestClient):
+    token = _manager_token(client)
+    ids = _seed_manager_analytics_fixture(client)
+    evidence_repo = client.app.state.evidence_repo
+
+    async def _setup() -> None:
+        await evidence_repo.append_event(
+            event_uid="ev-parent",
+            user_id=str(ids["alice_id"]),
+            course_run_id=None,
+            objective_id=None,
+            exercise_id=ids["loops_id"],
+            conv_id="student-complete-1",
+            session_id="alice-session-1",
+            status="partial",
+            evidence_kind="student_explanation",
+            evidence_excerpt="I used a loop to count the values.",
+            interpretation="Parent transcript showed partial loop reasoning.",
+            confidence="medium",
+            source_json={},
+        )
+        await evidence_repo.append_event(
+            event_uid="ev-popup",
+            user_id=str(ids["alice_id"]),
+            course_run_id=None,
+            objective_id=None,
+            exercise_id=ids["loops_id"],
+            conv_id="student-complete-1",
+            session_id="alice-session-1",
+            status="mastered",
+            evidence_kind="student_explanation",
+            evidence_excerpt="The popup helped me trace the accumulator.",
+            interpretation="Popup-assisted reasoning was captured for provenance.",
+            confidence="high",
+            source_json={"assistance_context": "mentor_popup"},
+        )
+
+    asyncio.run(_setup())
+
+    resp = client.get(
+        "/manager/analytics/evidence/student-complete-1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resp.status_code == 200
+    events = resp.json()["evidence_events"]
+    assert [event["event_uid"] for event in events] == ["ev-parent", "ev-popup"]
+    assert events[0]["assistance_context"] is None
+    assert events[1]["assistance_context"] == "mentor_popup"
+
+
+def test_exercise_effectiveness_includes_popup_session_count(client: TestClient):
+    token = _manager_token(client)
+    ids = _seed_manager_analytics_fixture(client)
+    repo = client.app.state.repo
+
+    async def _setup() -> None:
+        await repo.ensure_session(
+            "mentor-popup-bob",
+            kind="mentor",
+            parent_conv_id="student-abandon-1",
+            user_id=str(ids["bob_id"]),
+        )
+
+    asyncio.run(_setup())
+
+    resp = client.get("/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"})
+
+    assert resp.status_code == 200
+    rows = {item["exercise_id"]: item for item in resp.json()["exercise_effectiveness"]}
+    assert rows[ids["recursion_id"]]["popup_session_count"] == 1
+
+    detail = client.get(
+        f"/manager/analytics/exercises/{ids['recursion_id']}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert detail.status_code == 200
+    assert detail.json()["popup_session_count"] == 1
+
+
+def test_exercise_effectiveness_counts_distinct_popup_users(client: TestClient):
+    token = _manager_token(client)
+    ids = _seed_manager_analytics_fixture(client)
+    repo = client.app.state.repo
+
+    async def _setup() -> None:
+        await repo.ensure_session(
+            "mentor-popup-bob",
+            kind="mentor",
+            parent_conv_id="student-abandon-1",
+            user_id=str(ids["bob_id"]),
+        )
+        await repo.ensure_session(
+            "mentor-popup-alice",
+            kind="mentor",
+            parent_conv_id="student-insufficient-1",
+            user_id=str(ids["alice_id"]),
+        )
+
+    asyncio.run(_setup())
+
+    resp = client.get("/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"})
+
+    assert resp.status_code == 200
+    rows = {item["exercise_id"]: item for item in resp.json()["exercise_effectiveness"]}
+    assert rows[ids["recursion_id"]]["popup_user_count"] == 2
+
+
 def test_evidence_run_code_requires_manager(client: TestClient):
     user_token = _user_token(client)
     _seed_manager_analytics_fixture(client)
@@ -719,7 +827,7 @@ def _seed_structured_objective_fixture(client: TestClient) -> dict[str, int]:
             evidence_excerpt="We can append to the tuple later.",
             interpretation="Student contradicted prior mastery.",
             confidence="high",
-            source_json={"message_index": 4},
+            source_json={"message_index": 4, "assistance_context": "mentor_popup"},
         )
         await evidence_repo.append_event(
             event_uid="ev-bob-mastered",
@@ -763,7 +871,9 @@ def test_overview_returns_objective_structured_analytics_with_evidence_links(cli
     assert objective["user_id"] == str(ids["alice_id"])
     assert objective["current_status"] == "misconception"
     assert objective["trend"] == "regression"
+    assert objective["assistance_context"] == "mentor_popup"
     assert objective["evidence_events"][0]["event_uid"] == "ev-alice-regressed"
+    assert objective["evidence_events"][0]["assistance_context"] == "mentor_popup"
     assert objective["evidence_link"] == (
         f"mira://evidence?conv_id=pair-structured-a2&user_id={ids['alice_id']}&tab=transcript"
     )
@@ -832,6 +942,10 @@ def test_objective_debug_endpoint_returns_row_sources(client: TestClient):
     assert [event["event_uid"] for event in data["evidence_events"]] == [
         "ev-alice-mastered",
         "ev-alice-regressed",
+    ]
+    assert [event["assistance_context"] for event in data["evidence_events"]] == [
+        None,
+        "mentor_popup",
     ]
     assert data["hidden_test_runs"][0]["status"] == "passed"
     assert data["assignment_gate_explanations"][0]["assignment_slug"] == "tuple-homework"

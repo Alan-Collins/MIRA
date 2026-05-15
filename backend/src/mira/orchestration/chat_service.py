@@ -2591,9 +2591,11 @@ class ChatService:
         if objective_states:
             lines.append("Objective states:")
             for item in objective_states[:10]:
+                assistance = item.get("assistance_context")
+                assistance_text = f", assistance_context={assistance}" if assistance else ""
                 lines.append(
                     f"- {item.get('objective_slug')}: state={item.get('current_status')}, "
-                    f"trend={item.get('trend')}. Cite: [Evidence]({item.get('evidence_link')})"
+                    f"trend={item.get('trend')}{assistance_text}. Cite: [Evidence]({item.get('evidence_link')})"
                 )
         if isinstance(manager_profile, dict):
             topics = manager_profile.get("topics", [])
@@ -2654,6 +2656,8 @@ class ChatService:
             f"- title: {payload.get('title')}",
             f"- description: {payload.get('description') or 'None'}",
             f"- outcome counts: {payload.get('outcome_counts')}",
+            f"- popup usage: sessions={payload.get('popup_session_count', 0)}, "
+            f"students={payload.get('popup_user_count', 0)}",
         ]
         students = payload.get("students", [])
         if students:
@@ -2725,7 +2729,9 @@ class ChatService:
                     f"- {title} (exercise_id {item.get('exercise_id')}): "
                     f"completed={item.get('completed_count', 0)}, "
                     f"mastered_students={item.get('mastered_student_count', 0)}, "
-                    f"completed_without_mastery={item.get('completed_without_mastery_count', 0)}. "
+                    f"completed_without_mastery={item.get('completed_without_mastery_count', 0)}, "
+                    f"popup_sessions={item.get('popup_session_count', 0)}, "
+                    f"popup_students={item.get('popup_user_count', 0)}. "
                     f"Cite: [Evidence]({item.get('evidence_link')})"
                 )
             return "\n".join(lines)
@@ -2738,6 +2744,8 @@ class ChatService:
             lines.append(
                 f"- {title} "
                 f"(exercise_id {item.get('exercise_id')}): sessions={item.get('session_count', 0)}, "
+                f"popup_sessions={item.get('popup_session_count', 0)}, "
+                f"popup_students={item.get('popup_user_count', 0)}, "
                 f"completion_rate={item.get('completion_rate', 0):.2f}, "
                 f"improvement_rate={item.get('improvement_rate', 0):.2f}, "
                 f"mastery_rate={item.get('mastery_rate', 0):.2f}. "
@@ -2749,17 +2757,28 @@ class ChatService:
     def _format_manager_conversation_evidence(payload: dict[str, Any]) -> str:
         links = payload.get("links", {})
         transcript_messages = payload.get("transcript_messages", [])
+        evidence_events = payload.get("evidence_events", [])
         excerpt = transcript_messages[0]["content"] if transcript_messages else "No visible transcript messages."
-        return "\n".join(
-            [
-                f"Conversation evidence for {payload.get('conv_id')}",
-                f"- user_id: {payload.get('user_id')}",
-                f"- session kind: {payload.get('session_kind')}",
-                f"- transcript excerpt: {excerpt}",
-                f"- Links: [Transcript]({links.get('transcript')}) | "
-                f"[Session summary]({links.get('summary')})",
-            ]
+        lines = [
+            f"Conversation evidence for {payload.get('conv_id')}",
+            f"- user_id: {payload.get('user_id')}",
+            f"- session kind: {payload.get('session_kind')}",
+            f"- transcript excerpt: {excerpt}",
+        ]
+        if evidence_events:
+            lines.append("Learning evidence events:")
+            for event in evidence_events[:8]:
+                lines.append(
+                    f"- objective_id={event.get('objective_id')}, status={event.get('status')}, "
+                    f"confidence={event.get('confidence')}, "
+                    f"assistance_context={event.get('assistance_context') or 'None'}. "
+                    f"Evidence excerpt: {event.get('evidence_excerpt')}"
+                )
+        lines.append(
+            f"- Links: [Transcript]({links.get('transcript')}) | "
+            f"[Session summary]({links.get('summary')})"
         )
+        return "\n".join(lines)
 
     async def _broadcast(self, conv_id: str, msg: BaseModel) -> None:
         await self._conns.broadcast(conv_id, msg.model_dump())

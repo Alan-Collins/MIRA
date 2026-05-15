@@ -85,6 +85,13 @@ def _evidence_link(conv_id: str, user_id: str, tab: str) -> str:
     return f"mira://evidence?conv_id={conv_id}&user_id={user_id}&tab={tab}"
 
 
+def _assistance_context(event: LearningEvidenceEvent | None) -> str | None:
+    if event is None or not isinstance(event.source_json, dict):
+        return None
+    value = event.source_json.get("assistance_context")
+    return value if isinstance(value, str) else None
+
+
 def _display_content(kind: str, msg: Message) -> str:
     if kind in ("student", "pair_coder") and msg.role == "assistant":
         try:
@@ -187,6 +194,7 @@ class ManagerAnalyticsService:
         all_concerns = await self._manager_analytics_repo.list_concerns("all")
         users = await self._load_users()
         exercises = await self._load_exercises()
+        popup_usage = await self._popup_usage_by_exercise()
 
         return {
             "totals": {
@@ -199,7 +207,11 @@ class ManagerAnalyticsService:
             },
             "most_missed_topics": self._build_most_missed_topics(insights),
             "topic_progress": self._build_topic_progress(insights),
-            "exercise_effectiveness": self._build_exercise_effectiveness(insights, exercises),
+            "exercise_effectiveness": self._build_exercise_effectiveness(
+                insights,
+                exercises,
+                popup_usage=popup_usage,
+            ),
             "active_concerns_by_category": self._count_concerns_by(active_concerns, "category"),
             "active_concerns_by_severity": self._count_concerns_by(active_concerns, "severity"),
             "high_repeat_mentor_users": self._build_high_repeat_mentor_users(insights, users),
@@ -214,6 +226,7 @@ class ManagerAnalyticsService:
                 exercises=exercises,
                 users=users,
                 at=at,
+                popup_usage=popup_usage,
             ),
         }
 
@@ -272,6 +285,8 @@ class ManagerAnalyticsService:
             if insight.exercise_id == exercise_id
         ]
         users = await self._load_users()
+        popup_usage = await self._popup_usage_by_exercise(exercise_id=exercise_id)
+        usage = popup_usage.get(exercise_id, {"popup_session_count": 0, "popup_user_count": 0})
 
         outcome_counts = {
             "completed": 0,
@@ -309,10 +324,17 @@ class ManagerAnalyticsService:
             "exercise_id": exercise_id,
             "title": exercise.title,
             "description": getattr(exercise, "description", None),
+            "popup_session_count": usage["popup_session_count"],
+            "popup_user_count": usage["popup_user_count"],
             "outcome_counts": outcome_counts,
             "most_missed_topics": self._build_most_missed_topics(insights),
             "topic_progress": self._build_topic_progress(insights),
-            "effectiveness_summary": self._build_exercise_effectiveness(insights, exercises, limit=1)[0]
+            "effectiveness_summary": self._build_exercise_effectiveness(
+                insights,
+                exercises,
+                popup_usage=popup_usage,
+                limit=1,
+            )[0]
             if insights
             else None,
             "students": students,
@@ -409,6 +431,7 @@ class ManagerAnalyticsService:
         flags = await self._manager_analytics_repo.get_concern_flags(conv_id)
         exercises = await self._load_exercises()
         exercise = exercises.get(insight.exercise_id) if insight.exercise_id is not None else None
+        evidence_events = await self._evidence_events(conv_id=conv_id)
 
         return {
             "conv_id": insight.conv_id,
@@ -438,6 +461,7 @@ class ManagerAnalyticsService:
                 for snapshot in code_history
             ],
             "highlight_candidates": _collect_highlight_candidates(insight, flags),
+            "evidence_events": [self._learning_event_payload(event) for event in evidence_events],
             "summary_text": insight.summary_text,
             "links": {
                 "transcript": _evidence_link(insight.conv_id, insight.user_id, "transcript"),
@@ -663,6 +687,38 @@ class ManagerAnalyticsService:
             )
         return exercises
 
+    async def _popup_usage_by_exercise(
+        self,
+        *,
+        exercise_id: int | None = None,
+    ) -> dict[int, dict[str, int]]:
+        clauses = ["s_parent.exercise_id IS NOT NULL"]
+        params: list[Any] = []
+        if exercise_id is not None:
+            clauses.append("s_parent.exercise_id = ?")
+            params.append(exercise_id)
+        where = " AND ".join(clauses)
+        async with self._repo._conn.execute(
+            "SELECT s_parent.exercise_id,"
+            " COUNT(DISTINCT s_popup.conv_id) AS popup_session_count,"
+            " COUNT(DISTINCT s_parent.user_id) AS popup_user_count"
+            " FROM sessions AS s_parent"
+            " JOIN sessions AS s_popup"
+            " ON s_popup.parent_conv_id = s_parent.conv_id"
+            " AND s_popup.kind = 'mentor'"
+            f" WHERE {where}"
+            " GROUP BY s_parent.exercise_id",
+            tuple(params),
+        ) as cur:
+            rows = await cur.fetchall()
+        return {
+            row[0]: {
+                "popup_session_count": row[1],
+                "popup_user_count": row[2],
+            }
+            for row in rows
+        }
+
     async def _student_aliases(self, username: str) -> set[str]:
         aliases = {username}
         async with self._repo._conn.execute("SELECT id FROM users WHERE username = ?", (username,)) as cur:
@@ -757,12 +813,15 @@ class ManagerAnalyticsService:
         insights: list[ManagerSessionInsight],
         exercises: dict[int, _ExerciseSummary],
         *,
+        popup_usage: dict[int, dict[str, int]] | None = None,
         limit: int = 10,
     ) -> list[dict[str, Any]]:
+        popup_usage = popup_usage or {}
         buckets: dict[int, dict[str, Any]] = {}
         for insight in insights:
             if insight.exercise_id is None:
                 continue
+            usage = popup_usage.get(insight.exercise_id, {})
             bucket = buckets.setdefault(
                 insight.exercise_id,
                 {
@@ -774,6 +833,8 @@ class ManagerAnalyticsService:
                     "improved_count": 0,
                     "mastered_count": 0,
                     "mixed_or_ineffective_count": 0,
+                    "popup_session_count": usage.get("popup_session_count", 0),
+                    "popup_user_count": usage.get("popup_user_count", 0),
                     "evidence_link": _evidence_link(insight.conv_id, insight.user_id, "summary"),
                 },
             )
@@ -812,6 +873,7 @@ class ManagerAnalyticsService:
         exercises: dict[int, _ExerciseSummary],
         users: dict[str, _UserSummary],
         at: datetime | None,
+        popup_usage: dict[int, dict[str, int]],
     ) -> dict[str, Any]:
         if self._evidence_repo is None:
             return {
@@ -854,6 +916,7 @@ class ManagerAnalyticsService:
                 "current_status": state["current_status"],
                 "trend": state["trend"],
                 "latest_evidence_event_id": state["latest_evidence_event_id"],
+                "assistance_context": _assistance_context(latest),
                 "mastered_at": state["mastered_at"],
                 "regressed_at": state["regressed_at"],
                 "evidence_events": [
@@ -912,6 +975,7 @@ class ManagerAnalyticsService:
             exercises=exercises,
             objectives=objectives,
             states=states,
+            popup_usage=popup_usage,
         )
         hidden_results = await self._objective_hidden_test_results(
             exercises=exercises,
@@ -947,6 +1011,7 @@ class ManagerAnalyticsService:
         exercises: dict[int, _ExerciseSummary],
         objectives: dict[int, dict[str, Any]],
         states: list[dict[str, Any]],
+        popup_usage: dict[int, dict[str, int]],
     ) -> list[dict[str, Any]]:
         state_by_user_objective = {
             (state["user_id"], state["objective_id"]): state
@@ -988,6 +1053,7 @@ class ManagerAnalyticsService:
                 else:
                     completed_without_mastery.append({"user_id": user_id})
             sample = sample_by_exercise[exercise_id]
+            usage = popup_usage.get(exercise_id, {})
             rows.append(
                 {
                     "exercise_id": exercise_id,
@@ -997,6 +1063,8 @@ class ManagerAnalyticsService:
                     "completed_count": len(user_ids),
                     "mastered_student_count": len(mastered_students),
                     "completed_without_mastery_count": len(completed_without_mastery),
+                    "popup_session_count": usage.get("popup_session_count", 0),
+                    "popup_user_count": usage.get("popup_user_count", 0),
                     "students_completed_without_mastery": completed_without_mastery,
                     "evidence_link": _evidence_link(sample.conv_id, sample.user_id, "summary"),
                     "debug_link": f"/manager/analytics/debug/objectives/{objective_rows[0]['id']}?exercise_id={exercise_id}",
@@ -1167,10 +1235,11 @@ class ManagerAnalyticsService:
         *,
         objective_id: int | None = None,
         user_id: str | None = None,
+        conv_id: str | None = None,
     ) -> list[LearningEvidenceEvent]:
         if self._evidence_repo is None:
             return []
-        return await self._evidence_repo.list_events(objective_id=objective_id, user_id=user_id)
+        return await self._evidence_repo.list_events(objective_id=objective_id, user_id=user_id, conv_id=conv_id)
 
     async def _student_objective_state_rows(self, user_ids: set[str]) -> list[dict[str, Any]]:
         if self._evidence_repo is None:
@@ -1193,6 +1262,7 @@ class ManagerAnalyticsService:
                     "current_status": state["current_status"],
                     "trend": state["trend"],
                     "latest_evidence_event_id": state["latest_evidence_event_id"],
+                    "assistance_context": _assistance_context(latest),
                     "mastered_at": state["mastered_at"],
                     "regressed_at": state["regressed_at"],
                     "evidence_link": self._event_link(latest),
@@ -1225,6 +1295,7 @@ class ManagerAnalyticsService:
             "evidence_excerpt": event.evidence_excerpt,
             "interpretation": event.interpretation,
             "confidence": event.confidence,
+            "assistance_context": _assistance_context(event),
             "source_json": event.source_json,
             "created_at": event.created_at,
             "evidence_link": self._event_link(event),

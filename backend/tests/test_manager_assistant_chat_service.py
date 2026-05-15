@@ -238,6 +238,17 @@ class FakeManagerAnalyticsService:
                 {"role": "user", "content": "I still do not trust my answer.", "ts": "t"}
             ],
             "summary_text": "The student finished but remained uncertain.",
+            "evidence_events": [
+                {
+                    "objective_id": 21,
+                    "status": "mastered",
+                    "evidence_excerpt": "I traced the loop with popup help.",
+                    "interpretation": "Mastery evidence followed popup assistance.",
+                    "confidence": "medium",
+                    "created_at": "t",
+                    "assistance_context": "mentor_popup",
+                }
+            ],
             "links": {
                 "transcript": f"mira://evidence?conv_id={conv_id}&user_id=7&tab=transcript",
                 "summary": f"mira://evidence?conv_id={conv_id}&user_id=7&tab=summary",
@@ -587,6 +598,7 @@ async def test_manager_assistant_conversation_evidence_tool_returns_transcript_a
     assert llm.tool_result is not None
     assert "[Transcript](mira://evidence?conv_id=student-1&user_id=7&tab=transcript)" in llm.tool_result
     assert "[Session summary](mira://evidence?conv_id=student-1&user_id=7&tab=summary)" in llm.tool_result
+    assert "assistance_context=mentor_popup" in llm.tool_result
     assert "Unified profile" not in llm.tool_result
 
 

@@ -104,6 +104,23 @@ const OVERVIEW_RESPONSE = {
       summary_link: 'mira://evidence?conv_id=student-complete-1&user_id=2&tab=summary',
     },
   ],
+  exercise_effectiveness: [
+    {
+      exercise_id: 11,
+      title: 'Recursion Rescue',
+      session_count: 2,
+      completed_count: 0,
+      abandoned_count: 1,
+      improved_count: 0,
+      mastered_count: 0,
+      completion_rate: 0,
+      improvement_rate: 0,
+      mastery_rate: 0,
+      popup_session_count: 1,
+      popup_user_count: 1,
+      evidence_link: 'mira://evidence?conv_id=student-abandon-1&user_id=3&tab=summary',
+    },
+  ],
   objectives: {
     status_by_student: [
       {
@@ -263,6 +280,8 @@ const EXERCISE_DETAIL_RESPONSE = {
   exercise_id: 11,
   title: 'Recursion Rescue',
   description: 'A recursion practice exercise.',
+  popup_session_count: 1,
+  popup_user_count: 1,
   outcome_counts: {
     completed: 0,
     abandoned: 1,
@@ -492,6 +511,17 @@ describe('ReportingView', () => {
     expect(screen.getByText(/Completed: 0/)).toBeInTheDocument();
     expect(screen.getByText(/Abandoned: 1/)).toBeInTheDocument();
     expect(screen.getByText('low')).toBeInTheDocument();
+  });
+
+  it('shows popup usage column in the exercise table', async () => {
+    await renderView();
+
+    const outcomesHeading = await screen.findByRole('heading', { name: 'Exercise Outcomes & Effectiveness' });
+    const outcomesSection = outcomesHeading.closest('section');
+    if (!outcomesSection) throw new Error('Exercise outcomes section not found');
+
+    expect(within(outcomesSection).getByText('Popup uses')).toBeInTheDocument();
+    expect(within(outcomesSection).getAllByText('1').length).toBeGreaterThan(0);
   });
 
   it('uses the analytics student endpoint in the user drill-down while keeping session navigation', async () => {

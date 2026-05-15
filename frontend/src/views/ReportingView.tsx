@@ -81,6 +81,8 @@ type ExerciseEffectiveness = {
   abandoned_count: number;
   improved_count: number;
   mastered_count: number;
+  popup_session_count?: number;
+  popup_user_count?: number;
   completion_rate: number;
   improvement_rate: number;
   mastery_rate: number;
@@ -146,6 +148,8 @@ type CompletionMasteryRow = {
   completed_count: number;
   mastered_student_count: number;
   completed_without_mastery_count: number;
+  popup_session_count?: number;
+  popup_user_count?: number;
   evidence_link: string | null;
 };
 type HiddenTestResultRow = {
@@ -235,6 +239,8 @@ type ExerciseDetailResponse = {
   exercise_id: number;
   title: string;
   description: string | null;
+  popup_session_count?: number;
+  popup_user_count?: number;
   outcome_counts: Record<string, number>;
   most_missed_topics: OverviewTopic[];
   topic_progress?: TopicProgress[];
@@ -681,6 +687,7 @@ function usernameFor(userId: string): string {
                       <th>Completed</th>
                       <th>Mastered</th>
                       <th>Completed Without Mastery</th>
+                      <th>Popup uses</th>
                       <th>Evidence</th>
                     </tr>
                   </thead>
@@ -691,6 +698,7 @@ function usernameFor(userId: string): string {
                         <td>{item.completed_count}</td>
                         <td>{item.mastered_student_count}</td>
                         <td>{item.completed_without_mastery_count}</td>
+                        <td>{item.popup_session_count ?? 0}</td>
                         <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
                       </tr>
                     ))}
@@ -821,6 +829,7 @@ function usernameFor(userId: string): string {
                       <th>Completion</th>
                       <th>Improvement</th>
                       <th>Mastery</th>
+                      <th>Popup uses</th>
                       <th>Evidence</th>
                     </tr>
                   </thead>
@@ -838,6 +847,7 @@ function usernameFor(userId: string): string {
                         <td>{formatPercent(item.completion_rate)}</td>
                         <td>{formatPercent(item.improvement_rate)}</td>
                         <td>{formatPercent(item.mastery_rate)}</td>
+                        <td>{item.popup_session_count ?? 0}</td>
                         <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
                       </tr>
                     ))}
@@ -927,6 +937,8 @@ function usernameFor(userId: string): string {
                       Insufficient evidence: {selectedAnalyticsExercise.outcome_counts.insufficient_evidence ?? 0}
                       {' | '}
                       In progress: {selectedAnalyticsExercise.outcome_counts.in_progress ?? 0}
+                      {' | '}
+                      Popup uses: {selectedAnalyticsExercise.popup_session_count ?? 0}
                     </p>
                     <table className="reporting-table">
                       <thead>

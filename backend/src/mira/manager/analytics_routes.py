@@ -33,6 +33,7 @@ def _parse_datetime(value: str | None) -> datetime | None:
 
 
 def _event_payload(event) -> dict:
+    source_json = event.source_json if isinstance(event.source_json, dict) else {}
     return {
         "id": event.id,
         "event_uid": event.event_uid,
@@ -47,6 +48,7 @@ def _event_payload(event) -> dict:
         "evidence_excerpt": event.evidence_excerpt,
         "interpretation": event.interpretation,
         "confidence": event.confidence,
+        "assistance_context": source_json.get("assistance_context"),
         "source_json": event.source_json,
         "created_at": event.created_at,
     }

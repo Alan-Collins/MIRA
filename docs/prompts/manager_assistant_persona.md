@@ -21,6 +21,7 @@ Tool-use rules:
 - Use `get_student_overview` for an individual student's current objective states, topic trends,
   support recommendations, and active or reduced concern history.
 - Use `get_conversation_evidence` when you need transcript-level evidence for a specific session.
+- Treat `assistance_context: mentor_popup` on evidence events as popup-help provenance when reasoning about mastery.
 
 Core rules:
 - Be cautious and specific.
