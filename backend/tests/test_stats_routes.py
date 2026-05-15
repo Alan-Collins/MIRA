@@ -455,6 +455,55 @@ def test_spend_trend_filters_by_user(client: TestClient):
     assert by_date["2025-04-01"]["spend_usd"] == pytest.approx(0.30)
 
 
+def test_spend_trend_includes_by_top_label_per_day(client: TestClient):
+    """Each daily point exposes a by_top_label dict for the chart tooltip."""
+    token = _manager_token(client)
+    ids = _seed_data(client, token)
+    user_id = ids["user_id"]
+
+    repo = client.app.state.repo
+    import asyncio
+
+    async def _seed_usage():
+        # On 2026-05-01: $0.30 student + $0.15 learning_evidence:student.
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, label, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, "2026-05-01", "claude-sonnet-4-6", "student", 100_000, 0, 0, 0),
+        )
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, label, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                user_id, "2026-05-01", "claude-sonnet-4-6",
+                "learning_evidence_extraction:student", 50_000, 0, 0, 0,
+            ),
+        )
+        await repo._conn.commit()
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_seed_usage())
+    loop.close()
+
+    resp = client.get(
+        "/manager/stats/spend-trend?days=10000",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    by_date = {row["date"]: row for row in resp.json()}
+    point = by_date["2026-05-01"]
+    # Total stays correct
+    assert point["spend_usd"] == pytest.approx(0.30 + 0.15)
+    # by_top_label is keyed by the *top* label only (compound suffix stripped),
+    # so the tooltip stays compact.
+    assert point["by_top_label"]["student"] == pytest.approx(0.30)
+    assert point["by_top_label"]["learning_evidence_extraction"] == pytest.approx(0.15)
+
+
 def test_spend_breakdown_requires_auth(client: TestClient):
     resp = client.get("/manager/stats/spend-breakdown")
     assert resp.status_code == 401

@@ -330,6 +330,21 @@ const OBJECTIVE_DEBUG_RESPONSE = {
   assignment_gate_explanations: [{ assignment_slug: 'tuple-homework', date_gate: 'after_due' }],
 };
 
+const SPEND_TREND_RESPONSE = [
+  {
+    date: '2026-05-01',
+    spend_usd: 0.45,
+    effective_input_tokens: 150_000,
+    by_top_label: { student: 0.30, learning_evidence_extraction: 0.15 },
+  },
+  {
+    date: '2026-05-02',
+    spend_usd: 1.20,
+    effective_input_tokens: 400_000,
+    by_top_label: { student: 0.90, manager_analytics: 0.30 },
+  },
+];
+
 const SPEND_BREAKDOWN_RESPONSE = {
   total_spend_usd: 4.5,
   by_model: { 'claude-sonnet-4-6': 4.5 },
@@ -378,6 +393,10 @@ function installFetchMock() {
     if (url === '/manager/analytics/overview') return makeResponse(OVERVIEW_RESPONSE);
     if (url === '/manager/analytics/concerns') return makeResponse(CONCERNS_RESPONSE);
     if (url === '/manager/stats/spend-breakdown') return makeResponse(SPEND_BREAKDOWN_RESPONSE);
+    if (typeof url === 'string' && url.startsWith('/manager/stats/spend-trend')) {
+      // Per-user trend includes a user_id filter; both return the same fixture here.
+      return makeResponse(SPEND_TREND_RESPONSE);
+    }
     if (url === '/manager/stats/user/2') return makeResponse(USER_DETAIL_RESPONSE);
     if (url === '/manager/analytics/students/2') return makeResponse(STUDENT_ANALYTICS_RESPONSE);
     if (url === '/manager/stats/user/2/tokens') return makeResponse([]);
@@ -542,6 +561,18 @@ describe('ReportingView', () => {
     // alice spent more, so she should appear first
     expect(usernameCells[0].textContent).toBe('alice');
     expect(usernameCells[1].textContent).toBe('bob');
+  });
+
+  it('renders the class spend-trend section with a days selector', async () => {
+    await renderView();
+    const heading = await screen.findByRole('heading', { name: /Class Spend Trend/i });
+    const section = heading.closest('section');
+    if (!section) throw new Error('Class Spend Trend section not found');
+    // Days selector defaults to "30 days"
+    const select = within(section).getByLabelText(/Show last/i) as HTMLSelectElement;
+    expect(select.value).toBe('30');
+    // SVG line chart renders for the fixture (2 data points)
+    expect(section.querySelector('svg')).toBeInTheDocument();
   });
 
   it('renders the spend breakdown section with categories', async () => {

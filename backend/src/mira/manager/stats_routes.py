@@ -11,7 +11,12 @@ from ..auth.middleware import require_role
 from ..auth.models import User
 from ..llm import pricing
 from .identity import resolve_student_key
-from .spend_breakdown import BreakdownRow, aggregate_spend_breakdown
+from .spend_breakdown import (
+    BreakdownRow,
+    TrendRow,
+    aggregate_spend_breakdown,
+    aggregate_spend_trend,
+)
 
 router = APIRouter(prefix="/manager/stats")
 
@@ -223,6 +228,7 @@ class SpendTrendPoint(BaseModel):
     date: str
     spend_usd: float
     effective_input_tokens: int
+    by_top_label: dict[str, float]
 
 
 @router.get("/spend-trend", response_model=list[SpendTrendPoint])
@@ -232,7 +238,12 @@ async def get_spend_trend(
     user_id: int | None = None,
     _user: User = Depends(require_role("manager")),
 ) -> list[SpendTrendPoint]:
-    """Daily spend series. Returns class-wide totals unless `user_id` is given."""
+    """Daily spend series. Returns class-wide totals unless `user_id` is given.
+
+    Each point includes a `by_top_label` map keyed by the top portion of the
+    compound label (e.g. `learning_evidence_extraction:student` rolls into
+    `learning_evidence_extraction`). The UI uses this for tooltip drill-down.
+    """
     conn = request.app.state.repo._conn
     config_repo = getattr(request.app.state, "config_repo", None)
     cache_read_w, cache_creation_w = await _resolve_cache_weights(config_repo)
@@ -248,43 +259,40 @@ async def get_spend_trend(
         params.append(user_id)
 
     sql = (
-        f"SELECT date, model,"
-        f" SUM(input_tokens), SUM(output_tokens),"
-        f" SUM(cache_read_tokens), SUM(cache_creation_tokens)"
+        f"SELECT date, label, model,"
+        f" COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),"
+        f" COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cache_creation_tokens), 0)"
         f" FROM llm_usage {where}"
-        f" GROUP BY date, model ORDER BY date"
+        f" GROUP BY date, label, model ORDER BY date"
     )
     async with conn.execute(sql, params) as cur:
         rows = await cur.fetchall()
 
-    # Aggregate per-day across models (model-aware pricing).
-    per_day: dict[str, dict] = {}
-    for date, model, inp, out, cr, cc in rows:
-        bucket = per_day.setdefault(
-            date, {"spend": 0.0, "effective": 0, "input": 0, "cache_read": 0, "cache_creation": 0}
+    trend_rows = [
+        TrendRow(
+            date=r[0],
+            label=r[1] or "",
+            model=r[2] or "",
+            input_tokens=r[3] or 0,
+            output_tokens=r[4] or 0,
+            cache_read_tokens=r[5] or 0,
+            cache_creation_tokens=r[6] or 0,
         )
-        bucket["spend"] += pricing.estimated_spend_usd(
-            model=model or "",
-            input_tokens=inp or 0,
-            output_tokens=out or 0,
-            cache_creation_tokens=cc or 0,
-            cache_read_tokens=cr or 0,
-        )
-        bucket["input"] += inp or 0
-        bucket["cache_read"] += cr or 0
-        bucket["cache_creation"] += cc or 0
-
+        for r in rows
+    ]
+    points = aggregate_spend_trend(
+        trend_rows,
+        cache_read_weight=cache_read_w,
+        cache_creation_weight=cache_creation_w,
+    )
     return [
         SpendTrendPoint(
-            date=date,
-            spend_usd=b["spend"],
-            effective_input_tokens=(
-                b["input"]
-                + int(round(b["cache_read"] * cache_read_w))
-                + int(round(b["cache_creation"] * cache_creation_w))
-            ),
+            date=p.date,
+            spend_usd=p.spend_usd,
+            effective_input_tokens=p.effective_input_tokens,
+            by_top_label=p.by_top_label,
         )
-        for date, b in sorted(per_day.items())
+        for p in points
     ]
 
 

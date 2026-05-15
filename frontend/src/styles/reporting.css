@@ -262,6 +262,97 @@
   color: var(--text-muted);
 }
 
+/* -- SpendTrendChart ------------------------------------------------------ */
+
+.spend-trend-chart { display: block; }
+
+.spend-trend-chart-empty {
+  color: var(--text-muted);
+  font-size: 13px;
+  padding: 24px 0;
+}
+
+.spend-trend-tooltip {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+  color: var(--text);
+  font-size: 12px;
+  font-family: var(--font-ui);
+  min-width: 180px;
+}
+
+.spend-trend-tooltip-date {
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.spend-trend-tooltip-total {
+  margin-bottom: 6px;
+}
+
+.spend-trend-tooltip-breakdown {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+}
+
+.spend-trend-tooltip-breakdown li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+}
+
+.spend-trend-tooltip-label {
+  color: var(--text-muted);
+  font-family: var(--font-code);
+  font-size: 11px;
+}
+
+.spend-trend-tooltip-value {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* -- Top-N / days toolbar ------------------------------------------------- */
+
+.reporting-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.reporting-toolbar label {
+  font-family: var(--font-code);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.reporting-toolbar select {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  padding: 2px 6px;
+}
+
+.reporting-totals-row td {
+  font-size: 12px;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
+}
+
 .profile-text {
   white-space: pre-wrap;
   font-family: var(--font-code);

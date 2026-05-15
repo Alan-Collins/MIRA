@@ -195,3 +195,85 @@ def _find_or_create_sub(label: LabelBreakdown, sub_label: str) -> SubLabelBreakd
     new = SubLabelBreakdown(sub_label=sub_label)
     label.sub_labels.append(new)
     return new
+
+
+# ---------------------------------------------------------------------------
+# Daily trend aggregation
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class TrendRow:
+    """A single (date, label, model) row from llm_usage with summed token counts."""
+    date: str
+    label: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_creation_tokens: int
+
+
+@dataclass
+class TrendPoint:
+    date: str
+    spend_usd: float
+    effective_input_tokens: int
+    by_top_label: dict[str, float]
+
+
+def aggregate_spend_trend(
+    rows: list[TrendRow],
+    *,
+    cache_read_weight: float = 0.10,
+    cache_creation_weight: float = 1.25,
+) -> list[TrendPoint]:
+    """Roll (date, label, model) rows into daily TrendPoints.
+
+    Each point carries the total spend, the effective-input-token total
+    (using the same weights as the daily cap), and a `by_top_label` dict
+    keyed by the *top* label only (compound suffixes are stripped, so e.g.
+    `learning_evidence_extraction:student` and `learning_evidence_extraction:pair_coder`
+    both contribute to the `learning_evidence_extraction` entry).
+    """
+    # date -> { 'spend', 'input', 'cache_read', 'cache_creation', 'by_top_label' }
+    per_day: dict[str, dict] = {}
+
+    for row in rows:
+        spend = pricing.estimated_spend_usd(
+            model=row.model,
+            input_tokens=row.input_tokens,
+            output_tokens=row.output_tokens,
+            cache_creation_tokens=row.cache_creation_tokens,
+            cache_read_tokens=row.cache_read_tokens,
+        )
+        top_label, _ = parse_label(row.label)
+        bucket = per_day.setdefault(
+            row.date,
+            {
+                "spend": 0.0,
+                "input": 0,
+                "cache_read": 0,
+                "cache_creation": 0,
+                "by_top_label": {},
+            },
+        )
+        bucket["spend"] += spend
+        bucket["input"] += row.input_tokens
+        bucket["cache_read"] += row.cache_read_tokens
+        bucket["cache_creation"] += row.cache_creation_tokens
+        bucket["by_top_label"][top_label] = bucket["by_top_label"].get(top_label, 0.0) + spend
+
+    return [
+        TrendPoint(
+            date=date,
+            spend_usd=b["spend"],
+            effective_input_tokens=(
+                b["input"]
+                + int(round(b["cache_read"] * cache_read_weight))
+                + int(round(b["cache_creation"] * cache_creation_weight))
+            ),
+            by_top_label=dict(b["by_top_label"]),
+        )
+        for date, b in sorted(per_day.items())
+    ]

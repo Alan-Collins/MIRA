@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
 import { SpendBreakdown, type SpendBreakdownResponse } from '../components/manager/SpendBreakdown';
+import { SpendTrendChart, type SpendTrendPoint } from '../components/manager/SpendTrendChart';
 import { getToken } from '../lib/auth';
 import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
 import { navigate } from '../lib/navigate';
@@ -38,7 +39,7 @@ type UserDetailResponse = {
 };
 type HourlyStat = { hour: number; unique_users: number };
 type UserRecord = { id: number; username: string; role: string };
-type DetailTab = 'overview' | 'sessions' | 'tokens';
+type DetailTab = 'overview' | 'sessions' | 'tokens' | 'trend';
 type CustomExerciseItem = {
   exercise_id: number;
   created_at: string;
@@ -347,6 +348,10 @@ export function ReportingView() {
   const [objectiveDebugKey, setObjectiveDebugKey] = useState<string | null>(null);
   const [topN, setTopN] = useState<number | 'all'>('all');
   const [spendBreakdown, setSpendBreakdown] = useState<SpendBreakdownResponse | null>(null);
+  const [classSpendTrend, setClassSpendTrend] = useState<SpendTrendPoint[] | null>(null);
+  const [trendDays, setTrendDays] = useState<number>(30);
+  const [studentSpendTrend, setStudentSpendTrend] = useState<SpendTrendPoint[] | null>(null);
+  const [studentTrendLoading, setStudentTrendLoading] = useState(false);
 
   const sortedByUser = useMemo(
     () => [...byUser].sort((a, b) => b.estimated_spend_usd - a.estimated_spend_usd),
@@ -380,6 +385,22 @@ export function ReportingView() {
         setLoading(false);
       });
   }, []);
+
+  // Refetch the class-wide spend trend whenever the window selector changes.
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/manager/stats/spend-trend?days=${trendDays}`, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data: SpendTrendPoint[]) => {
+        if (!cancelled) setClassSpendTrend(Array.isArray(data) ? data : []);
+      })
+      .catch(() => {
+        if (!cancelled) setClassSpendTrend([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [trendDays]);
 
   async function loadAnalyticsExercise(exerciseId: number) {
     setSelectedAnalyticsExerciseId(exerciseId);
@@ -422,6 +443,7 @@ export function ReportingView() {
     setSelectedUserId(stat.user_id);
     setDetailTab('overview');
     setTokenDetail(null);
+    setStudentSpendTrend(null);
     setDetailLoading(true);
     setStudentAnalyticsLoading(true);
     try {
@@ -455,6 +477,20 @@ export function ReportingView() {
       { headers: authHeaders() },
     ).then((r) => r.json());
     setTokenDetail(data);
+  }
+
+  async function handleTrendTabClick(userId: string) {
+    setDetailTab('trend');
+    setStudentTrendLoading(true);
+    try {
+      const data = await fetch(
+        `/manager/stats/spend-trend?days=${trendDays}&user_id=${encodeURIComponent(userId)}`,
+        { headers: authHeaders() },
+      ).then((r) => r.json());
+      setStudentSpendTrend(Array.isArray(data) ? data : []);
+    } finally {
+      setStudentTrendLoading(false);
+    }
   }
 
 function usernameFor(userId: string): string {
@@ -938,6 +974,23 @@ function usernameFor(userId: string): string {
         </section>
 
         <section className="reporting-section">
+          <h2>Class Spend Trend</h2>
+          <div className="reporting-toolbar">
+            <label htmlFor="trend-days-select">Show last</label>
+            <select
+              id="trend-days-select"
+              value={String(trendDays)}
+              onChange={(e) => setTrendDays(Number(e.target.value))}
+            >
+              <option value="7">7 days</option>
+              <option value="30">30 days</option>
+              <option value="90">90 days</option>
+            </select>
+          </div>
+          <SpendTrendChart data={classSpendTrend} />
+        </section>
+
+        <section className="reporting-section">
           <h2>Usage by Kind</h2>
           <table className="reporting-table">
             <thead>
@@ -1112,6 +1165,12 @@ function usernameFor(userId: string): string {
                             onClick={() => void handleTokenTabClick(row.user_id)}
                           >
                             Tokens
+                          </button>
+                          <button
+                            className={`detail-tab${detailTab === 'trend' ? ' detail-tab--active' : ''}`}
+                            onClick={() => void handleTrendTabClick(row.user_id)}
+                          >
+                            Trend
                           </button>
                         </div>
                         {detailTab === 'overview' && (
@@ -1340,6 +1399,15 @@ function usernameFor(userId: string): string {
                                   ))}
                                 </tbody>
                               </table>
+                            )}
+                          </div>
+                        )}
+                        {detailTab === 'trend' && (
+                          <div className="token-detail">
+                            {studentTrendLoading ? (
+                              <p>Loading…</p>
+                            ) : (
+                              <SpendTrendChart data={studentSpendTrend} />
                             )}
                           </div>
                         )}

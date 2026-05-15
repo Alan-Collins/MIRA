@@ -6,7 +6,9 @@ import pytest
 
 from mira.manager.spend_breakdown import (
     BreakdownRow,
+    TrendRow,
     aggregate_spend_breakdown,
+    aggregate_spend_trend,
     categorize_label,
     parse_label,
 )
@@ -230,3 +232,111 @@ def test_aggregate_token_counts_preserved() -> None:
     assert label.output_tokens == 50
     assert label.cache_read_tokens == 200
     assert label.cache_creation_tokens == 10
+
+
+# ---------------------------------------------------------------------------
+# aggregate_spend_trend
+# ---------------------------------------------------------------------------
+
+
+def test_aggregate_trend_empty() -> None:
+    assert aggregate_spend_trend([]) == []
+
+
+def test_aggregate_trend_one_date_one_label() -> None:
+    rows = [
+        TrendRow(
+            date="2026-05-01", label="student", model="claude-sonnet-4-6",
+            input_tokens=100_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+    ]
+    points = aggregate_spend_trend(rows)
+    assert len(points) == 1
+    p = points[0]
+    assert p.date == "2026-05-01"
+    assert p.spend_usd == pytest.approx(0.30)
+    assert p.by_top_label == {"student": pytest.approx(0.30)}
+
+
+def test_aggregate_trend_compound_labels_roll_up_to_top() -> None:
+    """Two compound labels with the same top label collapse into one tooltip entry."""
+    rows = [
+        TrendRow(
+            date="2026-05-01",
+            label="learning_evidence_extraction:student",
+            model="claude-sonnet-4-6",
+            input_tokens=100_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+        TrendRow(
+            date="2026-05-01",
+            label="learning_evidence_extraction:pair_coder",
+            model="claude-sonnet-4-6",
+            input_tokens=200_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+    ]
+    points = aggregate_spend_trend(rows)
+    p = points[0]
+    assert set(p.by_top_label.keys()) == {"learning_evidence_extraction"}
+    assert p.by_top_label["learning_evidence_extraction"] == pytest.approx(0.90)
+
+
+def test_aggregate_trend_multiple_dates_sorted_chronologically() -> None:
+    """Dates appear in ascending order in the returned list."""
+    rows = [
+        TrendRow(
+            date="2026-05-02", label="student", model="claude-sonnet-4-6",
+            input_tokens=100_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+        TrendRow(
+            date="2026-05-01", label="student", model="claude-sonnet-4-6",
+            input_tokens=200_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+    ]
+    points = aggregate_spend_trend(rows)
+    assert [p.date for p in points] == ["2026-05-01", "2026-05-02"]
+
+
+def test_aggregate_trend_effective_input_uses_weights() -> None:
+    """Effective input weights cache reads at 0.10 and cache writes at 1.25 by default."""
+    rows = [
+        TrendRow(
+            date="2026-05-01", label="student", model="claude-sonnet-4-6",
+            input_tokens=100, output_tokens=0,
+            cache_read_tokens=2000, cache_creation_tokens=400,
+        ),
+    ]
+    points = aggregate_spend_trend(rows)
+    # 100 + 2000 * 0.10 + 400 * 1.25 = 100 + 200 + 500 = 800
+    assert points[0].effective_input_tokens == 800
+
+
+def test_aggregate_trend_total_matches_sum_of_top_label_spend() -> None:
+    """Sum of by_top_label values equals the day's total spend_usd."""
+    rows = [
+        TrendRow(
+            date="2026-05-01", label="student", model="claude-sonnet-4-6",
+            input_tokens=100_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+        TrendRow(
+            date="2026-05-01",
+            label="learning_evidence_extraction:student",
+            model="claude-sonnet-4-6",
+            input_tokens=50_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+        TrendRow(
+            date="2026-05-01", label="auto_title",
+            model="claude-haiku-4-5-20251001",
+            input_tokens=10_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+    ]
+    points = aggregate_spend_trend(rows)
+    p = points[0]
+    assert sum(p.by_top_label.values()) == pytest.approx(p.spend_usd)
