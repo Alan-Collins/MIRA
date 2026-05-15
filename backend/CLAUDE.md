@@ -14,9 +14,9 @@ See the root `CLAUDE.md` for the TDD workflow, commit conventions, and architect
 - `personas/` — `student`, `pair_coder`, `mentor`, `mentor_standalone`; `registry.py` maps conv_id prefix → persona kind; `prompt_loader.py` loads and renders `docs/prompts/*.md` templates
 - `exercise/` — Exercise CRUD routes; `GET /exercises/active-list?kind=` (student-facing, includes user-scoped exercises); `GET /exercises/custom-report` (manager); `Exercise` dataclass with `kind`, `mode`, `competence`, `starter_code`, `allow_student_reset`, `is_active`, `topics` (multi-topic text, `\n---\n` separated), `persona_names` (auto-derived from topics), `created_by_user_id`, `target_user_id`
 - `conversations/` — `GET /conversations` (list by kind), `PATCH /conversations/{conv_id}` (title rename)
-- `manager/` — `config_routes.py` (system config key-value store), `stats_routes.py` (usage summary + per-user detail), `user_routes.py` (role updates, learning profile view)
-- `summarization/summarizer.py` — Three-step pipeline worker: summarize session → merge per-persona profile → rebuild unified profile; includes LLM screening pass before profile persistence
-- `storage/` — `sqlite.py` (async SQLite repo), `schema.sql` (auto-created on first connect), `exercise_repository.py`, `config_repository.py`, `profile_repository.py` (learning profiles + session summaries), `usage_repository.py` (daily per-user token tracking)
+- `manager/` — `config_routes.py` (system config key-value store), `stats_routes.py` (usage summary + per-user detail), `user_routes.py` (role + preferred_name updates), `analytics_routes.py` (manager analytics surface), `profile_service.py` (rebuilds the per-student manager profile)
+- `summarization/summarizer.py` — Post-session pipeline worker: extracts structured learning evidence into `learning_evidence_events`, writes a Markdown debug summary into `session_summaries`, then optionally runs the manager-analytics branch (`manager_session_insights`, concerns, manager student profile)
+- `storage/` — `sqlite.py` (async SQLite repo), `schema.sql` (auto-created on first connect), `exercise_repository.py`, `config_repository.py`, `profile_repository.py` (session summaries), `evidence_repository.py` (learning evidence events + objective states), `usage_repository.py` (daily per-user token tracking)
 - `llm/anthropic_client.py` — Thin `AsyncAnthropic` wrapper; per-call model/max_tokens overrides driven by system config; daily spend cap enforcement and per-user usage tracking; tool-use loop cap; `complete_with_tools()` implements the Claude tool-use loop (call → execute tools → repeat until text response); both methods accept `cache=True` (sets ephemeral `cache_control`) and `user_id` for cap checking
 - `execution/docker_runner.py` — Docker-based Python/Bash code runner with pre-warmed container pool; network-disabled, memory/CPU/PID limited, runs as nobody; 12 s timeout
 - `export/` — ZIP builder; `GET /export/me` (own data), `GET /export/all` (manager, all users)
@@ -61,8 +61,9 @@ All **conversation personas** (`student`, `pair_coder`, `mentor`, `mentor_standa
 pass `cache=True` to `AnthropicClient.complete()` or `complete_with_tools()`. Conversation
 message lists grow with each turn, making them the primary beneficiaries of caching.
 
-**Pipeline workers** (summarizer, profile_screener) **must not** use `cache=True` — the 5-minute
-TTL is unlikely to yield savings at current usage levels.
+**Pipeline workers** (summarizer, manager-analytics, course-setup pipelines, exercise-content
+screener) **must not** use `cache=True` — the 5-minute TTL is unlikely to yield savings at
+current usage levels.
 
 If `complete()`/`complete_with_tools()` signatures change, the underlying mechanism
 (`cache_control={"type": "ephemeral"}` as a top-level argument to `messages.create`) must still

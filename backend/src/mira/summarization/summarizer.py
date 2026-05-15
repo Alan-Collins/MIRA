@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from mira.llm.anthropic_client import AnthropicClient
-from mira.personas.profile_screener import RESPONSE_OUTPUT_CONFIG as _SCREEN_OUTPUT_CONFIG
 from mira.personas.prompt_loader import PromptLoader
 from mira.storage.base import Message
 from mira.storage.course_repository import CourseRepository
@@ -34,8 +33,6 @@ _MODEL_CONFIG_KEY = "summarizer_model"
 
 logger = logging.getLogger(__name__)
 
-_SUMMARIZE_MAX_TOKENS = 4096
-_MERGE_MAX_TOKENS = 4096
 _MANAGER_ANALYTICS_MAX_TOKENS = 2048
 _EVIDENCE_EXTRACTION_MAX_TOKENS = 4096
 LEARNING_EVIDENCE_PIPELINE_NAME = "learning_evidence_extraction"
@@ -549,96 +546,6 @@ class Summarizer:
         else:
             lines.append("- None.")
         return "\n".join(lines)
-
-    async def summarize_session(
-        self,
-        *,
-        messages: list[Message],
-        persona_name: str,
-        session_id: str,
-        scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
-        template_name: str = "summarize_session",
-    ) -> str:
-        transcript = self._format_transcript(messages)
-        system = self._loader.render(
-            template_name,
-            persona_name=persona_name,
-            session_id=session_id,
-            scenario_description=scenario_description,
-            conversation=transcript,
-        )
-        return await self._llm.complete(
-            system=system,
-            messages=[{"role": "user", "content": _USER_TURN}],
-            max_tokens=_SUMMARIZE_MAX_TOKENS,
-            label="summarizer",
-            model=await self._resolve_model(),
-        )
-
-    async def merge_persona_profile(
-        self,
-        *,
-        persona_name: str,
-        existing_profile: str,
-        new_session_summary: str,
-        earliest_session_id: str,
-        most_recent_session_id: str,
-        new_session_id: str,
-        template_name: str = "merge_persona",
-    ) -> str:
-        system = self._loader.render(
-            template_name,
-            persona_name=persona_name,
-            earliest_session_id=earliest_session_id,
-            most_recent_session_id=most_recent_session_id,
-            existing_profile=existing_profile,
-            new_session_id=new_session_id,
-            new_session_summary=new_session_summary,
-        )
-        return await self._llm.complete(
-            system=system,
-            messages=[{"role": "user", "content": _USER_TURN}],
-            max_tokens=_MERGE_MAX_TOKENS,
-            label="merge_persona",
-            model=await self._resolve_model(),
-        )
-
-    async def merge_unified_profile(self, *, persona_profiles: dict[str, str]) -> str:
-        profiles_block = "\n---\n\n".join(
-            f"PROFILE — {name}\n\n{text}" for name, text in persona_profiles.items()
-        )
-        system = self._loader.render(
-            "merge_unified",
-            persona_profiles=profiles_block,
-        )
-        return await self._llm.complete(
-            system=system,
-            messages=[{"role": "user", "content": _USER_TURN}],
-            max_tokens=_MERGE_MAX_TOKENS,
-            label="merge_unified",
-            model=await self._resolve_model(),
-        )
-
-    async def _screen_profile(self, profile_text: str) -> bool:
-        """Return True if the profile is safe to persist, False if it should be rejected."""
-        try:
-            prompt = self._loader.render("screen_profile_update", profile_text=profile_text)
-            response = await self._llm.complete(
-                system="",
-                messages=[{"role": "user", "content": prompt}],
-                output_config=_SCREEN_OUTPUT_CONFIG,
-                model="claude-haiku-4-5-20251001",
-                max_tokens=1024,
-                label="screener",
-            )
-            result = json.loads(response.strip())
-            if not result.get("is_safe", True):
-                logger.warning("profile update rejected by screen: %s", result.get("reason"))
-                return False
-            return True
-        except Exception as exc:
-            logger.error("profile screening failed (allowing update): %s", exc)
-            return True
 
     async def _maybe_extract_manager_analytics(
         self,

@@ -236,9 +236,6 @@ export function PairCodingView({ routeState }: Props) {
 
   const handleStartAgain = async () => {
     if (!confirm('Are you sure? Your current session will be archived and a new session will start.')) return;
-    // TODO(step7-roadmap): When session summarization is implemented, the archive
-    // step should also trigger an async summary job via the backend.
-    // See docs/prompts/summarize_session.md and docs/Roadmap.md step 7.
     send({ type: 'archive_session', conv_id: convId, reason: 'student_reset' });
     const freshEx = await fetchActiveExercise();
     if (!freshEx) return;

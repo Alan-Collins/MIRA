@@ -23,7 +23,7 @@ def _user_token(client: TestClient, username: str = "testuser") -> str:
 
 
 def _seed_user_data(client: TestClient, username: str = "testuser") -> None:
-    """Seed sessions, messages, summaries, and a profile for a user."""
+    """Seed sessions, messages, and a session summary for a user."""
     repo = client.app.state.repo
     profile_repo = client.app.state.profile_repo
     conv_id = f"conv-{username}"
@@ -39,16 +39,6 @@ def _seed_user_data(client: TestClient, username: str = "testuser") -> None:
             persona_name="student",
             session_id=f"{username}_student_1",
             summary_text="# Session Summary\n\n[MASTERED] tuples are immutable",
-        )
-        await profile_repo.upsert_profile(
-            user_id=username,
-            persona_name="student",
-            profile_text="# Student Profile\n\n[MASTERED] tuples",
-        )
-        await profile_repo.upsert_profile(
-            user_id=username,
-            persona_name="unified",
-            profile_text="# Unified Profile\n\n[MASTERED] tuples",
         )
 
     loop = asyncio.new_event_loop()
@@ -89,25 +79,6 @@ def test_export_me_zip_contains_transcript(client: TestClient):
         transcript = zf.read(transcript_files[0]).decode()
         assert "What is a tuple?" in transcript
         assert "A tuple is an immutable sequence." in transcript
-
-
-def test_export_me_zip_contains_profiles(client: TestClient):
-    username = "testuser"
-    _seed_user_data(client, username)
-    token = _user_token(client, username)
-
-    resp = client.get("/export/me", headers={"Authorization": f"Bearer {token}"})
-    assert resp.status_code == 200
-
-    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
-        names = zf.namelist()
-        profile_files = [n for n in names if "profile_" in n]
-        assert len(profile_files) >= 2  # at least unified + student
-
-        unified_files = [n for n in names if "profile_unified.md" in n]
-        assert len(unified_files) == 1
-        content = zf.read(unified_files[0]).decode()
-        assert "Unified Profile" in content
 
 
 def test_export_me_zip_contains_session_summary(client: TestClient):

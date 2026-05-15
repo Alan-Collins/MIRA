@@ -30,7 +30,7 @@ workflow. This file covers backend-specific orientation and change patterns.
 
 - Conversation personas (`student`, `pair_coder`, `mentor`, `mentor_standalone`) must use
   `cache=True` for LLM calls.
-- Pipeline workers (`summarizer`, `profile_screener`) must not use `cache=True`.
+- Pipeline workers (`summarizer`, manager analytics, course-setup pipelines, exercise-content screener) must not use `cache=True`.
 - If an LLM call must return structured data, pass a schema through `output_config` rather than
   relying on prompt instructions alone.
 

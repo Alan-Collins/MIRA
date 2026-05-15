@@ -9,9 +9,23 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from ..personas.prompt_loader import PromptLoader
 
-from ..personas.profile_screener import RESPONSE_OUTPUT_CONFIG as _SCREEN_OUTPUT_CONFIG
-
 logger = logging.getLogger(__name__)
+
+
+_SCREEN_OUTPUT_CONFIG: dict = {
+    "format": {
+        "type": "json_schema",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "is_safe": {"type": "boolean"},
+                "reason": {"type": "string"},
+            },
+            "required": ["is_safe", "reason"],
+            "additionalProperties": False,
+        },
+    }
+}
 
 
 async def screen_exercise_content(

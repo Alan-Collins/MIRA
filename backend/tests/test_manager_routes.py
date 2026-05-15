@@ -1,4 +1,4 @@
-"""Manager user routes: GET /manager/users/{user_id}/profile."""
+"""Manager user routes: list users, PATCH role/preferred_name."""
 
 from __future__ import annotations
 
@@ -29,44 +29,6 @@ def _create_user(client: TestClient) -> int:
     user_id = loop.run_until_complete(_setup())
     loop.close()
     return user_id
-
-
-def _insert_profile(client: TestClient, user_id: int, persona_name: str, profile_text: str) -> None:
-    profile_repo = client.app.state.profile_repo
-
-    async def _setup():
-        await profile_repo.upsert_profile(str(user_id), persona_name, profile_text)
-
-    loop = asyncio.new_event_loop()
-    loop.run_until_complete(_setup())
-    loop.close()
-
-
-# ---------------------------------------------------------------------------
-# GET /manager/users/{user_id}/profile
-# ---------------------------------------------------------------------------
-
-def test_profile_returns_null_when_absent(client: TestClient):
-    token = _manager_token(client)
-    user_id = _create_user(client)
-    resp = client.get(f"/manager/users/{user_id}/profile", headers={"Authorization": f"Bearer {token}"})
-    assert resp.status_code == 200
-    assert resp.json() == {"profile_text": None}
-
-
-def test_profile_returns_text_when_present(client: TestClient):
-    token = _manager_token(client)
-    user_id = _create_user(client)
-    _insert_profile(client, user_id, "unified", "Sample unified profile text.")
-    resp = client.get(f"/manager/users/{user_id}/profile", headers={"Authorization": f"Bearer {token}"})
-    assert resp.status_code == 200
-    assert resp.json() == {"profile_text": "Sample unified profile text."}
-
-
-def test_profile_requires_manager_role(client: TestClient):
-    token = _user_token(client)
-    resp = client.get("/manager/users/1/profile", headers={"Authorization": f"Bearer {token}"})
-    assert resp.status_code == 403
 
 
 # ---------------------------------------------------------------------------

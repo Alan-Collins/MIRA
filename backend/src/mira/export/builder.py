@@ -53,7 +53,6 @@ async def build_user_zip(conn: aiosqlite.Connection, user_id: str) -> bytes:
 async def build_all_users_zip(conn: aiosqlite.Connection) -> bytes:
     async with conn.execute(
         "SELECT DISTINCT user_id FROM sessions WHERE user_id IS NOT NULL"
-        " UNION SELECT DISTINCT user_id FROM learning_profiles"
         " UNION SELECT DISTINCT user_id FROM session_summaries"
     ) as cur:
         rows = await cur.fetchall()
@@ -96,17 +95,6 @@ async def _write_user_data(
         }, indent=2)
         safe_title = "".join(c if c.isalnum() or c in "-_ " else "_" for c in (title or ""))[:40]
         zf.writestr(f"{prefix}custom_exercises/{ex_id}_{safe_title}.json", payload)
-
-    # Learning profiles
-    async with conn.execute(
-        "SELECT persona_name, profile_text FROM learning_profiles WHERE user_id = ?",
-        (user_id,),
-    ) as cur:
-        profiles = await cur.fetchall()
-
-    for persona_name, profile_text in profiles:
-        filename = f"{prefix}profile_{persona_name}.md"
-        zf.writestr(filename, profile_text)
 
     # Sessions and their messages/summaries
     async with conn.execute(

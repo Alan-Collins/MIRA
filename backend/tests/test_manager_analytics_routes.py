@@ -101,7 +101,6 @@ def _seed_manager_analytics_fixture(client: TestClient) -> dict[str, int]:
     repo = client.app.state.repo
     user_repo = client.app.state.user_repo
     exercise_repo = client.app.state.exercise_repo
-    profile_repo = client.app.state.profile_repo
     manager_repo = client.app.state.manager_analytics_repo
 
     async def _setup() -> dict[str, int]:
@@ -149,17 +148,6 @@ def _seed_manager_analytics_fixture(client: TestClient) -> dict[str, int]:
 
         await repo.ensure_session("mentor-repeat-3", kind="mentor_standalone", user_id=str(alice.id))
         await repo.append_message("mentor-repeat-3", "user", "One more pass on loops please.")
-
-        await profile_repo.upsert_profile(
-            str(alice.id),
-            "unified",
-            "Alice still shows persistent confusion about loops and tracing control flow.",
-        )
-        await profile_repo.upsert_profile(
-            str(bob.id),
-            "unified",
-            "Bob is still building recursion confidence.",
-        )
 
         await manager_repo.upsert_session_insight(
             conv_id="student-complete-1",

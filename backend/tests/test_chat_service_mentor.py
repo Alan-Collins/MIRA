@@ -1,4 +1,4 @@
-"""Tests for mentor session profile injection via ChatService."""
+"""Tests for mentor session behaviour via ChatService."""
 
 from __future__ import annotations
 
@@ -56,14 +56,6 @@ class FakeRepo:
     async def has_any_mentor_messages(self, user_id: str) -> bool: return True
 
 
-class FakeProfileRepo:
-    def __init__(self, profiles: dict[tuple[str, str], str] | None = None) -> None:
-        self._profiles: dict[tuple[str, str], str] = profiles or {}
-
-    async def get_profile(self, user_id: str, persona_name: str) -> str | None:
-        return self._profiles.get((user_id, persona_name))
-
-
 class FakeRunner:
     async def run(self, script, language, args=""):
         from mira.execution.types import RunResult
@@ -94,107 +86,6 @@ def _make_service(profile_repo=None) -> tuple[ChatService, FakeRepo, FakeWS]:
     )
     ws = FakeWS()
     return service, repo, ws
-
-
-# ---------------------------------------------------------------------------
-# Test 4 — Mentor on_join injects unified profile into subsequent chat
-# ---------------------------------------------------------------------------
-
-
-async def test_mentor_on_join_injects_unified_profile_into_system_prompt() -> None:
-    """When a unified profile exists, on_chat_message wraps it in <student_profile> tags."""
-    profile_text = "CONCEPT MAP\nrecursion: [MASTERED]"
-    profile_repo = FakeProfileRepo({("alice", "unified"): profile_text})
-    service, repo, ws = _make_service(profile_repo=profile_repo)
-    service._conns.register("mentor-abc", ws)
-
-    await service.on_join(
-        conv_id="mentor-abc",
-        is_popup=True,
-        parent_conv_id="office_hours-abc",
-        user_id="alice",
-        ws=ws,
-    )
-
-    await service.on_chat_message(conv_id="mentor-abc", content="hello")
-
-    system = service._llm.complete.call_args.kwargs["system"]
-    assert "<student_profile>" in system
-    assert "</student_profile>" in system
-    assert profile_text in system
-
-
-# ---------------------------------------------------------------------------
-# Test 5 — Mentor on_join does not inject when no profile exists
-# ---------------------------------------------------------------------------
-
-
-async def test_mentor_on_join_no_injection_when_profile_missing() -> None:
-    """When no unified profile exists, the system prompt does not contain [CONVERSATION MEMORY]."""
-    profile_repo = FakeProfileRepo({})
-    service, repo, ws = _make_service(profile_repo=profile_repo)
-    service._conns.register("mentor-abc", ws)
-
-    await service.on_join(
-        conv_id="mentor-abc",
-        is_popup=True,
-        parent_conv_id="office_hours-abc",
-        user_id="alice",
-        ws=ws,
-    )
-
-    await service.on_chat_message(conv_id="mentor-abc", content="hello")
-
-    system = service._llm.complete.call_args.kwargs["system"]
-    assert "[CONVERSATION MEMORY]" not in system
-
-
-# ---------------------------------------------------------------------------
-# Profile injection — delimited wrapping (Issue 10)
-# ---------------------------------------------------------------------------
-
-
-async def test_system_prompt_wraps_profile_in_delimited_block() -> None:
-    """Mentor system prompt wraps the unified profile in <student_profile> tags."""
-    profile_text = "recursion: [MASTERED]"
-    profile_repo = FakeProfileRepo({("alice", "unified"): profile_text})
-    service, repo, ws = _make_service(profile_repo=profile_repo)
-    service._conns.register("mentor-wrap", ws)
-
-    await service.on_join(
-        conv_id="mentor-wrap",
-        is_popup=True,
-        parent_conv_id="office_hours-wrap",
-        user_id="alice",
-        ws=ws,
-    )
-    await service.on_chat_message(conv_id="mentor-wrap", content="hello")
-
-    system = service._llm.complete.call_args.kwargs["system"]
-    assert "<student_profile>" in system
-    assert "</student_profile>" in system
-    idx_open = system.index("<student_profile>")
-    idx_close = system.index("</student_profile>")
-    assert profile_text in system[idx_open : idx_close + len("</student_profile>")]
-
-
-async def test_system_prompt_no_profile_no_block() -> None:
-    """When no unified profile exists, the mentor system prompt has no <student_profile> block."""
-    profile_repo = FakeProfileRepo({})
-    service, repo, ws = _make_service(profile_repo=profile_repo)
-    service._conns.register("mentor-noblock", ws)
-
-    await service.on_join(
-        conv_id="mentor-noblock",
-        is_popup=True,
-        parent_conv_id="office_hours-noblock",
-        user_id="alice",
-        ws=ws,
-    )
-    await service.on_chat_message(conv_id="mentor-noblock", content="hello")
-
-    system = service._llm.complete.call_args.kwargs["system"]
-    assert "<student_profile>" not in system
 
 
 # ---------------------------------------------------------------------------
