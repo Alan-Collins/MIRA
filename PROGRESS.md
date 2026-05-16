@@ -61,9 +61,36 @@ on exercise cards, plus a collapsible Archived section. Status is tracked in a n
 - Backend tests: 896 passed (+10 new in test_chat_service_progress_state.py).
 - Frontend tests: 601 passed (no regressions; +1 new in TopBar.test.tsx).
 
-**Phase 3 — `/exercises/student-list` + archive/unarchive endpoints** 🔄 next
+**Phase 3 — `/exercises/student-list` + archive/unarchive endpoints** ✅
+- `GET /exercises/student-list?kind=` returns
+  `{active: [StudentExerciseListItem], archived: [StudentExerciseListItem]}`
+  where each item carries:
+  - the existing `StudentExerciseResponse` payload
+  - `state`: aggregated parent label (`not_started` / `in_progress` / `finished`)
+  - `topic_states`: list of `{topic_uid, status}` rows (TA office hours)
+  - `archived_at`: student's archive timestamp if they archived it, otherwise
+    the exercise's course-wide `archived_at` as a fallback for the
+    manager-archived-but-user-interacted case
+  - `manager_archived`: True iff `is_window_visible` is False (drives the
+    frontend banner). Independent of student archive state.
+- Bucket rules: visible + not student-archived → active; student-archived → archived
+  (regardless of visibility); manager-archived with state rows → archived;
+  manager-archived with no state rows → omitted.
+- Aggregation rule for TA office hours: all topics not_started → not_started;
+  all topics finished → finished; else in_progress. Topics with no row count as
+  not_started.
+- Archived section sorted server-side by `archived_at desc, title asc`. Active
+  section preserves the underlying repo ordering.
+- `POST /exercises/{id}/student-archive` and
+  `POST /exercises/{id}/student-unarchive` use the state-repo helpers. Both
+  return 204 and are idempotent. User-scoped exercises owned by other users
+  return 404 (do not leak existence).
+- Sticky archive date: the manager archiving an exercise the student already
+  archived must not overwrite the student's `archived_at` — verified by test.
+- 16 new tests in `tests/test_exercise_student_list_routes.py`. Backend suite:
+  912 passed (was 896).
 
-**Phase 4 — Frontend: switch endpoint + label badges** 📋
+**Phase 4 — Frontend: switch endpoint + label badges** 🔄 next
 
 **Phase 5 — Frontend: three-dot menu + Archived section** 📋
 

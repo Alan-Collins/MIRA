@@ -14,6 +14,10 @@ from ..auth.models import User
 from ..course.visibility import is_window_visible
 from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise
+from ..storage.user_exercise_state_repository import (
+    UserExerciseState,
+    UserExerciseStateRepository,
+)
 from .service import screen_exercise_content
 from .utils import (
     assign_persona_names as _assign_persona_names,
@@ -395,6 +399,10 @@ def _exercise_repo(request: Request):
     return request.app.state.exercise_repo
 
 
+def _user_state_repo(request: Request) -> UserExerciseStateRepository:
+    return request.app.state.user_exercise_state_repo
+
+
 def _course_repo(request: Request):
     return request.app.state.course_repo
 
@@ -413,6 +421,128 @@ def _llm_client(request: Request):
 
 def _prompt_loader(request: Request):
     return request.app.state.prompt_loader
+
+
+def _topic_uids_from_exercise(exercise: Exercise) -> list[str]:
+    if exercise.kind != "ta_office_hours":
+        return []
+    try:
+        topics = json.loads(exercise.ta_topics_json or "[]")
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(topics, list):
+        return []
+    uids: list[str] = []
+    for topic in topics:
+        if isinstance(topic, dict):
+            uid = topic.get("uid")
+            if isinstance(uid, str) and uid:
+                uids.append(uid)
+    return uids
+
+
+def _aggregate_state(
+    exercise: Exercise, state_rows: list[UserExerciseState]
+) -> str:
+    if exercise.kind == "ta_office_hours":
+        topic_uids = _topic_uids_from_exercise(exercise)
+        if not topic_uids:
+            return "not_started"
+        state_by_uid = {r.topic_uid: r.status for r in state_rows if r.topic_uid}
+        statuses = [state_by_uid.get(uid, "not_started") for uid in topic_uids]
+        if all(s == "not_started" for s in statuses):
+            return "not_started"
+        if all(s == "finished" for s in statuses):
+            return "finished"
+        return "in_progress"
+    parent = next((r for r in state_rows if r.topic_uid == ""), None)
+    return parent.status if parent is not None else "not_started"
+
+
+class TopicStateResponse(BaseModel):
+    topic_uid: str
+    status: str
+
+
+class StudentExerciseListItem(BaseModel):
+    exercise: StudentExerciseResponse
+    state: str
+    topic_states: list[TopicStateResponse] = Field(default_factory=list)
+    archived_at: str | None = None
+    manager_archived: bool = False
+
+
+class StudentListResponse(BaseModel):
+    active: list[StudentExerciseListItem]
+    archived: list[StudentExerciseListItem]
+
+
+@router.get("/student-list", response_model=StudentListResponse)
+async def get_student_list(
+    kind: str,
+    request: Request,
+    at: Annotated[str | None, Query()] = None,
+    user: User = Depends(require_auth),
+) -> StudentListResponse:
+    exercise_repo = _exercise_repo(request)
+    state_repo = _user_state_repo(request)
+    now = _parse_at(at)
+    visibility_records = await exercise_repo.list_visibility_by_kind(
+        kind, now=now, user_id=user.username
+    )
+
+    active: list[StudentExerciseListItem] = []
+    archived: list[StudentExerciseListItem] = []
+    for record in visibility_records:
+        ex = record.exercise
+        state_rows = await state_repo.list_states_for_exercise(user.username, ex.id)
+        parent = next((r for r in state_rows if r.topic_uid == ""), None)
+        student_archived = parent is not None and parent.archived_at is not None
+        manager_archived = not record.visible
+        if not student_archived and not manager_archived:
+            bucket = active
+            archived_at: str | None = None
+        elif student_archived:
+            bucket = archived
+            archived_at = parent.archived_at  # student archive timestamp, sticky
+        elif manager_archived and state_rows:
+            # User has interacted but exercise is no longer visible.
+            bucket = archived
+            archived_at = ex.archived_at  # fall back to course-wide archive timestamp
+        else:
+            # manager_archived with no interaction → omit entirely
+            continue
+
+        bucket.append(
+            StudentExerciseListItem(
+                exercise=StudentExerciseResponse.from_exercise(ex),
+                state=_aggregate_state(ex, state_rows),
+                topic_states=[
+                    TopicStateResponse(topic_uid=r.topic_uid, status=r.status)
+                    for r in state_rows if r.topic_uid
+                ],
+                archived_at=archived_at,
+                manager_archived=manager_archived,
+            )
+        )
+
+    archived.sort(
+        key=lambda item: (
+            -(_iso_to_sort_key(item.archived_at)),
+            item.exercise.title or "",
+        )
+    )
+    return StudentListResponse(active=active, archived=archived)
+
+
+def _iso_to_sort_key(value: str | None) -> float:
+    """Return a numeric sort key for an ISO timestamp; None sorts last."""
+    if not value:
+        return 0.0
+    try:
+        return datetime.fromisoformat(value.replace(" ", "+")).timestamp()
+    except ValueError:
+        return 0.0
 
 
 @router.get("/active-list", response_model=list[StudentExerciseResponse])
@@ -708,3 +838,37 @@ async def deactivate_exercise(
         raise HTTPException(status_code=404, detail="Exercise not found")
     ex = await repo.update(exercise_id, is_active=False, status="draft")
     return ExerciseResponse.from_exercise(ex)
+
+
+async def _resolve_student_archive_target(
+    request: Request, exercise_id: int, user_id: str
+) -> Exercise:
+    """Look up an exercise the student is allowed to archive/unarchive for themselves."""
+    repo = _exercise_repo(request)
+    ex = await repo.get(exercise_id)
+    if ex is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    # A user-scoped exercise belonging to someone else should look as if it doesn't exist.
+    if ex.target_user_id is not None and ex.target_user_id != user_id:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    return ex
+
+
+@router.post("/{exercise_id}/student-archive", status_code=204)
+async def student_archive_exercise(
+    exercise_id: int,
+    request: Request,
+    user: User = Depends(require_auth),
+) -> None:
+    await _resolve_student_archive_target(request, exercise_id, user.username)
+    await _user_state_repo(request).archive_for_user(user.username, exercise_id)
+
+
+@router.post("/{exercise_id}/student-unarchive", status_code=204)
+async def student_unarchive_exercise(
+    exercise_id: int,
+    request: Request,
+    user: User = Depends(require_auth),
+) -> None:
+    await _resolve_student_archive_target(request, exercise_id, user.username)
+    await _user_state_repo(request).unarchive_for_user(user.username, exercise_id)
