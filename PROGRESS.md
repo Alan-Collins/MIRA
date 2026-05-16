@@ -90,9 +90,23 @@ on exercise cards, plus a collapsible Archived section. Status is tracked in a n
 - 16 new tests in `tests/test_exercise_student_list_routes.py`. Backend suite:
   912 passed (was 896).
 
-**Phase 4 — Frontend: switch endpoint + label badges** 🔄 next
+**Phase 4 — Frontend: switch endpoint + label badges** ✅
+- `ExerciseListView` now calls `/exercises/student-list` and consumes the
+  `{active, archived}` shape. The Archived section itself comes in Phase 5;
+  this phase renders the active list with progress badges only.
+- `StateBadge` component renders `Not Started` / `In Progress` / `Finished`
+  using the `badge--not-started` / `badge--in-progress` / `badge--finished`
+  classes added in Phase 2.
+- Navigation passes `topic_states` through the exercise object so downstream
+  views can read it.
+- `PersonaSelectView` renders a label badge per topic, defaulting to
+  Not Started when no `topic_states` row is provided.
+- Tests: `ExerciseListView.test.tsx` migrated fixtures to the new endpoint
+  shape and added 4 new tests covering label badges and topic_states pass-through.
+  `PersonaSelectView.test.tsx` added 2 new tests covering per-topic labels.
+- Frontend suite: 604 passed (was 601).
 
-**Phase 5 — Frontend: three-dot menu + Archived section** 📋
+**Phase 5 — Frontend: three-dot menu + Archived section** 🔄 next
 
 **Phase 6 — Retire legacy paths (`/exercises/active`, `is_active`, activate/deactivate)** 📋
 

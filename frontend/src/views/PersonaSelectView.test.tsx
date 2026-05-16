@@ -107,3 +107,32 @@ describe('PersonaSelectView — navigation', () => {
     );
   });
 });
+
+describe('PersonaSelectView — topic progress labels', () => {
+  beforeEach(() => {
+    mockNavigate.mockReset();
+    mockGetOrCreate.mockReset();
+  });
+
+  it('defaults each topic to Not Started when topic_states is missing', async () => {
+    await renderView();
+    expect(screen.getAllByText('Not Started')).toHaveLength(3);
+  });
+
+  it('renders the matching badge per topic from topic_states', async () => {
+    const exercise = {
+      ...EXERCISE,
+      topic_states: [
+        { topic_uid: 'lists', status: 'in_progress' as const },
+        { topic_uid: 'tuples', status: 'finished' as const },
+        // 'dicts' missing → defaults to not_started
+      ],
+    };
+    await renderView(exercise);
+    expect(screen.getByText('In Progress')).toBeInTheDocument();
+    expect(screen.getByText('In Progress')).toHaveClass('badge--in-progress');
+    expect(screen.getByText('Finished')).toBeInTheDocument();
+    expect(screen.getByText('Finished')).toHaveClass('badge--finished');
+    expect(screen.getByText('Not Started')).toBeInTheDocument();
+  });
+});
