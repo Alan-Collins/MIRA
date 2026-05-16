@@ -240,7 +240,7 @@ describe('PairCodingView — Leave Session', () => {
     window.addEventListener('mira:navigate', listener);
     await renderView();
     await user.click(screen.getByRole('button', { name: /leave session/i }));
-    await user.click(screen.getByRole('button', { name: /i'll be back/i }));
+    await user.click(screen.getByRole('button', { name: /still in progress/i }));
     window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('exercise-list');
@@ -485,32 +485,32 @@ describe('PairCodingView — description modal', () => {
   });
 });
 
-describe('PairCodingView — End instead button', () => {
+describe("PairCodingView — I'm finished button", () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
     vi.resetModules();
   });
 
-  it('End instead button sends end_session message', async () => {
+  it("I'm finished button sends end_session message", async () => {
     const user = userEvent.setup();
     await renderView();
     mockSend.mockClear();
     await user.click(screen.getByRole('button', { name: /leave session/i }));
-    await user.click(screen.getByRole('button', { name: /end instead/i }));
+    await user.click(screen.getByRole('button', { name: /I'm finished/i }));
     expect(mockSend).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'end_session', conv_id: 'pair-test-id' })
     );
   });
 
-  it('End instead button navigates to exercise-list for pair_coding', async () => {
+  it("I'm finished button navigates to exercise-list for pair_coding", async () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
     await renderView();
     await user.click(screen.getByRole('button', { name: /leave session/i }));
-    await user.click(screen.getByRole('button', { name: /end instead/i }));
+    await user.click(screen.getByRole('button', { name: /I'm finished/i }));
     window.removeEventListener('mira:navigate', listener);
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('exercise-list');

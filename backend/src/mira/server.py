@@ -165,6 +165,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         personas=build_default_registry(),
         conn_manager=conn_manager,
         exercise_repo=exercise_repo,
+        user_exercise_state_repo=user_exercise_state_repo,
         config_repo=config_repo,
         profile_repo=profile_repo,
         user_repo=user_repo,

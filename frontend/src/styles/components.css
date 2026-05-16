@@ -77,6 +77,11 @@
 .badge--draft    { color: #d29922; background: #2d2215; border: 1px solid #d2992244; }
 .badge--archived { color: var(--text-muted); background: var(--surface2); border: 1px solid var(--border); }
 
+/* Per-student progress labels (and matching button variants below) */
+.badge--not-started { color: var(--text-muted); background: var(--surface2); border: 1px solid var(--border); }
+.badge--in-progress { color: #d29922; background: #2d2215; border: 1px solid #d2992244; }
+.badge--finished    { color: #3fb950; background: #1a3a2a; border: 1px solid #3fb95044; }
+
 /* Primary button */
 .btn-primary {
   background: var(--accent);
@@ -137,6 +142,37 @@
 }
 
 .btn-danger:hover { background: #3d2020; }
+
+/* Progress-label-styled buttons (share colours with the matching badges) */
+.btn-in-progress {
+  background: #2d2215;
+  color: #d29922;
+  border: 1px solid #d2992244;
+  border-radius: 6px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.btn-in-progress:hover { background: #3a2c1a; }
+
+.btn-finished {
+  background: #1a3a2a;
+  color: #3fb950;
+  border: 1px solid #3fb95044;
+  border-radius: 6px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.btn-finished:hover { background: #224d36; }
 
 /* Modal */
 .modal-overlay {

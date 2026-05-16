@@ -34,9 +34,34 @@ on exercise cards, plus a collapsible Archived section. Status is tracked in a n
   isolation, CHECK constraint enforcement, and ON DELETE CASCADE.
 - Full suite: 886 passed (was 866).
 
-**Phase 2 — Lifecycle hooks + TopBar copy** 🔄 next
+**Phase 2 — Lifecycle hooks + TopBar copy** ✅
+- `ChatService` takes a new optional `user_exercise_state_repo` parameter.
+- New helpers:
+  - `_resolve_topic_uid(exercise, topic_index)` — parses `ta_topics_json`, returns
+    the matching `uid` or `""` for parent / non-topic rows. Defensive on bad
+    JSON, out-of-range indices, and non-TA exercise kinds.
+  - `_record_progress(conv_id, user_id, status)` — writes one row via the state
+    repo; no-op when repo is missing, no `user_id`, or no exercise context.
+- Wired into the lifecycle:
+  - `on_chat_message` calls `_record_progress(... "in_progress")` after the
+    ownership check and message append. Idempotent — a chat message after End
+    legitimately flips finished → in_progress (matches the "Start Again means
+    you're working on it again" semantic agreed in planning).
+  - New `on_end_session(conv_id, user_id)` writes `"finished"`.
+  - `ws/handler.py` `EndSession` branch now calls `chat.on_end_session` in
+    addition to firing the summarization pipeline.
+- `on_archive_session` left untouched: manager-driven session archives
+  (`exercise_edit`) do not regress per-student labels. Test asserts this.
+- Frontend TopBar leave modal: "Are you finished with this exercise?" with
+  "Still in progress" / "I'm finished" buttons styled with the matching label
+  colours (new `btn-in-progress` / `btn-finished` classes that share palettes
+  with new `badge--not-started` / `badge--in-progress` / `badge--finished`).
+- TopBar.test.tsx, MainView.test.tsx, PairCodingView.test.tsx updated to the
+  new button copy.
+- Backend tests: 896 passed (+10 new in test_chat_service_progress_state.py).
+- Frontend tests: 601 passed (no regressions; +1 new in TopBar.test.tsx).
 
-**Phase 3 — `/exercises/student-list` + archive/unarchive endpoints** 📋
+**Phase 3 — `/exercises/student-list` + archive/unarchive endpoints** 🔄 next
 
 **Phase 4 — Frontend: switch endpoint + label badges** 📋
 

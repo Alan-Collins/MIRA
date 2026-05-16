@@ -40,19 +40,19 @@ export function TopBar({ logoLabel, logoSuffix, status, onLeave, onEnd, children
       {showLeaveModal && (
         <div className="modal-overlay">
           <div className="modal" role="dialog" aria-modal="true">
-            <p>Do you want to leave or end your session?</p>
+            <p>Are you finished with this exercise?</p>
             <div className="modal-actions">
               <button
-                className="btn-secondary"
+                className="btn-in-progress"
                 onClick={() => { setShowLeaveModal(false); onLeave?.(); }}
               >
-                I'll be back
+                Still in progress
               </button>
               <button
-                className="btn-danger"
+                className="btn-finished"
                 onClick={() => { setShowLeaveModal(false); onEnd?.(); }}
               >
-                End instead
+                I'm finished
               </button>
             </div>
           </div>

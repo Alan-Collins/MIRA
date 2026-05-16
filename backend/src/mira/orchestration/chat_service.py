@@ -51,6 +51,7 @@ from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise, ExerciseRepository
 from ..storage.evidence_repository import EvidenceRepository
 from ..storage.profile_repository import ProfileRepository
+from ..storage.user_exercise_state_repository import UserExerciseStateRepository
 from ..ws.connection_manager import ConnectionManager
 from ..llm.anthropic_client import DailyCapExceededError, MaxTokensExceededError
 from ..ws.protocol import (
@@ -747,6 +748,7 @@ class ChatService:
         personas: PersonaRegistry,
         conn_manager: ConnectionManager,
         exercise_repo: ExerciseRepository | None = None,
+        user_exercise_state_repo: UserExerciseStateRepository | None = None,
         config_repo: ConfigRepository | None = None,
         profile_repo: ProfileRepository | None = None,
         user_repo: Any | None = None,
@@ -764,6 +766,7 @@ class ChatService:
         self._personas = personas
         self._conns = conn_manager
         self._exercise_repo = exercise_repo
+        self._user_state_repo = user_exercise_state_repo
         self._config_repo = config_repo
         self._profile_repo = profile_repo
         self._user_repo = user_repo
@@ -935,6 +938,49 @@ class ChatService:
                 return False
         return True
 
+    def _resolve_topic_uid(
+        self, exercise: Exercise | None, topic_index: int | None
+    ) -> str:
+        """Return the topic_uid for the given (exercise, topic_index), or '' for parent."""
+        if exercise is None or topic_index is None or exercise.kind != "ta_office_hours":
+            return ""
+        try:
+            topics = json.loads(exercise.ta_topics_json or "[]")
+        except json.JSONDecodeError:
+            return ""
+        if not isinstance(topics, list) or topic_index < 0 or topic_index >= len(topics):
+            return ""
+        topic = topics[topic_index]
+        if not isinstance(topic, dict):
+            return ""
+        return str(topic.get("uid", ""))
+
+    async def _record_progress(
+        self, conv_id: str, user_id: str | None, status: str
+    ) -> None:
+        """Write a (user, exercise, topic_uid, status) row to user_exercise_state.
+
+        No-op when state repo is not wired, no user_id, or no exercise context is
+        cached for this conv (mentor / mentor_standalone / orphan sessions).
+        """
+        if self._user_state_repo is None or not user_id:
+            return
+        exercise = self._session_exercise.get(conv_id)
+        if exercise is None:
+            return
+        topic_uid = self._resolve_topic_uid(
+            exercise, self._session_topic_index.get(conv_id)
+        )
+        await self._user_state_repo.set_status(
+            user_id, exercise.id, status=status, topic_uid=topic_uid
+        )
+
+    async def on_end_session(self, conv_id: str, user_id: str | None = None) -> None:
+        """Mark the current (user, exercise, topic) as finished."""
+        if not await self._require_owner(conv_id, user_id):
+            return
+        await self._record_progress(conv_id, user_id, "finished")
+
     async def on_chat_cleared(self, *, conv_id: str, user_id: str | None = None) -> None:
         if not await self._require_owner(conv_id, user_id):
             return
@@ -961,6 +1007,7 @@ class ChatService:
             return
         kind = kind_for_conv_id(conv_id)
         await self._repo.append_message(conv_id, "user", content)
+        await self._record_progress(conv_id, user_id, "in_progress")
         history = [
             {"role": m.role, "content": m.content}
             for m in await self._repo.list_messages(conv_id)

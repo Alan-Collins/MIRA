@@ -32,22 +32,35 @@ describe('TopBar — Leave Session button', () => {
     );
     await userEvent.click(screen.getByRole('button', { name: /leave session/i }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /i'll be back/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /end instead/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /still in progress/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /i'm finished/i })).toBeInTheDocument();
     expect(onLeave).not.toHaveBeenCalled();
     expect(onEnd).not.toHaveBeenCalled();
   });
 
-  it('"I\'ll be back" button calls onLeave and closes modal', async () => {
+  it('"Still in progress" button calls onLeave and closes modal', async () => {
     const onLeave = vi.fn();
     const onEnd = vi.fn();
     render(
       <TopBar logoLabel="MIRA" status={mockStatus} onLeave={onLeave} onEnd={onEnd} />
     );
     await userEvent.click(screen.getByRole('button', { name: /leave session/i }));
-    await userEvent.click(screen.getByRole('button', { name: /i'll be back/i }));
+    await userEvent.click(screen.getByRole('button', { name: /still in progress/i }));
     expect(onLeave).toHaveBeenCalledOnce();
     expect(onEnd).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('"I\'m finished" button calls onEnd and closes modal', async () => {
+    const onLeave = vi.fn();
+    const onEnd = vi.fn();
+    render(
+      <TopBar logoLabel="MIRA" status={mockStatus} onLeave={onLeave} onEnd={onEnd} />
+    );
+    await userEvent.click(screen.getByRole('button', { name: /leave session/i }));
+    await userEvent.click(screen.getByRole('button', { name: /i'm finished/i }));
+    expect(onEnd).toHaveBeenCalledOnce();
+    expect(onLeave).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
