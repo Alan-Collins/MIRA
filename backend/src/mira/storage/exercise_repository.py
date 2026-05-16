@@ -266,19 +266,6 @@ class ExerciseRepository:
         assert result is not None
         return result
 
-    async def set_active(self, exercise_id: int, kind: str) -> None:
-        now = _now_iso()
-        # Only deactivate manager-created (global) exercises, never touch user-scoped ones
-        await self._conn.execute(
-            "UPDATE exercises SET is_active = 0, updated_at = ? WHERE kind = ? AND target_user_id IS NULL",
-            (now, kind),
-        )
-        await self._conn.execute(
-            "UPDATE exercises SET is_active = 1, updated_at = ? WHERE id = ?",
-            (now, exercise_id),
-        )
-        await self._conn.commit()
-
     async def activate(self, exercise_id: int) -> None:
         now = _now_iso()
         await self._conn.execute(
@@ -286,30 +273,6 @@ class ExerciseRepository:
             (now, exercise_id),
         )
         await self._conn.commit()
-
-    async def list_active_by_kind(self, kind: str, user_id: str | None = None) -> list[Exercise]:
-        """Return active exercises visible to the given user.
-
-        Includes global active exercises (target_user_id IS NULL) plus any
-        user-scoped active exercises for this specific user.
-        """
-        if user_id is not None:
-            async with self._conn.execute(
-                f"SELECT {_SELECT_COLS} FROM exercises"
-                " WHERE kind = ? AND is_active = 1"
-                " AND (target_user_id IS NULL OR target_user_id = ?)"
-                " ORDER BY target_user_id IS NOT NULL, id",
-                (kind, user_id),
-            ) as cur:
-                rows = await cur.fetchall()
-        else:
-            async with self._conn.execute(
-                f"SELECT {_SELECT_COLS} FROM exercises"
-                " WHERE kind = ? AND is_active = 1 AND target_user_id IS NULL ORDER BY id",
-                (kind,),
-            ) as cur:
-                rows = await cur.fetchall()
-        return [_row_to_exercise(r) for r in rows]
 
     async def list_available_by_kind(
         self,
@@ -353,29 +316,6 @@ class ExerciseRepository:
             )
             for exercise in exercises
         ]
-
-    async def _list_active_by_kind_without_window(
-        self,
-        kind: str,
-        user_id: str | None = None,
-    ) -> list[Exercise]:
-        if user_id is not None:
-            async with self._conn.execute(
-                f"SELECT {_SELECT_COLS} FROM exercises"
-                " WHERE kind = ? AND is_active = 1"
-                " AND (target_user_id IS NULL OR target_user_id = ?)"
-                " ORDER BY target_user_id IS NOT NULL, id",
-                (kind, user_id),
-            ) as cur:
-                rows = await cur.fetchall()
-        else:
-            async with self._conn.execute(
-                f"SELECT {_SELECT_COLS} FROM exercises"
-                " WHERE kind = ? AND is_active = 1 AND target_user_id IS NULL ORDER BY id",
-                (kind,),
-            ) as cur:
-                rows = await cur.fetchall()
-        return [_row_to_exercise(r) for r in rows]
 
     async def _list_for_availability(
         self,

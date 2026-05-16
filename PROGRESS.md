@@ -1,5 +1,33 @@
 # Progress
 
+## Exercise archiving rework
+
+Per-student archive UX with progress labels (Not Started / In Progress / Finished)
+on exercise cards, plus a collapsible Archived section. Status is tracked in a new
+`user_exercise_state` table, keyed `(user_id, exercise_id, topic_uid)` with
+`topic_uid IS NULL` for parent / non-topic rows.
+
+**Phase 0 — Dead code cleanup (safe-now portion)** ✅
+- Removed `ExerciseRepository.set_active()` (no production callers, only tests)
+- Removed `ExerciseRepository.list_active_by_kind()` (no production callers, only tests)
+- Removed `ExerciseRepository._list_active_by_kind_without_window()` (no callers anywhere)
+- Removed corresponding tests from `tests/test_exercise_repository.py`
+- Kept `get_active()` and `activate()` — still used by `/exercises/active` endpoint and
+  `/exercises/{id}/activate` route respectively (both retired in Phase 6)
+- Full suite: 866 passed
+
+**Phase 1 — `user_exercise_state` schema + repository** 🔄 next
+
+**Phase 2 — Lifecycle hooks + TopBar copy** 📋
+
+**Phase 3 — `/exercises/student-list` + archive/unarchive endpoints** 📋
+
+**Phase 4 — Frontend: switch endpoint + label badges** 📋
+
+**Phase 5 — Frontend: three-dot menu + Archived section** 📋
+
+**Phase 6 — Retire legacy paths (`/exercises/active`, `is_active`, activate/deactivate)** 📋
+
 ## RENAME: AIBiL → MIRA and supervisor → mentor
 
 **Package rename**

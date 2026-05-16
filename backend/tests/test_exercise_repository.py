@@ -112,46 +112,13 @@ async def test_update_multiple_fields(repo: ExerciseRepository):
 
 
 # ---------------------------------------------------------------------------
-# set_active / get_active
+# get_active
 # ---------------------------------------------------------------------------
 
 async def test_get_active_returns_none_when_none_active(repo: ExerciseRepository):
     await repo.create(kind="ta_office_hours", title="Inactive")
     result = await repo.get_active("ta_office_hours")
     assert result is None
-
-
-async def test_set_active_makes_exercise_active(repo: ExerciseRepository):
-    ex = await repo.create(kind="ta_office_hours", title="Ex")
-    await repo.set_active(ex.id, "ta_office_hours")
-    active = await repo.get_active("ta_office_hours")
-    assert active is not None
-    assert active.id == ex.id
-    assert active.is_active is True
-
-
-async def test_set_active_deactivates_others_of_same_kind(repo: ExerciseRepository):
-    ex1 = await repo.create(kind="ta_office_hours", title="Ex1")
-    ex2 = await repo.create(kind="ta_office_hours", title="Ex2")
-    await repo.set_active(ex1.id, "ta_office_hours")
-    await repo.set_active(ex2.id, "ta_office_hours")
-    active = await repo.get_active("ta_office_hours")
-    assert active is not None
-    assert active.id == ex2.id
-    ex1_fetched = await repo.get(ex1.id)
-    assert ex1_fetched is not None
-    assert ex1_fetched.is_active is False
-
-
-async def test_set_active_does_not_affect_other_kinds(repo: ExerciseRepository):
-    ta_ex = await repo.create(kind="ta_office_hours", title="TA Ex")
-    pc_ex = await repo.create(kind="pair_coding", title="PC Ex")
-    await repo.set_active(ta_ex.id, "ta_office_hours")
-    await repo.set_active(pc_ex.id, "pair_coding")
-    ta_active = await repo.get_active("ta_office_hours")
-    pc_active = await repo.get_active("pair_coding")
-    assert ta_active is not None and ta_active.id == ta_ex.id
-    assert pc_active is not None and pc_active.id == pc_ex.id
 
 
 # ---------------------------------------------------------------------------
@@ -170,7 +137,7 @@ async def test_delete_nonexistent_is_silent(repo: ExerciseRepository):
 
 
 # ---------------------------------------------------------------------------
-# activate / list_active_by_kind (multi-active support)
+# activate
 # ---------------------------------------------------------------------------
 
 async def test_activate_makes_exercise_active(repo: ExerciseRepository):
@@ -190,36 +157,6 @@ async def test_activate_does_not_deactivate_others(repo: ExerciseRepository):
     ex2_fetched = await repo.get(ex2.id)
     assert ex1_fetched is not None and ex1_fetched.is_active is True
     assert ex2_fetched is not None and ex2_fetched.is_active is True
-
-
-async def test_list_active_by_kind_returns_multiple(repo: ExerciseRepository):
-    ex1 = await repo.create(kind="ta_office_hours", title="Ex1")
-    ex2 = await repo.create(kind="ta_office_hours", title="Ex2")
-    ex3 = await repo.create(kind="ta_office_hours", title="Ex3")
-    await repo.activate(ex1.id)
-    await repo.activate(ex2.id)
-    results = await repo.list_active_by_kind("ta_office_hours")
-    ids = {r.id for r in results}
-    assert ex1.id in ids
-    assert ex2.id in ids
-    assert ex3.id not in ids
-
-
-async def test_list_active_by_kind_excludes_other_kinds(repo: ExerciseRepository):
-    ta = await repo.create(kind="ta_office_hours", title="TA")
-    pc = await repo.create(kind="pair_coding", title="PC")
-    await repo.activate(ta.id)
-    await repo.activate(pc.id)
-    results = await repo.list_active_by_kind("ta_office_hours")
-    ids = {r.id for r in results}
-    assert ta.id in ids
-    assert pc.id not in ids
-
-
-async def test_list_active_by_kind_empty_when_none_active(repo: ExerciseRepository):
-    await repo.create(kind="ta_office_hours", title="Inactive")
-    results = await repo.list_active_by_kind("ta_office_hours")
-    assert results == []
 
 
 # ---------------------------------------------------------------------------
@@ -248,7 +185,7 @@ async def test_persona_names_defaults_to_none(repo: ExerciseRepository):
 
 
 # ---------------------------------------------------------------------------
-# User-scoped exercises (create_user_exercise, list_active_by_kind with user_id)
+# User-scoped exercises (create_user_exercise)
 # ---------------------------------------------------------------------------
 
 async def test_create_user_exercise_sets_user_fields(repo: ExerciseRepository):
@@ -281,49 +218,6 @@ async def test_create_user_exercise_pair_coding(repo: ExerciseRepository):
     assert ex.focus == "medium"
     assert ex.target_user_id == "bob"
     assert ex.is_active is True
-
-
-async def test_list_active_by_kind_includes_user_scoped(repo: ExerciseRepository):
-    global_ex = await repo.create(kind="ta_office_hours", title="Global")
-    await repo.activate(global_ex.id)
-    user_ex = await repo.create_user_exercise(
-        kind="ta_office_hours",
-        title="Custom",
-        created_by_user_id="alice",
-        target_user_id="alice",
-    )
-    results = await repo.list_active_by_kind("ta_office_hours", user_id="alice")
-    ids = {r.id for r in results}
-    assert global_ex.id in ids
-    assert user_ex.id in ids
-
-
-async def test_list_active_by_kind_excludes_other_users_custom(repo: ExerciseRepository):
-    user_ex = await repo.create_user_exercise(
-        kind="ta_office_hours",
-        title="Alice Custom",
-        created_by_user_id="alice",
-        target_user_id="alice",
-    )
-    results = await repo.list_active_by_kind("ta_office_hours", user_id="bob")
-    ids = {r.id for r in results}
-    assert user_ex.id not in ids
-
-
-async def test_list_active_by_kind_excludes_inactive_global(repo: ExerciseRepository):
-    inactive = await repo.create(kind="ta_office_hours", title="Inactive")
-    results = await repo.list_active_by_kind("ta_office_hours", user_id="alice")
-    ids = {r.id for r in results}
-    assert inactive.id not in ids
-
-
-async def test_list_active_by_kind_user_id_optional_for_globals(repo: ExerciseRepository):
-    global_ex = await repo.create(kind="ta_office_hours", title="Global")
-    await repo.activate(global_ex.id)
-    # No user_id — only global exercises visible
-    results = await repo.list_active_by_kind("ta_office_hours")
-    ids = {r.id for r in results}
-    assert global_ex.id in ids
 
 
 # ---------------------------------------------------------------------------
