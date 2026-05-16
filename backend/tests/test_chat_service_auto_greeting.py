@@ -212,7 +212,7 @@ async def test_auto_greeting_uses_topic_index_in_system_prompt() -> None:
                 ],
             },
         ]),
-        is_active=True, created_at="t", updated_at="t",
+        created_at="t", updated_at="t",
     )
     service._session_exercise["office_hours-abc"] = ex
     service._session_topic_index["office_hours-abc"] = 1

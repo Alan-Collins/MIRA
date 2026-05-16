@@ -50,7 +50,6 @@ def _ta_exercise(exercise_id: int = 1, ta_topics: list[dict[str, object]] | None
         manager_prompt=None,
         topics=None,
         ta_topics_json=json.dumps(ta_topics),
-        is_active=True,
         created_at="t",
         updated_at="t",
     )
@@ -161,8 +160,8 @@ async def test_on_join_uses_exercise_id_from_join_message():
     assert service._session_exercise["office_hours-abc"] is ex
 
 
-async def test_on_join_falls_back_to_get_active_when_no_exercise_id():
-    """When exercise_id is None, get_active() is called as before."""
+async def test_on_join_without_exercise_id_caches_no_exercise():
+    """When exercise_id is None, no exercise is cached (legacy fallback removed)."""
     exercise_repo = FakeExerciseRepo({})
     service, _, ws, _ = _make_service(exercise_repo)
 
@@ -177,7 +176,7 @@ async def test_on_join_falls_back_to_get_active_when_no_exercise_id():
         mode=None,
     )
 
-    assert "ta_office_hours" in exercise_repo.get_active_calls
+    assert service._session_exercise["office_hours-abc"] is None
 
 
 async def test_on_join_stores_topic_index():

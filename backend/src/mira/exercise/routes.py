@@ -206,7 +206,6 @@ class ExerciseResponse(BaseModel):
     manager_prompt: str | None
     topics: str | None
     ta_topics: list[TaTopic] = Field(default_factory=list)
-    is_active: bool
     created_at: str
     updated_at: str
     mode: str | None = None
@@ -240,7 +239,6 @@ class ExerciseResponse(BaseModel):
             manager_prompt=ex.manager_prompt,
             topics=ex.topics,
             ta_topics=_ta_topics_from_storage(ex.ta_topics_json),
-            is_active=ex.is_active,
             created_at=ex.created_at,
             updated_at=ex.updated_at,
             mode=ex.mode,
@@ -273,7 +271,6 @@ class StudentExerciseResponse(BaseModel):
     description: str | None
     topics: str | None
     ta_topics: list[StudentTaTopic] = Field(default_factory=list)
-    is_active: bool
     created_at: str
     updated_at: str
     mode: str | None = None
@@ -303,7 +300,6 @@ class StudentExerciseResponse(BaseModel):
             description=ex.description,
             topics=ex.topics,
             ta_topics=_student_ta_topics_from_storage(ex.ta_topics_json),
-            is_active=ex.is_active,
             created_at=ex.created_at,
             updated_at=ex.updated_at,
             mode=ex.mode,
@@ -664,19 +660,6 @@ async def list_exercises(
     return [ExerciseResponse.from_exercise(ex) for ex in exercises]
 
 
-@router.get("/active", response_model=StudentExerciseResponse | None)
-async def get_active_exercise(
-    kind: str,
-    request: Request,
-    _user: User = Depends(require_auth),
-) -> StudentExerciseResponse | None:
-    repo = _exercise_repo(request)
-    ex = await repo.get_active(kind)
-    if ex is None:
-        return None
-    return StudentExerciseResponse.from_exercise(ex)
-
-
 @router.get("/counts", response_model=ExerciseCountsResponse)
 async def get_exercise_counts(
     request: Request,
@@ -796,23 +779,6 @@ async def delete_exercise(
     await repo.delete(exercise_id)
 
 
-@router.post("/{exercise_id}/activate", response_model=ExerciseResponse)
-async def activate_exercise(
-    exercise_id: int,
-    request: Request,
-    _user: User = Depends(require_role("manager")),
-) -> ExerciseResponse:
-    repo = _exercise_repo(request)
-    existing = await repo.get(exercise_id)
-    if existing is None:
-        raise HTTPException(status_code=404, detail="Exercise not found")
-    await repo.activate(exercise_id)
-    await repo.update(exercise_id, status="available", archived_at=None)
-    ex = await repo.get(exercise_id)
-    assert ex is not None
-    return ExerciseResponse.from_exercise(ex)
-
-
 @router.get("/{exercise_id}/session-count")
 async def get_session_count(
     exercise_id: int,
@@ -826,20 +792,6 @@ async def get_session_count(
     conv_repo = _conv_repo(request)
     sessions = await conv_repo.get_active_sessions_for_exercise(exercise_id)
     return {"active_count": len(sessions)}
-
-
-@router.post("/{exercise_id}/deactivate", response_model=ExerciseResponse)
-async def deactivate_exercise(
-    exercise_id: int,
-    request: Request,
-    _user: User = Depends(require_role("manager")),
-) -> ExerciseResponse:
-    repo = _exercise_repo(request)
-    existing = await repo.get(exercise_id)
-    if existing is None:
-        raise HTTPException(status_code=404, detail="Exercise not found")
-    ex = await repo.update(exercise_id, is_active=False, status="draft")
-    return ExerciseResponse.from_exercise(ex)
 
 
 async def _resolve_student_archive_target(

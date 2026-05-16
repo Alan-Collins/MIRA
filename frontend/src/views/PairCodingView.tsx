@@ -3,8 +3,8 @@ import { ResizeHandle } from '../components/ResizeHandle';
 import type { CodeSnapshot, Language, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
-import { getOrCreateConvId, freshConvId, exerciseWasUpdatedSinceLastSession, getOrCreateMentorConvIdForParent } from '../lib/convId';
-import { getToken, getUsername } from '../lib/auth';
+import { freshConvId, getOrCreateMentorConvIdForParent } from '../lib/convId';
+import { getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
 import { EditableCodePanel } from '../components/code/EditableCodePanel';
@@ -19,20 +19,11 @@ const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:
 
 type Exercise = { id: number; kind: string; title: string; updated_at: string; allow_student_reset: boolean; description?: string | null };
 
-async function fetchActiveExercise(): Promise<Exercise | null> {
-  const token = getToken();
-  const resp = await fetch('/exercises/active?kind=pair_coding', {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!resp.ok) return null;
-  return resp.json();
-}
-
 type RouteState = {
   exerciseId?: number;
   mode?: string;
   convId?: string;
-  exercise?: { allow_student_reset?: boolean; description?: string | null };
+  exercise?: Exercise & { [key: string]: unknown };
 };
 
 type Props = {
@@ -54,17 +45,14 @@ function extractCodeChangeText(content: string): string {
 
 export function PairCodingView({ routeState }: Props) {
   const hasRouteConvId = Boolean(routeState?.convId);
-  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'no-exercise'>(
-    hasRouteConvId ? 'ready' : 'loading'
-  );
-  const [activeExercise, setExercise] = useState<Exercise | null>(null);
+  const loadState: 'loading' | 'ready' | 'no-exercise' = hasRouteConvId ? 'ready' : 'no-exercise';
   const [convId, setConvId] = useState(routeState?.convId ?? '');
   const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
   const modeRef = useRef<string | null>(routeState?.mode ?? null);
   const [showResetModal, setShowResetModal] = useState(false);
   const [showDescriptionModal, setShowDescriptionModal] = useState(false);
 
-  const description = routeState?.exercise?.description ?? activeExercise?.description ?? null;
+  const description = routeState?.exercise?.description ?? null;
 
   const [leftPct, setLeftPct] = useState(() =>
     Number(localStorage.getItem('mira_layout_left_pct')) || 52
@@ -100,21 +88,6 @@ export function PairCodingView({ routeState }: Props) {
   const pendingCodeIndexRef = useRef<number | null>(null);
   const lastSentCodeRef = useRef<string>('');
   const pendingTerminalRef = useRef<TerminalLineData[]>([]);
-
-  useEffect(() => {
-    if (hasRouteConvId) return;
-    fetchActiveExercise().then(async (ex) => {
-      if (!ex) { setLoadState('no-exercise'); return; }
-      const wasUpdated = exerciseWasUpdatedSinceLastSession('pair_coding', ex);
-      const cid = await getOrCreateConvId('pair_coding', ex);
-      setConvId(cid);
-      setExercise(ex);
-      if (wasUpdated) {
-        // New session already created via getOrCreateConvId returning a fresh key
-      }
-      setLoadState('ready');
-    }).catch(() => setLoadState('no-exercise'));
-  }, [hasRouteConvId]);
 
   const { seedFromHistory, appendPeer, appendSystem } = history;
 
@@ -239,12 +212,11 @@ export function PairCodingView({ routeState }: Props) {
 
   const handleStartAgain = async () => {
     if (!confirm('Are you sure? Your current session will be archived and a new session will start.')) return;
+    const ex = routeState?.exercise;
+    if (!ex) return;
     send({ type: 'archive_session', conv_id: convId, reason: 'student_reset' });
-    const freshEx = await fetchActiveExercise();
-    if (!freshEx) return;
-    const newConvId = await freshConvId('pair_coding', freshEx);
+    const newConvId = await freshConvId('pair_coding', ex);
     setConvId(newConvId);
-    setExercise(freshEx);
     history.clear();
     setCodeValue('');
     setCodeLanguage('python');
@@ -258,11 +230,10 @@ export function PairCodingView({ routeState }: Props) {
   };
 
   const handleStartNewSession = async () => {
-    const freshEx = await fetchActiveExercise();
-    if (!freshEx) return;
-    const newConvId = await freshConvId('pair_coding', freshEx);
+    const ex = routeState?.exercise;
+    if (!ex) return;
+    const newConvId = await freshConvId('pair_coding', ex);
     setConvId(newConvId);
-    setExercise(freshEx);
     setShowResetModal(false);
     history.clear();
     setCodeValue('');
@@ -357,8 +328,8 @@ export function PairCodingView({ routeState }: Props) {
           <button
             className="btn-secondary"
             onClick={handleStartAgain}
-            disabled={activeExercise?.allow_student_reset === false}
-            title={activeExercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
+            disabled={routeState?.exercise?.allow_student_reset === false}
+            title={routeState?.exercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
           >Start Again</button>
         </Tooltip>
         {!isNavigator && (

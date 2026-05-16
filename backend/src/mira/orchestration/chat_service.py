@@ -824,19 +824,19 @@ class ChatService:
         kind = kind_for_conv_id(conv_id)
         await self._repo.ensure_session(conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id)
         if kind == "student" and self._exercise_repo is not None:
-            if exercise_id is not None:
-                exercise = await self._exercise_repo.get(exercise_id)
-            else:
-                exercise = await self._exercise_repo.get_active("ta_office_hours")
+            exercise = (
+                await self._exercise_repo.get(exercise_id)
+                if exercise_id is not None else None
+            )
             self._session_exercise[conv_id] = exercise
             self._session_topic_index[conv_id] = topic_index
             if exercise is not None:
                 await self._repo.set_session_exercise(conv_id, exercise.id)
         elif kind == "pair_coder" and self._exercise_repo is not None:
-            if exercise_id is not None:
-                exercise = await self._exercise_repo.get(exercise_id)
-            else:
-                exercise = await self._exercise_repo.get_active("pair_coding")
+            exercise = (
+                await self._exercise_repo.get(exercise_id)
+                if exercise_id is not None else None
+            )
             self._session_exercise[conv_id] = exercise
             self._session_mode[conv_id] = mode
             if exercise is not None:

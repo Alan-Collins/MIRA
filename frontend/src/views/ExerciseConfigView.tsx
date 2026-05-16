@@ -17,7 +17,6 @@ type Exercise = {
   focus: string | null;
   starter_code: string | null;
   starter_code_language: string | null;
-  is_active: boolean;
   allow_student_reset: boolean;
   created_at: string;
   updated_at: string;
@@ -372,33 +371,6 @@ export function ExerciseConfigView() {
       return;
     }
     setDeleteTarget(null);
-    try {
-      setExercises(await fetchExercises(activeTab));
-    } catch (e: unknown) {
-      setError((e as Error).message);
-    }
-  }
-
-  async function handleActivate(ex: Exercise) {
-    const resp = await fetch(`/exercises/${ex.id}/activate`, { method: 'POST', headers: authHeaders() });
-    if (!resp.ok) {
-      setError(`Activate failed (${resp.status})`);
-      return;
-    }
-    try {
-      setExercises(await fetchExercises(activeTab));
-    } catch (e: unknown) {
-      setError((e as Error).message);
-    }
-  }
-
-  async function handleDeactivate(ex: Exercise) {
-    if (!window.confirm(`Deactivate "${ex.title}"? Students won't be able to start new sessions.`)) return;
-    const resp = await fetch(`/exercises/${ex.id}/deactivate`, { method: 'POST', headers: authHeaders() });
-    if (!resp.ok) {
-      setError(`Deactivate failed (${resp.status})`);
-      return;
-    }
     try {
       setExercises(await fetchExercises(activeTab));
     } catch (e: unknown) {
@@ -817,11 +789,6 @@ export function ExerciseConfigView() {
           <div className="modal-overlay">
             <div className="modal" role="dialog" aria-modal="true">
               <p>Delete "<strong>{deleteTarget.title}</strong>"? This cannot be undone.</p>
-              {deleteTarget.is_active && (
-                <p className="warning-message">
-                  This is the currently active exercise. Deleting it will leave no active exercise for students.
-                </p>
-              )}
               <div className="modal-actions">
                 <button className="btn-danger" onClick={handleDeleteConfirm}>Delete</button>
                 <button className="btn-secondary" onClick={() => setDeleteTarget(null)}>Cancel</button>
@@ -835,10 +802,9 @@ export function ExerciseConfigView() {
         ) : (
           <ul className="exercise-list">
             {exercises.map((ex) => (
-              <li key={ex.id} className={`exercise-card ${ex.is_active ? 'exercise-card--active' : ''}`}>
+              <li key={ex.id} className={`exercise-card ${ex.status === 'available' ? 'exercise-card--active' : ''}`}>
                 <div className="exercise-card__header">
                   <h3>{ex.title}</h3>
-                  {ex.is_active && <span className="badge badge--active">Active</span>}
                   <span className="badge">{ex.status ?? 'draft'}</span>
                 </div>
                 {ex.description && <p>{ex.description}</p>}
@@ -865,12 +831,6 @@ export function ExerciseConfigView() {
                   <p className="exercise-card__meta">Mode: {ex.mode} · Focus: {ex.focus ?? 'medium'}</p>
                 )}
                 <div className="exercise-card__actions">
-                  {!ex.is_active && (
-                    <button className="btn-primary" onClick={() => handleActivate(ex)}>Activate</button>
-                  )}
-                  {ex.is_active && (
-                    <button className="btn-secondary" onClick={() => handleDeactivate(ex)}>Deactivate</button>
-                  )}
                   <button className="btn-secondary" onClick={() => openEdit(ex)}>Edit</button>
                   <button className="btn-danger" onClick={() => setDeleteTarget(ex)}>Delete</button>
                 </div>

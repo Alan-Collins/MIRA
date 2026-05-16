@@ -93,7 +93,7 @@ class FakeExerciseRepo:
             id=1, kind=kwargs.get("kind", "ta_office_hours"),
             title=kwargs.get("title", ""), description=None,
             manager_prompt=kwargs.get("manager_prompt"),
-            topics=None, is_active=False, created_at="t", updated_at="t",
+            topics=None, created_at="t", updated_at="t",
         )
 
 
@@ -193,7 +193,7 @@ def _make_exercise(manager_prompt: str | None) -> Exercise:
     return Exercise(
         id=1, kind="ta_office_hours", title="Test",
         description=None, manager_prompt=manager_prompt,
-        topics="recursion", is_active=True,
+        topics="recursion",
         created_at="t", updated_at="t",
     )
 

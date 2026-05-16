@@ -52,7 +52,6 @@ def _ta_exercise(exercise_id: int = 1) -> Exercise:
         manager_prompt=None,
         topics=None,
         ta_topics_json=json.dumps(topics),
-        is_active=True,
         created_at="t",
         updated_at="t",
     )
@@ -66,7 +65,6 @@ def _pair_exercise(exercise_id: int = 5) -> Exercise:
         description="Solve it",
         manager_prompt=None,
         topics=None,
-        is_active=True,
         created_at="t",
         updated_at="t",
         mode="driver",

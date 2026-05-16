@@ -35,7 +35,6 @@ def _make_exercise(kind: str = "ta_office_hours", exercise_id: int = 1) -> Exerc
         description="Test",
         manager_prompt=None,
         topics=None,
-        is_active=True,
         created_at="2024-01-01T00:00:00",
         updated_at="2024-01-01T00:00:00",
         mode="driver",
@@ -89,11 +88,11 @@ class FakeRepo(ConversationRepository):
 
 
 class FakeExerciseRepo:
-    def __init__(self, exercises: dict[str, Exercise | None] | None = None) -> None:
-        self._exercises: dict[str, Exercise | None] = exercises or {}
+    def __init__(self, exercises: dict[int, Exercise | None] | None = None) -> None:
+        self._exercises: dict[int, Exercise | None] = exercises or {}
 
-    async def get_active(self, kind: str) -> Exercise | None:
-        return self._exercises.get(kind)
+    async def get(self, exercise_id: int) -> Exercise | None:
+        return self._exercises.get(exercise_id)
 
 
 class FakeRunner:
@@ -188,24 +187,30 @@ async def test_on_chat_cleared_still_emits_code_clear() -> None:
 
 async def test_on_join_sets_exercise_id_for_student_session() -> None:
     ex = _make_exercise(kind="ta_office_hours", exercise_id=3)
-    service, repo, ws = _make_service(exercises={"ta_office_hours": ex})
+    service, repo, ws = _make_service(exercises={3: ex})
 
-    await service.on_join(conv_id="office_hours-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(
+        conv_id="office_hours-abc", is_popup=False, parent_conv_id=None,
+        user_id=None, ws=ws, exercise_id=3,
+    )
 
     assert repo._exercise_ids.get("office_hours-abc") == 3
 
 
 async def test_on_join_sets_exercise_id_for_pair_coder_session() -> None:
     ex = _make_exercise(kind="pair_coding", exercise_id=7)
-    service, repo, ws = _make_service(exercises={"pair_coding": ex})
+    service, repo, ws = _make_service(exercises={7: ex})
 
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(
+        conv_id="pair-abc", is_popup=False, parent_conv_id=None,
+        user_id=None, ws=ws, exercise_id=7,
+    )
 
     assert repo._exercise_ids.get("pair-abc") == 7
 
 
-async def test_on_join_does_not_set_exercise_id_when_no_active_exercise() -> None:
-    service, repo, ws = _make_service(exercises={"ta_office_hours": None})
+async def test_on_join_does_not_set_exercise_id_when_no_exercise_id() -> None:
+    service, repo, ws = _make_service(exercises={})
 
     await service.on_join(conv_id="office_hours-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
 

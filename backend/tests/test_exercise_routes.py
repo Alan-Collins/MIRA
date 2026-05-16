@@ -98,7 +98,6 @@ def test_create_exercise_success(client: TestClient):
             "success_criteria": ["Student predicts tuple assignment raises TypeError."],
         }
     ]
-    assert data["is_active"] is False
 
 
 def test_create_ta_exercise_rejects_legacy_topics(client: TestClient):
@@ -297,51 +296,6 @@ def test_update_exercise_non_manager(client: TestClient):
     assert resp.status_code == 403
 
 
-# ---------------------------------------------------------------------------
-# POST /exercises/{id}/activate (manager only)
-# ---------------------------------------------------------------------------
-
-def test_activate_exercise_success(client: TestClient):
-    token = _manager_token(client)
-    create_resp = client.post(
-        "/exercises",
-        json={"kind": "pair_coding", "title": "Ex"},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    ex_id = create_resp.json()["id"]
-    resp = client.post(
-        f"/exercises/{ex_id}/activate",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 200
-    assert resp.json()["is_active"] is True
-
-
-def test_activate_second_exercise_keeps_first_active(client: TestClient):
-    token = _manager_token(client)
-    ex1_id = client.post(
-        "/exercises",
-        json={"kind": "pair_coding", "title": "Ex1", "status": "available"},
-        headers={"Authorization": f"Bearer {token}"},
-    ).json()["id"]
-    ex2_id = client.post(
-        "/exercises",
-        json={"kind": "pair_coding", "title": "Ex2", "status": "available"},
-        headers={"Authorization": f"Bearer {token}"},
-    ).json()["id"]
-
-    client.post(f"/exercises/{ex1_id}/activate", headers={"Authorization": f"Bearer {token}"})
-    client.post(f"/exercises/{ex2_id}/activate", headers={"Authorization": f"Bearer {token}"})
-
-    active_resp = client.get(
-        "/exercises/active-list?kind=pair_coding",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    active_ids = {e["id"] for e in active_resp.json()}
-    assert ex1_id in active_ids
-    assert ex2_id in active_ids
-
-
 def test_active_list_uses_scheduled_availability_and_hides_private_fields(client: TestClient):
     mgr = _manager_token(client)
     user = _user_token(client)
@@ -407,12 +361,11 @@ def test_active_list_uses_scheduled_availability_and_hides_private_fields(client
 def test_student_ta_exercise_response_omits_expected_components(client: TestClient):
     mgr = _manager_token(client)
     refs = _create_course_with_objective(client, mgr)
-    ex_id = client.post(
+    client.post(
         "/exercises",
         json=_ta_exercise_payload(refs, title="Visible TA", status="available"),
         headers={"Authorization": f"Bearer {mgr}"},
-    ).json()["id"]
-    client.post(f"/exercises/{ex_id}/activate", headers={"Authorization": f"Bearer {mgr}"})
+    )
 
     user = _user_token(client)
     resp = client.get(
@@ -427,74 +380,6 @@ def test_student_ta_exercise_response_omits_expected_components(client: TestClie
     assert item["objective_references"] == []
     assert item["completion_criteria"] is None
     assert "expected_components" not in json.dumps(item)
-
-
-def test_activate_exercise_not_found(client: TestClient):
-    token = _manager_token(client)
-    resp = client.post(
-        "/exercises/9999/activate",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 404
-
-
-def test_activate_exercise_unauthenticated(client: TestClient):
-    resp = client.post("/exercises/1/activate")
-    assert resp.status_code == 401
-
-
-def test_activate_exercise_non_manager(client: TestClient):
-    token = _user_token(client)
-    resp = client.post(
-        "/exercises/1/activate",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 403
-
-
-# ---------------------------------------------------------------------------
-# GET /exercises/active?kind=... (any authenticated user)
-# ---------------------------------------------------------------------------
-
-def test_get_active_returns_null_when_none(client: TestClient):
-    token = _manager_token(client)
-    resp = client.get(
-        "/exercises/active?kind=ta_office_hours",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 200
-    assert resp.json() is None
-
-
-def test_get_active_returns_active_exercise(client: TestClient):
-    token = _manager_token(client)
-    ex_id = client.post(
-        "/exercises",
-        json={"kind": "pair_coding", "title": "Live"},
-        headers={"Authorization": f"Bearer {token}"},
-    ).json()["id"]
-    client.post(f"/exercises/{ex_id}/activate", headers={"Authorization": f"Bearer {token}"})
-
-    resp = client.get(
-        "/exercises/active?kind=pair_coding",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 200
-    assert resp.json()["title"] == "Live"
-
-
-def test_get_active_accessible_by_regular_user(client: TestClient):
-    token = _user_token(client)
-    resp = client.get(
-        "/exercises/active?kind=ta_office_hours",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 200
-
-
-def test_get_active_unauthenticated(client: TestClient):
-    resp = client.get("/exercises/active?kind=ta_office_hours")
-    assert resp.status_code == 401
 
 
 def test_debug_availability_returns_reason_and_private_summary(client: TestClient):
@@ -577,61 +462,10 @@ def test_delete_exercise_requires_manager(client: TestClient):
 
 
 # ---------------------------------------------------------------------------
-# POST /exercises/{id}/deactivate (manager only)
+# GET /exercises/active-list?kind=... (any authenticated user)
 # ---------------------------------------------------------------------------
 
-def test_deactivate_exercise_success(client: TestClient):
-    token = _manager_token(client)
-    ex_id = client.post(
-        "/exercises",
-        json={"kind": "pair_coding", "title": "Ex"},
-        headers={"Authorization": f"Bearer {token}"},
-    ).json()["id"]
-    # Activate it first so is_active is True
-    client.post(f"/exercises/{ex_id}/activate", headers={"Authorization": f"Bearer {token}"})
-    resp = client.post(
-        f"/exercises/{ex_id}/deactivate",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 200
-    assert resp.json()["is_active"] is False
-
-
-def test_deactivate_exercise_idempotent(client: TestClient):
-    token = _manager_token(client)
-    ex_id = client.post(
-        "/exercises",
-        json={"kind": "pair_coding", "title": "Ex"},
-        headers={"Authorization": f"Bearer {token}"},
-    ).json()["id"]
-    # Exercise starts inactive — deactivating again should still succeed
-    resp = client.post(
-        f"/exercises/{ex_id}/deactivate",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 200
-    assert resp.json()["is_active"] is False
-
-
-def test_deactivate_exercise_not_found(client: TestClient):
-    token = _manager_token(client)
-    resp = client.post(
-        "/exercises/9999/deactivate",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 404
-
-
-def test_deactivate_exercise_unauthenticated(client: TestClient):
-    resp = client.post("/exercises/1/deactivate")
-    assert resp.status_code == 401
-
-
-# ---------------------------------------------------------------------------
-# GET /exercises/active-list?kind=... (any authenticated user) — NEW
-# ---------------------------------------------------------------------------
-
-def test_active_list_returns_all_active_exercises(client: TestClient):
+def test_active_list_returns_all_available_exercises(client: TestClient):
     token = _manager_token(client)
     ids = []
     for i in range(3):
@@ -641,8 +475,6 @@ def test_active_list_returns_all_active_exercises(client: TestClient):
             headers={"Authorization": f"Bearer {token}"},
         )
         ids.append(resp.json()["id"])
-    client.post(f"/exercises/{ids[0]}/activate", headers={"Authorization": f"Bearer {token}"})
-    client.post(f"/exercises/{ids[1]}/activate", headers={"Authorization": f"Bearer {token}"})
 
     resp = client.get(
         "/exercises/active-list?kind=pair_coding",
@@ -799,44 +631,6 @@ def test_persona_names_from_pool(client: TestClient):
         assert name in _NAME_POOL
 
 
-# ---------------------------------------------------------------------------
-# activate does not deactivate others — NEW
-# ---------------------------------------------------------------------------
-
-def test_activate_does_not_deactivate_others(client: TestClient):
-    token = _manager_token(client)
-    ex1_id = client.post(
-        "/exercises",
-        json={"kind": "pair_coding", "title": "Ex1", "status": "available"},
-        headers={"Authorization": f"Bearer {token}"},
-    ).json()["id"]
-    ex2_id = client.post(
-        "/exercises",
-        json={"kind": "pair_coding", "title": "Ex2", "status": "available"},
-        headers={"Authorization": f"Bearer {token}"},
-    ).json()["id"]
-
-    client.post(f"/exercises/{ex1_id}/activate", headers={"Authorization": f"Bearer {token}"})
-    client.post(f"/exercises/{ex2_id}/activate", headers={"Authorization": f"Bearer {token}"})
-
-    resp = client.get(
-        "/exercises/active-list?kind=pair_coding",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    active_ids = {e["id"] for e in resp.json()}
-    assert ex1_id in active_ids
-    assert ex2_id in active_ids
-
-
-def test_deactivate_exercise_non_manager(client: TestClient):
-    token = _user_token(client)
-    resp = client.post(
-        "/exercises/1/deactivate",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 403
-
-
 def test_partial_update_does_not_erase_unset_fields(client: TestClient):
     token = _manager_token(client)
     refs = _create_course_with_objective(client, token)
@@ -961,16 +755,11 @@ def test_counts_inactive_exercise_not_counted(client: TestClient):
 
 
 def test_counts_active_exercise_no_sessions_needed(client: TestClient):
-    """Returns count=1 for an active exercise even if the student has no sessions."""
+    """Returns count=1 for an available exercise even if the student has no sessions."""
     mgr = _manager_token(client)
-    ex_resp = client.post(
-        "/exercises",
-        json={"kind": "pair_coding", "title": "Ex"},
-        headers={"Authorization": f"Bearer {mgr}"},
-    )
-    ex_id = ex_resp.json()["id"]
     client.post(
-        f"/exercises/{ex_id}/activate",
+        "/exercises",
+        json={"kind": "pair_coding", "title": "Ex", "status": "available"},
         headers={"Authorization": f"Bearer {mgr}"},
     )
 

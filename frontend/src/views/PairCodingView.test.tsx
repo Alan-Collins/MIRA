@@ -60,7 +60,6 @@ const MOCK_EXERCISE = {
   mode: 'driver',
   focus: 'medium',
   starter_code: null,
-  is_active: true,
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
 };
@@ -73,11 +72,20 @@ function injectMessage(msg: ServerMessage) {
   act(() => capturedOnMessage(msg));
 }
 
-async function renderView() {
+async function renderView(extraRouteState: Record<string, unknown> = {}) {
   vi.resetModules();
-  mockFetch.mockReturnValueOnce(makeExerciseResponse());
   const { PairCodingView } = await import('./PairCodingView');
-  const result = render(<PairCodingView />);
+  const result = render(
+    <PairCodingView
+      routeState={{
+        convId: 'pair-test-id',
+        exerciseId: 1,
+        mode: 'driver',
+        exercise: MOCK_EXERCISE,
+        ...extraRouteState,
+      }}
+    />,
+  );
   await waitFor(() => screen.getByRole('textbox', { name: /code/i }));
   return result;
 }
@@ -603,11 +611,17 @@ describe('PairCodingView — allow_student_reset', () => {
 
   async function renderWithReset(allow_student_reset: boolean) {
     const exercise = { ...MOCK_EXERCISE, allow_student_reset };
-    mockFetch.mockReturnValueOnce(
-      Promise.resolve({ ok: true, json: () => Promise.resolve(exercise) })
-    );
     const { PairCodingView } = await import('./PairCodingView');
-    render(<PairCodingView />);
+    render(
+      <PairCodingView
+        routeState={{
+          convId: 'pair-test-id',
+          exerciseId: exercise.id,
+          mode: 'driver',
+          exercise,
+        }}
+      />,
+    );
     await waitFor(() => screen.getByRole('textbox', { name: /code/i }));
   }
 

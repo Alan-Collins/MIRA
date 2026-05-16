@@ -64,7 +64,6 @@ const MOCK_EXERCISE = {
   description: null,
   manager_prompt: null,
   topics: null,
-  is_active: true,
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
 };
@@ -73,12 +72,20 @@ function makeExerciseResponse(exercise: typeof MOCK_EXERCISE | null = MOCK_EXERC
   return Promise.resolve({ ok: true, json: () => Promise.resolve(exercise) });
 }
 
-async function renderMainView() {
+async function renderMainView(extraRouteState: Record<string, unknown> = {}) {
   vi.resetModules();
-  mockFetch.mockReturnValueOnce(makeExerciseResponse());
   const { MainView } = await import('./MainView');
-  const result = render(<MainView />);
-  // Wait for exercise to load and component to show the chat panel
+  const routeState = {
+    convId: 'office_hours-test-id',
+    exerciseId: 1,
+    exercise: MOCK_EXERCISE,
+    ...extraRouteState,
+  };
+  // Allow callers to remove the auto-added exercise via `{ exercise: undefined }`
+  if (extraRouteState.exercise === undefined && 'exercise' in extraRouteState) {
+    delete (routeState as Record<string, unknown>).exercise;
+  }
+  const result = render(<MainView routeState={routeState as never} />);
   await waitFor(() => screen.getByRole('textbox'));
   return result;
 }
@@ -338,12 +345,12 @@ describe('MainView — Leave Session', () => {
     expect(screen.getByRole('button', { name: /I'm finished/i })).toBeInTheDocument();
   });
 
-  it('clicking I\'ll be back navigates to user-home when no routeState exercise', async () => {
+  it("clicking Still in progress navigates to user-home when no routeState exercise", async () => {
     const user = userEvent.setup();
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
-    await renderMainView();
+    await renderMainView({ exercise: undefined });
     await user.click(screen.getByRole('button', { name: /leave session/i }));
     await user.click(screen.getByRole('button', { name: /still in progress/i }));
     window.removeEventListener('mira:navigate', listener);
@@ -432,26 +439,6 @@ describe('MainView — no active exercise', () => {
   });
 });
 
-describe('MainView — exercise update banner', () => {
-  beforeEach(() => {
-    mockFetch.mockClear();
-    mockSend.mockClear();
-    mockWasUpdated.mockReset();
-    vi.resetModules();
-  });
-
-  it('shows update banner when exerciseWasUpdatedSinceLastSession returns true', async () => {
-    mockWasUpdated.mockReturnValue(true);
-    await renderMainView();
-    expect(screen.getByText(/exercise has been updated/i)).toBeInTheDocument();
-  });
-
-  it('does not show update banner when exerciseWasUpdatedSinceLastSession returns false', async () => {
-    await renderMainView();
-    expect(screen.queryByText(/exercise has been updated/i)).toBeNull();
-  });
-});
-
 describe('MainView — exercise_reset modal', () => {
   beforeEach(() => {
     mockFetch.mockClear();
@@ -501,11 +488,16 @@ describe('MainView — allow_student_reset', () => {
 
   async function renderWithReset(allow_student_reset: boolean) {
     const exercise = { ...MOCK_EXERCISE, allow_student_reset };
-    mockFetch.mockReturnValueOnce(
-      Promise.resolve({ ok: true, json: () => Promise.resolve(exercise) })
-    );
     const { MainView } = await import('./MainView');
-    render(<MainView />);
+    render(
+      <MainView
+        routeState={{
+          convId: 'office_hours-test-id',
+          exerciseId: exercise.id,
+          exercise,
+        }}
+      />,
+    );
     await waitFor(() => screen.getByRole('textbox'));
   }
 
@@ -652,7 +644,7 @@ describe("MainView — I'm finished button", () => {
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
-    await renderMainView();
+    await renderMainView({ exercise: undefined });
     await user.click(screen.getByRole('button', { name: /leave session/i }));
     await user.click(screen.getByRole('button', { name: /I'm finished/i }));
     window.removeEventListener('mira:navigate', listener);

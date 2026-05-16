@@ -135,7 +135,48 @@ on exercise cards, plus a collapsible Archived section. Status is tracked in a n
   suppression of Unarchive, and unarchive POST/refresh.
 - Frontend: 621 passed (was 604). Backend: 913 passed (was 912).
 
-**Phase 6 — Retire legacy paths (`/exercises/active`, `is_active`, activate/deactivate)** 🔄 next
+**Phase 6 — Retire legacy paths (`/exercises/active`, `is_active`, activate/deactivate)** ✅
+- Removed `GET /exercises/active` (singular), `ExerciseRepository.get_active`,
+  and the matching `_session_exercise` fallback in `ChatService.on_join` (the
+  pair_coding / TA paths now only look up an exercise by `exercise_id` passed
+  in the join message; no fallback).
+- Removed `POST /exercises/{id}/activate` and `/deactivate`,
+  `ExerciseRepository.activate`, and the `is_active` column from `Exercise`,
+  `_SELECT_COLS`, both `ExerciseResponse` / `StudentExerciseResponse`, and the
+  `update()` allowed-fields set.
+- Dropped `is_active` from `schema.sql`. No migration needed (pre-release per
+  the user's earlier note — dev DBs that still carry the column are harmless
+  since nothing reads it).
+- `sqlite.get_exercise_counts` now filters on `status = 'available'` instead
+  of `is_active = 1`. Same effect for UserHomeView's greyed-card behaviour.
+- Frontend cleanup:
+  - `MainView` and `PairCodingView` no longer carry the `fetchActiveExercise`
+    fallback. Route state is the only source. When `routeState.convId` is
+    absent the view shows "No active exercise". `handleClearChat` /
+    `handleStartNewSession` / `handleStartAgain` use `routeState.exercise`
+    directly (no re-fetch).
+  - `ExerciseConfigView` dropped the `Active` badge, Activate / Deactivate
+    buttons, `handleActivate` / `handleDeactivate`, and the
+    `is_active` field from its `Exercise` type. The status badge remains.
+  - `is_active` removed from all frontend test fixtures.
+- Backend tests removed: `test_activate_*`, `test_deactivate_*`,
+  `test_get_active_*`, `test_active_list_returns_all_active_exercises` (legacy
+  variant), and the `is_active`-using SQL inserts in `test_profile_repository`
+  / `test_mentor_exercise_tools`. `test_chat_service_archive` / `_pair` /
+  `_exercise_join` updated to pass `exercise_id` in `on_join` calls now that
+  the fallback is gone. `test_exercise_session_lifecycle`'s `_join_ws` helper
+  now requires `exercise_id`. `test_allow_student_reset` renamed
+  `test_get_active_exercise_*` to use `/exercises/active-list`.
+- Frontend tests removed: ExerciseConfigView activate/deactivate blocks and
+  the "active exercise" delete-warning tests. MainView's "exercise update
+  banner" describe block deleted (banner was driven by the removed
+  `exerciseWasUpdatedSinceLastSession` fallback). `renderWithReset` helpers
+  pass routeState with the exercise.
+- Backend suite: 895 passed (was 913 — the difference is removed tests for
+  retired endpoints, not regressions). Frontend suite: 610 passed.
+- Dead-code sweep against `.scratch/dead_code.md`: all three items from
+  Section 1 are now removed in production; the `_check_module` Section 3
+  note was left for a future pass.
 
 ## RENAME: AIBiL → MIRA and supervisor → mentor
 

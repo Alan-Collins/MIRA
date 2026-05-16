@@ -107,41 +107,46 @@ def test_update_exercise_omitting_allow_student_reset_preserves_value(client: Te
 
 
 # ---------------------------------------------------------------------------
-# GET /exercises/active returns allow_student_reset (accessible to students)
+# GET /exercises/active-list returns allow_student_reset (accessible to students)
 # ---------------------------------------------------------------------------
 
-def test_get_active_exercise_includes_allow_student_reset_true(client: TestClient):
+def test_active_list_includes_allow_student_reset_true(client: TestClient):
     token = _manager_token(client)
-    ex_id = client.post(
+    client.post(
         "/exercises",
-        json={"kind": "pair_coding", "title": "Live"},
+        json={"kind": "pair_coding", "title": "Live", "status": "available"},
         headers={"Authorization": f"Bearer {token}"},
-    ).json()["id"]
-    client.post(f"/exercises/{ex_id}/activate", headers={"Authorization": f"Bearer {token}"})
+    )
     resp = client.get(
-        "/exercises/active?kind=pair_coding",
+        "/exercises/active-list?kind=pair_coding",
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 200
-    assert resp.json()["allow_student_reset"] is True
+    items = resp.json()
+    assert len(items) == 1
+    assert items[0]["allow_student_reset"] is True
 
 
-def test_get_active_exercise_includes_allow_student_reset_false(client: TestClient):
+def test_active_list_includes_allow_student_reset_false(client: TestClient):
     token = _manager_token(client)
-    ex_id = client.post(
+    client.post(
         "/exercises",
-        json={"kind": "pair_coding", "title": "Locked", "allow_student_reset": False},
+        json={
+            "kind": "pair_coding", "title": "Locked",
+            "allow_student_reset": False, "status": "available",
+        },
         headers={"Authorization": f"Bearer {token}"},
-    ).json()["id"]
-    client.post(f"/exercises/{ex_id}/activate", headers={"Authorization": f"Bearer {token}"})
+    )
 
     user_token = _user_token(client)
     resp = client.get(
-        "/exercises/active?kind=pair_coding",
+        "/exercises/active-list?kind=pair_coding",
         headers={"Authorization": f"Bearer {user_token}"},
     )
     assert resp.status_code == 200
-    assert resp.json()["allow_student_reset"] is False
+    items = resp.json()
+    assert len(items) == 1
+    assert items[0]["allow_student_reset"] is False
 
 
 # ---------------------------------------------------------------------------

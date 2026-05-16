@@ -93,18 +93,13 @@ def _create_exercise(client: TestClient, token: str, kind: str = "ta_office_hour
     return resp.json()
 
 
-def _activate_exercise(client: TestClient, token: str, ex_id: int) -> None:
-    resp = client.post(
-        f"/exercises/{ex_id}/activate",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 200
-
-
-def _join_ws(client: TestClient, conv_id: str, user_token: str) -> None:
-    """Join via WebSocket, which creates a session with the active exercise_id."""
+def _join_ws(client: TestClient, conv_id: str, user_token: str, exercise_id: int) -> None:
+    """Join via WebSocket, which creates a session bound to the given exercise_id."""
     with client.websocket_connect(f"/ws?token={user_token}", headers={"Origin": "http://localhost:5173"}) as ws:
-        ws.send_json({"type": "join", "conv_id": conv_id, "is_popup": False})
+        ws.send_json({
+            "type": "join", "conv_id": conv_id, "is_popup": False,
+            "exercise_id": exercise_id,
+        })
         # Read the history_snapshot response to confirm session was created
         data = ws.receive_json()
         assert data["type"] == "history_snapshot"
@@ -130,11 +125,10 @@ def test_session_count_returns_count_for_active_sessions(client: TestClient):
     token = _manager_token(client)
     user_token = _user_token(client)
     ex = _create_exercise(client, token)
-    _activate_exercise(client, token, ex["id"])
 
     # Two students join
-    _join_ws(client, "office_hours-student1", user_token)
-    _join_ws(client, "office_hours-student2", user_token)
+    _join_ws(client, "office_hours-student1", user_token, ex["id"])
+    _join_ws(client, "office_hours-student2", user_token, ex["id"])
 
     resp = client.get(
         f"/exercises/{ex['id']}/session-count",
@@ -148,18 +142,17 @@ def test_session_count_excludes_archived_sessions(client: TestClient):
     token = _manager_token(client)
     user_token = _user_token(client)
     ex = _create_exercise(client, token)
-    _activate_exercise(client, token, ex["id"])
 
-    _join_ws(client, "office_hours-archived", user_token)
+    _join_ws(client, "office_hours-archived", user_token, ex["id"])
 
     # Archive the session directly via WS
     with client.websocket_connect(f"/ws?token={user_token}", headers={"Origin": "http://localhost:5173"}) as ws:
-        ws.send_json({"type": "join", "conv_id": "office_hours-archived", "is_popup": False})
+        ws.send_json({"type": "join", "conv_id": "office_hours-archived", "is_popup": False, "exercise_id": ex["id"]})
         ws.receive_json()  # history_snapshot
         ws.send_json({"type": "archive_session", "conv_id": "office_hours-archived", "reason": "test"})
         # Re-join to flush the event loop: the server processes messages in order,
         # so when history_snapshot arrives the archive DB write has already committed.
-        ws.send_json({"type": "join", "conv_id": "office_hours-archived", "is_popup": False})
+        ws.send_json({"type": "join", "conv_id": "office_hours-archived", "is_popup": False, "exercise_id": ex["id"]})
         ws.receive_json()  # history_snapshot — synchronisation point
 
     resp = client.get(
@@ -199,9 +192,8 @@ def test_put_exercise_archives_active_sessions(client: TestClient):
     token = _manager_token(client)
     user_token = _user_token(client)
     ex = _create_exercise(client, token)
-    _activate_exercise(client, token, ex["id"])
 
-    _join_ws(client, "office_hours-will-be-archived", user_token)
+    _join_ws(client, "office_hours-will-be-archived", user_token, ex["id"])
 
     # Verify session count is 1 before edit
     count_before = client.get(
@@ -238,7 +230,6 @@ def _make_exercise(exercise_id: int = 1) -> Exercise:
         description=None,
         manager_prompt=None,
         topics=None,
-        is_active=True,
         created_at="2024-01-01T00:00:00",
         updated_at="2024-01-01T00:00:00",
         mode=None,

@@ -29,7 +29,7 @@ const EX_1 = {
     { uid: 'lists', question: 'Why use lists?' },
     { uid: 'tuples', question: 'Why use tuples?' },
   ],
-  persona_names: 'Kai\nAisha', is_active: true,
+  persona_names: 'Kai\nAisha',
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 };
 
@@ -40,7 +40,7 @@ const EX_2 = {
     { uid: 'stdin', question: 'What is stdin?' },
     { uid: 'stdout', question: 'What is stdout?' },
   ],
-  persona_names: 'Raid\nShai', is_active: true,
+  persona_names: 'Raid\nShai',
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 };
 

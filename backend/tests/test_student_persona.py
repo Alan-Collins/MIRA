@@ -30,7 +30,6 @@ def _ex(ta_topics: list[dict | str]) -> Exercise:
         manager_prompt=None,
         topics=None,
         ta_topics_json=json.dumps(ta_topics),
-        is_active=True,
         created_at="t",
         updated_at="t",
     )

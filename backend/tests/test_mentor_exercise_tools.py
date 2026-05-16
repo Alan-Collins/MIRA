@@ -220,8 +220,8 @@ async def test_get_exercise_summary_fallback_when_no_summary(tmp_path) -> None:
 
     # Insert exercise and session with 4 visible messages
     await real_repo._db.execute(
-        "INSERT INTO exercises (kind, title, is_active, created_at, updated_at)"
-        " VALUES ('ta_office_hours', 'Trees', 1, '2024-01-01', '2024-01-01')"
+        "INSERT INTO exercises (kind, title, created_at, updated_at)"
+        " VALUES ('ta_office_hours', 'Trees', '2024-01-01', '2024-01-01')"
     )
     async with real_repo._db.execute("SELECT last_insert_rowid()") as cur:
         ex_id = (await cur.fetchone())[0]
@@ -278,7 +278,7 @@ class FakeExerciseRepo:
         return Exercise(
             id=1, kind=kwargs.get("kind", "ta_office_hours"),
             title=kwargs.get("title", ""), description=None, manager_prompt=None,
-            topics=None, is_active=False, created_at="t", updated_at="t",
+            topics=None, created_at="t", updated_at="t",
         )
 
 

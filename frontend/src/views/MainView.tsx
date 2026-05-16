@@ -3,8 +3,8 @@ import { ResizeHandle } from '../components/ResizeHandle';
 import type { CodeSnapshot, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
-import { getOrCreateConvId, freshConvId, exerciseWasUpdatedSinceLastSession, getOrCreateMentorConvIdForParent } from '../lib/convId';
-import { getToken, getUsername } from '../lib/auth';
+import { freshConvId, getOrCreateMentorConvIdForParent } from '../lib/convId';
+import { getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
 import { NavigatorCodePanel } from '../components/code/NavigatorCodePanel';
@@ -22,21 +22,12 @@ type RouteState = {
   exerciseId?: number;
   topicIndex?: number;
   convId?: string;
-  exercise?: { allow_student_reset?: boolean; id?: number; description?: string | null; [key: string]: unknown };
+  exercise?: Exercise & { [key: string]: unknown };
 };
 
 type Props = {
   routeState?: RouteState;
 };
-
-async function fetchActiveExercise(): Promise<Exercise | null> {
-  const token = getToken();
-  const resp = await fetch('/exercises/active?kind=ta_office_hours', {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!resp.ok) return null;
-  return resp.json();
-}
 
 export function MainView({ routeState }: Props) {
   function handleLeave() {
@@ -48,18 +39,14 @@ export function MainView({ routeState }: Props) {
   }
 
   const hasRouteConvId = Boolean(routeState?.convId);
-  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'no-exercise'>(
-    hasRouteConvId ? 'ready' : 'loading'
-  );
-  const [activeExercise, setExercise] = useState<Exercise | null>(null);
+  const loadState: 'loading' | 'ready' | 'no-exercise' = hasRouteConvId ? 'ready' : 'no-exercise';
   const [convId, setConvId] = useState(routeState?.convId ?? '');
   const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
   const topicIndexRef = useRef<number | null>(routeState?.topicIndex ?? null);
-  const [showUpdateBanner, setShowUpdateBanner] = useState(false);
   const [showResetModal, setShowResetModal] = useState(false);
   const [showDescriptionModal, setShowDescriptionModal] = useState(false);
 
-  const description = routeState?.exercise?.description ?? activeExercise?.description ?? null;
+  const description = routeState?.exercise?.description ?? null;
 
   const [leftPct, setLeftPct] = useState(() =>
     Number(localStorage.getItem('mira_layout_left_pct')) || 52
@@ -89,19 +76,6 @@ export function MainView({ routeState }: Props) {
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const pendingTerminalRef = useRef<TerminalLineData[]>([]);
-
-  useEffect(() => {
-    if (hasRouteConvId) return;
-    fetchActiveExercise().then(async (ex) => {
-      if (!ex) { setLoadState('no-exercise'); return; }
-      const wasUpdated = exerciseWasUpdatedSinceLastSession('ta_office_hours', ex);
-      const cid = await getOrCreateConvId('ta_office_hours', ex);
-      setConvId(cid);
-      setExercise(ex);
-      if (wasUpdated) setShowUpdateBanner(true);
-      setLoadState('ready');
-    }).catch(() => setLoadState('no-exercise'));
-  }, [hasRouteConvId]);
 
   const { seedFromHistory, appendPeer, appendSystem } = history;
 
@@ -195,12 +169,11 @@ export function MainView({ routeState }: Props) {
 
   const handleClearChat = async () => {
     if (!confirm('Are you sure? Your chat history will be saved and a new session will start.')) return;
+    const ex = routeState?.exercise;
+    if (!ex) return;
     send({ type: 'archive_session', conv_id: convId, reason: 'student_reset' });
-    const freshEx = await fetchActiveExercise();
-    if (!freshEx) return;
-    const newConvId = await freshConvId('ta_office_hours', freshEx);
+    const newConvId = await freshConvId('ta_office_hours', ex);
     setConvId(newConvId);
-    setExercise(freshEx);
     history.clear();
     setHistoryState({ snapshots: [], index: -1 });
     setTermLines([]);
@@ -211,11 +184,10 @@ export function MainView({ routeState }: Props) {
   const handleClearTerminal = () => setTermLines([]);
 
   const handleStartNewSession = async () => {
-    const freshEx = await fetchActiveExercise();
-    if (!freshEx) return;
-    const newConvId = await freshConvId('ta_office_hours', freshEx);
+    const ex = routeState?.exercise;
+    if (!ex) return;
+    const newConvId = await freshConvId('ta_office_hours', ex);
     setConvId(newConvId);
-    setExercise(freshEx);
     setShowResetModal(false);
     history.clear();
     setHistoryState({ snapshots: [], index: -1 });
@@ -247,12 +219,6 @@ export function MainView({ routeState }: Props) {
   return (
     <>
       <ManagerBanner />
-      {showUpdateBanner && (
-        <div className="alert alert--info exercise-update-banner" role="status">
-          <span>This exercise has been updated since your last session. A new session has been started.</span>
-          <button className="btn-icon" aria-label="Dismiss" onClick={() => setShowUpdateBanner(false)}>×</button>
-        </div>
-      )}
       {showResetModal && (
         <div className="modal-overlay">
           <div className="modal" role="dialog" aria-modal="true">
@@ -290,8 +256,8 @@ export function MainView({ routeState }: Props) {
           <button
             className="btn-secondary"
             onClick={handleClearChat}
-            disabled={(routeState?.exercise?.allow_student_reset ?? activeExercise?.allow_student_reset) === false}
-            title={(routeState?.exercise?.allow_student_reset ?? activeExercise?.allow_student_reset) === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
+            disabled={routeState?.exercise?.allow_student_reset === false}
+            title={routeState?.exercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
           >Start Again</button>
         </Tooltip>
         <div style={{ flex: 1 }} />

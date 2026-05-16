@@ -32,7 +32,6 @@ def _make_exercise(mode: str = "navigator") -> Exercise:
         description=None,
         manager_prompt=None,
         topics=None,
-        is_active=True,
         created_at="2024-01-01T00:00:00",
         updated_at="2024-01-01T00:00:00",
         mode=mode,

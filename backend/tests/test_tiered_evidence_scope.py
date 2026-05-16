@@ -53,7 +53,7 @@ def _make_summarizer(course_repo) -> Summarizer:
 def _make_exercise(course_run_id: int, module_id: int | None, objective_slugs: list[str]) -> Exercise:
     return Exercise(
         id=1, kind="pair_coding", title="Test", description=None,
-        manager_prompt=None, topics=None, is_active=True,
+        manager_prompt=None, topics=None,
         created_at="t", updated_at="t",
         course_run_id=course_run_id, module_id=module_id,
         objective_ids_json=json.dumps(objective_slugs),

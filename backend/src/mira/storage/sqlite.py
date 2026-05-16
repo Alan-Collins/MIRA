@@ -435,7 +435,7 @@ class SqliteRepository:
             """
             SELECT kind, COUNT(*) AS total
             FROM exercises
-            WHERE is_active = 1 AND (target_user_id IS NULL OR target_user_id = ?)
+            WHERE status = 'available' AND (target_user_id IS NULL OR target_user_id = ?)
             GROUP BY kind
             """,
             (user_id,),

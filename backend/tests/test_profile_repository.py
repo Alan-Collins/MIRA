@@ -32,8 +32,8 @@ def repo(db):
 async def test_list_exercises_with_sessions_excludes_mentor(db, repo) -> None:
     """Sessions with kind like 'mentor%' are excluded; others are included."""
     await db.execute(
-        "INSERT INTO exercises (kind, title, is_active, created_at, updated_at)"
-        " VALUES ('ta_office_hours', 'Linked Lists', 1, '2024-01-01', '2024-01-01')"
+        "INSERT INTO exercises (kind, title, created_at, updated_at)"
+        " VALUES ('ta_office_hours', 'Linked Lists', '2024-01-01', '2024-01-01')"
     )
     await db.execute("SELECT last_insert_rowid()")
     async with db.execute("SELECT last_insert_rowid()") as cur:
@@ -64,8 +64,8 @@ async def test_list_exercises_with_sessions_ordered_by_recency(db, repo) -> None
     """Exercises are returned most recent first based on last session date."""
     for title, created in [("Old Exercise", "2024-01-01"), ("New Exercise", "2024-02-01")]:
         await db.execute(
-            "INSERT INTO exercises (kind, title, is_active, created_at, updated_at)"
-            " VALUES ('ta_office_hours', ?, 1, ?, ?)",
+            "INSERT INTO exercises (kind, title, created_at, updated_at)"
+            " VALUES ('ta_office_hours', ?, ?, ?)",
             (title, created, created),
         )
     async with db.execute(
@@ -106,8 +106,8 @@ async def test_list_exercises_with_sessions_empty(db, repo) -> None:
 async def test_get_latest_session_summary_for_exercise_returns_most_recent(db, repo) -> None:
     """Returns the most recently-inserted summary for the exercise."""
     await db.execute(
-        "INSERT INTO exercises (kind, title, is_active, created_at, updated_at)"
-        " VALUES ('ta_office_hours', 'Recursion', 1, '2024-01-01', '2024-01-01')"
+        "INSERT INTO exercises (kind, title, created_at, updated_at)"
+        " VALUES ('ta_office_hours', 'Recursion', '2024-01-01', '2024-01-01')"
     )
     async with db.execute("SELECT last_insert_rowid()") as cur:
         ex_id = (await cur.fetchone())[0]

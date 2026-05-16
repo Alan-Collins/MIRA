@@ -1,4 +1,4 @@
-"""ExerciseRepository: CRUD, set_active, get_active."""
+"""ExerciseRepository: CRUD, status/window gating."""
 
 from __future__ import annotations
 
@@ -45,7 +45,6 @@ async def test_create_returns_exercise(repo: ExerciseRepository):
     assert ex.description == "Basic Python topics"
     assert ex.manager_prompt == "Keep it simple."
     assert ex.topics == "Lists\nTuples"
-    assert ex.is_active is False
 
 
 async def test_get_returns_exercise(repo: ExerciseRepository):
@@ -66,7 +65,6 @@ async def test_create_with_defaults(repo: ExerciseRepository):
     assert ex.description is None
     assert ex.manager_prompt is None
     assert ex.topics is None
-    assert ex.is_active is False
 
 
 # ---------------------------------------------------------------------------
@@ -112,16 +110,6 @@ async def test_update_multiple_fields(repo: ExerciseRepository):
 
 
 # ---------------------------------------------------------------------------
-# get_active
-# ---------------------------------------------------------------------------
-
-async def test_get_active_returns_none_when_none_active(repo: ExerciseRepository):
-    await repo.create(kind="ta_office_hours", title="Inactive")
-    result = await repo.get_active("ta_office_hours")
-    assert result is None
-
-
-# ---------------------------------------------------------------------------
 # delete
 # ---------------------------------------------------------------------------
 
@@ -134,29 +122,6 @@ async def test_delete_removes_exercise(repo: ExerciseRepository):
 
 async def test_delete_nonexistent_is_silent(repo: ExerciseRepository):
     await repo.delete(9999)
-
-
-# ---------------------------------------------------------------------------
-# activate
-# ---------------------------------------------------------------------------
-
-async def test_activate_makes_exercise_active(repo: ExerciseRepository):
-    ex = await repo.create(kind="ta_office_hours", title="Ex")
-    await repo.activate(ex.id)
-    fetched = await repo.get(ex.id)
-    assert fetched is not None
-    assert fetched.is_active is True
-
-
-async def test_activate_does_not_deactivate_others(repo: ExerciseRepository):
-    ex1 = await repo.create(kind="ta_office_hours", title="Ex1")
-    ex2 = await repo.create(kind="ta_office_hours", title="Ex2")
-    await repo.activate(ex1.id)
-    await repo.activate(ex2.id)
-    ex1_fetched = await repo.get(ex1.id)
-    ex2_fetched = await repo.get(ex2.id)
-    assert ex1_fetched is not None and ex1_fetched.is_active is True
-    assert ex2_fetched is not None and ex2_fetched.is_active is True
 
 
 # ---------------------------------------------------------------------------
@@ -200,7 +165,6 @@ async def test_create_user_exercise_sets_user_fields(repo: ExerciseRepository):
     assert ex.title == "My Custom Exercise"
     assert ex.created_by_user_id == "alice"
     assert ex.target_user_id == "alice"
-    assert ex.is_active is True
 
 
 async def test_create_user_exercise_pair_coding(repo: ExerciseRepository):
@@ -217,7 +181,6 @@ async def test_create_user_exercise_pair_coding(repo: ExerciseRepository):
     assert ex.mode == "driver"
     assert ex.focus == "medium"
     assert ex.target_user_id == "bob"
-    assert ex.is_active is True
 
 
 # ---------------------------------------------------------------------------
@@ -239,7 +202,6 @@ async def test_list_all_custom_exercises_returns_user_created(repo: ExerciseRepo
 
 async def test_list_all_custom_exercises_excludes_global(repo: ExerciseRepository):
     global_ex = await repo.create(kind="ta_office_hours", title="Global")
-    await repo.activate(global_ex.id)
     results = await repo.list_all_custom_exercises()
     ids = {r.exercise.id for r in results}
     assert global_ex.id not in ids
@@ -426,10 +388,6 @@ async def test_exercise_visibility_preview_returns_hidden_reasons(repo: Exercise
         status="available",
         archived_at="2026-05-09T00:00:00+00:00",
     )
-    await repo.activate(visible.id)
-    await repo.activate(before.id)
-    await repo.activate(archived.id)
-
     preview = await repo.list_visibility_by_kind("pair_coding", now=now)
 
     by_id = {item.exercise.id: item for item in preview}
