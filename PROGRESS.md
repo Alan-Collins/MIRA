@@ -16,9 +16,25 @@ on exercise cards, plus a collapsible Archived section. Status is tracked in a n
   `/exercises/{id}/activate` route respectively (both retired in Phase 6)
 - Full suite: 866 passed
 
-**Phase 1 — `user_exercise_state` schema + repository** 🔄 next
+**Phase 1 — `user_exercise_state` schema + repository** ✅
+- Added `user_exercise_state` table to `schema.sql`. Composite primary key
+  `(user_id, exercise_id, topic_uid)` with `topic_uid = ''` reserved for the
+  parent / non-topic row that carries `archived_at` and `pinned`. SQLite-safe
+  (empty-string discriminator instead of NULL avoids the "NULLs are distinct"
+  PK problem). `ON DELETE CASCADE` on the FK to `exercises(id)`.
+- New `UserExerciseStateRepository` in `storage/user_exercise_state_repository.py`
+  exposes: `get_state`, `set_status`, `archive_for_user`, `unarchive_for_user`,
+  `set_pinned`, `list_states_for_exercise`, `list_for_user`. Upserts use
+  `ON CONFLICT … DO UPDATE` so transitions preserve unrelated columns
+  (`set_status` does not clobber `archived_at`/`pinned`; `archive_for_user`
+  does not clobber `status`).
+- Wired into `server.py` as `app.state.user_exercise_state_repo`.
+- 20 new tests in `tests/test_user_exercise_state_repository.py` covering CRUD,
+  transitions, NULL/empty-string topic semantics, multi-user / multi-topic
+  isolation, CHECK constraint enforcement, and ON DELETE CASCADE.
+- Full suite: 886 passed (was 866).
 
-**Phase 2 — Lifecycle hooks + TopBar copy** 📋
+**Phase 2 — Lifecycle hooks + TopBar copy** 🔄 next
 
 **Phase 3 — `/exercises/student-list` + archive/unarchive endpoints** 📋
 

@@ -430,6 +430,21 @@ CREATE INDEX IF NOT EXISTS idx_obj_material_summaries_criterion
 CREATE INDEX IF NOT EXISTS idx_obj_material_summaries_status
     ON objective_material_summaries(status);
 
+CREATE TABLE IF NOT EXISTS user_exercise_state (
+    user_id        TEXT    NOT NULL,
+    exercise_id    INTEGER NOT NULL,
+    topic_uid      TEXT    NOT NULL DEFAULT '',
+    status         TEXT    NOT NULL CHECK (status IN ('not_started', 'in_progress', 'finished')),
+    archived_at    TEXT,
+    pinned         INTEGER NOT NULL DEFAULT 0,
+    updated_at     TEXT    NOT NULL,
+    PRIMARY KEY (user_id, exercise_id, topic_uid),
+    FOREIGN KEY (exercise_id) REFERENCES exercises(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_exercise_state_user
+    ON user_exercise_state(user_id);
+
 CREATE TABLE IF NOT EXISTS llm_usage (
     user_id               INTEGER NOT NULL REFERENCES users(id),
     date                  TEXT NOT NULL,

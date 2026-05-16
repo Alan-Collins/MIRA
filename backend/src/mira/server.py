@@ -52,6 +52,7 @@ from .storage.pipeline_audit_repository import PipelineAuditRepository
 from .storage.profile_repository import ProfileRepository
 from .storage.sqlite import SqliteRepository
 from .storage.usage_repository import UsageRepository
+from .storage.user_exercise_state_repository import UserExerciseStateRepository
 from .summarization.summarizer import Summarizer
 from .ws.connection_manager import ConnectionManager
 from .ws.handler import WSHandler
@@ -76,6 +77,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await user_repo.initialize(admin_password=settings.admin_password)
 
     exercise_repo = ExerciseRepository(repo._conn)
+    user_exercise_state_repo = UserExerciseStateRepository(repo._conn)
     evidence_repo = EvidenceRepository(repo._conn)
     course_repo = CourseRepository(repo._conn)
     config_repo = ConfigRepository(repo._conn)
@@ -179,6 +181,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.repo = repo
     app.state.user_repo = user_repo
     app.state.exercise_repo = exercise_repo
+    app.state.user_exercise_state_repo = user_exercise_state_repo
     app.state.evidence_repo = evidence_repo
     app.state.course_repo = course_repo
     app.state.config_repo = config_repo
