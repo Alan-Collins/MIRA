@@ -80,10 +80,26 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
     """
     async with conn.execute("PRAGMA table_info(sessions)") as cur:
         session_cols = {row[1] for row in await cur.fetchall()}
+    if session_cols and "topic_uid" not in session_cols:
+        await conn.execute("ALTER TABLE sessions ADD COLUMN topic_uid TEXT")
+        await conn.commit()
     if session_cols and "last_summarized_message_id" not in session_cols:
         await conn.execute(
             "ALTER TABLE sessions ADD COLUMN last_summarized_message_id"
             " INTEGER NOT NULL DEFAULT 0"
+        )
+        await conn.commit()
+
+    async with conn.execute("PRAGMA table_info(user_exercise_state)") as cur:
+        state_cols = {row[1] for row in await cur.fetchall()}
+    if state_cols and "display_title" not in state_cols:
+        await conn.execute("ALTER TABLE user_exercise_state ADD COLUMN display_title TEXT")
+        await conn.commit()
+    if state_cols and "manual_status" not in state_cols:
+        await conn.execute(
+            "ALTER TABLE user_exercise_state ADD COLUMN manual_status TEXT"
+            " CHECK (manual_status IS NULL OR manual_status IN"
+            " ('not_started', 'in_progress', 'finished'))"
         )
         await conn.commit()
 
@@ -218,6 +234,29 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
             generated_from_insight_count    INTEGER NOT NULL,
             updated_at                      TEXT NOT NULL
         );
+
+    """)
+
+    await conn.executescript("""
+        CREATE TABLE IF NOT EXISTS issue_reports (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id     TEXT NOT NULL,
+            exercise_id INTEGER NOT NULL,
+            conv_id     TEXT,
+            topic_uid   TEXT,
+            title       TEXT NOT NULL,
+            description TEXT,
+            read_at     TEXT,
+            created_at  TEXT NOT NULL,
+            FOREIGN KEY (exercise_id) REFERENCES exercises(id) ON DELETE CASCADE,
+            FOREIGN KEY (conv_id) REFERENCES sessions(conv_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_issue_reports_created_at
+            ON issue_reports(created_at);
+        CREATE INDEX IF NOT EXISTS idx_issue_reports_read_at
+            ON issue_reports(read_at);
+        CREATE INDEX IF NOT EXISTS idx_issue_reports_user_id
+            ON issue_reports(user_id);
     """)
     await conn.commit()
 
@@ -284,18 +323,26 @@ class SqliteRepository:
         kind: str,
         parent_conv_id: str | None = None,
         user_id: str | None = None,
+        topic_uid: str | None = None,
     ) -> Session:
         existing = await self.get_session(conv_id)
         if existing is not None:
             return existing
         created_at = _now_iso()
         await self._conn.execute(
-            "INSERT INTO sessions (conv_id, kind, parent_conv_id, user_id, created_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (conv_id, kind, parent_conv_id, user_id, created_at),
+            "INSERT INTO sessions (conv_id, kind, parent_conv_id, user_id, topic_uid, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (conv_id, kind, parent_conv_id, user_id, topic_uid, created_at),
         )
         await self._conn.commit()
-        return Session(conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id, created_at=created_at)
+        return Session(
+            conv_id=conv_id,
+            kind=kind,
+            parent_conv_id=parent_conv_id,
+            user_id=user_id,
+            created_at=created_at,
+            topic_uid=topic_uid,
+        )
 
     async def get_session_owner(self, conv_id: str) -> str | None:
         async with self._conn.execute(
@@ -309,7 +356,7 @@ class SqliteRepository:
     async def get_session(self, conv_id: str) -> Session | None:
         async with self._conn.execute(
             "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
-            " exercise_id, archived, archive_reason"
+            " exercise_id, topic_uid, archived, archive_reason"
             " FROM sessions WHERE conv_id = ?",
             (conv_id,),
         ) as cur:
@@ -318,14 +365,21 @@ class SqliteRepository:
             return None
         return Session(
             conv_id=row[0], kind=row[1], parent_conv_id=row[2], user_id=row[3],
-            created_at=row[4], exercise_id=row[5],
-            archived=bool(row[6]), archive_reason=row[7],
+            created_at=row[4], exercise_id=row[5], topic_uid=row[6],
+            archived=bool(row[7]), archive_reason=row[8],
         )
 
     async def set_session_exercise(self, conv_id: str, exercise_id: int) -> None:
         await self._conn.execute(
             "UPDATE sessions SET exercise_id = ? WHERE conv_id = ?",
             (exercise_id, conv_id),
+        )
+        await self._conn.commit()
+
+    async def set_session_topic(self, conv_id: str, topic_uid: str | None) -> None:
+        await self._conn.execute(
+            "UPDATE sessions SET topic_uid = ? WHERE conv_id = ?",
+            (topic_uid, conv_id),
         )
         await self._conn.commit()
 
@@ -351,7 +405,7 @@ class SqliteRepository:
     async def get_active_sessions_for_exercise(self, exercise_id: int) -> list[Session]:
         async with self._conn.execute(
             "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
-            " exercise_id, archived, archive_reason"
+            " exercise_id, topic_uid, archived, archive_reason"
             " FROM sessions WHERE exercise_id = ? AND archived = 0",
             (exercise_id,),
         ) as cur:
@@ -359,8 +413,29 @@ class SqliteRepository:
         return [
             Session(
                 conv_id=r[0], kind=r[1], parent_conv_id=r[2], user_id=r[3],
-                created_at=r[4], exercise_id=r[5],
-                archived=bool(r[6]), archive_reason=r[7],
+                created_at=r[4], exercise_id=r[5], topic_uid=r[6],
+                archived=bool(r[7]), archive_reason=r[8],
+            )
+            for r in rows
+        ]
+
+    async def list_sessions_for_exercise_user(
+        self, user_id: str, exercise_id: int
+    ) -> list[Session]:
+        async with self._conn.execute(
+            "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
+            " exercise_id, topic_uid, archived, archive_reason"
+            " FROM sessions"
+            " WHERE user_id = ? AND exercise_id = ?"
+            " ORDER BY created_at, conv_id",
+            (user_id, exercise_id),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            Session(
+                conv_id=r[0], kind=r[1], parent_conv_id=r[2], user_id=r[3],
+                created_at=r[4], exercise_id=r[5], topic_uid=r[6],
+                archived=bool(r[7]), archive_reason=r[8],
             )
             for r in rows
         ]

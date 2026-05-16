@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_auth, require_role
@@ -399,6 +401,10 @@ def _user_state_repo(request: Request) -> UserExerciseStateRepository:
     return request.app.state.user_exercise_state_repo
 
 
+def _issue_report_repo(request: Request):
+    return request.app.state.issue_report_repo
+
+
 def _course_repo(request: Request):
     return request.app.state.course_repo
 
@@ -440,6 +446,9 @@ def _topic_uids_from_exercise(exercise: Exercise) -> list[str]:
 def _aggregate_state(
     exercise: Exercise, state_rows: list[UserExerciseState]
 ) -> str:
+    parent = next((r for r in state_rows if r.topic_uid == ""), None)
+    if parent is not None and parent.manual_status:
+        return parent.manual_status
     if exercise.kind == "ta_office_hours":
         topic_uids = _topic_uids_from_exercise(exercise)
         if not topic_uids:
@@ -451,7 +460,6 @@ def _aggregate_state(
         if all(s == "finished" for s in statuses):
             return "finished"
         return "in_progress"
-    parent = next((r for r in state_rows if r.topic_uid == ""), None)
     return parent.status if parent is not None else "not_started"
 
 
@@ -462,7 +470,10 @@ class TopicStateResponse(BaseModel):
 
 class StudentExerciseListItem(BaseModel):
     exercise: StudentExerciseResponse
+    display_title: str
+    original_title: str
     state: str
+    manual_status: str | None = None
     topic_states: list[TopicStateResponse] = Field(default_factory=list)
     archived_at: str | None = None
     manager_archived: bool = False
@@ -472,6 +483,18 @@ class StudentExerciseListItem(BaseModel):
 class StudentListResponse(BaseModel):
     active: list[StudentExerciseListItem]
     archived: list[StudentExerciseListItem]
+
+
+class StudentStatePatchRequest(BaseModel):
+    display_title: Annotated[str | None, Field(max_length=200)] = None
+    manual_status: Literal["not_started", "in_progress", "finished"] | None = None
+
+
+class StudentIssueReportRequest(BaseModel):
+    title: Annotated[str, Field(max_length=200)]
+    description: Annotated[str | None, Field(max_length=4000)] = None
+    conv_id: str | None = None
+    topic_uid: str | None = None
 
 
 @router.get("/student-list", response_model=StudentListResponse)
@@ -513,7 +536,10 @@ async def get_student_list(
         bucket.append(
             StudentExerciseListItem(
                 exercise=StudentExerciseResponse.from_exercise(ex),
+                display_title=_display_title_for(ex, parent),
+                original_title=ex.title,
                 state=_aggregate_state(ex, state_rows),
+                manual_status=parent.manual_status if parent is not None else None,
                 topic_states=[
                     TopicStateResponse(topic_uid=r.topic_uid, status=r.status)
                     for r in state_rows if r.topic_uid
@@ -524,10 +550,11 @@ async def get_student_list(
             )
         )
 
+    active.sort(key=lambda item: item.display_title.casefold())
     archived.sort(
         key=lambda item: (
             -(_iso_to_sort_key(item.archived_at)),
-            item.exercise.title or "",
+            item.display_title.casefold(),
         )
     )
     return StudentListResponse(active=active, archived=archived)
@@ -541,6 +568,11 @@ def _iso_to_sort_key(value: str | None) -> float:
         return datetime.fromisoformat(value.replace(" ", "+")).timestamp()
     except ValueError:
         return 0.0
+
+
+def _display_title_for(exercise: Exercise, parent: UserExerciseState | None) -> str:
+    value = parent.display_title if parent is not None else None
+    return value.strip() if value and value.strip() else exercise.title
 
 
 @router.get("/active-list", response_model=list[StudentExerciseResponse])
@@ -593,6 +625,9 @@ async def create_exercise(
     request: Request,
     _user: User = Depends(require_role("manager")),
 ) -> ExerciseResponse:
+    repo = _exercise_repo(request)
+    if await repo.title_exists_for_kind(kind=body.kind, title=body.title):
+        raise HTTPException(status_code=409, detail="Exercise title already exists for this kind")
     is_safe, reason = await screen_exercise_content(
         _llm_client(request), _prompt_loader(request), body.manager_prompt
     )
@@ -601,7 +636,6 @@ async def create_exercise(
             status_code=422,
             detail=f"Exercise prompt was flagged as potentially unsafe: {reason}. Please rephrase.",
         )
-    repo = _exercise_repo(request)
     topics = body.topics
     ta_topics_json = "[]"
     persona_names = _assign_persona_names(body.topics)
@@ -691,6 +725,12 @@ async def update_exercise(
     existing = await repo.get(exercise_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
+    next_kind = fields.get("kind", existing.kind)
+    next_title = fields.get("title")
+    if next_title is not None and await repo.title_exists_for_kind(
+        kind=next_kind, title=next_title, exclude_id=exercise_id
+    ):
+        raise HTTPException(status_code=409, detail="Exercise title already exists for this kind")
     if existing.kind == "ta_office_hours":
         if "topics" in fields and fields["topics"] is not None:
             raise HTTPException(status_code=422, detail="Use ta_topics for TA office hours")
@@ -806,6 +846,262 @@ async def _resolve_student_archive_target(
     if ex.target_user_id is not None and ex.target_user_id != user_id:
         raise HTTPException(status_code=404, detail="Exercise not found")
     return ex
+
+
+async def _student_visible_display_title_exists(
+    request: Request,
+    *,
+    user_id: str,
+    kind: str,
+    title: str,
+    exclude_exercise_id: int,
+) -> bool:
+    exercise_repo = _exercise_repo(request)
+    state_repo = _user_state_repo(request)
+    target = title.strip().casefold()
+    for record in await exercise_repo.list_visibility_by_kind(
+        kind, now=_now(), user_id=user_id
+    ):
+        ex = record.exercise
+        if ex.id == exclude_exercise_id:
+            continue
+        state_rows = await state_repo.list_states_for_exercise(user_id, ex.id)
+        parent = next((r for r in state_rows if r.topic_uid == ""), None)
+        student_archived = parent is not None and parent.archived_at is not None
+        manager_archived = not record.visible
+        if manager_archived and not student_archived and not state_rows:
+            continue
+        display_title = _display_title_for(ex, parent)
+        if display_title.strip().casefold() == target:
+            return True
+    return False
+
+
+@router.patch("/{exercise_id}/student-state", status_code=204)
+async def update_student_exercise_state(
+    exercise_id: int,
+    body: StudentStatePatchRequest,
+    request: Request,
+    user: User = Depends(require_auth),
+) -> None:
+    ex = await _resolve_student_archive_target(request, exercise_id, user.username)
+    kwargs: dict = {}
+    if "display_title" in body.model_fields_set:
+        display_title = body.display_title.strip() if body.display_title else None
+        effective_title = display_title or ex.title
+        if await _student_visible_display_title_exists(
+            request,
+            user_id=user.username,
+            kind=ex.kind,
+            title=effective_title,
+            exclude_exercise_id=exercise_id,
+        ):
+            raise HTTPException(status_code=409, detail="Exercise name already exists")
+        kwargs["display_title"] = display_title
+    if "manual_status" in body.model_fields_set:
+        kwargs["manual_status"] = body.manual_status
+    if kwargs:
+        await _user_state_repo(request).set_student_state(
+            user.username, exercise_id, **kwargs
+        )
+
+
+def _issue_report_payload(report) -> dict:
+    return {
+        "id": report.id,
+        "user_id": report.user_id,
+        "username": report.username or report.user_id,
+        "exercise_id": report.exercise_id,
+        "exercise_title": report.exercise_title,
+        "conv_id": report.conv_id,
+        "topic_uid": report.topic_uid,
+        "title": report.title,
+        "description": report.description,
+        "read_at": report.read_at,
+        "created_at": report.created_at,
+    }
+
+
+@router.post("/{exercise_id}/issue-reports", status_code=201)
+async def create_issue_report(
+    exercise_id: int,
+    body: StudentIssueReportRequest,
+    request: Request,
+    user: User = Depends(require_auth),
+) -> dict:
+    await _resolve_student_archive_target(request, exercise_id, user.username)
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="Issue title is required")
+    description = body.description.strip() if body.description and body.description.strip() else None
+    conv_id = body.conv_id
+    topic_uid = body.topic_uid
+    conv_repo = _conv_repo(request)
+    if conv_id:
+        session = await conv_repo.get_session(conv_id)
+        if (
+            session is None
+            or session.user_id != user.username
+            or session.exercise_id != exercise_id
+        ):
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        topic_uid = topic_uid or session.topic_uid
+    else:
+        sessions = await conv_repo.list_sessions_for_exercise_user(
+            user.username, exercise_id
+        )
+        if topic_uid:
+            sessions = [session for session in sessions if session.topic_uid == topic_uid]
+        if sessions:
+            latest = sessions[-1]
+            conv_id = latest.conv_id
+            topic_uid = topic_uid or latest.topic_uid
+
+    report = await _issue_report_repo(request).create(
+        user_id=user.username,
+        exercise_id=exercise_id,
+        conv_id=conv_id,
+        topic_uid=topic_uid,
+        title=title,
+        description=description,
+    )
+    return _issue_report_payload(report)
+
+
+_TERMINAL_OUTPUT_RE = re.compile(r"\[TERMINAL OUTPUT\]\n```\n.*?```\n\n?", re.DOTALL)
+_CODE_FENCE_RE = re.compile(r"```([\w+-]+)\n(.*?)```", re.DOTALL)
+
+
+def _fenced(language: str, content: str) -> str:
+    return f"```{language}\n{content.rstrip()}\n```"
+
+
+def _user_message_parts(content: str) -> tuple[str, tuple[str, str] | None]:
+    stripped = _TERMINAL_OUTPUT_RE.sub("", content).strip()
+    if not stripped.startswith("[CODE CHANGE]\n"):
+        return stripped, None
+    body = stripped[len("[CODE CHANGE]\n"):]
+    match = _CODE_FENCE_RE.search(body)
+    if match is None:
+        return body.strip(), None
+    text = body[:match.start()].strip()
+    return text, (match.group(1), match.group(2).strip("\n"))
+
+
+def _assistant_message_parts(content: str) -> tuple[str, tuple[str, str] | None]:
+    try:
+        data = json.loads(content)
+    except (json.JSONDecodeError, TypeError):
+        return content.strip(), None
+    if not isinstance(data, dict):
+        return content.strip(), None
+    text = str(data.get("response_message") or "").strip()
+    code = data.get("code")
+    if isinstance(code, dict):
+        language = code.get("language")
+        code_content = code.get("content")
+        if isinstance(language, str) and isinstance(code_content, str) and code_content.strip():
+            return text, (language, code_content.strip("\n"))
+    return text or content.strip(), None
+
+
+def _transcript_role_label(session_kind: str, role: str) -> str:
+    if role == "user":
+        return "Student"
+    if session_kind == "pair_coder":
+        return "Pair Coder"
+    if session_kind in ("student", "ta_office_hours"):
+        return "Persona"
+    if session_kind == "mentor":
+        return "Mentor"
+    return "Assistant"
+
+
+def _message_markdown(session_kind: str, role: str, content: str) -> str:
+    if role == "user":
+        text, code = _user_message_parts(content)
+    else:
+        text, code = _assistant_message_parts(content)
+    parts = [f"### {_transcript_role_label(session_kind, role)}"]
+    if text:
+        parts.append(text)
+    if code is not None:
+        parts.append(_fenced(code[0], code[1]))
+    return "\n\n".join(parts)
+
+
+def _topic_labels(exercise: Exercise) -> tuple[list[str], dict[str, str]]:
+    topics = _student_ta_topics_from_storage(exercise.ta_topics_json)
+    order = [topic.uid for topic in topics]
+    labels = {topic.uid: topic.question for topic in topics}
+    return order, labels
+
+
+@router.get("/{exercise_id}/student-transcript.md")
+async def download_student_transcript(
+    exercise_id: int,
+    request: Request,
+    user: User = Depends(require_auth),
+) -> PlainTextResponse:
+    exercise = await _resolve_student_archive_target(request, exercise_id, user.username)
+    conv_repo = _conv_repo(request)
+    state_rows = await _user_state_repo(request).list_states_for_exercise(
+        user.username, exercise_id
+    )
+    parent = next((row for row in state_rows if row.topic_uid == ""), None)
+    sessions = await conv_repo.list_sessions_for_exercise_user(user.username, exercise_id)
+    title = _display_title_for(exercise, parent)
+    lines = [f"# {title}"]
+    if title != exercise.title:
+        lines.append(f"_Original title: {exercise.title}_")
+
+    rendered_any = False
+    if exercise.kind == "ta_office_hours":
+        order, labels = _topic_labels(exercise)
+        sessions_by_topic: dict[str, list] = {}
+        for session in sessions:
+            sessions_by_topic.setdefault(session.topic_uid or "", []).append(session)
+        ordered_keys = [uid for uid in order if uid in sessions_by_topic]
+        ordered_keys.extend(
+            uid for uid in sessions_by_topic
+            if uid not in set(ordered_keys)
+        )
+        for topic_uid in ordered_keys:
+            header = labels.get(topic_uid) or topic_uid or "General exercise"
+            topic_blocks: list[str] = []
+            for session in sessions_by_topic[topic_uid]:
+                messages = [
+                    msg for msg in await conv_repo.list_messages(session.conv_id)
+                    if not msg.hidden and msg.role != "tool"
+                ]
+                topic_blocks.extend(
+                    _message_markdown(session.kind, msg.role, msg.content)
+                    for msg in messages
+                    if msg.role in ("user", "assistant")
+                )
+            if topic_blocks:
+                lines.append(f"## {header}")
+                lines.extend(topic_blocks)
+                rendered_any = True
+    else:
+        for index, session in enumerate(sessions, start=1):
+            messages = [
+                msg for msg in await conv_repo.list_messages(session.conv_id)
+                if not msg.hidden and msg.role != "tool"
+            ]
+            blocks = [
+                _message_markdown(session.kind, msg.role, msg.content)
+                for msg in messages
+                if msg.role in ("user", "assistant")
+            ]
+            if blocks:
+                lines.append(f"## Session {index}")
+                lines.extend(blocks)
+                rendered_any = True
+
+    if not rendered_any:
+        lines.append("_No transcript available._")
+    return PlainTextResponse("\n\n".join(lines) + "\n", media_type="text/markdown")
 
 
 @router.post("/{exercise_id}/student-archive", status_code=204)

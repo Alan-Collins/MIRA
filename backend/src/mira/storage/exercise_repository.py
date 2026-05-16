@@ -225,6 +225,34 @@ class ExerciseRepository:
             return None
         return _row_to_exercise(row)
 
+    async def title_exists_for_kind(
+        self,
+        *,
+        kind: str,
+        title: str,
+        exclude_id: int | None = None,
+    ) -> bool:
+        normalized = title.strip().casefold()
+        if exclude_id is None:
+            params: tuple = (kind, normalized)
+            sql = (
+                "SELECT 1 FROM exercises"
+                " WHERE kind = ? AND target_user_id IS NULL"
+                " AND lower(trim(title)) = ?"
+                " LIMIT 1"
+            )
+        else:
+            params = (kind, normalized, exclude_id)
+            sql = (
+                "SELECT 1 FROM exercises"
+                " WHERE kind = ? AND target_user_id IS NULL"
+                " AND lower(trim(title)) = ? AND id != ?"
+                " LIMIT 1"
+            )
+        async with self._conn.execute(sql, params) as cur:
+            row = await cur.fetchone()
+        return row is not None
+
     async def list_by_kind(self, kind: str) -> list[Exercise]:
         async with self._conn.execute(
             f"SELECT {_SELECT_COLS} FROM exercises WHERE kind = ? AND target_user_id IS NULL ORDER BY id",

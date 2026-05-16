@@ -10,6 +10,7 @@ And that manager-driven session archives do NOT touch the state table.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -77,8 +78,15 @@ class FakeRepo:
         self._sessions: dict[str, Session] = {}
         self._messages: dict[str, list[Message]] = {}
 
-    async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None):
-        s = Session(conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id, created_at="t")
+    async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None, topic_uid=None):
+        s = Session(
+            conv_id=conv_id,
+            kind=kind,
+            parent_conv_id=parent_conv_id,
+            user_id=user_id,
+            created_at="t",
+            topic_uid=topic_uid,
+        )
         self._sessions[conv_id] = s
         return s
 
@@ -101,6 +109,9 @@ class FakeRepo:
     async def save_code_snapshot(self, conv_id, language, content): pass
     async def get_code_snapshot(self, conv_id): return None
     async def set_session_exercise(self, conv_id, exercise_id): pass
+    async def set_session_topic(self, conv_id, topic_uid):
+        if conv_id in self._sessions:
+            self._sessions[conv_id] = replace(self._sessions[conv_id], topic_uid=topic_uid)
     async def archive_session(self, conv_id, reason): pass
     async def get_active_sessions_for_exercise(self, exercise_id): return []
     async def list_conversations(self, kind, user_id): return []

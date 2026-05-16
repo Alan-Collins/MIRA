@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     code_snapshot_language TEXT,
     code_snapshot_content TEXT,
     exercise_id         INTEGER,
+    topic_uid           TEXT,
     archived            INTEGER DEFAULT 0,
     archive_reason      TEXT,
     pipeline_status     TEXT,
@@ -436,6 +437,8 @@ CREATE TABLE IF NOT EXISTS user_exercise_state (
     status         TEXT    NOT NULL CHECK (status IN ('not_started', 'in_progress', 'finished')),
     archived_at    TEXT,
     pinned         INTEGER NOT NULL DEFAULT 0,
+    display_title  TEXT,
+    manual_status  TEXT CHECK (manual_status IS NULL OR manual_status IN ('not_started', 'in_progress', 'finished')),
     updated_at     TEXT    NOT NULL,
     PRIMARY KEY (user_id, exercise_id, topic_uid),
     FOREIGN KEY (exercise_id) REFERENCES exercises(id) ON DELETE CASCADE
@@ -443,6 +446,27 @@ CREATE TABLE IF NOT EXISTS user_exercise_state (
 
 CREATE INDEX IF NOT EXISTS idx_user_exercise_state_user
     ON user_exercise_state(user_id);
+
+CREATE TABLE IF NOT EXISTS issue_reports (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     TEXT NOT NULL,
+    exercise_id INTEGER NOT NULL,
+    conv_id     TEXT,
+    topic_uid   TEXT,
+    title       TEXT NOT NULL,
+    description TEXT,
+    read_at     TEXT,
+    created_at  TEXT NOT NULL,
+    FOREIGN KEY (exercise_id) REFERENCES exercises(id) ON DELETE CASCADE,
+    FOREIGN KEY (conv_id) REFERENCES sessions(conv_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_issue_reports_created_at
+    ON issue_reports(created_at);
+CREATE INDEX IF NOT EXISTS idx_issue_reports_read_at
+    ON issue_reports(read_at);
+CREATE INDEX IF NOT EXISTS idx_issue_reports_user_id
+    ON issue_reports(user_id);
 
 CREATE TABLE IF NOT EXISTS llm_usage (
     user_id               INTEGER NOT NULL REFERENCES users(id),

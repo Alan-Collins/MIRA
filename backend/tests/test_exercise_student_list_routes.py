@@ -144,6 +144,90 @@ def test_student_list_visible_exercise_appears_as_active_not_started(client: Tes
     assert data["archived"] == []
 
 
+def test_student_state_rename_is_student_local_and_resettable(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _make_pair(client, mgr, title="Original")
+    alice = _user_token(client, username="alice")
+    bob = _user_token(client, username="bob")
+
+    resp = client.patch(
+        f"/exercises/{ex_id}/student-state",
+        json={"display_title": "  Alice Name  "},
+        headers={"Authorization": f"Bearer {alice}"},
+    )
+    assert resp.status_code == 204
+
+    alice_item = client.get(
+        "/exercises/student-list?kind=pair_coding",
+        headers={"Authorization": f"Bearer {alice}"},
+    ).json()["active"][0]
+    assert alice_item["display_title"] == "Alice Name"
+    assert alice_item["original_title"] == "Original"
+    assert alice_item["exercise"]["title"] == "Original"
+
+    bob_item = client.get(
+        "/exercises/student-list?kind=pair_coding",
+        headers={"Authorization": f"Bearer {bob}"},
+    ).json()["active"][0]
+    assert bob_item["display_title"] == "Original"
+    assert bob_item["original_title"] == "Original"
+
+    resp = client.patch(
+        f"/exercises/{ex_id}/student-state",
+        json={"display_title": None},
+        headers={"Authorization": f"Bearer {alice}"},
+    )
+    assert resp.status_code == 204
+    reset_item = client.get(
+        "/exercises/student-list?kind=pair_coding",
+        headers={"Authorization": f"Bearer {alice}"},
+    ).json()["active"][0]
+    assert reset_item["display_title"] == "Original"
+
+
+def test_student_state_rejects_duplicate_display_names_per_kind(client: TestClient):
+    mgr = _manager_token(client)
+    _make_pair(client, mgr, title="Loops")
+    second = _make_pair(client, mgr, title="Recursion")
+    ta_refs = _create_course_with_objective(client, mgr)
+    ta_id = _make_ta(client, mgr, ta_refs, title="Loops", topic_uids=["a"])
+    user = _user_token(client)
+
+    resp = client.patch(
+        f"/exercises/{second}/student-state",
+        json={"display_title": " loops "},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 409
+
+    resp = client.patch(
+        f"/exercises/{ta_id}/student-state",
+        json={"display_title": " loops "},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 204
+
+
+def test_student_list_uses_display_title_for_active_sort(client: TestClient):
+    mgr = _manager_token(client)
+    bravo = _make_pair(client, mgr, title="Bravo")
+    alpha = _make_pair(client, mgr, title="Alpha")
+    user = _user_token(client)
+
+    client.patch(
+        f"/exercises/{alpha}/student-state",
+        json={"display_title": "Zulu"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+
+    data = client.get(
+        "/exercises/student-list?kind=pair_coding",
+        headers={"Authorization": f"Bearer {user}"},
+    ).json()
+    assert [item["exercise"]["id"] for item in data["active"]] == [bravo, alpha]
+    assert [item["display_title"] for item in data["active"]] == ["Bravo", "Zulu"]
+
+
 # ---------------------------------------------------------------------------
 # student-archive / student-unarchive
 # ---------------------------------------------------------------------------
@@ -323,6 +407,37 @@ def test_student_list_parent_finished_when_all_topics_finished(client: TestClien
         headers={"Authorization": f"Bearer {user}"},
     ).json()
     assert data["active"][0]["state"] == "finished"
+
+
+def test_student_state_manual_status_overrides_ta_parent_without_changing_topics(
+    client: TestClient,
+):
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    ex_id = _make_ta(client, mgr, refs, title="TA", topic_uids=["a", "b"])
+    user = _user_token(client)
+    repo = client.app.state.user_exercise_state_repo
+
+    import asyncio
+    asyncio.get_event_loop().run_until_complete(
+        repo.set_status("regular", ex_id, topic_uid="a", status="finished")
+    )
+
+    resp = client.patch(
+        f"/exercises/{ex_id}/student-state",
+        json={"manual_status": "finished"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 204
+
+    item = client.get(
+        "/exercises/student-list?kind=ta_office_hours",
+        headers={"Authorization": f"Bearer {user}"},
+    ).json()["active"][0]
+    assert item["state"] == "finished"
+    assert item["manual_status"] == "finished"
+    states_by_uid = {ts["topic_uid"]: ts["status"] for ts in item["topic_states"]}
+    assert states_by_uid == {"a": "finished"}
 
 
 # ---------------------------------------------------------------------------

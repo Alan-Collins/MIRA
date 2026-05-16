@@ -1,0 +1,176 @@
+"""Student issue reports and manager notifications."""
+
+from __future__ import annotations
+
+import asyncio
+
+from fastapi.testclient import TestClient
+
+
+def _manager_token(client: TestClient) -> str:
+    resp = client.post(
+        "/auth/login",
+        json={"username": "admin", "password": "StrongAdminPass1"},
+    )
+    return resp.json()["token"]
+
+
+def _user_token(client: TestClient, username: str = "regular") -> str:
+    mgr = _manager_token(client)
+    client.post(
+        "/users",
+        json={"username": username, "password": "securepass12345", "role": "user"},
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    return client.post(
+        "/auth/login",
+        json={"username": username, "password": "securepass12345"},
+    ).json()["token"]
+
+
+def _make_pair(client: TestClient, mgr: str, title: str = "Pair Drill") -> int:
+    return client.post(
+        "/exercises",
+        json={"kind": "pair_coding", "title": title, "status": "available"},
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+
+
+def test_student_can_create_issue_report_without_session_and_manager_can_mark_read(
+    client: TestClient,
+):
+    mgr = _manager_token(client)
+    ex_id = _make_pair(client, mgr)
+    user = _user_token(client)
+
+    resp = client.post(
+        f"/exercises/{ex_id}/issue-reports",
+        json={"title": "The prompt is confusing", "description": "I was not sure what to do."},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 201
+    report_id = resp.json()["id"]
+
+    count = client.get(
+        "/manager/issue-reports/unread-count",
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    assert count.json() == {"unread_count": 1}
+
+    inbox = client.get(
+        "/manager/issue-reports",
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    assert inbox.status_code == 200
+    reports = inbox.json()
+    assert len(reports) == 1
+    report = reports[0]
+    assert report["id"] == report_id
+    assert report["title"] == "The prompt is confusing"
+    assert report["description"] == "I was not sure what to do."
+    assert report["username"] == "regular"
+    assert report["exercise_id"] == ex_id
+    assert report["exercise_title"] == "Pair Drill"
+    assert report["conv_id"] is None
+    assert report["read_at"] is None
+
+    read = client.patch(
+        f"/manager/issue-reports/{report_id}",
+        json={"read": True},
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    assert read.status_code == 200
+    assert read.json()["read_at"] is not None
+    assert client.get(
+        "/manager/issue-reports/unread-count",
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json() == {"unread_count": 0}
+
+    unread = client.patch(
+        f"/manager/issue-reports/{report_id}",
+        json={"read": False},
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    assert unread.status_code == 200
+    assert unread.json()["read_at"] is None
+
+
+def test_issue_report_can_link_owned_session_and_evidence_falls_back_to_raw_messages(
+    client: TestClient,
+):
+    mgr = _manager_token(client)
+    ex_id = _make_pair(client, mgr)
+    user = _user_token(client)
+    repo = client.app.state.repo
+
+    async def seed() -> None:
+        await repo.ensure_session("pair-issue-1", "pair_coder", user_id="regular")
+        await repo.set_session_exercise("pair-issue-1", ex_id)
+        await repo.append_message("pair-issue-1", "user", "I hit an error.")
+        await repo.append_message("pair-issue-1", "assistant", "Tell me what happened.")
+
+    asyncio.get_event_loop().run_until_complete(seed())
+
+    created = client.post(
+        f"/exercises/{ex_id}/issue-reports",
+        json={"title": "Runtime error", "conv_id": "pair-issue-1"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert created.status_code == 201
+    assert created.json()["conv_id"] == "pair-issue-1"
+
+    evidence = client.get(
+        "/manager/analytics/evidence/pair-issue-1",
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    assert evidence.status_code == 200
+    payload = evidence.json()
+    assert payload["conv_id"] == "pair-issue-1"
+    assert payload["user_id"] == "regular"
+    assert payload["exercise"]["title"] == "Pair Drill"
+    assert payload["summary_text"] is None
+    assert payload["transcript_messages"] == [
+        {"role": "user", "content": "I hit an error.", "ts": payload["transcript_messages"][0]["ts"]},
+        {
+            "role": "assistant",
+            "content": "Tell me what happened.",
+            "ts": payload["transcript_messages"][1]["ts"],
+        },
+    ]
+
+
+def test_issue_report_rejects_other_students_session(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _make_pair(client, mgr)
+    alice = _user_token(client, username="alice")
+    bob = _user_token(client, username="bob")
+    repo = client.app.state.repo
+
+    async def seed() -> None:
+        await repo.ensure_session("pair-alice-1", "pair_coder", user_id="alice")
+        await repo.set_session_exercise("pair-alice-1", ex_id)
+
+    asyncio.get_event_loop().run_until_complete(seed())
+
+    resp = client.post(
+        f"/exercises/{ex_id}/issue-reports",
+        json={"title": "Wrong link", "conv_id": "pair-alice-1"},
+        headers={"Authorization": f"Bearer {bob}"},
+    )
+    assert resp.status_code == 404
+    assert alice
+
+
+def test_issue_report_requires_student_auth_and_manager_auth(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _make_pair(client, mgr)
+    user = _user_token(client)
+
+    assert client.post(
+        f"/exercises/{ex_id}/issue-reports",
+        json={"title": "No auth"},
+    ).status_code == 401
+    assert client.get(
+        "/manager/issue-reports",
+        headers={"Authorization": f"Bearer {user}"},
+    ).status_code == 403

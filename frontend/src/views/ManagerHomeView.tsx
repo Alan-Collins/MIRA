@@ -1,3 +1,4 @@
+import { IssueNotificationBell } from '../components/manager/IssueNotificationBell';
 import { logout } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 
@@ -17,6 +18,7 @@ export function ManagerHomeView() {
       <header>
         <h1>MIRA — Mentored Interactive Roleplay Assistant (Manager)</h1>
         <div>
+          <IssueNotificationBell />
           <button className="btn-secondary" onClick={handleViewAsUser}>View as User</button>
           <button className="btn-secondary" onClick={handleLogout}>Log out</button>
         </div>
@@ -58,6 +60,15 @@ export function ManagerHomeView() {
           >
             <h3>Reporting &amp; Statistics</h3>
             <p>View student progress and usage reports.</p>
+          </div>
+
+          <div
+            className="card card--active"
+            role="button"
+            onClick={() => navigate('issue-reports')}
+          >
+            <h3>Issue Reports</h3>
+            <p>Review student-submitted problem reports.</p>
           </div>
 
           <div

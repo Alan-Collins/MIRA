@@ -19,6 +19,7 @@ function makeResponse(body: unknown, ok = true): Promise<Response> {
     ok,
     status: ok ? 200 : 401,
     json: () => Promise.resolve(body),
+    blob: () => Promise.resolve(new Blob([String(body)])),
   } as Response);
 }
 
@@ -51,6 +52,9 @@ function item(
 ) {
   return {
     exercise,
+    display_title: exercise.title,
+    original_title: exercise.title,
+    manual_status: null,
     state,
     topic_states,
     archived_at: null,
@@ -65,6 +69,9 @@ function archivedItem(
 ) {
   return {
     exercise,
+    display_title: exercise.title,
+    original_title: exercise.title,
+    manual_status: null,
     state: opts.state ?? 'in_progress',
     topic_states: [],
     archived_at: opts.archived_at ?? '2026-05-15T10:00:00Z',
@@ -287,6 +294,143 @@ describe('ExerciseListView — Archive flow', () => {
     await waitFor(() => screen.getByText('Intro Python'));
     await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('ExerciseListView — card actions', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('shows exercise menu actions in the expected order', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    const labels = screen.getAllByRole('menuitem').map((el) => el.textContent);
+    expect(labels).toEqual([
+      'Rename',
+      'Download Transcript',
+      'Set Status',
+      'Archive',
+      'Report a Problem',
+    ]);
+  });
+
+  it('renames an exercise with a student-state PATCH and refreshes', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^rename$/i }));
+    await user.clear(screen.getByLabelText(/exercise name/i));
+    await user.type(screen.getByLabelText(/exercise name/i), 'Python Warmup');
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    mockFetch.mockReturnValueOnce(makeResponse({
+      active: [{ ...item(EX_1), display_title: 'Python Warmup' }],
+      archived: [],
+    }));
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/exercises/1/student-state'),
+      );
+      expect(call).toBeDefined();
+      expect((call![1] as RequestInit).method).toBe('PATCH');
+      expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+        display_title: 'Python Warmup',
+      });
+    });
+    expect(await screen.findByText('Python Warmup')).toBeInTheDocument();
+  });
+
+  it('shows a duplicate-name error from rename PATCH', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^rename$/i }));
+    await user.clear(screen.getByLabelText(/exercise name/i));
+    await user.type(screen.getByLabelText(/exercise name/i), 'Bash Basics');
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse({ detail: 'Exercise name already exists' }, false));
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+    expect(await screen.findByText(/already exists/i)).toBeInTheDocument();
+  });
+
+  it('sets manual status from the status flyout', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^set status$/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1, 'finished')], archived: [] }));
+    await user.click(screen.getByRole('menuitem', { name: /^finished$/i }));
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/exercises/1/student-state'),
+      );
+      expect(call).toBeDefined();
+      expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+        manual_status: 'finished',
+      });
+    });
+  });
+
+  it('downloads the markdown transcript from the transcript endpoint', async () => {
+    const user = userEvent.setup();
+    const createObjectURL = vi.fn(() => 'blob:transcript');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse('# Transcript'));
+    await user.click(screen.getByRole('menuitem', { name: /^download transcript$/i }));
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/exercises/1/student-transcript.md',
+        expect.objectContaining({ headers: expect.any(Object) }),
+      );
+      expect(createObjectURL).toHaveBeenCalled();
+    });
+  });
+
+  it('reports a TA problem with the selected topic', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^report a problem$/i }));
+    await user.type(screen.getByLabelText(/title/i), 'Bad instructions');
+    await user.selectOptions(screen.getByLabelText(/topic/i), 'tuples');
+    await user.type(screen.getByLabelText(/description/i), 'The prompt was unclear.');
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse({ id: 1 }));
+    await user.click(screen.getByRole('button', { name: /^send$/i }));
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/exercises/1/issue-reports'),
+      );
+      expect(call).toBeDefined();
+      expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+        title: 'Bad instructions',
+        description: 'The prompt was unclear.',
+        topic_uid: 'tuples',
+      });
+    });
   });
 });
 

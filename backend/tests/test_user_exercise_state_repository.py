@@ -102,6 +102,23 @@ async def test_set_status_preserves_archived_at_and_pinned(
     assert post.pinned is True
 
 
+async def test_set_status_preserves_display_title_and_manual_status(
+    state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
+):
+    ex_id = await _make_exercise(exercise_repo)
+    await state_repo.set_student_state(
+        "alice", ex_id, display_title="Custom Name", manual_status="finished"
+    )
+
+    await state_repo.set_status("alice", ex_id, status="in_progress")
+
+    state = await state_repo.get_state("alice", ex_id)
+    assert state is not None
+    assert state.status == "in_progress"
+    assert state.display_title == "Custom Name"
+    assert state.manual_status == "finished"
+
+
 async def test_set_status_rejects_invalid_status(
     state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
 ):
@@ -262,6 +279,51 @@ async def test_set_pinned_toggles_off(
     state = await state_repo.get_state("alice", ex_id)
     assert state is not None
     assert state.pinned is False
+
+
+# ---------------------------------------------------------------------------
+# set_student_state
+# ---------------------------------------------------------------------------
+
+
+async def test_set_student_state_creates_parent_row_and_trims_title(
+    state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
+):
+    ex_id = await _make_exercise(exercise_repo)
+    await state_repo.set_student_state(
+        "alice", ex_id, display_title="  Renamed Exercise  ", manual_status="finished"
+    )
+
+    state = await state_repo.get_state("alice", ex_id)
+    assert state is not None
+    assert state.status == "not_started"
+    assert state.display_title == "Renamed Exercise"
+    assert state.manual_status == "finished"
+
+
+async def test_set_student_state_can_clear_display_title_and_manual_status(
+    state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
+):
+    ex_id = await _make_exercise(exercise_repo)
+    await state_repo.set_student_state(
+        "alice", ex_id, display_title="Renamed", manual_status="in_progress"
+    )
+    await state_repo.set_student_state(
+        "alice", ex_id, display_title=None, manual_status=None
+    )
+
+    state = await state_repo.get_state("alice", ex_id)
+    assert state is not None
+    assert state.display_title is None
+    assert state.manual_status is None
+
+
+async def test_set_student_state_rejects_invalid_manual_status(
+    state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
+):
+    ex_id = await _make_exercise(exercise_repo)
+    with pytest.raises(aiosqlite.IntegrityError):
+        await state_repo.set_student_state("alice", ex_id, manual_status="bogus")
 
 
 # ---------------------------------------------------------------------------

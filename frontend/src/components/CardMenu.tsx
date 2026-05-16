@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 
 export type CardMenuItem = {
   label: string;
-  onClick: () => void;
+  onClick?: () => void;
+  children?: CardMenuItem[];
 };
 
 type Props = {
@@ -18,6 +19,7 @@ type Props = {
  */
 export function CardMenu({ items, ariaLabel = 'Open menu' }: Props) {
   const [open, setOpen] = useState(false);
+  const [submenu, setSubmenu] = useState<CardMenuItem[] | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -25,6 +27,7 @@ export function CardMenu({ items, ariaLabel = 'Open menu' }: Props) {
     const handle = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpen(false);
+        setSubmenu(null);
       }
     };
     document.addEventListener('mousedown', handle);
@@ -41,21 +44,29 @@ export function CardMenu({ items, ariaLabel = 'Open menu' }: Props) {
         aria-label={ariaLabel}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setOpen((v) => !v);
+          setSubmenu(null);
+        }}
       >
         ⋯
       </button>
       {open && (
         <ul className="card-menu__flyout" role="menu">
-          {items.map((it) => (
+          {(submenu ?? items).map((it) => (
             <li key={it.label} role="none">
               <button
                 type="button"
                 role="menuitem"
                 className="card-menu__item"
                 onClick={() => {
+                  if (it.children) {
+                    setSubmenu(it.children);
+                    return;
+                  }
                   setOpen(false);
-                  it.onClick();
+                  setSubmenu(null);
+                  it.onClick?.();
                 }}
               >
                 {it.label}

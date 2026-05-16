@@ -423,10 +423,12 @@ class ManagerAnalyticsService:
     async def get_evidence(self, conv_id: str) -> dict[str, Any]:
         insight = await self._manager_analytics_repo.get_session_insight(conv_id)
         if insight is None:
-            raise HTTPException(status_code=404, detail="Conversation evidence not found")
+            return await self._get_raw_evidence(conv_id)
 
         transcript_messages = await self._repo.list_messages(conv_id)
-        visible_messages = [msg for msg in transcript_messages if not msg.hidden]
+        visible_messages = [
+            msg for msg in transcript_messages if not msg.hidden and msg.role != "tool"
+        ]
         code_history = _code_history_from_messages(insight.session_kind, visible_messages)
         flags = await self._manager_analytics_repo.get_concern_flags(conv_id)
         exercises = await self._load_exercises()
@@ -466,6 +468,56 @@ class ManagerAnalyticsService:
             "links": {
                 "transcript": _evidence_link(insight.conv_id, insight.user_id, "transcript"),
                 "summary": _evidence_link(insight.conv_id, insight.user_id, "summary"),
+            },
+        }
+
+    async def _get_raw_evidence(self, conv_id: str) -> dict[str, Any]:
+        session = await self._repo.get_session(conv_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Conversation evidence not found")
+        transcript_messages = await self._repo.list_messages(conv_id)
+        visible_messages = [
+            msg for msg in transcript_messages if not msg.hidden and msg.role != "tool"
+        ]
+        exercise = (
+            await self._exercise_repo.get(session.exercise_id)
+            if self._exercise_repo is not None and session.exercise_id is not None
+            else None
+        )
+        user_id = session.user_id or ""
+        return {
+            "conv_id": session.conv_id,
+            "user_id": user_id,
+            "exercise_id": session.exercise_id,
+            "exercise": (
+                {"id": exercise.id, "title": exercise.title}
+                if exercise is not None
+                else None
+            ),
+            "session_kind": session.kind,
+            "transcript_messages": [
+                {
+                    "role": msg.role,
+                    "content": _display_content(session.kind, msg),
+                    "ts": msg.ts,
+                }
+                for msg in visible_messages
+            ],
+            "code_history": [
+                {
+                    "language": snapshot.language,
+                    "content": snapshot.content,
+                    "ts": snapshot.ts,
+                    "args": snapshot.args,
+                }
+                for snapshot in _code_history_from_messages(session.kind, visible_messages)
+            ],
+            "highlight_candidates": [],
+            "evidence_events": [],
+            "summary_text": None,
+            "links": {
+                "transcript": _evidence_link(session.conv_id, user_id, "transcript"),
+                "summary": _evidence_link(session.conv_id, user_id, "summary"),
             },
         }
 

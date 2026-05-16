@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Final
 
 import aiosqlite
 
@@ -26,12 +27,17 @@ class UserExerciseState:
     status: str  # 'not_started' | 'in_progress' | 'finished'
     archived_at: str | None
     pinned: bool
+    display_title: str | None
+    manual_status: str | None
     updated_at: str
 
 
 _SELECT_COLS = (
-    "user_id, exercise_id, topic_uid, status, archived_at, pinned, updated_at"
+    "user_id, exercise_id, topic_uid, status, archived_at, pinned,"
+    " display_title, manual_status, updated_at"
 )
+
+_UNSET: Final = object()
 
 
 def _row_to_state(row: tuple) -> UserExerciseState:
@@ -42,7 +48,9 @@ def _row_to_state(row: tuple) -> UserExerciseState:
         status=row[3],
         archived_at=row[4],
         pinned=bool(row[5]),
-        updated_at=row[6],
+        display_title=row[6],
+        manual_status=row[7],
+        updated_at=row[8],
     )
 
 
@@ -76,8 +84,9 @@ class UserExerciseStateRepository:
         now = _now_iso()
         await self._conn.execute(
             "INSERT INTO user_exercise_state"
-            " (user_id, exercise_id, topic_uid, status, archived_at, pinned, updated_at)"
-            " VALUES (?, ?, ?, ?, NULL, 0, ?)"
+            " (user_id, exercise_id, topic_uid, status, archived_at, pinned,"
+            "  display_title, manual_status, updated_at)"
+            " VALUES (?, ?, ?, ?, NULL, 0, NULL, NULL, ?)"
             " ON CONFLICT(user_id, exercise_id, topic_uid) DO UPDATE SET"
             "   status = excluded.status,"
             "   updated_at = excluded.updated_at",
@@ -94,8 +103,9 @@ class UserExerciseStateRepository:
         now = _now_iso()
         await self._conn.execute(
             "INSERT INTO user_exercise_state"
-            " (user_id, exercise_id, topic_uid, status, archived_at, pinned, updated_at)"
-            " VALUES (?, ?, '', 'not_started', ?, 0, ?)"
+            " (user_id, exercise_id, topic_uid, status, archived_at, pinned,"
+            "  display_title, manual_status, updated_at)"
+            " VALUES (?, ?, '', 'not_started', ?, 0, NULL, NULL, ?)"
             " ON CONFLICT(user_id, exercise_id, topic_uid) DO UPDATE SET"
             "   archived_at = excluded.archived_at,"
             "   updated_at = excluded.updated_at",
@@ -119,12 +129,52 @@ class UserExerciseStateRepository:
         now = _now_iso()
         await self._conn.execute(
             "INSERT INTO user_exercise_state"
-            " (user_id, exercise_id, topic_uid, status, archived_at, pinned, updated_at)"
-            " VALUES (?, ?, '', 'not_started', NULL, ?, ?)"
+            " (user_id, exercise_id, topic_uid, status, archived_at, pinned,"
+            "  display_title, manual_status, updated_at)"
+            " VALUES (?, ?, '', 'not_started', NULL, ?, NULL, NULL, ?)"
             " ON CONFLICT(user_id, exercise_id, topic_uid) DO UPDATE SET"
             "   pinned = excluded.pinned,"
             "   updated_at = excluded.updated_at",
             (user_id, exercise_id, int(pinned), now),
+        )
+        await self._conn.commit()
+
+    async def set_student_state(
+        self,
+        user_id: str,
+        exercise_id: int,
+        *,
+        display_title: str | None | object = _UNSET,
+        manual_status: str | None | object = _UNSET,
+    ) -> None:
+        """Upsert parent-row student display settings.
+
+        Omitted fields are preserved. Passing None clears that field.
+        """
+        now = _now_iso()
+        normalized_title = display_title
+        if isinstance(display_title, str):
+            stripped = display_title.strip()
+            normalized_title = stripped or None
+        await self._conn.execute(
+            "INSERT INTO user_exercise_state"
+            " (user_id, exercise_id, topic_uid, status, archived_at, pinned,"
+            "  display_title, manual_status, updated_at)"
+            " VALUES (?, ?, '', 'not_started', NULL, 0,"
+            "  ?, ?, ?)"
+            " ON CONFLICT(user_id, exercise_id, topic_uid) DO UPDATE SET"
+            "   display_title = CASE WHEN ? THEN user_exercise_state.display_title ELSE excluded.display_title END,"
+            "   manual_status = CASE WHEN ? THEN user_exercise_state.manual_status ELSE excluded.manual_status END,"
+            "   updated_at = excluded.updated_at",
+            (
+                user_id,
+                exercise_id,
+                None if normalized_title is _UNSET else normalized_title,
+                None if manual_status is _UNSET else manual_status,
+                now,
+                int(display_title is _UNSET),
+                int(manual_status is _UNSET),
+            ),
         )
         await self._conn.commit()
 

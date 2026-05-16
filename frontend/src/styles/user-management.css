@@ -108,7 +108,8 @@
   gap: 6px;
 }
 
-.form-field label {
+.form-field label,
+.form-field > span {
   font-family: var(--font-code);
   font-size: 12px;
   font-weight: 600;
@@ -118,7 +119,8 @@
 }
 
 .form-field input,
-.form-field select {
+.form-field select,
+.form-field textarea {
   background: var(--surface2);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -130,7 +132,8 @@
 }
 
 .form-field input:focus,
-.form-field select:focus {
+.form-field select:focus,
+.form-field textarea:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-glow);

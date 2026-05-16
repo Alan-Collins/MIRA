@@ -832,6 +832,9 @@ class ChatService:
             self._session_topic_index[conv_id] = topic_index
             if exercise is not None:
                 await self._repo.set_session_exercise(conv_id, exercise.id)
+                await self._repo.set_session_topic(
+                    conv_id, self._resolve_topic_uid(exercise, topic_index) or None
+                )
         elif kind == "pair_coder" and self._exercise_repo is not None:
             exercise = (
                 await self._exercise_repo.get(exercise_id)

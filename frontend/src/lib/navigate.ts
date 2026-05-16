@@ -13,7 +13,8 @@ export type AppRoute =
   | 'mentor-standalone'
   | 'instructor-assistant'
   | 'system-config'
-  | 'reporting';
+  | 'reporting'
+  | 'issue-reports';
 
 export function navigate(route: AppRoute, state?: unknown): void {
   window.dispatchEvent(new CustomEvent('mira:navigate', { detail: { route, state } }));

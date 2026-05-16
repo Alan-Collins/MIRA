@@ -193,6 +193,32 @@ def test_create_exercise_accepts_schedule_objectives_and_private_hidden_tests(cl
     assert data["hidden_test_language"] == "python"
 
 
+def test_create_exercise_rejects_duplicate_title_within_kind(client: TestClient):
+    token = _manager_token(client)
+    first = client.post(
+        "/exercises",
+        json={"kind": "pair_coding", "title": "Tuple Drill"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert first.status_code == 201
+
+    duplicate = client.post(
+        "/exercises",
+        json={"kind": "pair_coding", "title": " tuple drill "},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert duplicate.status_code == 409
+    assert "title" in duplicate.json()["detail"].lower()
+
+    refs = _create_course_with_objective(client, token)
+    other_kind = client.post(
+        "/exercises",
+        json=_ta_exercise_payload(refs, title="Tuple Drill"),
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert other_kind.status_code == 201
+
+
 def test_create_exercise_unauthenticated(client: TestClient):
     resp = client.post("/exercises", json={"kind": "ta_office_hours", "title": "T"})
     assert resp.status_code == 401
@@ -269,6 +295,34 @@ def test_update_exercise_success(client: TestClient):
     )
     assert resp.status_code == 200
     assert resp.json()["title"] == "New Title"
+
+
+def test_update_exercise_rejects_duplicate_title_within_kind(client: TestClient):
+    token = _manager_token(client)
+    first = client.post(
+        "/exercises",
+        json={"kind": "pair_coding", "title": "First"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    second = client.post(
+        "/exercises",
+        json={"kind": "pair_coding", "title": "Second"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+
+    same_title = client.put(
+        f"/exercises/{first['id']}",
+        json={"title": " First "},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert same_title.status_code == 200
+
+    duplicate = client.put(
+        f"/exercises/{second['id']}",
+        json={"title": "first"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert duplicate.status_code == 409
 
 
 def test_update_exercise_not_found(client: TestClient):

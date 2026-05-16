@@ -26,6 +26,9 @@ type TopicState = { topic_uid: string; status: ProgressState };
 
 type ListItem = {
   exercise: Exercise;
+  display_title?: string;
+  original_title?: string;
+  manual_status?: ProgressState | null;
   state: ProgressState;
   topic_states: TopicState[];
   archived_at: string | null;
@@ -56,9 +59,25 @@ function archivedCollapsedKey(kind: string): string {
   return `mira:archived-section-collapsed:${kind}`;
 }
 
+function displayTitle(item: ListItem): string {
+  return item.display_title || item.exercise.title;
+}
+
+function safeFilename(value: string): string {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'transcript';
+}
+
 export function ExerciseListView({ kind }: Props) {
   const [data, setData] = useState<StudentListResponse | null>(null);
   const [archiveConfirm, setArchiveConfirm] = useState<ListItem | null>(null);
+  const [renameTarget, setRenameTarget] = useState<ListItem | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<ListItem | null>(null);
+  const [reportTitle, setReportTitle] = useState('');
+  const [reportDescription, setReportDescription] = useState('');
+  const [reportTopicUid, setReportTopicUid] = useState('');
+  const [reportError, setReportError] = useState<string | null>(null);
   const [archivedCollapsed, setArchivedCollapsed] = useState<boolean>(
     () => localStorage.getItem(archivedCollapsedKey(kind)) !== 'false',
   );
@@ -82,7 +101,7 @@ export function ExerciseListView({ kind }: Props) {
   }, [refresh]);
 
   async function openItem(item: ListItem) {
-    const exercise = { ...item.exercise, topic_states: item.topic_states };
+    const exercise = { ...item.exercise, title: displayTitle(item), topic_states: item.topic_states };
     if (kind === 'ta_office_hours') {
       navigate('persona-select', { exercise });
     } else {
@@ -100,6 +119,119 @@ export function ExerciseListView({ kind }: Props) {
       headers: { Authorization: `Bearer ${token}` },
     });
     await refresh();
+  }
+
+  async function patchStudentState(item: ListItem, body: Record<string, unknown>): Promise<Response | null> {
+    const token = getToken();
+    if (!token) return null;
+    return fetch(`/exercises/${item.exercise.id}/student-state`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+    });
+  }
+
+  function requestRename(item: ListItem) {
+    setRenameTarget(item);
+    setRenameValue(displayTitle(item));
+    setRenameError(null);
+  }
+
+  async function saveRename() {
+    if (!renameTarget) return;
+    const next = renameValue.trim();
+    const original = renameTarget.original_title || renameTarget.exercise.title;
+    const display_title = next && next !== original ? next : null;
+    const resp = await patchStudentState(renameTarget, { display_title });
+    if (!resp) return;
+    if (!resp.ok) {
+      try {
+        const data = await resp.json() as { detail?: string };
+        setRenameError(data.detail || 'Rename failed.');
+      } catch {
+        setRenameError('Rename failed.');
+      }
+      return;
+    }
+    setRenameTarget(null);
+    await refresh();
+  }
+
+  async function setManualStatus(item: ListItem, status: ProgressState) {
+    const resp = await patchStudentState(item, { manual_status: status });
+    if (resp?.ok) await refresh();
+  }
+
+  async function downloadTranscript(item: ListItem) {
+    const token = getToken();
+    if (!token) return;
+    const resp = await fetch(`/exercises/${item.exercise.id}/student-transcript.md`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!resp.ok) return;
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${safeFilename(displayTitle(item))}-transcript.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function requestReport(item: ListItem) {
+    setReportTarget(item);
+    setReportTitle('');
+    setReportDescription('');
+    setReportTopicUid('');
+    setReportError(null);
+  }
+
+  async function sendReport() {
+    if (!reportTarget) return;
+    const token = getToken();
+    if (!token) return;
+    const body: Record<string, string> = { title: reportTitle.trim() };
+    if (reportDescription.trim()) body.description = reportDescription.trim();
+    if (reportTopicUid) body.topic_uid = reportTopicUid;
+    const resp = await fetch(`/exercises/${reportTarget.exercise.id}/issue-reports`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      setReportError('Report could not be sent.');
+      return;
+    }
+    setReportTarget(null);
+  }
+
+  function menuItemsFor(item: ListItem, archived: boolean): CardMenuItem[] {
+    if (archived && item.manager_archived && !item.student_archived) return [];
+    const archiveItem = archived
+      ? { label: 'Unarchive', onClick: () => requestUnarchive(item) }
+      : { label: 'Archive', onClick: () => requestArchive(item) };
+    return [
+      { label: 'Rename', onClick: () => requestRename(item) },
+      { label: 'Download Transcript', onClick: () => { void downloadTranscript(item); } },
+      {
+        label: 'Set Status',
+        children: [
+          { label: 'Not Started', onClick: () => { void setManualStatus(item, 'not_started'); } },
+          { label: 'In Progress', onClick: () => { void setManualStatus(item, 'in_progress'); } },
+          { label: 'Finished', onClick: () => { void setManualStatus(item, 'finished'); } },
+        ],
+      },
+      archiveItem,
+      { label: 'Report a Problem', onClick: () => requestReport(item) },
+    ];
   }
 
   function requestArchive(item: ListItem) {
@@ -149,9 +281,8 @@ export function ExerciseListView({ kind }: Props) {
         {activeItems.length > 0 && (
           <div className="card-grid">
             {activeItems.map((item) => {
-              const menuItems: CardMenuItem[] = [
-                { label: 'Archive', onClick: () => requestArchive(item) },
-              ];
+              const title = displayTitle(item);
+              const menuItems = menuItemsFor(item, false);
               return (
                 <div
                   key={item.exercise.id}
@@ -160,7 +291,7 @@ export function ExerciseListView({ kind }: Props) {
                   onClick={() => openItem(item)}
                 >
                   <div className="card__title-row">
-                    <h3>{item.exercise.title}</h3>
+                    <h3>{title}</h3>
                     <StateBadge state={item.state} />
                     {item.exercise.created_by_user_id && (
                       <span className="exercise-badge--custom">✦ Custom</span>
@@ -171,7 +302,7 @@ export function ExerciseListView({ kind }: Props) {
                     {kind === 'pair_coding' && item.exercise.mode === 'navigator' && (
                       <span className="exercise-badge--mode">you guide</span>
                     )}
-                    <CardMenu items={menuItems} ariaLabel={`Open menu for ${item.exercise.title}`} />
+                    <CardMenu items={menuItems} ariaLabel={`Open menu for ${title}`} />
                   </div>
                 </div>
               );
@@ -196,9 +327,8 @@ export function ExerciseListView({ kind }: Props) {
             {!archivedCollapsed && (
               <div className="card-grid" id="archived-section-grid">
                 {archivedItems.map((item) => {
-                  const menuItems: CardMenuItem[] = item.student_archived
-                    ? [{ label: 'Unarchive', onClick: () => requestUnarchive(item) }]
-                    : [];
+                  const title = displayTitle(item);
+                  const menuItems = menuItemsFor(item, true);
                   return (
                     <div
                       key={item.exercise.id}
@@ -207,13 +337,13 @@ export function ExerciseListView({ kind }: Props) {
                       onClick={() => openItem(item)}
                     >
                       <div className="card__title-row">
-                        <h3>{item.exercise.title}</h3>
+                        <h3>{title}</h3>
                         <StateBadge state={item.state} />
                         <span className="badge badge--archived">Archived</span>
                         {item.manager_archived && (
                           <span className="exercise-badge--course-archived">Course archived</span>
                         )}
-                        <CardMenu items={menuItems} ariaLabel={`Open menu for ${item.exercise.title}`} />
+                        <CardMenu items={menuItems} ariaLabel={`Open menu for ${title}`} />
                       </div>
                     </div>
                   );
@@ -229,7 +359,7 @@ export function ExerciseListView({ kind }: Props) {
           <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <p>
               Archive all {archiveConfirm.exercise.ta_topics?.length ?? 0} topics in
-              "{archiveConfirm.exercise.title}"? They will move to your Archived
+              "{displayTitle(archiveConfirm)}"? They will move to your Archived
               section. You can unarchive at any time.
             </p>
             <div className="modal-actions">
@@ -238,6 +368,94 @@ export function ExerciseListView({ kind }: Props) {
               </button>
               <button className="btn-primary" onClick={confirmArchive}>
                 Archive
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {renameTarget && (
+        <div className="modal-overlay" onClick={() => setRenameTarget(null)}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Rename Exercise</h3>
+            </div>
+            <label className="form-field">
+              <span>Exercise name</span>
+              <input
+                value={renameValue}
+                onChange={(e) => {
+                  setRenameValue(e.target.value);
+                  setRenameError(null);
+                }}
+                autoFocus
+              />
+            </label>
+            {renameError && <p className="alert alert--error">{renameError}</p>}
+            <div className="modal-actions">
+              <button className="btn-secondary" onClick={() => setRenameTarget(null)}>
+                Cancel
+              </button>
+              <button className="btn-primary" onClick={() => { void saveRename(); }}>
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {reportTarget && (
+        <div className="modal-overlay" onClick={() => setReportTarget(null)}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Report a Problem</h3>
+            </div>
+            <label className="form-field">
+              <span>Title</span>
+              <input
+                value={reportTitle}
+                onChange={(e) => {
+                  setReportTitle(e.target.value);
+                  setReportError(null);
+                }}
+                required
+              />
+            </label>
+            {(reportTarget.exercise.ta_topics?.length ?? 0) > 0 && (
+              <label className="form-field">
+                <span>Topic</span>
+                <select
+                  value={reportTopicUid}
+                  onChange={(e) => setReportTopicUid(e.target.value)}
+                >
+                  <option value="">General exercise</option>
+                  {reportTarget.exercise.ta_topics?.map((topic) => (
+                    <option key={topic.uid} value={topic.uid}>
+                      {topic.question}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="form-field">
+              <span>Description</span>
+              <textarea
+                value={reportDescription}
+                onChange={(e) => setReportDescription(e.target.value)}
+                rows={5}
+              />
+            </label>
+            {reportError && <p className="alert alert--error">{reportError}</p>}
+            <div className="modal-actions">
+              <button className="btn-secondary" onClick={() => setReportTarget(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn-primary"
+                onClick={() => { void sendReport(); }}
+                disabled={reportTitle.trim().length === 0}
+              >
+                Send
               </button>
             </div>
           </div>
