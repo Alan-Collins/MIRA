@@ -470,6 +470,7 @@ class StudentExerciseListItem(BaseModel):
     topic_states: list[TopicStateResponse] = Field(default_factory=list)
     archived_at: str | None = None
     manager_archived: bool = False
+    student_archived: bool = False
 
 
 class StudentListResponse(BaseModel):
@@ -523,6 +524,7 @@ async def get_student_list(
                 ],
                 archived_at=archived_at,
                 manager_archived=manager_archived,
+                student_archived=student_archived,
             )
         )
 

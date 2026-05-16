@@ -49,7 +49,28 @@ function item(
   state: 'not_started' | 'in_progress' | 'finished' = 'not_started',
   topic_states: Array<{ topic_uid: string; status: string }> = [],
 ) {
-  return { exercise, state, topic_states, archived_at: null, manager_archived: false };
+  return {
+    exercise,
+    state,
+    topic_states,
+    archived_at: null,
+    manager_archived: false,
+    student_archived: false,
+  };
+}
+
+function archivedItem(
+  exercise: typeof EX_1,
+  opts: { state?: 'not_started' | 'in_progress' | 'finished'; manager_archived?: boolean; student_archived?: boolean; archived_at?: string } = {},
+) {
+  return {
+    exercise,
+    state: opts.state ?? 'in_progress',
+    topic_states: [],
+    archived_at: opts.archived_at ?? '2026-05-15T10:00:00Z',
+    manager_archived: opts.manager_archived ?? false,
+    student_archived: opts.student_archived ?? true,
+  };
 }
 
 async function renderView(kind: 'ta_office_hours' | 'pair_coding' = 'ta_office_hours') {
@@ -136,12 +157,182 @@ describe('ExerciseListView — progress labels', () => {
     expect(screen.getByText('Finished')).toHaveClass('badge--finished');
   });
 
-  it('does not render the archived section in Phase 4 (cards in archived bucket are not shown)', async () => {
-    const archivedItem = { ...item(EX_2, 'finished'), archived_at: '2026-05-01T00:00:00Z' };
-    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [archivedItem] }));
+});
+
+describe('ExerciseListView — Archived section', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    localStorage.clear();
+  });
+
+  it('hides the Archived section when there are no archived items', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
     await renderView();
     await waitFor(() => screen.getByText('Intro Python'));
+    expect(screen.queryByLabelText(/archived exercises/i)).not.toBeInTheDocument();
+  });
+
+  it('renders the Archived section when there are archived items', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [], archived: [archivedItem(EX_2)] }));
+    await renderView();
+    await waitFor(() => screen.getByText(/archived \(1\)/i));
+    expect(screen.getByLabelText(/archived exercises/i)).toBeInTheDocument();
+  });
+
+  it('archived section starts collapsed by default and toggles to expanded on click', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [], archived: [archivedItem(EX_2)] }));
+    await renderView();
+    await waitFor(() => screen.getByText(/archived \(1\)/i));
     expect(screen.queryByText('Bash Basics')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /archived \(1\)/i }));
+    expect(screen.getByText('Bash Basics')).toBeInTheDocument();
+  });
+
+  it('persists archived collapsed state in localStorage', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [], archived: [archivedItem(EX_2)] }));
+    await renderView();
+    await waitFor(() => screen.getByText(/archived \(1\)/i));
+    await user.click(screen.getByRole('button', { name: /archived \(1\)/i }));
+    expect(localStorage.getItem('mira:archived-section-collapsed:ta_office_hours')).toBe('false');
+  });
+
+  it('shows a Course archived sub-label when manager_archived is true', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse({
+      active: [],
+      archived: [archivedItem(EX_2, { manager_archived: true, student_archived: false })],
+    }));
+    localStorage.setItem('mira:archived-section-collapsed:ta_office_hours', 'false');
+    await renderView();
+    await waitFor(() => screen.getByText('Bash Basics'));
+    expect(screen.getByText(/course archived/i)).toBeInTheDocument();
+  });
+});
+
+describe('ExerciseListView — Archive flow', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('TA archive shows a confirmation modal with the topic count', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    await user.click(screen.getByRole('menuitem', { name: /archive/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText(/archive all 2 topics/i)).toBeInTheDocument();
+  });
+
+  it('TA archive Cancel does not POST', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    await user.click(screen.getByRole('menuitem', { name: /archive/i }));
+    mockFetch.mockClear();
+    await user.click(screen.getByRole('button', { name: /cancel/i }));
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('TA archive Confirm POSTs /student-archive and refreshes', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    await user.click(screen.getByRole('menuitem', { name: /archive/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [], archived: [archivedItem(EX_1)] }));
+    await user.click(screen.getByRole('button', { name: /^archive$/i }));
+    await waitFor(() => {
+      const archiveCall = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/exercises/1/student-archive'),
+      );
+      expect(archiveCall).toBeDefined();
+      expect((archiveCall![1] as RequestInit).method).toBe('POST');
+    });
+  });
+
+  it('pair coding archive POSTs directly without a confirmation modal', async () => {
+    const user = userEvent.setup();
+    const pairEx = { ...EX_1, kind: 'pair_coding', mode: 'driver', ta_topics: [] };
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(pairEx)], archived: [] }));
+    await renderView('pair_coding');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [], archived: [archivedItem(pairEx)] }));
+    await user.click(screen.getByRole('menuitem', { name: /archive/i }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => {
+      const archiveCall = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/exercises/1/student-archive'),
+      );
+      expect(archiveCall).toBeDefined();
+    });
+  });
+
+  it('opening the menu does not bubble to the card and trigger navigation', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('ExerciseListView — Unarchive flow', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    localStorage.setItem('mira:archived-section-collapsed:ta_office_hours', 'false');
+  });
+
+  it('archived items with student_archived=true show an Unarchive menu item', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [], archived: [archivedItem(EX_2)] }));
+    await renderView();
+    await waitFor(() => screen.getByText('Bash Basics'));
+    await user.click(screen.getByRole('button', { name: /open menu for bash basics/i }));
+    expect(screen.getByRole('menuitem', { name: /unarchive/i })).toBeInTheDocument();
+  });
+
+  it('manager-only-archived items do not show an Unarchive menu (menu hidden)', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse({
+      active: [],
+      archived: [archivedItem(EX_2, { manager_archived: true, student_archived: false })],
+    }));
+    await renderView();
+    await waitFor(() => screen.getByText('Bash Basics'));
+    expect(screen.queryByRole('button', { name: /open menu for bash basics/i })).not.toBeInTheDocument();
+  });
+
+  it('clicking Unarchive POSTs /student-unarchive and refreshes', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [], archived: [archivedItem(EX_2)] }));
+    await renderView();
+    await waitFor(() => screen.getByText('Bash Basics'));
+    await user.click(screen.getByRole('button', { name: /open menu for bash basics/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_2)], archived: [] }));
+    await user.click(screen.getByRole('menuitem', { name: /unarchive/i }));
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/exercises/2/student-unarchive'),
+      );
+      expect(call).toBeDefined();
+      expect((call![1] as RequestInit).method).toBe('POST');
+    });
   });
 });
 

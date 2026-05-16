@@ -170,6 +170,35 @@ def test_student_archive_moves_exercise_into_archived_bucket(client: TestClient)
     assert item["exercise"]["id"] == ex_id
     assert item["archived_at"] is not None
     assert item["manager_archived"] is False
+    assert item["student_archived"] is True
+
+
+def test_student_list_distinguishes_student_and_manager_archived(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _make_pair(client, mgr, title="Ex1")
+    user = _user_token(client)
+
+    # User interacts but doesn't archive
+    repo = client.app.state.user_exercise_state_repo
+    import asyncio
+    asyncio.get_event_loop().run_until_complete(
+        repo.set_status("regular", ex_id, status="in_progress")
+    )
+
+    # Manager archives course-wide
+    client.put(
+        f"/exercises/{ex_id}",
+        json={"status": "archived", "archived_at": "2026-05-15T10:00:00+00:00"},
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+
+    data = client.get(
+        "/exercises/student-list?kind=pair_coding",
+        headers={"Authorization": f"Bearer {user}"},
+    ).json()
+    item = data["archived"][0]
+    assert item["manager_archived"] is True
+    assert item["student_archived"] is False
 
 
 def test_student_unarchive_moves_exercise_back_to_active(client: TestClient):

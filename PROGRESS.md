@@ -106,9 +106,36 @@ on exercise cards, plus a collapsible Archived section. Status is tracked in a n
   `PersonaSelectView.test.tsx` added 2 new tests covering per-topic labels.
 - Frontend suite: 604 passed (was 601).
 
-**Phase 5 — Frontend: three-dot menu + Archived section** 🔄 next
+**Phase 5 — Frontend: three-dot menu + Archived section** ✅
+- New `CardMenu` component (`frontend/src/components/CardMenu.tsx`) — three-dot
+  trigger + flyout, click-outside-to-close, `stopPropagation` so menu clicks
+  don't trigger card-level navigation. Hidden when item list is empty.
+- ExerciseListView now renders:
+  - Each active card with `Archive` in the menu.
+  - A collapsible Archived section (default collapsed, persisted in
+    `localStorage` per kind) below the active grid.
+  - Archived cards with `Archived` badge + retained progress badge, plus a
+    `Course archived` sub-label when `manager_archived` is true.
+  - `Unarchive` in the menu only when `student_archived` is true; for
+    manager-only-archived items the menu is suppressed (clicking the card
+    still opens it).
+- TA archive shows a confirmation modal with the live topic count
+  ("Archive all N topics in '<title>'?"); pair coding archives directly.
+- Backend `StudentExerciseListItem` gained a `student_archived` bool so the
+  frontend can distinguish student vs manager-only archive sources. Backend
+  tests updated accordingly (+1 test).
+- New CSS: `.card-menu`, `.card-menu__trigger`, `.card-menu__flyout`,
+  `.card-menu__item`, `.exercise-list-view__section`,
+  `.exercise-list-view__section-divider`, `.exercise-list-view__section-toggle`,
+  `.card--archived`, `.exercise-badge--course-archived` — all using existing
+  CSS custom properties from `tokens.css`.
+- Tests: 5 for `CardMenu`, 17 added to `ExerciseListView.test.tsx` covering
+  Archived section visibility/toggle/persistence, course-archived sub-label,
+  TA archive confirmation flow, pair-coding direct archive, manager-only
+  suppression of Unarchive, and unarchive POST/refresh.
+- Frontend: 621 passed (was 604). Backend: 913 passed (was 912).
 
-**Phase 6 — Retire legacy paths (`/exercises/active`, `is_active`, activate/deactivate)** 📋
+**Phase 6 — Retire legacy paths (`/exercises/active`, `is_active`, activate/deactivate)** 🔄 next
 
 ## RENAME: AIBiL → MIRA and supervisor → mentor
 

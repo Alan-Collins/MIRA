@@ -71,3 +71,113 @@
   border-radius: 9px;
   line-height: 1;
 }
+
+/* Three-dot card menu (used in the title row) */
+.card-menu {
+  position: relative;
+  margin-left: auto;
+}
+
+.card-menu__trigger {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.card-menu__trigger:hover,
+.card-menu__trigger[aria-expanded="true"] {
+  background: var(--btn-hover);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.card-menu__flyout {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 140px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  z-index: 10;
+}
+
+.card-menu__item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: var(--text);
+  border: none;
+  border-radius: 4px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-family: var(--font-ui);
+  cursor: pointer;
+}
+
+.card-menu__item:hover {
+  background: var(--btn-hover);
+}
+
+/* Archived section divider + cards */
+.exercise-list-view__section {
+  margin-top: 32px;
+}
+
+.exercise-list-view__section-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.exercise-list-view__section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.exercise-list-view__section-toggle:hover {
+  color: var(--text);
+}
+
+.card--archived {
+  opacity: 0.75;
+  background: var(--surface2);
+}
+
+.card--archived:hover {
+  opacity: 1;
+}
+
+.exercise-badge--course-archived {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
