@@ -1,15 +1,19 @@
+import { useState } from 'react';
+import { CardMenu, type CardMenuItem } from '../components/CardMenu';
+import { getToken } from '../lib/auth';
 import { getOrCreateConvIdForPersona } from '../lib/convId';
 import { navigate } from '../lib/navigate';
 import '../styles/persona-select.css';
 
 type TopicState = { topic_uid: string; status: 'not_started' | 'in_progress' | 'finished' };
+type TaTopic = { uid: string; question: string };
 
 type Exercise = {
   id: number;
   kind: string;
   title: string;
   topics: string | null;
-  ta_topics?: Array<{ uid: string; question: string }>;
+  ta_topics?: TaTopic[];
   persona_names: string | null;
   updated_at: string;
   topic_states?: TopicState[];
@@ -28,11 +32,16 @@ const STATE_LABELS: Record<TopicState['status'], string> = {
 
 export function PersonaSelectView({ exercise }: Props) {
   const topics = exercise.ta_topics?.length ? exercise.ta_topics : [];
+  const [topicStates, setTopicStates] = useState<TopicState[]>(exercise.topic_states ?? []);
+  const [reportTopic, setReportTopic] = useState<TaTopic | null>(null);
+  const [reportTitle, setReportTitle] = useState('');
+  const [reportDescription, setReportDescription] = useState('');
+  const [reportError, setReportError] = useState<string | null>(null);
   const names = exercise.persona_names
     ? exercise.persona_names.split('\n').map((n) => n.trim()).filter(Boolean)
     : [];
   const stateByUid = new Map<string, TopicState['status']>(
-    (exercise.topic_states ?? []).map((ts) => [ts.topic_uid, ts.status]),
+    topicStates.map((ts) => [ts.topic_uid, ts.status]),
   );
 
   async function handlePersonaClick(topicIndex: number) {
@@ -43,6 +52,70 @@ export function PersonaSelectView({ exercise }: Props) {
       convId,
       exercise,
     });
+  }
+
+  async function setTopicStatus(topic: TaTopic, status: TopicState['status']) {
+    const token = getToken();
+    if (!token) return;
+    const resp = await fetch(`/exercises/${exercise.id}/student-state`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ topic_uid: topic.uid, status }),
+    });
+    if (!resp.ok) return;
+    setTopicStates((prev) => {
+      const next = new Map(prev.map((item) => [item.topic_uid, item.status]));
+      next.set(topic.uid, status);
+      return Array.from(next, ([topic_uid, value]) => ({ topic_uid, status: value }));
+    });
+  }
+
+  function requestReport(topic: TaTopic) {
+    setReportTopic(topic);
+    setReportTitle('');
+    setReportDescription('');
+    setReportError(null);
+  }
+
+  async function sendReport() {
+    if (!reportTopic) return;
+    const token = getToken();
+    if (!token) return;
+    const body: Record<string, string> = {
+      title: reportTitle.trim(),
+      topic_uid: reportTopic.uid,
+    };
+    if (reportDescription.trim()) body.description = reportDescription.trim();
+    const resp = await fetch(`/exercises/${exercise.id}/issue-reports`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      setReportError('Report could not be sent.');
+      return;
+    }
+    setReportTopic(null);
+  }
+
+  function menuItemsFor(topic: TaTopic): CardMenuItem[] {
+    return [
+      {
+        label: 'Set Status',
+        children: [
+          { label: 'Not Started', onClick: () => { void setTopicStatus(topic, 'not_started'); } },
+          { label: 'In Progress', onClick: () => { void setTopicStatus(topic, 'in_progress'); } },
+          { label: 'Finished', onClick: () => { void setTopicStatus(topic, 'finished'); } },
+        ],
+      },
+      { label: 'Report a Problem', onClick: () => requestReport(topic) },
+    ];
   }
 
   return (
@@ -60,6 +133,7 @@ export function PersonaSelectView({ exercise }: Props) {
         <div className="card-grid">
           {topics.map((topic, i) => {
             const status = stateByUid.get(topic.uid) ?? 'not_started';
+            const personaName = names[i] ?? `Student ${i + 1}`;
             return (
               <div
                 key={topic.uid}
@@ -68,10 +142,11 @@ export function PersonaSelectView({ exercise }: Props) {
                 onClick={() => handlePersonaClick(i)}
               >
                 <div className="card__title-row">
-                  <p className="persona-card__name">{names[i] ?? `Student ${i + 1}`}</p>
+                  <p className="persona-card__name">{personaName}</p>
                   <span className={`badge badge--${status.replace('_', '-')}`}>
                     {STATE_LABELS[status]}
                   </span>
+                  <CardMenu items={menuItemsFor(topic)} ariaLabel={`Open menu for ${personaName}`} />
                 </div>
                 <p className="persona-card__description">{topic.question}</p>
                 {exercise.description && <p className="persona-card__description">{exercise.description}</p>}
@@ -80,6 +155,52 @@ export function PersonaSelectView({ exercise }: Props) {
           })}
         </div>
       </main>
+
+      {reportTopic && (
+        <div className="modal-overlay" onClick={() => setReportTopic(null)}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Report a Problem</h3>
+            </div>
+            <label className="form-field">
+              <span>Topic</span>
+              <input value={reportTopic.question} disabled readOnly />
+            </label>
+            <label className="form-field">
+              <span>Title</span>
+              <input
+                value={reportTitle}
+                onChange={(e) => {
+                  setReportTitle(e.target.value);
+                  setReportError(null);
+                }}
+                required
+              />
+            </label>
+            <label className="form-field">
+              <span>Description</span>
+              <textarea
+                value={reportDescription}
+                onChange={(e) => setReportDescription(e.target.value)}
+                rows={5}
+              />
+            </label>
+            {reportError && <p className="alert alert--error">{reportError}</p>}
+            <div className="modal-actions">
+              <button className="btn-secondary" onClick={() => setReportTopic(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn-primary"
+                onClick={() => { void sendReport(); }}
+                disabled={reportTitle.trim().length === 0}
+              >
+                Send
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

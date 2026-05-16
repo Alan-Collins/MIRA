@@ -488,6 +488,8 @@ class StudentListResponse(BaseModel):
 class StudentStatePatchRequest(BaseModel):
     display_title: Annotated[str | None, Field(max_length=200)] = None
     manual_status: Literal["not_started", "in_progress", "finished"] | None = None
+    topic_uid: Annotated[str | None, Field(max_length=120)] = None
+    status: Literal["not_started", "in_progress", "finished"] | None = None
 
 
 class StudentIssueReportRequest(BaseModel):
@@ -877,6 +879,16 @@ async def _student_visible_display_title_exists(
     return False
 
 
+def _validate_ta_topic_uid(exercise: Exercise, topic_uid: str | None) -> str:
+    if not topic_uid:
+        raise HTTPException(status_code=422, detail="Topic is required")
+    if exercise.kind != "ta_office_hours":
+        raise HTTPException(status_code=422, detail="Topics are only available for TA office hours")
+    if topic_uid not in set(_topic_uids_from_exercise(exercise)):
+        raise HTTPException(status_code=422, detail="Topic does not belong to this exercise")
+    return topic_uid
+
+
 @router.patch("/{exercise_id}/student-state", status_code=204)
 async def update_student_exercise_state(
     exercise_id: int,
@@ -885,6 +897,17 @@ async def update_student_exercise_state(
     user: User = Depends(require_auth),
 ) -> None:
     ex = await _resolve_student_archive_target(request, exercise_id, user.username)
+    if "topic_uid" in body.model_fields_set or "status" in body.model_fields_set:
+        if "display_title" in body.model_fields_set or "manual_status" in body.model_fields_set:
+            raise HTTPException(status_code=422, detail="Topic status cannot be combined with parent state")
+        topic_uid = _validate_ta_topic_uid(ex, body.topic_uid)
+        if body.status is None:
+            raise HTTPException(status_code=422, detail="Status is required")
+        await _user_state_repo(request).set_status(
+            user.username, exercise_id, topic_uid=topic_uid, status=body.status
+        )
+        return
+
     kwargs: dict = {}
     if "display_title" in body.model_fields_set:
         display_title = body.display_title.strip() if body.display_title else None
@@ -929,7 +952,7 @@ async def create_issue_report(
     request: Request,
     user: User = Depends(require_auth),
 ) -> dict:
-    await _resolve_student_archive_target(request, exercise_id, user.username)
+    ex = await _resolve_student_archive_target(request, exercise_id, user.username)
     title = body.title.strip()
     if not title:
         raise HTTPException(status_code=422, detail="Issue title is required")
@@ -945,6 +968,8 @@ async def create_issue_report(
             or session.exercise_id != exercise_id
         ):
             raise HTTPException(status_code=404, detail="Conversation not found")
+        if topic_uid and session.topic_uid and topic_uid != session.topic_uid:
+            raise HTTPException(status_code=422, detail="Topic does not match the conversation")
         topic_uid = topic_uid or session.topic_uid
     else:
         sessions = await conv_repo.list_sessions_for_exercise_user(
@@ -956,6 +981,9 @@ async def create_issue_report(
             latest = sessions[-1]
             conv_id = latest.conv_id
             topic_uid = topic_uid or latest.topic_uid
+
+    if topic_uid:
+        topic_uid = _validate_ta_topic_uid(ex, topic_uid)
 
     report = await _issue_report_repo(request).create(
         user_id=user.username,

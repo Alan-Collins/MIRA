@@ -36,6 +36,57 @@ def _make_pair(client: TestClient, mgr: str, title: str = "Pair Drill") -> int:
     ).json()["id"]
 
 
+def _create_course_with_objective(client: TestClient, token: str) -> dict:
+    course = client.post(
+        "/courses",
+        json={"slug": "issue-report-course", "title": "Issue Report Course"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    module = client.post(
+        f"/courses/{course['slug']}/modules",
+        json={"slug": "lists", "title": "Lists", "position": 1},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    client.post(
+        f"/courses/{course['slug']}/objectives",
+        json={
+            "module_id": module["id"],
+            "slug": "lists-objective",
+            "label": "Lists",
+            "description": "Lists basics",
+            "success_criteria": "Student can describe lists.",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    return {"course": course, "module": module}
+
+
+def _ta_topic(uid: str, question: str = "Why?") -> dict:
+    return {
+        "uid": uid,
+        "question": question,
+        "expected_components": [
+            {"objective_slug": "lists-objective", "component": "x"}
+        ],
+    }
+
+
+def _make_ta(client: TestClient, mgr: str, title: str = "Office Hours") -> int:
+    refs = _create_course_with_objective(client, mgr)
+    return client.post(
+        "/exercises",
+        json={
+            "kind": "ta_office_hours",
+            "title": title,
+            "course_run_id": refs["course"]["id"],
+            "module_id": refs["module"]["id"],
+            "status": "available",
+            "ta_topics": [_ta_topic("lists"), _ta_topic("tuples")],
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+
+
 def test_student_can_create_issue_report_without_session_and_manager_can_mark_read(
     client: TestClient,
 ):
@@ -109,7 +160,7 @@ def test_issue_report_can_link_owned_session_and_evidence_falls_back_to_raw_mess
         await repo.append_message("pair-issue-1", "user", "I hit an error.")
         await repo.append_message("pair-issue-1", "assistant", "Tell me what happened.")
 
-    asyncio.get_event_loop().run_until_complete(seed())
+    asyncio.run(seed())
 
     created = client.post(
         f"/exercises/{ex_id}/issue-reports",
@@ -150,7 +201,7 @@ def test_issue_report_rejects_other_students_session(client: TestClient):
         await repo.ensure_session("pair-alice-1", "pair_coder", user_id="alice")
         await repo.set_session_exercise("pair-alice-1", ex_id)
 
-    asyncio.get_event_loop().run_until_complete(seed())
+    asyncio.run(seed())
 
     resp = client.post(
         f"/exercises/{ex_id}/issue-reports",
@@ -159,6 +210,40 @@ def test_issue_report_rejects_other_students_session(client: TestClient):
     )
     assert resp.status_code == 404
     assert alice
+
+
+def test_issue_report_rejects_topic_uid_outside_exercise(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _make_ta(client, mgr)
+    user = _user_token(client)
+
+    resp = client.post(
+        f"/exercises/{ex_id}/issue-reports",
+        json={"title": "Wrong topic", "topic_uid": "pair-drill"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_issue_report_rejects_topic_uid_that_mismatches_session(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _make_ta(client, mgr)
+    user = _user_token(client)
+    repo = client.app.state.repo
+
+    async def seed() -> None:
+        await repo.ensure_session("office-topic-lists", "student", user_id="regular")
+        await repo.set_session_exercise("office-topic-lists", ex_id)
+        await repo.set_session_topic("office-topic-lists", "lists")
+
+    asyncio.run(seed())
+
+    resp = client.post(
+        f"/exercises/{ex_id}/issue-reports",
+        json={"title": "Wrong topic", "conv_id": "office-topic-lists", "topic_uid": "tuples"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 422
 
 
 def test_issue_report_requires_student_auth_and_manager_auth(client: TestClient):

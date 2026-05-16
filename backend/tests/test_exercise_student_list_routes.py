@@ -208,6 +208,41 @@ def test_student_state_rejects_duplicate_display_names_per_kind(client: TestClie
     assert resp.status_code == 204
 
 
+def test_student_state_sets_individual_ta_topic_status(client: TestClient):
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    ta_id = _make_ta(client, mgr, refs, title="Office Hours", topic_uids=["lists", "tuples"])
+    user = _user_token(client)
+
+    resp = client.patch(
+        f"/exercises/{ta_id}/student-state",
+        json={"topic_uid": "tuples", "status": "finished"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 204
+
+    item = client.get(
+        "/exercises/student-list?kind=ta_office_hours",
+        headers={"Authorization": f"Bearer {user}"},
+    ).json()["active"][0]
+    assert item["state"] == "in_progress"
+    assert item["topic_states"] == [{"topic_uid": "tuples", "status": "finished"}]
+
+
+def test_student_state_rejects_unknown_ta_topic_status(client: TestClient):
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    ta_id = _make_ta(client, mgr, refs, title="Office Hours", topic_uids=["lists"])
+    user = _user_token(client)
+
+    resp = client.patch(
+        f"/exercises/{ta_id}/student-state",
+        json={"topic_uid": "pair-drill", "status": "finished"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 422
+
+
 def test_student_list_uses_display_title_for_active_sort(client: TestClient):
     mgr = _manager_token(client)
     bravo = _make_pair(client, mgr, title="Bravo")

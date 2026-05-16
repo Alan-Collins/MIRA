@@ -4,12 +4,24 @@ import userEvent from '@testing-library/user-event';
 
 const mockNavigate = vi.fn();
 vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
+vi.mock('../lib/auth', () => ({ getToken: () => 'test-token' }));
 
 const mockGetOrCreate = vi.fn(() => 'office_hours_1_0-testid');
 vi.mock('../lib/convId', () => ({
   getOrCreateConvIdForPersona: (exerciseId: number, topicIndex: number, updatedAt: string) =>
     mockGetOrCreate(exerciseId, topicIndex, updatedAt),
 }));
+
+const mockFetch = vi.fn();
+vi.stubGlobal('fetch', mockFetch);
+
+function makeResponse(body: unknown, ok = true): Promise<Response> {
+  return Promise.resolve({
+    ok,
+    status: ok ? 200 : 500,
+    json: () => Promise.resolve(body),
+  } as Response);
+}
 
 const EXERCISE = {
   id: 1, kind: 'ta_office_hours', title: 'Intro Python',
@@ -34,6 +46,7 @@ describe('PersonaSelectView — renders personas', () => {
     mockNavigate.mockReset();
     mockGetOrCreate.mockReset();
     mockGetOrCreate.mockReturnValue('office_hours_1_0-testid');
+    mockFetch.mockReset();
   });
 
   it('renders one card per topic/persona pair', async () => {
@@ -66,6 +79,7 @@ describe('PersonaSelectView — navigation', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
     mockGetOrCreate.mockReset();
+    mockFetch.mockReset();
   });
 
   it('clicking first persona navigates to ta-office-hours with topicIndex 0', async () => {
@@ -112,6 +126,7 @@ describe('PersonaSelectView — topic progress labels', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
     mockGetOrCreate.mockReset();
+    mockFetch.mockReset();
   });
 
   it('defaults each topic to Not Started when topic_states is missing', async () => {
@@ -134,5 +149,61 @@ describe('PersonaSelectView — topic progress labels', () => {
     expect(screen.getByText('Finished')).toBeInTheDocument();
     expect(screen.getByText('Finished')).toHaveClass('badge--finished');
     expect(screen.getByText('Not Started')).toBeInTheDocument();
+  });
+});
+
+describe('PersonaSelectView — topic actions', () => {
+  beforeEach(() => {
+    mockNavigate.mockReset();
+    mockGetOrCreate.mockReset();
+    mockFetch.mockReset();
+  });
+
+  it('sets status for an individual topic from the card menu', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    await renderView();
+
+    await user.click(screen.getByRole('button', { name: /open menu for kai/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^set status$/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^finished$/i }));
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/exercises/1/student-state',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ topic_uid: 'lists', status: 'finished' }),
+      }),
+    );
+    expect(screen.getByText('Finished')).toBeInTheDocument();
+  });
+
+  it('reports a problem for an individual topic with the topic fixed', async () => {
+    const user = userEvent.setup();
+    await renderView();
+
+    await user.click(screen.getByRole('button', { name: /open menu for kai/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^report a problem$/i }));
+
+    const topicField = screen.getByLabelText(/topic/i);
+    expect(topicField).toBeDisabled();
+    expect(topicField).toHaveValue('Can you explain lists?');
+    expect(screen.queryByRole('combobox', { name: /topic/i })).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/title/i), 'Bad topic prompt');
+    await user.type(screen.getByLabelText(/description/i), 'This topic was unclear.');
+    mockFetch.mockReturnValueOnce(makeResponse({ id: 10 }));
+    await user.click(screen.getByRole('button', { name: /^send$/i }));
+
+    const call = mockFetch.mock.calls.find(
+      (args) => (args[0] as string).includes('/exercises/1/issue-reports'),
+    );
+    expect(call).toBeDefined();
+    expect((call![1] as RequestInit).method).toBe('POST');
+    expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+      title: 'Bad topic prompt',
+      description: 'This topic was unclear.',
+      topic_uid: 'lists',
+    });
   });
 });

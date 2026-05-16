@@ -432,6 +432,24 @@ describe('ExerciseListView — card actions', () => {
       });
     });
   });
+
+  it('does not show a topic picker for pair coding reports even if stale topic data exists', async () => {
+    const user = userEvent.setup();
+    const pairEx = {
+      ...EX_1,
+      kind: 'pair_coding',
+      mode: 'driver',
+      ta_topics: [{ uid: 'stale-topic', question: 'Stale Pair Drill Topic' }],
+    };
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(pairEx)], archived: [] }));
+    await renderView('pair_coding');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^report a problem$/i }));
+
+    expect(screen.queryByRole('combobox', { name: /topic/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('Stale Pair Drill Topic')).not.toBeInTheDocument();
+  });
 });
 
 describe('ExerciseListView — Unarchive flow', () => {

@@ -11,7 +11,7 @@ type Exercise = {
   title: string;
   description: string | null;
   topics: string | null;
-  ta_topics?: Array<{ uid: string; question: string }>;
+  ta_topics?: TaTopic[];
   persona_names: string | null;
   created_at: string;
   updated_at: string;
@@ -23,6 +23,7 @@ type Exercise = {
 
 type ProgressState = 'not_started' | 'in_progress' | 'finished';
 type TopicState = { topic_uid: string; status: ProgressState };
+type TaTopic = { uid: string; question: string };
 
 type ListItem = {
   exercise: Exercise;
@@ -65,6 +66,16 @@ function displayTitle(item: ListItem): string {
 
 function safeFilename(value: string): string {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'transcript';
+}
+
+function reportTopicsForExercise(exercise: Exercise): TaTopic[] {
+  if (exercise.kind !== 'ta_office_hours') return [];
+  const seen = new Set<string>();
+  return (exercise.ta_topics ?? []).filter((topic): topic is TaTopic => {
+    if (!topic.uid || !topic.question || seen.has(topic.uid)) return false;
+    seen.add(topic.uid);
+    return true;
+  });
 }
 
 export function ExerciseListView({ kind }: Props) {
@@ -197,7 +208,9 @@ export function ExerciseListView({ kind }: Props) {
     if (!token) return;
     const body: Record<string, string> = { title: reportTitle.trim() };
     if (reportDescription.trim()) body.description = reportDescription.trim();
-    if (reportTopicUid) body.topic_uid = reportTopicUid;
+    if (reportTopicsForExercise(reportTarget.exercise).some((topic) => topic.uid === reportTopicUid)) {
+      body.topic_uid = reportTopicUid;
+    }
     const resp = await fetch(`/exercises/${reportTarget.exercise.id}/issue-reports`, {
       method: 'POST',
       headers: {
@@ -264,6 +277,7 @@ export function ExerciseListView({ kind }: Props) {
   const label = kind === 'ta_office_hours' ? 'TA Office Hours' : 'Pair Coding';
   const activeItems = data?.active ?? [];
   const archivedItems = data?.archived ?? [];
+  const reportTopics = reportTarget ? reportTopicsForExercise(reportTarget.exercise) : [];
 
   return (
     <div className="exercise-list-view">
@@ -421,7 +435,7 @@ export function ExerciseListView({ kind }: Props) {
                 required
               />
             </label>
-            {(reportTarget.exercise.ta_topics?.length ?? 0) > 0 && (
+            {reportTopics.length > 0 && (
               <label className="form-field">
                 <span>Topic</span>
                 <select
@@ -429,7 +443,7 @@ export function ExerciseListView({ kind }: Props) {
                   onChange={(e) => setReportTopicUid(e.target.value)}
                 >
                   <option value="">General exercise</option>
-                  {reportTarget.exercise.ta_topics?.map((topic) => (
+                  {reportTopics.map((topic) => (
                     <option key={topic.uid} value={topic.uid}>
                       {topic.question}
                     </option>
