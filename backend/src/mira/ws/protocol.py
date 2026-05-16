@@ -61,6 +61,7 @@ class ArchiveSession(BaseModel):
 class EndSession(BaseModel):
     type: Literal["end_session"] = "end_session"
     conv_id: str
+    status: Literal["in_progress", "finished"] = "finished"
 
 
 ClientMessage = Annotated[

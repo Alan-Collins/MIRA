@@ -17,6 +17,7 @@ from mira.ws.protocol import (
     CodePayload,
     CodeUpdate,
     DiffUpdate,
+    EndSession,
     HistoryMessage,
     HistorySnapshot,
     JoinMessage,
@@ -35,6 +36,8 @@ from mira.ws.protocol import (
         JoinMessage(conv_id="mentor-x", is_popup=True, parent_conv_id="office_hours-a"),
         ClientChatMessage(conv_id="office_hours-a", content="hi"),
         ChatCleared(conv_id="office_hours-a"),
+        EndSession(conv_id="office_hours-a"),
+        EndSession(conv_id="office_hours-a", status="in_progress"),
     ],
 )
 def test_client_messages_round_trip(model) -> None:
@@ -73,6 +76,25 @@ def test_server_messages_round_trip(model) -> None:
 def test_unknown_client_type_rejected() -> None:
     with pytest.raises(ValidationError):
         CLIENT_MESSAGE.validate_python({"type": "nope", "conv_id": "x"})
+
+
+def test_end_session_defaults_to_finished_status() -> None:
+    parsed = CLIENT_MESSAGE.validate_python(
+        {"type": "end_session", "conv_id": "office_hours-a"}
+    )
+    assert isinstance(parsed, EndSession)
+    assert parsed.status == "finished"
+
+
+def test_end_session_rejects_unknown_status() -> None:
+    with pytest.raises(ValidationError):
+        CLIENT_MESSAGE.validate_python(
+            {
+                "type": "end_session",
+                "conv_id": "office_hours-a",
+                "status": "not_started",
+            }
+        )
 
 
 def test_code_update_requires_language() -> None:

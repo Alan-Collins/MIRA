@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 if TYPE_CHECKING:
@@ -975,11 +975,17 @@ class ChatService:
             user_id, exercise.id, status=status, topic_uid=topic_uid
         )
 
-    async def on_end_session(self, conv_id: str, user_id: str | None = None) -> None:
-        """Mark the current (user, exercise, topic) as finished."""
+    async def on_end_session(
+        self,
+        conv_id: str,
+        user_id: str | None = None,
+        *,
+        status: Literal["in_progress", "finished"] = "finished",
+    ) -> None:
+        """Mark the current (user, exercise, topic) with the selected leave status."""
         if not await self._require_owner(conv_id, user_id):
             return
-        await self._record_progress(conv_id, user_id, "finished")
+        await self._record_progress(conv_id, user_id, status)
 
     async def on_chat_cleared(self, *, conv_id: str, user_id: str | None = None) -> None:
         if not await self._require_owner(conv_id, user_id):

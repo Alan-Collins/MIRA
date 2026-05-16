@@ -161,6 +161,32 @@ async def test_end_session_dispatch_uses_create_task() -> None:
         mock_create_task.call_args.args[0].close()
 
 
+async def test_end_session_dispatch_forwards_requested_status() -> None:
+    """EndSession dispatch passes the modal choice through to ChatService."""
+    chat = MagicMock()
+    chat.maybe_run_pipeline = AsyncMock()
+    chat.on_end_session = AsyncMock()
+    handler = WSHandler(chat_service=chat, conn_manager=ConnectionManager())
+    ws = FakeWS(summarizer=MockSummarizer())
+
+    with patch("asyncio.create_task") as mock_create_task:
+        mock_create_task.return_value = MagicMock()
+        await handler.dispatch(
+            ws,
+            {
+                "type": "end_session",
+                "conv_id": "office_hours-abc",
+                "status": "in_progress",
+            },
+            user_id="alice",
+        )
+
+        chat.on_end_session.assert_awaited_once_with(
+            "office_hours-abc", user_id="alice", status="in_progress"
+        )
+        mock_create_task.call_args.args[0].close()
+
+
 # ---------------------------------------------------------------------------
 # Test 2 — Pipeline not triggered for short sessions
 # ---------------------------------------------------------------------------

@@ -138,7 +138,9 @@ class WSHandler:
                     numeric_user_id=numeric_user_id,
                 )
             )
-            await self._chat.on_end_session(msg.conv_id, user_id=user_id)
+            await self._chat.on_end_session(
+                msg.conv_id, user_id=user_id, status=msg.status
+            )
             return None
 
         logger.warning("unexpected client message type: %r", msg)

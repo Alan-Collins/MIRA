@@ -351,9 +351,17 @@ describe('MainView — Leave Session', () => {
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
     await renderMainView({ exercise: undefined });
+    mockSend.mockClear();
     await user.click(screen.getByRole('button', { name: /leave session/i }));
     await user.click(screen.getByRole('button', { name: /still in progress/i }));
     window.removeEventListener('mira:navigate', listener);
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'end_session',
+        conv_id: 'office_hours-test-id',
+        status: 'in_progress',
+      })
+    );
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('user-home');
   });
@@ -376,9 +384,17 @@ describe('MainView — Leave Session', () => {
     const { MainView } = await import('./MainView');
     render(<MainView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicIndex: 0, exercise }} />);
     await waitFor(() => screen.getByRole('textbox'));
+    mockSend.mockClear();
     await user.click(screen.getByRole('button', { name: /leave session/i }));
     await user.click(screen.getByRole('button', { name: /still in progress/i }));
     window.removeEventListener('mira:navigate', listener);
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'end_session',
+        conv_id: 'office_hours-route-id',
+        status: 'in_progress',
+      })
+    );
     expect(events).toHaveLength(1);
     expect(events[0].detail.route).toBe('persona-select');
     expect(events[0].detail.state.exercise).toEqual(exercise);
@@ -635,7 +651,11 @@ describe("MainView — I'm finished button", () => {
     await user.click(screen.getByRole('button', { name: /leave session/i }));
     await user.click(screen.getByRole('button', { name: /I'm finished/i }));
     expect(mockSend).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'end_session', conv_id: 'office_hours-test-id' })
+      expect.objectContaining({
+        type: 'end_session',
+        conv_id: 'office_hours-test-id',
+        status: 'finished',
+      })
     );
   });
 

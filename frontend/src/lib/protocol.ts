@@ -45,6 +45,7 @@ export type ArchiveSession = {
 export type EndSession = {
   type: 'end_session';
   conv_id: string;
+  status?: 'in_progress' | 'finished';
 };
 
 export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared | RunCodeRequest | ArchiveSession | EndSession;

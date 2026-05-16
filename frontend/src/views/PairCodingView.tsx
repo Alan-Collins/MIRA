@@ -268,6 +268,18 @@ export function PairCodingView({ routeState }: Props) {
     setSelectedMsgTs(ts);
   }, [msgCodeMap]);
 
+  const navigateToExerciseList = () => navigate('exercise-list', { kind: 'pair_coding' });
+
+  const handleLeaveInProgress = () => {
+    send({ type: 'end_session', conv_id: convId, status: 'in_progress' });
+    navigateToExerciseList();
+  };
+
+  const handleFinishExercise = () => {
+    send({ type: 'end_session', conv_id: convId, status: 'finished' });
+    navigateToExerciseList();
+  };
+
   const openMentor = async () => {
     const supConvId = await getOrCreateMentorConvIdForParent(convId);
     const url = `${location.pathname}?popup=1&conv=${supConvId}&parent=${convId}`;
@@ -316,8 +328,8 @@ export function PairCodingView({ routeState }: Props) {
         logoLabel="MIRA"
         logoSuffix="- Mentored Interactive Roleplay Assistant"
         status={status}
-        onLeave={() => navigate('exercise-list', { kind: 'pair_coding' })}
-        onEnd={() => { send({ type: 'end_session', conv_id: convId }); navigate('exercise-list', { kind: 'pair_coding' }); }}
+        onLeave={handleLeaveInProgress}
+        onEnd={handleFinishExercise}
       >
         {description && (
           <Tooltip text="View a description of this exercise." placement="below">

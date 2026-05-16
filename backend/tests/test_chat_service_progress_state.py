@@ -279,6 +279,26 @@ async def test_end_session_in_pair_coding_sets_parent_finished():
     assert ("alice", 5, "", "finished") in state.calls
 
 
+async def test_end_session_can_change_finished_back_to_in_progress():
+    ex = _pair_exercise(exercise_id=5)
+    state = FakeStateRepo()
+    service, _, ws, _ = _make_service(
+        state_repo=state, exercise_repo=FakeExerciseRepo({5: ex})
+    )
+    await service.on_join(
+        conv_id="pair-a", is_popup=False, parent_conv_id=None,
+        user_id="alice", ws=ws, exercise_id=5, topic_index=None, mode="driver",
+    )
+
+    await service.on_end_session(conv_id="pair-a", user_id="alice", status="finished")
+    await service.on_end_session(conv_id="pair-a", user_id="alice", status="in_progress")
+
+    assert state.calls[-2:] == [
+        ("alice", 5, "", "finished"),
+        ("alice", 5, "", "in_progress"),
+    ]
+
+
 async def test_end_session_without_exercise_context_is_noop():
     state = FakeStateRepo()
     service, _, ws, _ = _make_service(state_repo=state)
