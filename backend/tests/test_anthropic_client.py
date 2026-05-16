@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import anthropic
+import httpx
 import pytest
 
 from mira.llm.anthropic_client import AnthropicClient, MaxTokensExceededError
@@ -243,3 +245,44 @@ async def test_complete_logs_call_with_label(caplog):
         await client.complete(system="sys", messages=[], user_id=42, label="test_label")
 
     assert any("test_label" in r.message for r in caplog.records)
+
+
+async def test_complete_logs_anthropic_status_error_context(client, caplog):
+    svc, mock_api = client
+    response = httpx.Response(
+        500,
+        json={
+            "type": "error",
+            "error": {"type": "api_error", "message": "Internal server error"},
+            "request_id": "req_test_123",
+        },
+        request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"),
+    )
+    mock_api.messages.create.side_effect = anthropic.InternalServerError(
+        "Error code: 500",
+        response=response,
+        body=response.json(),
+    )
+
+    with caplog.at_level(logging.ERROR, logger="mira.llm.anthropic_client"):
+        with pytest.raises(anthropic.InternalServerError):
+            await svc.complete(
+                system="sys",
+                messages=[{"role": "user", "content": "hello"}],
+                cache=True,
+                user_id=42,
+                label="student",
+            )
+
+    message = next(
+        r.message for r in caplog.records
+        if "Anthropic API request failed" in r.message
+    )
+    assert "status=500" in message
+    assert "request_id=req_test_123" in message
+    assert "error_type=api_error" in message
+    assert "error_message=Internal server error" in message
+    assert "label=student" in message
+    assert "user_id=42" in message
+    assert "cache=True" in message
+    assert "messages=1" in message

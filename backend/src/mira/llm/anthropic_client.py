@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from anthropic import AsyncAnthropic
+from anthropic import APIError, AsyncAnthropic
 
 if TYPE_CHECKING:
     from ..storage.config_repository import ConfigRepository
@@ -20,6 +20,37 @@ MAX_TOOL_ITERATIONS_DEFAULT = 20
 # High enough to prevent truncation in practice across haiku/sonnet/opus models.
 # Responses must never be truncated mid-token when using structured JSON output.
 DEFAULT_MAX_TOKENS = 8096
+
+
+def _content_char_count(content: object) -> int:
+    if isinstance(content, str):
+        return len(content)
+    if isinstance(content, list):
+        return sum(_content_char_count(item) for item in content)
+    if isinstance(content, dict):
+        if "text" in content:
+            return _content_char_count(content["text"])
+        if "content" in content:
+            return _content_char_count(content["content"])
+    return 0
+
+
+def _messages_char_count(messages: list[dict]) -> int:
+    return sum(_content_char_count(message.get("content")) for message in messages)
+
+
+def _system_char_count(system: str | list[dict]) -> int:
+    return _content_char_count(system)
+
+
+def _error_body_field(exc: APIError, key: str) -> object | None:
+    body = getattr(exc, "body", None)
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    if not isinstance(error, dict):
+        return None
+    return error.get(key)
 
 
 class DailyCapExceededError(Exception):
@@ -56,6 +87,52 @@ class AnthropicClient:
         self._max_tokens = max_tokens
         self._config_repo = config_repo
         self._usage_repo = usage_repo
+
+    def _log_api_error(
+        self,
+        exc: APIError,
+        *,
+        operation: str,
+        model: str,
+        max_tokens: int,
+        system: str | list[dict],
+        messages: list[dict],
+        output_config: dict | None,
+        cache: bool,
+        user_id: int | None,
+        label: str,
+        tools_count: int | None = None,
+        iteration: int | None = None,
+    ) -> None:
+        body = getattr(exc, "body", None)
+        request_id = None
+        if isinstance(body, dict):
+            request_id = body.get("request_id")
+        status = getattr(exc, "status_code", None)
+        error_type = _error_body_field(exc, "type") or getattr(exc, "type", None)
+        error_message = _error_body_field(exc, "message")
+        logger.error(
+            "Anthropic API request failed operation=%s label=%s user_id=%s "
+            "model=%s status=%s request_id=%s error_type=%s error_message=%s "
+            "cache=%s output_config=%s max_tokens=%d messages=%d message_chars=%d "
+            "system_chars=%d tools=%s iteration=%s",
+            operation,
+            label or "(unlabeled)",
+            user_id,
+            model,
+            status,
+            request_id,
+            error_type,
+            error_message,
+            cache,
+            output_config is not None,
+            max_tokens,
+            len(messages),
+            _messages_char_count(messages),
+            _system_char_count(system),
+            tools_count,
+            iteration,
+        )
 
     # ---- Config helpers ----------------------------------------------------
 
@@ -141,13 +218,30 @@ class AnthropicClient:
         if cache:
             kwargs["cache_control"] = {"type": "ephemeral"}
 
-        response = await self._client.messages.create(
-            model=model or self._model,
-            max_tokens=max_tokens or self._max_tokens,
-            system=system,
-            messages=messages,
-            **kwargs,
-        )
+        resolved_model = model or self._model
+        resolved_max_tokens = max_tokens or self._max_tokens
+        try:
+            response = await self._client.messages.create(
+                model=resolved_model,
+                max_tokens=resolved_max_tokens,
+                system=system,
+                messages=messages,
+                **kwargs,
+            )
+        except APIError as exc:
+            self._log_api_error(
+                exc,
+                operation="complete",
+                model=resolved_model,
+                max_tokens=resolved_max_tokens,
+                system=system,
+                messages=messages,
+                output_config=output_config,
+                cache=cache,
+                user_id=user_id,
+                label=label,
+            )
+            raise
 
         await self._record_usage(user_id, response, label)
 
@@ -194,14 +288,33 @@ class AnthropicClient:
                 logger.warning("tool-use loop cap reached (%d iterations)", max_iterations)
                 return (last_text or "") + "\n\n[Response truncated: tool-use loop safety limit reached]"
 
-            response = await self._client.messages.create(
-                model=model or self._model,
-                max_tokens=max_tokens or self._max_tokens,
-                system=system,
-                messages=msgs,
-                tools=tools,
-                **kwargs,
-            )
+            resolved_model = model or self._model
+            resolved_max_tokens = max_tokens or self._max_tokens
+            try:
+                response = await self._client.messages.create(
+                    model=resolved_model,
+                    max_tokens=resolved_max_tokens,
+                    system=system,
+                    messages=msgs,
+                    tools=tools,
+                    **kwargs,
+                )
+            except APIError as exc:
+                self._log_api_error(
+                    exc,
+                    operation="complete_with_tools",
+                    model=resolved_model,
+                    max_tokens=resolved_max_tokens,
+                    system=system,
+                    messages=msgs,
+                    output_config=output_config,
+                    cache=cache,
+                    user_id=user_id,
+                    label=label,
+                    tools_count=len(tools),
+                    iteration=iterations,
+                )
+                raise
 
             await self._record_usage(user_id, response, label)
 
