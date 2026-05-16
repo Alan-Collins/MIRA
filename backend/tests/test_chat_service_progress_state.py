@@ -115,9 +115,6 @@ class FakeExerciseRepo:
     async def get(self, exercise_id: int) -> Exercise | None:
         return self._exercises.get(exercise_id)
 
-    async def get_active(self, kind: str) -> Exercise | None:
-        return None
-
 
 class FakeStateRepo:
     """Records calls into the (would-be) UserExerciseStateRepository."""

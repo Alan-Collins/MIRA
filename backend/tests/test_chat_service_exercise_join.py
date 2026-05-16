@@ -94,15 +94,10 @@ class FakeExerciseRepo:
     def __init__(self, exercises: dict[int, Exercise]) -> None:
         self._exercises = exercises
         self.get_calls: list[int] = []
-        self.get_active_calls: list[str] = []
 
     async def get(self, exercise_id: int) -> Exercise | None:
         self.get_calls.append(exercise_id)
         return self._exercises.get(exercise_id)
-
-    async def get_active(self, kind: str) -> Exercise | None:
-        self.get_active_calls.append(kind)
-        return None
 
 
 class FakeWS:
@@ -139,7 +134,7 @@ def _make_service(
 
 
 async def test_on_join_uses_exercise_id_from_join_message():
-    """When exercise_id is given, get() is called rather than get_active()."""
+    """When exercise_id is given, the matching exercise is cached."""
     ex = _ta_exercise(exercise_id=42)
     exercise_repo = FakeExerciseRepo({42: ex})
     service, _, ws, _ = _make_service(exercise_repo)
@@ -156,7 +151,6 @@ async def test_on_join_uses_exercise_id_from_join_message():
     )
 
     assert 42 in exercise_repo.get_calls
-    assert "ta_office_hours" not in exercise_repo.get_active_calls
     assert service._session_exercise["office_hours-abc"] is ex
 
 

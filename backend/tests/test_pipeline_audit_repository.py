@@ -61,7 +61,7 @@ async def test_pipeline_audit_logs_persist_debug_fields(repo: PipelineAuditRepos
 
 async def test_list_logs_filters_by_pipeline_name(repo: PipelineAuditRepository) -> None:
     await repo.create_log(audit_uid="aud-a", pipeline_name="summarizer", status="succeeded")
-    await repo.create_log(audit_uid="aud-b", pipeline_name="profile_screener", status="succeeded")
+    await repo.create_log(audit_uid="aud-b", pipeline_name="other_pipeline", status="succeeded")
 
     logs = await repo.list_logs(pipeline_name="summarizer")
 

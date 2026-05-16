@@ -13,7 +13,6 @@ type Exercise = {
   topics: string | null;
   ta_topics?: Array<{ uid: string; question: string }>;
   persona_names: string | null;
-  is_active: boolean;
   created_at: string;
   updated_at: string;
   mode: string | null;

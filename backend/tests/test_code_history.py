@@ -80,9 +80,6 @@ class FakeExerciseRepo:
     def __init__(self, exercise: Exercise | None) -> None:
         self._exercise = exercise
 
-    async def get_active(self, kind: str) -> Exercise | None:
-        return self._exercise if kind == "pair_coding" else None
-
 
 class FakeWS:
     def __init__(self) -> None:
