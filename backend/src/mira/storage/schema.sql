@@ -468,6 +468,21 @@ CREATE INDEX IF NOT EXISTS idx_issue_reports_read_at
 CREATE INDEX IF NOT EXISTS idx_issue_reports_user_id
     ON issue_reports(user_id);
 
+CREATE TABLE IF NOT EXISTS user_shared_exercises (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id          TEXT NOT NULL,
+    exercise_id      INTEGER NOT NULL,
+    topic_uid        TEXT,
+    conv_id          TEXT,
+    shared_at        TEXT NOT NULL,
+    consumed_at      TEXT,
+    consumed_conv_id TEXT,
+    FOREIGN KEY (exercise_id) REFERENCES exercises(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_shared_exercises_user_pending
+    ON user_shared_exercises(user_id, consumed_at);
+
 CREATE TABLE IF NOT EXISTS llm_usage (
     user_id               INTEGER NOT NULL REFERENCES users(id),
     date                  TEXT NOT NULL,

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ServerMessage } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
-import { getMentorStandaloneConvId, freshMentorStandaloneConvId } from '../lib/convId';
-import { getToken, getUsername } from '../lib/auth';
+import { freshMentorStandaloneConvId } from '../lib/convId';
+import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
 import { ChatPanel } from '../components/chat/ChatPanel';
@@ -20,6 +20,7 @@ export function MentorStandaloneView() {
   const [nextIndex, setNextIndex] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [pipelineRunning, setPipelineRunning] = useState(false);
+  const [pendingShareCount, setPendingShareCount] = useState(0);
 
   const history = useChatHistory({ peerLabel: 'Mentor' });
 
@@ -57,6 +58,22 @@ export function MentorStandaloneView() {
         setPipelineRunning(data.is_running);
       } catch {
         // On error, default to not blocking
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return;
+    (async () => {
+      try {
+        const r = await fetch(`${API_BASE}/mentor/pending-shares`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data: { count?: number } = await r.json();
+        setPendingShareCount(data.count ?? 0);
+      } catch {
+        setPendingShareCount(0);
       }
     })();
   }, []);
@@ -131,6 +148,28 @@ export function MentorStandaloneView() {
       { conv_id: newId, title: null, created_at: new Date().toISOString(), last_message_at: null },
       ...prev,
     ]);
+  }
+
+  async function handleStartSharedDiscussion() {
+    const token = getToken();
+    if (!token) return;
+    try {
+      const resp = await fetch(`${API_BASE}/mentor/start-shared-discussion`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!resp.ok) return;
+      const data: { conv_id: string } = await resp.json();
+      history.clear();
+      setActiveConvId(data.conv_id);
+      setPendingShareCount(0);
+      setConversations((prev) => [
+        { conv_id: data.conv_id, title: null, created_at: new Date().toISOString(), last_message_at: null },
+        ...prev.filter((conv) => conv.conv_id !== data.conv_id),
+      ]);
+    } catch {
+      // Keep the splash unchanged on failure.
+    }
   }
 
   async function handleRename(convId: string, title: string) {
@@ -231,6 +270,13 @@ export function MentorStandaloneView() {
           <div className="mentor-standalone-splash">
             <h2>Mentor Chat</h2>
             <p>Chat with your AI mentor to review your progress, ask questions, or get a custom practice exercise.</p>
+            {pendingShareCount > 0 && (
+              <button className="btn-secondary" onClick={handleStartSharedDiscussion}>
+                {pendingShareCount === 1
+                  ? 'Discuss shared exercise'
+                  : `Discuss ${pendingShareCount} shared exercises`}
+              </button>
+            )}
             {pipelineRunning ? (
               <Tooltip text="Mentor is still reviewing your last exercise. Check back in a few minutes.">
                 <button className="btn-primary" disabled>

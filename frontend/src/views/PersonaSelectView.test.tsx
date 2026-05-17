@@ -262,4 +262,42 @@ describe('PersonaSelectView — topic actions', () => {
     expect(mockFreshForPersona).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  it('shares a topic with mentor including topic_uid and stored conv_id', async () => {
+    const user = userEvent.setup();
+    await renderView();
+
+    await user.click(screen.getByRole('button', { name: /open menu for kai/i }));
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    await user.click(screen.getByRole('menuitem', { name: /^share with my mentor$/i }));
+
+    const call = mockFetch.mock.calls.find(
+      (args) => (args[0] as string).includes('/exercises/1/share-with-mentor'),
+    );
+    expect(call).toBeDefined();
+    expect((call![1] as RequestInit).method).toBe('POST');
+    expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+      topic_uid: 'lists',
+      conv_id: 'office_hours_1_0-current',
+    });
+    expect(screen.getByText(/shared.*open mentor chat/i)).toBeInTheDocument();
+  });
+
+  it('shares a topic without conv_id when no stored conversation exists', async () => {
+    const user = userEvent.setup();
+    mockPeekForPersona.mockReturnValue(null);
+    await renderView();
+
+    await user.click(screen.getByRole('button', { name: /open menu for kai/i }));
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    await user.click(screen.getByRole('menuitem', { name: /^share with my mentor$/i }));
+
+    const call = mockFetch.mock.calls.find(
+      (args) => (args[0] as string).includes('/exercises/1/share-with-mentor'),
+    );
+    expect(call).toBeDefined();
+    expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+      topic_uid: 'lists',
+    });
+  });
 });

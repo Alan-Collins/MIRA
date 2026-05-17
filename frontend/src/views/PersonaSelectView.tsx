@@ -25,6 +25,8 @@ type Props = {
   exercise: Exercise;
 };
 
+type ShareNotice = { kind: 'info' | 'error'; text: string };
+
 const STATE_LABELS: Record<TopicState['status'], string> = {
   not_started: 'Not Started',
   in_progress: 'In Progress',
@@ -39,6 +41,7 @@ export function PersonaSelectView({ exercise }: Props) {
   const [reportDescription, setReportDescription] = useState('');
   const [reportError, setReportError] = useState<string | null>(null);
   const [restartTopic, setRestartTopic] = useState<{ topic: TaTopic; topicIndex: number } | null>(null);
+  const [shareNotice, setShareNotice] = useState<ShareNotice | null>(null);
   const names = exercise.persona_names
     ? exercise.persona_names.split('\n').map((n) => n.trim()).filter(Boolean)
     : [];
@@ -106,6 +109,36 @@ export function PersonaSelectView({ exercise }: Props) {
     setReportTopic(null);
   }
 
+  function showShareNotice(notice: ShareNotice) {
+    setShareNotice(notice);
+    window.setTimeout(() => setShareNotice(null), 4000);
+  }
+
+  async function shareWithMentor(topic: TaTopic, topicIndex: number) {
+    const token = getToken();
+    if (!token) return;
+    const body: Record<string, string> = { topic_uid: topic.uid };
+    const convId = peekConvIdForPersona(exercise.id, topicIndex, exercise.updated_at);
+    if (convId) body.conv_id = convId;
+    try {
+      const resp = await fetch(`/exercises/${exercise.id}/share-with-mentor`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      });
+      if (!resp.ok) {
+        showShareNotice({ kind: 'error', text: 'Could not share with your mentor.' });
+        return;
+      }
+      showShareNotice({ kind: 'info', text: 'Shared — open mentor chat to discuss.' });
+    } catch {
+      showShareNotice({ kind: 'error', text: 'Could not share with your mentor.' });
+    }
+  }
+
   function requestRestart(topic: TaTopic, topicIndex: number) {
     setRestartTopic({ topic, topicIndex });
   }
@@ -140,11 +173,12 @@ export function PersonaSelectView({ exercise }: Props) {
           { label: 'Finished', onClick: () => { void setTopicStatus(topic, 'finished'); } },
         ],
       },
-      { label: 'Report a Problem', onClick: () => requestReport(topic) },
     ];
     if (exercise.allow_student_reset !== false) {
-      items.splice(1, 0, { label: 'Restart Conversation', onClick: () => requestRestart(topic, topicIndex) });
+      items.push({ label: 'Restart Conversation', onClick: () => requestRestart(topic, topicIndex) });
     }
+    items.push({ label: 'Share with my mentor', onClick: () => { void shareWithMentor(topic, topicIndex); } });
+    items.push({ label: 'Report a Problem', onClick: () => requestReport(topic) });
     return items;
   }
 
@@ -160,6 +194,9 @@ export function PersonaSelectView({ exercise }: Props) {
         <h2>{exercise.title}</h2>
       </header>
       <main className="persona-select-view__main">
+        {shareNotice && (
+          <p className={`alert alert--${shareNotice.kind}`}>{shareNotice.text}</p>
+        )}
         <div className="card-grid">
           {topics.map((topic, i) => {
             const status = stateByUid.get(topic.uid) ?? 'not_started';

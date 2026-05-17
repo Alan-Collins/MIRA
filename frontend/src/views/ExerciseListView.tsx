@@ -44,6 +44,8 @@ type StudentListResponse = {
   archived: ListItem[];
 };
 
+type ShareNotice = { kind: 'info' | 'error'; text: string };
+
 type Props = {
   kind: 'ta_office_hours' | 'pair_coding';
 };
@@ -92,6 +94,7 @@ export function ExerciseListView({ kind }: Props) {
   const [reportDescription, setReportDescription] = useState('');
   const [reportTopicUid, setReportTopicUid] = useState('');
   const [reportError, setReportError] = useState<string | null>(null);
+  const [shareNotice, setShareNotice] = useState<ShareNotice | null>(null);
   const [archivedCollapsed, setArchivedCollapsed] = useState<boolean>(
     () => localStorage.getItem(archivedCollapsedKey(kind)) !== 'false',
   );
@@ -182,6 +185,39 @@ export function ExerciseListView({ kind }: Props) {
   async function setPinned(item: ListItem, pinned: boolean) {
     const resp = await patchStudentState(item, { pinned });
     if (resp?.ok) await refresh();
+  }
+
+  function showShareNotice(notice: ShareNotice) {
+    setShareNotice(notice);
+    window.setTimeout(() => setShareNotice(null), 4000);
+  }
+
+  async function shareWithMentor(item: ListItem) {
+    const token = getToken();
+    if (!token) return;
+    const body: Record<string, string> = {};
+    if (kind === 'pair_coding') {
+      const mode = (item.exercise.mode as string | null) ?? 'driver';
+      const convId = peekConvIdForPair(item.exercise.id, mode, item.exercise.updated_at);
+      if (convId) body.conv_id = convId;
+    }
+    try {
+      const resp = await fetch(`/exercises/${item.exercise.id}/share-with-mentor`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      });
+      if (!resp.ok) {
+        showShareNotice({ kind: 'error', text: 'Could not share with your mentor.' });
+        return;
+      }
+      showShareNotice({ kind: 'info', text: 'Shared — open mentor chat to discuss.' });
+    } catch {
+      showShareNotice({ kind: 'error', text: 'Could not share with your mentor.' });
+    }
   }
 
   async function downloadTranscript(item: ListItem) {
@@ -280,8 +316,14 @@ export function ExerciseListView({ kind }: Props) {
       archiveItem,
       { label: 'Report a Problem', onClick: () => requestReport(item) },
     ];
-    if (!archived && kind === 'pair_coding' && item.exercise.allow_student_reset !== false) {
-      items.splice(4, 0, { label: 'Restart Conversation', onClick: () => requestRestart(item) });
+    if (!archived && kind === 'pair_coding') {
+      const activeItems: CardMenuItem[] = [
+        { label: 'Share with my mentor', onClick: () => { void shareWithMentor(item); } },
+      ];
+      if (item.exercise.allow_student_reset !== false) {
+        activeItems.unshift({ label: 'Restart Conversation', onClick: () => requestRestart(item) });
+      }
+      items.splice(4, 0, ...activeItems);
     }
     return items;
   }
@@ -327,6 +369,9 @@ export function ExerciseListView({ kind }: Props) {
         <h2>{label}</h2>
       </header>
       <main className="exercise-list-view__main">
+        {shareNotice && (
+          <p className={`alert alert--${shareNotice.kind}`}>{shareNotice.text}</p>
+        )}
         {data === null && <p className="text-muted">Loading…</p>}
         {data !== null && activeItems.length === 0 && archivedItems.length === 0 && (
           <p className="text-muted">No exercises are currently active.</p>

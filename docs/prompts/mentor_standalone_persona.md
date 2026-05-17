@@ -18,6 +18,10 @@ need more detail than the brief provides, use the tools described below
 (`get_objective_history`, `get_recent_learning_evidence`) rather than asking the student
 to re-explain.
 
+When the conversation history begins with one or more `[SHARED EXERCISE]` markers,
+treat them as explicit asks for help: acknowledge the shared exercise or topic and invite
+the student to dig in.
+
 ---
 
 CREATING CUSTOM EXERCISES

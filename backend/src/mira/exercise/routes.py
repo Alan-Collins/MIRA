@@ -406,6 +406,10 @@ def _issue_report_repo(request: Request):
     return request.app.state.issue_report_repo
 
 
+def _shared_exercise_repo(request: Request):
+    return request.app.state.shared_exercise_repo
+
+
 def _course_repo(request: Request):
     return request.app.state.course_repo
 
@@ -504,6 +508,11 @@ class StudentIssueReportRequest(BaseModel):
 
 class StudentRestartRequest(BaseModel):
     conv_id: str
+
+
+class StudentShareWithMentorRequest(BaseModel):
+    topic_uid: Annotated[str | None, Field(max_length=120)] = None
+    conv_id: Annotated[str | None, Field(max_length=200)] = None
 
 
 @router.get("/student-list", response_model=StudentListResponse)
@@ -984,6 +993,25 @@ async def restart_student_conversation(
         )
     )
     await conv_repo.archive_session(body.conv_id, "student_restart")
+
+
+@router.post("/{exercise_id}/share-with-mentor", status_code=204)
+async def share_exercise_with_mentor(
+    exercise_id: int,
+    body: StudentShareWithMentorRequest,
+    request: Request,
+    user: User = Depends(require_auth),
+) -> None:
+    ex = await _resolve_student_archive_target(request, exercise_id, user.username)
+    topic_uid = body.topic_uid
+    if topic_uid:
+        topic_uid = _validate_ta_topic_uid(ex, topic_uid)
+    await _shared_exercise_repo(request).record_share(
+        user_id=user.username,
+        exercise_id=exercise_id,
+        topic_uid=topic_uid,
+        conv_id=body.conv_id,
+    )
 
 
 def _issue_report_payload(report) -> dict:

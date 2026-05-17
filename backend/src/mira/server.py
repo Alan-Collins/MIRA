@@ -41,6 +41,7 @@ from .manager.issue_routes import router as manager_issue_router
 from .manager.profile_service import ManagerProfileService
 from .manager.stats_routes import router as manager_stats_router
 from .manager.user_routes import router as manager_user_router
+from .mentor.routes import router as mentor_router
 from .orchestration.chat_service import ChatService
 from .personas.prompt_loader import PromptLoader
 from .personas.registry import build_default_registry
@@ -52,6 +53,7 @@ from .storage.manager_analytics_repository import ManagerAnalyticsRepository
 from .storage.issue_report_repository import IssueReportRepository
 from .storage.pipeline_audit_repository import PipelineAuditRepository
 from .storage.profile_repository import ProfileRepository
+from .storage.shared_exercise_repository import SharedExerciseRepository
 from .storage.sqlite import SqliteRepository
 from .storage.usage_repository import UsageRepository
 from .storage.user_exercise_state_repository import UserExerciseStateRepository
@@ -86,6 +88,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     profile_repo = ProfileRepository(repo._conn)
     manager_analytics_repo = ManagerAnalyticsRepository(repo._conn)
     issue_report_repo = IssueReportRepository(repo._conn)
+    shared_exercise_repo = SharedExerciseRepository(repo._conn)
     pipeline_audit_repo = PipelineAuditRepository(repo._conn)
     usage_repo = UsageRepository(repo._conn)
     learning_state_service = LearningStateService(
@@ -193,6 +196,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.profile_repo = profile_repo
     app.state.manager_analytics_repo = manager_analytics_repo
     app.state.issue_report_repo = issue_report_repo
+    app.state.shared_exercise_repo = shared_exercise_repo
     app.state.pipeline_audit_repo = pipeline_audit_repo
     app.state.manager_analytics_service = manager_analytics_service
     app.state.manager_profile_service = manager_profile_service
@@ -257,6 +261,7 @@ def create_app() -> FastAPI:
     app.include_router(manager_user_router)
     app.include_router(manager_analytics_router)
     app.include_router(manager_issue_router)
+    app.include_router(mentor_router)
 
     if FRONTEND_DIST.is_dir():
         app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")

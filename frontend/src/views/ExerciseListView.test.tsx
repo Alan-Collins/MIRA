@@ -375,6 +375,77 @@ describe('ExerciseListView — Restart flow', () => {
   });
 });
 
+describe('ExerciseListView — Share with mentor', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockPeekForPair.mockReset();
+    mockPeekForPair.mockReturnValue('pair_1_driver-current');
+  });
+
+  it('pair coding share POSTs with conv_id when one is stored', async () => {
+    const user = userEvent.setup();
+    const pairEx = { ...EX_1, kind: 'pair_coding', mode: 'driver', ta_topics: [] };
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(pairEx)], archived: [] }));
+    await renderView('pair_coding');
+    await waitFor(() => screen.getByText('Intro Python'));
+
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    await user.click(screen.getByRole('menuitem', { name: /^share with my mentor$/i }));
+
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/exercises/1/share-with-mentor'),
+      );
+      expect(call).toBeDefined();
+      expect((call![1] as RequestInit).method).toBe('POST');
+      expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+        conv_id: 'pair_1_driver-current',
+      });
+    });
+    expect(screen.getByText(/shared.*open mentor chat/i)).toBeInTheDocument();
+  });
+
+  it('pair coding share omits conv_id when no stored conversation exists', async () => {
+    const user = userEvent.setup();
+    const pairEx = { ...EX_1, kind: 'pair_coding', mode: 'driver', ta_topics: [] };
+    mockPeekForPair.mockReturnValue(null);
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(pairEx)], archived: [] }));
+    await renderView('pair_coding');
+    await waitFor(() => screen.getByText('Intro Python'));
+
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    await user.click(screen.getByRole('menuitem', { name: /^share with my mentor$/i }));
+
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/exercises/1/share-with-mentor'),
+      );
+      expect(call).toBeDefined();
+      expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({});
+    });
+  });
+
+  it('share failure shows an error banner', async () => {
+    const user = userEvent.setup();
+    const pairEx = { ...EX_1, kind: 'pair_coding', mode: 'driver', ta_topics: [] };
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(pairEx)], archived: [] }));
+    await renderView('pair_coding');
+    await waitFor(() => screen.getByText('Intro Python'));
+
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse({ detail: 'failed' }, false));
+    await user.click(screen.getByRole('menuitem', { name: /^share with my mentor$/i }));
+
+    expect(await screen.findByText(/could not share/i)).toBeInTheDocument();
+  });
+});
+
 describe('ExerciseListView — card actions', () => {
   beforeEach(() => {
     mockFetch.mockReset();
