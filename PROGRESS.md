@@ -1353,3 +1353,25 @@ sessions; screening calls (cheap classification) stay on Haiku.
   keys are hidden from the manager UI.
 
 **Test counts: 782 backend passing, 568 frontend passing (no regressions)**
+
+## Course Configuration Rework
+
+### Completed ✅
+
+- Backend repository cascade deletion:
+  - Added run/module child-count helpers for delete-impact previews.
+  - Added hard-delete cascade methods for course runs and modules.
+  - Updated material/objective deletes to clean non-cascading references.
+  - Used FK-safe ordering for objective state/evidence cleanup.
+
+### Current Task 🔄
+
+- Backend route handlers for run/module deletion and delete-impact endpoints.
+
+### Next Tasks 📋
+
+- Frontend notebook parser.
+- Shared confirm-delete modal.
+- CourseConfigView delete wiring and notebook upload integration.
+
+**Tests:** `cd backend && uv run pytest` → 959 passed.

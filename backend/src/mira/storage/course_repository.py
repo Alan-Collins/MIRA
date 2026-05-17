@@ -387,6 +387,66 @@ class CourseRepository:
             self.get_run,
         )
 
+    async def count_run_children(self, run_id: int) -> dict[str, int]:
+        cur = await self._conn.execute(
+            """SELECT
+                 (SELECT COUNT(*) FROM course_modules     WHERE course_run_id = ?),
+                 (SELECT COUNT(*) FROM course_materials   WHERE course_run_id = ?),
+                 (SELECT COUNT(*) FROM course_assignments WHERE course_run_id = ?),
+                 (SELECT COUNT(*) FROM course_objectives  WHERE course_run_id = ?),
+                 (SELECT COUNT(*) FROM exercises          WHERE course_run_id = ?)""",
+            (run_id,) * 5,
+        )
+        row = await cur.fetchone()
+        return {
+            "modules": row[0],
+            "materials": row[1],
+            "assignments": row[2],
+            "objectives": row[3],
+            "exercises": row[4],
+        }
+
+    async def delete_run(self, run_id: int) -> None:
+        await self._conn.execute(
+            "DELETE FROM student_objective_states WHERE course_run_id = ?",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM learning_evidence_events WHERE course_run_id = ?",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM learning_evidence_events WHERE exercise_id IN "
+            "(SELECT id FROM exercises WHERE course_run_id = ?)",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM objective_extraction_candidates WHERE course_run_id = ?",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM course_assignments WHERE course_run_id = ?",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM course_materials WHERE course_run_id = ?",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM course_objectives WHERE course_run_id = ?",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM exercises WHERE course_run_id = ?",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM course_modules WHERE course_run_id = ?",
+            (run_id,),
+        )
+        await self._conn.execute("DELETE FROM course_runs WHERE id = ?", (run_id,))
+        await self._conn.commit()
+
     async def create_module(
         self,
         *,
@@ -436,6 +496,73 @@ class CourseRepository:
             {"slug", "title", "position", "starts_at", "ends_at"},
             self.get_module,
         )
+
+    async def count_module_children(self, module_id: int) -> dict[str, int]:
+        cur = await self._conn.execute(
+            """SELECT
+                 (SELECT COUNT(*) FROM course_materials   WHERE module_id = ?),
+                 (SELECT COUNT(*) FROM course_assignments WHERE module_id = ?),
+                 (SELECT COUNT(*) FROM course_objectives  WHERE module_id = ?),
+                 (SELECT COUNT(*) FROM exercises          WHERE module_id = ?)""",
+            (module_id,) * 4,
+        )
+        row = await cur.fetchone()
+        return {
+            "materials": row[0],
+            "assignments": row[1],
+            "objectives": row[2],
+            "exercises": row[3],
+        }
+
+    async def delete_module(self, module_id: int) -> None:
+        await self._conn.execute(
+            "DELETE FROM student_objective_states WHERE objective_id IN "
+            "(SELECT id FROM course_objectives WHERE module_id = ?)",
+            (module_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM learning_evidence_events WHERE objective_id IN "
+            "(SELECT id FROM course_objectives WHERE module_id = ?)",
+            (module_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM learning_evidence_events WHERE exercise_id IN "
+            "(SELECT id FROM exercises WHERE module_id = ?)",
+            (module_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM objective_extraction_candidates WHERE material_id IN "
+            "(SELECT id FROM course_materials WHERE module_id = ?)",
+            (module_id,),
+        )
+        await self._conn.execute(
+            "UPDATE objective_extraction_candidates SET approved_objective_id = NULL "
+            "WHERE approved_objective_id IN "
+            "(SELECT id FROM course_objectives WHERE module_id = ?)",
+            (module_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM objective_extraction_candidates WHERE module_id = ?",
+            (module_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM course_assignments WHERE module_id = ?",
+            (module_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM course_materials WHERE module_id = ?",
+            (module_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM course_objectives WHERE module_id = ?",
+            (module_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM exercises WHERE module_id = ?",
+            (module_id,),
+        )
+        await self._conn.execute("DELETE FROM course_modules WHERE id = ?", (module_id,))
+        await self._conn.commit()
 
     async def create_material(
         self,
@@ -517,6 +644,10 @@ class CourseRepository:
         )
 
     async def delete_material(self, material_id: int) -> None:
+        await self._conn.execute(
+            "DELETE FROM objective_extraction_candidates WHERE material_id = ?",
+            (material_id,),
+        )
         await self._conn.execute("DELETE FROM course_materials WHERE id = ?", (material_id,))
         await self._conn.commit()
 
@@ -687,6 +818,19 @@ class CourseRepository:
         )
 
     async def delete_objective(self, objective_id: int) -> None:
+        await self._conn.execute(
+            "DELETE FROM student_objective_states WHERE objective_id = ?",
+            (objective_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM learning_evidence_events WHERE objective_id = ?",
+            (objective_id,),
+        )
+        await self._conn.execute(
+            "UPDATE objective_extraction_candidates SET approved_objective_id = NULL "
+            "WHERE approved_objective_id = ?",
+            (objective_id,),
+        )
         await self._conn.execute("DELETE FROM course_objectives WHERE id = ?", (objective_id,))
         await self._conn.commit()
 

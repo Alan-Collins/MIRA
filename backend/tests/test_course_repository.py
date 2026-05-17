@@ -6,10 +6,15 @@ from pathlib import Path
 import pytest
 
 from mira.storage.course_repository import CourseRepository
+from mira.storage.exercise_repository import ExerciseRepository
 from mira.storage.sqlite import SqliteRepository, migrate_success_criteria_to_rows
 
 
 NOW = datetime(2026, 5, 10, 12, 0, tzinfo=timezone.utc)
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 @pytest.fixture
@@ -25,6 +30,57 @@ async def sqlite_repo(tmp_path: Path):
 @pytest.fixture
 def repo(sqlite_repo: SqliteRepository) -> CourseRepository:
     return CourseRepository(sqlite_repo._conn)
+
+
+@pytest.fixture
+def exercise_repo(sqlite_repo: SqliteRepository) -> ExerciseRepository:
+    return ExerciseRepository(sqlite_repo._conn)
+
+
+async def _count(sqlite_repo: SqliteRepository, table: str, where: str = "1 = 1", params: tuple = ()) -> int:
+    async with sqlite_repo._conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}", params) as cur:
+        row = await cur.fetchone()
+    return row[0]
+
+
+async def _seed_run_with_module_children(repo: CourseRepository, *, suffix: str = ""):
+    run = await repo.create_run(
+        run_uid=f"run-delete{suffix}",
+        template_id=None,
+        slug=f"delete-run{suffix}",
+        title="Delete Run",
+    )
+    module = await repo.create_module(
+        module_uid=f"mod-delete{suffix}",
+        course_run_id=run.id,
+        slug=f"module{suffix}",
+        title="Module",
+    )
+    material = await repo.create_material(
+        material_uid=f"mat-delete{suffix}",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug=f"material{suffix}",
+        title="Material",
+        content_type="markdown",
+        body="# Material",
+    )
+    assignment = await repo.create_assignment(
+        assignment_uid=f"asn-delete{suffix}",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug=f"assignment{suffix}",
+        title="Assignment",
+        prompt_body="Prompt",
+    )
+    objective = await repo.create_objective(
+        objective_uid=f"obj-delete{suffix}",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug=f"objective{suffix}",
+        label="Objective",
+    )
+    return run, module, material, assignment, objective
 
 
 async def test_create_get_list_update_course_template(repo: CourseRepository) -> None:
@@ -264,3 +320,290 @@ async def test_objective_candidate_persists_criteria_as_objects(
     assert candidate.criteria == criteria
     listed = await repo.list_objective_candidates(course_run_id=run.id)
     assert listed[0].criteria == criteria
+
+
+async def test_delete_run_cascades_modules_materials_assignments_objectives(
+    sqlite_repo: SqliteRepository,
+    repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    run, module, material, assignment, objective = await _seed_run_with_module_children(repo)
+    exercise = await exercise_repo.create(
+        kind="ta_office_hours",
+        title="Course exercise",
+        course_run_id=run.id,
+        module_id=module.id,
+        exercise_uid="ex-delete",
+        slug="exercise-delete",
+    )
+
+    await repo.delete_run(run.id)
+
+    assert await repo.get_run(run.id) is None
+    assert await repo.get_module(module.id) is None
+    assert await repo.get_material(material.id) is None
+    assert await repo.get_assignment(assignment.id) is None
+    assert await repo.get_objective(objective.id) is None
+    assert await exercise_repo.get(exercise.id) is None
+    assert await _count(sqlite_repo, "course_runs", "id = ?", (run.id,)) == 0
+
+
+async def test_delete_run_cascades_exercises_and_user_exercise_state(
+    sqlite_repo: SqliteRepository,
+    repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    run, module, *_ = await _seed_run_with_module_children(repo, suffix="-state")
+    exercise = await exercise_repo.create(
+        kind="ta_office_hours",
+        title="Exercise with state",
+        course_run_id=run.id,
+        module_id=module.id,
+        exercise_uid="ex-state",
+        slug="exercise-state",
+    )
+    await sqlite_repo._conn.execute(
+        "INSERT INTO user_exercise_state"
+        " (user_id, exercise_id, topic_uid, status, updated_at)"
+        " VALUES (?, ?, ?, ?, ?)",
+        ("student-1", exercise.id, "", "in_progress", _now_iso()),
+    )
+    await sqlite_repo._conn.commit()
+
+    await repo.delete_run(run.id)
+
+    assert await exercise_repo.get(exercise.id) is None
+    assert await _count(sqlite_repo, "user_exercise_state", "exercise_id = ?", (exercise.id,)) == 0
+
+
+async def test_delete_run_clears_learning_evidence_and_objective_states(
+    sqlite_repo: SqliteRepository,
+    repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    run, module, *_material_assignment, objective = await _seed_run_with_module_children(repo, suffix="-evidence")
+    exercise = await exercise_repo.create(
+        kind="ta_office_hours",
+        title="Evidence exercise",
+        course_run_id=run.id,
+        module_id=module.id,
+        exercise_uid="ex-evidence",
+        slug="exercise-evidence",
+    )
+    async with sqlite_repo._conn.execute(
+        "INSERT INTO learning_evidence_events"
+        " (event_uid, user_id, course_run_id, objective_id, exercise_id, status,"
+        " evidence_kind, evidence_excerpt, interpretation, confidence, source_json, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            "evt-run-delete",
+            "student-1",
+            run.id,
+            objective.id,
+            exercise.id,
+            "observed",
+            "answer",
+            "excerpt",
+            "interpretation",
+            "high",
+            "{}",
+            _now_iso(),
+        ),
+    ) as cur:
+        event_id = cur.lastrowid
+    await sqlite_repo._conn.execute(
+        "INSERT INTO student_objective_states"
+        " (user_id, course_run_id, objective_id, current_status, trend,"
+        " latest_evidence_event_id, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ("student-1", run.id, objective.id, "progressing", "up", event_id, _now_iso()),
+    )
+    await sqlite_repo._conn.commit()
+
+    await repo.delete_run(run.id)
+
+    assert await _count(sqlite_repo, "learning_evidence_events", "course_run_id = ?", (run.id,)) == 0
+    assert await _count(sqlite_repo, "learning_evidence_events", "exercise_id = ?", (exercise.id,)) == 0
+    assert await _count(sqlite_repo, "student_objective_states", "course_run_id = ?", (run.id,)) == 0
+
+
+async def test_delete_module_only_affects_its_children(
+    sqlite_repo: SqliteRepository,
+    repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    run = await repo.create_run(run_uid="run-two-mods", template_id=None, slug="two-mods", title="Two Mods")
+    module_a = await repo.create_module(module_uid="mod-a", course_run_id=run.id, slug="a", title="A")
+    module_b = await repo.create_module(module_uid="mod-b", course_run_id=run.id, slug="b", title="B")
+    mat_a = await repo.create_material(
+        material_uid="mat-a", course_run_id=run.id, module_id=module_a.id,
+        slug="mat-a", title="Mat A", content_type="text", body="A"
+    )
+    mat_b = await repo.create_material(
+        material_uid="mat-b", course_run_id=run.id, module_id=module_b.id,
+        slug="mat-b", title="Mat B", content_type="text", body="B"
+    )
+    asn_a = await repo.create_assignment(
+        assignment_uid="asn-a", course_run_id=run.id, module_id=module_a.id,
+        slug="asn-a", title="Asn A", prompt_body="A"
+    )
+    asn_b = await repo.create_assignment(
+        assignment_uid="asn-b", course_run_id=run.id, module_id=module_b.id,
+        slug="asn-b", title="Asn B", prompt_body="B"
+    )
+    obj_a = await repo.create_objective(
+        objective_uid="obj-a", course_run_id=run.id, module_id=module_a.id,
+        slug="obj-a", label="Obj A"
+    )
+    obj_b = await repo.create_objective(
+        objective_uid="obj-b", course_run_id=run.id, module_id=module_b.id,
+        slug="obj-b", label="Obj B"
+    )
+    exercise_a = await exercise_repo.create(
+        kind="ta_office_hours", title="Exercise A", course_run_id=run.id,
+        module_id=module_a.id, exercise_uid="ex-a", slug="ex-a"
+    )
+    exercise_b = await exercise_repo.create(
+        kind="ta_office_hours", title="Exercise B", course_run_id=run.id,
+        module_id=module_b.id, exercise_uid="ex-b", slug="ex-b"
+    )
+
+    await repo.delete_module(module_a.id)
+
+    assert await repo.get_run(run.id) is not None
+    assert await repo.get_module(module_a.id) is None
+    assert await repo.get_material(mat_a.id) is None
+    assert await repo.get_assignment(asn_a.id) is None
+    assert await repo.get_objective(obj_a.id) is None
+    assert await exercise_repo.get(exercise_a.id) is None
+    assert await repo.get_module(module_b.id) is not None
+    assert await repo.get_material(mat_b.id) is not None
+    assert await repo.get_assignment(asn_b.id) is not None
+    assert await repo.get_objective(obj_b.id) is not None
+    assert await exercise_repo.get(exercise_b.id) is not None
+    assert await _count(sqlite_repo, "course_modules", "course_run_id = ?", (run.id,)) == 1
+
+
+async def test_delete_objective_clears_evidence_and_states(
+    sqlite_repo: SqliteRepository,
+    repo: CourseRepository,
+) -> None:
+    run, module, material, _assignment, objective = await _seed_run_with_module_children(repo, suffix="-objective")
+    async with sqlite_repo._conn.execute(
+        "INSERT INTO learning_evidence_events"
+        " (event_uid, user_id, course_run_id, objective_id, status,"
+        " evidence_kind, evidence_excerpt, interpretation, confidence, source_json, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            "evt-objective-delete",
+            "student-1",
+            run.id,
+            objective.id,
+            "observed",
+            "answer",
+            "excerpt",
+            "interpretation",
+            "medium",
+            "{}",
+            _now_iso(),
+        ),
+    ) as cur:
+        event_id = cur.lastrowid
+    await sqlite_repo._conn.execute(
+        "INSERT INTO student_objective_states"
+        " (user_id, course_run_id, objective_id, current_status, trend,"
+        " latest_evidence_event_id, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ("student-1", run.id, objective.id, "progressing", "flat", event_id, _now_iso()),
+    )
+    candidate = await repo.create_objective_candidate(
+        candidate_uid="cand-objective-delete",
+        course_run_id=run.id,
+        module_id=module.id,
+        material_id=material.id,
+        slug="cand-objective-delete",
+        label="Candidate",
+        approved_objective_id=objective.id,
+    )
+
+    await repo.delete_objective(objective.id)
+
+    assert await repo.get_objective(objective.id) is None
+    assert await _count(sqlite_repo, "learning_evidence_events", "objective_id = ?", (objective.id,)) == 0
+    assert await _count(sqlite_repo, "student_objective_states", "objective_id = ?", (objective.id,)) == 0
+    updated = await repo.get_objective_candidate(candidate.id)
+    assert updated is not None
+    assert updated.approved_objective_id is None
+
+
+async def test_count_run_children_returns_full_counts(
+    repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    run, module, *_ = await _seed_run_with_module_children(repo, suffix="-counts")
+    await repo.create_module(module_uid="mod-counts-2", course_run_id=run.id, slug="module-counts-2", title="Module 2")
+    await repo.create_material(
+        material_uid="mat-counts-2", course_run_id=run.id, module_id=module.id,
+        slug="material-counts-2", title="Material 2", content_type="markdown", body="M2"
+    )
+    await repo.create_material(
+        material_uid="mat-counts-3", course_run_id=run.id, module_id=None,
+        slug="material-counts-3", title="Material 3", content_type="markdown", body="M3"
+    )
+    await exercise_repo.create(
+        kind="ta_office_hours", title="Exercise Count 1", course_run_id=run.id,
+        module_id=module.id, exercise_uid="ex-count-1", slug="ex-count-1"
+    )
+    await exercise_repo.create(
+        kind="ta_office_hours", title="Exercise Count 2", course_run_id=run.id,
+        module_id=None, exercise_uid="ex-count-2", slug="ex-count-2"
+    )
+
+    assert await repo.count_run_children(run.id) == {
+        "modules": 2,
+        "materials": 3,
+        "assignments": 1,
+        "objectives": 1,
+        "exercises": 2,
+    }
+
+
+async def test_count_module_children_only_counts_scoped_rows(
+    repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    run = await repo.create_run(run_uid="run-module-counts", template_id=None, slug="module-counts", title="Module Counts")
+    module_a = await repo.create_module(module_uid="mod-count-a", course_run_id=run.id, slug="a", title="A")
+    module_b = await repo.create_module(module_uid="mod-count-b", course_run_id=run.id, slug="b", title="B")
+    for idx in range(2):
+        await repo.create_material(
+            material_uid=f"mat-count-a-{idx}", course_run_id=run.id, module_id=module_a.id,
+            slug=f"mat-count-a-{idx}", title=f"Mat A {idx}", content_type="text", body="A"
+        )
+    await repo.create_material(
+        material_uid="mat-count-b", course_run_id=run.id, module_id=module_b.id,
+        slug="mat-count-b", title="Mat B", content_type="text", body="B"
+    )
+    await repo.create_assignment(
+        assignment_uid="asn-count-a", course_run_id=run.id, module_id=module_a.id,
+        slug="asn-count-a", title="Asn A", prompt_body="A"
+    )
+    await repo.create_objective(
+        objective_uid="obj-count-a", course_run_id=run.id, module_id=module_a.id,
+        slug="obj-count-a", label="Obj A"
+    )
+    await exercise_repo.create(
+        kind="ta_office_hours", title="Exercise Count A", course_run_id=run.id,
+        module_id=module_a.id, exercise_uid="ex-count-a", slug="ex-count-a"
+    )
+    await exercise_repo.create(
+        kind="ta_office_hours", title="Exercise Count B", course_run_id=run.id,
+        module_id=module_b.id, exercise_uid="ex-count-b", slug="ex-count-b"
+    )
+
+    assert await repo.count_module_children(module_a.id) == {
+        "materials": 2,
+        "assignments": 1,
+        "objectives": 1,
+        "exercises": 1,
+    }
