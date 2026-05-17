@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import base64
-import zipfile
 import io
+import sqlite3
+from datetime import datetime, timezone
+import zipfile
 
 from fastapi.testclient import TestClient
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 def _manager_headers(client: TestClient) -> dict[str, str]:
@@ -32,9 +38,19 @@ def _user_headers(client: TestClient) -> dict[str, str]:
 
 
 def _create_course(client: TestClient, headers: dict[str, str]) -> dict:
+    return _create_course_with_slug(client, headers, slug="cs1-spring", title="CS1 Spring")
+
+
+def _create_course_with_slug(
+    client: TestClient,
+    headers: dict[str, str],
+    *,
+    slug: str,
+    title: str,
+) -> dict:
     resp = client.post(
         "/courses",
-        json={"slug": "cs1-spring", "title": "CS1 Spring", "timezone": "America/New_York"},
+        json={"slug": slug, "title": title, "timezone": "America/New_York"},
         headers=headers,
     )
     assert resp.status_code == 201
@@ -59,6 +75,119 @@ def _create_module_with_material(client: TestClient, headers: dict[str, str], co
         headers=headers,
     )
     return module
+
+
+def _create_module(
+    client: TestClient,
+    headers: dict[str, str],
+    course: dict,
+    *,
+    slug: str,
+    title: str,
+    position: int = 1,
+) -> dict:
+    resp = client.post(
+        f"/courses/{course['slug']}/modules",
+        json={"slug": slug, "title": title, "position": position},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+    return resp.json()
+
+
+def _create_material(
+    client: TestClient,
+    headers: dict[str, str],
+    course: dict,
+    *,
+    module_id: int | None,
+    slug: str,
+) -> dict:
+    resp = client.post(
+        f"/courses/{course['slug']}/materials",
+        json={
+            "module_id": module_id,
+            "slug": slug,
+            "title": slug.replace("-", " ").title(),
+            "content_type": "markdown",
+            "body": "# Material",
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 201
+    return resp.json()
+
+
+def _create_assignment(
+    client: TestClient,
+    headers: dict[str, str],
+    course: dict,
+    *,
+    module_id: int | None,
+    slug: str,
+) -> dict:
+    resp = client.post(
+        f"/courses/{course['slug']}/assignments",
+        json={
+            "module_id": module_id,
+            "slug": slug,
+            "title": slug.replace("-", " ").title(),
+            "prompt_body": "Prompt",
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 201
+    return resp.json()
+
+
+def _create_objective(
+    client: TestClient,
+    headers: dict[str, str],
+    course: dict,
+    *,
+    module_id: int | None,
+    slug: str,
+) -> dict:
+    resp = client.post(
+        f"/courses/{course['slug']}/objectives",
+        json={
+            "module_id": module_id,
+            "slug": slug,
+            "label": slug.replace("-", " ").title(),
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 201
+    return resp.json()
+
+
+def _insert_exercise(client: TestClient, *, course_run_id: int, module_id: int | None, slug: str) -> None:
+    con = sqlite3.connect(client._mira_db_path)  # type: ignore[attr-defined]
+    try:
+        now = _now_iso()
+        con.execute(
+            "INSERT INTO exercises"
+            " (exercise_uid, slug, course_run_id, module_id, kind, title,"
+            " ta_topics_json, objective_ids_json, objective_success_criteria_json,"
+            " created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                f"ex-{slug}",
+                slug,
+                course_run_id,
+                module_id,
+                "ta_office_hours",
+                slug.replace("-", " ").title(),
+                "[]",
+                "[]",
+                "{}",
+                now,
+                now,
+            ),
+        )
+        con.commit()
+    finally:
+        con.close()
 
 
 def test_course_routes_require_manager_role(client: TestClient) -> None:
@@ -134,6 +263,131 @@ def test_manager_can_create_update_and_read_course_records(client: TestClient) -
     assert data["assignments"][0]["pre_due_help_policy"] == "hints_only"
     assert data["objectives"][0]["slug"] == objective["slug"]
     assert assignment["solution_body"] == "Use append."
+
+
+def test_delete_course_run_returns_204(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="week-01", title="Week 1")
+    _create_material(client, headers, course, module_id=module["id"], slug="week-01-notes")
+    _create_assignment(client, headers, course, module_id=module["id"], slug="week-01-hw")
+    _create_objective(client, headers, course, module_id=module["id"], slug="week-01-objective")
+    _insert_exercise(
+        client,
+        course_run_id=course["id"],
+        module_id=module["id"],
+        slug="week-01-exercise",
+    )
+
+    resp = client.delete(f"/courses/{course['slug']}", headers=headers)
+    detail = client.get(f"/courses/{course['slug']}", headers=headers)
+
+    assert resp.status_code == 204
+    assert detail.status_code == 404
+
+
+def test_delete_course_run_404_for_unknown_slug(client: TestClient) -> None:
+    headers = _manager_headers(client)
+
+    resp = client.delete("/courses/does-not-exist", headers=headers)
+
+    assert resp.status_code == 404
+
+
+def test_delete_course_run_requires_manager(client: TestClient) -> None:
+    manager_headers = _manager_headers(client)
+    user_headers = _user_headers(client)
+    course = _create_course(client, manager_headers)
+
+    resp = client.delete(f"/courses/{course['slug']}", headers=user_headers)
+
+    assert resp.status_code == 403
+
+
+def test_delete_module_404_when_module_in_other_run(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course_a = _create_course_with_slug(client, headers, slug="course-a", title="Course A")
+    course_b = _create_course_with_slug(client, headers, slug="course-b", title="Course B")
+    module_a = _create_module(client, headers, course_a, slug="week-a", title="Week A")
+
+    resp = client.delete(
+        f"/courses/{course_b['slug']}/modules/{module_a['id']}",
+        headers=headers,
+    )
+
+    assert resp.status_code == 404
+
+
+def test_delete_module_returns_204_and_leaves_sibling_module(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module_a = _create_module(client, headers, course, slug="week-a", title="Week A")
+    module_b = _create_module(client, headers, course, slug="week-b", title="Week B", position=2)
+    _create_material(client, headers, course, module_id=module_a["id"], slug="notes-a")
+    _create_material(client, headers, course, module_id=module_b["id"], slug="notes-b")
+
+    resp = client.delete(
+        f"/courses/{course['slug']}/modules/{module_a['id']}",
+        headers=headers,
+    )
+    detail = client.get(f"/courses/{course['slug']}", headers=headers)
+
+    assert resp.status_code == 204
+    assert detail.status_code == 200
+    assert [m["slug"] for m in detail.json()["modules"]] == ["week-b"]
+    assert [m["slug"] for m in detail.json()["materials"]] == ["notes-b"]
+
+
+def test_delete_impact_returns_child_counts(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module_a = _create_module(client, headers, course, slug="week-a", title="Week A")
+    module_b = _create_module(client, headers, course, slug="week-b", title="Week B", position=2)
+    _create_material(client, headers, course, module_id=module_a["id"], slug="notes-a")
+    _create_material(client, headers, course, module_id=module_b["id"], slug="notes-b")
+    _create_material(client, headers, course, module_id=None, slug="notes-run")
+    _create_assignment(client, headers, course, module_id=module_a["id"], slug="hw-a")
+    _create_objective(client, headers, course, module_id=module_a["id"], slug="objective-a")
+    _insert_exercise(client, course_run_id=course["id"], module_id=module_a["id"], slug="exercise-a")
+    _insert_exercise(client, course_run_id=course["id"], module_id=None, slug="exercise-run")
+
+    resp = client.get(f"/courses/{course['slug']}/delete-impact", headers=headers)
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "modules": 2,
+        "materials": 3,
+        "assignments": 1,
+        "objectives": 1,
+        "exercises": 2,
+    }
+
+
+def test_module_delete_impact_returns_scoped_child_counts(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module_a = _create_module(client, headers, course, slug="week-a", title="Week A")
+    module_b = _create_module(client, headers, course, slug="week-b", title="Week B", position=2)
+    _create_material(client, headers, course, module_id=module_a["id"], slug="notes-a-1")
+    _create_material(client, headers, course, module_id=module_a["id"], slug="notes-a-2")
+    _create_material(client, headers, course, module_id=module_b["id"], slug="notes-b")
+    _create_assignment(client, headers, course, module_id=module_a["id"], slug="hw-a")
+    _create_objective(client, headers, course, module_id=module_a["id"], slug="objective-a")
+    _insert_exercise(client, course_run_id=course["id"], module_id=module_a["id"], slug="exercise-a")
+    _insert_exercise(client, course_run_id=course["id"], module_id=module_b["id"], slug="exercise-b")
+
+    resp = client.get(
+        f"/courses/{course['slug']}/modules/{module_a['id']}/delete-impact",
+        headers=headers,
+    )
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "materials": 2,
+        "assignments": 1,
+        "objectives": 1,
+        "exercises": 1,
+    }
 
 
 def test_debug_visibility_returns_hidden_reasons_and_locked_solution(client: TestClient) -> None:

@@ -433,6 +433,28 @@ async def update_course(
     return _dump(await repo.update_run(run.id, **body.model_dump(exclude_unset=True)))
 
 
+@router.delete("/{run_slug}", status_code=204)
+async def delete_course_run(
+    run_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> None:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    await repo.delete_run(run.id)
+
+
+@router.get("/{run_slug}/delete-impact")
+async def course_run_delete_impact(
+    run_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, int]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    return await repo.count_run_children(run.id)
+
+
 @router.post("/{run_slug}/modules", status_code=201)
 async def create_module(
     run_slug: str,
@@ -494,6 +516,36 @@ async def update_module(
     if module is None or module.course_run_id != run.id:
         raise HTTPException(status_code=404, detail="Module not found")
     return _dump(await repo.update_module(module_id, **body.model_dump(exclude_unset=True)))
+
+
+@router.delete("/{run_slug}/modules/{module_id}", status_code=204)
+async def delete_module(
+    run_slug: str,
+    module_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> None:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await repo.get_module(module_id)
+    if module is None or module.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Module not found")
+    await repo.delete_module(module_id)
+
+
+@router.get("/{run_slug}/modules/{module_id}/delete-impact")
+async def module_delete_impact(
+    run_slug: str,
+    module_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, int]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await repo.get_module(module_id)
+    if module is None or module.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Module not found")
+    return await repo.count_module_children(module_id)
 
 
 @router.post("/{run_slug}/modules/{module_id}/objective-extraction", status_code=201)

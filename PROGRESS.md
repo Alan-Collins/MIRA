@@ -1363,10 +1363,14 @@ sessions; screening calls (cheap classification) stay on Haiku.
   - Added hard-delete cascade methods for course runs and modules.
   - Updated material/objective deletes to clean non-cascading references.
   - Used FK-safe ordering for objective state/evidence cleanup.
+- Backend route handlers:
+  - Added manager-only run/module `DELETE` endpoints.
+  - Added run/module delete-impact endpoints.
+  - Added route coverage for 204, 404, authorization, scoped module deletion, and impact counts.
 
 ### Current Task 🔄
 
-- Backend route handlers for run/module deletion and delete-impact endpoints.
+- Frontend notebook parser.
 
 ### Next Tasks 📋
 
@@ -1375,3 +1379,4 @@ sessions; screening calls (cheap classification) stay on Haiku.
 - CourseConfigView delete wiring and notebook upload integration.
 
 **Tests:** `cd backend && uv run pytest` → 959 passed.
+**Tests:** `cd backend && uv run pytest` → 966 passed.
