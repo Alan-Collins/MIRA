@@ -49,6 +49,7 @@ function item(
   exercise: typeof EX_1,
   state: 'not_started' | 'in_progress' | 'finished' = 'not_started',
   topic_states: Array<{ topic_uid: string; status: string }> = [],
+  pinned = false,
 ) {
   return {
     exercise,
@@ -60,6 +61,7 @@ function item(
     archived_at: null,
     manager_archived: false,
     student_archived: false,
+    pinned,
   };
 }
 
@@ -77,6 +79,7 @@ function archivedItem(
     archived_at: opts.archived_at ?? '2026-05-15T10:00:00Z',
     manager_archived: opts.manager_archived ?? false,
     student_archived: opts.student_archived ?? true,
+    pinned: false,
   };
 }
 
@@ -311,12 +314,48 @@ describe('ExerciseListView — card actions', () => {
     await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
     const labels = screen.getAllByRole('menuitem').map((el) => el.textContent);
     expect(labels).toEqual([
+      'Pin',
       'Rename',
       'Download Transcript',
       'Set Status',
       'Archive',
       'Report a Problem',
     ]);
+  });
+
+  it('shows Unpin for pinned exercises and applies the pinned card class', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1, 'not_started', [], true)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+
+    expect(screen.getByText('Intro Python').closest('.card')).toHaveClass('card--pinned');
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    expect(screen.getByRole('menuitem', { name: /^unpin$/i })).toBeInTheDocument();
+  });
+
+  it('pins an exercise with a student-state PATCH and refreshes', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1, 'not_started', [], true)], archived: [] }));
+    await user.click(screen.getByRole('menuitem', { name: /^pin$/i }));
+
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/exercises/1/student-state'),
+      );
+      expect(call).toBeDefined();
+      expect((call![1] as RequestInit).method).toBe('PATCH');
+      expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+        pinned: true,
+      });
+    });
+    expect(await screen.findByText('Intro Python')).toBeInTheDocument();
   });
 
   it('renames an exercise with a student-state PATCH and refreshes', async () => {

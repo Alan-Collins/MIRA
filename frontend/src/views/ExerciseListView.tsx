@@ -30,6 +30,7 @@ type ListItem = {
   display_title?: string;
   original_title?: string;
   manual_status?: ProgressState | null;
+  pinned?: boolean;
   state: ProgressState;
   topic_states: TopicState[];
   archived_at: string | null;
@@ -176,6 +177,11 @@ export function ExerciseListView({ kind }: Props) {
     if (resp?.ok) await refresh();
   }
 
+  async function setPinned(item: ListItem, pinned: boolean) {
+    const resp = await patchStudentState(item, { pinned });
+    if (resp?.ok) await refresh();
+  }
+
   async function downloadTranscript(item: ListItem) {
     const token = getToken();
     if (!token) return;
@@ -232,6 +238,7 @@ export function ExerciseListView({ kind }: Props) {
       ? { label: 'Unarchive', onClick: () => requestUnarchive(item) }
       : { label: 'Archive', onClick: () => requestArchive(item) };
     return [
+      { label: item.pinned ? 'Unpin' : 'Pin', onClick: () => { void setPinned(item, !item.pinned); } },
       { label: 'Rename', onClick: () => requestRename(item) },
       { label: 'Download Transcript', onClick: () => { void downloadTranscript(item); } },
       {
@@ -300,7 +307,7 @@ export function ExerciseListView({ kind }: Props) {
               return (
                 <div
                   key={item.exercise.id}
-                  className="card card--active"
+                  className={`card card--active${item.pinned ? ' card--pinned' : ''}`}
                   role="button"
                   onClick={() => openItem(item)}
                 >
@@ -346,7 +353,7 @@ export function ExerciseListView({ kind }: Props) {
                   return (
                     <div
                       key={item.exercise.id}
-                      className="card card--archived"
+                      className={`card card--archived${item.pinned ? ' card--pinned' : ''}`}
                       role="button"
                       onClick={() => openItem(item)}
                     >

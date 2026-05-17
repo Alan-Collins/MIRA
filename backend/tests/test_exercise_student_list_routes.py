@@ -185,6 +185,38 @@ def test_student_state_rename_is_student_local_and_resettable(client: TestClient
     assert reset_item["display_title"] == "Original"
 
 
+def test_student_state_pin_toggles_and_list_response_carries_pinned(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _make_pair(client, mgr, title="Pin Me")
+    user = _user_token(client)
+
+    resp = client.patch(
+        f"/exercises/{ex_id}/student-state",
+        json={"pinned": True},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 204
+
+    item = client.get(
+        "/exercises/student-list?kind=pair_coding",
+        headers={"Authorization": f"Bearer {user}"},
+    ).json()["active"][0]
+    assert item["pinned"] is True
+
+    resp = client.patch(
+        f"/exercises/{ex_id}/student-state",
+        json={"pinned": False},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 204
+
+    item = client.get(
+        "/exercises/student-list?kind=pair_coding",
+        headers={"Authorization": f"Bearer {user}"},
+    ).json()["active"][0]
+    assert item["pinned"] is False
+
+
 def test_student_state_rejects_duplicate_display_names_per_kind(client: TestClient):
     mgr = _manager_token(client)
     _make_pair(client, mgr, title="Loops")
@@ -261,6 +293,26 @@ def test_student_list_uses_display_title_for_active_sort(client: TestClient):
     ).json()
     assert [item["exercise"]["id"] for item in data["active"]] == [bravo, alpha]
     assert [item["display_title"] for item in data["active"]] == ["Bravo", "Zulu"]
+
+
+def test_student_list_sorts_pinned_active_items_before_title_order(client: TestClient):
+    mgr = _manager_token(client)
+    alpha = _make_pair(client, mgr, title="Alpha")
+    zulu = _make_pair(client, mgr, title="Zulu")
+    user = _user_token(client)
+
+    client.patch(
+        f"/exercises/{zulu}/student-state",
+        json={"pinned": True},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+
+    data = client.get(
+        "/exercises/student-list?kind=pair_coding",
+        headers={"Authorization": f"Bearer {user}"},
+    ).json()
+    assert [item["exercise"]["id"] for item in data["active"]] == [zulu, alpha]
+    assert [item["pinned"] for item in data["active"]] == [True, False]
 
 
 # ---------------------------------------------------------------------------

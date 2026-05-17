@@ -474,6 +474,7 @@ class StudentExerciseListItem(BaseModel):
     original_title: str
     state: str
     manual_status: str | None = None
+    pinned: bool = False
     topic_states: list[TopicStateResponse] = Field(default_factory=list)
     archived_at: str | None = None
     manager_archived: bool = False
@@ -488,6 +489,7 @@ class StudentListResponse(BaseModel):
 class StudentStatePatchRequest(BaseModel):
     display_title: Annotated[str | None, Field(max_length=200)] = None
     manual_status: Literal["not_started", "in_progress", "finished"] | None = None
+    pinned: bool | None = None
     topic_uid: Annotated[str | None, Field(max_length=120)] = None
     status: Literal["not_started", "in_progress", "finished"] | None = None
 
@@ -542,6 +544,7 @@ async def get_student_list(
                 original_title=ex.title,
                 state=_aggregate_state(ex, state_rows),
                 manual_status=parent.manual_status if parent is not None else None,
+                pinned=parent.pinned if parent is not None else False,
                 topic_states=[
                     TopicStateResponse(topic_uid=r.topic_uid, status=r.status)
                     for r in state_rows if r.topic_uid
@@ -552,7 +555,7 @@ async def get_student_list(
             )
         )
 
-    active.sort(key=lambda item: item.display_title.casefold())
+    active.sort(key=lambda item: (not item.pinned, item.display_title.casefold()))
     archived.sort(
         key=lambda item: (
             -(_iso_to_sort_key(item.archived_at)),
@@ -898,7 +901,11 @@ async def update_student_exercise_state(
 ) -> None:
     ex = await _resolve_student_archive_target(request, exercise_id, user.username)
     if "topic_uid" in body.model_fields_set or "status" in body.model_fields_set:
-        if "display_title" in body.model_fields_set or "manual_status" in body.model_fields_set:
+        if (
+            "display_title" in body.model_fields_set
+            or "manual_status" in body.model_fields_set
+            or "pinned" in body.model_fields_set
+        ):
             raise HTTPException(status_code=422, detail="Topic status cannot be combined with parent state")
         topic_uid = _validate_ta_topic_uid(ex, body.topic_uid)
         if body.status is None:
@@ -926,6 +933,10 @@ async def update_student_exercise_state(
     if kwargs:
         await _user_state_repo(request).set_student_state(
             user.username, exercise_id, **kwargs
+        )
+    if "pinned" in body.model_fields_set:
+        await _user_state_repo(request).set_pinned(
+            user.username, exercise_id, pinned=bool(body.pinned)
         )
 
 
