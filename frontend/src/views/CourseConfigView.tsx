@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
+import { NotebookParseError, ipynbToMarkdown } from '../lib/notebook';
 
 type CourseRun = {
   id: number;
@@ -160,6 +162,13 @@ type CourseDetail = {
   objectives: CourseObjective[];
   objective_candidates?: ObjectiveCandidate[];
 };
+
+type DeleteTarget =
+  | { kind: 'course run'; slug: string; label: string }
+  | { kind: 'module'; id: number; label: string }
+  | { kind: 'material'; id: number; label: string }
+  | { kind: 'assignment'; id: number; label: string }
+  | { kind: 'objective'; id: number; label: string };
 
 type DebugItem<T> = {
   record: T;
@@ -423,6 +432,8 @@ export function CourseConfigView() {
   const [editingSummaryUid, setEditingSummaryUid] = useState<string | null>(null);
   const [editingSummaryBody, setEditingSummaryBody] = useState('');
   const [pendingForceModule, setPendingForceModule] = useState<{ module: CourseModule; existingCount: number } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
+  const [pendingDeleteCounts, setPendingDeleteCounts] = useState<Record<string, number> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -438,13 +449,18 @@ export function CourseConfigView() {
     loadDetail(selectedSlug);
   }, [selectedSlug]);
 
-  async function loadCourses(preferredSlug?: string) {
+  async function loadCourses(preferredSlug?: string | null) {
     setLoading(true);
     setError(null);
     try {
       const data = await fetchCourses();
       setCourses(data);
-      const nextSlug = preferredSlug ?? selectedSlug ?? data[0]?.slug ?? null;
+      const currentSlug = selectedSlug && data.some((course) => course.slug === selectedSlug)
+        ? selectedSlug
+        : null;
+      const nextSlug = preferredSlug === null
+        ? null
+        : preferredSlug ?? currentSlug ?? data[0]?.slug ?? null;
       setSelectedSlug(nextSlug);
       if (!nextSlug) setDetail(null);
     } catch (e) {
@@ -759,6 +775,68 @@ export function CourseConfigView() {
     if (module) await loadModuleSummaries(module);
   }
 
+  async function requestDelete(target: DeleteTarget) {
+    setPendingDelete(target);
+    if (target.kind === 'course run') {
+      setPendingDeleteCounts(null);
+      const resp = await fetch(`/courses/${target.slug}/delete-impact`, {
+        headers: authHeaders(),
+      });
+      setPendingDeleteCounts(resp.ok ? await resp.json() : {});
+      return;
+    }
+    if (target.kind === 'module' && selectedSlug) {
+      setPendingDeleteCounts(null);
+      const resp = await fetch(`/courses/${selectedSlug}/modules/${target.id}/delete-impact`, {
+        headers: authHeaders(),
+      });
+      setPendingDeleteCounts(resp.ok ? await resp.json() : {});
+      return;
+    }
+    setPendingDeleteCounts({});
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete) return;
+    const target = pendingDelete;
+    const slug = selectedSlug;
+    let url: string;
+    if (target.kind === 'course run') {
+      url = `/courses/${target.slug}`;
+    } else if (!slug) {
+      return;
+    } else if (target.kind === 'module') {
+      url = `/courses/${slug}/modules/${target.id}`;
+    } else if (target.kind === 'material') {
+      url = `/courses/${slug}/materials/${target.id}`;
+    } else if (target.kind === 'assignment') {
+      url = `/courses/${slug}/assignments/${target.id}`;
+    } else {
+      url = `/courses/${slug}/objectives/${target.id}`;
+    }
+
+    const resp = await fetch(url, { method: 'DELETE', headers: authHeaders() });
+    if (!resp.ok) {
+      setError(`Delete failed (${resp.status})`);
+      return;
+    }
+
+    setPendingDelete(null);
+    setPendingDeleteCounts(null);
+
+    if (target.kind === 'course run') {
+      if (selectedSlug === target.slug) {
+        setSelectedSlug(null);
+        setDetail(null);
+        await loadCourses(null);
+      } else {
+        await loadCourses(selectedSlug);
+      }
+    } else if (slug) {
+      await loadDetail(slug);
+    }
+  }
+
   async function candidateAction(candidate: ObjectiveCandidate, action: 'approve' | 'reject') {
     if (!selectedSlug) return;
     const resp = await fetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}/${action}`, {
@@ -904,7 +982,7 @@ export function CourseConfigView() {
 
   async function handleMaterialFile(file: File | undefined) {
     if (!file) return;
-    const body = typeof file.text === 'function'
+    const raw = typeof file.text === 'function'
       ? await file.text()
       : await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -912,7 +990,24 @@ export function CourseConfigView() {
         reader.onerror = () => reject(reader.error);
         reader.readAsText(file);
       });
-    setMaterialForm((f) => ({ ...f, body, content_type: file.name.endsWith('.md') ? 'markdown' : 'text' }));
+
+    const lowerName = file.name.toLowerCase();
+    if (lowerName.endsWith('.ipynb')) {
+      try {
+        const body = ipynbToMarkdown(raw);
+        setMaterialForm((f) => ({ ...f, body, content_type: 'markdown' }));
+      } catch (error) {
+        const message = error instanceof NotebookParseError ? error.message : String(error);
+        setError(`Could not parse notebook: ${message}`);
+      }
+      return;
+    }
+
+    setMaterialForm((f) => ({
+      ...f,
+      body: raw,
+      content_type: lowerName.endsWith('.md') || lowerName.endsWith('.markdown') ? 'markdown' : 'text',
+    }));
   }
 
   const modules = detail?.modules ?? [];
@@ -952,16 +1047,25 @@ export function CourseConfigView() {
 
             <div className="course-list" aria-label="Course runs">
               {courses.map((course) => (
-                <button
-                  key={course.slug}
-                  type="button"
-                  className={course.slug === selectedSlug ? 'course-list__item course-list__item--active' : 'course-list__item'}
-                  onClick={() => setSelectedSlug(course.slug)}
-                >
-                  <strong>{course.title}</strong>
-                  <FieldId label="slug" value={course.slug} />
-                  <FieldId label="id" value={course.id} />
-                </button>
+                <div key={course.slug} className="course-list__row">
+                  <button
+                    type="button"
+                    className={course.slug === selectedSlug ? 'course-list__item course-list__item--active' : 'course-list__item'}
+                    onClick={() => setSelectedSlug(course.slug)}
+                  >
+                    <strong>{course.title}</strong>
+                    <FieldId label="slug" value={course.slug} />
+                    <FieldId label="id" value={course.id} />
+                  </button>
+                  <button
+                    type="button"
+                    className="record-delete-btn"
+                    aria-label={`Delete course run ${course.title}`}
+                    onClick={() => requestDelete({ kind: 'course run', slug: course.slug, label: course.title })}
+                  >
+                    ×
+                  </button>
+                </div>
               ))}
               {courses.length === 0 && <p className="empty-state">No course runs yet.</p>}
             </div>
@@ -1028,6 +1132,14 @@ export function CourseConfigView() {
                             >
                               Browse summaries
                             </button>
+                            <button
+                              type="button"
+                              className="record-delete-btn"
+                              aria-label={`Delete module ${m.title}`}
+                              onClick={() => requestDelete({ kind: 'module', id: m.id, label: m.title })}
+                            >
+                              ×
+                            </button>
                           </div>
                         );
                       })}
@@ -1040,11 +1152,26 @@ export function CourseConfigView() {
                     <label>Material title<input value={materialForm.title} onChange={(e) => setMaterialForm((f) => ({ ...f, title: e.target.value }))} required /></label>
                     <label>Module<select value={materialForm.module_id} onChange={(e) => setMaterialForm((f) => ({ ...f, module_id: e.target.value }))}><option value="">None</option>{modules.map((m) => <option key={m.id} value={m.id}>{m.slug}</option>)}</select></label>
                     <label>Content type<select value={materialForm.content_type} onChange={(e) => setMaterialForm((f) => ({ ...f, content_type: e.target.value as 'markdown' | 'text' }))}><option value="markdown">Markdown</option><option value="text">Text</option></select></label>
-                    <label>Material file<input type="file" accept=".md,.markdown,.txt,text/plain,text/markdown" onChange={(e) => handleMaterialFile(e.target.files?.[0])} /></label>
+                    <label>Material file<input type="file" accept=".md,.markdown,.txt,.ipynb,text/plain,text/markdown,application/x-ipynb+json" onChange={(e) => handleMaterialFile(e.target.files?.[0])} /></label>
                     <label>Material body<textarea value={materialForm.body} onChange={(e) => setMaterialForm((f) => ({ ...f, body: e.target.value }))} required /></label>
                     <button className="btn-primary" type="submit">Add material</button>
                     <div className="record-list">
-                      {detail.materials.map((m) => <div key={m.id} className="record-row"><strong>{m.title}</strong><FieldId label="slug" value={m.slug} /><FieldId label="id" value={m.id} /><span>{m.content_type}</span></div>)}
+                      {detail.materials.map((m) => (
+                        <div key={m.id} className="record-row">
+                          <strong>{m.title}</strong>
+                          <FieldId label="slug" value={m.slug} />
+                          <FieldId label="id" value={m.id} />
+                          <span>{m.content_type}</span>
+                          <button
+                            type="button"
+                            className="record-delete-btn"
+                            aria-label={`Delete material ${m.title}`}
+                            onClick={() => requestDelete({ kind: 'material', id: m.id, label: m.title })}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   </form>
 
@@ -1061,7 +1188,22 @@ export function CourseConfigView() {
                     <label>Post-due help policy<input value={assignmentForm.post_due_help_policy} onChange={(e) => setAssignmentForm((f) => ({ ...f, post_due_help_policy: e.target.value }))} /></label>
                     <button className="btn-primary" type="submit">Add assignment</button>
                     <div className="record-list">
-                      {detail.assignments.map((a) => <div key={a.id} className="record-row"><strong>{a.title}</strong><FieldId label="slug" value={a.slug} /><FieldId label="id" value={a.id} /><span>solution: {a.solution_visible_from || 'locked'}</span></div>)}
+                      {detail.assignments.map((a) => (
+                        <div key={a.id} className="record-row">
+                          <strong>{a.title}</strong>
+                          <FieldId label="slug" value={a.slug} />
+                          <FieldId label="id" value={a.id} />
+                          <span>solution: {a.solution_visible_from || 'locked'}</span>
+                          <button
+                            type="button"
+                            className="record-delete-btn"
+                            aria-label={`Delete assignment ${a.title}`}
+                            onClick={() => requestDelete({ kind: 'assignment', id: a.id, label: a.title })}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   </form>
 
@@ -1090,6 +1232,14 @@ export function CourseConfigView() {
                             <FieldId label="slug" value={o.slug} />
                             <FieldId label="id" value={o.id} />
                             <button type="button" className="btn-secondary btn-sm" onClick={() => beginEditObjective(o)}>Edit objective</button>
+                            <button
+                              type="button"
+                              className="record-delete-btn"
+                              aria-label={`Delete objective ${o.label}`}
+                              onClick={() => requestDelete({ kind: 'objective', id: o.id, label: o.label })}
+                            >
+                              ×
+                            </button>
                           </div>
                         )
                       ))}
@@ -1454,6 +1604,18 @@ export function CourseConfigView() {
           </div>
         </section>
       </main>
+      {pendingDelete && (
+        <ConfirmDeleteModal
+          title={`Delete ${pendingDelete.kind}`}
+          itemLabel={<strong>{pendingDelete.label}</strong>}
+          childCounts={pendingDeleteCounts}
+          onBack={() => {
+            setPendingDelete(null);
+            setPendingDeleteCounts(null);
+          }}
+          onConfirm={confirmDelete}
+        />
+      )}
     </div>
   );
 }

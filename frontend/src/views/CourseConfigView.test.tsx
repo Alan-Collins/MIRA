@@ -39,6 +39,58 @@ const COURSE_DETAIL = {
   objectives: [],
   objective_candidates: [],
 };
+const FULL_COURSE_DETAIL = {
+  ...COURSE_DETAIL,
+  materials: [{
+    id: 3,
+    material_uid: 'mat_lists',
+    course_run_id: 1,
+    module_id: 2,
+    slug: 'lists-notes',
+    title: 'Lists Notes',
+    content_type: 'markdown',
+    body: '# Lists',
+    status: 'available',
+    available_from: null,
+    available_until: null,
+    archived_at: null,
+    created_at: '',
+    updated_at: '',
+  }],
+  assignments: [{
+    id: 4,
+    assignment_uid: 'asn_lists',
+    course_run_id: 1,
+    module_id: 2,
+    slug: 'lists-hw',
+    title: 'Lists HW',
+    prompt_body: 'Practice',
+    solution_body: null,
+    status: 'available',
+    release_at: null,
+    due_at: null,
+    solution_visible_from: null,
+    pre_due_help_policy: '',
+    post_due_help_policy: '',
+    archived_at: null,
+    created_at: '',
+    updated_at: '',
+  }],
+  objectives: [{
+    id: 5,
+    objective_uid: 'obj_lists',
+    course_run_id: 1,
+    module_id: 2,
+    slug: 'list-mutation',
+    label: 'List mutation',
+    description: null,
+    success_criteria: null,
+    source: 'manual',
+    status: 'approved',
+    created_at: '',
+    updated_at: '',
+  }],
+};
 
 async function renderView() {
   vi.resetModules();
@@ -137,6 +189,172 @@ describe('CourseConfigView', () => {
     fireEvent.change(screen.getByLabelText(/material file/i), { target: { files: [file] } });
 
     await waitFor(() => expect(screen.getByLabelText(/material body/i)).toHaveValue('file body'));
+  });
+
+  it('converts an uploaded .ipynb to markdown and fills the body textarea', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(COURSE_DETAIL));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    const nb = JSON.stringify({
+      cells: [
+        { cell_type: 'markdown', source: '# Hi' },
+        {
+          cell_type: 'code',
+          source: 'x = 1',
+          outputs: [
+            { output_type: 'execute_result', data: { 'text/plain': '1' } },
+          ],
+        },
+      ],
+    });
+    const file = new File([nb], 'lesson.ipynb', { type: 'application/json' });
+    fireEvent.change(screen.getByLabelText(/material file/i), { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/material body/i)).toHaveValue(
+        '# Hi\n\n```python\nx = 1\n```\n\n```text\n1\n```',
+      );
+    });
+    expect(screen.getByLabelText(/content type/i)).toHaveValue('markdown');
+  });
+
+  it('shows an error for invalid .ipynb json', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(COURSE_DETAIL));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    const file = new File(['{{ bad'], 'broken.ipynb', { type: 'application/json' });
+    fireEvent.change(screen.getByLabelText(/material file/i), { target: { files: [file] } });
+
+    await waitFor(() => expect(screen.getByText(/could not parse notebook:/i)).toBeInTheDocument());
+  });
+
+  it('shows × buttons next to every list row', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_COURSE_DETAIL));
+
+    await renderView();
+
+    await waitFor(() => expect(screen.getByLabelText('Delete course run CS1 Spring')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByLabelText('Delete module Week 1')).toBeInTheDocument());
+    expect(screen.getByLabelText('Delete material Lists Notes')).toBeInTheDocument();
+    expect(screen.getByLabelText('Delete assignment Lists HW')).toBeInTheDocument();
+    expect(screen.getByLabelText('Delete objective List mutation')).toBeInTheDocument();
+  });
+
+  it('clicking × on a course run fetches impact and opens the modal', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/courses') return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring') return makeResponse(FULL_COURSE_DETAIL);
+      if (url === '/courses/cs1-spring/delete-impact') {
+        return makeResponse({ modules: 1, materials: 1, assignments: 1, objectives: 1, exercises: 2 });
+      }
+      return makeResponse({});
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByLabelText('Delete course run CS1 Spring'));
+    await user.click(screen.getByLabelText('Delete course run CS1 Spring'));
+
+    await waitFor(() => expect(screen.getByRole('dialog', { name: /delete course run/i })).toBeInTheDocument());
+    const dialog = screen.getByRole('dialog', { name: /delete course run/i });
+    expect(within(dialog).getByText('CS1 Spring')).toBeInTheDocument();
+    expect(within(dialog).getByText('1 modules')).toBeInTheDocument();
+    expect(within(dialog).getByText('2 exercises')).toBeInTheDocument();
+    expect(mockFetch).toHaveBeenCalledWith('/courses/cs1-spring/delete-impact', expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Bearer manager-token' }),
+    }));
+  });
+
+  it('modal Back button closes without calling DELETE', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/courses') return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring') return makeResponse(FULL_COURSE_DETAIL);
+      if (url === '/courses/cs1-spring/delete-impact') {
+        return makeResponse({ modules: 1, materials: 1, assignments: 1, objectives: 1, exercises: 0 });
+      }
+      return makeResponse({});
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByLabelText('Delete course run CS1 Spring'));
+    await user.click(screen.getByLabelText('Delete course run CS1 Spring'));
+    await waitFor(() => screen.getByRole('dialog', { name: /delete course run/i }));
+    await user.click(within(screen.getByRole('dialog', { name: /delete course run/i })).getByRole('button', { name: 'Back' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mockFetch.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
+  });
+
+  it('modal Confirm calls DELETE and reloads the course list', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(FULL_COURSE_DETAIL);
+      if (url === '/courses/cs1-spring/delete-impact') {
+        return makeResponse({ modules: 1, materials: 1, assignments: 1, objectives: 1, exercises: 0 });
+      }
+      if (url === '/courses/cs1-spring' && init?.method === 'DELETE') return makeResponse({}, true, 204);
+      return makeResponse([]);
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByLabelText('Delete course run CS1 Spring'));
+    await user.click(screen.getByLabelText('Delete course run CS1 Spring'));
+    await waitFor(() => screen.getByRole('dialog', { name: /delete course run/i }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
+
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith('/courses/cs1-spring', expect.objectContaining({ method: 'DELETE' }));
+      expect(mockFetch.mock.calls.filter(([url, init]) => url === '/courses' && !(init as RequestInit | undefined)?.method).length).toBeGreaterThan(1);
+    });
+  });
+
+  it('deleting the currently-selected course run clears the workspace', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/courses' && !init?.method) {
+        const deleted = mockFetch.mock.calls.some(([calledUrl, calledInit]) => (
+          calledUrl === '/courses/cs1-spring' && (calledInit as RequestInit | undefined)?.method === 'DELETE'
+        ));
+        return makeResponse(deleted ? [] : [COURSE]);
+      }
+      if (url === '/courses/cs1-spring' && !init?.method) return makeResponse(FULL_COURSE_DETAIL);
+      if (url === '/courses/cs1-spring/delete-impact') return makeResponse({ modules: 0, materials: 0, assignments: 0, objectives: 0, exercises: 0 });
+      if (url === '/courses/cs1-spring' && init?.method === 'DELETE') return makeResponse({}, true, 204);
+      return makeResponse({});
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByRole('heading', { name: 'CS1 Spring' }));
+    await user.click(screen.getByLabelText('Delete course run CS1 Spring'));
+    await waitFor(() => screen.getByRole('dialog', { name: /delete course run/i }));
+    await user.click(screen.getByRole('button', { name: 'Confirm delete' }));
+
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'CS1 Spring' })).not.toBeInTheDocument());
+    expect(screen.getByText('No course runs yet.')).toBeInTheDocument();
+  });
+
+  it('clicking × on a leaf row opens modal without impact fetch', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/courses') return makeResponse([COURSE]);
+      if (url === '/courses/cs1-spring') return makeResponse(FULL_COURSE_DETAIL);
+      return makeResponse({});
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByLabelText('Delete material Lists Notes'));
+    await user.click(screen.getByLabelText('Delete material Lists Notes'));
+
+    await waitFor(() => expect(screen.getByRole('dialog', { name: /delete material/i })).toBeInTheDocument());
+    expect(within(screen.getByRole('dialog', { name: /delete material/i })).getByText('Lists Notes')).toBeInTheDocument();
+    expect(mockFetch.mock.calls.some(([url]) => String(url).includes('delete-impact'))).toBe(false);
   });
 
   it('edits an existing objective', async () => {

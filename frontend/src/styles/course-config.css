@@ -103,6 +103,12 @@
   gap: 8px;
 }
 
+.course-list__row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
 .course-list__item {
   display: flex;
   flex-direction: column;
@@ -115,6 +121,7 @@
   color: var(--text);
   text-align: left;
   cursor: pointer;
+  flex: 1;
 }
 
 .course-list__item--active {
@@ -161,6 +168,22 @@
 .record-row strong {
   color: var(--text);
   font-size: 13px;
+}
+
+.record-delete-btn {
+  margin-left: auto;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 6px;
+  min-width: 32px;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.record-delete-btn:hover {
+  color: var(--danger, #d44);
+  border-color: var(--danger, #d44);
 }
 
 .record-row--edit {

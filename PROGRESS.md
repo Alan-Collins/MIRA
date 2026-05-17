@@ -1375,10 +1375,14 @@ sessions; screening calls (cheap classification) stay on Haiku.
   - Added reusable modal using existing `modal-overlay`, `modal`, `modal-actions`, `btn-secondary`,
     and `btn-danger` classes.
   - Covers loading, zero-count, non-zero-count, Back, and Confirm behaviors.
+- CourseConfigView wiring:
+  - Added delete buttons for course runs, modules, materials, assignments, and objectives.
+  - Added delete impact modal flow, Back cancellation, Confirm deletion, and workspace clearing.
+  - Added `.ipynb` upload support for material bodies and invalid notebook error display.
 
 ### Current Task 🔄
 
-- CourseConfigView delete wiring and notebook upload integration.
+- Full regression and manual UI verification.
 
 ### Next Tasks 📋
 
@@ -1390,3 +1394,4 @@ sessions; screening calls (cheap classification) stay on Haiku.
 **Tests:** `cd backend && uv run pytest` → 966 passed.
 **Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 654 passed.
 **Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 660 passed.
+**Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 668 passed.
