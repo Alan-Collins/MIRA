@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from unittest.mock import AsyncMock, patch
+
 from fastapi.testclient import TestClient
 
 
@@ -73,10 +76,13 @@ def _make_pair(
     title: str,
     status: str = "available",
     available_until: str | None = None,
+    allow_student_reset: bool | None = None,
 ) -> int:
     body = {"kind": "pair_coding", "title": title, "status": status}
     if available_until is not None:
         body["available_until"] = available_until
+    if allow_student_reset is not None:
+        body["allow_student_reset"] = allow_student_reset
     return client.post(
         "/exercises", json=body, headers={"Authorization": f"Bearer {mgr_token}"}
     ).json()["id"]
@@ -419,6 +425,147 @@ def test_student_archive_404_on_missing_exercise(client: TestClient):
 def test_student_archive_requires_auth(client: TestClient):
     resp = client.post("/exercises/1/student-archive")
     assert resp.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# restart
+# ---------------------------------------------------------------------------
+
+
+def _seed_session_for_exercise(
+    client: TestClient,
+    *,
+    conv_id: str,
+    kind: str,
+    user_id: str,
+    exercise_id: int,
+) -> None:
+    repo = client.app.state.conv_repo
+    loop = asyncio.get_event_loop()
+    loop.run_until_complete(repo.ensure_session(conv_id, kind=kind, user_id=user_id))
+    loop.run_until_complete(repo.set_session_exercise(conv_id, exercise_id))
+
+
+def test_restart_archives_named_session_and_triggers_pipeline(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _make_pair(client, mgr, title="Restartable")
+    user = _user_token(client)
+    _seed_session_for_exercise(
+        client,
+        conv_id="pair-restart-1",
+        kind="pair_coder",
+        user_id="regular",
+        exercise_id=ex_id,
+    )
+
+    with patch.object(
+        client.app.state.chat_service, "maybe_run_pipeline", new=AsyncMock()
+    ) as pipeline:
+        resp = client.post(
+            f"/exercises/{ex_id}/restart",
+            json={"conv_id": "pair-restart-1"},
+            headers={"Authorization": f"Bearer {user}"},
+        )
+
+    assert resp.status_code == 204
+    session = asyncio.get_event_loop().run_until_complete(
+        client.app.state.conv_repo.get_session("pair-restart-1")
+    )
+    assert session.archived is True
+    assert session.archive_reason == "student_restart"
+    pipeline.assert_called_once()
+    assert pipeline.call_args.args[:3] == (
+        "pair-restart-1",
+        "regular",
+        client.app.state.summarizer,
+    )
+
+
+def test_restart_rejects_session_owned_by_another_user(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _make_pair(client, mgr, title="Restartable")
+    alice = _user_token(client, username="alice")
+    _user_token(client, username="bob")
+    _seed_session_for_exercise(
+        client,
+        conv_id="pair-bob-1",
+        kind="pair_coder",
+        user_id="bob",
+        exercise_id=ex_id,
+    )
+
+    resp = client.post(
+        f"/exercises/{ex_id}/restart",
+        json={"conv_id": "pair-bob-1"},
+        headers={"Authorization": f"Bearer {alice}"},
+    )
+
+    assert resp.status_code == 404
+    session = asyncio.get_event_loop().run_until_complete(
+        client.app.state.conv_repo.get_session("pair-bob-1")
+    )
+    assert session.archived is False
+
+
+def test_restart_404_on_missing_exercise(client: TestClient):
+    user = _user_token(client)
+    resp = client.post(
+        "/exercises/9999/restart",
+        json={"conv_id": "pair-missing-exercise"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 404
+
+
+def test_restart_is_idempotent_for_already_archived_session(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _make_pair(client, mgr, title="Restartable")
+    user = _user_token(client)
+    _seed_session_for_exercise(
+        client,
+        conv_id="pair-restart-archived",
+        kind="pair_coder",
+        user_id="regular",
+        exercise_id=ex_id,
+    )
+    asyncio.get_event_loop().run_until_complete(
+        client.app.state.conv_repo.archive_session("pair-restart-archived", "student_restart")
+    )
+
+    resp = client.post(
+        f"/exercises/{ex_id}/restart",
+        json={"conv_id": "pair-restart-archived"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+
+    assert resp.status_code == 204
+
+
+def test_restart_rejects_exercises_that_disable_student_reset(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _make_pair(
+        client, mgr, title="Locked Restart", allow_student_reset=False
+    )
+    user = _user_token(client)
+    _seed_session_for_exercise(
+        client,
+        conv_id="pair-restart-locked",
+        kind="pair_coder",
+        user_id="regular",
+        exercise_id=ex_id,
+    )
+
+    resp = client.post(
+        f"/exercises/{ex_id}/restart",
+        json={"conv_id": "pair-restart-locked"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+
+    assert resp.status_code == 403
+    session = asyncio.get_event_loop().run_until_complete(
+        client.app.state.conv_repo.get_session("pair-restart-locked")
+    )
+    assert session.archived is False
 
 
 # ---------------------------------------------------------------------------

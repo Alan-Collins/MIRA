@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { CardMenu, type CardMenuItem } from '../components/CardMenu';
 import { getToken } from '../lib/auth';
-import { getOrCreateConvIdForPersona } from '../lib/convId';
+import { freshConvIdForPersona, getOrCreateConvIdForPersona, peekConvIdForPersona } from '../lib/convId';
 import { navigate } from '../lib/navigate';
 import '../styles/persona-select.css';
 
@@ -16,6 +16,7 @@ type Exercise = {
   ta_topics?: TaTopic[];
   persona_names: string | null;
   updated_at: string;
+  allow_student_reset?: boolean;
   topic_states?: TopicState[];
   [key: string]: unknown;
 };
@@ -37,6 +38,7 @@ export function PersonaSelectView({ exercise }: Props) {
   const [reportTitle, setReportTitle] = useState('');
   const [reportDescription, setReportDescription] = useState('');
   const [reportError, setReportError] = useState<string | null>(null);
+  const [restartTopic, setRestartTopic] = useState<{ topic: TaTopic; topicIndex: number } | null>(null);
   const names = exercise.persona_names
     ? exercise.persona_names.split('\n').map((n) => n.trim()).filter(Boolean)
     : [];
@@ -104,8 +106,32 @@ export function PersonaSelectView({ exercise }: Props) {
     setReportTopic(null);
   }
 
-  function menuItemsFor(topic: TaTopic): CardMenuItem[] {
-    return [
+  function requestRestart(topic: TaTopic, topicIndex: number) {
+    setRestartTopic({ topic, topicIndex });
+  }
+
+  async function confirmRestart() {
+    if (!restartTopic) return;
+    const target = restartTopic;
+    setRestartTopic(null);
+    const convId = peekConvIdForPersona(exercise.id, target.topicIndex, exercise.updated_at);
+    if (!convId) return;
+    const token = getToken();
+    if (!token) return;
+    const resp = await fetch(`/exercises/${exercise.id}/restart`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ conv_id: convId }),
+    });
+    if (!resp.ok) return;
+    await freshConvIdForPersona(exercise.id, target.topicIndex, exercise.updated_at);
+  }
+
+  function menuItemsFor(topic: TaTopic, topicIndex: number): CardMenuItem[] {
+    const items: CardMenuItem[] = [
       {
         label: 'Set Status',
         children: [
@@ -116,6 +142,10 @@ export function PersonaSelectView({ exercise }: Props) {
       },
       { label: 'Report a Problem', onClick: () => requestReport(topic) },
     ];
+    if (exercise.allow_student_reset !== false) {
+      items.splice(1, 0, { label: 'Restart Conversation', onClick: () => requestRestart(topic, topicIndex) });
+    }
+    return items;
   }
 
   return (
@@ -146,7 +176,7 @@ export function PersonaSelectView({ exercise }: Props) {
                   <span className={`badge badge--${status.replace('_', '-')}`}>
                     {STATE_LABELS[status]}
                   </span>
-                  <CardMenu items={menuItemsFor(topic)} ariaLabel={`Open menu for ${personaName}`} />
+                  <CardMenu items={menuItemsFor(topic, i)} ariaLabel={`Open menu for ${personaName}`} />
                 </div>
                 <p className="persona-card__description">{topic.question}</p>
                 {exercise.description && <p className="persona-card__description">{exercise.description}</p>}
@@ -196,6 +226,22 @@ export function PersonaSelectView({ exercise }: Props) {
                 disabled={reportTitle.trim().length === 0}
               >
                 Send
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {restartTopic && (
+        <div className="modal-overlay" onClick={() => setRestartTopic(null)}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <p>Archive the current conversation and start fresh?</p>
+            <div className="modal-actions">
+              <button className="btn-secondary" onClick={() => setRestartTopic(null)}>
+                Cancel
+              </button>
+              <button className="btn-primary" onClick={() => { void confirmRestart(); }}>
+                Restart
               </button>
             </div>
           </div>

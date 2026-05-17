@@ -7,9 +7,15 @@ vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
 vi.mock('../lib/auth', () => ({ getToken: () => 'test-token' }));
 
 const mockGetOrCreate = vi.fn(() => 'office_hours_1_0-testid');
+const mockFreshForPersona = vi.fn(() => Promise.resolve('office_hours_1_0-fresh'));
+const mockPeekForPersona = vi.fn(() => 'office_hours_1_0-current');
 vi.mock('../lib/convId', () => ({
   getOrCreateConvIdForPersona: (exerciseId: number, topicIndex: number, updatedAt: string) =>
     mockGetOrCreate(exerciseId, topicIndex, updatedAt),
+  freshConvIdForPersona: (exerciseId: number, topicIndex: number, updatedAt: string) =>
+    mockFreshForPersona(exerciseId, topicIndex, updatedAt),
+  peekConvIdForPersona: (exerciseId: number, topicIndex: number, updatedAt: string) =>
+    mockPeekForPersona(exerciseId, topicIndex, updatedAt),
 }));
 
 const mockFetch = vi.fn();
@@ -156,6 +162,10 @@ describe('PersonaSelectView — topic actions', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
     mockGetOrCreate.mockReset();
+    mockFreshForPersona.mockReset();
+    mockFreshForPersona.mockResolvedValue('office_hours_1_0-fresh');
+    mockPeekForPersona.mockReset();
+    mockPeekForPersona.mockReturnValue('office_hours_1_0-current');
     mockFetch.mockReset();
   });
 
@@ -205,5 +215,51 @@ describe('PersonaSelectView — topic actions', () => {
       description: 'This topic was unclear.',
       topic_uid: 'lists',
     });
+  });
+
+  it('topic restart shows a confirmation modal', async () => {
+    const user = userEvent.setup();
+    await renderView();
+
+    await user.click(screen.getByRole('button', { name: /open menu for kai/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^restart conversation$/i }));
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText(/archive the current conversation and start fresh/i)).toBeInTheDocument();
+  });
+
+  it('topic restart posts the current conv_id and stores a fresh replacement', async () => {
+    const user = userEvent.setup();
+    await renderView();
+
+    await user.click(screen.getByRole('button', { name: /open menu for kai/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^restart conversation$/i }));
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    await user.click(screen.getByRole('button', { name: /^restart$/i }));
+
+    const call = mockFetch.mock.calls.find(
+      (args) => (args[0] as string).includes('/exercises/1/restart'),
+    );
+    expect(call).toBeDefined();
+    expect((call![1] as RequestInit).method).toBe('POST');
+    expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+      conv_id: 'office_hours_1_0-current',
+    });
+    expect(mockPeekForPersona).toHaveBeenCalledWith(1, 0, '2026-01-01T00:00:00Z');
+    expect(mockFreshForPersona).toHaveBeenCalledWith(1, 0, '2026-01-01T00:00:00Z');
+  });
+
+  it('topic restart silently no-ops when there is no existing conv_id', async () => {
+    const user = userEvent.setup();
+    mockPeekForPersona.mockReturnValue(null);
+    await renderView();
+
+    await user.click(screen.getByRole('button', { name: /open menu for kai/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^restart conversation$/i }));
+    await user.click(screen.getByRole('button', { name: /^restart$/i }));
+
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockFreshForPersona).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

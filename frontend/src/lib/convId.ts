@@ -160,6 +160,11 @@ export async function getOrCreateConvIdForPersona(exerciseId: number, topicIndex
   return id;
 }
 
+export function peekConvIdForPersona(exerciseId: number, topicIndex: number, updatedAt: string): string | null {
+  const map = loadPersonaMap();
+  return map[personaKey(exerciseId, topicIndex, updatedAt)] ?? null;
+}
+
 export async function freshConvIdForPersona(exerciseId: number, topicIndex: number, updatedAt: string): Promise<string> {
   const map = loadPersonaMap();
   const key = personaKey(exerciseId, topicIndex, updatedAt);
@@ -199,6 +204,11 @@ export async function getOrCreateConvIdForPair(exerciseId: number, mode: string,
   map[key] = id;
   savePairMap(map);
   return id;
+}
+
+export function peekConvIdForPair(exerciseId: number, mode: string, updatedAt: string): string | null {
+  const map = loadPairMap();
+  return map[pairKey(exerciseId, mode, updatedAt)] ?? null;
 }
 
 export async function freshConvIdForPair(exerciseId: number, mode: string, updatedAt: string): Promise<string> {

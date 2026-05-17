@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CardMenu, type CardMenuItem } from '../components/CardMenu';
 import { getToken } from '../lib/auth';
-import { getOrCreateConvIdForPair } from '../lib/convId';
+import { freshConvIdForPair, getOrCreateConvIdForPair, peekConvIdForPair } from '../lib/convId';
 import { navigate } from '../lib/navigate';
 import '../styles/exercise-list.css';
 
@@ -16,6 +16,7 @@ type Exercise = {
   created_at: string;
   updated_at: string;
   mode: string | null;
+  allow_student_reset?: boolean;
   created_by_user_id?: string | null;
   target_user_id?: string | null;
   [key: string]: unknown;
@@ -82,6 +83,7 @@ function reportTopicsForExercise(exercise: Exercise): TaTopic[] {
 export function ExerciseListView({ kind }: Props) {
   const [data, setData] = useState<StudentListResponse | null>(null);
   const [archiveConfirm, setArchiveConfirm] = useState<ListItem | null>(null);
+  const [restartConfirm, setRestartConfirm] = useState<ListItem | null>(null);
   const [renameTarget, setRenameTarget] = useState<ListItem | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -232,12 +234,38 @@ export function ExerciseListView({ kind }: Props) {
     setReportTarget(null);
   }
 
+  function requestRestart(item: ListItem) {
+    setRestartConfirm(item);
+  }
+
+  async function confirmRestart() {
+    if (!restartConfirm) return;
+    const item = restartConfirm;
+    setRestartConfirm(null);
+    const mode = (item.exercise.mode as string | null) ?? 'driver';
+    const convId = peekConvIdForPair(item.exercise.id, mode, item.exercise.updated_at);
+    if (!convId) return;
+    const token = getToken();
+    if (!token) return;
+    const resp = await fetch(`/exercises/${item.exercise.id}/restart`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ conv_id: convId }),
+    });
+    if (!resp.ok) return;
+    await freshConvIdForPair(item.exercise.id, mode, item.exercise.updated_at);
+    await refresh();
+  }
+
   function menuItemsFor(item: ListItem, archived: boolean): CardMenuItem[] {
     if (archived && item.manager_archived && !item.student_archived) return [];
     const archiveItem = archived
       ? { label: 'Unarchive', onClick: () => requestUnarchive(item) }
       : { label: 'Archive', onClick: () => requestArchive(item) };
-    return [
+    const items: CardMenuItem[] = [
       { label: item.pinned ? 'Unpin' : 'Pin', onClick: () => { void setPinned(item, !item.pinned); } },
       { label: 'Rename', onClick: () => requestRename(item) },
       { label: 'Download Transcript', onClick: () => { void downloadTranscript(item); } },
@@ -252,6 +280,10 @@ export function ExerciseListView({ kind }: Props) {
       archiveItem,
       { label: 'Report a Problem', onClick: () => requestReport(item) },
     ];
+    if (!archived && kind === 'pair_coding' && item.exercise.allow_student_reset !== false) {
+      items.splice(4, 0, { label: 'Restart Conversation', onClick: () => requestRestart(item) });
+    }
+    return items;
   }
 
   function requestArchive(item: ListItem) {
@@ -389,6 +421,22 @@ export function ExerciseListView({ kind }: Props) {
               </button>
               <button className="btn-primary" onClick={confirmArchive}>
                 Archive
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {restartConfirm && (
+        <div className="modal-overlay" onClick={() => setRestartConfirm(null)}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <p>Archive the current conversation and start fresh?</p>
+            <div className="modal-actions">
+              <button className="btn-secondary" onClick={() => setRestartConfirm(null)}>
+                Cancel
+              </button>
+              <button className="btn-primary" onClick={() => { void confirmRestart(); }}>
+                Restart
               </button>
             </div>
           </div>

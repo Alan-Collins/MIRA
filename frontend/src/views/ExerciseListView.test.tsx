@@ -7,8 +7,12 @@ vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
 vi.mock('../lib/auth', () => ({ getToken: () => 'test-token' }));
 
 const mockGetOrCreateForPair = vi.fn(() => 'pair_1_driver-testid');
+const mockFreshForPair = vi.fn(() => Promise.resolve('pair_1_driver-fresh'));
+const mockPeekForPair = vi.fn(() => 'pair_1_driver-current');
 vi.mock('../lib/convId', () => ({
   getOrCreateConvIdForPair: mockGetOrCreateForPair,
+  freshConvIdForPair: mockFreshForPair,
+  peekConvIdForPair: mockPeekForPair,
 }));
 
 const mockFetch = vi.fn();
@@ -297,6 +301,77 @@ describe('ExerciseListView — Archive flow', () => {
     await waitFor(() => screen.getByText('Intro Python'));
     await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('ExerciseListView — Restart flow', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockPeekForPair.mockReset();
+    mockPeekForPair.mockReturnValue('pair_1_driver-current');
+    mockFreshForPair.mockReset();
+    mockFreshForPair.mockResolvedValue('pair_1_driver-fresh');
+  });
+
+  it('pair coding restart shows a confirmation modal', async () => {
+    const user = userEvent.setup();
+    const pairEx = { ...EX_1, kind: 'pair_coding', mode: 'driver', ta_topics: [] };
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(pairEx)], archived: [] }));
+    await renderView('pair_coding');
+    await waitFor(() => screen.getByText('Intro Python'));
+
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^restart conversation$/i }));
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText(/archive the current conversation and start fresh/i)).toBeInTheDocument();
+  });
+
+  it('pair coding restart posts the current conv_id and stores a fresh replacement', async () => {
+    const user = userEvent.setup();
+    const pairEx = { ...EX_1, kind: 'pair_coding', mode: 'driver', ta_topics: [] };
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(pairEx)], archived: [] }));
+    await renderView('pair_coding');
+    await waitFor(() => screen.getByText('Intro Python'));
+
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^restart conversation$/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(pairEx)], archived: [] }));
+    await user.click(screen.getByRole('button', { name: /^restart$/i }));
+
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/exercises/1/restart'),
+      );
+      expect(call).toBeDefined();
+      expect((call![1] as RequestInit).method).toBe('POST');
+      expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+        conv_id: 'pair_1_driver-current',
+      });
+    });
+    expect(mockPeekForPair).toHaveBeenCalledWith(1, 'driver', '2026-01-01T00:00:00Z');
+    expect(mockFreshForPair).toHaveBeenCalledWith(1, 'driver', '2026-01-01T00:00:00Z');
+  });
+
+  it('restart silently no-ops when there is no existing conv_id', async () => {
+    const user = userEvent.setup();
+    const pairEx = { ...EX_1, kind: 'pair_coding', mode: 'driver', ta_topics: [] };
+    mockPeekForPair.mockReturnValue(null);
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(pairEx)], archived: [] }));
+    await renderView('pair_coding');
+    await waitFor(() => screen.getByText('Intro Python'));
+
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^restart conversation$/i }));
+    mockFetch.mockClear();
+    await user.click(screen.getByRole('button', { name: /^restart$/i }));
+
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockFreshForPair).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
 

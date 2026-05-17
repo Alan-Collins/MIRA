@@ -242,6 +242,29 @@ describe('freshConvIdForPersona', () => {
   });
 });
 
+describe('peekConvIdForPersona', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    localStorage.clear();
+    mockFetch();
+  });
+
+  it('returns null without calling the server when no id is stored', async () => {
+    const { peekConvIdForPersona } = await import('./convId');
+    expect(peekConvIdForPersona(1, 0, '2026-01-01T00:00:00Z')).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('returns the stored persona conv_id without creating one', async () => {
+    const { getOrCreateConvIdForPersona, peekConvIdForPersona } = await import('./convId');
+    const id = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    vi.mocked(fetch).mockClear();
+
+    expect(peekConvIdForPersona(1, 0, '2026-01-01T00:00:00Z')).toBe(id);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 // ---------------------------------------------------------------------------
 // getOrCreateConvIdForPair (pair coding per-mode sessions)
 // ---------------------------------------------------------------------------
@@ -302,6 +325,29 @@ describe('freshConvIdForPair', () => {
     const b = await freshConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
     expect(a).not.toBe(b);
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('peekConvIdForPair', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    localStorage.clear();
+    mockFetch();
+  });
+
+  it('returns null without calling the server when no id is stored', async () => {
+    const { peekConvIdForPair } = await import('./convId');
+    expect(peekConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z')).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('returns the stored pair conv_id without creating one', async () => {
+    const { getOrCreateConvIdForPair, peekConvIdForPair } = await import('./convId');
+    const id = await getOrCreateConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z');
+    vi.mocked(fetch).mockClear();
+
+    expect(peekConvIdForPair(1, 'driver', '2026-01-01T00:00:00Z')).toBe(id);
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
 

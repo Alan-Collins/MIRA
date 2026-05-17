@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import asyncio
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
@@ -501,6 +502,10 @@ class StudentIssueReportRequest(BaseModel):
     topic_uid: str | None = None
 
 
+class StudentRestartRequest(BaseModel):
+    conv_id: str
+
+
 @router.get("/student-list", response_model=StudentListResponse)
 async def get_student_list(
     kind: str,
@@ -938,6 +943,47 @@ async def update_student_exercise_state(
         await _user_state_repo(request).set_pinned(
             user.username, exercise_id, pinned=bool(body.pinned)
         )
+
+
+def _session_kind_for_exercise(exercise: Exercise) -> str | None:
+    if exercise.kind == "pair_coding":
+        return "pair_coder"
+    if exercise.kind == "ta_office_hours":
+        return "student"
+    return None
+
+
+@router.post("/{exercise_id}/restart", status_code=204)
+async def restart_student_conversation(
+    exercise_id: int,
+    body: StudentRestartRequest,
+    request: Request,
+    user: User = Depends(require_auth),
+) -> None:
+    ex = await _resolve_student_archive_target(request, exercise_id, user.username)
+    if ex.allow_student_reset is False:
+        raise HTTPException(status_code=403, detail="Student reset is disabled for this exercise")
+
+    conv_repo = _conv_repo(request)
+    session = await conv_repo.get_session(body.conv_id)
+    expected_kind = _session_kind_for_exercise(ex)
+    if (
+        session is None
+        or session.user_id != user.username
+        or (expected_kind is not None and session.kind != expected_kind)
+        or (session.exercise_id is not None and session.exercise_id != exercise_id)
+    ):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    asyncio.create_task(
+        request.app.state.chat_service.maybe_run_pipeline(
+            body.conv_id,
+            user.username,
+            request.app.state.summarizer,
+            numeric_user_id=user.id,
+        )
+    )
+    await conv_repo.archive_session(body.conv_id, "student_restart")
 
 
 def _issue_report_payload(report) -> dict:
