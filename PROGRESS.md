@@ -1371,10 +1371,14 @@ sessions; screening calls (cheap classification) stay on Haiku.
   - Added `.ipynb` to markdown conversion utility.
   - Covers markdown/code cells, text outputs, stream outputs, error tracebacks with ANSI stripping,
     image skipping, kernelspec language, and parse errors.
+- Shared confirm-delete modal:
+  - Added reusable modal using existing `modal-overlay`, `modal`, `modal-actions`, `btn-secondary`,
+    and `btn-danger` classes.
+  - Covers loading, zero-count, non-zero-count, Back, and Confirm behaviors.
 
 ### Current Task 🔄
 
-- Shared confirm-delete modal.
+- CourseConfigView delete wiring and notebook upload integration.
 
 ### Next Tasks 📋
 
@@ -1385,3 +1389,4 @@ sessions; screening calls (cheap classification) stay on Haiku.
 **Tests:** `cd backend && uv run pytest` → 959 passed.
 **Tests:** `cd backend && uv run pytest` → 966 passed.
 **Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 654 passed.
+**Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 660 passed.
