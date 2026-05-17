@@ -1367,10 +1367,14 @@ sessions; screening calls (cheap classification) stay on Haiku.
   - Added manager-only run/module `DELETE` endpoints.
   - Added run/module delete-impact endpoints.
   - Added route coverage for 204, 404, authorization, scoped module deletion, and impact counts.
+- Frontend notebook parser:
+  - Added `.ipynb` to markdown conversion utility.
+  - Covers markdown/code cells, text outputs, stream outputs, error tracebacks with ANSI stripping,
+    image skipping, kernelspec language, and parse errors.
 
 ### Current Task 🔄
 
-- Frontend notebook parser.
+- Shared confirm-delete modal.
 
 ### Next Tasks 📋
 
@@ -1380,3 +1384,4 @@ sessions; screening calls (cheap classification) stay on Haiku.
 
 **Tests:** `cd backend && uv run pytest` → 959 passed.
 **Tests:** `cd backend && uv run pytest` → 966 passed.
+**Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 654 passed.
