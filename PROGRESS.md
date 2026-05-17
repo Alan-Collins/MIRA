@@ -1382,16 +1382,20 @@ sessions; screening calls (cheap classification) stay on Haiku.
 
 ### Current Task 🔄
 
-- Full regression and manual UI verification.
+- Manual browser UI verification remains outstanding.
 
 ### Next Tasks 📋
 
-- Frontend notebook parser.
-- Shared confirm-delete modal.
-- CourseConfigView delete wiring and notebook upload integration.
+- Manually exercise Course Configuration in a browser with a manager login.
+- Upload `/mnt/d/SynologyDrive/GATech/Course_7200/latest/6_Intro_to_python/Live_coding/2_Python_types.ipynb`
+  through the material file input and verify the rendered markdown in the textarea.
 
 **Tests:** `cd backend && uv run pytest` → 959 passed.
 **Tests:** `cd backend && uv run pytest` → 966 passed.
 **Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 654 passed.
 **Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 660 passed.
 **Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 668 passed.
+**Final tests:** `cd backend && uv run pytest` → 966 passed.
+**Final tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 668 passed.
+**Build check:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm run build` → fails on existing unrelated TypeScript errors across `App.tsx`, several `*.test.tsx` files, `PairCodingView.tsx`, `PersonaSelectView.tsx`, `SystemConfigView.tsx`, `UserManagementView.test.tsx`, and `vite.config.ts`.
+**Manual UI:** not run in this session; no browser automation/manual browser tool was available.
