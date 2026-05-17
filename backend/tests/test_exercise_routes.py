@@ -170,7 +170,7 @@ def test_create_exercise_accepts_schedule_objectives_and_private_hidden_tests(cl
             ],
             "completion_criteria": "Student completes the tuple mutation explanation.",
             "hidden_tests": "assert solve() == 42",
-            "hidden_test_language": "python",
+            "starter_code_language": "python",
         },
         headers={"Authorization": f"Bearer {token}"},
     )
@@ -190,7 +190,8 @@ def test_create_exercise_accepts_schedule_objectives_and_private_hidden_tests(cl
     ]
     assert data["completion_criteria"] == "Student completes the tuple mutation explanation."
     assert data["hidden_tests"] == "assert solve() == 42"
-    assert data["hidden_test_language"] == "python"
+    # hidden_test_language has been retired; the runtime derives it from starter_code_language.
+    assert "hidden_test_language" not in data
 
 
 def test_create_exercise_rejects_duplicate_title_within_kind(client: TestClient):
@@ -360,7 +361,7 @@ def test_active_list_uses_scheduled_availability_and_hides_private_fields(client
             "title": "Visible",
             "status": "available",
             "hidden_tests": "assert secret()",
-            "hidden_test_language": "python",
+            "starter_code_language": "python",
         },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
@@ -436,6 +437,242 @@ def test_student_ta_exercise_response_omits_expected_components(client: TestClie
     assert "expected_components" not in json.dumps(item)
 
 
+# ---------------------------------------------------------------------------
+# POST /exercises/{id}/debug/hidden-tests (manager only)
+# ---------------------------------------------------------------------------
+
+
+class _StubRunner:
+    def __init__(self, result):
+        self.result = result
+        self.calls: list[tuple[str, str, str]] = []
+
+    async def run(self, script: str, language: str, args: str = ""):
+        self.calls.append((script, language, args))
+        return self.result
+
+
+def _install_runner(client: TestClient, result):
+    from mira.execution.types import RunResult
+    if not isinstance(result, RunResult):
+        result = RunResult(**result)
+    stub = _StubRunner(result)
+    original = client.app.state.runner
+    client.app.state.runner = stub
+    return stub, original
+
+
+def _create_pair_with_hidden_tests(client: TestClient, token: str, **overrides) -> int:
+    payload = {
+        "kind": "pair_coding",
+        "title": overrides.pop("title", "Tuple Drill"),
+        "hidden_tests": overrides.pop("hidden_tests", "assert solve() == 42"),
+        "starter_code_language": overrides.pop("starter_code_language", "python"),
+        **overrides,
+    }
+    resp = client.post(
+        "/exercises", json=payload,
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
+
+
+def test_debug_hidden_tests_runs_candidate_solution_and_reports_passed(client: TestClient):
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    ex_id = _create_pair_with_hidden_tests(
+        client, token, hidden_tests="assert solve() == 42",
+    )
+    stub, original = _install_runner(
+        client, RunResult(stdout="", stderr="", exit_code=0),
+    )
+    try:
+        resp = client.post(
+            f"/exercises/{ex_id}/debug/hidden-tests",
+            json={"candidate_solution": "def solve():\n    return 42\n"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "passed"
+    assert body["exit_code"] == 0
+    assert body["language"] == "python"
+    # Stub received the concatenated script and the configured language.
+    assert len(stub.calls) == 1
+    script, language, _args = stub.calls[0]
+    assert language == "python"
+    assert "def solve():" in script
+    assert "assert solve() == 42" in script
+
+
+def test_debug_hidden_tests_reports_failed_with_stderr(client: TestClient):
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    ex_id = _create_pair_with_hidden_tests(client, token)
+    _install_runner(
+        client,
+        RunResult(stdout="", stderr="AssertionError: 41 != 42", exit_code=1),
+    )
+    resp = client.post(
+        f"/exercises/{ex_id}/debug/hidden-tests",
+        json={"candidate_solution": "def solve():\n    return 41\n"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "failed"
+    assert body["exit_code"] == 1
+    assert "AssertionError" in body["stderr"]
+
+
+def test_debug_hidden_tests_rejects_empty_candidate_solution(client: TestClient):
+    token = _manager_token(client)
+    ex_id = _create_pair_with_hidden_tests(client, token)
+    resp = client.post(
+        f"/exercises/{ex_id}/debug/hidden-tests",
+        json={"candidate_solution": "   \n  "},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422
+    assert "candidate_solution" in resp.text
+
+
+def test_debug_hidden_tests_404_when_exercise_missing(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises/9999/debug/hidden-tests",
+        json={"candidate_solution": "print('ok')"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 404
+
+
+def test_debug_hidden_tests_400_when_no_hidden_tests_configured(client: TestClient):
+    token = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={"kind": "pair_coding", "title": "No Tests"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["id"]
+    resp = client.post(
+        f"/exercises/{ex_id}/debug/hidden-tests",
+        json={"candidate_solution": "print('ok')"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 400
+    assert "hidden tests" in resp.text.lower()
+
+
+def test_debug_hidden_tests_requires_manager(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _create_pair_with_hidden_tests(client, mgr)
+    user = _user_token(client)
+    resp = client.post(
+        f"/exercises/{ex_id}/debug/hidden-tests",
+        json={"candidate_solution": "print('ok')"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 403
+
+
+def test_debug_hidden_tests_unauthenticated(client: TestClient):
+    resp = client.post(
+        "/exercises/1/debug/hidden-tests",
+        json={"candidate_solution": "print('ok')"},
+    )
+    assert resp.status_code == 401
+
+
+def test_debug_hidden_tests_uses_starter_code_language(client: TestClient):
+    """With hidden_test_language retired, runtime must derive language from
+    starter_code_language (or default to python)."""
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    ex_id = _create_pair_with_hidden_tests(
+        client, token, starter_code_language="bash",
+        hidden_tests='[ "$RESULT" = "ok" ]',
+    )
+    stub, original = _install_runner(
+        client, RunResult(stdout="", stderr="", exit_code=0),
+    )
+    try:
+        resp = client.post(
+            f"/exercises/{ex_id}/debug/hidden-tests",
+            json={"candidate_solution": "RESULT=ok\n"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["language"] == "bash"
+    assert stub.calls[0][1] == "bash"
+
+
+def test_create_exercise_does_not_expose_hidden_test_language(client: TestClient):
+    """Response payloads no longer carry hidden_test_language."""
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Has Tests",
+            "hidden_tests": "assert solve()",
+            "starter_code_language": "python",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 201
+    assert "hidden_test_language" not in resp.json()
+
+
+def test_create_exercise_ignores_legacy_hidden_test_language_payload(client: TestClient):
+    """Clients that still send hidden_test_language must not 422 (back-compat)."""
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Legacy Body",
+            "hidden_tests": "assert solve()",
+            "hidden_test_language": "python",  # ignored, not rejected
+            "starter_code_language": "python",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 201
+    assert "hidden_test_language" not in resp.json()
+
+
+def test_debug_hidden_tests_does_not_persist_run(client: TestClient):
+    """Debug runs must not leak into the hidden_test_runs evidence table."""
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    ex_id = _create_pair_with_hidden_tests(client, token)
+    _install_runner(client, RunResult(stdout="", stderr="", exit_code=0))
+    resp = client.post(
+        f"/exercises/{ex_id}/debug/hidden-tests",
+        json={"candidate_solution": "def solve():\n    return 42\n"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+
+    # No HiddenTestRun should have been written.
+    import sqlite3
+    db_path = client._mira_db_path  # type: ignore[attr-defined]
+    con = sqlite3.connect(db_path)
+    try:
+        count = con.execute(
+            "SELECT COUNT(*) FROM hidden_test_runs WHERE exercise_id = ?",
+            (ex_id,),
+        ).fetchone()[0]
+    finally:
+        con.close()
+    assert count == 0
+
+
 def test_debug_availability_returns_reason_and_private_summary(client: TestClient):
     token = _manager_token(client)
     ex_id = client.post(
@@ -453,7 +690,7 @@ def test_debug_availability_returns_reason_and_private_summary(client: TestClien
             ],
             "completion_criteria": "Student completes the explanation.",
             "hidden_tests": "assert solve() == 42",
-            "hidden_test_language": "python",
+            "starter_code_language": "python",
         },
         headers={"Authorization": f"Bearer {token}"},
     ).json()["id"]
@@ -467,7 +704,7 @@ def test_debug_availability_returns_reason_and_private_summary(client: TestClien
     assert data["visible"] is False
     assert data["reason"] == "before_available_from"
     assert data["hidden_tests_present"] is True
-    assert data["hidden_test_language"] == "python"
+    assert "hidden_test_language" not in data
     assert "hidden_tests" not in data
     assert data["objective_references"][0]["objective_slug"] == "tuple-mutability"
     assert data["completion_criteria"] == "Student completes the explanation."

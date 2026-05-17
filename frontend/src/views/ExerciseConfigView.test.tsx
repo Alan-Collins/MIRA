@@ -338,7 +338,9 @@ describe('ExerciseConfigView — create form', () => {
       const body = JSON.parse(postCall![1].body as string);
       expect(body.starter_code).toBe('def solve():\n    pass');
       expect(body.hidden_tests).toBe('assert solve() == 42');
-      expect(body.hidden_test_language).toBe('python');
+      // hidden_test_language was retired — the runtime derives the language from
+      // starter_code_language now, so the form does not send a separate value.
+      expect(body.hidden_test_language).toBeUndefined();
     });
   });
 });
@@ -659,5 +661,141 @@ describe('ExerciseConfigView — TA form has no description field', () => {
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     expect(screen.getByLabelText(/description/i)).toBeInTheDocument();
+  });
+});
+
+describe('ExerciseConfigView — hidden tests debug panel', () => {
+  const PAIR_WITH_TESTS = {
+    id: 7,
+    kind: 'pair_coding',
+    title: 'Tuple Drill',
+    description: null,
+    manager_prompt: null,
+    topics: null,
+    ta_topics: [],
+    persona_names: null,
+    mode: 'driver',
+    focus: 'medium',
+    starter_code: 'def solve():\n    pass\n',
+    starter_code_language: 'python',
+    allow_student_reset: true,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    slug: 'tuple-drill',
+    course_run_id: null,
+    module_id: null,
+    status: 'available',
+    available_from: null,
+    available_until: null,
+    archived_at: null,
+    objective_references: [],
+    completion_criteria: null,
+    hidden_tests: 'assert solve() == 42',
+  };
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('does not show the debug panel on the create form', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=pair_coding') return makeResponse([]);
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    expect(screen.queryByRole('button', { name: /^run hidden tests$/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the debug panel when editing a pair-coding exercise with hidden tests', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=pair_coding') return makeResponse([PAIR_WITH_TESTS]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByText('Tuple Drill'));
+    await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+    expect(screen.getByRole('button', { name: /^run hidden tests$/i })).toBeInTheDocument();
+    expect((screen.getByLabelText(/candidate solution/i) as HTMLTextAreaElement).value)
+      .toBe('def solve():\n    pass\n');
+  });
+
+  it('posts the candidate solution to the debug endpoint and renders the result', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=pair_coding') return makeResponse([PAIR_WITH_TESTS]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/exercises/${PAIR_WITH_TESTS.id}/debug/hidden-tests`
+          && opts?.method === 'POST') {
+        return makeResponse({
+          status: 'passed',
+          exit_code: 0,
+          stdout: 'ok\n',
+          stderr: '',
+          language: 'python',
+        });
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByText('Tuple Drill'));
+    await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+    const candidate = screen.getByLabelText(/candidate solution/i);
+    fireEvent.change(candidate, { target: { value: 'def solve():\n    return 42\n' } });
+    await user.click(screen.getByRole('button', { name: /^run hidden tests$/i }));
+
+    await waitFor(() => {
+      const debugCall = mockFetch.mock.calls.find((args) =>
+        args[0] === `/exercises/${PAIR_WITH_TESTS.id}/debug/hidden-tests`
+        && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(debugCall).toBeDefined();
+      const body = JSON.parse(debugCall![1].body as string);
+      expect(body.candidate_solution).toBe('def solve():\n    return 42\n');
+    });
+    const result = await screen.findByLabelText(/hidden tests result/i);
+    expect(within(result).getByText('passed')).toBeInTheDocument();
+    expect(within(result).getByText('0')).toBeInTheDocument();
+  });
+
+  it('surfaces an error from the debug endpoint', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=pair_coding') return makeResponse([PAIR_WITH_TESTS]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/exercises/${PAIR_WITH_TESTS.id}/debug/hidden-tests`
+          && opts?.method === 'POST') {
+        return makeResponse({ detail: 'Exercise has no hidden tests configured.' }, false, 400);
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByText('Tuple Drill'));
+    await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+    const candidate = screen.getByLabelText(/candidate solution/i);
+    fireEvent.change(candidate, { target: { value: 'whatever' } });
+    await user.click(screen.getByRole('button', { name: /^run hidden tests$/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Exercise has no hidden tests configured/i)).toBeInTheDocument();
+    });
   });
 });

@@ -203,13 +203,10 @@ CREATE_EXERCISE_TOOL: dict = {
                 "maxLength": 32000,
                 "description": (
                     "Optional private functional checks for pair_coding exercises. These are stored "
-                    "separately from starter_code and are not shown to students."
+                    "separately from starter_code and are not shown to students. The hidden tests "
+                    "are concatenated with the student's current code into a single script and run "
+                    "in the language given by starter_code_language."
                 ),
-            },
-            "hidden_test_language": {
-                "type": "string",
-                "enum": ["python", "bash"],
-                "description": "Language for hidden_tests when hidden_tests is provided.",
             },
         },
         "required": ["kind", "title"],
@@ -1386,9 +1383,6 @@ class ChatService:
                             )
                         if tool_input.get("hidden_tests") is not None:
                             criteria_fields["hidden_tests"] = tool_input.get("hidden_tests")
-                            criteria_fields["hidden_test_language"] = tool_input.get(
-                                "hidden_test_language"
-                            )
                         exercise = await self._exercise_repo.create_user_exercise(
                             kind=kind,
                             title=tool_input.get("title", "Custom Exercise"),
@@ -2022,11 +2016,7 @@ class ChatService:
         if self._evidence_repo is None:
             return "Error: hidden test persistence is not available."
 
-        language = (
-            exercise.hidden_test_language
-            or exercise.starter_code_language
-            or "python"
-        )
+        language = exercise.starter_code_language or "python"
         if language not in ("python", "bash"):
             return f"Error: unsupported hidden test language: {language}."
 

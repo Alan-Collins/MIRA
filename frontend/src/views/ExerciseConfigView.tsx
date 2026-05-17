@@ -30,7 +30,6 @@ type Exercise = {
   objective_references: ObjectiveReference[];
   completion_criteria: string | null;
   hidden_tests?: string | null;
-  hidden_test_language?: string | null;
 };
 
 type CourseRun = {
@@ -89,7 +88,6 @@ type MetaFormState = {
   objective_references: ObjectiveReference[];
   completion_criteria: string;
   hidden_tests: string;
-  hidden_test_language: string;
 };
 
 type TabKind = 'ta_office_hours' | 'pair_coding';
@@ -110,6 +108,14 @@ type PairFormState = {
   starter_code: string;
   starter_code_language: string;
   allow_student_reset: boolean;
+};
+
+type HiddenTestsDebugResult = {
+  status: 'passed' | 'failed' | 'timeout' | 'runner_error';
+  exit_code: number;
+  stdout: string;
+  stderr: string;
+  language: string;
 };
 
 function makeTaTopic(): TaTopic {
@@ -138,7 +144,6 @@ const EMPTY_META_FORM: MetaFormState = {
   objective_references: [],
   completion_criteria: '',
   hidden_tests: '',
-  hidden_test_language: 'python',
 };
 
 function authHeaders(): Record<string, string> {
@@ -186,6 +191,10 @@ export function ExerciseConfigView() {
   const [debugAt, setDebugAt] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Exercise | null>(null);
   const [editWarningCount, setEditWarningCount] = useState<number | null>(null);
+  const [hiddenTestsCandidate, setHiddenTestsCandidate] = useState('');
+  const [hiddenTestsRunning, setHiddenTestsRunning] = useState(false);
+  const [hiddenTestsResult, setHiddenTestsResult] = useState<HiddenTestsDebugResult | null>(null);
+  const [hiddenTestsError, setHiddenTestsError] = useState<string | null>(null);
   const safeCourseRuns = Array.isArray(courseRuns) ? courseRuns : [];
   const safeModules = Array.isArray(courseDetail?.modules) ? courseDetail.modules : [];
   const safeObjectives = Array.isArray(courseDetail?.objectives) ? courseDetail.objectives : [];
@@ -239,12 +248,18 @@ export function ExerciseConfigView() {
     setTaForm(emptyTaForm());
     setPairForm(EMPTY_PAIR_FORM);
     setMetaForm(EMPTY_META_FORM);
+    setHiddenTestsCandidate('');
+    setHiddenTestsResult(null);
+    setHiddenTestsError(null);
     setShowForm(true);
     void loadCourseData();
   }
 
   function openEdit(ex: Exercise) {
     setEditingId(ex.id);
+    setHiddenTestsCandidate(ex.starter_code ?? '');
+    setHiddenTestsResult(null);
+    setHiddenTestsError(null);
     if (activeTab === 'ta_office_hours') {
       setTaForm({
         title: ex.title,
@@ -275,7 +290,6 @@ export function ExerciseConfigView() {
       objective_references: ex.objective_references ?? [],
       completion_criteria: ex.completion_criteria ?? '',
       hidden_tests: ex.hidden_tests ?? '',
-      hidden_test_language: ex.hidden_test_language ?? ex.starter_code_language ?? 'python',
     });
     setShowForm(true);
     void loadCourseData(ex.course_run_id);
@@ -339,7 +353,6 @@ export function ExerciseConfigView() {
           allow_student_reset: pairForm.allow_student_reset,
           ...schedule,
           hidden_tests: metaForm.hidden_tests || null,
-          hidden_test_language: metaForm.hidden_tests ? metaForm.hidden_test_language : null,
         };
 
     const url = editingId === null ? '/exercises' : `/exercises/${editingId}`;
@@ -409,6 +422,34 @@ export function ExerciseConfigView() {
           : ref
       )),
     }));
+  }
+
+  async function runHiddenTestsDebug() {
+    if (editingId === null) return;
+    setHiddenTestsRunning(true);
+    setHiddenTestsError(null);
+    setHiddenTestsResult(null);
+    try {
+      const resp = await fetch(`/exercises/${editingId}/debug/hidden-tests`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ candidate_solution: hiddenTestsCandidate }),
+      });
+      if (!resp.ok) {
+        let detail = `Run failed (${resp.status})`;
+        try {
+          const body = await resp.json() as { detail?: string };
+          if (body?.detail) detail = String(body.detail);
+        } catch { /* keep default */ }
+        setHiddenTestsError(detail);
+        return;
+      }
+      setHiddenTestsResult(await resp.json() as HiddenTestsDebugResult);
+    } catch (e: unknown) {
+      setHiddenTestsError((e as Error).message);
+    } finally {
+      setHiddenTestsRunning(false);
+    }
   }
 
   async function loadAvailabilityDebug() {
@@ -686,7 +727,7 @@ export function ExerciseConfigView() {
                   >Add Topic</button>
                 </div>
                 <label>
-                  <span className="label-header">Manager prompt <HelpIcon text="Optional guidance for the AI persona. Define what a complete answer looks like. Exercise-specific instructions only — your core persona instructions always take precedence." /></span>
+                  <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the AI student persona — tone, patience level, pitfalls to watch for, scope guardrails. Do NOT put completion or success criteria here; use Completion criteria and Approved objectives for those." /></span>
                   <textarea value={taForm.manager_prompt} onChange={(e) => setTaForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
                 <label className="checkbox-label">
@@ -736,20 +777,43 @@ export function ExerciseConfigView() {
                   </select>
                 </label>
                 <label>
-                  <span className="label-header">Manager prompt <HelpIcon text="Optional guidance for the AI pair coder. Define what a complete solution looks like. Exercise-specific instructions only." /></span>
+                  <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the AI pair coder — what to watch for in the student's approach, when to prompt vs. wait, how to handle specific errors, disallowed shortcuts. Do NOT put completion or success criteria here; use Completion criteria and Approved objectives for those." /></span>
                   <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
                 <label>
-                  <span className="label-header">Hidden tests <HelpIcon text="Private functional checks for pair coding. Students never see these, and they are stored separately from starter code." /></span>
+                  <span className="label-header">Hidden tests <HelpIcon text="Private functional checks for pair coding. Concatenated with the student's current code into a single script and run in the same language as the starter code (no separate test file). Reference student-defined names directly (e.g. `assert solve(5) == 25`). Plain `assert` statements are the simplest form; unittest works only if you call unittest.main() yourself. Students never see these." /></span>
                   <textarea value={metaForm.hidden_tests} onChange={(e) => setMetaForm((f) => ({ ...f, hidden_tests: e.target.value }))} placeholder="Private tests, not starter code" />
                 </label>
-                <label>
-                  Hidden test language
-                  <select value={metaForm.hidden_test_language} onChange={(e) => setMetaForm((f) => ({ ...f, hidden_test_language: e.target.value }))}>
-                    <option value="python">Python</option>
-                    <option value="bash">Bash</option>
-                  </select>
-                </label>
+                {editingId !== null && metaForm.hidden_tests && (
+                  <div className="hidden-tests-debug">
+                    <span className="label-header">
+                      Try hidden tests against a candidate solution
+                      <HelpIcon text="Manager-only. Runs the saved hidden tests against the solution you paste below, exactly as a session would. Stdout/stderr are returned raw so you can iterate on tests. Save changes to the Hidden tests field before running so the latest text is used." />
+                    </span>
+                    <textarea
+                      aria-label="Candidate solution"
+                      value={hiddenTestsCandidate}
+                      onChange={(e) => setHiddenTestsCandidate(e.target.value)}
+                      placeholder="Paste a candidate solution to run against the hidden tests"
+                    />
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      onClick={runHiddenTestsDebug}
+                      disabled={hiddenTestsRunning || !hiddenTestsCandidate.trim()}
+                    >{hiddenTestsRunning ? 'Running…' : 'Run hidden tests'}</button>
+                    {hiddenTestsError && <p className="error-message">{hiddenTestsError}</p>}
+                    {hiddenTestsResult && (
+                      <dl className="debug-details" aria-label="Hidden tests result">
+                        <div><dt>Status</dt><dd>{hiddenTestsResult.status}</dd></div>
+                        <div><dt>Exit code</dt><dd>{hiddenTestsResult.exit_code}</dd></div>
+                        <div><dt>Language</dt><dd>{hiddenTestsResult.language}</dd></div>
+                        <div><dt>Stdout</dt><dd><pre>{hiddenTestsResult.stdout || '(empty)'}</pre></dd></div>
+                        <div><dt>Stderr</dt><dd><pre>{hiddenTestsResult.stderr || '(empty)'}</pre></dd></div>
+                      </dl>
+                    )}
+                  </div>
+                )}
                 <label className="checkbox-label">
                   <input
                     type="checkbox"

@@ -452,7 +452,6 @@ class CoursePackageImporter:
                 ),
                 completion_criteria=exercise.get("completion_criteria"),
                 hidden_tests=_read_text(zf, exercise.get("hidden_tests_path"), []),
-                hidden_test_language=exercise.get("hidden_test_language"),
             )
             created.append({"kind": "exercise", "slug": created_exercise.slug or ""})
 

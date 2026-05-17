@@ -263,6 +263,36 @@
   overflow-wrap: anywhere;
 }
 
+.debug-details pre {
+  margin: 0;
+  font-family: var(--font-code);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 200px;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+
+.hidden-tests-debug {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.hidden-tests-debug textarea {
+  font-family: var(--font-code);
+  min-height: 120px;
+}
+
 /* Tab bar */
 .tab-bar {
   display: flex;

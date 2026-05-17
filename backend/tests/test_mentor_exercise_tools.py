@@ -343,7 +343,6 @@ async def test_create_exercise_tool_forwards_explicit_criteria_fields() -> None:
                 }
             ],
             "hidden_tests": "assert solve() == 42",
-            "hidden_test_language": "python",
         },
     )
     service, ws = _make_service_with_exercise_repo(llm, exercise_repo)
@@ -369,7 +368,8 @@ async def test_create_exercise_tool_forwards_explicit_criteria_fields() -> None:
         '{"tuple-mutability":["Student predicts TypeError."]}'
     )
     assert exercise_repo.created[0]["hidden_tests"] == "assert solve() == 42"
-    assert exercise_repo.created[0]["hidden_test_language"] == "python"
+    # hidden_test_language has been retired from the manager-assistant tool.
+    assert "hidden_test_language" not in exercise_repo.created[0]
 
 
 # ---------------------------------------------------------------------------

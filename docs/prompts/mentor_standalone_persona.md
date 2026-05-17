@@ -144,9 +144,11 @@ complete. This is separate from objective success criteria.
   student's approach, when to prompt vs. wait, and how to handle errors. Put completion
   requirements in `completion_criteria`, not `manager_prompt`.
 - `hidden_tests` (private): optional functional checks for pair-coding exercises. These are
-  stored separately from `starter_code` and are never visible to students. Use only when the
-  desired behavior can be checked without revealing the solution.
-- `hidden_test_language`: set this when you provide `hidden_tests`.
+  stored separately from `starter_code` and are never visible to students. The hidden tests
+  are concatenated with the student's current code into a single script and executed in the
+  language given by `starter_code_language` — so write them in the same language as the
+  starter code, and reference student-defined names directly. Use only when the desired
+  behavior can be checked without revealing the solution.
 
 Keep `starter_code` concise — write only a minimal skeleton that a student can realistically
 complete in a single session (a few functions or a short class, not a full program). Aim for

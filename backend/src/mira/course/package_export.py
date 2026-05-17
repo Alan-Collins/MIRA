@@ -134,11 +134,10 @@ class CoursePackageExporter:
                     "objective_success_criteria": json.loads(exercise.objective_success_criteria_json or "{}"),
                     "completion_criteria": exercise.completion_criteria,
                     "hidden_tests_path": (
-                        _file_path("tests", f"{exercise.slug}.hidden", exercise.hidden_test_language or "txt")
+                        _file_path("tests", f"{exercise.slug}.hidden", exercise.starter_code_language or "txt")
                         if exercise.hidden_tests is not None and exercise.slug
                         else None
                     ),
-                    "hidden_test_language": exercise.hidden_test_language,
                 }
                 for exercise in exercises
                 if exercise.slug
@@ -165,7 +164,7 @@ class CoursePackageExporter:
                     )
                 if exercise.hidden_tests is not None:
                     zf.writestr(
-                        _file_path("tests", f"{exercise.slug}.hidden", exercise.hidden_test_language or "txt"),
+                        _file_path("tests", f"{exercise.slug}.hidden", exercise.starter_code_language or "txt"),
                         exercise.hidden_tests,
                     )
         return buf.getvalue()

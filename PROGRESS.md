@@ -1399,3 +1399,118 @@ sessions; screening calls (cheap classification) stay on Haiku.
 **Final tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 668 passed.
 **Build check:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm run build` → fails on existing unrelated TypeScript errors across `App.tsx`, several `*.test.tsx` files, `PairCodingView.tsx`, `PersonaSelectView.tsx`, `SystemConfigView.tsx`, `UserManagementView.test.tsx`, and `vite.config.ts`.
 **Manual UI:** not run in this session; no browser automation/manual browser tool was available.
+
+## Hidden-tests debug surface + manager_prompt tooltip refresh
+
+Manager-only diagnostic for iterating on `hidden_tests`: paste a candidate solution, see
+raw stdout/stderr/exit code/status from a real sandboxed run — without spinning up a
+student session. Manager-prompt tooltips updated to reflect the design where completion
+logic lives in `completion_criteria` and `objective_success_criteria`, not the prompt.
+
+### Completed ✅
+
+- Backend `POST /exercises/{id}/debug/hidden-tests` (manager-only) — concatenates the
+  manager-supplied `candidate_solution` with the exercise's stored `hidden_tests` text via
+  `build_hidden_test_script`, runs the resulting script through `app.state.runner`, and
+  returns `{status, exit_code, stdout, stderr, language}`. Unlike `HiddenTestExecutor`,
+  this path deliberately does NOT persist a `hidden_test_runs` row — debug runs are
+  manager experiments, not student evidence.
+  - 422 when `candidate_solution` is blank.
+  - 404 when the exercise does not exist.
+  - 400 when the exercise has no `hidden_tests` configured.
+  - 403/401 for non-manager / unauthenticated requests.
+- Tests cover passed/failed paths, blank/missing/unconfigured inputs, auth gates, and
+  assert no row is written to `hidden_test_runs`. Runner is stubbed via
+  `client.app.state.runner` so tests do not require Docker.
+- Frontend: inline "Try hidden tests against a candidate solution" panel in
+  `ExerciseConfigView` pair-coding edit form (hidden on create, hidden when no hidden
+  tests are configured). Candidate textarea pre-populates from the exercise's
+  `starter_code`. Result is rendered as a labelled `<dl>` with `<pre>` blocks for raw
+  stdout/stderr so trailing whitespace is preserved.
+- Tooltip refresh: both `manager_prompt` HelpIcon texts (TA office hours + pair coding)
+  now describe the field as behavioural guidance — tone, scope guardrails, pitfalls,
+  disallowed shortcuts — and explicitly redirect completion language to
+  `completion_criteria` / approved objectives. The `Hidden tests` tooltip explains the
+  concatenation model and that there is no separate test file.
+- CSS: `.hidden-tests-debug` dashed-border wrapper + `.debug-details pre` block for
+  wrapped, scrollable raw output.
+
+### Findings recorded (no code change needed)
+
+- `manager_prompt` is no longer the place to specify completion. The manager-assistant
+  prompt already enforces this:
+  *"Put completion requirements in `completion_criteria`, not `manager_prompt`"*
+  ([docs/prompts/mentor_standalone_persona.md:113-145](docs/prompts/mentor_standalone_persona.md#L113-L145)).
+  `_criteria_block` in `chat_service.py` injects criteria into the same
+  `<exercise_instructions>` envelope automatically, so the field's remaining role is
+  behavioural: tone, scaffolding policy, pitfalls to watch for, scope guardrails, domain
+  context. (Frontend tooltips updated to match.)
+- Hidden tests run as plain concatenated scripts in the standard Docker runner —
+  *not* a unittest suite, no separate test file, no `import` of the solution. Tests
+  reference student-defined names directly. The pair-coder LLM is the only caller via
+  the `run_hidden_tests` tool; students never invoke them directly. An existing CLI
+  (`backend/scripts/run_hidden_tests.py`) replays against a real conv_id; the new
+  endpoint covers the missing case — iterating on test text before any session exists.
+
+**Tests:** `cd backend && uv run pytest` → 974 passed (was 966; +8 new tests).
+**Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 672 passed (was 668; +4 new tests).
+**Manual UI:** not run in this session.
+
+## Retire `hidden_test_language` as a separate concept
+
+The field duplicated `starter_code_language` — student code and hidden tests must share a
+language because they are concatenated into one script, and the runtime even had a
+sanity check enforcing the match. Setting it independently from `starter_code_language`
+could only break exercises. Removed it from every user-facing path; the DB column stays
+for cheap back-compat and import of old packages.
+
+### Completed ✅
+
+- **Backend API**: `hidden_test_language` removed from `ExerciseResponse`,
+  `CreateExerciseRequest`, and `UpdateExerciseRequest`. Pydantic's default `extra='ignore'`
+  means clients that still send the field receive a 201/200 (not a 422) — old payloads
+  are silently accepted and dropped.
+- **Backend runtime**: every read of `exercise.hidden_test_language` replaced by
+  `exercise.starter_code_language or "python"`. Sites: `chat_service._execute_pair_tool`
+  (run_hidden_tests tool), `exercise.routes.debug_hidden_tests` (manager debug surface),
+  `scripts/run_hidden_tests.py` (CLI).
+- **Manager-assistant tool**: `hidden_test_language` removed from the `create_exercise`
+  tool schema in `chat_service.py` and from the criteria-fields forwarding block. The
+  description of `hidden_tests` now states that tests run in `starter_code_language`.
+- **Course packages**: exporter writes hidden-test files with extension derived from
+  `starter_code_language`; no longer emits the `hidden_test_language` JSON field. The
+  importer keeps reading other fields but no longer forwards `hidden_test_language` to
+  the repo create call (old packages still import successfully).
+- **Summarizer payload**: `hidden_test_language` dropped from the per-exercise debug
+  dict surfaced to pipeline workers.
+- **Prompt**: `docs/prompts/mentor_standalone_persona.md` no longer instructs the manager
+  AI to set `hidden_test_language`; instead it explains that hidden tests run in
+  `starter_code_language` and must reference student-defined names directly.
+- **Frontend**: `MetaFormState`, `EMPTY_META_FORM`, and `Exercise` types lose the field.
+  The `<select>` for "Hidden test language" was removed from `ExerciseConfigView`. The
+  save payload no longer sets it. The Hidden tests HelpIcon text now notes that tests
+  run in the same language as the starter code.
+- **Tests**: existing assertions updated to expect the field's absence from API responses
+  and POST bodies. New tests added:
+  - `test_create_exercise_does_not_expose_hidden_test_language` — confirms removal from
+    response payloads.
+  - `test_create_exercise_ignores_legacy_hidden_test_language_payload` — confirms back-compat
+    (no 422).
+  - `test_debug_hidden_tests_uses_starter_code_language` — confirms the bash path resolves
+    via `starter_code_language`, not the removed field.
+- **DB column / package import compatibility**: deliberately not deleted. The
+  `hidden_test_language` column on `exercises` remains nullable. The runtime no longer
+  reads it, the API no longer writes it, but the column is harmless and a one-time
+  migration would not be worth the risk right now.
+
+### Findings
+
+- The runtime guard at `_execute_pair_tool` that errored when
+  `snapshot.language != hidden_test_language` is now redundant once the language is
+  derived from `starter_code_language` (the snapshot is always recorded in that language
+  by the WS handler). The check was *kept* as a cheap belt-and-braces against a mis-set
+  `starter_code_language`; removing it is a follow-up cleanup, not part of this change.
+
+**Tests:** `cd backend && uv run pytest` → 977 passed (was 974; +3 new tests).
+**Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 672 passed (no count change; one fixture and one assertion updated).
+**Manual UI:** not run in this session.

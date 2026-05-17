@@ -907,7 +907,6 @@ class Summarizer:
             ),
             "completion_criteria": exercise.completion_criteria,
             "has_hidden_tests": bool(exercise.hidden_tests),
-            "hidden_test_language": exercise.hidden_test_language,
         }
 
     @staticmethod

@@ -53,7 +53,7 @@ async def run(argv: list[str] | None = None, *, runner=None) -> int:
 
         snapshot = await repo.get_code_snapshot(args.conv_id)
         code = snapshot[1] if snapshot is not None else (exercise.starter_code or "")
-        language = exercise.hidden_test_language or exercise.starter_code_language or "python"
+        language = exercise.starter_code_language or "python"
         if not code.strip():
             print("conversation has no code snapshot or starter code to test")
             return 1

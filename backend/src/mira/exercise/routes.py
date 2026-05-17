@@ -230,7 +230,6 @@ class ExerciseResponse(BaseModel):
     objective_references: list[ObjectiveReference] = Field(default_factory=list)
     completion_criteria: str | None = None
     hidden_tests: str | None = None
-    hidden_test_language: str | None = None
 
     @classmethod
     def from_exercise(cls, ex: Exercise) -> "ExerciseResponse":
@@ -263,7 +262,6 @@ class ExerciseResponse(BaseModel):
             objective_references=_references_from_exercise(ex),
             completion_criteria=ex.completion_criteria,
             hidden_tests=ex.hidden_tests,
-            hidden_test_language=ex.hidden_test_language,
         )
 
 
@@ -367,7 +365,6 @@ class CreateExerciseRequest(BaseModel):
     objective_references: list[ObjectiveReference] = Field(default_factory=list)
     completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
     hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
-    hidden_test_language: str | None = None
 
 
 class UpdateExerciseRequest(BaseModel):
@@ -391,7 +388,6 @@ class UpdateExerciseRequest(BaseModel):
     objective_references: list[ObjectiveReference] | None = None
     completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
     hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
-    hidden_test_language: str | None = None
 
 
 def _exercise_repo(request: Request):
@@ -697,7 +693,6 @@ async def create_exercise(
         objective_success_criteria_json=objective_success_criteria_json,
         completion_criteria=body.completion_criteria,
         hidden_tests=body.hidden_tests,
-        hidden_test_language=body.hidden_test_language,
     )
     return ExerciseResponse.from_exercise(ex)
 
@@ -821,7 +816,66 @@ async def debug_exercise_availability(
         ],
         "completion_criteria": exercise.completion_criteria,
         "hidden_tests_present": bool(exercise.hidden_tests),
-        "hidden_test_language": exercise.hidden_test_language,
+    }
+
+
+class HiddenTestsDebugBody(BaseModel):
+    candidate_solution: Annotated[str, Field(min_length=1, max_length=32000)]
+
+
+@router.post("/{exercise_id}/debug/hidden-tests")
+async def debug_hidden_tests(
+    exercise_id: int,
+    body: HiddenTestsDebugBody,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    """Run an exercise's stored hidden tests against a manager-supplied solution.
+
+    Manager-only diagnostic tool. The candidate solution is concatenated with the
+    stored ``hidden_tests`` text and run through the standard sandboxed code
+    runner — exactly the path that the pair-coder ``run_hidden_tests`` tool
+    follows in a real session, minus the evidence-row persistence. Raw stdout,
+    stderr, and exit code are returned so the manager can iterate on tests.
+    """
+    from ..execution.hidden_tests import (
+        build_hidden_test_script,
+        hidden_test_status,
+    )
+
+    candidate = body.candidate_solution
+    if not candidate.strip():
+        raise HTTPException(
+            status_code=422,
+            detail="candidate_solution must not be blank.",
+        )
+
+    repo = _exercise_repo(request)
+    exercise = await repo.get(exercise_id)
+    if exercise is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    if not exercise.hidden_tests:
+        raise HTTPException(
+            status_code=400,
+            detail="Exercise has no hidden tests configured.",
+        )
+
+    language = exercise.starter_code_language or "python"
+    if language not in ("python", "bash"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported hidden test language: {language}",
+        )
+
+    script = build_hidden_test_script(candidate, exercise.hidden_tests, language)
+    runner = request.app.state.runner
+    result = await runner.run(script, language, "")
+    return {
+        "status": hidden_test_status(result),
+        "exit_code": result.exit_code,
+        "stdout": result.stdout,
+        "stderr": result.stderr,
+        "language": language,
     }
 
 
