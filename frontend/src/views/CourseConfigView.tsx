@@ -197,6 +197,24 @@ type CandidateDebug = {
   } | null;
 };
 
+type CandidateEditableField = 'label' | 'slug' | 'description' | 'rationale' | 'source_material_slugs';
+
+type CandidatePatch = Partial<Pick<
+  ObjectiveCandidate,
+  'slug' | 'label' | 'description' | 'rationale' | 'source_material_slugs' | 'criteria'
+>>;
+
+type CandidateFieldEdit = {
+  candidateId: number;
+  field: CandidateEditableField;
+} | null;
+
+type CandidateCriterionEdit = {
+  candidateId: number;
+  index: number;
+  isNew: boolean;
+} | null;
+
 type MentorToolPreview = {
   at: string;
   initial_learning_brief_preview?: {
@@ -284,6 +302,14 @@ const EMPTY_OBJECTIVE = {
   success_criteria: '',
 };
 
+const CANDIDATE_FIELD_LABELS: Record<CandidateEditableField, string> = {
+  label: 'Label',
+  slug: 'Slug',
+  description: 'Description',
+  rationale: 'Rationale',
+  source_material_slugs: 'Sources',
+};
+
 function authHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
 }
@@ -310,6 +336,18 @@ async function fetchCourse(slug: string): Promise<CourseDetail> {
 
 function FieldId({ label, value }: { label: string; value: string | number | null }) {
   return <span className="course-id">{label}: {value ?? 'none'}</span>;
+}
+
+function candidateFieldValue(candidate: ObjectiveCandidate, field: CandidateEditableField): string {
+  if (field === 'source_material_slugs') return candidate.source_material_slugs.join('\n');
+  return String(candidate[field] ?? '');
+}
+
+function parseSourceSlugs(value: string): string[] {
+  return value
+    .split(/[,\n]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 function fileExtension(name: string): string {
@@ -444,6 +482,11 @@ export function CourseConfigView() {
   const [mergeTargets, setMergeTargets] = useState<Record<number, string>>({});
   const [candidateDebug, setCandidateDebug] = useState<CandidateDebug | null>(null);
   const [reconciliationFindings, setReconciliationFindings] = useState<ReconciliationFinding[]>([]);
+  const [candidateFieldEdit, setCandidateFieldEdit] = useState<CandidateFieldEdit>(null);
+  const [candidateFieldDraft, setCandidateFieldDraft] = useState('');
+  const [candidateCriterionEdit, setCandidateCriterionEdit] = useState<CandidateCriterionEdit>(null);
+  const [candidateCriterionDraft, setCandidateCriterionDraft] =
+    useState<CriterionPayload>({ label: '', description: null });
 
   const [debugAt, setDebugAt] = useState('2026-05-10T12:00:00+00:00');
   const [debug, setDebug] = useState<DebugVisibility | null>(null);
@@ -940,6 +983,117 @@ export function CourseConfigView() {
     await loadDetail(selectedSlug);
   }
 
+  function applyCandidateUpdate(updated: ObjectiveCandidate) {
+    setDetail((current) => {
+      if (!current) return current;
+      const candidates = (current.objective_candidates ?? []).map((candidate) =>
+        candidate.id === updated.id ? updated : candidate,
+      );
+      return { ...current, objective_candidates: candidates };
+    });
+    setCandidateDebug((current) =>
+      current?.candidate.id === updated.id ? { ...current, candidate: updated } : current,
+    );
+  }
+
+  async function saveCandidatePatch(candidate: ObjectiveCandidate, patch: CandidatePatch) {
+    if (!selectedSlug) return null;
+    setError(null);
+    const resp = await fetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify(patch),
+    });
+    if (!resp.ok) {
+      setError(`Save candidate failed (${resp.status})`);
+      return null;
+    }
+    const updated = (await resp.json()) as ObjectiveCandidate;
+    applyCandidateUpdate(updated);
+    return updated;
+  }
+
+  function beginCandidateFieldEdit(candidate: ObjectiveCandidate, field: CandidateEditableField) {
+    if (candidate.status !== 'pending') return;
+    setCandidateCriterionEdit(null);
+    setCandidateFieldEdit({ candidateId: candidate.id, field });
+    setCandidateFieldDraft(candidateFieldValue(candidate, field));
+  }
+
+  function cancelCandidateFieldEdit() {
+    setCandidateFieldEdit(null);
+    setCandidateFieldDraft('');
+  }
+
+  async function saveCandidateFieldEdit(candidate: ObjectiveCandidate) {
+    if (!candidateFieldEdit || candidateFieldEdit.candidateId !== candidate.id) return;
+    const field = candidateFieldEdit.field;
+    const trimmed = candidateFieldDraft.trim();
+    let patch: CandidatePatch;
+    if (field === 'source_material_slugs') {
+      patch = { source_material_slugs: parseSourceSlugs(candidateFieldDraft) };
+    } else if (field === 'description' || field === 'rationale') {
+      patch = { [field]: trimmed || null };
+    } else {
+      if (!trimmed) {
+        setError(`${CANDIDATE_FIELD_LABELS[field]} must not be blank.`);
+        return;
+      }
+      patch = { [field]: trimmed };
+    }
+    const updated = await saveCandidatePatch(candidate, patch);
+    if (updated) cancelCandidateFieldEdit();
+  }
+
+  function beginCandidateCriterionEdit(
+    candidate: ObjectiveCandidate,
+    index: number,
+    isNew = false,
+  ) {
+    if (candidate.status !== 'pending') return;
+    const criterion = candidate.criteria[index] ?? { label: '', description: null };
+    setCandidateFieldEdit(null);
+    setCandidateCriterionEdit({ candidateId: candidate.id, index, isNew });
+    setCandidateCriterionDraft({
+      label: criterion.label,
+      description: criterion.description,
+    });
+  }
+
+  function cancelCandidateCriterionEdit() {
+    setCandidateCriterionEdit(null);
+    setCandidateCriterionDraft({ label: '', description: null });
+  }
+
+  async function saveCandidateCriterionEdit(candidate: ObjectiveCandidate) {
+    if (!candidateCriterionEdit || candidateCriterionEdit.candidateId !== candidate.id) return;
+    const label = candidateCriterionDraft.label.trim();
+    if (!label) {
+      setError('Criterion label must not be blank.');
+      return;
+    }
+    const cleaned = {
+      label,
+      description: candidateCriterionDraft.description?.trim() || null,
+    };
+    const criteria = candidate.criteria.slice();
+    if (candidateCriterionEdit.index >= criteria.length) {
+      criteria.push(cleaned);
+    } else {
+      criteria[candidateCriterionEdit.index] = cleaned;
+    }
+    const updated = await saveCandidatePatch(candidate, { criteria });
+    if (updated) cancelCandidateCriterionEdit();
+  }
+
+  async function deleteCandidateCriterion(candidate: ObjectiveCandidate, index: number) {
+    const criteria = candidate.criteria.filter((_, criterionIndex) => criterionIndex !== index);
+    const updated = await saveCandidatePatch(candidate, { criteria });
+    if (updated && candidateCriterionEdit?.candidateId === candidate.id) {
+      cancelCandidateCriterionEdit();
+    }
+  }
+
   async function candidateAction(candidate: ObjectiveCandidate, action: 'approve' | 'reject') {
     if (!selectedSlug) return;
     const resp = await fetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}/${action}`, {
@@ -1102,6 +1256,192 @@ export function CourseConfigView() {
     () => (detail?.objective_candidates ?? []).filter((c) => c.module_id === selectedModuleId),
     [detail, selectedModuleId],
   );
+
+  function renderCandidateField(candidate: ObjectiveCandidate, field: CandidateEditableField) {
+    const label = CANDIDATE_FIELD_LABELS[field];
+    const value = candidateFieldValue(candidate, field);
+    const isEditing = candidateFieldEdit?.candidateId === candidate.id && candidateFieldEdit.field === field;
+    const isLongField = field === 'description' || field === 'rationale' || field === 'source_material_slugs';
+    const canEdit = candidate.status === 'pending';
+
+    return (
+      <div className={`candidate-field candidate-field--${field}`}>
+        <div className="candidate-field__body">
+          <span className="candidate-field__label">{label}</span>
+          {isEditing ? (
+            isLongField ? (
+              <textarea
+                aria-label={`Candidate ${label}`}
+                value={candidateFieldDraft}
+                onChange={(event) => setCandidateFieldDraft(event.target.value)}
+              />
+            ) : (
+              <input
+                aria-label={`Candidate ${label}`}
+                value={candidateFieldDraft}
+                onChange={(event) => setCandidateFieldDraft(event.target.value)}
+              />
+            )
+          ) : field === 'label' ? (
+            <strong>{value || 'Untitled candidate'}</strong>
+          ) : value ? (
+            <p>{field === 'source_material_slugs' ? value.replace(/\n/g, ', ') : value}</p>
+          ) : (
+            <p className="candidate-field__empty">None</p>
+          )}
+        </div>
+        {canEdit && (
+          <div className="candidate-inline-actions">
+            {isEditing ? (
+              <>
+                <button
+                  type="button"
+                  className="candidate-icon-btn candidate-icon-btn--confirm"
+                  aria-label={`Save candidate ${label}`}
+                  onClick={() => saveCandidateFieldEdit(candidate)}
+                >
+                  ✓
+                </button>
+                <button
+                  type="button"
+                  className="candidate-icon-btn candidate-icon-btn--cancel"
+                  aria-label={`Cancel candidate ${label}`}
+                  onClick={cancelCandidateFieldEdit}
+                >
+                  ×
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="candidate-icon-btn"
+                aria-label={`Edit candidate ${label}`}
+                onClick={() => beginCandidateFieldEdit(candidate, field)}
+              >
+                ✎
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderCriterionEditRow(candidate: ObjectiveCandidate, index: number) {
+    const number = index + 1;
+    return (
+      <div key={`criterion-edit-${index}`} className="candidate-criterion candidate-criterion--editing">
+        <div className="candidate-criterion__edit-fields">
+          <label>
+            Criterion {number} label
+            <input
+              aria-label={`Criterion ${number} label`}
+              value={candidateCriterionDraft.label}
+              onChange={(event) =>
+                setCandidateCriterionDraft((draft) => ({ ...draft, label: event.target.value }))}
+            />
+          </label>
+          <label>
+            Criterion {number} description
+            <textarea
+              aria-label={`Criterion ${number} description`}
+              value={candidateCriterionDraft.description ?? ''}
+              onChange={(event) =>
+                setCandidateCriterionDraft((draft) => ({
+                  ...draft,
+                  description: event.target.value,
+                }))}
+            />
+          </label>
+        </div>
+        <div className="candidate-inline-actions">
+          <button
+            type="button"
+            className="candidate-icon-btn candidate-icon-btn--confirm"
+            aria-label={`Save criterion ${number}`}
+            onClick={() => saveCandidateCriterionEdit(candidate)}
+          >
+            ✓
+          </button>
+          <button
+            type="button"
+            className="candidate-icon-btn candidate-icon-btn--cancel"
+            aria-label={`Cancel criterion ${number}`}
+            onClick={cancelCandidateCriterionEdit}
+          >
+            ×
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderCandidateCriteria(candidate: ObjectiveCandidate) {
+    const canEdit = candidate.status === 'pending';
+    const isAdding =
+      candidateCriterionEdit?.candidateId === candidate.id &&
+      candidateCriterionEdit.isNew &&
+      candidateCriterionEdit.index === candidate.criteria.length;
+
+    return (
+      <div className="candidate-criteria">
+        <span className="candidate-field__label">Criteria</span>
+        {candidate.criteria.length === 0 && !isAdding && (
+          <p className="candidate-field__empty">None</p>
+        )}
+        {candidate.criteria.map((criterion, index) => {
+          const number = index + 1;
+          const isEditing =
+            candidateCriterionEdit?.candidateId === candidate.id &&
+            candidateCriterionEdit.index === index;
+          if (isEditing) return renderCriterionEditRow(candidate, index);
+          return (
+            <div key={index} className="candidate-criterion">
+              <div className="candidate-criterion__body">
+                <strong>{criterion.label}</strong>
+                {criterion.description ? (
+                  <p>{criterion.description}</p>
+                ) : (
+                  <p className="candidate-field__empty">No description</p>
+                )}
+              </div>
+              {canEdit && (
+                <div className="candidate-inline-actions">
+                  <button
+                    type="button"
+                    className="candidate-icon-btn"
+                    aria-label={`Edit criterion ${number}`}
+                    onClick={() => beginCandidateCriterionEdit(candidate, index)}
+                  >
+                    ✎
+                  </button>
+                  <button
+                    type="button"
+                    className="candidate-icon-btn candidate-icon-btn--cancel"
+                    aria-label={`Delete criterion ${number}`}
+                    onClick={() => deleteCandidateCriterion(candidate, index)}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {isAdding && renderCriterionEditRow(candidate, candidate.criteria.length)}
+        {canEdit && !isAdding && (
+          <button
+            type="button"
+            className="candidate-icon-btn candidate-add-criterion"
+            aria-label={`Add criterion to ${candidate.label}`}
+            onClick={() => beginCandidateCriterionEdit(candidate, candidate.criteria.length, true)}
+          >
+            +
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="course-config-view">
@@ -1509,11 +1849,13 @@ export function CourseConfigView() {
                     {moduleCandidates.map((candidate) => (
                       <div key={candidate.id} className="record-row objective-candidate-row">
                         <div className="candidate-main">
-                          <strong>{candidate.label}</strong>
-                          <FieldId label="slug" value={candidate.slug} />
+                          {renderCandidateField(candidate, 'label')}
+                          {renderCandidateField(candidate, 'slug')}
                           <FieldId label="status" value={candidate.status} />
-                          {candidate.rationale && <p>{candidate.rationale}</p>}
-                          <span>Sources: {candidate.source_material_slugs.join(', ') || 'none'}</span>
+                          {renderCandidateField(candidate, 'description')}
+                          {renderCandidateCriteria(candidate)}
+                          {renderCandidateField(candidate, 'rationale')}
+                          {renderCandidateField(candidate, 'source_material_slugs')}
                           {reconciliationFindings
                             .filter((f) => f.unified_slug === candidate.slug)
                             .map((finding, idx) => (

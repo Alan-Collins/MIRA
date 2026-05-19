@@ -133,7 +133,7 @@ const CANDIDATE = {
   slug: 'list-mutability',
   label: 'List mutability',
   description: 'How lists mutate in place',
-  criteria: [{ label: 'predicts append result', description: null }],
+  criteria: [{ label: 'predicts append result', description: 'Explains append mutates the existing list.' }],
   source_material_slugs: ['lists-notes'],
   rationale: 'Material covers mutation',
   status: 'pending',
@@ -168,6 +168,11 @@ function expectFetch(url: string | RegExp, init?: Partial<RequestInit>) {
   });
   expect(match, `expected fetch to ${url}${init?.method ? ` (${init.method})` : ''}`).toBeTruthy();
   return match;
+}
+
+function fetchBody(call: unknown[] | undefined) {
+  expect(call).toBeTruthy();
+  return JSON.parse(String((call?.[1] as RequestInit).body));
 }
 
 describe('CourseConfigView', () => {
@@ -533,9 +538,86 @@ describe('CourseConfigView', () => {
     await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
 
     expect(screen.getByText('List mutability')).toBeInTheDocument();
+    expect(screen.getByText('How lists mutate in place')).toBeInTheDocument();
+    expect(screen.getByText('predicts append result')).toBeInTheDocument();
+    expect(screen.getByText('Explains append mutates the existing list.')).toBeInTheDocument();
+    expect(screen.getByText('Material covers mutation')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /approve candidate/i }));
 
     expectFetch('/courses/cs1-spring/objective-candidates/41/approve', { method: 'POST' });
+  });
+
+  it('edits a candidate field and updates the displayed row', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...CANDIDATE, label: 'Edited list mutability' }));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+
+    await userEvent.click(screen.getByRole('button', { name: /edit candidate label/i }));
+    const labelInput = screen.getByRole('textbox', { name: /candidate label/i });
+    await userEvent.clear(labelInput);
+    await userEvent.type(labelInput, 'Edited list mutability');
+    await userEvent.click(screen.getByRole('button', { name: /save candidate label/i }));
+
+    const call = expectFetch('/courses/cs1-spring/objective-candidates/41', { method: 'PUT' });
+    expect(fetchBody(call)).toEqual({ label: 'Edited list mutability' });
+    await waitFor(() => expect(screen.getByText('Edited list mutability')).toBeInTheDocument());
+  });
+
+  it('edits, deletes, and adds candidate criteria', async () => {
+    const editedCriteria = [
+      { label: 'predict append mutation', description: 'Describe the mutated list after append.' },
+    ];
+    const addedCriteria = [
+      { label: 'create list literal', description: 'Student writes a list literal.' },
+    ];
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...CANDIDATE, criteria: editedCriteria }));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...CANDIDATE, criteria: [] }));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...CANDIDATE, criteria: addedCriteria }));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+
+    await userEvent.click(screen.getByRole('button', { name: /edit criterion 1/i }));
+    await userEvent.clear(screen.getByLabelText(/criterion 1 label/i));
+    await userEvent.type(screen.getByLabelText(/criterion 1 label/i), 'predict append mutation');
+    await userEvent.clear(screen.getByLabelText(/criterion 1 description/i));
+    await userEvent.type(screen.getByLabelText(/criterion 1 description/i), 'Describe the mutated list after append.');
+    await userEvent.click(screen.getByRole('button', { name: /save criterion 1/i }));
+
+    let calls = mockFetch.mock.calls.filter(([url, opts]) =>
+      url === '/courses/cs1-spring/objective-candidates/41' && (opts as RequestInit).method === 'PUT',
+    );
+    expect(fetchBody(calls[0])).toEqual({ criteria: editedCriteria });
+    await waitFor(() => expect(screen.getByText('predict append mutation')).toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole('button', { name: /delete criterion 1/i }));
+    calls = mockFetch.mock.calls.filter(([url, opts]) =>
+      url === '/courses/cs1-spring/objective-candidates/41' && (opts as RequestInit).method === 'PUT',
+    );
+    expect(fetchBody(calls[1])).toEqual({ criteria: [] });
+    await waitFor(() => expect(screen.queryByText('predict append mutation')).not.toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole('button', { name: /add criterion/i }));
+    await userEvent.type(screen.getByLabelText(/criterion 1 label/i), 'create list literal');
+    await userEvent.type(screen.getByLabelText(/criterion 1 description/i), 'Student writes a list literal.');
+    await userEvent.click(screen.getByRole('button', { name: /save criterion 1/i }));
+
+    calls = mockFetch.mock.calls.filter(([url, opts]) =>
+      url === '/courses/cs1-spring/objective-candidates/41' && (opts as RequestInit).method === 'PUT',
+    );
+    expect(fetchBody(calls[2])).toEqual({ criteria: addedCriteria });
+    await waitFor(() => expect(screen.getByText('create list literal')).toBeInTheDocument());
   });
 
   it('Summary Browser tab disables Index button until module objectives have criteria', async () => {

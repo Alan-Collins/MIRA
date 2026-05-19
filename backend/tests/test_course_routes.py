@@ -795,6 +795,100 @@ def test_manager_can_approve_reject_and_merge_objective_candidates(client: TestC
     ]
 
 
+def test_manager_can_edit_pending_objective_candidate_before_approval(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    criteria = [
+        {"label": "Original criterion", "description": None},
+    ]
+    course, _module, candidate = _seed_candidate_with_criteria(client, headers, criteria)
+
+    updated = client.put(
+        f"/courses/{course['slug']}/objective-candidates/{candidate['id']}",
+        json={
+            "slug": "tuple-concepts",
+            "label": "Tuple concepts",
+            "description": "Use tuple syntax and immutability rules.",
+            "rationale": "The revised material emphasizes tuple syntax.",
+            "source_material_slugs": ["tuples-notes", "sequence-lab"],
+            "criteria": [
+                {
+                    "label": "Create tuple literals",
+                    "description": "Student writes tuple literals with multiple values.",
+                },
+                {
+                    "label": "Predict tuple assignment failure",
+                    "description": None,
+                },
+            ],
+        },
+        headers=headers,
+    )
+    listed = client.get(
+        f"/courses/{course['slug']}/objective-candidates",
+        headers=headers,
+    )
+    debug = client.get(
+        f"/courses/{course['slug']}/objective-candidates/{candidate['id']}/debug",
+        headers=headers,
+    )
+    approved = client.post(
+        f"/courses/{course['slug']}/objective-candidates/{candidate['id']}/approve",
+        headers=headers,
+    )
+
+    assert updated.status_code == 200
+    assert updated.json()["slug"] == "tuple-concepts"
+    assert updated.json()["label"] == "Tuple concepts"
+    assert updated.json()["description"] == "Use tuple syntax and immutability rules."
+    assert updated.json()["rationale"] == "The revised material emphasizes tuple syntax."
+    assert updated.json()["source_material_slugs"] == ["tuples-notes", "sequence-lab"]
+    assert updated.json()["criteria"] == [
+        {
+            "label": "Create tuple literals",
+            "description": "Student writes tuple literals with multiple values.",
+        },
+        {
+            "label": "Predict tuple assignment failure",
+            "description": None,
+        },
+    ]
+    assert listed.json()[0]["label"] == "Tuple concepts"
+    assert debug.json()["candidate"]["criteria"][0]["label"] == "Create tuple literals"
+    assert approved.status_code == 200
+    approved_id = approved.json()["approved_objective_id"]
+    objective = client.get(
+        f"/courses/{course['slug']}/objectives/{approved_id}",
+        headers=headers,
+    ).json()
+    rows = client.get(
+        f"/courses/{course['slug']}/objectives/{approved_id}/criteria",
+        headers=headers,
+    ).json()
+    assert objective["slug"] == "tuple-concepts"
+    assert objective["label"] == "Tuple concepts"
+    assert rows[0]["label"] == "Create tuple literals"
+    assert rows[0]["description"] == "Student writes tuple literals with multiple values."
+
+
+def test_manager_cannot_edit_non_pending_objective_candidate(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, _module, candidate = _seed_candidate_with_criteria(client, headers, [])
+
+    rejected = client.post(
+        f"/courses/{course['slug']}/objective-candidates/{candidate['id']}/reject",
+        headers=headers,
+    )
+    edited = client.put(
+        f"/courses/{course['slug']}/objective-candidates/{candidate['id']}",
+        json={"label": "Edited after rejection"},
+        headers=headers,
+    )
+
+    assert rejected.status_code == 200
+    assert edited.status_code == 409
+    assert edited.json()["detail"] == "Only pending objective candidates can be edited"
+
+
 def _seed_candidate_with_criteria(client: TestClient, headers: dict[str, str], criteria: list[dict]):
     course = _create_course(client, headers)
     module = _create_module_with_material(client, headers, course)

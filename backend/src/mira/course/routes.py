@@ -245,6 +245,15 @@ class ObjectiveUpdateRequest(BaseModel):
     criteria: list[CriterionPayload] | None = None
 
 
+class ObjectiveCandidateUpdateRequest(BaseModel):
+    slug: Annotated[str | None, Field(min_length=1, max_length=120)] = None
+    label: Annotated[str | None, Field(min_length=1, max_length=200)] = None
+    description: str | None = None
+    rationale: str | None = None
+    source_material_slugs: list[Annotated[str, Field(min_length=1, max_length=120)]] | None = None
+    criteria: list[CriterionPayload] | None = None
+
+
 class MergeCandidateRequest(BaseModel):
     objective_id: int
 
@@ -968,6 +977,34 @@ async def list_objective_candidate_findings(
         for finding in audit.parsed_output_json.get("reconciliation", []) or []:
             findings.append({**finding, "audit_log_id": candidate.audit_log_id})
     return findings
+
+
+@router.put("/{run_slug}/objective-candidates/{candidate_id:int}")
+async def update_objective_candidate(
+    run_slug: str,
+    candidate_id: int,
+    body: ObjectiveCandidateUpdateRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    candidate = await _candidate_or_404(repo, run.id, candidate_id)
+    if candidate.status != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail="Only pending objective candidates can be edited",
+        )
+    fields = body.model_dump(exclude_unset=True)
+    if not fields:
+        return _dump(candidate)
+    for required_field in ("slug", "label"):
+        if fields.get(required_field) is None and required_field in fields:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{required_field} must not be null",
+            )
+    return _dump(await repo.update_objective_candidate(candidate.id, **fields))
 
 
 @router.post("/{run_slug}/objective-candidates/{candidate_id:int}/approve")
