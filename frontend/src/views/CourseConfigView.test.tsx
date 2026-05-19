@@ -228,7 +228,7 @@ describe('CourseConfigView', () => {
     expect(screen.getByText('List mutability')).toBeInTheDocument();
   });
 
-  it('opens the Add Module modal, submits, and selects the created module', async () => {
+  it('opens the Add Module modal, derives slug from title, submits, and selects the created module', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, modules: [] }));
     mockFetch.mockReturnValueOnce(makeResponse([]));
@@ -243,8 +243,12 @@ describe('CourseConfigView', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /\+ Add Module/ }));
     expect(screen.getByRole('dialog', { name: /add module/i })).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText(/module slug/i), 'week-01');
+    // No slug input — should be auto-derived from title.
+    expect(screen.queryByLabelText(/module slug/i)).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/module title/i), 'Week 1');
+    // Preview shows the derived slug.
+    expect(screen.getByText(/url slug:/i)).toBeInTheDocument();
+    expect(screen.getByText('week-1')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /create module/i }));
 
     await waitFor(() => {
@@ -254,7 +258,7 @@ describe('CourseConfigView', () => {
       );
       expect(createCall, 'expected POST /courses/cs1-spring/modules').toBeTruthy();
       const body = JSON.parse(((createCall![1] as RequestInit).body) as string);
-      expect(body).toMatchObject({ slug: 'week-01', title: 'Week 1' });
+      expect(body).toMatchObject({ slug: 'week-1', title: 'Week 1' });
     });
 
     await waitFor(() => {
@@ -427,21 +431,24 @@ describe('CourseConfigView', () => {
     expect(mockNavigate).toHaveBeenCalledWith('course-packages');
   });
 
-  it('Create a new course modal POSTs /courses, reloads, and selects the new course', async () => {
+  it('Create a new course modal derives slug from title, POSTs /courses, and selects the new course', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([])); // initial empty
     mockFetch.mockReturnValueOnce(makeResponse(COURSE, true, 201)); // POST /courses
     mockFetch.mockReturnValueOnce(makeResponse([COURSE])); // reload courses
     mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, modules: [], materials: [], assignments: [], objectives: [], objective_candidates: [] })); // GET detail
-    mockFetch.mockReturnValueOnce(makeResponse([])); // findings (no candidates → not actually called, but safe to queue)
+    mockFetch.mockReturnValueOnce(makeResponse([])); // findings
 
     await renderView();
     await waitFor(() => screen.getByText(/no courses yet/i));
 
     await userEvent.click(screen.getByRole('button', { name: /create a new course/i }));
     expect(screen.getByRole('dialog', { name: /add course/i })).toBeInTheDocument();
+    // No slug input — auto-derived from title.
+    expect(screen.queryByLabelText(/course slug/i)).not.toBeInTheDocument();
 
-    await userEvent.type(screen.getByLabelText(/course slug/i), 'cs1-spring');
     await userEvent.type(screen.getByLabelText(/course title/i), 'CS1 Spring');
+    // Preview shows derived slug.
+    expect(screen.getByText('cs1-spring')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /^create course$/i }));
 
     await waitFor(() => {
@@ -450,7 +457,10 @@ describe('CourseConfigView', () => {
       );
       expect(post).toBeTruthy();
       const body = JSON.parse(String((post![1] as RequestInit).body));
-      expect(body).toMatchObject({ slug: 'cs1-spring', title: 'CS1 Spring', timezone: 'America/New_York' });
+      expect(body).toMatchObject({ slug: 'cs1-spring', title: 'CS1 Spring' });
+      // Timezone is whatever the local Intl default is; just confirm it's sent.
+      expect(typeof body.timezone).toBe('string');
+      expect(body.timezone.length).toBeGreaterThan(0);
     });
 
     await waitFor(() => {

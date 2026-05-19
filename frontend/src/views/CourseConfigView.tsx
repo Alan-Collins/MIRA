@@ -4,6 +4,7 @@ import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { NotebookParseError, ipynbToMarkdown } from '../lib/notebook';
+import { slugify } from '../lib/slugify';
 
 type CourseRun = {
   id: number;
@@ -232,8 +233,30 @@ const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'summaries', label: 'Summary browser' },
 ];
 
-const EMPTY_COURSE_FORM = { slug: '', title: '', timezone: 'America/New_York' };
-const EMPTY_MODULE_MODAL = { slug: '', title: '', position: 0, starts_at: '', ends_at: '' };
+function detectLocalTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York';
+  } catch {
+    return 'America/New_York';
+  }
+}
+
+function supportedTimezones(): string[] {
+  // Intl.supportedValuesOf is widely available in evergreen browsers (Chrome 99+,
+  // Firefox 93+, Safari 15.4+). Fall back to the local zone if unavailable.
+  type IntlExt = typeof Intl & { supportedValuesOf?: (key: string) => string[] };
+  const ext = Intl as IntlExt;
+  if (typeof ext.supportedValuesOf === 'function') {
+    return ext.supportedValuesOf('timeZone');
+  }
+  return [detectLocalTimezone()];
+}
+
+const TIMEZONES = supportedTimezones();
+const DEFAULT_TIMEZONE = detectLocalTimezone();
+
+const EMPTY_COURSE_FORM = { title: '', timezone: DEFAULT_TIMEZONE };
+const EMPTY_MODULE_MODAL = { title: '', position: 0, starts_at: '', ends_at: '' };
 const EMPTY_MATERIAL = {
   slug: '',
   title: '',
@@ -504,13 +527,18 @@ export function CourseConfigView() {
 
   async function submitCourse(e: FormEvent) {
     e.preventDefault();
+    const slug = slugify(courseForm.title);
+    if (!slug) {
+      setError('Title must contain at least one letter or number.');
+      return;
+    }
     const resp = await fetch('/courses', {
       method: 'POST',
       headers: authHeaders(),
-      body: jsonBody(courseForm),
+      body: jsonBody({ slug, title: courseForm.title, timezone: courseForm.timezone }),
     });
     if (!resp.ok) {
-      setError(`Create course failed (${resp.status})`);
+      setError(`Create course failed (${resp.status}) — title may collide with an existing course.`);
       return;
     }
     const created: CourseRun = await resp.json();
@@ -523,13 +551,18 @@ export function CourseConfigView() {
   async function submitModule(e: FormEvent) {
     e.preventDefault();
     if (!selectedSlug) return;
+    const slug = slugify(moduleForm.title);
+    if (!slug) {
+      setError('Module title must contain at least one letter or number.');
+      return;
+    }
     const resp = await fetch(`/courses/${selectedSlug}/modules`, {
       method: 'POST',
       headers: authHeaders(),
-      body: jsonBody(moduleForm),
+      body: jsonBody({ ...moduleForm, slug }),
     });
     if (!resp.ok) {
-      setError(`Add module failed (${resp.status})`);
+      setError(`Add module failed (${resp.status}) — title may collide with an existing module.`);
       return;
     }
     const created: CourseModule = await resp.json();
@@ -1425,9 +1458,31 @@ export function CourseConfigView() {
           <div className="modal">
             <h2>Create a new course</h2>
             <form onSubmit={submitCourse}>
-              <label>Course slug<input value={courseForm.slug} onChange={(e) => setCourseForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
-              <label>Course title<input value={courseForm.title} onChange={(e) => setCourseForm((f) => ({ ...f, title: e.target.value }))} required /></label>
-              <label>Timezone<input value={courseForm.timezone} onChange={(e) => setCourseForm((f) => ({ ...f, timezone: e.target.value }))} /></label>
+              <label>
+                Course title
+                <input
+                  value={courseForm.title}
+                  onChange={(e) => setCourseForm((f) => ({ ...f, title: e.target.value }))}
+                  required
+                  autoFocus
+                />
+              </label>
+              {courseForm.title && (
+                <p className="slug-preview">
+                  URL slug: <code>{slugify(courseForm.title) || '(invalid title)'}</code>
+                </p>
+              )}
+              <label>
+                Timezone
+                <select
+                  value={courseForm.timezone}
+                  onChange={(e) => setCourseForm((f) => ({ ...f, timezone: e.target.value }))}
+                >
+                  {TIMEZONES.map((tz) => (
+                    <option key={tz} value={tz}>{tz}</option>
+                  ))}
+                </select>
+              </label>
               <div className="modal-actions">
                 <button type="button" className="btn-secondary" onClick={() => setShowAddCourseModal(false)}>Cancel</button>
                 <button type="submit" className="btn-primary">Create course</button>
@@ -1442,11 +1497,44 @@ export function CourseConfigView() {
           <div className="modal">
             <h2>Add module</h2>
             <form onSubmit={submitModule}>
-              <label>Module slug<input value={moduleForm.slug} onChange={(e) => setModuleForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
-              <label>Module title<input value={moduleForm.title} onChange={(e) => setModuleForm((f) => ({ ...f, title: e.target.value }))} required /></label>
-              <label>Position<input type="number" value={moduleForm.position} onChange={(e) => setModuleForm((f) => ({ ...f, position: Number(e.target.value) }))} /></label>
-              <label>Starts at<input value={moduleForm.starts_at} onChange={(e) => setModuleForm((f) => ({ ...f, starts_at: e.target.value }))} placeholder="ISO 8601" /></label>
-              <label>Ends at<input value={moduleForm.ends_at} onChange={(e) => setModuleForm((f) => ({ ...f, ends_at: e.target.value }))} placeholder="ISO 8601" /></label>
+              <label>
+                Module title
+                <input
+                  value={moduleForm.title}
+                  onChange={(e) => setModuleForm((f) => ({ ...f, title: e.target.value }))}
+                  required
+                  autoFocus
+                />
+              </label>
+              {moduleForm.title && (
+                <p className="slug-preview">
+                  URL slug: <code>{slugify(moduleForm.title) || '(invalid title)'}</code>
+                </p>
+              )}
+              <label>
+                Position
+                <input
+                  type="number"
+                  value={moduleForm.position}
+                  onChange={(e) => setModuleForm((f) => ({ ...f, position: Number(e.target.value) }))}
+                />
+              </label>
+              <label>
+                Starts at
+                <input
+                  value={moduleForm.starts_at}
+                  onChange={(e) => setModuleForm((f) => ({ ...f, starts_at: e.target.value }))}
+                  placeholder="ISO 8601"
+                />
+              </label>
+              <label>
+                Ends at
+                <input
+                  value={moduleForm.ends_at}
+                  onChange={(e) => setModuleForm((f) => ({ ...f, ends_at: e.target.value }))}
+                  placeholder="ISO 8601"
+                />
+              </label>
               <div className="modal-actions">
                 <button type="button" className="btn-secondary" onClick={() => setShowAddModuleModal(false)}>Cancel</button>
                 <button type="submit" className="btn-primary">Create module</button>
