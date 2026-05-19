@@ -313,13 +313,11 @@ describe('CourseConfigView', () => {
     expectFetch('/courses/cs1-spring/modules/2/objective-extraction', { method: 'POST' });
   });
 
-  it('Materials tab posts add-material with module_id set to the selected module', async () => {
+  it('Materials tab derives slug from title and posts add-material with module_id set', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
     mockFetch.mockReturnValueOnce(makeResponse([]));
-    // POST material
     mockFetch.mockReturnValueOnce(makeResponse(MATERIAL, true, 201));
-    // Reload detail
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
     mockFetch.mockReturnValueOnce(makeResponse([]));
 
@@ -327,8 +325,10 @@ describe('CourseConfigView', () => {
     await waitFor(() => screen.getByText('Week 1'));
     await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
 
-    await userEvent.type(screen.getByLabelText(/material slug/i), 'lists-notes');
+    // No slug input.
+    expect(screen.queryByLabelText(/material slug/i)).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/material title/i), 'Lists Notes');
+    expect(screen.getByText('lists-notes')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/material body/i), '# Lists');
     await userEvent.click(screen.getByRole('button', { name: /add material/i }));
 
@@ -341,6 +341,66 @@ describe('CourseConfigView', () => {
       const body = JSON.parse(String((post![1] as RequestInit).body));
       expect(body.module_id).toBe(2);
       expect(body.slug).toBe('lists-notes');
+      expect(body.title).toBe('Lists Notes');
+    });
+  });
+
+  it('Assignments tab derives slug from title on submit', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse(ASSIGNMENT, true, 201));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /assignments/i }));
+
+    expect(screen.queryByLabelText(/assignment slug/i)).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/assignment title/i), 'Homework 2');
+    await userEvent.type(screen.getByLabelText(/assignment prompt/i), 'Do the thing');
+    await userEvent.click(screen.getByRole('button', { name: /add assignment/i }));
+
+    await waitFor(() => {
+      const post = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u) === '/courses/cs1-spring/assignments' && (opts as RequestInit)?.method === 'POST',
+      );
+      expect(post).toBeTruthy();
+      const body = JSON.parse(String((post![1] as RequestInit).body));
+      expect(body.slug).toBe('homework-2');
+      expect(body.module_id).toBe(2);
+    });
+  });
+
+  it('Approved Objectives tab derives slug from label on submit', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse(OBJECTIVE, true, 201));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+
+    expect(screen.queryByLabelText(/objective slug/i)).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/objective label/i), 'List Mutation');
+    await userEvent.click(screen.getByRole('button', { name: /add objective/i }));
+
+    await waitFor(() => {
+      const post = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u) === '/courses/cs1-spring/objectives' && (opts as RequestInit)?.method === 'POST',
+      );
+      expect(post).toBeTruthy();
+      const body = JSON.parse(String((post![1] as RequestInit).body));
+      expect(body.slug).toBe('list-mutation');
+      expect(body.module_id).toBe(2);
     });
   });
 

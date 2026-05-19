@@ -258,7 +258,6 @@ const DEFAULT_TIMEZONE = detectLocalTimezone();
 const EMPTY_COURSE_FORM = { title: '', timezone: DEFAULT_TIMEZONE };
 const EMPTY_MODULE_MODAL = { title: '', position: 0, starts_at: '', ends_at: '' };
 const EMPTY_MATERIAL = {
-  slug: '',
   title: '',
   content_type: 'markdown' as 'markdown' | 'text',
   body: '',
@@ -267,7 +266,6 @@ const EMPTY_MATERIAL = {
   available_until: '',
 };
 const EMPTY_ASSIGNMENT = {
-  slug: '',
   title: '',
   prompt_body: '',
   solution_body: '',
@@ -279,7 +277,6 @@ const EMPTY_ASSIGNMENT = {
   post_due_help_policy: '',
 };
 const EMPTY_OBJECTIVE = {
-  slug: '',
   label: '',
   description: '',
   success_criteria: '',
@@ -607,13 +604,18 @@ export function CourseConfigView() {
   async function submitMaterial(e: FormEvent) {
     e.preventDefault();
     if (!selectedSlug || !selectedModuleId) return;
+    const slug = slugify(materialForm.title);
+    if (!slug) {
+      setError('Material title must contain at least one letter or number.');
+      return;
+    }
     const resp = await fetch(`/courses/${selectedSlug}/materials`, {
       method: 'POST',
       headers: authHeaders(),
-      body: jsonBody({ ...materialForm, module_id: selectedModuleId }),
+      body: jsonBody({ ...materialForm, slug, module_id: selectedModuleId }),
     });
     if (!resp.ok) {
-      setError(`Add material failed (${resp.status})`);
+      setError(`Add material failed (${resp.status}) — title may collide with an existing material.`);
       return;
     }
     setMaterialForm(EMPTY_MATERIAL);
@@ -623,13 +625,18 @@ export function CourseConfigView() {
   async function submitAssignment(e: FormEvent) {
     e.preventDefault();
     if (!selectedSlug || !selectedModuleId) return;
+    const slug = slugify(assignmentForm.title);
+    if (!slug) {
+      setError('Assignment title must contain at least one letter or number.');
+      return;
+    }
     const resp = await fetch(`/courses/${selectedSlug}/assignments`, {
       method: 'POST',
       headers: authHeaders(),
-      body: jsonBody({ ...assignmentForm, module_id: selectedModuleId }),
+      body: jsonBody({ ...assignmentForm, slug, module_id: selectedModuleId }),
     });
     if (!resp.ok) {
-      setError(`Add assignment failed (${resp.status})`);
+      setError(`Add assignment failed (${resp.status}) — title may collide with an existing assignment.`);
       return;
     }
     setAssignmentForm(EMPTY_ASSIGNMENT);
@@ -639,13 +646,18 @@ export function CourseConfigView() {
   async function submitObjective(e: FormEvent) {
     e.preventDefault();
     if (!selectedSlug || !selectedModuleId) return;
+    const slug = slugify(objectiveForm.label);
+    if (!slug) {
+      setError('Objective label must contain at least one letter or number.');
+      return;
+    }
     const resp = await fetch(`/courses/${selectedSlug}/objectives`, {
       method: 'POST',
       headers: authHeaders(),
-      body: jsonBody({ ...objectiveForm, module_id: selectedModuleId }),
+      body: jsonBody({ ...objectiveForm, slug, module_id: selectedModuleId }),
     });
     if (!resp.ok) {
-      setError(`Add objective failed (${resp.status})`);
+      setError(`Add objective failed (${resp.status}) — label may collide with an existing objective.`);
       return;
     }
     setObjectiveForm(EMPTY_OBJECTIVE);
@@ -1228,8 +1240,12 @@ export function CourseConfigView() {
                     </button>
                   </div>
                   <form onSubmit={submitMaterial}>
-                    <label>Material slug<input value={materialForm.slug} onChange={(e) => setMaterialForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
                     <label>Material title<input value={materialForm.title} onChange={(e) => setMaterialForm((f) => ({ ...f, title: e.target.value }))} required /></label>
+                    {materialForm.title && (
+                      <p className="slug-preview">
+                        URL slug: <code>{slugify(materialForm.title) || '(invalid title)'}</code>
+                      </p>
+                    )}
                     <label>Content type<select value={materialForm.content_type} onChange={(e) => setMaterialForm((f) => ({ ...f, content_type: e.target.value as 'markdown' | 'text' }))}><option value="markdown">Markdown</option><option value="text">Text</option></select></label>
                     <label>Material file<input type="file" accept=".md,.markdown,.txt,.ipynb,text/plain,text/markdown,application/x-ipynb+json" onChange={(e) => handleMaterialFile(e.target.files?.[0])} /></label>
                     <label>Material body<textarea value={materialForm.body} onChange={(e) => setMaterialForm((f) => ({ ...f, body: e.target.value }))} required /></label>
@@ -1259,8 +1275,12 @@ export function CourseConfigView() {
                 <section className="course-panel">
                   <h2>Assignments — {selectedModule.title}</h2>
                   <form onSubmit={submitAssignment}>
-                    <label>Assignment slug<input value={assignmentForm.slug} onChange={(e) => setAssignmentForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
                     <label>Assignment title<input value={assignmentForm.title} onChange={(e) => setAssignmentForm((f) => ({ ...f, title: e.target.value }))} required /></label>
+                    {assignmentForm.title && (
+                      <p className="slug-preview">
+                        URL slug: <code>{slugify(assignmentForm.title) || '(invalid title)'}</code>
+                      </p>
+                    )}
                     <label>Release at<input value={assignmentForm.release_at} onChange={(e) => setAssignmentForm((f) => ({ ...f, release_at: e.target.value }))} /></label>
                     <label>Due at<input value={assignmentForm.due_at} onChange={(e) => setAssignmentForm((f) => ({ ...f, due_at: e.target.value }))} /></label>
                     <label>Solution visible from<input value={assignmentForm.solution_visible_from} onChange={(e) => setAssignmentForm((f) => ({ ...f, solution_visible_from: e.target.value }))} /></label>
@@ -1294,8 +1314,12 @@ export function CourseConfigView() {
                 <section className="course-panel">
                   <h2>Approved objectives — {selectedModule.title}</h2>
                   <form onSubmit={submitObjective}>
-                    <label>Objective slug<input value={objectiveForm.slug} onChange={(e) => setObjectiveForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
                     <label>Objective label<input value={objectiveForm.label} onChange={(e) => setObjectiveForm((f) => ({ ...f, label: e.target.value }))} required /></label>
+                    {objectiveForm.label && (
+                      <p className="slug-preview">
+                        URL slug: <code>{slugify(objectiveForm.label) || '(invalid label)'}</code>
+                      </p>
+                    )}
                     <label>Description<textarea value={objectiveForm.description} onChange={(e) => setObjectiveForm((f) => ({ ...f, description: e.target.value }))} /></label>
                     <label>Success criteria<textarea value={objectiveForm.success_criteria} onChange={(e) => setObjectiveForm((f) => ({ ...f, success_criteria: e.target.value }))} /></label>
                     <button className="btn-primary" type="submit">Add objective</button>
