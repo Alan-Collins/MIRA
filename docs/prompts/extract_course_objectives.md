@@ -21,7 +21,7 @@ decide where it sits on this spectrum:
   behind behaviour; expects readers to already write the code in question.
 
 Every objective you extract in later steps must match this level. The same surface topic
-produces very different objectives at different levels:
+produces very different objectives at different levels. For example:
 
 - Intro Python on collections: *"Distinguish lists from tuples and choose the appropriate
   container for a use case."*
