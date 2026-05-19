@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
 
 from mira.course.objective_extraction_service import (
     OBJECTIVE_EXTRACTION_OUTPUT_CONFIG,
@@ -248,16 +247,134 @@ def test_output_config_accepts_criteria_with_objects() -> None:
     assert parsed.objectives[0].criteria[0].label == "Criterion 1"
 
 
-def test_invalid_criterion_count_rejected() -> None:
-    too_few = {"objectives": [_objective_json(criteria_count=1)]}
-    too_many = {"objectives": [_objective_json(criteria_count=6)]}
-    with pytest.raises(ValidationError):
-        ExtractedObjectives.model_validate(too_few)
-    with pytest.raises(ValidationError):
-        ExtractedObjectives.model_validate(too_many)
-    # 2-5 are valid
-    for n in (2, 3, 4, 5):
+def test_any_criterion_count_accepted() -> None:
+    """No count bound: a too-low or too-high criteria array shouldn't discard the
+    whole extraction. The manager curates count on review."""
+    for n in (0, 1, 2, 5, 10, 20):
         ExtractedObjectives.model_validate({"objectives": [_objective_json(criteria_count=n)]})
+
+
+def test_output_config_uses_anthropic_compatible_minitems() -> None:
+    """Regression guard: Anthropic structured outputs reject minItems > 1.
+
+    Walks the entire OBJECTIVE_EXTRACTION_OUTPUT_CONFIG schema and asserts that
+    every minItems constraint is 0 or 1. maxItems values cannot be capped here
+    by the API, so we also assert none are present (safest: omit them).
+    """
+
+    def _walk(node, path: str) -> None:
+        if isinstance(node, dict):
+            if "minItems" in node:
+                assert node["minItems"] in (0, 1), (
+                    f"{path}.minItems={node['minItems']} would be rejected by Anthropic"
+                )
+            if "maxItems" in node:
+                raise AssertionError(
+                    f"{path}.maxItems is set; Anthropic structured outputs do not "
+                    "support maxItems on arrays"
+                )
+            for key, value in node.items():
+                _walk(value, f"{path}.{key}")
+        elif isinstance(node, list):
+            for i, item in enumerate(node):
+                _walk(item, f"{path}[{i}]")
+
+    _walk(OBJECTIVE_EXTRACTION_OUTPUT_CONFIG, "output_config")
+
+
+async def test_extract_for_module_with_multiple_materials(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    """Multiple materials in one module pool into a single LLM request.
+
+    The objective response may reference any subset of the module's materials;
+    the service must accept slugs from either material.
+    """
+    run = await course_repo.create_run(
+        run_uid="run-cs1",
+        template_id=None,
+        slug="cs1-spring",
+        title="CS1 Spring",
+    )
+    module = await course_repo.create_module(
+        module_uid="mod-week-03",
+        course_run_id=run.id,
+        slug="week-03",
+        title="Week 3",
+    )
+    await course_repo.create_material(
+        material_uid="mat-tuples",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug="week-03-data-structures-notes",
+        title="Data Structures Notes",
+        content_type="markdown",
+        body="Tuples cannot be modified by item assignment.",
+    )
+    await course_repo.create_material(
+        material_uid="mat-list-comprehensions",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug="week-03-list-comprehensions",
+        title="List Comprehensions",
+        content_type="markdown",
+        body="List comprehensions provide a concise syntax for transforming sequences.",
+    )
+
+    payload = {
+        "objectives": [
+            {
+                "slug": "tuple-mutability",
+                "label": "Tuple mutability",
+                "description": "Explain that tuples cannot be modified by item assignment.",
+                "criteria": [
+                    {"label": "Student predicts t[0] = 1 raises TypeError.", "description": None},
+                ],
+                "source_material_slugs": ["week-03-data-structures-notes"],
+                "rationale": "Material contrasts mutable and immutable sequences.",
+            },
+            {
+                "slug": "list-comprehensions",
+                "label": "List comprehensions",
+                "description": "Write list comprehensions that transform and filter sequences.",
+                "criteria": [
+                    {"label": "Student writes a comprehension that squares each element.", "description": None},
+                    {"label": "Student adds an if-clause to filter elements.", "description": None},
+                    {"label": "Student translates a comprehension to an equivalent for-loop.", "description": None},
+                    {"label": "Student predicts the output for a nested comprehension.", "description": None},
+                ],
+                "source_material_slugs": [
+                    "week-03-data-structures-notes",
+                    "week-03-list-comprehensions",
+                ],
+                "rationale": "Material defines syntax and shows transform/filter examples.",
+            },
+        ]
+    }
+    llm = FakeLLM(json.dumps(payload))
+    service = ObjectiveExtractionService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        model="claude-test",
+    )
+
+    candidates = await service.extract_for_module(
+        course_run_slug="cs1-spring",
+        module_slug="week-03",
+    )
+
+    assert len(candidates) == 2
+    assert candidates[0].slug == "tuple-mutability"
+    assert len(candidates[0].criteria) == 1
+    assert candidates[1].slug == "list-comprehensions"
+    assert len(candidates[1].criteria) == 4
+    # Both materials were included in the prompt input.
+    rendered_prompt = llm.calls[0]["system"]
+    assert "week-03-data-structures-notes" in rendered_prompt
+    assert "week-03-list-comprehensions" in rendered_prompt
 
 
 async def test_reconciliation_field_persisted_on_audit(

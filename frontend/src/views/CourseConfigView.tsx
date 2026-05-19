@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { getToken } from '../lib/auth';
@@ -164,7 +164,6 @@ type CourseDetail = {
 };
 
 type DeleteTarget =
-  | { kind: 'course run'; slug: string; label: string }
   | { kind: 'module'; id: number; label: string }
   | { kind: 'material'; id: number; label: string }
   | { kind: 'assignment'; id: number; label: string }
@@ -223,27 +222,18 @@ type MentorToolPreview = {
   };
 };
 
-type PackagePreview = {
-  valid: boolean;
-  target_slug?: string;
-  errors?: Array<{ path: string; message: string }>;
-  creates: Array<{ kind: string; slug: string; reason?: string }>;
-  conflicts: Array<{ kind: string; slug: string; reason?: string }>;
-  skips: Array<{ kind: string; slug: string; reason?: string }>;
-  parse_tree?: {
-    modules: Array<{ slug: string; selected: boolean }>;
-    counts: Record<string, number>;
-  };
-};
+type TabKey = 'materials' | 'assignments' | 'objectives' | 'candidates' | 'summaries';
 
-type PackageImportResult = PackagePreview & {
-  created?: Array<{ kind: string; slug: string }>;
-};
+const TABS: Array<{ key: TabKey; label: string }> = [
+  { key: 'materials', label: 'Materials' },
+  { key: 'assignments', label: 'Assignments' },
+  { key: 'objectives', label: 'Approved objectives' },
+  { key: 'candidates', label: 'Candidate objectives' },
+  { key: 'summaries', label: 'Summary browser' },
+];
 
-const EMPTY_COURSE = { slug: '', title: '', starts_at: '', ends_at: '', timezone: 'America/New_York' };
-const EMPTY_MODULE = { slug: '', title: '', position: 0, starts_at: '', ends_at: '' };
+const EMPTY_MODULE_MODAL = { slug: '', title: '', position: 0, starts_at: '', ends_at: '' };
 const EMPTY_MATERIAL = {
-  module_id: '',
   slug: '',
   title: '',
   content_type: 'markdown' as 'markdown' | 'text',
@@ -253,7 +243,6 @@ const EMPTY_MATERIAL = {
   available_until: '',
 };
 const EMPTY_ASSIGNMENT = {
-  module_id: '',
   slug: '',
   title: '',
   prompt_body: '',
@@ -266,16 +255,10 @@ const EMPTY_ASSIGNMENT = {
   post_due_help_policy: '',
 };
 const EMPTY_OBJECTIVE = {
-  module_id: '',
   slug: '',
   label: '',
   description: '',
   success_criteria: '',
-};
-const EMPTY_PACKAGE_FORM = {
-  target_slug: '',
-  target_title: '',
-  date_shift_days: 0,
 };
 
 function authHeaders(): Record<string, string> {
@@ -300,27 +283,6 @@ async function fetchCourse(slug: string): Promise<CourseDetail> {
   const resp = await fetch(`/courses/${slug}`, { headers: authHeaders() });
   if (!resp.ok) throw new Error(`Failed to load course (${resp.status})`);
   return resp.json();
-}
-
-async function fileToBase64(file: File): Promise<string> {
-  if (typeof file.arrayBuffer !== 'function') {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = String(reader.result ?? '');
-        resolve(result.includes(',') ? result.split(',')[1] : result);
-      };
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
-  }
-  const buffer = await file.arrayBuffer();
-  let binary = '';
-  const bytes = new Uint8Array(buffer);
-  for (let index = 0; index < bytes.byteLength; index += 1) {
-    binary += String.fromCharCode(bytes[index]);
-  }
-  return btoa(binary);
 }
 
 function FieldId({ label, value }: { label: string; value: string | number | null }) {
@@ -359,7 +321,7 @@ function CriterionEditor({
     onChange(criteria.map((c, i) => (i === index ? { ...c, description: description || null } : c)));
   }
   function addRow() {
-    if (criteria.length >= 5) return;
+    if (criteria.length >= 10) return;
     onChange([...criteria, { label: '', description: null }]);
   }
   function removeRow(index: number) {
@@ -376,7 +338,7 @@ function CriterionEditor({
   }
   return (
     <div className="criterion-editor">
-      <span className="criterion-editor__header">Mastery criteria (2–5)</span>
+      <span className="criterion-editor__header">Mastery criteria (1–10)</span>
       {criteria.map((c, index) => (
         <div key={index} className="criterion-editor__row">
           <label>
@@ -390,11 +352,11 @@ function CriterionEditor({
           <div className="criterion-editor__row-actions">
             <button type="button" className="btn-secondary btn-sm" aria-label="Move criterion up" disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
             <button type="button" className="btn-secondary btn-sm" aria-label="Move criterion down" disabled={index === criteria.length - 1} onClick={() => move(index, 1)}>↓</button>
-            <button type="button" className="btn-secondary btn-sm" aria-label="Remove criterion" disabled={criteria.length <= 2} onClick={() => removeRow(index)}>Remove</button>
+            <button type="button" className="btn-secondary btn-sm" aria-label="Remove criterion" disabled={criteria.length <= 1} onClick={() => removeRow(index)}>Remove</button>
           </div>
         </div>
       ))}
-      <button type="button" className="btn-secondary btn-sm" onClick={addRow} disabled={criteria.length >= 5}>
+      <button type="button" className="btn-secondary btn-sm" onClick={addRow} disabled={criteria.length >= 10}>
         Add criterion
       </button>
     </div>
@@ -405,35 +367,41 @@ export function CourseConfigView() {
   const [courses, setCourses] = useState<CourseRun[]>([]);
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [detail, setDetail] = useState<CourseDetail | null>(null);
-  const [courseForm, setCourseForm] = useState(EMPTY_COURSE);
-  const [moduleForm, setModuleForm] = useState(EMPTY_MODULE);
+
+  const [selectedModuleId, setSelectedModuleId] = useState<number | null>(null);
+  const [activeTab, setActiveTab] = useState<TabKey>('materials');
+
+  const [showAddModuleModal, setShowAddModuleModal] = useState(false);
+  const [moduleForm, setModuleForm] = useState(EMPTY_MODULE_MODAL);
+
+  const [showDebugPanel, setShowDebugPanel] = useState(false);
+
   const [materialForm, setMaterialForm] = useState(EMPTY_MATERIAL);
   const [assignmentForm, setAssignmentForm] = useState(EMPTY_ASSIGNMENT);
   const [objectiveForm, setObjectiveForm] = useState(EMPTY_OBJECTIVE);
+
   const [editingObjective, setEditingObjective] = useState<CourseObjective | null>(null);
   const [editingCriteria, setEditingCriteria] = useState<CriterionPayload[]>([]);
+
   const [mergeTargets, setMergeTargets] = useState<Record<number, string>>({});
   const [candidateDebug, setCandidateDebug] = useState<CandidateDebug | null>(null);
   const [reconciliationFindings, setReconciliationFindings] = useState<ReconciliationFinding[]>([]);
+
   const [debugAt, setDebugAt] = useState('2026-05-10T12:00:00+00:00');
   const [debug, setDebug] = useState<DebugVisibility | null>(null);
   const [mentorPreviewUserId, setMentorPreviewUserId] = useState('');
   const [mentorPreviewAssignment, setMentorPreviewAssignment] = useState('');
   const [mentorPreview, setMentorPreview] = useState<MentorToolPreview | null>(null);
-  const [packageBase64, setPackageBase64] = useState('');
-  const [packageFileName, setPackageFileName] = useState('');
-  const [packageForm, setPackageForm] = useState(EMPTY_PACKAGE_FORM);
-  const [selectedImportModules, setSelectedImportModules] = useState<Record<string, boolean>>({});
-  const [packagePreview, setPackagePreview] = useState<PackagePreview | null>(null);
-  const [packageResult, setPackageResult] = useState<PackageImportResult | null>(null);
+
   const [moduleSummaries, setModuleSummaries] = useState<Record<string, ModuleSummariesResponse>>({});
-  const [summaryBrowserModule, setSummaryBrowserModule] = useState<string | null>(null);
   const [summaryFilter, setSummaryFilter] = useState({ objective_slug: '', criterion_id: '', flagged_only: false });
   const [editingSummaryUid, setEditingSummaryUid] = useState<string | null>(null);
   const [editingSummaryBody, setEditingSummaryBody] = useState('');
   const [pendingForceModule, setPendingForceModule] = useState<{ module: CourseModule; existingCount: number } | null>(null);
+
   const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
   const [pendingDeleteCounts, setPendingDeleteCounts] = useState<Record<string, number> | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -444,25 +412,24 @@ export function CourseConfigView() {
   useEffect(() => {
     if (!selectedSlug) {
       setDetail(null);
+      setSelectedModuleId(null);
       return;
     }
     loadDetail(selectedSlug);
   }, [selectedSlug]);
 
-  async function loadCourses(preferredSlug?: string | null) {
+  async function loadCourses() {
     setLoading(true);
     setError(null);
     try {
       const data = await fetchCourses();
       setCourses(data);
-      const currentSlug = selectedSlug && data.some((course) => course.slug === selectedSlug)
-        ? selectedSlug
-        : null;
-      const nextSlug = preferredSlug === null
-        ? null
-        : preferredSlug ?? currentSlug ?? data[0]?.slug ?? null;
-      setSelectedSlug(nextSlug);
-      if (!nextSlug) setDetail(null);
+      // Auto-select the first course run; the manager UI is single-tenant for now.
+      if (data.length > 0) {
+        setSelectedSlug((prev) => prev && data.some((c) => c.slug === prev) ? prev : data[0].slug);
+      } else {
+        setSelectedSlug(null);
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -474,6 +441,10 @@ export function CourseConfigView() {
     try {
       const fresh = await fetchCourse(slug);
       setDetail(fresh);
+      // Keep the currently-selected module if it still exists; otherwise clear.
+      setSelectedModuleId((prev) =>
+        prev && fresh.modules.some((m) => m.id === prev) ? prev : null,
+      );
       if ((fresh.objective_candidates ?? []).length > 0) {
         await loadReconciliationFindings(slug);
       } else {
@@ -504,7 +475,7 @@ export function CourseConfigView() {
   async function beginEditObjective(objective: CourseObjective) {
     setEditingObjective(objective);
     if (!selectedSlug) {
-      setEditingCriteria([{ label: '', description: null }, { label: '', description: null }]);
+      setEditingCriteria([{ label: '', description: null }]);
       return;
     }
     try {
@@ -515,32 +486,16 @@ export function CourseConfigView() {
       if (resp.ok) {
         const rows = (await resp.json()) as MasteryCriterion[];
         if (rows.length === 0) {
-          setEditingCriteria([{ label: '', description: null }, { label: '', description: null }]);
+          setEditingCriteria([{ label: '', description: null }]);
         } else {
           setEditingCriteria(rows.map((r) => ({ label: r.label, description: r.description })));
         }
         return;
       }
     } catch {
-      // fall through to empty default
+      // fall through
     }
-    setEditingCriteria([{ label: '', description: null }, { label: '', description: null }]);
-  }
-
-  async function submitCourse(e: FormEvent) {
-    e.preventDefault();
-    const resp = await fetch('/courses', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: jsonBody(courseForm),
-    });
-    if (!resp.ok) {
-      setError(`Create course failed (${resp.status})`);
-      return;
-    }
-    const created: CourseRun = await resp.json();
-    setCourseForm(EMPTY_COURSE);
-    await loadCourses(created.slug);
+    setEditingCriteria([{ label: '', description: null }]);
   }
 
   async function submitModule(e: FormEvent) {
@@ -555,20 +510,52 @@ export function CourseConfigView() {
       setError(`Add module failed (${resp.status})`);
       return;
     }
-    setModuleForm(EMPTY_MODULE);
+    const created: CourseModule = await resp.json();
+    setModuleForm(EMPTY_MODULE_MODAL);
+    setShowAddModuleModal(false);
     await loadDetail(selectedSlug);
+    setSelectedModuleId(created.id);
+  }
+
+  async function swapModulePositions(a: CourseModule, b: CourseModule) {
+    if (!selectedSlug) return;
+    const updates = [
+      { id: a.id, position: b.position },
+      { id: b.id, position: a.position },
+    ];
+    for (const u of updates) {
+      const resp = await fetch(`/courses/${selectedSlug}/modules/${u.id}`, {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify({ position: u.position }),
+      });
+      if (!resp.ok) {
+        setError(`Reorder module failed (${resp.status})`);
+        return;
+      }
+    }
+    await loadDetail(selectedSlug);
+  }
+
+  async function moveModule(module: CourseModule, direction: 'up' | 'down') {
+    if (!detail) return;
+    const ordered = [...detail.modules].sort((a, b) =>
+      a.position - b.position || a.slug.localeCompare(b.slug),
+    );
+    const index = ordered.findIndex((m) => m.id === module.id);
+    if (index === -1) return;
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= ordered.length) return;
+    await swapModulePositions(module, ordered[targetIndex]);
   }
 
   async function submitMaterial(e: FormEvent) {
     e.preventDefault();
-    if (!selectedSlug) return;
+    if (!selectedSlug || !selectedModuleId) return;
     const resp = await fetch(`/courses/${selectedSlug}/materials`, {
       method: 'POST',
       headers: authHeaders(),
-      body: jsonBody({
-        ...materialForm,
-        module_id: materialForm.module_id ? Number(materialForm.module_id) : '',
-      }),
+      body: jsonBody({ ...materialForm, module_id: selectedModuleId }),
     });
     if (!resp.ok) {
       setError(`Add material failed (${resp.status})`);
@@ -580,14 +567,11 @@ export function CourseConfigView() {
 
   async function submitAssignment(e: FormEvent) {
     e.preventDefault();
-    if (!selectedSlug) return;
+    if (!selectedSlug || !selectedModuleId) return;
     const resp = await fetch(`/courses/${selectedSlug}/assignments`, {
       method: 'POST',
       headers: authHeaders(),
-      body: jsonBody({
-        ...assignmentForm,
-        module_id: assignmentForm.module_id ? Number(assignmentForm.module_id) : '',
-      }),
+      body: jsonBody({ ...assignmentForm, module_id: selectedModuleId }),
     });
     if (!resp.ok) {
       setError(`Add assignment failed (${resp.status})`);
@@ -599,14 +583,11 @@ export function CourseConfigView() {
 
   async function submitObjective(e: FormEvent) {
     e.preventDefault();
-    if (!selectedSlug) return;
+    if (!selectedSlug || !selectedModuleId) return;
     const resp = await fetch(`/courses/${selectedSlug}/objectives`, {
       method: 'POST',
       headers: authHeaders(),
-      body: jsonBody({
-        ...objectiveForm,
-        module_id: objectiveForm.module_id ? Number(objectiveForm.module_id) : '',
-      }),
+      body: jsonBody({ ...objectiveForm, module_id: selectedModuleId }),
     });
     if (!resp.ok) {
       setError(`Add objective failed (${resp.status})`);
@@ -655,6 +636,7 @@ export function CourseConfigView() {
     }
     await resp.json();
     await loadDetail(selectedSlug);
+    setActiveTab('candidates');
   }
 
   function moduleObjectivesReady(module: CourseModule): boolean {
@@ -664,10 +646,9 @@ export function CourseConfigView() {
     );
     if (moduleObjectives.length === 0) return false;
     const group = moduleSummaries[module.slug];
-    if (!group) return true; // Best-effort if we haven't loaded summaries yet.
+    if (!group) return true;
     return moduleObjectives.every((o) => {
       const found = group.objectives.find((og) => og.id === o.id);
-      // If we haven't loaded summaries for this module yet, allow indexing.
       if (!found) return true;
       return found.criteria.length >= 1;
     });
@@ -696,8 +677,8 @@ export function CourseConfigView() {
     });
     if (resp.status === 409) {
       const data = await resp.json().catch(() => ({}));
-      const detail = (data as { detail?: { existing_summary_count?: number } }).detail;
-      setPendingForceModule({ module, existingCount: detail?.existing_summary_count ?? 0 });
+      const detailResp = (data as { detail?: { existing_summary_count?: number } }).detail;
+      setPendingForceModule({ module, existingCount: detailResp?.existing_summary_count ?? 0 });
       return;
     }
     if (!resp.ok) {
@@ -706,11 +687,10 @@ export function CourseConfigView() {
     }
     await resp.json();
     setPendingForceModule(null);
-    setSummaryBrowserModule(module.slug);
     await loadModuleSummaries(module);
   }
 
-  async function reindexObjective(objectiveSlug: string, moduleSlug: string) {
+  async function reindexObjective(objectiveSlug: string, module: CourseModule) {
     if (!selectedSlug) return;
     const resp = await fetch(`/courses/${selectedSlug}/objectives/${objectiveSlug}/reindex`, {
       method: 'POST',
@@ -721,8 +701,7 @@ export function CourseConfigView() {
       return;
     }
     await resp.json();
-    const module = detail?.modules.find((m) => m.slug === moduleSlug);
-    if (module) await loadModuleSummaries(module);
+    await loadModuleSummaries(module);
   }
 
   async function patchSummary(summaryUid: string, body: Partial<Pick<MaterialSummary, 'summary_body' | 'source_anchor' | 'support_status' | 'status'>>) {
@@ -739,8 +718,8 @@ export function CourseConfigView() {
     return (await resp.json()) as MaterialSummary;
   }
 
-  async function saveSummaryEdit() {
-    if (!editingSummaryUid || !summaryBrowserModule) return;
+  async function saveSummaryEdit(module: CourseModule) {
+    if (!editingSummaryUid) return;
     const trimmed = editingSummaryBody.trim();
     if (trimmed.length === 0) {
       setEditingSummaryUid(null);
@@ -749,18 +728,15 @@ export function CourseConfigView() {
     await patchSummary(editingSummaryUid, { summary_body: trimmed });
     setEditingSummaryUid(null);
     setEditingSummaryBody('');
-    const module = detail?.modules.find((m) => m.slug === summaryBrowserModule);
-    if (module) await loadModuleSummaries(module);
+    await loadModuleSummaries(module);
   }
 
-  async function approveSummary(summaryUid: string) {
-    if (!summaryBrowserModule) return;
+  async function approveSummary(summaryUid: string, module: CourseModule) {
     await patchSummary(summaryUid, { status: 'approved' });
-    const module = detail?.modules.find((m) => m.slug === summaryBrowserModule);
-    if (module) await loadModuleSummaries(module);
+    await loadModuleSummaries(module);
   }
 
-  async function deleteSummary(summaryUid: string) {
+  async function deleteSummary(summaryUid: string, module: CourseModule) {
     if (!selectedSlug) return;
     const resp = await fetch(`/courses/${selectedSlug}/summaries/${summaryUid}`, {
       method: 'DELETE',
@@ -770,21 +746,11 @@ export function CourseConfigView() {
       setError(`Delete summary failed (${resp.status})`);
       return;
     }
-    if (!summaryBrowserModule) return;
-    const module = detail?.modules.find((m) => m.slug === summaryBrowserModule);
-    if (module) await loadModuleSummaries(module);
+    await loadModuleSummaries(module);
   }
 
   async function requestDelete(target: DeleteTarget) {
     setPendingDelete(target);
-    if (target.kind === 'course run') {
-      setPendingDeleteCounts(null);
-      const resp = await fetch(`/courses/${target.slug}/delete-impact`, {
-        headers: authHeaders(),
-      });
-      setPendingDeleteCounts(resp.ok ? await resp.json() : {});
-      return;
-    }
     if (target.kind === 'module' && selectedSlug) {
       setPendingDeleteCounts(null);
       const resp = await fetch(`/courses/${selectedSlug}/modules/${target.id}/delete-impact`, {
@@ -797,44 +763,29 @@ export function CourseConfigView() {
   }
 
   async function confirmDelete() {
-    if (!pendingDelete) return;
+    if (!pendingDelete || !selectedSlug) return;
     const target = pendingDelete;
-    const slug = selectedSlug;
     let url: string;
-    if (target.kind === 'course run') {
-      url = `/courses/${target.slug}`;
-    } else if (!slug) {
-      return;
-    } else if (target.kind === 'module') {
-      url = `/courses/${slug}/modules/${target.id}`;
+    if (target.kind === 'module') {
+      url = `/courses/${selectedSlug}/modules/${target.id}`;
     } else if (target.kind === 'material') {
-      url = `/courses/${slug}/materials/${target.id}`;
+      url = `/courses/${selectedSlug}/materials/${target.id}`;
     } else if (target.kind === 'assignment') {
-      url = `/courses/${slug}/assignments/${target.id}`;
+      url = `/courses/${selectedSlug}/assignments/${target.id}`;
     } else {
-      url = `/courses/${slug}/objectives/${target.id}`;
+      url = `/courses/${selectedSlug}/objectives/${target.id}`;
     }
-
     const resp = await fetch(url, { method: 'DELETE', headers: authHeaders() });
     if (!resp.ok) {
       setError(`Delete failed (${resp.status})`);
       return;
     }
-
     setPendingDelete(null);
     setPendingDeleteCounts(null);
-
-    if (target.kind === 'course run') {
-      if (selectedSlug === target.slug) {
-        setSelectedSlug(null);
-        setDetail(null);
-        await loadCourses(null);
-      } else {
-        await loadCourses(selectedSlug);
-      }
-    } else if (slug) {
-      await loadDetail(slug);
+    if (target.kind === 'module' && selectedModuleId === target.id) {
+      setSelectedModuleId(null);
     }
+    await loadDetail(selectedSlug);
   }
 
   async function candidateAction(candidate: ObjectiveCandidate, action: 'approve' | 'reject') {
@@ -851,8 +802,8 @@ export function CourseConfigView() {
   }
 
   async function mergeCandidate(candidate: ObjectiveCandidate) {
-    if (!selectedSlug) return;
-    const objectiveId = Number(mergeTargets[candidate.id] || detail?.objectives[0]?.id);
+    if (!selectedSlug || !detail) return;
+    const objectiveId = Number(mergeTargets[candidate.id] || detail.objectives[0]?.id);
     if (!objectiveId) return;
     const resp = await fetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}/merge`, {
       method: 'POST',
@@ -906,80 +857,6 @@ export function CourseConfigView() {
     setMentorPreview(await resp.json());
   }
 
-  async function exportPackage() {
-    if (!selectedSlug) return;
-    const resp = await fetch(`/courses/${selectedSlug}/package`, {
-      headers: { Authorization: `Bearer ${getToken()}` },
-    });
-    if (!resp.ok) {
-      setError(`Export package failed (${resp.status})`);
-      return;
-    }
-    const blob = await resp.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${selectedSlug}-course-package.zip`;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
-  async function handlePackageFile(file: File | undefined) {
-    if (!file) return;
-    setPackageFileName(file.name);
-    setPackageBase64(await fileToBase64(file));
-    setPackagePreview(null);
-    setPackageResult(null);
-  }
-
-  function packagePayload() {
-    const selected_modules = Object.entries(selectedImportModules)
-      .filter(([, selected]) => selected)
-      .map(([slug]) => slug);
-    return {
-      package_base64: packageBase64,
-      mode: 'fresh_run',
-      target_slug: packageForm.target_slug || null,
-      target_title: packageForm.target_title || null,
-      date_shift_days: Number(packageForm.date_shift_days || 0),
-      selected_modules: selected_modules.length > 0 ? selected_modules : null,
-    };
-  }
-
-  async function previewPackageImport() {
-    if (!packageBase64) return;
-    const resp = await fetch('/courses/packages/preview', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify(packagePayload()),
-    });
-    const data = await resp.json();
-    if (!resp.ok) {
-      setError(`Import preview failed (${resp.status})`);
-      return;
-    }
-    setPackagePreview(data);
-    if (data.parse_tree?.modules && Object.keys(selectedImportModules).length === 0) {
-      setSelectedImportModules(Object.fromEntries(data.parse_tree.modules.map((m: { slug: string }) => [m.slug, true])));
-    }
-  }
-
-  async function executePackageImport() {
-    if (!packageBase64) return;
-    const resp = await fetch('/courses/packages/import', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify(packagePayload()),
-    });
-    const data = await resp.json();
-    if (!resp.ok) {
-      setPackageResult({ valid: false, creates: [], conflicts: [], skips: [], errors: Array.isArray(data.detail) ? data.detail : [{ path: 'package', message: `Import failed (${resp.status})` }] });
-      return;
-    }
-    setPackageResult(data);
-    await loadCourses(data.target_slug || packageForm.target_slug || undefined);
-  }
-
   async function handleMaterialFile(file: File | undefined) {
     if (!file) return;
     const raw = typeof file.text === 'function'
@@ -996,8 +873,8 @@ export function CourseConfigView() {
       try {
         const body = ipynbToMarkdown(raw);
         setMaterialForm((f) => ({ ...f, body, content_type: 'markdown' }));
-      } catch (error) {
-        const message = error instanceof NotebookParseError ? error.message : String(error);
+      } catch (caught) {
+        const message = caught instanceof NotebookParseError ? caught.message : String(caught);
         setError(`Could not parse notebook: ${message}`);
       }
       return;
@@ -1010,8 +887,34 @@ export function CourseConfigView() {
     }));
   }
 
-  const modules = detail?.modules ?? [];
-  const candidates = detail?.objective_candidates ?? [];
+  const orderedModules = useMemo(() => {
+    if (!detail) return [];
+    return [...detail.modules].sort((a, b) =>
+      a.position - b.position || a.slug.localeCompare(b.slug),
+    );
+  }, [detail]);
+
+  const selectedModule = useMemo(
+    () => orderedModules.find((m) => m.id === selectedModuleId) ?? null,
+    [orderedModules, selectedModuleId],
+  );
+
+  const moduleMaterials = useMemo(
+    () => detail?.materials.filter((m) => m.module_id === selectedModuleId) ?? [],
+    [detail, selectedModuleId],
+  );
+  const moduleAssignments = useMemo(
+    () => detail?.assignments.filter((a) => a.module_id === selectedModuleId) ?? [],
+    [detail, selectedModuleId],
+  );
+  const moduleObjectives = useMemo(
+    () => detail?.objectives.filter((o) => o.module_id === selectedModuleId) ?? [],
+    [detail, selectedModuleId],
+  );
+  const moduleCandidates = useMemo(
+    () => (detail?.objective_candidates ?? []).filter((c) => c.module_id === selectedModuleId),
+    [detail, selectedModuleId],
+  );
 
   return (
     <div className="course-config-view">
@@ -1019,6 +922,7 @@ export function CourseConfigView() {
         <h1>Course Configuration</h1>
         <div>
           <button className="btn-secondary" onClick={() => navigate('instructor-assistant')}>Instructor Assistant</button>
+          <button className="btn-secondary" onClick={() => navigate('course-packages')}>Import / Export</button>
           <button className="btn-secondary" onClick={() => navigate('manager-home')}>Back</button>
         </div>
       </header>
@@ -1026,157 +930,264 @@ export function CourseConfigView() {
         {error && <p className="error-message">{error}</p>}
         {loading && <p>Loading…</p>}
 
-        <section className="course-config-layout">
-          <aside className="course-sidebar">
-            <form className="course-panel" onSubmit={submitCourse}>
-              <h2>Course runs</h2>
-              <label>
-                Course slug
-                <input value={courseForm.slug} onChange={(e) => setCourseForm((f) => ({ ...f, slug: e.target.value }))} required />
-              </label>
-              <label>
-                Course title
-                <input value={courseForm.title} onChange={(e) => setCourseForm((f) => ({ ...f, title: e.target.value }))} required />
-              </label>
-              <label>
-                Timezone
-                <input value={courseForm.timezone} onChange={(e) => setCourseForm((f) => ({ ...f, timezone: e.target.value }))} />
-              </label>
-              <button className="btn-primary" type="submit">Create course</button>
-            </form>
+        {!loading && courses.length === 0 && (
+          <section className="course-panel">
+            <h2>No courses yet</h2>
+            <p>
+              Create a course via the <button className="btn-link" onClick={() => navigate('course-packages')}>Course Import / Export</button> page,
+              or import a package.
+            </p>
+          </section>
+        )}
 
-            <div className="course-list" aria-label="Course runs">
-              {courses.map((course) => (
-                <div key={course.slug} className="course-list__row">
-                  <button
-                    type="button"
-                    className={course.slug === selectedSlug ? 'course-list__item course-list__item--active' : 'course-list__item'}
-                    onClick={() => setSelectedSlug(course.slug)}
-                  >
-                    <strong>{course.title}</strong>
-                    <FieldId label="slug" value={course.slug} />
-                    <FieldId label="id" value={course.id} />
-                  </button>
-                  <button
-                    type="button"
-                    className="record-delete-btn"
-                    aria-label={`Delete course run ${course.title}`}
-                    onClick={() => requestDelete({ kind: 'course run', slug: course.slug, label: course.title })}
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-              {courses.length === 0 && <p className="empty-state">No course runs yet.</p>}
+        {detail && (
+          <section className="course-summary">
+            <div>
+              <h2>{detail.run.title}</h2>
+              <FieldId label="slug" value={detail.run.slug} />
+              <FieldId label="run_uid" value={detail.run.run_uid} />
             </div>
-          </aside>
+            <div className="course-summary__counts">
+              <span>{orderedModules.length} modules</span>
+              <span>{detail.materials.length} materials</span>
+              <span>{detail.assignments.length} assignments</span>
+              <span>{detail.objectives.length} objectives</span>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                aria-label="Toggle course debug panel"
+                onClick={() => setShowDebugPanel((v) => !v)}
+              >
+                {showDebugPanel ? 'Hide debug' : 'More…'}
+              </button>
+            </div>
+          </section>
+        )}
 
-          <div className="course-workspace">
-            {detail && (
-              <>
-                <section className="course-summary">
-                  <div>
-                    <h2>{detail.run.title}</h2>
-                    <FieldId label="slug" value={detail.run.slug} />
-                    <FieldId label="run_uid" value={detail.run.run_uid} />
+        {detail && showDebugPanel && (
+          <section className="course-panel course-debug-panel" aria-label="Course-level debug">
+            <h2>Visibility debug</h2>
+            <div className="debug-toolbar">
+              <label>Selected datetime<input value={debugAt} onChange={(e) => setDebugAt(e.target.value)} /></label>
+              <button type="button" className="btn-primary" onClick={refreshVisibility}>Refresh visibility</button>
+            </div>
+            {debug && (
+              <div className="debug-results">
+                <h3>Materials</h3>
+                {debug.materials.map((item) => (
+                  <div key={item.record.slug} className="record-row">
+                    <strong>{item.record.title}</strong>
+                    <FieldId label="slug" value={item.record.slug ?? null} />
+                    <span>{item.visible ? 'visible' : 'hidden'}</span>
+                    <span>{item.reason}</span>
                   </div>
-                  <div className="course-summary__counts">
-                    <span>{modules.length} modules</span>
-                    <span>{detail.materials.length} materials</span>
-                    <span>{detail.assignments.length} assignments</span>
-                    <span>{detail.objectives.length} objectives</span>
+                ))}
+                <h3>Assignments</h3>
+                {debug.assignments.map((item) => (
+                  <div key={item.record.slug} className="record-row">
+                    <strong>{item.record.title}</strong>
+                    <FieldId label="slug" value={item.record.slug ?? null} />
+                    <span>{item.visible ? 'visible' : 'hidden'}</span>
+                    <span>{item.reason}</span>
+                    <span>{item.solution_visible ? 'solution unlocked' : 'solution locked'}</span>
+                    <span>{item.solution_locked_reason}</span>
                   </div>
-                </section>
-
-                <section className="course-grid">
-                  <form className="course-panel" onSubmit={submitModule}>
-                    <h2>Modules</h2>
-                    <label>Module slug<input value={moduleForm.slug} onChange={(e) => setModuleForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
-                    <label>Module title<input value={moduleForm.title} onChange={(e) => setModuleForm((f) => ({ ...f, title: e.target.value }))} required /></label>
-                    <label>Position<input type="number" value={moduleForm.position} onChange={(e) => setModuleForm((f) => ({ ...f, position: Number(e.target.value) }))} /></label>
-                    <button className="btn-primary" type="submit">Add module</button>
-                    <div className="record-list">
-                      {modules.map((m) => {
-                        const indexed = moduleSummaries[m.slug];
-                        const indexedCount = indexed
-                          ? indexed.objectives.reduce((sum, o) => sum + o.summaries.length, 0)
-                          : null;
-                        const ready = moduleObjectivesReady(m);
-                        return (
-                          <div key={m.id} className="record-row">
-                            <strong>{m.title}</strong>
-                            <FieldId label="slug" value={m.slug} />
-                            <FieldId label="id" value={m.id} />
-                            <button type="button" className="btn-secondary btn-sm" onClick={() => triggerExtraction(m)}>
-                              Extract objectives for {m.slug}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-secondary btn-sm"
-                              disabled={!ready}
-                              onClick={() => triggerIndexing(m)}
-                              aria-label={`Index materials for ${m.slug}`}
-                            >
-                              Index materials
-                            </button>
-                            {indexedCount !== null && indexedCount > 0 && (
-                              <span className="indexing-status">{indexedCount} summaries</span>
-                            )}
-                            <button
-                              type="button"
-                              className="btn-secondary btn-sm"
-                              onClick={() => {
-                                setSummaryBrowserModule(m.slug);
-                                loadModuleSummaries(m);
-                              }}
-                            >
-                              Browse summaries
-                            </button>
-                            <button
-                              type="button"
-                              className="record-delete-btn"
-                              aria-label={`Delete module ${m.title}`}
-                              onClick={() => requestDelete({ kind: 'module', id: m.id, label: m.title })}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        );
-                      })}
+                ))}
+              </div>
+            )}
+            <h2>Mentor tool preview</h2>
+            <div className="debug-toolbar">
+              <label>Student ID<input value={mentorPreviewUserId} onChange={(e) => setMentorPreviewUserId(e.target.value)} placeholder="optional" /></label>
+              <label>Assignment to preview<input value={mentorPreviewAssignment} onChange={(e) => setMentorPreviewAssignment(e.target.value)} placeholder="optional slug" /></label>
+              <button type="button" className="btn-primary" onClick={refreshMentorPreview}>Preview mentor tools</button>
+            </div>
+            {mentorPreview && (
+              <div className="debug-results">
+                <h3>Initial brief</h3>
+                {(mentorPreview.initial_learning_brief_preview?.states ?? []).map((state) => (
+                  <div key={state.objective_id} className="record-row">
+                    <strong>{state.objective_label ?? state.objective_slug ?? state.objective_id}</strong>
+                    <span>{state.current_status}</span>
+                    <span>{state.trend}</span>
+                  </div>
+                ))}
+                <h3>Course context</h3>
+                {mentorPreview.course_context.materials.map((material) => (
+                  <div key={material.slug} className="record-row">
+                    <strong>{material.title}</strong>
+                    <FieldId label="slug" value={material.slug ?? null} />
+                  </div>
+                ))}
+                {mentorPreview.course_context.assignments.map((assignment) => (
+                  <div key={assignment.slug} className="record-row">
+                    <strong>{assignment.title}</strong>
+                    <FieldId label="slug" value={assignment.slug ?? null} />
+                    <span>{assignment.visible ? 'visible' : 'hidden'}</span>
+                    <span>{assignment.solution_visible ? 'solution unlocked' : 'solution locked'}</span>
+                    <span>{assignment.lock_reason}</span>
+                  </div>
+                ))}
+                {mentorPreview.course_context.withheld_content_summary && (
+                  <p className="muted">{mentorPreview.course_context.withheld_content_summary}</p>
+                )}
+                {mentorPreview.assignment_context && (
+                  <>
+                    <h3>Assignment context</h3>
+                    <div className="record-row">
+                      <strong>{mentorPreview.assignment_context.title}</strong>
+                      <FieldId label="slug" value={mentorPreview.assignment_context.slug} />
+                      <span>{mentorPreview.assignment_context.solution_body ? 'solution included' : 'solution withheld'}</span>
+                      <span>{mentorPreview.assignment_context.solution_locked_reason}</span>
                     </div>
-                  </form>
+                    {mentorPreview.assignment_context.withheld_content.map((item) => (
+                      <div key={item.field} className="record-row">
+                        <strong>{item.field}</strong>
+                        <span>{item.reason}</span>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+        )}
 
-                  <form className="course-panel" onSubmit={submitMaterial}>
-                    <h2>Materials</h2>
+        {detail && (
+          <section className="course-config-layout">
+            <aside className="course-modules-sidebar" aria-label="Module list">
+              <h3>Modules</h3>
+              <div className="module-list">
+                {orderedModules.length === 0 && (
+                  <p className="empty-state">No modules yet.</p>
+                )}
+                {orderedModules.map((module, index) => (
+                  <div
+                    key={module.id}
+                    className={
+                      module.id === selectedModuleId
+                        ? 'module-row module-row--active'
+                        : 'module-row'
+                    }
+                  >
+                    <button
+                      type="button"
+                      className="module-row__select"
+                      onClick={() => setSelectedModuleId(module.id)}
+                    >
+                      <strong>{module.title}</strong>
+                      <FieldId label="slug" value={module.slug} />
+                    </button>
+                    <div className="module-row__actions">
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        aria-label={`Move module ${module.title} up`}
+                        disabled={index === 0}
+                        onClick={() => moveModule(module, 'up')}
+                      >
+                        ▲
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        aria-label={`Move module ${module.title} down`}
+                        disabled={index === orderedModules.length - 1}
+                        onClick={() => moveModule(module, 'down')}
+                      >
+                        ▼
+                      </button>
+                      <button
+                        type="button"
+                        className="record-delete-btn"
+                        aria-label={`Delete module ${module.title}`}
+                        onClick={() => requestDelete({ kind: 'module', id: module.id, label: module.title })}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  setModuleForm({ ...EMPTY_MODULE_MODAL, position: orderedModules.length });
+                  setShowAddModuleModal(true);
+                }}
+              >
+                + Add Module
+              </button>
+            </aside>
+
+            <div className="course-workspace">
+              <nav className="course-tabs" aria-label="Section tabs">
+                {TABS.map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === tab.key}
+                    className={
+                      activeTab === tab.key
+                        ? 'course-tab course-tab--active'
+                        : 'course-tab'
+                    }
+                    onClick={() => setActiveTab(tab.key)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </nav>
+
+              {!selectedModule ? (
+                <section className="course-panel">
+                  <p className="empty-state">Select or create a module to manage its materials, assignments, and objectives.</p>
+                </section>
+              ) : activeTab === 'materials' ? (
+                <section className="course-panel">
+                  <div className="course-tab-toolbar">
+                    <h2>Materials — {selectedModule.title}</h2>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => triggerExtraction(selectedModule)}
+                    >
+                      Extract objectives for this module
+                    </button>
+                  </div>
+                  <form onSubmit={submitMaterial}>
                     <label>Material slug<input value={materialForm.slug} onChange={(e) => setMaterialForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
                     <label>Material title<input value={materialForm.title} onChange={(e) => setMaterialForm((f) => ({ ...f, title: e.target.value }))} required /></label>
-                    <label>Module<select value={materialForm.module_id} onChange={(e) => setMaterialForm((f) => ({ ...f, module_id: e.target.value }))}><option value="">None</option>{modules.map((m) => <option key={m.id} value={m.id}>{m.slug}</option>)}</select></label>
                     <label>Content type<select value={materialForm.content_type} onChange={(e) => setMaterialForm((f) => ({ ...f, content_type: e.target.value as 'markdown' | 'text' }))}><option value="markdown">Markdown</option><option value="text">Text</option></select></label>
                     <label>Material file<input type="file" accept=".md,.markdown,.txt,.ipynb,text/plain,text/markdown,application/x-ipynb+json" onChange={(e) => handleMaterialFile(e.target.files?.[0])} /></label>
                     <label>Material body<textarea value={materialForm.body} onChange={(e) => setMaterialForm((f) => ({ ...f, body: e.target.value }))} required /></label>
                     <button className="btn-primary" type="submit">Add material</button>
-                    <div className="record-list">
-                      {detail.materials.map((m) => (
-                        <div key={m.id} className="record-row">
-                          <strong>{m.title}</strong>
-                          <FieldId label="slug" value={m.slug} />
-                          <FieldId label="id" value={m.id} />
-                          <span>{m.content_type}</span>
-                          <button
-                            type="button"
-                            className="record-delete-btn"
-                            aria-label={`Delete material ${m.title}`}
-                            onClick={() => requestDelete({ kind: 'material', id: m.id, label: m.title })}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))}
-                    </div>
                   </form>
-
-                  <form className="course-panel" onSubmit={submitAssignment}>
-                    <h2>Assignments</h2>
+                  <div className="record-list">
+                    {moduleMaterials.length === 0 && <p className="empty-state">No materials in this module yet.</p>}
+                    {moduleMaterials.map((m) => (
+                      <div key={m.id} className="record-row">
+                        <strong>{m.title}</strong>
+                        <FieldId label="slug" value={m.slug} />
+                        <FieldId label="id" value={m.id} />
+                        <span>{m.content_type}</span>
+                        <button
+                          type="button"
+                          className="record-delete-btn"
+                          aria-label={`Delete material ${m.title}`}
+                          onClick={() => requestDelete({ kind: 'material', id: m.id, label: m.title })}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ) : activeTab === 'assignments' ? (
+                <section className="course-panel">
+                  <h2>Assignments — {selectedModule.title}</h2>
+                  <form onSubmit={submitAssignment}>
                     <label>Assignment slug<input value={assignmentForm.slug} onChange={(e) => setAssignmentForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
                     <label>Assignment title<input value={assignmentForm.title} onChange={(e) => setAssignmentForm((f) => ({ ...f, title: e.target.value }))} required /></label>
                     <label>Release at<input value={assignmentForm.release_at} onChange={(e) => setAssignmentForm((f) => ({ ...f, release_at: e.target.value }))} /></label>
@@ -1187,71 +1198,75 @@ export function CourseConfigView() {
                     <label>Pre-due help policy<input value={assignmentForm.pre_due_help_policy} onChange={(e) => setAssignmentForm((f) => ({ ...f, pre_due_help_policy: e.target.value }))} /></label>
                     <label>Post-due help policy<input value={assignmentForm.post_due_help_policy} onChange={(e) => setAssignmentForm((f) => ({ ...f, post_due_help_policy: e.target.value }))} /></label>
                     <button className="btn-primary" type="submit">Add assignment</button>
-                    <div className="record-list">
-                      {detail.assignments.map((a) => (
-                        <div key={a.id} className="record-row">
-                          <strong>{a.title}</strong>
-                          <FieldId label="slug" value={a.slug} />
-                          <FieldId label="id" value={a.id} />
-                          <span>solution: {a.solution_visible_from || 'locked'}</span>
-                          <button
-                            type="button"
-                            className="record-delete-btn"
-                            aria-label={`Delete assignment ${a.title}`}
-                            onClick={() => requestDelete({ kind: 'assignment', id: a.id, label: a.title })}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))}
-                    </div>
                   </form>
-
-                  <form className="course-panel" onSubmit={submitObjective}>
-                    <h2>Approved objectives</h2>
+                  <div className="record-list">
+                    {moduleAssignments.length === 0 && <p className="empty-state">No assignments in this module yet.</p>}
+                    {moduleAssignments.map((a) => (
+                      <div key={a.id} className="record-row">
+                        <strong>{a.title}</strong>
+                        <FieldId label="slug" value={a.slug} />
+                        <FieldId label="id" value={a.id} />
+                        <span>solution: {a.solution_visible_from || 'locked'}</span>
+                        <button
+                          type="button"
+                          className="record-delete-btn"
+                          aria-label={`Delete assignment ${a.title}`}
+                          onClick={() => requestDelete({ kind: 'assignment', id: a.id, label: a.title })}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ) : activeTab === 'objectives' ? (
+                <section className="course-panel">
+                  <h2>Approved objectives — {selectedModule.title}</h2>
+                  <form onSubmit={submitObjective}>
                     <label>Objective slug<input value={objectiveForm.slug} onChange={(e) => setObjectiveForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
                     <label>Objective label<input value={objectiveForm.label} onChange={(e) => setObjectiveForm((f) => ({ ...f, label: e.target.value }))} required /></label>
                     <label>Description<textarea value={objectiveForm.description} onChange={(e) => setObjectiveForm((f) => ({ ...f, description: e.target.value }))} /></label>
                     <label>Success criteria<textarea value={objectiveForm.success_criteria} onChange={(e) => setObjectiveForm((f) => ({ ...f, success_criteria: e.target.value }))} /></label>
                     <button className="btn-primary" type="submit">Add objective</button>
-                    <div className="record-list">
-                      {detail.objectives.map((o) => (
-                        editingObjective?.id === o.id ? (
-                          <div key={o.id} className="record-row record-row--edit" data-testid="objective-edit-row">
-                            <label>Objective label<input value={editingObjective.label} onChange={(e) => setEditingObjective((v) => v && { ...v, label: e.target.value })} /></label>
-                            <label>Objective slug<input value={editingObjective.slug} onChange={(e) => setEditingObjective((v) => v && { ...v, slug: e.target.value })} /></label>
-                            <CriterionEditor
-                              criteria={editingCriteria}
-                              onChange={setEditingCriteria}
-                            />
-                            <button className="btn-primary" type="button" onClick={saveObjective}>Save objective</button>
-                          </div>
-                        ) : (
-                          <div key={o.id} className="record-row">
-                            <strong>{o.label}</strong>
-                            <FieldId label="slug" value={o.slug} />
-                            <FieldId label="id" value={o.id} />
-                            <button type="button" className="btn-secondary btn-sm" onClick={() => beginEditObjective(o)}>Edit objective</button>
-                            <button
-                              type="button"
-                              className="record-delete-btn"
-                              aria-label={`Delete objective ${o.label}`}
-                              onClick={() => requestDelete({ kind: 'objective', id: o.id, label: o.label })}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        )
-                      ))}
-                    </div>
                   </form>
-                </section>
-
-                <section className="course-panel">
-                  <h2>Objective candidates</h2>
                   <div className="record-list">
-                    {candidates.length === 0 && <p className="empty-state">No candidates yet.</p>}
-                    {candidates.map((candidate) => (
+                    {moduleObjectives.length === 0 && <p className="empty-state">No objectives in this module yet.</p>}
+                    {moduleObjectives.map((o) => (
+                      editingObjective?.id === o.id ? (
+                        <div key={o.id} className="record-row record-row--edit" data-testid="objective-edit-row">
+                          <label>Objective label<input value={editingObjective.label} onChange={(e) => setEditingObjective((v) => v && { ...v, label: e.target.value })} /></label>
+                          <label>Objective slug<input value={editingObjective.slug} onChange={(e) => setEditingObjective((v) => v && { ...v, slug: e.target.value })} /></label>
+                          <CriterionEditor
+                            criteria={editingCriteria}
+                            onChange={setEditingCriteria}
+                          />
+                          <button className="btn-primary" type="button" onClick={saveObjective}>Save objective</button>
+                        </div>
+                      ) : (
+                        <div key={o.id} className="record-row">
+                          <strong>{o.label}</strong>
+                          <FieldId label="slug" value={o.slug} />
+                          <FieldId label="id" value={o.id} />
+                          <button type="button" className="btn-secondary btn-sm" onClick={() => beginEditObjective(o)}>Edit objective</button>
+                          <button
+                            type="button"
+                            className="record-delete-btn"
+                            aria-label={`Delete objective ${o.label}`}
+                            onClick={() => requestDelete({ kind: 'objective', id: o.id, label: o.label })}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      )
+                    ))}
+                  </div>
+                </section>
+              ) : activeTab === 'candidates' ? (
+                <section className="course-panel">
+                  <h2>Candidate objectives — {selectedModule.title}</h2>
+                  <div className="record-list">
+                    {moduleCandidates.length === 0 && <p className="empty-state">No candidates yet. Extract objectives from the Materials tab.</p>}
+                    {moduleCandidates.map((candidate) => (
                       <div key={candidate.id} className="record-row objective-candidate-row">
                         <div className="candidate-main">
                           <strong>{candidate.label}</strong>
@@ -1261,8 +1276,8 @@ export function CourseConfigView() {
                           <span>Sources: {candidate.source_material_slugs.join(', ') || 'none'}</span>
                           {reconciliationFindings
                             .filter((f) => f.unified_slug === candidate.slug)
-                            .map((finding, index) => (
-                              <ReconciliationBadge key={`${candidate.id}-${index}`} finding={finding} />
+                            .map((finding, idx) => (
+                              <ReconciliationBadge key={`${candidate.id}-${idx}`} finding={finding} />
                             ))}
                         </div>
                         <div className="candidate-actions">
@@ -1271,15 +1286,15 @@ export function CourseConfigView() {
                           <label>
                             Merge target
                             <select
-                              value={mergeTargets[candidate.id] ?? String(detail.objectives[0]?.id ?? '')}
+                              value={mergeTargets[candidate.id] ?? String(moduleObjectives[0]?.id ?? '')}
                               onChange={(e) => setMergeTargets((targets) => ({ ...targets, [candidate.id]: e.target.value }))}
                             >
-                              {detail.objectives.map((objective) => (
+                              {moduleObjectives.map((objective) => (
                                 <option key={objective.id} value={objective.id}>{objective.label}</option>
                               ))}
                             </select>
                           </label>
-                          <button type="button" className="btn-secondary btn-sm" disabled={detail.objectives.length === 0} onClick={() => mergeCandidate(candidate)}>Merge candidate</button>
+                          <button type="button" className="btn-secondary btn-sm" disabled={moduleObjectives.length === 0} onClick={() => mergeCandidate(candidate)}>Merge candidate</button>
                           <button type="button" className="btn-secondary btn-sm" onClick={() => viewCandidateDebug(candidate)}>View audit debug</button>
                         </div>
                         {candidateDebug?.candidate.id === candidate.id && (
@@ -1295,7 +1310,7 @@ export function CourseConfigView() {
                     ))}
                   </div>
                   {(() => {
-                    const candidateSlugs = new Set(candidates.map((c) => c.slug));
+                    const candidateSlugs = new Set(moduleCandidates.map((c) => c.slug));
                     const orphans = reconciliationFindings.filter(
                       (f) => !f.unified_slug || !candidateSlugs.has(f.unified_slug),
                     );
@@ -1303,8 +1318,8 @@ export function CourseConfigView() {
                     return (
                       <div className="reconciliation-orphans">
                         <h3>Other findings</h3>
-                        {orphans.map((finding, index) => (
-                          <div key={index} className="record-row">
+                        {orphans.map((finding, idx) => (
+                          <div key={idx} className="record-row">
                             <ReconciliationBadge finding={finding} />
                             {finding.instructor_label && <span>{finding.instructor_label}</span>}
                             <span>{finding.note}</span>
@@ -1314,296 +1329,78 @@ export function CourseConfigView() {
                     );
                   })()}
                 </section>
+              ) : (
+                <SummaryBrowserTab
+                  module={selectedModule}
+                  group={moduleSummaries[selectedModule.slug] ?? null}
+                  summaryFilter={summaryFilter}
+                  setSummaryFilter={setSummaryFilter}
+                  ready={moduleObjectivesReady(selectedModule)}
+                  onIndex={() => triggerIndexing(selectedModule)}
+                  onLoadSummaries={() => loadModuleSummaries(selectedModule)}
+                  editingSummaryUid={editingSummaryUid}
+                  editingSummaryBody={editingSummaryBody}
+                  setEditingSummaryUid={setEditingSummaryUid}
+                  setEditingSummaryBody={setEditingSummaryBody}
+                  onSaveEdit={() => saveSummaryEdit(selectedModule)}
+                  onReindex={(objectiveSlug) => reindexObjective(objectiveSlug, selectedModule)}
+                  onApprove={(uid) => approveSummary(uid, selectedModule)}
+                  onDelete={(uid) => deleteSummary(uid, selectedModule)}
+                />
+              )}
+            </div>
+          </section>
+        )}
 
-                {pendingForceModule && (
-                  <section className="course-panel" role="dialog" aria-label="Force re-index confirmation">
-                    <h2>Module already indexed</h2>
-                    <p>
-                      Re-running indexing for{' '}
-                      <strong>{pendingForceModule.module.slug}</strong> will delete{' '}
-                      {pendingForceModule.existingCount} existing summaries (including any manager
-                      edits) and rewrite them. Per-objective re-index is available on each summary
-                      row if you only want to refresh one objective.
-                    </p>
-                    <div className="debug-toolbar">
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        onClick={() => setPendingForceModule(null)}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        onClick={() => triggerIndexing(pendingForceModule.module, true)}
-                      >
-                        Replace all summaries
-                      </button>
-                    </div>
-                  </section>
-                )}
-
-                {summaryBrowserModule && (() => {
-                  const group = moduleSummaries[summaryBrowserModule];
-                  if (!group) return null;
-                  let visibleObjectives = group.objectives;
-                  if (summaryFilter.objective_slug) {
-                    visibleObjectives = visibleObjectives.filter(
-                      (o) => o.slug === summaryFilter.objective_slug,
-                    );
-                  }
-                  return (
-                    <section className="course-panel summary-browser" aria-label="Summary browser">
-                      <h2>Summary browser — {group.module.slug}</h2>
-                      <div className="debug-toolbar summary-browser__filters">
-                        <label>
-                          Objective
-                          <select
-                            value={summaryFilter.objective_slug}
-                            onChange={(e) =>
-                              setSummaryFilter((f) => ({ ...f, objective_slug: e.target.value, criterion_id: '' }))
-                            }
-                            aria-label="Filter by objective"
-                          >
-                            <option value="">(all)</option>
-                            {group.objectives.map((o) => (
-                              <option key={o.id} value={o.slug}>{o.label}</option>
-                            ))}
-                          </select>
-                        </label>
-                        <label>
-                          Criterion
-                          <select
-                            value={summaryFilter.criterion_id}
-                            onChange={(e) => setSummaryFilter((f) => ({ ...f, criterion_id: e.target.value }))}
-                            disabled={!summaryFilter.objective_slug}
-                            aria-label="Filter by criterion"
-                          >
-                            <option value="">(all)</option>
-                            {(() => {
-                              const selectedObj = group.objectives.find((o) => o.slug === summaryFilter.objective_slug);
-                              return (selectedObj?.criteria ?? []).map((c) => (
-                                <option key={c.id} value={String(c.id)}>
-                                  {c.position}: {c.label}
-                                </option>
-                              ));
-                            })()}
-                          </select>
-                        </label>
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={summaryFilter.flagged_only}
-                            onChange={(e) => setSummaryFilter((f) => ({ ...f, flagged_only: e.target.checked }))}
-                            aria-label="Show only flagged"
-                          />
-                          Show only flagged
-                        </label>
-                      </div>
-                      {visibleObjectives.map((objectiveGroup) => {
-                        let summaries = objectiveGroup.summaries;
-                        if (summaryFilter.criterion_id) {
-                          const cid = Number(summaryFilter.criterion_id);
-                          summaries = summaries.filter((s) => s.criterion_id === cid);
-                        }
-                        if (summaryFilter.flagged_only) {
-                          summaries = summaries.filter((s) => s.status === 'flagged');
-                        }
-                        if (summaries.length === 0) return null;
-                        return (
-                          <div key={objectiveGroup.id} className="summary-objective-group">
-                            <h3>{objectiveGroup.label}</h3>
-                            {summaries.map((summary) => {
-                              const criterion = objectiveGroup.criteria.find((c) => c.id === summary.criterion_id);
-                              const headerLabel = criterion
-                                ? `criterion ${criterion.position}: ${criterion.label}`
-                                : 'overall';
-                              const isEditing = editingSummaryUid === summary.summary_uid;
-                              return (
-                                <div
-                                  key={summary.summary_uid}
-                                  className={`record-row summary-row summary-row--${summary.support_status}`}
-                                  data-testid="summary-row"
-                                >
-                                  <span className="summary-row__header">{headerLabel}</span>
-                                  <span>status: <span className={`summary-status summary-status--${summary.status}`}>{summary.status}</span></span>
-                                  <span>support: <span className={`summary-support summary-support--${summary.support_status}`}>{summary.support_status}</span></span>
-                                  <span>source: {summary.source_material_slug ?? '—'}{summary.source_anchor ? ` #${summary.source_anchor}` : ''}</span>
-                                  {isEditing ? (
-                                    <textarea
-                                      aria-label="Edit summary body"
-                                      value={editingSummaryBody}
-                                      onChange={(e) => setEditingSummaryBody(e.target.value)}
-                                    />
-                                  ) : (
-                                    <span className="summary-row__body">{summary.summary_body}</span>
-                                  )}
-                                  <div className="summary-row__actions">
-                                    {isEditing ? (
-                                      <>
-                                        <button type="button" className="btn-primary btn-sm" onClick={saveSummaryEdit}>Save</button>
-                                        <button type="button" className="btn-secondary btn-sm" onClick={() => setEditingSummaryUid(null)}>Cancel</button>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <button
-                                          type="button"
-                                          className="btn-secondary btn-sm"
-                                          onClick={() => {
-                                            setEditingSummaryUid(summary.summary_uid);
-                                            setEditingSummaryBody(summary.summary_body);
-                                          }}
-                                          aria-label="Edit summary"
-                                        >
-                                          Edit
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className="btn-secondary btn-sm"
-                                          onClick={() => reindexObjective(objectiveGroup.slug, group.module.slug)}
-                                          aria-label="Re-run objective indexing"
-                                        >
-                                          Re-run objective
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className="btn-secondary btn-sm"
-                                          onClick={() => approveSummary(summary.summary_uid)}
-                                          aria-label="Approve summary"
-                                          disabled={summary.status === 'approved'}
-                                        >
-                                          Approve
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className="btn-secondary btn-sm"
-                                          onClick={() => deleteSummary(summary.summary_uid)}
-                                          aria-label="Delete summary"
-                                        >
-                                          Delete
-                                        </button>
-                                      </>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        );
-                      })}
-                    </section>
-                  );
-                })()}
-
-                <section className="course-panel course-debug-panel">
-                  <h2>Course packages</h2>
-                  <div className="debug-toolbar">
-                    <button type="button" className="btn-primary" onClick={exportPackage}>Export package</button>
-                    <label>Package file<input type="file" accept=".zip,application/zip" onChange={(e) => handlePackageFile(e.target.files?.[0])} /></label>
-                  </div>
-                  {packageFileName && <p className="empty-state">Selected package: {packageFileName}</p>}
-                  <div className="debug-toolbar">
-                    <label>Target slug<input value={packageForm.target_slug} onChange={(e) => setPackageForm((f) => ({ ...f, target_slug: e.target.value }))} /></label>
-                    <label>Target title<input value={packageForm.target_title} onChange={(e) => setPackageForm((f) => ({ ...f, target_title: e.target.value }))} /></label>
-                    <label>Date shift days<input type="number" value={packageForm.date_shift_days} onChange={(e) => setPackageForm((f) => ({ ...f, date_shift_days: Number(e.target.value) }))} /></label>
-                    <button type="button" className="btn-secondary" disabled={!packageBase64} onClick={previewPackageImport}>Preview import</button>
-                    <button type="button" className="btn-primary" disabled={!packagePreview?.valid || (packagePreview.conflicts?.length ?? 0) > 0} onClick={executePackageImport}>Execute import</button>
-                  </div>
-                  {packagePreview?.parse_tree?.modules && (
-                    <div className="record-list" aria-label="Import modules">
-                      {packagePreview.parse_tree.modules.map((module) => (
-                        <label key={module.slug} className="record-row">
-                          <input
-                            type="checkbox"
-                            checked={selectedImportModules[module.slug] ?? module.selected}
-                            onChange={(e) => setSelectedImportModules((values) => ({ ...values, [module.slug]: e.target.checked }))}
-                          />
-                          <strong>{module.slug}</strong>
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                  {(packagePreview || packageResult) && (
-                    <div className="debug-results">
-                      <h3>Import preview</h3>
-                      <span>Target: {(packageResult || packagePreview)?.target_slug ?? 'auto'}</span>
-                      <h3>Creates</h3>
-                      {(packageResult || packagePreview)?.creates.map((item) => <div key={`create-${item.kind}-${item.slug}`} className="record-row"><strong>{item.kind}</strong><FieldId label="slug" value={item.slug} /></div>)}
-                      <h3>Conflicts</h3>
-                      {(packageResult || packagePreview)?.conflicts.map((item) => <div key={`conflict-${item.kind}-${item.slug}`} className="record-row"><strong>{item.kind}</strong><FieldId label="slug" value={item.slug} /><span>{item.reason}</span></div>)}
-                      <h3>Skips</h3>
-                      {(packageResult || packagePreview)?.skips.map((item) => <div key={`skip-${item.kind}-${item.slug}`} className="record-row"><strong>{item.kind}</strong><FieldId label="slug" value={item.slug} /><span>{item.reason}</span></div>)}
-                      {packageResult?.created && (
-                        <>
-                          <h3>Created</h3>
-                          {packageResult.created.map((item) => <div key={`created-${item.kind}-${item.slug}`} className="record-row"><strong>{item.kind}</strong><FieldId label="slug" value={item.slug} /></div>)}
-                        </>
-                      )}
-                      {(packageResult || packagePreview)?.errors?.map((item) => <div key={`${item.path}-${item.message}`} className="record-row"><strong>{item.path}</strong><span>{item.message}</span></div>)}
-                    </div>
-                  )}
-                  <h2>Visibility debug</h2>
-                  <div className="debug-toolbar">
-                    <label>Selected datetime<input value={debugAt} onChange={(e) => setDebugAt(e.target.value)} /></label>
-                    <button type="button" className="btn-primary" onClick={refreshVisibility}>Refresh visibility</button>
-                  </div>
-                  {debug && (
-                    <div className="debug-results">
-                      <h3>Materials</h3>
-                      {debug.materials.map((item) => <div key={item.record.slug} className="record-row"><strong>{item.record.title}</strong><FieldId label="slug" value={item.record.slug ?? null} /><span>{item.visible ? 'visible' : 'hidden'}</span><span>{item.reason}</span></div>)}
-                      <h3>Assignments</h3>
-                      {debug.assignments.map((item) => <div key={item.record.slug} className="record-row"><strong>{item.record.title}</strong><FieldId label="slug" value={item.record.slug ?? null} /><span>{item.visible ? 'visible' : 'hidden'}</span><span>{item.reason}</span><span>{item.solution_visible ? 'solution unlocked' : 'solution locked'}</span><span>{item.solution_locked_reason}</span></div>)}
-                    </div>
-                  )}
-                  <h2>Mentor tool preview</h2>
-                  <div className="debug-toolbar">
-                    <label>Student ID<input value={mentorPreviewUserId} onChange={(e) => setMentorPreviewUserId(e.target.value)} placeholder="optional" /></label>
-                    <label>Assignment to preview<input value={mentorPreviewAssignment} onChange={(e) => setMentorPreviewAssignment(e.target.value)} placeholder="optional slug" /></label>
-                    <button type="button" className="btn-primary" onClick={refreshMentorPreview}>Preview mentor tools</button>
-                  </div>
-                  {mentorPreview && (
-                    <div className="debug-results">
-                      <h3>Initial brief</h3>
-                      {(mentorPreview.initial_learning_brief_preview?.states ?? []).map((state) => (
-                        <div key={state.objective_id} className="record-row">
-                          <strong>{state.objective_label ?? state.objective_slug ?? state.objective_id}</strong>
-                          <span>{state.current_status}</span>
-                          <span>{state.trend}</span>
-                        </div>
-                      ))}
-                      <h3>Course context</h3>
-                      {mentorPreview.course_context.materials.map((material) => (
-                        <div key={material.slug} className="record-row"><strong>{material.title}</strong><FieldId label="slug" value={material.slug ?? null} /></div>
-                      ))}
-                      {mentorPreview.course_context.assignments.map((assignment) => (
-                        <div key={assignment.slug} className="record-row"><strong>{assignment.title}</strong><FieldId label="slug" value={assignment.slug ?? null} /><span>{assignment.visible ? 'visible' : 'hidden'}</span><span>{assignment.solution_visible ? 'solution unlocked' : 'solution locked'}</span><span>{assignment.lock_reason}</span></div>
-                      ))}
-                      {mentorPreview.course_context.withheld_content_summary && (
-                        <p className="muted">{mentorPreview.course_context.withheld_content_summary}</p>
-                      )}
-                      {mentorPreview.assignment_context && (
-                        <>
-                          <h3>Assignment context</h3>
-                          <div className="record-row">
-                            <strong>{mentorPreview.assignment_context.title}</strong>
-                            <FieldId label="slug" value={mentorPreview.assignment_context.slug} />
-                            <span>{mentorPreview.assignment_context.solution_body ? 'solution included' : 'solution withheld'}</span>
-                            <span>{mentorPreview.assignment_context.solution_locked_reason}</span>
-                          </div>
-                          {mentorPreview.assignment_context.withheld_content.map((item) => (
-                            <div key={item.field} className="record-row"><strong>{item.field}</strong><span>{item.reason}</span></div>
-                          ))}
-                        </>
-                      )}
-                    </div>
-                  )}
-                </section>
-              </>
-            )}
-          </div>
-        </section>
+        {pendingForceModule && (
+          <section className="course-panel" role="dialog" aria-label="Force re-index confirmation">
+            <h2>Module already indexed</h2>
+            <p>
+              Re-running indexing for{' '}
+              <strong>{pendingForceModule.module.slug}</strong> will delete{' '}
+              {pendingForceModule.existingCount} existing summaries (including any manager
+              edits) and rewrite them. Per-objective re-index is available on each summary
+              row if you only want to refresh one objective.
+            </p>
+            <div className="debug-toolbar">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setPendingForceModule(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => triggerIndexing(pendingForceModule.module, true)}
+              >
+                Replace all summaries
+              </button>
+            </div>
+          </section>
+        )}
       </main>
+
+      {showAddModuleModal && (
+        <div className="modal-overlay" role="dialog" aria-label="Add module">
+          <div className="modal">
+            <h2>Add module</h2>
+            <form onSubmit={submitModule}>
+              <label>Module slug<input value={moduleForm.slug} onChange={(e) => setModuleForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
+              <label>Module title<input value={moduleForm.title} onChange={(e) => setModuleForm((f) => ({ ...f, title: e.target.value }))} required /></label>
+              <label>Position<input type="number" value={moduleForm.position} onChange={(e) => setModuleForm((f) => ({ ...f, position: Number(e.target.value) }))} /></label>
+              <label>Starts at<input value={moduleForm.starts_at} onChange={(e) => setModuleForm((f) => ({ ...f, starts_at: e.target.value }))} placeholder="ISO 8601" /></label>
+              <label>Ends at<input value={moduleForm.ends_at} onChange={(e) => setModuleForm((f) => ({ ...f, ends_at: e.target.value }))} placeholder="ISO 8601" /></label>
+              <div className="modal-actions">
+                <button type="button" className="btn-secondary" onClick={() => setShowAddModuleModal(false)}>Cancel</button>
+                <button type="submit" className="btn-primary">Create module</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {pendingDelete && (
         <ConfirmDeleteModal
           title={`Delete ${pendingDelete.kind}`}
@@ -1617,5 +1414,212 @@ export function CourseConfigView() {
         />
       )}
     </div>
+  );
+}
+
+function SummaryBrowserTab({
+  module,
+  group,
+  summaryFilter,
+  setSummaryFilter,
+  ready,
+  onIndex,
+  onLoadSummaries,
+  editingSummaryUid,
+  editingSummaryBody,
+  setEditingSummaryUid,
+  setEditingSummaryBody,
+  onSaveEdit,
+  onReindex,
+  onApprove,
+  onDelete,
+}: {
+  module: CourseModule;
+  group: ModuleSummariesResponse | null;
+  summaryFilter: { objective_slug: string; criterion_id: string; flagged_only: boolean };
+  setSummaryFilter: (
+    fn: (prev: { objective_slug: string; criterion_id: string; flagged_only: boolean }) =>
+      { objective_slug: string; criterion_id: string; flagged_only: boolean },
+  ) => void;
+  ready: boolean;
+  onIndex: () => void;
+  onLoadSummaries: () => void;
+  editingSummaryUid: string | null;
+  editingSummaryBody: string;
+  setEditingSummaryUid: (uid: string | null) => void;
+  setEditingSummaryBody: (body: string) => void;
+  onSaveEdit: () => void;
+  onReindex: (objectiveSlug: string) => void;
+  onApprove: (summaryUid: string) => void;
+  onDelete: (summaryUid: string) => void;
+}) {
+  useEffect(() => {
+    onLoadSummaries();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [module.slug]);
+
+  let visibleObjectives = group?.objectives ?? [];
+  if (summaryFilter.objective_slug) {
+    visibleObjectives = visibleObjectives.filter(
+      (o) => o.slug === summaryFilter.objective_slug,
+    );
+  }
+
+  return (
+    <section className="course-panel summary-browser" aria-label="Summary browser">
+      <div className="course-tab-toolbar">
+        <h2>Summary browser — {module.slug}</h2>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={!ready}
+          onClick={onIndex}
+          aria-label={`Index materials for ${module.slug}`}
+        >
+          Index materials
+        </button>
+      </div>
+      {!group && <p className="empty-state">No summaries indexed yet for this module.</p>}
+      {group && (
+        <>
+          <div className="debug-toolbar summary-browser__filters">
+            <label>
+              Objective
+              <select
+                value={summaryFilter.objective_slug}
+                onChange={(e) =>
+                  setSummaryFilter((f) => ({ ...f, objective_slug: e.target.value, criterion_id: '' }))
+                }
+                aria-label="Filter by objective"
+              >
+                <option value="">(all)</option>
+                {group.objectives.map((o) => (
+                  <option key={o.id} value={o.slug}>{o.label}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Criterion
+              <select
+                value={summaryFilter.criterion_id}
+                onChange={(e) => setSummaryFilter((f) => ({ ...f, criterion_id: e.target.value }))}
+                disabled={!summaryFilter.objective_slug}
+                aria-label="Filter by criterion"
+              >
+                <option value="">(all)</option>
+                {(() => {
+                  const selectedObj = group.objectives.find((o) => o.slug === summaryFilter.objective_slug);
+                  return (selectedObj?.criteria ?? []).map((c) => (
+                    <option key={c.id} value={String(c.id)}>
+                      {c.position}: {c.label}
+                    </option>
+                  ));
+                })()}
+              </select>
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={summaryFilter.flagged_only}
+                onChange={(e) => setSummaryFilter((f) => ({ ...f, flagged_only: e.target.checked }))}
+                aria-label="Show only flagged"
+              />
+              Show only flagged
+            </label>
+          </div>
+          {visibleObjectives.map((objectiveGroup) => {
+            let summaries = objectiveGroup.summaries;
+            if (summaryFilter.criterion_id) {
+              const cid = Number(summaryFilter.criterion_id);
+              summaries = summaries.filter((s) => s.criterion_id === cid);
+            }
+            if (summaryFilter.flagged_only) {
+              summaries = summaries.filter((s) => s.status === 'flagged');
+            }
+            if (summaries.length === 0) return null;
+            return (
+              <div key={objectiveGroup.id} className="summary-objective-group">
+                <h3>{objectiveGroup.label}</h3>
+                {summaries.map((summary) => {
+                  const criterion = objectiveGroup.criteria.find((c) => c.id === summary.criterion_id);
+                  const headerLabel = criterion
+                    ? `criterion ${criterion.position}: ${criterion.label}`
+                    : 'overall';
+                  const isEditing = editingSummaryUid === summary.summary_uid;
+                  return (
+                    <div
+                      key={summary.summary_uid}
+                      className={`record-row summary-row summary-row--${summary.support_status}`}
+                      data-testid="summary-row"
+                    >
+                      <span className="summary-row__header">{headerLabel}</span>
+                      <span>status: <span className={`summary-status summary-status--${summary.status}`}>{summary.status}</span></span>
+                      <span>support: <span className={`summary-support summary-support--${summary.support_status}`}>{summary.support_status}</span></span>
+                      <span>source: {summary.source_material_slug ?? '—'}{summary.source_anchor ? ` #${summary.source_anchor}` : ''}</span>
+                      {isEditing ? (
+                        <textarea
+                          aria-label="Edit summary body"
+                          value={editingSummaryBody}
+                          onChange={(e) => setEditingSummaryBody(e.target.value)}
+                        />
+                      ) : (
+                        <span className="summary-row__body">{summary.summary_body}</span>
+                      )}
+                      <div className="summary-row__actions">
+                        {isEditing ? (
+                          <>
+                            <button type="button" className="btn-primary btn-sm" onClick={onSaveEdit}>Save</button>
+                            <button type="button" className="btn-secondary btn-sm" onClick={() => setEditingSummaryUid(null)}>Cancel</button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => {
+                                setEditingSummaryUid(summary.summary_uid);
+                                setEditingSummaryBody(summary.summary_body);
+                              }}
+                              aria-label="Edit summary"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => onReindex(objectiveGroup.slug)}
+                              aria-label="Re-run objective indexing"
+                            >
+                              Re-run objective
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => onApprove(summary.summary_uid)}
+                              aria-label="Approve summary"
+                              disabled={summary.status === 'approved'}
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => onDelete(summary.summary_uid)}
+                              aria-label="Delete summary"
+                            >
+                              Delete
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </>
+      )}
+    </section>
   );
 }

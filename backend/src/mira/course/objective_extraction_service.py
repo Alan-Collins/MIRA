@@ -50,8 +50,6 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
                                     "required": ["label"],
                                     "additionalProperties": False,
                                 },
-                                "minItems": 2,
-                                "maxItems": 5,
                             },
                             "source_material_slugs": {
                                 "type": "array",
@@ -109,7 +107,7 @@ class ExtractedObjective(BaseModel):
     slug: str = Field(min_length=1)
     label: str = Field(min_length=3)
     description: str = Field(min_length=1)
-    criteria: list[ExtractedCriterion] = Field(min_length=2, max_length=5)
+    criteria: list[ExtractedCriterion]
     source_material_slugs: list[str] = Field(min_length=1)
     rationale: str = Field(min_length=1)
 

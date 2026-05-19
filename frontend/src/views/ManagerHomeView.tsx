@@ -56,6 +56,15 @@ export function ManagerHomeView() {
           <div
             className="card card--active"
             role="button"
+            onClick={() => navigate('course-packages')}
+          >
+            <h3>Course Import / Export</h3>
+            <p>Export a course as a portable package, or import a package to clone a course run.</p>
+          </div>
+
+          <div
+            className="card card--active"
+            role="button"
             onClick={() => navigate('reporting')}
           >
             <h3>Reporting &amp; Statistics</h3>

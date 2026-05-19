@@ -1514,3 +1514,102 @@ for cheap back-compat and import of old packages.
 **Tests:** `cd backend && uv run pytest` → 977 passed (was 974; +3 new tests).
 **Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 672 passed (no count change; one fixture and one assertion updated).
 **Manual UI:** not run in this session.
+
+## Course Configuration rework — sidebar + tabs, packages destination, extraction fix
+
+Two paired changes:
+
+1. **Bug fix.** `OBJECTIVE_EXTRACTION_OUTPUT_CONFIG` hard-coded `minItems: 2, maxItems: 5`
+   on the per-objective `criteria` array; Anthropic's structured-outputs API rejects any
+   `minItems > 1`, so the call failed *for any* module — multi-file uploads were a
+   coincidence. JSON schema constraint removed; Pydantic count bounds dropped entirely
+   (a too-low or too-high criteria array shouldn't discard the whole extraction and
+   waste the API call — the manager curates count on review). Prompt re-framed with a
+   new Step 0 — Calibrate level (intro / intermediate / advanced) and Step 4 rewritten
+   to let the LLM pick a criterion count the objective genuinely warrants instead of
+   padding/splitting to hit 2–5.
+
+2. **Course Configuration redesign.** Replaced the dense single-column stack with a
+   header + modules sidebar + tabbed main pane. The course-run selector is hidden
+   (single-tenant for now; wiring retained). Modules reorder via ▲/▼ buttons that issue
+   two sequential PUTs swapping `position` values (no schema constraint on uniqueness so
+   the swap is safe even if interrupted). Course Packages lifted to its own destination
+   reachable from a new "Course Import / Export" card on Manager Home.
+
+### Completed ✅
+
+- Backend `objective_extraction_service.py`:
+  - Removed `minItems: 2, maxItems: 5` from criteria array in
+    `OBJECTIVE_EXTRACTION_OUTPUT_CONFIG`.
+  - Dropped count bounds on `ExtractedObjective.criteria` entirely
+    (`list[ExtractedCriterion]`, no `Field` constraints) — Pydantic
+    `model_validate` is all-or-nothing, so a bound there would discard the whole
+    extraction over one over-eager objective. Per-criterion `label` validation
+    (`Field(min_length=3)`) is kept.
+- Prompt `docs/prompts/extract_course_objectives.md`:
+  - New Step 0 anchors objective scope to material audience level.
+  - Step 4 dropped the hard "2 to 5" range; criteria count now driven by what the
+    objective genuinely warrants. Pitched-at-level rule reinforced in Step 4 too.
+- Backend tests added/updated:
+  - `test_invalid_criterion_count_rejected` replaced by
+    `test_any_criterion_count_accepted` — verifies 0, 1, 20-criterion payloads all
+    parse, locking in the "no all-or-nothing failure over criterion count" guarantee.
+  - `test_output_config_uses_anthropic_compatible_minitems` walks the schema and
+    asserts no `minItems > 1` and no `maxItems` anywhere (regression guard).
+  - `test_extract_for_module_with_multiple_materials` seeds two materials in one
+    module, asserts the rendered prompt carries both material slugs and the call
+    succeeds (multi-material was always intended; only the schema blocked it).
+- Frontend new `CoursePackagesView`:
+  - Lifted Export/Import UI out of `CourseConfigView` into its own view with its own
+    state and handlers; Export now appears as a per-course button rather than being
+    coupled to the currently-selected run.
+  - Manager Home gained a "Course Import / Export" card; new `course-packages` route
+    added to `App.tsx` and `lib/navigate.ts`.
+- Frontend `CourseConfigView` rewrite:
+  - Slim header (course title + counts + "More…" toggle for the visibility-debug and
+    mentor-tool-preview panels — these stay course-scoped).
+  - Modules sidebar replaces the per-course-run sidebar. Each row has ▲/▼ swap
+    buttons plus the existing × delete control. "+ Add Module" opens a modal with
+    slug / title / position / starts_at / ends_at fields.
+  - Module reorder calls `PUT /courses/{run_slug}/modules/{module_id}` twice with
+    swapped positions; relies on the absence of a UNIQUE constraint on
+    `course_modules.position` (verified in `schema.sql:93`).
+  - Tabbed main pane: Materials, Assignments, Approved Objectives, Candidate
+    Objectives, Summary Browser. All content scoped to the selected module via
+    `useMemo` filters. Create-forms pre-fill `module_id` from the selection (the
+    module selector on each form was removed).
+  - Materials tab now hosts the "Extract objectives for this module" button (was on
+    the module row); on success the view auto-switches to the Candidate Objectives
+    tab.
+  - Summary Browser lives in its own component (`SummaryBrowserTab`) that auto-loads
+    summaries when the module changes.
+- Frontend CSS (`styles/course-config.css`):
+  - New layout classes `.course-modules-sidebar`, `.module-list`, `.module-row{,--active}`,
+    `.module-row__select`, `.module-row__actions`, `.course-tabs`, `.course-tab{,--active}`,
+    `.course-tab-toolbar`, `.btn-link`.
+  - Old two-column `.course-grid` wrapper removed.
+- Frontend tests:
+  - `CourseConfigView.test.tsx` rewritten for the new layout — 12 tests covering
+    auto-select, empty/selected module states, tab switching, Add Module modal,
+    reorder via ▲/▼ (two-PUT swap), Extract Objectives endpoint, module-scoped
+    material create, module delete confirmation flow, More… debug toggle,
+    candidate approve, Summary Browser index button disabled until criteria exist,
+    and .ipynb upload.
+  - New `CoursePackagesView.test.tsx` — 4 tests covering per-course export,
+    import preview, conflicts disabling Execute, and the import POST.
+
+### Notes
+
+- The starts_at / ends_at fields on the Add Module modal are new to the UI (the
+  legacy inline create form didn't expose them) but are accepted by the existing
+  backend `ModuleRequest`. They gate active-assignment policies, so surfacing them
+  matters.
+- The legacy `course-config` view used `ConfirmDeleteModal` for course-run deletion;
+  course-run create/delete are no longer reachable from this view at all. Use the
+  package import flow to seed a new course run.
+- Prompt template changes require a backend restart — `--reload` doesn't watch `.md`,
+  and `PromptLoader` caches on first access.
+
+**Tests:** `cd backend && uv run pytest` → 979 passed (was 977; +2 new tests, 1 updated bounds).
+**Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 660 passed (full rewrite of CourseConfigView tests; +4 new CoursePackagesView tests).
+**Manual UI:** not run in this session.

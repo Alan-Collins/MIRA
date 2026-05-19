@@ -6,7 +6,30 @@ approved course objectives.
 
 ## Process
 
-Work through the following four steps in order. Do not skip steps and do not collapse them.
+Work through the following five steps in order. Do not skip steps and do not collapse them.
+
+### Step 0 — Calibrate level
+
+Before you extract anything, characterise the material's audience. Read enough of the body to
+decide where it sits on this spectrum:
+
+- **Intro:** assumes little or no prior knowledge of the topic; introduces names, syntax, and
+  basic examples; defines terms as it goes.
+- **Intermediate:** assumes the basics; teaches idioms, common pitfalls, and the practical
+  shape of the API; comparisons between similar tools start to matter.
+- **Advanced:** assumes fluency; teaches semantics, internals, edge cases, and the *why*
+  behind behaviour; expects readers to already write the code in question.
+
+Every objective you extract in later steps must match this level. The same surface topic
+produces very different objectives at different levels:
+
+- Intro Python on collections: *"Distinguish lists from tuples and choose the appropriate
+  container for a use case."*
+- Advanced Python on memory management: *"Predict whether an object survives a collection
+  cycle given the mix of strong and weak references holding it."*
+
+If you would not pose your objective's criteria to this material's intended reader, you have
+mis-calibrated. Use the language and depth the material itself uses.
 
 ### Step 1 — Read
 
@@ -16,10 +39,11 @@ your own understanding of what concepts the material actually teaches.
 
 ### Step 2 — Independent extraction
 
-Identify the assessable concepts, skills, and misconceptions the material genuinely teaches.
-Produce a draft objective list with concrete, behaviorally checkable mastery criteria. Prefer
-operational language ("predicts", "distinguishes", "writes") over vague language ("understands",
-"is aware of"). Avoid creating objectives from incidental examples or throwaway context.
+Identify the assessable concepts, skills, and misconceptions the material genuinely teaches
+*at the level you calibrated in Step 0*. Produce a draft objective list with concrete,
+behaviorally checkable mastery criteria. Prefer operational language ("predicts",
+"distinguishes", "writes") over vague language ("understands", "is aware of"). Avoid creating
+objectives from incidental examples or throwaway context.
 
 ### Step 3 — Reconciliation
 
@@ -43,12 +67,19 @@ If the material has no explicit objective list, leave `reconciliation` empty.
 
 ### Step 4 — Criteria
 
-For each unified objective, produce **2 to 5 mastery criteria**. Each criterion must be:
+For each unified objective, produce **as many mastery criteria as the objective genuinely
+warrants** — typically 2 to 5, but use your judgment. A simple recall objective may need only
+one criterion; a multi-step skill may need more. Do not pad or split criteria to hit a count.
+
+Each criterion must be:
 
 - Concrete and behaviorally checkable. Good: "Student predicts that `t[0] = 1` on a tuple
   raises `TypeError`." Bad: "Student understands tuples."
 - Not a paraphrase of the objective label.
 - Distinct from sibling criteria within the same objective.
+- Pitched at the same level you set in Step 0. Intro material gets criteria like "student
+  writes the syntax for X." Advanced material gets criteria like "student predicts the
+  behaviour of X under condition Y."
 
 Provide a one-line `description` only if it adds clarification beyond the `label`.
 
