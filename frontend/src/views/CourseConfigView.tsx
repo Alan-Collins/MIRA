@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, FormEvent } from 'react';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { getToken } from '../lib/auth';
@@ -456,6 +456,11 @@ export function CourseConfigView() {
   const [editingSummaryUid, setEditingSummaryUid] = useState<string | null>(null);
   const [editingSummaryBody, setEditingSummaryBody] = useState('');
   const [pendingForceModule, setPendingForceModule] = useState<{ module: CourseModule; existingCount: number } | null>(null);
+  const [extractingModuleIds, setExtractingModuleIds] = useState<Set<number>>(() => new Set());
+  const extractingModuleIdsRef = useRef<Set<number>>(new Set());
+  const [pendingExtractionRerun, setPendingExtractionRerun] =
+    useState<{ module: CourseModule; existingCount: number } | null>(null);
+  const [runningExtractionModule, setRunningExtractionModule] = useState<CourseModule | null>(null);
 
   const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
   const [pendingDeleteCounts, setPendingDeleteCounts] = useState<Record<string, number> | null>(null);
@@ -725,19 +730,65 @@ export function CourseConfigView() {
     await loadDetail(selectedSlug);
   }
 
-  async function triggerExtraction(module: CourseModule) {
-    if (!selectedSlug) return;
-    const resp = await fetch(`/courses/${selectedSlug}/modules/${module.id}/objective-extraction`, {
-      method: 'POST',
-      headers: authHeaders(),
-    });
-    if (!resp.ok) {
-      setError(`Objective extraction failed (${resp.status})`);
+  function markExtractionStarted(moduleId: number): boolean {
+    if (extractingModuleIdsRef.current.has(moduleId)) return false;
+    const next = new Set(extractingModuleIdsRef.current);
+    next.add(moduleId);
+    extractingModuleIdsRef.current = next;
+    setExtractingModuleIds(next);
+    return true;
+  }
+
+  function markExtractionFinished(moduleId: number) {
+    const next = new Set(extractingModuleIdsRef.current);
+    next.delete(moduleId);
+    extractingModuleIdsRef.current = next;
+    setExtractingModuleIds(next);
+  }
+
+  function requestObjectiveExtraction(module: CourseModule) {
+    if (extractingModuleIdsRef.current.has(module.id)) {
+      setRunningExtractionModule(module);
       return;
     }
-    await resp.json();
-    await loadDetail(selectedSlug);
-    setActiveTab('candidates');
+    const existingCount = (detail?.objective_candidates ?? []).filter(
+      (candidate) => candidate.module_id === module.id,
+    ).length;
+    if (existingCount > 0) {
+      setPendingExtractionRerun({ module, existingCount });
+      return;
+    }
+    void triggerExtraction(module);
+  }
+
+  async function triggerExtraction(module: CourseModule) {
+    if (!selectedSlug) return;
+    if (!markExtractionStarted(module.id)) {
+      setRunningExtractionModule(module);
+      return;
+    }
+    setError(null);
+    try {
+      const resp = await fetch(`/courses/${selectedSlug}/modules/${module.id}/objective-extraction`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (resp.status === 409) {
+        setRunningExtractionModule(module);
+        return;
+      }
+      if (!resp.ok) {
+        setError(`Objective extraction failed (${resp.status})`);
+        return;
+      }
+      await resp.json();
+      await loadDetail(selectedSlug);
+      setActiveTab('candidates');
+    } catch (e) {
+      setError(`Objective extraction failed: ${(e as Error).message}`);
+    } finally {
+      markExtractionFinished(module.id);
+    }
   }
 
   function moduleObjectivesReady(module: CourseModule): boolean {
@@ -1314,10 +1365,23 @@ export function CourseConfigView() {
                     <h2>Materials — {selectedModule.title}</h2>
                     <button
                       type="button"
-                      className="btn-primary"
-                      onClick={() => triggerExtraction(selectedModule)}
+                      className={
+                        extractingModuleIds.has(selectedModule.id)
+                          ? 'btn-primary btn-with-spinner'
+                          : 'btn-primary'
+                      }
+                      onClick={() => requestObjectiveExtraction(selectedModule)}
+                      disabled={extractingModuleIds.has(selectedModule.id)}
+                      aria-busy={extractingModuleIds.has(selectedModule.id)}
                     >
-                      Extract objectives for this module
+                      {extractingModuleIds.has(selectedModule.id) ? (
+                        <>
+                          <span className="button-spinner" aria-hidden="true" />
+                          Extracting objectives...
+                        </>
+                      ) : (
+                        'Extract objectives for this module'
+                      )}
                     </button>
                   </div>
                   <form onSubmit={submitMaterial}>
@@ -1526,6 +1590,60 @@ export function CourseConfigView() {
               )}
             </div>
           </section>
+        )}
+
+        {pendingExtractionRerun && (
+          <div className="modal-overlay">
+            <div className="modal" role="dialog" aria-modal="true" aria-label="Re-run objective extraction">
+              <h2>Re-run objective extraction?</h2>
+              <p>
+                This module already has {pendingExtractionRerun.existingCount} objective
+                candidate{pendingExtractionRerun.existingCount === 1 ? '' : 's'}. Re-running
+                extraction will make another LLM request and may create duplicate candidates.
+              </p>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setPendingExtractionRerun(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    const module = pendingExtractionRerun.module;
+                    setPendingExtractionRerun(null);
+                    void triggerExtraction(module);
+                  }}
+                >
+                  Re-run extraction
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {runningExtractionModule && (
+          <div className="modal-overlay">
+            <div className="modal" role="dialog" aria-modal="true" aria-label="Objective extraction already running">
+              <h2>Objective extraction already running</h2>
+              <p>
+                Objective extraction for {runningExtractionModule.title} is already in progress.
+                Wait for it to finish before starting it again.
+              </p>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => setRunningExtractionModule(null)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {pendingForceModule && (

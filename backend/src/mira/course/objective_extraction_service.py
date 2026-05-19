@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict
 from time import perf_counter
 import json
@@ -24,6 +25,11 @@ PIPELINE_NAME = "course_objective_extraction"
 _MODEL_CONFIG_KEY = "objective_extraction_model"
 _USER_TURN = "Extract candidate learning objectives from the provided module materials."
 _MAX_TOKENS = 8096
+
+
+class ObjectiveExtractionAlreadyRunning(RuntimeError):
+    """Raised when the same module extraction pipeline is already in flight."""
+
 
 OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
     "format": {
@@ -140,6 +146,8 @@ class ObjectiveExtractionService:
         self._prompts = prompt_loader
         self._model = model
         self._config_repo = config_repo
+        self._running_modules: set[tuple[str, str]] = set()
+        self._running_guard = asyncio.Lock()
 
     async def _resolve_model(self) -> str | None:
         if self._config_repo is not None:
@@ -162,97 +170,116 @@ class ObjectiveExtractionService:
         if module is None:
             raise ValueError(f"Module not found: {module_slug}")
 
-        all_materials = await self._course_repo.list_materials(run.id)
-        materials = [material for material in all_materials if material.module_id == module.id]
-        if not materials:
-            raise ValueError(f"Module has no materials: {module_slug}")
-
-        input_json = {
-            "course_run": asdict(run),
-            "module": asdict(module),
-            "materials": [asdict(material) for material in materials],
-        }
-        rendered_prompt = self._prompts.render(
-            "extract_course_objectives",
-            input_json=json.dumps(input_json, indent=2, sort_keys=True),
-        )
-        model = await self._resolve_model()
-        raw_output: str | None = None
-        parsed_output: dict[str, Any] | None = None
+        key = (run.slug, module.slug)
+        await self._mark_running(key)
         try:
-            # TODO(multi-manager): attribute course-setup spend to the initiating
-            # manager by passing user_id=<manager numeric id> and/or appending the
-            # manager id to the label (e.g. f"{PIPELINE_NAME}:{manager_id}").
-            # Single-manager deployment treats this spend as system-wide for now.
-            raw_output = await self._llm.complete(
-                system=rendered_prompt,
-                messages=[{"role": "user", "content": _USER_TURN}],
-                output_config=OBJECTIVE_EXTRACTION_OUTPUT_CONFIG,
-                max_tokens=_MAX_TOKENS,
-                label=PIPELINE_NAME,
-                model=model,
-            )
-            parsed_output = json.loads(raw_output.strip())
-            extracted = ExtractedObjectives.model_validate(parsed_output)
-            self._drop_unknown_source_slugs(extracted, {material.slug for material in materials})
-        except ValidationError as exc:
-            await self._write_audit(
-                status="failed",
-                run_slug=course_run_slug,
-                module_slug=module_slug,
-                rendered_prompt=rendered_prompt,
-                input_json=input_json,
-                raw_output=raw_output,
-                parsed_output=parsed_output,
-                validation_error=f"validation failed: {exc}",
-                duration_ms=self._duration_ms(started),
-                model=model,
-            )
-            raise ValueError("Objective extraction validation failed") from exc
-        except Exception as exc:
-            await self._write_audit(
-                status="failed",
-                run_slug=course_run_slug,
-                module_slug=module_slug,
-                rendered_prompt=rendered_prompt,
-                input_json=input_json,
-                raw_output=raw_output,
-                parsed_output=parsed_output,
-                validation_error=str(exc),
-                duration_ms=self._duration_ms(started),
-                model=model,
-            )
-            raise
+            all_materials = await self._course_repo.list_materials(run.id)
+            materials = [material for material in all_materials if material.module_id == module.id]
+            if not materials:
+                raise ValueError(f"Module has no materials: {module_slug}")
 
-        audit = await self._write_audit(
-            status="succeeded",
-            run_slug=course_run_slug,
-            module_slug=module_slug,
-            rendered_prompt=rendered_prompt,
-            input_json=input_json,
-            raw_output=raw_output,
-            parsed_output=parsed_output,
-            validation_error=None,
-            duration_ms=self._duration_ms(started),
-            model=model,
-        )
-        candidates = []
-        for objective in extracted.objectives:
-            candidates.append(
-                await self._course_repo.create_objective_candidate(
-                    candidate_uid=f"cand_{uuid4().hex}",
-                    course_run_id=run.id,
-                    module_id=module.id,
-                    slug=objective.slug,
-                    label=objective.label,
-                    description=objective.description,
-                    criteria=[c.model_dump() for c in objective.criteria],
-                    source_material_slugs=objective.source_material_slugs,
-                    rationale=objective.rationale,
-                    audit_log_id=audit.id,
-                )
+            input_json = {
+                "course_run": asdict(run),
+                "module": asdict(module),
+                "materials": [asdict(material) for material in materials],
+            }
+            rendered_prompt = self._prompts.render(
+                "extract_course_objectives",
+                input_json=json.dumps(input_json, indent=2, sort_keys=True),
             )
-        return candidates
+            model = await self._resolve_model()
+            raw_output: str | None = None
+            parsed_output: dict[str, Any] | None = None
+            try:
+                # TODO(multi-manager): attribute course-setup spend to the initiating
+                # manager by passing user_id=<manager numeric id> and/or appending the
+                # manager id to the label (e.g. f"{PIPELINE_NAME}:{manager_id}").
+                # Single-manager deployment treats this spend as system-wide for now.
+                raw_output = await self._llm.complete(
+                    system=rendered_prompt,
+                    messages=[{"role": "user", "content": _USER_TURN}],
+                    output_config=OBJECTIVE_EXTRACTION_OUTPUT_CONFIG,
+                    max_tokens=_MAX_TOKENS,
+                    label=PIPELINE_NAME,
+                    model=model,
+                )
+                parsed_output = json.loads(raw_output.strip())
+                extracted = ExtractedObjectives.model_validate(parsed_output)
+                self._drop_unknown_source_slugs(
+                    extracted, {material.slug for material in materials}
+                )
+            except ValidationError as exc:
+                await self._write_audit(
+                    status="failed",
+                    run_slug=course_run_slug,
+                    module_slug=module_slug,
+                    rendered_prompt=rendered_prompt,
+                    input_json=input_json,
+                    raw_output=raw_output,
+                    parsed_output=parsed_output,
+                    validation_error=f"validation failed: {exc}",
+                    duration_ms=self._duration_ms(started),
+                    model=model,
+                )
+                raise ValueError("Objective extraction validation failed") from exc
+            except Exception as exc:
+                await self._write_audit(
+                    status="failed",
+                    run_slug=course_run_slug,
+                    module_slug=module_slug,
+                    rendered_prompt=rendered_prompt,
+                    input_json=input_json,
+                    raw_output=raw_output,
+                    parsed_output=parsed_output,
+                    validation_error=str(exc),
+                    duration_ms=self._duration_ms(started),
+                    model=model,
+                )
+                raise
+
+            audit = await self._write_audit(
+                status="succeeded",
+                run_slug=course_run_slug,
+                module_slug=module_slug,
+                rendered_prompt=rendered_prompt,
+                input_json=input_json,
+                raw_output=raw_output,
+                parsed_output=parsed_output,
+                validation_error=None,
+                duration_ms=self._duration_ms(started),
+                model=model,
+            )
+            candidates = []
+            for objective in extracted.objectives:
+                candidates.append(
+                    await self._course_repo.create_objective_candidate(
+                        candidate_uid=f"cand_{uuid4().hex}",
+                        course_run_id=run.id,
+                        module_id=module.id,
+                        slug=objective.slug,
+                        label=objective.label,
+                        description=objective.description,
+                        criteria=[c.model_dump() for c in objective.criteria],
+                        source_material_slugs=objective.source_material_slugs,
+                        rationale=objective.rationale,
+                        audit_log_id=audit.id,
+                    )
+                )
+            return candidates
+        finally:
+            await self._mark_finished(key)
+
+    async def _mark_running(self, key: tuple[str, str]) -> None:
+        async with self._running_guard:
+            if key in self._running_modules:
+                raise ObjectiveExtractionAlreadyRunning(
+                    "Objective extraction is already running for this module."
+                )
+            self._running_modules.add(key)
+
+    async def _mark_finished(self, key: tuple[str, str]) -> None:
+        async with self._running_guard:
+            self._running_modules.discard(key)
 
     @staticmethod
     def _duration_ms(started: float) -> int:

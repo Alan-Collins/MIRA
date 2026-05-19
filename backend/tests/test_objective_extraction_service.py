@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import pytest
 from mira.course.objective_extraction_service import (
     OBJECTIVE_EXTRACTION_OUTPUT_CONFIG,
     ExtractedObjectives,
+    ObjectiveExtractionAlreadyRunning,
     ObjectiveExtractionService,
 )
 from mira.personas.prompt_loader import PromptLoader
@@ -48,6 +50,20 @@ class FakeLLM:
         self.calls.append({"system": system, "messages": messages, "kwargs": kwargs})
         if isinstance(self.response, BaseException):
             raise self.response
+        return self.response
+
+
+class BlockingLLM:
+    def __init__(self, response: str) -> None:
+        self.response = response
+        self.calls: list[dict] = []
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def complete(self, *, system: str, messages: list, **kwargs) -> str:
+        self.calls.append({"system": system, "messages": messages, "kwargs": kwargs})
+        self.started.set()
+        await self.release.wait()
         return self.response
 
 
@@ -140,6 +156,38 @@ async def test_extraction_passes_output_config_writes_audit_and_candidates(
     assert logs[0].parsed_output_json["objectives"][0]["slug"] == "tuple-mutability"
     assert logs[0].validation_error is None
     assert candidates[0].audit_log_id == logs[0].id
+
+
+async def test_duplicate_module_extraction_is_rejected_while_running(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    await _seed_module(course_repo)
+    llm = BlockingLLM(_valid_response())
+    service = ObjectiveExtractionService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        model="claude-test",
+    )
+
+    first = asyncio.create_task(
+        service.extract_for_module(course_run_slug="cs1-spring", module_slug="week-03")
+    )
+    await asyncio.wait_for(llm.started.wait(), timeout=1)
+
+    with pytest.raises(ObjectiveExtractionAlreadyRunning):
+        await service.extract_for_module(course_run_slug="cs1-spring", module_slug="week-03")
+
+    assert len(llm.calls) == 1
+    llm.release.set()
+    candidates = await first
+    assert candidates[0].slug == "tuple-mutability"
+
+    logs = await audit_repo.list_logs(pipeline_name="course_objective_extraction")
+    assert len(logs) == 1
+    assert logs[0].status == "succeeded"
 
 
 async def test_type_mismatch_output_writes_failed_audit(

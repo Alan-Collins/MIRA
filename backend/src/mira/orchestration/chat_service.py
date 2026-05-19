@@ -19,7 +19,10 @@ from pydantic import BaseModel
 
 from ..execution.base import CodeRunner
 from ..course.active_assignment_policies import render_active_assignment_block
-from ..course.objective_extraction_service import ObjectiveExtractionService
+from ..course.objective_extraction_service import (
+    ObjectiveExtractionAlreadyRunning,
+    ObjectiveExtractionService,
+)
 from ..execution.hidden_tests import (
     HiddenTestExecutor,
     HiddenTestRequest,
@@ -1942,10 +1945,13 @@ class ChatService:
             if tool_name == "trigger_objective_extraction":
                 if self._objective_extraction_service is None:
                     return "Error: objective extraction service is not available."
-                candidates = await self._objective_extraction_service.extract_for_module(
-                    course_run_slug=str(tool_input.get("course_run_slug", "")).strip(),
-                    module_slug=str(tool_input.get("module_slug", "")).strip(),
-                )
+                try:
+                    candidates = await self._objective_extraction_service.extract_for_module(
+                        course_run_slug=str(tool_input.get("course_run_slug", "")).strip(),
+                        module_slug=str(tool_input.get("module_slug", "")).strip(),
+                    )
+                except ObjectiveExtractionAlreadyRunning:
+                    return "Error: objective extraction is already running for this module."
                 return "Objective candidates created for manager review:\n" + json.dumps(
                     [asdict(candidate) for candidate in candidates],
                     indent=2,

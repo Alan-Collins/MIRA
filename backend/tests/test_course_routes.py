@@ -10,6 +10,8 @@ import zipfile
 
 from fastapi.testclient import TestClient
 
+from mira.course.objective_extraction_service import ObjectiveExtractionAlreadyRunning
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -696,6 +698,30 @@ def test_manager_can_trigger_and_review_objective_candidates(client: TestClient)
     assert debug.status_code == 200
     assert debug.json()["audit_log"]["rendered_prompt"] == "Rendered extraction prompt"
     assert debug.json()["candidate"]["status"] == "pending"
+
+
+def test_objective_extraction_route_returns_conflict_when_module_pipeline_running(
+    client: TestClient,
+) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module_with_material(client, headers, course)
+
+    class FakeExtractionService:
+        async def extract_for_module(self, *, course_run_slug: str, module_slug: str):
+            raise ObjectiveExtractionAlreadyRunning(
+                "Objective extraction is already running for this module."
+            )
+
+    client.app.state.objective_extraction_service = FakeExtractionService()
+
+    response = client.post(
+        f"/courses/{course['slug']}/modules/{module['id']}/objective-extraction",
+        headers=headers,
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Objective extraction is already running for this module."
 
 
 def test_manager_can_approve_reject_and_merge_objective_candidates(client: TestClient) -> None:

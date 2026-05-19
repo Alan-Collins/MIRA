@@ -15,7 +15,10 @@ from pydantic import BaseModel, Field
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
 from ..course.material_indexing_service import MaterialIndexingService
-from ..course.objective_extraction_service import ObjectiveExtractionService
+from ..course.objective_extraction_service import (
+    ObjectiveExtractionAlreadyRunning,
+    ObjectiveExtractionService,
+)
 from ..course.package_export import CoursePackageExporter
 from ..course.package_import import CoursePackageImporter, ImportOptions
 from ..course.visibility import assignment_solution_visible, is_window_visible
@@ -566,6 +569,8 @@ async def trigger_objective_extraction(
             course_run_slug=run.slug,
             module_slug=module.slug,
         )
+    except ObjectiveExtractionAlreadyRunning as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return [_dump(candidate) for candidate in candidates]

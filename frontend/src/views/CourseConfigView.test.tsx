@@ -23,6 +23,16 @@ function makeResponse(body: unknown, ok = true, status = 200): Promise<FetchResp
   return Promise.resolve({ ok, status, json: () => Promise.resolve(body) });
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 const COURSE = {
   id: 1,
   run_uid: 'run_cs1',
@@ -298,6 +308,56 @@ describe('CourseConfigView', () => {
 
   it('Materials tab Extract objectives button posts to the module endpoint', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, objective_candidates: [] }));
+    mockFetch.mockReturnValueOnce(makeResponse([CANDIDATE], true, 201));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+
+    await userEvent.click(screen.getByRole('button', { name: /extract objectives for this module/i }));
+
+    expectFetch('/courses/cs1-spring/modules/2/objective-extraction', { method: 'POST' });
+  });
+
+  it('Materials tab shows extraction progress and ignores repeat clicks while pending', async () => {
+    const extraction = deferred<FetchResponse>();
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, objective_candidates: [] }));
+    mockFetch.mockReturnValueOnce(extraction.promise);
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+
+    await userEvent.click(screen.getByRole('button', { name: /extract objectives for this module/i }));
+
+    const pendingButton = screen.getByRole('button', { name: /extracting objectives/i });
+    expect(pendingButton).toBeDisabled();
+
+    await userEvent.click(pendingButton);
+    const postCalls = mockFetch.mock.calls.filter(
+      ([url, opts]) =>
+        String(url) === '/courses/cs1-spring/modules/2/objective-extraction' &&
+        (opts as RequestInit | undefined)?.method === 'POST',
+    );
+    expect(postCalls).toHaveLength(1);
+
+    extraction.resolve({ ok: true, status: 201, json: () => Promise.resolve([CANDIDATE]) });
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: /candidate objectives/i })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    );
+  });
+
+  it('Materials tab confirms before rerunning extraction when module already has candidates', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
     mockFetch.mockReturnValueOnce(makeResponse([]));
     mockFetch.mockReturnValueOnce(makeResponse([CANDIDATE], true, 201));
@@ -309,6 +369,21 @@ describe('CourseConfigView', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
 
     await userEvent.click(screen.getByRole('button', { name: /extract objectives for this module/i }));
+
+    expect(screen.getByRole('dialog', { name: /re-run objective extraction/i })).toBeInTheDocument();
+    expect(
+      mockFetch.mock.calls.some(
+        ([url, opts]) =>
+          String(url) === '/courses/cs1-spring/modules/2/objective-extraction' &&
+          (opts as RequestInit | undefined)?.method === 'POST',
+      ),
+    ).toBe(false);
+
+    await userEvent.click(screen.getByRole('button', { name: /cancel/i }));
+    expect(screen.queryByRole('dialog', { name: /re-run objective extraction/i })).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: /extract objectives for this module/i }));
+    await userEvent.click(screen.getByRole('button', { name: /re-run extraction/i }));
 
     expectFetch('/courses/cs1-spring/modules/2/objective-extraction', { method: 'POST' });
   });
