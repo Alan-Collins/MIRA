@@ -1613,3 +1613,63 @@ Two paired changes:
 **Tests:** `cd backend && uv run pytest` → 979 passed (was 977; +2 new tests, 1 updated bounds).
 **Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 660 passed (full rewrite of CourseConfigView tests; +4 new CoursePackagesView tests).
 **Manual UI:** not run in this session.
+
+## Objective extraction: stop wasting paid API calls on recoverable validation
+
+Follow-up to the course configuration rework. The earlier change relaxed criteria-count
+bounds but left several other content-level validations in place: per-criterion label
+`min_length=3`, objective label `min_length=3`, slug/description/rationale
+`min_length=1`, source_material_slugs `min_length=1`, and a `_validate_source_slugs`
+helper that raised on any hallucinated material slug. All of these had the same
+all-or-nothing failure mode — `model_validate` is atomic, so a single short label or a
+single bogus material slug would discard the entire batch of (otherwise valid)
+objectives along with the paid API call. And a retry would re-roll the same dice with
+no different input, so it doesn't actually help.
+
+The principle: **validation should only fail when the data is genuinely irrecoverable.**
+For everything else, store what we got and let the manager curate during the review
+step that already exists.
+
+### Completed ✅
+
+- `OBJECTIVE_EXTRACTION_OUTPUT_CONFIG`: removed every `minLength` constraint on strings
+  and the `minItems: 1` on `source_material_slugs`. The JSON schema now constrains
+  *shape and types* only (the LLM still has to send the listed keys with the right
+  types). Description and rationale relaxed to nullable. `note` on reconciliation
+  findings made nullable too.
+- Pydantic models stripped of content validators:
+  - `ExtractedCriterion.label` and `.description` default to empty / None.
+  - `ExtractedObjective.slug`/`label` default to empty string.
+  - `description`/`rationale` become `str | None = None` (`create_objective_candidate`
+    already accepted None for both).
+  - `criteria` and `source_material_slugs` default to empty list.
+  - `ReconciliationFinding.note` defaults to empty string.
+- `_validate_source_slugs` renamed to `_drop_unknown_source_slugs`. Instead of raising
+  on hallucinated material slugs, it filters them out of `source_material_slugs`
+  in-place. The audit log retains the raw output so the original (with hallucinated
+  slugs) is preserved for debugging. Manager can attach the right material on review.
+- Tests:
+  - Replaced `test_invalid_output_writes_failed_audit` (which fed empty strings and
+    asserted failure) with `test_type_mismatch_output_writes_failed_audit` — feeds
+    `{"objectives": "not-a-list"}`, which is genuinely irrecoverable (no way to
+    coerce a string into a list of objectives), so the failure-and-audit path is
+    still covered for the cases that need it.
+  - New `test_empty_string_fields_are_accepted_not_discarded` — confirms an
+    objective with a 2-char label, no description, single-character criterion, and
+    no rationale stores anyway. Locks the recovery behaviour in.
+  - New `test_hallucinated_source_slugs_dropped_not_raised` — confirms a bogus
+    material slug is silently dropped while the rest of the objective is kept, and
+    the raw output (still containing the bogus slug) is in the audit log.
+
+### Notes
+
+- The audit log is now the only signal that the LLM produced borderline content. If
+  manager review surfaces too many "thin" candidates, the prompt is the lever — the
+  validation layer is no longer the lever.
+- Type-mismatch failures (wrong shape, wrong types) still raise and write a failed
+  audit. Those genuinely can't be stored. Same for json-parse failures or LLM-side
+  exceptions — they hit the broad `except Exception` branch unchanged.
+
+**Tests:** `cd backend && uv run pytest` → 981 passed (was 979; +2 new tests, 1 replaced).
+**Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 660 passed (no changes).
+**Manual UI:** not run in this session.

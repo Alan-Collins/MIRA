@@ -142,12 +142,20 @@ async def test_extraction_passes_output_config_writes_audit_and_candidates(
     assert candidates[0].audit_log_id == logs[0].id
 
 
-async def test_invalid_output_writes_failed_audit(
+async def test_type_mismatch_output_writes_failed_audit(
     course_repo: CourseRepository,
     audit_repo: PipelineAuditRepository,
 ) -> None:
+    """A type-mismatched response (objectives is a string, not an array) is
+    irrecoverable — there's no way to coerce that into stored candidates — so the
+    extraction fails loudly and the audit log captures it for debugging.
+
+    Content-level oddities (empty strings, missing rationale, hallucinated source
+    slugs) are intentionally NOT in this category — they are recovered by the
+    parsing layer rather than wasting the paid API call.
+    """
     await _seed_module(course_repo)
-    llm = FakeLLM(json.dumps({"objectives": [{"slug": "", "label": ""}]}))
+    llm = FakeLLM(json.dumps({"objectives": "not-a-list"}))
     service = ObjectiveExtractionService(
         llm=llm,
         course_repo=course_repo,
@@ -165,6 +173,87 @@ async def test_invalid_output_writes_failed_audit(
     assert logs[0].raw_output is not None
     assert "validation" in logs[0].validation_error.lower()
     assert await course_repo.list_objective_candidates(course_run_id=1) == []
+
+
+async def test_empty_string_fields_are_accepted_not_discarded(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    """An objective with empty/missing content fields stores anyway — the manager
+    curates on review. Throwing away a paid extraction over a 2-character label
+    would be a waste."""
+    await _seed_module(course_repo)
+    payload = {
+        "objectives": [
+            {
+                "slug": "",
+                "label": "ab",  # under the old 3-char min
+                "description": None,  # was required non-empty
+                "criteria": [{"label": "x"}],  # under the old 3-char min
+                "source_material_slugs": [],
+                "rationale": None,  # was required non-empty
+            }
+        ]
+    }
+    llm = FakeLLM(json.dumps(payload))
+    service = ObjectiveExtractionService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        model="claude-test",
+    )
+
+    candidates = await service.extract_for_module(
+        course_run_slug="cs1-spring", module_slug="week-03"
+    )
+    assert len(candidates) == 1
+    assert candidates[0].label == "ab"
+    logs = await audit_repo.list_logs(pipeline_name="course_objective_extraction")
+    assert logs[0].status == "succeeded"
+
+
+async def test_hallucinated_source_slugs_dropped_not_raised(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    """An objective referencing a material slug that doesn't exist keeps the
+    objective but drops the bogus slug. Storing 9 good candidates beats discarding
+    all 10 because one slug was hallucinated."""
+    await _seed_module(course_repo)
+    payload = {
+        "objectives": [
+            {
+                "slug": "tuple-mutability",
+                "label": "Tuple mutability",
+                "description": "Explain that tuples cannot be modified by item assignment.",
+                "criteria": [{"label": "predicts t[0] = 1 raises TypeError"}],
+                "source_material_slugs": [
+                    "week-03-data-structures-notes",  # real
+                    "made-up-slug",  # hallucinated
+                ],
+                "rationale": "Material contrasts mutable and immutable sequences.",
+            }
+        ]
+    }
+    llm = FakeLLM(json.dumps(payload))
+    service = ObjectiveExtractionService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        model="claude-test",
+    )
+
+    candidates = await service.extract_for_module(
+        course_run_slug="cs1-spring", module_slug="week-03"
+    )
+    assert len(candidates) == 1
+    assert candidates[0].source_material_slugs == ["week-03-data-structures-notes"]
+    logs = await audit_repo.list_logs(pipeline_name="course_objective_extraction")
+    assert logs[0].status == "succeeded"
+    # Raw output retains the hallucinated slug so the manager can audit it.
+    assert "made-up-slug" in logs[0].raw_output
 
 
 async def test_extraction_uses_config_repo_model_override(

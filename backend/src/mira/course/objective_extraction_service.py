@@ -36,15 +36,15 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
                     "items": {
                         "type": "object",
                         "properties": {
-                            "slug": {"type": "string", "minLength": 1},
-                            "label": {"type": "string", "minLength": 3},
-                            "description": {"type": "string", "minLength": 1},
+                            "slug": {"type": "string"},
+                            "label": {"type": "string"},
+                            "description": {"type": ["string", "null"]},
                             "criteria": {
                                 "type": "array",
                                 "items": {
                                     "type": "object",
                                     "properties": {
-                                        "label": {"type": "string", "minLength": 3},
+                                        "label": {"type": "string"},
                                         "description": {"type": ["string", "null"]},
                                     },
                                     "required": ["label"],
@@ -53,10 +53,9 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
                             },
                             "source_material_slugs": {
                                 "type": "array",
-                                "items": {"type": "string", "minLength": 1},
-                                "minItems": 1,
+                                "items": {"type": "string"},
                             },
-                            "rationale": {"type": "string", "minLength": 1},
+                            "rationale": {"type": ["string", "null"]},
                         },
                         "required": [
                             "slug",
@@ -84,7 +83,7 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
                             },
                             "instructor_label": {"type": ["string", "null"]},
                             "unified_slug": {"type": ["string", "null"]},
-                            "note": {"type": "string", "minLength": 1},
+                            "note": {"type": ["string", "null"]},
                         },
                         "required": ["kind", "note"],
                         "additionalProperties": False,
@@ -99,28 +98,28 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
 
 
 class ExtractedCriterion(BaseModel):
-    label: str = Field(min_length=3)
+    label: str = ""
     description: str | None = None
 
 
 class ExtractedObjective(BaseModel):
-    slug: str = Field(min_length=1)
-    label: str = Field(min_length=3)
-    description: str = Field(min_length=1)
-    criteria: list[ExtractedCriterion]
-    source_material_slugs: list[str] = Field(min_length=1)
-    rationale: str = Field(min_length=1)
+    slug: str = ""
+    label: str = ""
+    description: str | None = None
+    criteria: list[ExtractedCriterion] = Field(default_factory=list)
+    source_material_slugs: list[str] = Field(default_factory=list)
+    rationale: str | None = None
 
 
 class ReconciliationFinding(BaseModel):
     kind: Literal["instructor_objective_unsupported", "added_by_llm", "merged"]
     instructor_label: str | None = None
     unified_slug: str | None = None
-    note: str = Field(min_length=1)
+    note: str = ""
 
 
 class ExtractedObjectives(BaseModel):
-    objectives: list[ExtractedObjective]
+    objectives: list[ExtractedObjective] = Field(default_factory=list)
     reconciliation: list[ReconciliationFinding] = Field(default_factory=list)
 
 
@@ -195,7 +194,7 @@ class ObjectiveExtractionService:
             )
             parsed_output = json.loads(raw_output.strip())
             extracted = ExtractedObjectives.model_validate(parsed_output)
-            self._validate_source_slugs(extracted, {material.slug for material in materials})
+            self._drop_unknown_source_slugs(extracted, {material.slug for material in materials})
         except ValidationError as exc:
             await self._write_audit(
                 status="failed",
@@ -260,17 +259,19 @@ class ObjectiveExtractionService:
         return int((perf_counter() - started) * 1000)
 
     @staticmethod
-    def _validate_source_slugs(extracted: ExtractedObjectives, known_slugs: set[str]) -> None:
-        unknown = sorted(
-            {
-                slug
-                for objective in extracted.objectives
-                for slug in objective.source_material_slugs
-                if slug not in known_slugs
-            }
-        )
-        if unknown:
-            raise ValueError(f"unknown source_material_slugs: {', '.join(unknown)}")
+    def _drop_unknown_source_slugs(
+        extracted: ExtractedObjectives, known_slugs: set[str]
+    ) -> None:
+        """Silently drop hallucinated material slugs in-place.
+
+        An LLM-hallucinated slug isn't a reason to throw away the whole batch and waste
+        the API call — the audit log retains the raw output for debugging, and the
+        manager can attach the correct source on review.
+        """
+        for objective in extracted.objectives:
+            objective.source_material_slugs = [
+                s for s in objective.source_material_slugs if s in known_slugs
+            ]
 
     async def _write_audit(
         self,
