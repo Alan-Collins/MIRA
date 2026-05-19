@@ -172,6 +172,15 @@
   padding: 16px;
 }
 
+.course-materials-panel {
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.course-materials-panel--drop-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-glow);
+}
+
 .course-panel h2 {
   font-family: var(--font-code);
   font-size: 12px;

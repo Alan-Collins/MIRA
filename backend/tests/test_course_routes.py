@@ -265,6 +265,24 @@ def test_manager_can_create_update_and_read_course_records(client: TestClient) -
     assert assignment["solution_body"] == "Use append."
 
 
+def test_material_content_type_must_be_supported(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+
+    resp = client.post(
+        f"/courses/{course['slug']}/materials",
+        json={
+            "slug": "pdf-notes",
+            "title": "PDF Notes",
+            "content_type": "pdf",
+            "body": "not supported",
+        },
+        headers=headers,
+    )
+
+    assert resp.status_code == 422
+
+
 def test_delete_course_run_returns_204(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)

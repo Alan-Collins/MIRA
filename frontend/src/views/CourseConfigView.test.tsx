@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const mockNavigate = vi.fn();
@@ -550,5 +550,65 @@ describe('CourseConfigView', () => {
 
     const bodyTextarea = await screen.findByLabelText(/material body/i) as HTMLTextAreaElement;
     await waitFor(() => expect(bodyTextarea.value).toContain('# Lists'));
+  });
+
+  it('accepts dropped material files on the materials panel and derives title from filename', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+
+    const file = new File(['# Linked Lists'], 'linked-lists.md', { type: 'text/markdown' });
+    fireEvent.drop(screen.getByRole('region', { name: /materials upload area/i }), {
+      dataTransfer: { files: [file] },
+    });
+
+    const titleInput = screen.getByLabelText(/material title/i) as HTMLInputElement;
+    const bodyTextarea = screen.getByLabelText(/material body/i) as HTMLTextAreaElement;
+    await waitFor(() => expect(bodyTextarea.value).toBe('# Linked Lists'));
+    expect(titleInput.value).toBe('linked-lists');
+    expect(screen.getByText('linked-lists')).toBeInTheDocument();
+  });
+
+  it('does not replace an existing material title when a file is dropped', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.type(screen.getByLabelText(/material title/i), 'Custom Title');
+
+    const file = new File(['plain notes'], 'plain-notes.txt', { type: 'text/plain' });
+    fireEvent.drop(screen.getByRole('region', { name: /materials upload area/i }), {
+      dataTransfer: { files: [file] },
+    });
+
+    const titleInput = screen.getByLabelText(/material title/i) as HTMLInputElement;
+    const bodyTextarea = screen.getByLabelText(/material body/i) as HTMLTextAreaElement;
+    await waitFor(() => expect(bodyTextarea.value).toBe('plain notes'));
+    expect(titleInput.value).toBe('Custom Title');
+  });
+
+  it('shows an error banner when an unsupported material file is dropped', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+
+    const file = new File(['%PDF-1.4'], 'syllabus.pdf', { type: 'application/pdf' });
+    fireEvent.drop(screen.getByRole('region', { name: /materials upload area/i }), {
+      dataTransfer: { files: [file] },
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/unsupported material file type/i);
+    expect(screen.getByLabelText(/material body/i)).toHaveValue('');
   });
 });

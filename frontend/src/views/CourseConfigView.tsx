@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { DragEvent, FormEvent } from 'react';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
@@ -254,6 +254,8 @@ function supportedTimezones(): string[] {
 
 const TIMEZONES = supportedTimezones();
 const DEFAULT_TIMEZONE = detectLocalTimezone();
+const MATERIAL_FILE_ACCEPT = '.md,.markdown,.txt,.ipynb,text/plain,text/markdown,application/x-ipynb+json';
+const MATERIAL_FILE_EXTENSIONS = new Set(['.md', '.markdown', '.txt', '.ipynb']);
 
 const EMPTY_COURSE_FORM = { title: '', timezone: DEFAULT_TIMEZONE };
 const EMPTY_MODULE_MODAL = { title: '', position: 0, starts_at: '', ends_at: '' };
@@ -308,6 +310,37 @@ async function fetchCourse(slug: string): Promise<CourseDetail> {
 
 function FieldId({ label, value }: { label: string; value: string | number | null }) {
   return <span className="course-id">{label}: {value ?? 'none'}</span>;
+}
+
+function fileExtension(name: string): string {
+  const lastDot = name.lastIndexOf('.');
+  return lastDot === -1 ? '' : name.slice(lastDot).toLowerCase();
+}
+
+function materialTitleFromFilename(name: string): string {
+  const basename = name.split(/[\\/]/).pop() ?? name;
+  const lastDot = basename.lastIndexOf('.');
+  return (lastDot === -1 ? basename : basename.slice(0, lastDot)).trim();
+}
+
+function isSupportedMaterialFile(file: File): boolean {
+  return MATERIAL_FILE_EXTENSIONS.has(fileExtension(file.name));
+}
+
+function hasDraggedFiles(event: DragEvent<HTMLElement>): boolean {
+  return Array.from(event.dataTransfer.types).includes('Files');
+}
+
+async function readFileText(file: File): Promise<string> {
+  if (typeof file.text === 'function') {
+    return file.text();
+  }
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(file);
+  });
 }
 
 const RECONCILIATION_BADGE_TEXT: Record<ReconciliationFinding['kind'], string> = {
@@ -401,6 +434,7 @@ export function CourseConfigView() {
   const [showDebugPanel, setShowDebugPanel] = useState(false);
 
   const [materialForm, setMaterialForm] = useState(EMPTY_MATERIAL);
+  const [isMaterialDropActive, setIsMaterialDropActive] = useState(false);
   const [assignmentForm, setAssignmentForm] = useState(EMPTY_ASSIGNMENT);
   const [objectiveForm, setObjectiveForm] = useState(EMPTY_OBJECTIVE);
 
@@ -926,20 +960,27 @@ export function CourseConfigView() {
 
   async function handleMaterialFile(file: File | undefined) {
     if (!file) return;
-    const raw = typeof file.text === 'function'
-      ? await file.text()
-      : await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result ?? ''));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsText(file);
-      });
+    if (!isSupportedMaterialFile(file)) {
+      setError(
+        `Unsupported material file type: ${file.name}. Supported files are .md, .markdown, .txt, and .ipynb.`,
+      );
+      return;
+    }
 
-    const lowerName = file.name.toLowerCase();
-    if (lowerName.endsWith('.ipynb')) {
+    setError(null);
+    const raw = await readFileText(file);
+    const extension = fileExtension(file.name);
+    const derivedTitle = materialTitleFromFilename(file.name);
+
+    if (extension === '.ipynb') {
       try {
         const body = ipynbToMarkdown(raw);
-        setMaterialForm((f) => ({ ...f, body, content_type: 'markdown' }));
+        setMaterialForm((f) => ({
+          ...f,
+          title: f.title.trim() ? f.title : derivedTitle,
+          body,
+          content_type: 'markdown',
+        }));
       } catch (caught) {
         const message = caught instanceof NotebookParseError ? caught.message : String(caught);
         setError(`Could not parse notebook: ${message}`);
@@ -949,9 +990,37 @@ export function CourseConfigView() {
 
     setMaterialForm((f) => ({
       ...f,
+      title: f.title.trim() ? f.title : derivedTitle,
       body: raw,
-      content_type: lowerName.endsWith('.md') || lowerName.endsWith('.markdown') ? 'markdown' : 'text',
+      content_type: extension === '.md' || extension === '.markdown' ? 'markdown' : 'text',
     }));
+  }
+
+  function handleMaterialDragEnter(event: DragEvent<HTMLElement>) {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    setIsMaterialDropActive(true);
+  }
+
+  function handleMaterialDragOver(event: DragEvent<HTMLElement>) {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    setIsMaterialDropActive(true);
+  }
+
+  function handleMaterialDragLeave(event: DragEvent<HTMLElement>) {
+    const nextTarget = event.relatedTarget;
+    if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return;
+    setIsMaterialDropActive(false);
+  }
+
+  function handleMaterialDrop(event: DragEvent<HTMLElement>) {
+    const file = event.dataTransfer.files?.[0];
+    if (!file) return;
+    event.preventDefault();
+    setIsMaterialDropActive(false);
+    void handleMaterialFile(file);
   }
 
   const orderedModules = useMemo(() => {
@@ -994,7 +1063,7 @@ export function CourseConfigView() {
         </div>
       </header>
       <main>
-        {error && <p className="error-message">{error}</p>}
+        {error && <p className="error-message" role="alert">{error}</p>}
         {loading && <p>Loading…</p>}
 
         {!loading && courses.length === 0 && (
@@ -1228,7 +1297,19 @@ export function CourseConfigView() {
                   <p className="empty-state">Select or create a module to manage its materials, assignments, and objectives.</p>
                 </section>
               ) : activeTab === 'materials' ? (
-                <section className="course-panel">
+                <section
+                  className={
+                    isMaterialDropActive
+                      ? 'course-panel course-materials-panel course-materials-panel--drop-active'
+                      : 'course-panel course-materials-panel'
+                  }
+                  role="region"
+                  aria-label="Materials upload area"
+                  onDragEnter={handleMaterialDragEnter}
+                  onDragOver={handleMaterialDragOver}
+                  onDragLeave={handleMaterialDragLeave}
+                  onDrop={handleMaterialDrop}
+                >
                   <div className="course-tab-toolbar">
                     <h2>Materials — {selectedModule.title}</h2>
                     <button
@@ -1247,7 +1328,7 @@ export function CourseConfigView() {
                       </p>
                     )}
                     <label>Content type<select value={materialForm.content_type} onChange={(e) => setMaterialForm((f) => ({ ...f, content_type: e.target.value as 'markdown' | 'text' }))}><option value="markdown">Markdown</option><option value="text">Text</option></select></label>
-                    <label>Material file<input type="file" accept=".md,.markdown,.txt,.ipynb,text/plain,text/markdown,application/x-ipynb+json" onChange={(e) => handleMaterialFile(e.target.files?.[0])} /></label>
+                    <label>Material file<input type="file" accept={MATERIAL_FILE_ACCEPT} onChange={(e) => void handleMaterialFile(e.target.files?.[0])} /></label>
                     <label>Material body<textarea value={materialForm.body} onChange={(e) => setMaterialForm((f) => ({ ...f, body: e.target.value }))} required /></label>
                     <button className="btn-primary" type="submit">Add material</button>
                   </form>

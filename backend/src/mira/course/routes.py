@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import datetime, timezone
 import base64
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 import aiosqlite
@@ -34,6 +34,7 @@ from ..storage.pipeline_audit_repository import PipelineAuditRepository
 
 router = APIRouter(prefix="/courses")
 template_router = APIRouter(prefix="/course-templates")
+MaterialContentType = Literal["markdown", "text"]
 
 
 def _uid(prefix: str) -> str:
@@ -165,7 +166,7 @@ class MaterialRequest(BaseModel):
     module_id: int | None = None
     slug: Annotated[str, Field(max_length=120)]
     title: Annotated[str, Field(max_length=200)]
-    content_type: str = "markdown"
+    content_type: MaterialContentType = "markdown"
     body: str
     status: str = "available"
     available_from: str | None = None
@@ -177,7 +178,7 @@ class MaterialUpdateRequest(BaseModel):
     module_id: int | None = None
     slug: Annotated[str | None, Field(max_length=120)] = None
     title: Annotated[str | None, Field(max_length=200)] = None
-    content_type: str | None = None
+    content_type: MaterialContentType | None = None
     body: str | None = None
     status: str | None = None
     available_from: str | None = None
