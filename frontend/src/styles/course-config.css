@@ -148,6 +148,13 @@
   flex-wrap: wrap;
 }
 
+.empty-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+
 .btn-link {
   background: transparent;
   border: none;

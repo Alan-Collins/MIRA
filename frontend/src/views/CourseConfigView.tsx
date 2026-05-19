@@ -232,6 +232,7 @@ const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'summaries', label: 'Summary browser' },
 ];
 
+const EMPTY_COURSE_FORM = { slug: '', title: '', timezone: 'America/New_York' };
 const EMPTY_MODULE_MODAL = { slug: '', title: '', position: 0, starts_at: '', ends_at: '' };
 const EMPTY_MATERIAL = {
   slug: '',
@@ -371,6 +372,9 @@ export function CourseConfigView() {
   const [selectedModuleId, setSelectedModuleId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('materials');
 
+  const [showAddCourseModal, setShowAddCourseModal] = useState(false);
+  const [courseForm, setCourseForm] = useState(EMPTY_COURSE_FORM);
+
   const [showAddModuleModal, setShowAddModuleModal] = useState(false);
   const [moduleForm, setModuleForm] = useState(EMPTY_MODULE_MODAL);
 
@@ -496,6 +500,24 @@ export function CourseConfigView() {
       // fall through
     }
     setEditingCriteria([{ label: '', description: null }]);
+  }
+
+  async function submitCourse(e: FormEvent) {
+    e.preventDefault();
+    const resp = await fetch('/courses', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: jsonBody(courseForm),
+    });
+    if (!resp.ok) {
+      setError(`Create course failed (${resp.status})`);
+      return;
+    }
+    const created: CourseRun = await resp.json();
+    setCourseForm(EMPTY_COURSE_FORM);
+    setShowAddCourseModal(false);
+    setSelectedSlug(created.slug);
+    await loadCourses();
   }
 
   async function submitModule(e: FormEvent) {
@@ -933,10 +955,26 @@ export function CourseConfigView() {
         {!loading && courses.length === 0 && (
           <section className="course-panel">
             <h2>No courses yet</h2>
-            <p>
-              Create a course via the <button className="btn-link" onClick={() => navigate('course-packages')}>Course Import / Export</button> page,
-              or import a package.
-            </p>
+            <p>Start a fresh course, or restore one from a previously-exported package.</p>
+            <div className="empty-state-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  setCourseForm(EMPTY_COURSE_FORM);
+                  setShowAddCourseModal(true);
+                }}
+              >
+                Create a new course
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => navigate('course-packages')}
+              >
+                Import a course package
+              </button>
+            </div>
           </section>
         )}
 
@@ -1381,6 +1419,23 @@ export function CourseConfigView() {
           </section>
         )}
       </main>
+
+      {showAddCourseModal && (
+        <div className="modal-overlay" role="dialog" aria-label="Add course">
+          <div className="modal">
+            <h2>Create a new course</h2>
+            <form onSubmit={submitCourse}>
+              <label>Course slug<input value={courseForm.slug} onChange={(e) => setCourseForm((f) => ({ ...f, slug: e.target.value }))} required /></label>
+              <label>Course title<input value={courseForm.title} onChange={(e) => setCourseForm((f) => ({ ...f, title: e.target.value }))} required /></label>
+              <label>Timezone<input value={courseForm.timezone} onChange={(e) => setCourseForm((f) => ({ ...f, timezone: e.target.value }))} /></label>
+              <div className="modal-actions">
+                <button type="button" className="btn-secondary" onClick={() => setShowAddCourseModal(false)}>Cancel</button>
+                <button type="submit" className="btn-primary">Create course</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {showAddModuleModal && (
         <div className="modal-overlay" role="dialog" aria-label="Add module">

@@ -415,6 +415,49 @@ describe('CourseConfigView', () => {
     expect(indexBtn).toBeDisabled();
   });
 
+  it('empty state offers a Create button and an Import link', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+
+    expect(await screen.findByText(/no courses yet/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /create a new course/i })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /import a course package/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('course-packages');
+  });
+
+  it('Create a new course modal POSTs /courses, reloads, and selects the new course', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([])); // initial empty
+    mockFetch.mockReturnValueOnce(makeResponse(COURSE, true, 201)); // POST /courses
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE])); // reload courses
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, modules: [], materials: [], assignments: [], objectives: [], objective_candidates: [] })); // GET detail
+    mockFetch.mockReturnValueOnce(makeResponse([])); // findings (no candidates → not actually called, but safe to queue)
+
+    await renderView();
+    await waitFor(() => screen.getByText(/no courses yet/i));
+
+    await userEvent.click(screen.getByRole('button', { name: /create a new course/i }));
+    expect(screen.getByRole('dialog', { name: /add course/i })).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText(/course slug/i), 'cs1-spring');
+    await userEvent.type(screen.getByLabelText(/course title/i), 'CS1 Spring');
+    await userEvent.click(screen.getByRole('button', { name: /^create course$/i }));
+
+    await waitFor(() => {
+      const post = mockFetch.mock.calls.find(
+        ([u, opts]) => String(u) === '/courses' && (opts as RequestInit)?.method === 'POST',
+      );
+      expect(post).toBeTruthy();
+      const body = JSON.parse(String((post![1] as RequestInit).body));
+      expect(body).toMatchObject({ slug: 'cs1-spring', title: 'CS1 Spring', timezone: 'America/New_York' });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /add course/i })).not.toBeInTheDocument();
+    });
+  });
+
   it('uploads an .ipynb material file and converts it to markdown', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
