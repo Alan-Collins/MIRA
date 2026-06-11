@@ -24,8 +24,13 @@ export function MessageList({
     if (el) el.scrollTop = el.scrollHeight;
   }, [entries]);
 
+  // The reply is being generated whenever the user spoke last; any peer reply
+  // or system notice (errors, rate limits) ends the wait.
+  const last = entries[entries.length - 1];
+  const awaitingReply = last !== undefined && last.kind === 'chat' && last.role === 'user';
+
   return (
-    <div className="chat-messages" ref={ref}>
+    <div className="chat-messages" ref={ref} role="log" aria-live="polite">
       {entries.map((e) =>
         e.kind === 'system' ? (
           <SystemMessage key={e.id} text={e.text} />
@@ -41,6 +46,11 @@ export function MessageList({
             onEvidenceLinkClick={e.role === 'peer' ? onEvidenceLinkClick : undefined}
           />
         ),
+      )}
+      {awaitingReply && (
+        <div className="typing-indicator" aria-label="Waiting for reply">
+          <span /><span /><span />
+        </div>
       )}
     </div>
   );

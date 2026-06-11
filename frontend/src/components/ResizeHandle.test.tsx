@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, fireEvent } from '@testing-library/react';
+import { render, fireEvent, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { ResizeHandle } from './ResizeHandle';
 
 describe('ResizeHandle', () => {
@@ -92,5 +93,38 @@ describe('ResizeHandle', () => {
 
     fireEvent.mouseDown(handle, { clientX: 100, clientY: 0 });
     expect(onDragStart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ResizeHandle — keyboard support', () => {
+  it('is focusable and exposes the separator role', () => {
+    render(<ResizeHandle direction="horizontal" onResize={() => {}} />);
+    const handle = screen.getByRole('separator');
+    expect(handle.getAttribute('tabindex')).toBe('0');
+    expect(handle.getAttribute('aria-orientation')).toBe('vertical');
+  });
+
+  it('resizes with arrow keys for a horizontal handle', async () => {
+    const onResize = vi.fn();
+    const onDragStart = vi.fn();
+    render(<ResizeHandle direction="horizontal" onResize={onResize} onDragStart={onDragStart} />);
+    const handle = screen.getByRole('separator');
+    handle.focus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(onDragStart).toHaveBeenCalled();
+    expect(onResize).toHaveBeenCalledWith(16);
+    await userEvent.keyboard('{ArrowLeft}');
+    expect(onResize).toHaveBeenCalledWith(-16);
+  });
+
+  it('resizes with arrow keys for a vertical handle', async () => {
+    const onResize = vi.fn();
+    render(<ResizeHandle direction="vertical" onResize={onResize} onDragStart={() => {}} />);
+    const handle = screen.getByRole('separator');
+    handle.focus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(onResize).toHaveBeenCalledWith(16);
+    await userEvent.keyboard('{ArrowUp}');
+    expect(onResize).toHaveBeenCalledWith(-16);
   });
 });

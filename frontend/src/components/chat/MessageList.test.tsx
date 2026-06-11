@@ -104,3 +104,52 @@ describe('MessageList auto-scroll', () => {
     expect(capturedScrollTop).toBe(800);
   });
 });
+
+describe('MessageList — live region and typing indicator', () => {
+  it('marks the message container as a polite live region', () => {
+    render(<MessageList entries={[]} />);
+    const log = document.querySelector('.chat-messages')!;
+    expect(log.getAttribute('aria-live')).toBe('polite');
+    expect(log.getAttribute('role')).toBe('log');
+  });
+
+  it('shows a typing indicator while the last entry is from the user', () => {
+    render(
+      <MessageList
+        entries={[
+          { kind: 'chat', id: 'e1', role: 'user', senderName: 'You', text: 'hello?', ts: 't1' },
+        ]}
+      />
+    );
+    expect(screen.getByLabelText(/waiting for reply/i)).toBeInTheDocument();
+  });
+
+  it('hides the typing indicator once a reply or system notice arrives', () => {
+    const { rerender } = render(
+      <MessageList
+        entries={[
+          { kind: 'chat', id: 'e1', role: 'user', senderName: 'You', text: 'hello?', ts: 't1' },
+        ]}
+      />
+    );
+    rerender(
+      <MessageList
+        entries={[
+          { kind: 'chat', id: 'e1', role: 'user', senderName: 'You', text: 'hello?', ts: 't1' },
+          { kind: 'chat', id: 'e2', role: 'peer', senderName: 'Mentor', text: 'hi!', ts: 't2' },
+        ]}
+      />
+    );
+    expect(screen.queryByLabelText(/waiting for reply/i)).not.toBeInTheDocument();
+
+    rerender(
+      <MessageList
+        entries={[
+          { kind: 'chat', id: 'e1', role: 'user', senderName: 'You', text: 'x', ts: 't1' },
+          { kind: 'system', id: 'e3', text: 'Please wait a moment.' },
+        ]}
+      />
+    );
+    expect(screen.queryByLabelText(/waiting for reply/i)).not.toBeInTheDocument();
+  });
+});
