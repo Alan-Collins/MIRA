@@ -85,6 +85,14 @@ describe('UserHomeView — card navigation', () => {
     await userEvent.click(pairCard);
     expect(mockNavigate).toHaveBeenCalledWith('exercise-list', { kind: 'pair_coding' });
   });
+
+  it('clicking Broken Code navigates to exercise-list with broken_code kind', async () => {
+    mockFetch.mockReturnValue(new Promise(() => {}));
+    await renderView();
+    const card = screen.getByText('Broken Code').closest('[role="button"]')!;
+    await userEvent.click(card);
+    expect(mockNavigate).toHaveBeenCalledWith('exercise-list', { kind: 'broken_code' });
+  });
 });
 
 describe('UserHomeView — exercise counts and card state', () => {

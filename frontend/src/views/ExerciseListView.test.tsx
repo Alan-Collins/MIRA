@@ -9,10 +9,12 @@ vi.mock('../lib/auth', () => ({ getToken: () => 'test-token' }));
 const mockGetOrCreateForPair = vi.fn(() => 'pair_1_driver-testid');
 const mockFreshForPair = vi.fn(() => Promise.resolve('pair_1_driver-fresh'));
 const mockPeekForPair = vi.fn(() => 'pair_1_driver-current');
+const mockGetOrCreateConvId = vi.fn(() => Promise.resolve('broken-code-testid'));
 vi.mock('../lib/convId', () => ({
   getOrCreateConvIdForPair: mockGetOrCreateForPair,
   freshConvIdForPair: mockFreshForPair,
   peekConvIdForPair: mockPeekForPair,
+  getOrCreateConvId: mockGetOrCreateConvId,
 }));
 
 const mockFetch = vi.fn();
@@ -87,7 +89,7 @@ function archivedItem(
   };
 }
 
-async function renderView(kind: 'ta_office_hours' | 'pair_coding' = 'ta_office_hours') {
+async function renderView(kind: 'ta_office_hours' | 'pair_coding' | 'broken_code' = 'ta_office_hours') {
   vi.resetModules();
   const { ExerciseListView } = await import('./ExerciseListView');
   return render(<ExerciseListView kind={kind} />);
@@ -769,5 +771,38 @@ describe('ExerciseListView — custom exercises', () => {
     await renderView('ta_office_hours');
     await waitFor(() => screen.getByText('Intro Python'));
     expect(screen.queryByText(/custom/i)).not.toBeInTheDocument();
+  });
+});
+
+
+describe('ExerciseListView — broken code', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockGetOrCreateConvId.mockClear();
+  });
+
+  const BROKEN_EX = {
+    id: 9, kind: 'broken_code', title: 'Off By One',
+    description: 'Find the bug', topics: null,
+    ta_topics: [],
+    persona_names: null,
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-02T00:00:00Z',
+  };
+
+  it('shows the Broken Code heading and opens the broken-code view on click', async () => {
+    mockFetch.mockReturnValue(makeResponse({ active: [item(BROKEN_EX as unknown as typeof EX_1)], archived: [] }));
+    await renderView('broken_code');
+    expect(await screen.findByText('Broken Code')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText('Off By One'));
+
+    await waitFor(() => {
+      expect(mockGetOrCreateConvId).toHaveBeenCalledWith('broken_code', { id: 9, updated_at: '2026-01-02T00:00:00Z' });
+      expect(mockNavigate).toHaveBeenCalledWith('broken-code', expect.objectContaining({
+        exerciseId: 9,
+        convId: 'broken-code-testid',
+      }));
+    });
   });
 });

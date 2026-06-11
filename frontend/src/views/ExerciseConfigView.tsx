@@ -90,7 +90,7 @@ type MetaFormState = {
   hidden_tests: string;
 };
 
-type TabKind = 'ta_office_hours' | 'pair_coding';
+type TabKind = 'ta_office_hours' | 'pair_coding' | 'broken_code';
 
 type TaFormState = {
   title: string;
@@ -346,8 +346,7 @@ export function ExerciseConfigView() {
           title: pairForm.title,
           description: pairForm.description || null,
           manager_prompt: pairForm.manager_prompt || null,
-          mode: pairForm.mode,
-          focus: pairForm.focus,
+          ...(activeTab === 'pair_coding' ? { mode: pairForm.mode, focus: pairForm.focus } : {}),
           starter_code: pairForm.starter_code || null,
           starter_code_language: pairForm.starter_code_language,
           allow_student_reset: pairForm.allow_student_reset,
@@ -491,6 +490,12 @@ export function ExerciseConfigView() {
           >
             Pair Coding
           </button>
+          <button
+            className={`tab-btn ${activeTab === 'broken_code' ? 'tab-btn--active' : ''}`}
+            onClick={() => setActiveTab('broken_code')}
+          >
+            Broken Code
+          </button>
         </div>
 
         <div className="toolbar">
@@ -549,7 +554,7 @@ export function ExerciseConfigView() {
                   <input type="datetime-local" value={metaForm.archived_at} onChange={(e) => setMetaForm((f) => ({ ...f, archived_at: e.target.value }))} />
                 </label>
               )}
-              {activeTab === 'pair_coding' && (
+              {activeTab !== 'ta_office_hours' && (
                 <>
                   <label>
                     Completion criteria
@@ -750,24 +755,30 @@ export function ExerciseConfigView() {
                   Description
                   <textarea value={pairForm.description} onChange={(e) => setPairForm((f) => ({ ...f, description: e.target.value }))} />
                 </label>
+                {activeTab === 'pair_coding' && (
+                  <>
+                    <label>
+                      <span className="label-header">Mode <HelpIcon text="Driver: AI guides and the student writes code. Navigator: AI writes code and the student guides it." /></span>
+                      <select value={pairForm.mode} onChange={(e) => setPairForm((f) => ({ ...f, mode: e.target.value }))}>
+                        <option value="driver">Driver (User writes code)</option>
+                        <option value="navigator">Navigator (User guides)</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span className="label-header">Interaction focus <HelpIcon text="Set the focus level the AI will use." /></span>
+                      <select value={pairForm.focus} onChange={(e) => setPairForm((f) => ({ ...f, focus: e.target.value }))}>
+                        <option value="low" title="Line-by-line detail and concrete guidance — best for careful reasoning through implementation details.">Low — line-by-line detail</option>
+                        <option value="medium" title="Balanced approach and best practices.">Medium — approach &amp; best practices</option>
+                        <option value="high" title="Big-picture design questions and minimal hand-holding — best when the concept, not the implementation, is the focus.">High — big picture &amp; design</option>
+                      </select>
+                    </label>
+                  </>
+                )}
                 <label>
-                  <span className="label-header">Mode <HelpIcon text="Driver: AI guides and the student writes code. Navigator: AI writes code and the student guides it." /></span>
-                  <select value={pairForm.mode} onChange={(e) => setPairForm((f) => ({ ...f, mode: e.target.value }))}>
-                    <option value="driver">Driver (User writes code)</option>
-                    <option value="navigator">Navigator (User guides)</option>
-                  </select>
-                </label>
-                <label>
-                  <span className="label-header">Interaction focus <HelpIcon text="Set the focus level the AI will use." /></span>
-                  <select value={pairForm.focus} onChange={(e) => setPairForm((f) => ({ ...f, focus: e.target.value }))}>
-                    <option value="low" title="Line-by-line detail and concrete guidance — best for careful reasoning through implementation details.">Low — line-by-line detail</option>
-                    <option value="medium" title="Balanced approach and best practices.">Medium — approach &amp; best practices</option>
-                    <option value="high" title="Big-picture design questions and minimal hand-holding — best when the concept, not the implementation, is the focus.">High — big picture &amp; design</option>
-                  </select>
-                </label>
-                <label>
-                  <span className="label-header">Starter code <HelpIcon text="Optional initial code shown in the editor. Include only if it is necessary for exercise completion or valuable for teaching." /></span>
-                  <textarea value={pairForm.starter_code} onChange={(e) => setPairForm((f) => ({ ...f, starter_code: e.target.value }))} placeholder="Initial code shown to students" />
+                  <span className="label-header">{activeTab === 'broken_code' ? 'Broken code (required)' : 'Starter code'} <HelpIcon text={activeTab === 'broken_code'
+                    ? 'The program containing the planted bug. Students must diagnose it (intent, fault, fix) before they can edit and run it.'
+                    : 'Optional initial code shown in the editor. Include only if it is necessary for exercise completion or valuable for teaching.'} /></span>
+                  <textarea value={pairForm.starter_code} onChange={(e) => setPairForm((f) => ({ ...f, starter_code: e.target.value }))} placeholder={activeTab === 'broken_code' ? 'The buggy program students will diagnose' : 'Initial code shown to students'} />
                 </label>
                 <label>
                   Language
@@ -777,7 +788,9 @@ export function ExerciseConfigView() {
                   </select>
                 </label>
                 <label>
-                  <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the AI pair coder — what to watch for in the student's approach, when to prompt vs. wait, how to handle specific errors, disallowed shortcuts. Do NOT put completion or success criteria here; use Completion criteria and Approved objectives for those." /></span>
+                  <span className="label-header">Manager prompt <HelpIcon text={activeTab === 'broken_code'
+                    ? "The coach's private answer key: describe the planted bug, the intended behavior, and the expected fix. The AI uses this to judge diagnoses without revealing it."
+                    : "Optional behavioural guidance for the AI pair coder — what to watch for in the student's approach, when to prompt vs. wait, how to handle specific errors, disallowed shortcuts. Do NOT put completion or success criteria here; use Completion criteria and Approved objectives for those."} /></span>
                   <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
                 <label>
@@ -885,7 +898,7 @@ export function ExerciseConfigView() {
                     Objectives: {ex.objective_references.map((ref) => ref.objective_slug).join(', ')}
                   </p>
                 )}
-                {activeTab === 'pair_coding' && ex.hidden_tests && (
+                {activeTab !== 'ta_office_hours' && ex.hidden_tests && (
                   <p className="exercise-card__meta">Hidden tests: private checks saved</p>
                 )}
                 {activeTab === 'ta_office_hours' && ex.persona_names && (

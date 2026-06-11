@@ -12,6 +12,7 @@ import { ExerciseConfigView } from './views/ExerciseConfigView';
 import { CourseConfigView } from './views/CourseConfigView';
 import { CoursePackagesView } from './views/CoursePackagesView';
 import { PairCodingView } from './views/PairCodingView';
+import { BrokenCodeView } from './views/BrokenCodeView';
 import { UserManagementView } from './views/UserManagementView';
 import { SettingsView } from './views/SettingsView';
 import { SystemConfigView } from './views/SystemConfigView';
@@ -70,6 +71,10 @@ export default function App() {
     case 'pair-coding': {
       const s = routeState as { exerciseId?: number; mode?: string; convId?: string; exercise?: unknown } | undefined;
       return <PairCodingView routeState={s} />;
+    }
+    case 'broken-code': {
+      const s = routeState as Parameters<typeof BrokenCodeView>[0]['routeState'];
+      return <BrokenCodeView routeState={s} />;
     }
     case 'exercise-config': return <ExerciseConfigView />;
     case 'course-config': return <CourseConfigView />;

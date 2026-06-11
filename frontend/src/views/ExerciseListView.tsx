@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CardMenu, type CardMenuItem } from '../components/CardMenu';
 import { getToken } from '../lib/auth';
-import { freshConvIdForPair, getOrCreateConvIdForPair, peekConvIdForPair } from '../lib/convId';
+import { freshConvIdForPair, getOrCreateConvId, getOrCreateConvIdForPair, peekConvIdForPair } from '../lib/convId';
 import { navigate } from '../lib/navigate';
 import '../styles/exercise-list.css';
 
@@ -47,7 +47,7 @@ type StudentListResponse = {
 type ShareNotice = { kind: 'info' | 'error'; text: string };
 
 type Props = {
-  kind: 'ta_office_hours' | 'pair_coding';
+  kind: 'ta_office_hours' | 'pair_coding' | 'broken_code';
 };
 
 const STATE_LABELS: Record<ProgressState, string> = {
@@ -121,6 +121,9 @@ export function ExerciseListView({ kind }: Props) {
     const exercise = { ...item.exercise, title: displayTitle(item), topic_states: item.topic_states };
     if (kind === 'ta_office_hours') {
       navigate('persona-select', { exercise });
+    } else if (kind === 'broken_code') {
+      const convId = await getOrCreateConvId('broken_code', { id: exercise.id, updated_at: exercise.updated_at as string });
+      navigate('broken-code', { exerciseId: exercise.id, convId, exercise });
     } else {
       const mode = (exercise.mode as string | null) ?? 'driver';
       const convId = await getOrCreateConvIdForPair(exercise.id, mode, exercise.updated_at);
@@ -355,7 +358,9 @@ export function ExerciseListView({ kind }: Props) {
     });
   }
 
-  const label = kind === 'ta_office_hours' ? 'TA Office Hours' : 'Pair Coding';
+  const label = kind === 'ta_office_hours' ? 'TA Office Hours'
+    : kind === 'broken_code' ? 'Broken Code'
+    : 'Pair Coding';
   const activeItems = data?.active ?? [];
   const archivedItems = data?.archived ?? [];
   const reportTopics = reportTarget ? reportTopicsForExercise(reportTarget.exercise) : [];
