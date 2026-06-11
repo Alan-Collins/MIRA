@@ -317,7 +317,6 @@ GET_CURRENT_COURSE_CONTEXT_TOOL: dict = {
         "type": "object",
         "properties": {
             "course_run_slug": {"type": "string"},
-            "at": {"type": "string", "description": "Optional ISO datetime for preview/debug."},
         },
         "required": ["course_run_slug"],
     },
@@ -389,7 +388,6 @@ GET_ASSIGNMENT_CONTEXT_TOOL: dict = {
         "properties": {
             "course_run_slug": {"type": "string"},
             "assignment_slug": {"type": "string"},
-            "at": {"type": "string", "description": "Optional ISO datetime for preview/debug."},
         },
         "required": ["course_run_slug", "assignment_slug"],
     },
@@ -796,11 +794,6 @@ class ChatService:
         # conv_id → preferred name fetched at mentor_standalone join time.
         self._session_preferred_name: dict[str, str | None] = {}
 
-    def _parse_tool_datetime(self, value: Any) -> datetime:
-        if not value:
-            return datetime.now(timezone.utc)
-        return datetime.fromisoformat(str(value).replace(" ", "+"))
-
     async def _model_for(self, config_key: str) -> str | None:
         if self._config_repo is None:
             return None
@@ -820,9 +813,13 @@ class ChatService:
         exercise_id: int | None = None,
         topic_index: int | None = None,
         mode: str | None = None,
-    ) -> None:
+    ) -> bool:
+        """Join a conversation. Returns False when the caller is not the owner;
+        in that case nothing (history, code state, greetings) is sent."""
         kind = kind_for_conv_id(conv_id)
         await self._repo.ensure_session(conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id)
+        if not await self._require_owner(conv_id, user_id):
+            return False
         if kind == "student" and self._exercise_repo is not None:
             exercise = (
                 await self._exercise_repo.get(exercise_id)
@@ -849,11 +846,11 @@ class ChatService:
             if numeric_user_id is not None:
                 self._session_numeric_user_id[conv_id] = numeric_user_id
             preferred_name = None
-            if self._user_repo is not None:
+            if self._user_repo is not None and numeric_user_id is not None:
                 try:
-                    preferred_name = await self._user_repo.get_preferred_name(int(user_id))
+                    preferred_name = await self._user_repo.get_preferred_name(numeric_user_id)
                 except Exception:
-                    pass
+                    logger.warning("preferred-name lookup failed for user %s", numeric_user_id)
             self._session_preferred_name[conv_id] = preferred_name
 
         stored = await self._repo.list_messages(conv_id)
@@ -921,6 +918,7 @@ class ChatService:
                 await ws.send_json(
                     CodeUpdate(filename=filename, language=lang, content=exercise.starter_code).model_dump()
                 )
+        return True
 
     async def _require_owner(self, conv_id: str, user_id: str | None) -> bool:
         """Return True iff user_id is the recorded owner of conv_id.
@@ -1547,7 +1545,9 @@ class ChatService:
                             await get_current_course_context(
                                 course_repo=self._course_repo,
                                 course_run_slug=str(tool_input.get("course_run_slug", "")),
-                                at=self._parse_tool_datetime(tool_input.get("at")),
+                                # Always server time: model-supplied clocks would let a
+                                # student prompt their way past visibility gates.
+                                at=datetime.now(timezone.utc),
                             ),
                             indent=2,
                             sort_keys=True,
@@ -1619,7 +1619,7 @@ class ChatService:
                                 course_repo=self._course_repo,
                                 course_run_slug=str(tool_input.get("course_run_slug", "")),
                                 assignment_slug=str(tool_input.get("assignment_slug", "")),
-                                at=self._parse_tool_datetime(tool_input.get("at")),
+                                at=datetime.now(timezone.utc),
                             ),
                             indent=2,
                             sort_keys=True,

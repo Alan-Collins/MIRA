@@ -520,7 +520,8 @@ async def get_student_list(
 ) -> StudentListResponse:
     exercise_repo = _exercise_repo(request)
     state_repo = _user_state_repo(request)
-    now = _parse_at(at)
+    # `at` is a manager-only preview; students must not see scheduled exercises early.
+    now = _parse_at(at if user.role == "manager" else None)
     visibility_records = await exercise_repo.list_visibility_by_kind(
         kind, now=now, user_id=user.username
     )
@@ -598,7 +599,9 @@ async def list_active_exercises(
     user: User = Depends(require_auth),
 ) -> list[StudentExerciseResponse]:
     repo = _exercise_repo(request)
-    exercises = await repo.list_available_by_kind(kind, user_id=user.username, now=_parse_at(at))
+    # `at` is a manager-only preview; students must not see scheduled exercises early.
+    now = _parse_at(at if user.role == "manager" else None)
+    exercises = await repo.list_available_by_kind(kind, user_id=user.username, now=now)
     return [StudentExerciseResponse.from_exercise(ex) for ex in exercises]
 
 

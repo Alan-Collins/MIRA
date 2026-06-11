@@ -748,14 +748,16 @@ async def get_assignment_context(
     assignment_slug: str,
     request: Request,
     at: Annotated[str | None, Query()] = None,
-    _user: User = Depends(require_auth),
+    user: User = Depends(require_auth),
 ) -> dict[str, Any]:
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
     assignment = await repo.get_assignment_by_slug(run.id, assignment_slug)
     if assignment is None:
         raise HTTPException(status_code=404, detail="Assignment not found")
-    at_dt = _parse_at(at)
+    # `at` is a manager-only preview: honoring it for students would let them
+    # time-travel past solution_visible_from and read locked solutions.
+    at_dt = _parse_at(at if user.role == "manager" else None)
     visible, reason = is_window_visible(
         status=assignment.status,
         available_from=assignment.release_at,

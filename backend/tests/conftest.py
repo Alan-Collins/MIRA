@@ -27,19 +27,43 @@ def _docker_available() -> bool:
 _DOCKER_AVAILABLE = _docker_available()
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture(scope="session", autouse=True)
 def _stub_docker_runner_when_unavailable():
-    """Patch DockerCodeRunner.start/stop to no-ops when Docker is not present.
+    """Patch DockerCodeRunner to a no-op shell when Docker is not present.
 
-    Tests that create the full app via TestClient call the lifespan which runs
-    runner.start(). If Docker is absent the lifespan raises and the test errors
-    before it can test anything. This fixture makes those tests work without
-    Docker while leaving Docker-specific tests to their own skip guards.
+    Session-scoped: the module-scoped ``client`` fixture runs the app lifespan
+    before function-scoped fixtures are set up, so the patch must already be
+    active at session start.
+
+    Tests that create the full app via TestClient call the lifespan, which
+    constructs the runner (``docker.from_env()``) and probes the image via
+    ``runner._client.images.get(...)`` before calling ``start()``. If Docker is
+    absent any of those raise and the test errors before it can test anything.
+    This fixture stubs the constructor, image probe, and lifecycle so the rest
+    of the app is fully testable without Docker; Docker-specific tests keep
+    their own skip guards.
     """
     if _DOCKER_AVAILABLE:
         yield
         return
+
+    import asyncio
+    from unittest.mock import MagicMock
+
+    def _fake_init(self, image, pool_size=3, queue_max=8, queue_timeout=5.0, docker_host=None):
+        self._image = image
+        self._pool_size = pool_size
+        self._queue_max = queue_max
+        self._queue_timeout = queue_timeout
+        self._client = MagicMock()
+        self._pool = asyncio.Queue()
+        self._waiters = 0
+        self._waiters_lock = asyncio.Lock()
+        self._started = False
+
     with patch(
+        "mira.execution.docker_runner.DockerCodeRunner.__init__", new=_fake_init
+    ), patch(
         "mira.execution.docker_runner.DockerCodeRunner.start", new=AsyncMock()
     ), patch(
         "mira.execution.docker_runner.DockerCodeRunner.stop", new=AsyncMock()

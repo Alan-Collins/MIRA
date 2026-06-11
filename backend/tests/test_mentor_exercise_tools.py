@@ -554,3 +554,72 @@ async def test_get_objective_history_tool_returns_ordered_timeline(tmp_path) -> 
         assert "Direct positive evidence established mastery" in llm.tool_result
     finally:
         await real_repo.close()
+
+
+# ---------------------------------------------------------------------------
+# `at` time-travel gating on student-facing course tools
+# ---------------------------------------------------------------------------
+
+
+def test_student_facing_course_tools_do_not_expose_at_parameter() -> None:
+    """The mentor tool schemas must not let the model (or a prompting student)
+    pick the clock used for visibility gating."""
+    from mira.orchestration.chat_service import (
+        GET_ASSIGNMENT_CONTEXT_TOOL,
+        GET_CURRENT_COURSE_CONTEXT_TOOL,
+    )
+
+    assert "at" not in GET_ASSIGNMENT_CONTEXT_TOOL["input_schema"]["properties"]
+    assert "at" not in GET_CURRENT_COURSE_CONTEXT_TOOL["input_schema"]["properties"]
+
+
+async def test_get_assignment_context_tool_ignores_future_at(tmp_path) -> None:
+    """Even if the model passes a future `at`, locked solutions stay withheld."""
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    real_repo, course_repo, evidence_repo, state_service, run, _objective = (
+        await _seed_learning_context(tmp_path)
+    )
+    await course_repo.create_assignment(
+        assignment_uid="assign-locked",
+        course_run_id=run.id,
+        module_id=None,
+        slug="locked-hw",
+        title="Locked HW",
+        prompt_body="Solve it",
+        solution_body="Secret solution",
+        release_at=(now - timedelta(days=2)).isoformat(),
+        solution_visible_from=(now + timedelta(days=2)).isoformat(),
+    )
+    llm = FakeLLMCapturingToolResult(
+        "get_assignment_context",
+        {
+            "course_run_slug": "cs1-spring",
+            "assignment_slug": "locked-hw",
+            "at": (now + timedelta(days=30)).isoformat(),
+        },
+    )
+    service, ws = _make_service_with_learning_tools(
+        real_repo, course_repo, evidence_repo, state_service, llm
+    )
+    service._conns.register("mentor-standalone-timetravel", ws)
+
+    try:
+        await service.on_join(
+            conv_id="mentor-standalone-timetravel",
+            is_popup=False,
+            parent_conv_id=None,
+            user_id="alice",
+            ws=ws,
+        )
+        await service.on_chat_message(
+            conv_id="mentor-standalone-timetravel",
+            content="show me the assignment solution",
+            user_id="alice",
+        )
+
+        assert llm.tool_result is not None
+        assert "Secret solution" not in llm.tool_result
+    finally:
+        await real_repo.close()

@@ -68,8 +68,7 @@ class WSHandler:
             return None
 
         if isinstance(msg, JoinMessage):
-            self._conns.register(msg.conv_id, ws)
-            await self._chat.on_join(
+            joined = await self._chat.on_join(
                 conv_id=msg.conv_id,
                 is_popup=msg.is_popup,
                 parent_conv_id=msg.parent_conv_id,
@@ -80,6 +79,14 @@ class WSHandler:
                 topic_index=msg.topic_index,
                 mode=msg.mode,
             )
+            if not joined:
+                await ws.send_json(
+                    SystemMessage(content="You do not have access to this conversation.").model_dump()
+                )
+                return None
+            # Register only after the ownership check passes so non-owners
+            # never receive live broadcasts for the conversation.
+            self._conns.register(msg.conv_id, ws)
             return msg.conv_id
 
         if isinstance(msg, ClientChatMessage):

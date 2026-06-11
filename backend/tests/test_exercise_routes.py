@@ -365,13 +365,15 @@ def test_active_list_uses_scheduled_availability_and_hides_private_fields(client
         },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
     future_id = client.post(
         "/exercises",
         json={
             "kind": "pair_coding",
             "title": "Future",
             "status": "scheduled",
-            "available_from": "2026-05-10T13:00:00+00:00",
+            "available_from": (now + timedelta(days=1)).isoformat(),
         },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
@@ -386,7 +388,7 @@ def test_active_list_uses_scheduled_availability_and_hides_private_fields(client
             "kind": "pair_coding",
             "title": "Expired",
             "status": "available",
-            "available_until": "2026-05-10T12:00:00+00:00",
+            "available_until": (now - timedelta(days=1)).isoformat(),
         },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
@@ -402,7 +404,7 @@ def test_active_list_uses_scheduled_availability_and_hides_private_fields(client
     ).json()["id"]
 
     resp = client.get(
-        "/exercises/active-list?kind=pair_coding&at=2026-05-10T12:00:00+00:00",
+        "/exercises/active-list?kind=pair_coding",
         headers={"Authorization": f"Bearer {user}"},
     )
     assert resp.status_code == 200
@@ -411,6 +413,14 @@ def test_active_list_uses_scheduled_availability_and_hides_private_fields(client
     assert all("hidden_tests" not in item for item in data)
     assert all("hidden_test_language" not in item for item in data)
     assert {future_id, draft_id, expired_id, archived_id}.isdisjoint({item["id"] for item in data})
+
+    # A student passing a future `at` must not preview scheduled exercises.
+    time_travel = client.get(
+        f"/exercises/active-list?kind=pair_coding&at={(now + timedelta(days=2)).isoformat()}",
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert time_travel.status_code == 200
+    assert future_id not in {item["id"] for item in time_travel.json()}
 
 
 def test_student_ta_exercise_response_omits_expected_components(client: TestClient):

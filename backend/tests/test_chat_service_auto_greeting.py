@@ -28,6 +28,10 @@ class FakeRepo:
         self._messages: dict[str, list[Message]] = {}
         self._has_mentor_messages: bool = False
 
+    async def get_session_owner(self, conv_id):
+        session = self._sessions.get(conv_id)
+        return session.user_id if session else None
+
     async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None):
         s = Session(conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id, created_at="t")
         self._sessions[conv_id] = s

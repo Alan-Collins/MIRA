@@ -453,6 +453,9 @@ def test_debug_visibility_returns_hidden_reasons_and_locked_solution(client: Tes
 
 
 def test_locked_assignment_solution_withheld_from_student_context(client: TestClient) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
     manager_headers = _manager_headers(client)
     user_headers = _user_headers(client)
     course = _create_course(client, manager_headers)
@@ -463,18 +466,18 @@ def test_locked_assignment_solution_withheld_from_student_context(client: TestCl
             "title": "Locked HW",
             "prompt_body": "Solve it",
             "solution_body": "Secret solution",
-            "release_at": "2026-05-09T12:00:00+00:00",
-            "solution_visible_from": "2026-05-12T12:00:00+00:00",
+            "release_at": (now - timedelta(days=2)).isoformat(),
+            "solution_visible_from": (now + timedelta(days=2)).isoformat(),
         },
         headers=manager_headers,
     )
 
     locked = client.get(
-        f"/courses/{course['slug']}/assignments/locked-hw/context?at=2026-05-10T12:00:00+00:00",
+        f"/courses/{course['slug']}/assignments/locked-hw/context",
         headers=user_headers,
     )
     debug = client.get(
-        f"/courses/{course['slug']}/assignments/locked-hw/debug?at=2026-05-10T12:00:00+00:00",
+        f"/courses/{course['slug']}/assignments/locked-hw/debug",
         headers=manager_headers,
     )
 
@@ -486,7 +489,73 @@ def test_locked_assignment_solution_withheld_from_student_context(client: TestCl
     assert debug.json()["solution_visible"] is False
 
 
+def test_student_cannot_time_travel_to_locked_solution(client: TestClient) -> None:
+    """A non-manager passing a future ``at`` must not unlock the solution."""
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    manager_headers = _manager_headers(client)
+    user_headers = _user_headers(client)
+    course = _create_course(client, manager_headers)
+    client.post(
+        f"/courses/{course['slug']}/assignments",
+        json={
+            "slug": "locked-hw",
+            "title": "Locked HW",
+            "prompt_body": "Solve it",
+            "solution_body": "Secret solution",
+            "release_at": (now - timedelta(days=2)).isoformat(),
+            "solution_visible_from": (now + timedelta(days=2)).isoformat(),
+        },
+        headers=manager_headers,
+    )
+
+    future = (now + timedelta(days=30)).isoformat()
+    resp = client.get(
+        f"/courses/{course['slug']}/assignments/locked-hw/context?at={future}",
+        headers=user_headers,
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["solution_body"] is None
+    assert resp.json()["solution_visible"] is False
+
+
+def test_manager_at_param_still_previews_future_solution(client: TestClient) -> None:
+    """Managers keep the ``at`` preview on the context route."""
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    manager_headers = _manager_headers(client)
+    course = _create_course(client, manager_headers)
+    client.post(
+        f"/courses/{course['slug']}/assignments",
+        json={
+            "slug": "locked-hw",
+            "title": "Locked HW",
+            "prompt_body": "Solve it",
+            "solution_body": "Secret solution",
+            "release_at": (now - timedelta(days=2)).isoformat(),
+            "solution_visible_from": (now + timedelta(days=2)).isoformat(),
+        },
+        headers=manager_headers,
+    )
+
+    future = (now + timedelta(days=30)).isoformat()
+    resp = client.get(
+        f"/courses/{course['slug']}/assignments/locked-hw/context?at={future}",
+        headers=manager_headers,
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["solution_visible"] is True
+    assert resp.json()["solution_body"] == "Secret solution"
+
+
 def test_assignment_context_includes_solution_after_visible_from(client: TestClient) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
     manager_headers = _manager_headers(client)
     user_headers = _user_headers(client)
     course = _create_course(client, manager_headers)
@@ -497,14 +566,14 @@ def test_assignment_context_includes_solution_after_visible_from(client: TestCli
             "title": "Released HW",
             "prompt_body": "Solve it",
             "solution_body": "Secret solution",
-            "release_at": "2026-05-09T12:00:00+00:00",
-            "solution_visible_from": "2026-05-10T12:00:00+00:00",
+            "release_at": (now - timedelta(days=2)).isoformat(),
+            "solution_visible_from": (now - timedelta(days=1)).isoformat(),
         },
         headers=manager_headers,
     )
 
     resp = client.get(
-        f"/courses/{course['slug']}/assignments/released-hw/context?at=2026-05-11T12:00:00+00:00",
+        f"/courses/{course['slug']}/assignments/released-hw/context",
         headers=user_headers,
     )
 

@@ -193,6 +193,167 @@ async def test_ownership_check_mentor_popup_blocked_on_foreign_parent():
 
 
 # ---------------------------------------------------------------------------
+# Unit tests: ownership enforcement in on_join
+# ---------------------------------------------------------------------------
+
+
+async def test_join_blocked_for_non_owner():
+    """on_join must not send history (and must return False) for a foreign conv_id."""
+    repo = FakeRepo()
+    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id="alice")
+    await repo.append_message("mentor-standalone-alice", "user", "private question")
+    svc = _make_service(repo)
+    ws = FakeWS()
+
+    joined = await svc.on_join(
+        conv_id="mentor-standalone-alice", is_popup=False, parent_conv_id=None,
+        user_id="bob", ws=ws,
+    )
+
+    assert joined is False
+    snapshot_types = [m.get("type") for m in ws.sent]
+    assert "history_snapshot" not in snapshot_types, "history must not leak to non-owner"
+
+
+async def test_join_allowed_for_owner():
+    repo = FakeRepo()
+    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id="alice")
+    await repo.append_message("mentor-standalone-alice", "user", "hello")
+    svc = _make_service(repo)
+    ws = FakeWS()
+
+    joined = await svc.on_join(
+        conv_id="mentor-standalone-alice", is_popup=False, parent_conv_id=None,
+        user_id="alice", ws=ws,
+    )
+
+    assert joined is True
+    assert any(m.get("type") == "history_snapshot" for m in ws.sent)
+
+
+async def test_join_allowed_for_unowned_legacy_session():
+    """Sessions without a recorded owner stay joinable (legacy/test paths)."""
+    repo = FakeRepo()
+    repo.seed_session("pair-legacy", "pair_coder", user_id=None)
+    await repo.append_message("pair-legacy", "user", "hi")
+    svc = _make_service(repo)
+    ws = FakeWS()
+
+    joined = await svc.on_join(
+        conv_id="pair-legacy", is_popup=False, parent_conv_id=None,
+        user_id="bob", ws=ws,
+    )
+
+    assert joined is True
+
+
+async def test_join_new_session_succeeds_and_records_owner():
+    repo = FakeRepo()
+    svc = _make_service(repo)
+    ws = FakeWS()
+
+    joined = await svc.on_join(
+        conv_id="pair-fresh", is_popup=False, parent_conv_id=None,
+        user_id="alice", ws=ws,
+    )
+
+    assert joined is True
+    assert await repo.get_session_owner("pair-fresh") == "alice"
+
+
+async def test_join_popup_blocked_for_foreign_parent():
+    """Joining a popup whose parent belongs to another user must be rejected."""
+    repo = FakeRepo()
+    repo.seed_session("office_hours-alice", "student", user_id="alice")
+    svc = _make_service(repo)
+    ws = FakeWS()
+
+    joined = await svc.on_join(
+        conv_id="mentor-bobpopup", is_popup=True, parent_conv_id="office_hours-alice",
+        user_id="bob", ws=ws,
+    )
+
+    assert joined is False
+    assert not any(m.get("type") == "history_snapshot" for m in ws.sent)
+
+
+async def test_handler_join_does_not_register_socket_for_non_owner():
+    """The WS handler must not register the socket (no live broadcasts) on a failed join."""
+    from mira.ws.handler import WSHandler
+
+    repo = FakeRepo()
+    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id="alice")
+    svc = _make_service(repo)
+    conns = ConnectionManager()
+    handler = WSHandler(chat_service=svc, conn_manager=conns)
+    ws = FakeWS()
+
+    result = await handler.dispatch(
+        ws,
+        {"type": "join", "conv_id": "mentor-standalone-alice"},
+        user_id="bob",
+    )
+
+    assert result is None, "dispatch must not report the conv as joined"
+    assert conns.connections("mentor-standalone-alice") == set()
+    assert any(m.get("type") == "system" for m in ws.sent), "user should see an access notice"
+
+
+async def test_handler_join_registers_socket_for_owner():
+    from mira.ws.handler import WSHandler
+
+    repo = FakeRepo()
+    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id="alice")
+    await repo.append_message("mentor-standalone-alice", "user", "hi")
+    svc = _make_service(repo)
+    conns = ConnectionManager()
+    handler = WSHandler(chat_service=svc, conn_manager=conns)
+    ws = FakeWS()
+
+    result = await handler.dispatch(
+        ws,
+        {"type": "join", "conv_id": "mentor-standalone-alice"},
+        user_id="alice",
+    )
+
+    assert result == "mentor-standalone-alice"
+    assert ws in conns.connections("mentor-standalone-alice")
+
+
+# ---------------------------------------------------------------------------
+# Unit test: preferred name uses the numeric user id (not int(username))
+# ---------------------------------------------------------------------------
+
+
+class FakeUserRepo:
+    def __init__(self) -> None:
+        self.calls: list[int] = []
+
+    async def get_preferred_name(self, user_id: int) -> str | None:
+        self.calls.append(user_id)
+        return "Ali" if user_id == 7 else None
+
+
+async def test_mentor_join_fetches_preferred_name_with_numeric_user_id():
+    """Non-numeric usernames must not break preferred-name loading on join."""
+    repo = FakeRepo()
+    repo.seed_session("mentor-standalone-x", "mentor_standalone", user_id="alice")
+    await repo.append_message("mentor-standalone-x", "user", "hi")
+    svc = _make_service(repo)
+    user_repo = FakeUserRepo()
+    svc._user_repo = user_repo
+    ws = FakeWS()
+
+    await svc.on_join(
+        conv_id="mentor-standalone-x", is_popup=False, parent_conv_id=None,
+        user_id="alice", numeric_user_id=7, ws=ws,
+    )
+
+    assert user_repo.calls == [7], "lookup must use the numeric DB id, not int(username)"
+    assert svc._session_preferred_name["mentor-standalone-x"] == "Ali"
+
+
+# ---------------------------------------------------------------------------
 # Unit test: SqliteRepository.get_session_owner
 # ---------------------------------------------------------------------------
 

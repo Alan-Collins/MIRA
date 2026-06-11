@@ -547,6 +547,7 @@ async def test_known_preferred_name_injected_into_system_prompt() -> None:
         is_popup=False,
         parent_conv_id=None,
         user_id="5",
+        numeric_user_id=5,
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-named", content="hello")
