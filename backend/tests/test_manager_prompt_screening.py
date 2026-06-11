@@ -278,7 +278,7 @@ async def test_screen_exercise_content_no_prompt() -> None:
 
 
 async def test_screen_fails_open() -> None:
-    """When the screening LLM raises, the function fails open (returns True)."""
+    """When the screening LLM raises, the function fails open (returns True) by default."""
     from mira.exercise.service import screen_exercise_content
 
     class BrokenLLM:
@@ -287,6 +287,38 @@ async def test_screen_fails_open() -> None:
 
     is_safe, reason = await screen_exercise_content(BrokenLLM(), PromptLoader(PROMPTS_DIR), "Some content.")
     assert is_safe is True
+
+
+async def test_screen_fails_closed_when_requested() -> None:
+    """fail_open=False (student-reachable paths) must block on screener errors."""
+    from mira.exercise.service import screen_exercise_content
+
+    class BrokenLLM:
+        async def complete(self, **kwargs):
+            raise RuntimeError("API down")
+
+    is_safe, reason = await screen_exercise_content(
+        BrokenLLM(), PromptLoader(PROMPTS_DIR), "Some content.", fail_open=False
+    )
+    assert is_safe is False
+    assert reason
+
+
+async def test_screen_does_not_pass_system_none_to_llm() -> None:
+    """The screener call must not forward system=None (rejected by the API)."""
+    from mira.exercise.service import screen_exercise_content
+
+    captured: dict = {}
+
+    class CapturingLLM:
+        async def complete(self, **kwargs):
+            captured.update(kwargs)
+            return json.dumps({"is_safe": True, "reason": ""})
+
+    await screen_exercise_content(CapturingLLM(), PromptLoader(PROMPTS_DIR), "Normal content.")
+    assert captured.get("system", "absent") in ("absent", None) or isinstance(captured["system"], str)
+    # The implementation must not rely on system=None reaching the API layer:
+    assert "system" not in captured or captured["system"] is not None
 
 
 # ---------------------------------------------------------------------------
@@ -433,8 +465,8 @@ async def test_create_exercise_tool_safe_saves() -> None:
     assert len(exercise_repo.created) == 1
 
 
-async def test_create_exercise_tool_screen_fails_open() -> None:
-    """When screening raises, the exercise is still saved (fail open)."""
+async def test_create_exercise_tool_screen_failure_blocks_save() -> None:
+    """The student-reachable create_exercise tool fails closed on screener errors."""
     exercise_repo = FakeExerciseRepo()
 
     class BrokenScreenLLM:
@@ -466,5 +498,7 @@ async def test_create_exercise_tool_screen_fails_open() -> None:
     )
     await service.on_chat_message(conv_id=conv_id, content="make me an exercise", user_id="42")
 
-    # Fail open: exercise is saved despite screening error
-    assert len(exercise_repo.created) == 1
+    # Fail closed: a student-reachable path must not save when screening errors.
+    assert len(exercise_repo.created) == 0
+    assert llm.tool_result is not None
+    assert "error" in llm.tool_result.lower()

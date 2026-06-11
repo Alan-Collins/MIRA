@@ -286,3 +286,17 @@ async def test_complete_logs_anthropic_status_error_context(client, caplog):
     assert "user_id=42" in message
     assert "cache=True" in message
     assert "messages=1" in message
+
+
+async def test_complete_omits_system_when_none(client):
+    """system=None must be omitted entirely — the API rejects a null system."""
+    svc, mock_api = client
+    mock_api.messages.create.return_value = _make_mock_response('{"is_safe": true}')
+
+    await svc.complete(
+        system=None,
+        messages=[{"role": "user", "content": "screen this"}],
+    )
+
+    call_kwargs = mock_api.messages.create.call_args.kwargs
+    assert "system" not in call_kwargs

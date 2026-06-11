@@ -39,7 +39,7 @@ def _messages_char_count(messages: list[dict]) -> int:
     return sum(_content_char_count(message.get("content")) for message in messages)
 
 
-def _system_char_count(system: str | list[dict]) -> int:
+def _system_char_count(system: str | list[dict] | None) -> int:
     return _content_char_count(system)
 
 
@@ -95,7 +95,7 @@ class AnthropicClient:
         operation: str,
         model: str,
         max_tokens: int,
-        system: str | list[dict],
+        system: str | list[dict] | None,
         messages: list[dict],
         output_config: dict | None,
         cache: bool,
@@ -200,7 +200,7 @@ class AnthropicClient:
     async def complete(
         self,
         *,
-        system: str | list[dict],
+        system: str | list[dict] | None,
         messages: list[dict[str, str]],
         output_config: dict | None = None,
         model: str | None = None,
@@ -217,17 +217,20 @@ class AnthropicClient:
             kwargs["output_config"] = output_config
         if cache:
             kwargs["cache_control"] = {"type": "ephemeral"}
+        # The API rejects an explicit null system; omit the field instead.
+        if system is not None:
+            kwargs["system"] = system
 
         resolved_model = model or self._model
         resolved_max_tokens = max_tokens or self._max_tokens
+        params: dict = {
+            "model": resolved_model,
+            "max_tokens": resolved_max_tokens,
+            "messages": messages,
+            **kwargs,
+        }
         try:
-            response = await self._client.messages.create(
-                model=resolved_model,
-                max_tokens=resolved_max_tokens,
-                system=system,
-                messages=messages,
-                **kwargs,
-            )
+            response = await self._client.messages.create(**params)
         except APIError as exc:
             self._log_api_error(
                 exc,

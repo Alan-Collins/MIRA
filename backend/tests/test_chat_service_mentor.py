@@ -240,7 +240,11 @@ async def test_mentor_standalone_forwards_manager_prompt() -> None:
 
     class FakeLLMWithManagerPrompt:
         def __init__(self):
-            self.complete = AsyncMock(return_value="done")
+            # complete() serves the content screener; it must return a safe
+            # verdict because the student-reachable path now fails closed.
+            self.complete = AsyncMock(
+                return_value='{"is_safe": true, "reason": ""}'
+            )
 
         async def complete_with_tools(self, *, system, messages, tools, tool_executor,
                                        model=None, max_tokens=None, cache=False, **kwargs):

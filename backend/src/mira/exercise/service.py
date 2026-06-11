@@ -32,18 +32,22 @@ async def screen_exercise_content(
     llm_client: Any,
     loader: "PromptLoader",
     manager_prompt: str | None,
+    *,
+    fail_open: bool = True,
 ) -> tuple[bool, str]:
     """Screen manager_prompt for prompt injection. Returns (is_safe, reason).
 
-    Fails open: if the screening call raises, returns (True, "") so a broken
-    screener does not block legitimate exercise saves.
+    ``fail_open=True`` (manager HTTP paths): a broken screener does not block
+    legitimate exercise saves. Student-reachable paths (the mentor
+    ``create_exercise`` tool) must pass ``fail_open=False`` so a screener
+    outage cannot be used to slip injected instructions past the check.
     """
     if not manager_prompt:
         return True, ""
     try:
         prompt = loader.render("screen_manager_prompt", manager_prompt=manager_prompt)
         response = await llm_client.complete(
-            system=None,
+            system="You are a security screening assistant.",
             messages=[{"role": "user", "content": prompt}],
             output_config=_SCREEN_OUTPUT_CONFIG,
             model="claude-haiku-4-5-20251001",
@@ -56,5 +60,8 @@ async def screen_exercise_content(
             return False, reason
         return True, ""
     except Exception as exc:
-        logger.error("exercise screening failed (allowing save): %s", exc)
-        return True, ""
+        if fail_open:
+            logger.error("exercise screening failed (allowing save): %s", exc)
+            return True, ""
+        logger.error("exercise screening failed (blocking save): %s", exc)
+        return False, "content screening is temporarily unavailable"
