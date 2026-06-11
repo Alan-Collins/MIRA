@@ -430,3 +430,18 @@ def test_create_conversation_broken_code_kind(client: TestClient):
     )
     assert resp.status_code == 200
     assert resp.json()["conv_id"].startswith("broken-code-")
+
+
+def test_update_broken_code_cannot_blank_required_fields(client: TestClient):
+    token = _manager_token(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    ex_id = client.post("/exercises", json=_BROKEN_PAYLOAD, headers=headers).json()["id"]
+
+    resp = client.put(f"/exercises/{ex_id}", json={"starter_code": ""}, headers=headers)
+    assert resp.status_code == 422
+
+    resp = client.put(f"/exercises/{ex_id}", json={"hidden_tests": "  "}, headers=headers)
+    assert resp.status_code == 422
+
+    resp = client.put(f"/exercises/{ex_id}", json={"title": "Renamed"}, headers=headers)
+    assert resp.status_code == 200

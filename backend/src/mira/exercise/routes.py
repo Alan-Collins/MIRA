@@ -760,6 +760,17 @@ async def update_exercise(
     if existing is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
     next_kind = fields.get("kind", existing.kind)
+    if existing.kind == "broken_code":
+        if "starter_code" in fields and not (fields["starter_code"] or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail="Broken-code exercises require starter_code (the buggy program).",
+            )
+        if "hidden_tests" in fields and not (fields["hidden_tests"] or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail="Broken-code exercises require hidden_tests asserting the expected behavior.",
+            )
     next_title = fields.get("title")
     if next_title is not None and await repo.title_exists_for_kind(
         kind=next_kind, title=next_title, exclude_id=exercise_id
