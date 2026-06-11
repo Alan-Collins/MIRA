@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any
 
 from pydantic import ValidationError
 
 from ..orchestration.chat_service import ChatService
+from ..tasks import spawn
 from ..personas.registry import kind_for_conv_id
 from .connection_manager import ConnectionManager
 from .protocol import (
@@ -100,7 +100,7 @@ class WSHandler:
 
         if isinstance(msg, ChatCleared):
             summarizer = ws.app.state.summarizer
-            asyncio.create_task(
+            spawn(
                 self._chat.maybe_run_pipeline(
                     msg.conv_id, user_id, summarizer,
                     numeric_user_id=numeric_user_id,
@@ -128,7 +128,7 @@ class WSHandler:
 
         if isinstance(msg, ArchiveSession):
             summarizer = ws.app.state.summarizer
-            asyncio.create_task(
+            spawn(
                 self._chat.maybe_run_pipeline(
                     msg.conv_id, user_id, summarizer,
                     numeric_user_id=numeric_user_id,
@@ -139,7 +139,7 @@ class WSHandler:
 
         if isinstance(msg, EndSession):
             summarizer = ws.app.state.summarizer
-            asyncio.create_task(
+            spawn(
                 self._chat.maybe_run_pipeline(
                     msg.conv_id, user_id, summarizer,
                     numeric_user_id=numeric_user_id,

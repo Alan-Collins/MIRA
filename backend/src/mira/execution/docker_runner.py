@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 import docker
 import docker.errors
 
+from ..tasks import spawn
 from .types import RunResult
 
 logger = logging.getLogger(__name__)
@@ -156,7 +157,7 @@ class DockerCodeRunner:
             return RunResult(stdout="", stderr=str(exc), exit_code=1)
 
         if self._started:
-            asyncio.create_task(self._add_to_pool())
+            spawn(self._add_to_pool())
 
         interpreter = _INTERPRETER[language]
         script_name = f"script{_SUFFIX[language]}"

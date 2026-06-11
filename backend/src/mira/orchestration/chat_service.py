@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import asdict
 from datetime import datetime, timezone
 import json
@@ -18,6 +17,7 @@ if TYPE_CHECKING:
 from pydantic import BaseModel
 
 from ..execution.base import CodeRunner
+from ..tasks import spawn
 from ..course.active_assignment_policies import render_active_assignment_block
 from ..course.objective_extraction_service import (
     ObjectiveExtractionAlreadyRunning,
@@ -893,15 +893,15 @@ class ChatService:
         await ws.send_json(snapshot.model_dump())
 
         if kind == "student" and not stored:
-            asyncio.create_task(self._send_auto_greeting(conv_id))
+            spawn(self._send_auto_greeting(conv_id))
 
         if kind == "pair_coder" and not stored:
-            asyncio.create_task(self._send_auto_pair_greeting(conv_id))
+            spawn(self._send_auto_pair_greeting(conv_id))
 
         if kind == "mentor_standalone" and not stored and user_id:
             has_history = await self._repo.has_any_mentor_messages(user_id)
             if not has_history:
-                asyncio.create_task(self._send_auto_mentor_greeting(conv_id))
+                spawn(self._send_auto_mentor_greeting(conv_id))
 
         if kind == "pair_coder":
             exercise = self._session_exercise.get(conv_id)
@@ -1034,7 +1034,7 @@ class ChatService:
         # Periodic incremental summarisation: maybe_run_pipeline's own
         # watermark + threshold check decides whether to actually fire.
         if self._summarizer is not None and user_id:
-            asyncio.create_task(
+            spawn(
                 self.maybe_run_pipeline(
                     conv_id, user_id, self._summarizer,
                     numeric_user_id=numeric_user_id,
@@ -1661,7 +1661,7 @@ class ChatService:
             # Fire auto-title after the very first exchange (1 user + 1 assistant message).
             all_messages = await self._repo.list_messages(conv_id)
             if len(all_messages) == 2:
-                asyncio.create_task(
+                spawn(
                     self._generate_auto_title(
                         conv_id, all_messages, numeric_user_id=numeric_user_id
                     )
