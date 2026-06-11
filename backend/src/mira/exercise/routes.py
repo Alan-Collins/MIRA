@@ -318,8 +318,14 @@ class StudentExerciseResponse(BaseModel):
             available_from=ex.available_from,
             available_until=ex.available_until,
             archived_at=ex.archived_at,
-            objective_references=[] if ex.kind == "ta_office_hours" else _references_from_exercise(ex),
-            completion_criteria=None if ex.kind == "ta_office_hours" else ex.completion_criteria,
+            objective_references=(
+                [] if ex.kind in ("ta_office_hours", "broken_code")
+                else _references_from_exercise(ex)
+            ),
+            completion_criteria=(
+                None if ex.kind in ("ta_office_hours", "broken_code")
+                else ex.completion_criteria
+            ),
         )
 
 
@@ -654,6 +660,17 @@ async def create_exercise(
             status_code=422,
             detail=f"Exercise prompt was flagged as potentially unsafe: {reason}. Please rephrase.",
         )
+    if body.kind == "broken_code":
+        if not (body.starter_code or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail="Broken-code exercises require starter_code (the buggy program).",
+            )
+        if not (body.hidden_tests or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail="Broken-code exercises require hidden_tests asserting the expected behavior.",
+            )
     topics = body.topics
     ta_topics_json = "[]"
     persona_names = _assign_persona_names(body.topics)

@@ -1,0 +1,432 @@
+"""Broken-code exercise type: registry, routes, chat branch, pipeline eligibility.
+
+Students get buggy starter code plus a goal description. They must submit a
+structured diagnosis ([DIAGNOSIS] chat block: intent / bug / fix plan) before
+editing; the AI coach withholds confirmation until then and uses private
+hidden tests as ground truth.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+
+from fastapi.testclient import TestClient
+
+from mira.orchestration.chat_service import ChatService
+from mira.personas.prompt_loader import PromptLoader
+from mira.personas.registry import build_default_registry, kind_for_conv_id
+from mira.storage.base import Message, Session
+from mira.storage.exercise_repository import Exercise
+from mira.ws.connection_manager import ConnectionManager
+
+PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+
+
+def _broken_exercise(**overrides) -> Exercise:
+    defaults = dict(
+        id=11,
+        kind="broken_code",
+        title="Off By One",
+        description="sum_to(n) should return the sum of 1..n inclusive.",
+        manager_prompt="The planted bug: range(n) excludes n. Expected fix: range(1, n + 1).",
+        topics=None,
+        created_at="2024-01-01T00:00:00",
+        updated_at="2024-01-01T00:00:00",
+        starter_code="def sum_to(n):\n    return sum(range(n))\n",
+        starter_code_language="python",
+        hidden_tests="assert sum_to(3) == 6\nassert sum_to(1) == 1",
+    )
+    defaults.update(overrides)
+    return Exercise(**defaults)
+
+
+# ---------------------------------------------------------------------------
+# Registry / conv-id routing
+# ---------------------------------------------------------------------------
+
+
+def test_kind_for_conv_id_routes_broken_code():
+    assert kind_for_conv_id("broken-code-abc123") == "broken_code"
+
+
+def test_registry_resolves_broken_code_persona():
+    registry = build_default_registry()
+    persona = registry.resolve("broken-code-abc123")
+    assert persona.prompt_template == "broken_code_persona"
+
+
+def test_broken_code_prompt_template_exists_and_covers_protocol():
+    text = (PROMPTS_DIR / "broken_code_persona.md").read_text(encoding="utf-8")
+    assert "[DIAGNOSIS]" in text
+    for placeholder in ("{exercise_description}", "{starter_code}", "{manager_prompt}", "{language}"):
+        assert placeholder in text, f"missing placeholder {placeholder}"
+
+
+# ---------------------------------------------------------------------------
+# ChatService fakes
+# ---------------------------------------------------------------------------
+
+
+class FakeRepo:
+    def __init__(self) -> None:
+        self._sessions: dict[str, Session] = {}
+        self._messages: dict[str, list[Message]] = {}
+        self._snapshots: dict[str, tuple[str, str]] = {}
+
+    async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None):
+        if conv_id not in self._sessions:
+            self._sessions[conv_id] = Session(
+                conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id,
+                user_id=user_id, created_at="t",
+            )
+        return self._sessions[conv_id]
+
+    async def get_session(self, conv_id):
+        return self._sessions.get(conv_id)
+
+    async def get_session_owner(self, conv_id):
+        session = self._sessions.get(conv_id)
+        return session.user_id if session else None
+
+    async def list_messages(self, conv_id):
+        return list(self._messages.get(conv_id, []))
+
+    async def append_message(self, conv_id, role, content, hidden=False):
+        m = Message(id=len(self._messages.get(conv_id, [])) + 1, role=role,
+                    content=content, ts="t", hidden=hidden)
+        self._messages.setdefault(conv_id, []).append(m)
+        return m
+
+    async def append_message_if_absent(self, conv_id, role, content, hidden=False):
+        if self._messages.get(conv_id):
+            return None
+        return await self.append_message(conv_id, role, content, hidden=hidden)
+
+    async def save_code_snapshot(self, conv_id, language, content):
+        self._snapshots[conv_id] = (language, content)
+
+    async def get_code_snapshot(self, conv_id):
+        return self._snapshots.get(conv_id)
+
+    async def set_session_exercise(self, conv_id, exercise_id): pass
+    async def archive_session(self, conv_id, reason): pass
+    async def clear_messages(self, conv_id): pass
+    async def list_conversations(self, kind, user_id): return []
+    async def set_conversation_title(self, conv_id, title): pass
+    async def has_any_mentor_messages(self, user_id): return False
+
+
+class FakeExerciseRepo:
+    def __init__(self, exercise: Exercise) -> None:
+        self._exercise = exercise
+
+    async def get(self, exercise_id):
+        return self._exercise if exercise_id == self._exercise.id else None
+
+
+class FakeRunner:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    async def run(self, script, language, args=""):
+        from mira.execution.types import RunResult
+        self.calls.append((script, language))
+        return RunResult(stdout="ok", stderr="", exit_code=0)
+
+
+class FakeWS:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
+    async def send_json(self, data: dict[str, Any]) -> None:
+        self.sent.append(data)
+
+
+class RecordingWS(FakeWS):
+    pass
+
+
+def _make_service(exercise: Exercise, llm=None):
+    repo = FakeRepo()
+    if llm is None:
+        llm = AsyncMock()
+        llm.complete = AsyncMock(return_value="Welcome — read the code first.")
+        llm.complete_with_tools = AsyncMock(return_value="Interesting diagnosis — what does range(n) produce?")
+    conns = ConnectionManager()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conns,
+        exercise_repo=FakeExerciseRepo(exercise),
+        evidence_repo=AsyncMock(),
+    )
+    return service, repo, conns, llm
+
+
+async def _drain_background_tasks():
+    for _ in range(50):
+        await asyncio.sleep(0)
+
+
+# ---------------------------------------------------------------------------
+# on_join: starter (buggy) code sent to the editor
+# ---------------------------------------------------------------------------
+
+
+async def test_on_join_sends_buggy_starter_code():
+    exercise = _broken_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    ws = FakeWS()
+    # Seed history so the auto-greeting does not fire in this test.
+    await repo.ensure_session("broken-code-j", "broken_code", user_id="alice")
+    await repo.append_message("broken-code-j", "user", "hi")
+
+    await service.on_join(
+        conv_id="broken-code-j", is_popup=False, parent_conv_id=None,
+        user_id="alice", ws=ws, exercise_id=exercise.id,
+    )
+
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert code_updates, f"expected starter code update, got {ws.sent}"
+    assert "sum(range(n))" in code_updates[0]["content"]
+    assert code_updates[0]["language"] == "python"
+
+
+# ---------------------------------------------------------------------------
+# Chat turn: system prompt content, hidden-test tool, plain-text reply
+# ---------------------------------------------------------------------------
+
+
+async def test_chat_turn_uses_broken_code_persona_with_hidden_test_tool():
+    exercise = _broken_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    ws = FakeWS()
+    conns.register("broken-code-c", ws)
+    await repo.ensure_session("broken-code-c", "broken_code", user_id="alice")
+    await repo.append_message("broken-code-c", "user", "seed")
+    await service.on_join(
+        conv_id="broken-code-c", is_popup=False, parent_conv_id=None,
+        user_id="alice", ws=ws, exercise_id=exercise.id,
+    )
+
+    await service.on_chat_message(
+        conv_id="broken-code-c",
+        content="[DIAGNOSIS]\nIntended: sum 1..n\nBug: range(n) stops at n-1\nFix: range(1, n+1)",
+        user_id="alice",
+    )
+
+    assert llm.complete_with_tools.await_count == 1
+    kwargs = llm.complete_with_tools.call_args.kwargs
+    system = kwargs["system"]
+    assert "sum(range(n))" in system, "buggy code must be in the persona prompt"
+    assert "sum_to(n) should return" in system
+    assert "range(1, n + 1)" in system, "manager bug notes must be available to the coach"
+    tool_names = [t["name"] for t in kwargs["tools"]]
+    assert tool_names == ["run_hidden_tests"]
+
+    chat_frames = [m for m in ws.sent if m.get("type") == "chat_message"]
+    assert chat_frames, "reply must be broadcast"
+    assert chat_frames[-1]["sender"] == "Debugging Coach"
+
+
+async def test_chat_turn_without_hidden_tests_uses_plain_complete():
+    exercise = _broken_exercise(hidden_tests=None)
+    service, repo, conns, llm = _make_service(exercise)
+    ws = FakeWS()
+    conns.register("broken-code-p", ws)
+    await repo.ensure_session("broken-code-p", "broken_code", user_id="alice")
+    await repo.append_message("broken-code-p", "user", "seed")
+    await service.on_join(
+        conv_id="broken-code-p", is_popup=False, parent_conv_id=None,
+        user_id="alice", ws=ws, exercise_id=exercise.id,
+    )
+
+    await service.on_chat_message(conv_id="broken-code-p", content="what now?", user_id="alice")
+
+    assert llm.complete.await_count >= 1
+    assert llm.complete_with_tools.await_count == 0
+
+
+async def test_auto_greeting_fires_for_fresh_broken_code_session():
+    exercise = _broken_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    ws = FakeWS()
+    conns.register("broken-code-g", ws)
+
+    await service.on_join(
+        conv_id="broken-code-g", is_popup=False, parent_conv_id=None,
+        user_id="alice", ws=ws, exercise_id=exercise.id,
+    )
+    await _drain_background_tasks()
+
+    assert llm.complete.await_count == 1, "fresh session must trigger the coach greeting"
+    stored = await repo.list_messages("broken-code-g")
+    assert any(m.hidden for m in stored), "greeting seed turn must be hidden"
+
+
+# ---------------------------------------------------------------------------
+# run_code gate: allowed for broken_code conversations
+# ---------------------------------------------------------------------------
+
+
+async def test_run_code_allowed_for_broken_code():
+    from mira.ws.handler import WSHandler
+
+    exercise = _broken_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    handler = WSHandler(chat_service=service, conn_manager=conns)
+    ws = FakeWS()
+    await repo.ensure_session("broken-code-r", "broken_code", user_id="alice")
+
+    await handler.dispatch(
+        ws,
+        {
+            "type": "run_code",
+            "conv_id": "broken-code-r",
+            "code": {"language": "python", "content": "print(1)", "args": ""},
+        },
+        user_id="alice",
+    )
+
+    assert service._runner.calls, "broken_code sessions must be able to run code"
+
+
+# ---------------------------------------------------------------------------
+# Pipeline eligibility
+# ---------------------------------------------------------------------------
+
+
+async def test_maybe_run_pipeline_accepts_broken_code(tmp_path):
+    from mira.storage.sqlite import SqliteRepository
+
+    repo = SqliteRepository(tmp_path / "bc.sqlite")
+    await repo.connect()
+    try:
+        conv_id = "broken-code-pipe"
+        await repo.ensure_session(conv_id, kind="broken_code", user_id="alice")
+        for i in range(3):
+            await repo.append_message(conv_id, "user", f"u{i}")
+            await repo.append_message(conv_id, "assistant", f"a{i}")
+        service = ChatService(
+            repo=repo,
+            llm=AsyncMock(),
+            runner=FakeRunner(),
+            prompt_loader=PromptLoader(PROMPTS_DIR),
+            personas=build_default_registry(),
+            conn_manager=ConnectionManager(),
+        )
+
+        calls: list[str] = []
+
+        class Summ:
+            async def run_pipeline(self, conv_id, user_id, persona_name, messages, *,
+                                   numeric_user_id=None, prior_events=None):
+                calls.append(persona_name)
+
+        await service.maybe_run_pipeline(conv_id, "alice", Summ())
+        assert calls == ["broken_code"]
+    finally:
+        await repo.close()
+
+
+def test_summarizer_has_broken_code_scenario():
+    from mira.summarization.summarizer import (
+        _ELIGIBLE_MANAGER_ANALYTICS_KINDS,
+        _SCENARIO_DESCRIPTIONS,
+    )
+
+    assert "broken_code" in _SCENARIO_DESCRIPTIONS
+    assert "broken_code" in _ELIGIBLE_MANAGER_ANALYTICS_KINDS
+
+
+# ---------------------------------------------------------------------------
+# HTTP routes
+# ---------------------------------------------------------------------------
+
+
+def _manager_token(client: TestClient) -> str:
+    resp = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"})
+    return resp.json()["token"]
+
+
+def _user_token(client: TestClient, username: str = "bcstudent") -> str:
+    mgr = _manager_token(client)
+    client.post(
+        "/users",
+        json={"username": username, "password": "securepass12345", "role": "user"},
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    return client.post(
+        "/auth/login", json={"username": username, "password": "securepass12345"}
+    ).json()["token"]
+
+
+_BROKEN_PAYLOAD = {
+    "kind": "broken_code",
+    "status": "available",
+    "title": "Off By One",
+    "description": "sum_to(n) should return the sum of 1..n.",
+    "manager_prompt": "Planted bug: range(n).",
+    "starter_code": "def sum_to(n):\n    return sum(range(n))\n",
+    "starter_code_language": "python",
+    "hidden_tests": "assert sum_to(3) == 6",
+    "completion_criteria": "Correct diagnosis of the exclusive range bound.",
+}
+
+
+def test_create_broken_code_requires_starter_code_and_hidden_tests(client: TestClient):
+    token = _manager_token(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    missing_code = {**_BROKEN_PAYLOAD, "starter_code": None}
+    resp = client.post("/exercises", json=missing_code, headers=headers)
+    assert resp.status_code == 422
+
+    missing_tests = {**_BROKEN_PAYLOAD, "hidden_tests": None, "title": "Other"}
+    resp = client.post("/exercises", json=missing_tests, headers=headers)
+    assert resp.status_code == 422
+
+
+def test_create_broken_code_succeeds_with_required_fields(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises", json=_BROKEN_PAYLOAD,
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["kind"] == "broken_code"
+
+
+def test_student_view_hides_diagnosis_rubric_fields(client: TestClient):
+    mgr = _manager_token(client)
+    client.post("/exercises", json=_BROKEN_PAYLOAD, headers={"Authorization": f"Bearer {mgr}"})
+    user = _user_token(client)
+
+    resp = client.get(
+        "/exercises/active-list?kind=broken_code",
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 200
+    item = resp.json()[0]
+    assert "hidden_tests" not in item
+    assert "manager_prompt" not in item
+    assert item["completion_criteria"] is None
+    assert item["objective_references"] == []
+    assert "sum(range(n))" in item["starter_code"], "students must see the buggy code"
+
+
+def test_create_conversation_broken_code_kind(client: TestClient):
+    user = _user_token(client, "bcconv")
+    resp = client.post(
+        "/conversations",
+        json={"kind": "broken_code"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["conv_id"].startswith("broken-code-")

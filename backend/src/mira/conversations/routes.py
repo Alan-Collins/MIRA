@@ -17,6 +17,7 @@ router = APIRouter(prefix="/conversations")
 _KIND_MAP: dict[str, tuple[str, str]] = {
     "ta_office_hours": ("student", "office_hours"),
     "pair_coding": ("pair_coder", "pair"),
+    "broken_code": ("broken_code", "broken-code"),
     "mentor_standalone": ("mentor_standalone", "mentor-standalone"),
     "mentor": ("mentor", "mentor"),
     "manager_assistant": ("manager_assistant", "manager-assistant"),
@@ -27,6 +28,7 @@ class CreateConversationRequest(BaseModel):
     kind: Literal[
         "ta_office_hours",
         "pair_coding",
+        "broken_code",
         "mentor_standalone",
         "mentor",
         "manager_assistant",

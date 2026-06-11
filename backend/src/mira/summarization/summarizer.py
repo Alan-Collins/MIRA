@@ -41,7 +41,7 @@ LEARNING_EVIDENCE_PIPELINE_NAME = "learning_evidence_extraction"
 _USER_TURN = "Generate the profile now."
 
 # Popup ("mentor") deliberately excluded — see .scratch/in_progress/pedagogical_model.md
-_ELIGIBLE_MANAGER_ANALYTICS_KINDS = {"student", "pair_coder", "mentor_standalone"}
+_ELIGIBLE_MANAGER_ANALYTICS_KINDS = {"student", "pair_coder", "mentor_standalone", "broken_code"}
 
 _SCENARIO_DESCRIPTIONS: dict[str, str] = {
     "student": (
@@ -61,6 +61,15 @@ _SCENARIO_DESCRIPTIONS: dict[str, str] = {
         "The AI PERSONA is a genuine academic mentor — not playing a pedagogical "
         "role and not introducing deliberate errors. "
         "There are no PERSONA_ERRORs in mentor sessions."
+    ),
+    "broken_code": (
+        "The HUMAN USER is a student diagnosing and fixing a deliberately planted "
+        "bug. The AI PERSONA is a debugging coach that knows the answer key but "
+        "never reveals it; persona hints are not USER evidence. The [DIAGNOSIS] "
+        "message is the student's own structured claim about intent, fault, and "
+        "fix — treat its correctness (against the exercise notes) as primary "
+        "evidence. Hidden-test passes are functional signals only; a sound "
+        "diagnosis in the student's words is required for mastery."
     ),
     "mentor": (
         "The HUMAN USER is a student mid-exercise who paused to ask the AI PERSONA "
