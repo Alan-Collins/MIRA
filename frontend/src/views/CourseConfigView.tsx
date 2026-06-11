@@ -504,9 +504,30 @@ export function CourseConfigView() {
   const [pendingExtractionRerun, setPendingExtractionRerun] =
     useState<{ module: CourseModule; existingCount: number } | null>(null);
   const [runningExtractionModule, setRunningExtractionModule] = useState<CourseModule | null>(null);
+  const [indexingModuleIds, setIndexingModuleIds] = useState<Set<number>>(() => new Set());
+  const indexingModuleIdsRef = useRef<Set<number>>(new Set());
+  const [runningIndexingModule, setRunningIndexingModule] = useState<CourseModule | null>(null);
 
   const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
   const [pendingDeleteCounts, setPendingDeleteCounts] = useState<Record<string, number> | null>(null);
+
+  const [pendingCandidateReject, setPendingCandidateReject] = useState<ObjectiveCandidate | null>(null);
+  const [pendingBulkCandidateAction, setPendingBulkCandidateAction] = useState<
+    { action: 'approve' | 'reject'; candidates: ObjectiveCandidate[] } | null
+  >(null);
+
+  const [pendingBulkSummaryAction, setPendingBulkSummaryAction] = useState<
+    { action: 'approve' | 'delete'; uids: string[] } | null
+  >(null);
+  const [summaryDetail, setSummaryDetail] = useState<
+    | {
+        summary: MaterialSummary;
+        objectiveLabel: string;
+        objectiveSlug: string;
+        criterion: MasteryCriterion | null;
+      }
+    | null
+  >(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -863,26 +884,58 @@ export function CourseConfigView() {
     }
   }
 
+  function markIndexingStarted(moduleId: number): boolean {
+    if (indexingModuleIdsRef.current.has(moduleId)) return false;
+    const next = new Set(indexingModuleIdsRef.current);
+    next.add(moduleId);
+    indexingModuleIdsRef.current = next;
+    setIndexingModuleIds(next);
+    return true;
+  }
+
+  function markIndexingFinished(moduleId: number) {
+    const next = new Set(indexingModuleIdsRef.current);
+    next.delete(moduleId);
+    indexingModuleIdsRef.current = next;
+    setIndexingModuleIds(next);
+  }
+
   async function triggerIndexing(module: CourseModule, force = false) {
     if (!selectedSlug) return;
-    const qs = force ? '?force=true' : '';
-    const resp = await fetch(`/courses/${selectedSlug}/modules/${module.slug}/material-indexing${qs}`, {
-      method: 'POST',
-      headers: authHeaders(),
-    });
-    if (resp.status === 409) {
-      const data = await resp.json().catch(() => ({}));
-      const detailResp = (data as { detail?: { existing_summary_count?: number } }).detail;
-      setPendingForceModule({ module, existingCount: detailResp?.existing_summary_count ?? 0 });
+    if (indexingModuleIdsRef.current.has(module.id)) {
+      setRunningIndexingModule(module);
       return;
     }
-    if (!resp.ok) {
-      setError(`Material indexing failed (${resp.status})`);
+    if (!markIndexingStarted(module.id)) {
+      setRunningIndexingModule(module);
       return;
     }
-    await resp.json();
-    setPendingForceModule(null);
-    await loadModuleSummaries(module);
+    try {
+      const qs = force ? '?force=true' : '';
+      const resp = await fetch(`/courses/${selectedSlug}/modules/${module.slug}/material-indexing${qs}`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (resp.status === 409) {
+        const data = await resp.json().catch(() => ({}));
+        const detailResp = (data as { detail?: { already_running?: boolean; force_required?: boolean; existing_summary_count?: number } }).detail;
+        if (detailResp?.already_running) {
+          setRunningIndexingModule(module);
+          return;
+        }
+        setPendingForceModule({ module, existingCount: detailResp?.existing_summary_count ?? 0 });
+        return;
+      }
+      if (!resp.ok) {
+        setError(`Material indexing failed (${resp.status})`);
+        return;
+      }
+      await resp.json();
+      setPendingForceModule(null);
+      await loadModuleSummaries(module);
+    } finally {
+      markIndexingFinished(module.id);
+    }
   }
 
   async function reindexObjective(objectiveSlug: string, module: CourseModule) {
@@ -941,6 +994,37 @@ export function CourseConfigView() {
       setError(`Delete summary failed (${resp.status})`);
       return;
     }
+    await loadModuleSummaries(module);
+  }
+
+  async function bulkApproveSummaries(uids: string[], module: CourseModule) {
+    if (!selectedSlug || uids.length === 0) return;
+    const results = await Promise.allSettled(
+      uids.map((uid) =>
+        fetch(`/courses/${selectedSlug}/summaries/${uid}`, {
+          method: 'PATCH',
+          headers: authHeaders(),
+          body: JSON.stringify({ status: 'approved' }),
+        }),
+      ),
+    );
+    const failures = results.filter((r) => r.status === 'rejected' || (r.status === 'fulfilled' && !r.value.ok));
+    if (failures.length > 0) setError(`Approve failed for ${failures.length} of ${uids.length} summaries`);
+    await loadModuleSummaries(module);
+  }
+
+  async function bulkDeleteSummaries(uids: string[], module: CourseModule) {
+    if (!selectedSlug || uids.length === 0) return;
+    const results = await Promise.allSettled(
+      uids.map((uid) =>
+        fetch(`/courses/${selectedSlug}/summaries/${uid}`, {
+          method: 'DELETE',
+          headers: authHeaders(),
+        }),
+      ),
+    );
+    const failures = results.filter((r) => r.status === 'rejected' || (r.status === 'fulfilled' && !r.value.ok));
+    if (failures.length > 0) setError(`Delete failed for ${failures.length} of ${uids.length} summaries`);
     await loadModuleSummaries(module);
   }
 
@@ -1107,6 +1191,26 @@ export function CourseConfigView() {
     await loadDetail(selectedSlug);
   }
 
+  async function bulkCandidateAction(
+    candidates: ObjectiveCandidate[],
+    action: 'approve' | 'reject',
+  ) {
+    if (!selectedSlug || candidates.length === 0) return;
+    const results = await Promise.allSettled(
+      candidates.map((c) =>
+        fetch(`/courses/${selectedSlug}/objective-candidates/${c.id}/${action}`, {
+          method: 'POST',
+          headers: authHeaders(),
+        }),
+      ),
+    );
+    const failures = results.filter((r) => r.status === 'rejected' || (r.status === 'fulfilled' && !r.value.ok));
+    if (failures.length > 0) {
+      setError(`${action} failed for ${failures.length} of ${candidates.length} candidates`);
+    }
+    await loadDetail(selectedSlug);
+  }
+
   async function mergeCandidate(candidate: ObjectiveCandidate) {
     if (!selectedSlug || !detail) return;
     const objectiveId = Number(mergeTargets[candidate.id] || detail.objectives[0]?.id);
@@ -1249,11 +1353,17 @@ export function CourseConfigView() {
     [detail, selectedModuleId],
   );
   const moduleObjectives = useMemo(
-    () => detail?.objectives.filter((o) => o.module_id === selectedModuleId) ?? [],
+    () =>
+      (detail?.objectives.filter((o) => o.module_id === selectedModuleId) ?? [])
+        .slice()
+        .sort((a, b) => a.id - b.id),
     [detail, selectedModuleId],
   );
   const moduleCandidates = useMemo(
-    () => (detail?.objective_candidates ?? []).filter((c) => c.module_id === selectedModuleId),
+    () =>
+      (detail?.objective_candidates ?? []).filter(
+        (c) => c.module_id === selectedModuleId && c.status === 'pending',
+      ),
     [detail, selectedModuleId],
   );
 
@@ -1813,14 +1923,26 @@ export function CourseConfigView() {
                     {moduleObjectives.length === 0 && <p className="empty-state">No objectives in this module yet.</p>}
                     {moduleObjectives.map((o) => (
                       editingObjective?.id === o.id ? (
-                        <div key={o.id} className="record-row record-row--edit" data-testid="objective-edit-row">
+                        <div key={o.id} className="record-row record-row--edit record-row--edit-stacked" data-testid="objective-edit-row">
                           <label>Objective label<input value={editingObjective.label} onChange={(e) => setEditingObjective((v) => v && { ...v, label: e.target.value })} /></label>
                           <label>Objective slug<input value={editingObjective.slug} onChange={(e) => setEditingObjective((v) => v && { ...v, slug: e.target.value })} /></label>
                           <CriterionEditor
                             criteria={editingCriteria}
                             onChange={setEditingCriteria}
                           />
-                          <button className="btn-primary" type="button" onClick={saveObjective}>Save objective</button>
+                          <div className="record-row__edit-actions">
+                            <button className="btn-primary" type="button" onClick={saveObjective}>Save objective</button>
+                            <button
+                              className="btn-secondary"
+                              type="button"
+                              onClick={() => {
+                                setEditingObjective(null);
+                                setEditingCriteria([]);
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <div key={o.id} className="record-row">
@@ -1843,7 +1965,27 @@ export function CourseConfigView() {
                 </section>
               ) : activeTab === 'candidates' ? (
                 <section className="course-panel">
-                  <h2>Candidate objectives — {selectedModule.title}</h2>
+                  <div className="course-tab-toolbar">
+                    <h2>Candidate objectives — {selectedModule.title}</h2>
+                    <div className="course-tab-toolbar__actions">
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        disabled={moduleCandidates.length === 0}
+                        onClick={() => setPendingBulkCandidateAction({ action: 'approve', candidates: moduleCandidates })}
+                      >
+                        Approve all
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        disabled={moduleCandidates.length === 0}
+                        onClick={() => setPendingBulkCandidateAction({ action: 'reject', candidates: moduleCandidates })}
+                      >
+                        Reject all
+                      </button>
+                    </div>
+                  </div>
                   <div className="record-list">
                     {moduleCandidates.length === 0 && <p className="empty-state">No candidates yet. Extract objectives from the Materials tab.</p>}
                     {moduleCandidates.map((candidate) => (
@@ -1864,7 +2006,7 @@ export function CourseConfigView() {
                         </div>
                         <div className="candidate-actions">
                           <button type="button" className="btn-secondary btn-sm" onClick={() => candidateAction(candidate, 'approve')}>Approve candidate</button>
-                          <button type="button" className="btn-secondary btn-sm" onClick={() => candidateAction(candidate, 'reject')}>Reject candidate</button>
+                          <button type="button" className="btn-secondary btn-sm" onClick={() => setPendingCandidateReject(candidate)}>Reject candidate</button>
                           <label>
                             Merge target
                             <select
@@ -1918,6 +2060,7 @@ export function CourseConfigView() {
                   summaryFilter={summaryFilter}
                   setSummaryFilter={setSummaryFilter}
                   ready={moduleObjectivesReady(selectedModule)}
+                  isIndexing={indexingModuleIds.has(selectedModule.id)}
                   onIndex={() => triggerIndexing(selectedModule)}
                   onLoadSummaries={() => loadModuleSummaries(selectedModule)}
                   editingSummaryUid={editingSummaryUid}
@@ -1928,6 +2071,20 @@ export function CourseConfigView() {
                   onReindex={(objectiveSlug) => reindexObjective(objectiveSlug, selectedModule)}
                   onApprove={(uid) => approveSummary(uid, selectedModule)}
                   onDelete={(uid) => deleteSummary(uid, selectedModule)}
+                  onBulkApprove={(uids) =>
+                    setPendingBulkSummaryAction({ action: 'approve', uids })
+                  }
+                  onBulkDelete={(uids) =>
+                    setPendingBulkSummaryAction({ action: 'delete', uids })
+                  }
+                  onViewDetails={(summary, group, criterion) =>
+                    setSummaryDetail({
+                      summary,
+                      objectiveLabel: group.label,
+                      objectiveSlug: group.slug,
+                      criterion,
+                    })
+                  }
                 />
               )}
             </div>
@@ -1980,6 +2137,217 @@ export function CourseConfigView() {
                   type="button"
                   className="btn-primary"
                   onClick={() => setRunningExtractionModule(null)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {runningIndexingModule && (
+          <div className="modal-overlay">
+            <div className="modal" role="dialog" aria-modal="true" aria-label="Material indexing already running">
+              <h2>Material indexing already running</h2>
+              <p>
+                Material indexing for {runningIndexingModule.title} is already in progress.
+                Wait for it to finish before starting it again.
+              </p>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => setRunningIndexingModule(null)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {pendingCandidateReject && (
+          <div className="modal-overlay">
+            <div className="modal" role="dialog" aria-modal="true" aria-label="Reject candidate">
+              <h2>Reject candidate?</h2>
+              <p>
+                Reject <strong>{pendingCandidateReject.label}</strong>? This marks the candidate
+                as rejected and removes it from this view.
+              </p>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setPendingCandidateReject(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    const target = pendingCandidateReject;
+                    setPendingCandidateReject(null);
+                    void candidateAction(target, 'reject');
+                  }}
+                >
+                  Reject candidate
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {pendingBulkCandidateAction && (
+          <div
+            className="modal-overlay"
+          >
+            <div
+              className="modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label={
+                pendingBulkCandidateAction.action === 'approve'
+                  ? 'Approve all candidates'
+                  : 'Reject all candidates'
+              }
+            >
+              <h2>
+                {pendingBulkCandidateAction.action === 'approve' ? 'Approve all' : 'Reject all'}{' '}
+                {pendingBulkCandidateAction.candidates.length} candidate
+                {pendingBulkCandidateAction.candidates.length === 1 ? '' : 's'}?
+              </h2>
+              <p>
+                {pendingBulkCandidateAction.action === 'approve'
+                  ? 'Each candidate will be converted into an approved objective. This cannot be undone in bulk.'
+                  : 'Each candidate will be marked as rejected and removed from this view.'}
+              </p>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setPendingBulkCandidateAction(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    const pending = pendingBulkCandidateAction;
+                    setPendingBulkCandidateAction(null);
+                    void bulkCandidateAction(pending.candidates, pending.action);
+                  }}
+                >
+                  {pendingBulkCandidateAction.action === 'approve' ? 'Approve all' : 'Reject all'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {pendingBulkSummaryAction && (
+          <div className="modal-overlay">
+            <div
+              className="modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label={
+                pendingBulkSummaryAction.action === 'approve'
+                  ? 'Approve all summaries'
+                  : 'Delete unapproved summaries'
+              }
+            >
+              <h2>
+                {pendingBulkSummaryAction.action === 'approve' ? 'Approve all' : 'Delete unapproved'}{' '}
+                {pendingBulkSummaryAction.uids.length} summar
+                {pendingBulkSummaryAction.uids.length === 1 ? 'y' : 'ies'}?
+              </h2>
+              <p>
+                {pendingBulkSummaryAction.action === 'approve'
+                  ? 'Each summary will be marked as approved.'
+                  : 'Each non-approved summary will be permanently deleted. This cannot be undone.'}
+              </p>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setPendingBulkSummaryAction(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    const pending = pendingBulkSummaryAction;
+                    setPendingBulkSummaryAction(null);
+                    if (!selectedModule) return;
+                    if (pending.action === 'approve') {
+                      void bulkApproveSummaries(pending.uids, selectedModule);
+                    } else {
+                      void bulkDeleteSummaries(pending.uids, selectedModule);
+                    }
+                  }}
+                >
+                  {pendingBulkSummaryAction.action === 'approve' ? 'Approve all' : 'Delete unapproved'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {summaryDetail && (
+          <div className="modal-overlay">
+            <div className="modal" role="dialog" aria-modal="true" aria-label="Summary details">
+              <h2>Summary details</h2>
+              <dl className="summary-detail-grid">
+                <dt>Objective</dt>
+                <dd>{summaryDetail.objectiveLabel} <code>({summaryDetail.objectiveSlug})</code></dd>
+                <dt>Criterion</dt>
+                <dd>
+                  {summaryDetail.criterion ? (
+                    <>
+                      <strong>#{summaryDetail.criterion.position}: {summaryDetail.criterion.label}</strong>
+                      {summaryDetail.criterion.description && (
+                        <p>{summaryDetail.criterion.description}</p>
+                      )}
+                    </>
+                  ) : (
+                    <em>overall</em>
+                  )}
+                </dd>
+                <dt>Summary UID</dt>
+                <dd><code>{summaryDetail.summary.summary_uid}</code></dd>
+                <dt>Status</dt>
+                <dd>{summaryDetail.summary.status}</dd>
+                <dt>Support</dt>
+                <dd>{summaryDetail.summary.support_status}</dd>
+                <dt>Source material</dt>
+                <dd>
+                  <code>{summaryDetail.summary.source_material_slug ?? '—'}</code>
+                  {summaryDetail.summary.source_anchor && (
+                    <> · anchor <code>{summaryDetail.summary.source_anchor}</code></>
+                  )}
+                </dd>
+                <dt>Summary body</dt>
+                <dd className="summary-detail-body">{summaryDetail.summary.summary_body}</dd>
+                {summaryDetail.summary.audit_log_id !== null && (
+                  <>
+                    <dt>Audit log id</dt>
+                    <dd>{summaryDetail.summary.audit_log_id}</dd>
+                  </>
+                )}
+                <dt>Created at</dt>
+                <dd>{summaryDetail.summary.created_at}</dd>
+                <dt>Updated at</dt>
+                <dd>{summaryDetail.summary.updated_at}</dd>
+              </dl>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => setSummaryDetail(null)}
                 >
                   Close
                 </button>
@@ -2131,6 +2499,7 @@ function SummaryBrowserTab({
   summaryFilter,
   setSummaryFilter,
   ready,
+  isIndexing,
   onIndex,
   onLoadSummaries,
   editingSummaryUid,
@@ -2141,6 +2510,9 @@ function SummaryBrowserTab({
   onReindex,
   onApprove,
   onDelete,
+  onBulkApprove,
+  onBulkDelete,
+  onViewDetails,
 }: {
   module: CourseModule;
   group: ModuleSummariesResponse | null;
@@ -2150,6 +2522,7 @@ function SummaryBrowserTab({
       { objective_slug: string; criterion_id: string; flagged_only: boolean },
   ) => void;
   ready: boolean;
+  isIndexing: boolean;
   onIndex: () => void;
   onLoadSummaries: () => void;
   editingSummaryUid: string | null;
@@ -2160,6 +2533,9 @@ function SummaryBrowserTab({
   onReindex: (objectiveSlug: string) => void;
   onApprove: (summaryUid: string) => void;
   onDelete: (summaryUid: string) => void;
+  onBulkApprove: (uids: string[]) => void;
+  onBulkDelete: (uids: string[]) => void;
+  onViewDetails: (summary: MaterialSummary, group: ObjectiveSummariesGroup, criterion: MasteryCriterion | null) => void;
 }) {
   useEffect(() => {
     onLoadSummaries();
@@ -2173,19 +2549,51 @@ function SummaryBrowserTab({
     );
   }
 
+  const visibleSummaries: MaterialSummary[] = visibleObjectives.flatMap((og) => {
+    let summaries = og.summaries;
+    if (summaryFilter.criterion_id) {
+      const cid = Number(summaryFilter.criterion_id);
+      summaries = summaries.filter((s) => s.criterion_id === cid);
+    }
+    if (summaryFilter.flagged_only) {
+      summaries = summaries.filter((s) => s.status === 'flagged');
+    }
+    return summaries;
+  });
+  const visibleUnapproved = visibleSummaries.filter((s) => s.status !== 'approved');
+
   return (
     <section className="course-panel summary-browser" aria-label="Summary browser">
       <div className="course-tab-toolbar">
         <h2>Summary browser — {module.slug}</h2>
-        <button
-          type="button"
-          className="btn-primary"
-          disabled={!ready}
-          onClick={onIndex}
-          aria-label={`Index materials for ${module.slug}`}
-        >
-          Index materials
-        </button>
+        <div className="course-tab-toolbar__actions">
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            disabled={visibleUnapproved.length === 0}
+            onClick={() => onBulkApprove(visibleUnapproved.map((s) => s.summary_uid))}
+          >
+            Approve all
+          </button>
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            disabled={visibleUnapproved.length === 0}
+            onClick={() => onBulkDelete(visibleUnapproved.map((s) => s.summary_uid))}
+          >
+            Delete unapproved
+          </button>
+          <button
+            type="button"
+            className={isIndexing ? 'btn-primary btn-with-spinner' : 'btn-primary'}
+            disabled={!ready || isIndexing}
+            onClick={onIndex}
+            aria-label={isIndexing ? `Indexing materials for ${module.slug}` : `Index materials for ${module.slug}`}
+          >
+            {isIndexing && <span className="button-spinner" aria-hidden="true" />}
+            {isIndexing ? 'Indexing materials…' : 'Index materials'}
+          </button>
+        </div>
       </div>
       {!group && <p className="empty-state">No summaries indexed yet for this module.</p>}
       {group && (
@@ -2316,6 +2724,13 @@ function SummaryBrowserTab({
                               aria-label="Delete summary"
                             >
                               Delete
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => onViewDetails(summary, objectiveGroup, criterion ?? null)}
+                            >
+                              View details
                             </button>
                           </>
                         )}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import pytest
 from mira.course.material_indexing_service import (
     MATERIAL_INDEXING_OUTPUT_CONFIG,
     IndexedObjective,
+    MaterialIndexingAlreadyRunning,
     MaterialIndexingService,
 )
 from mira.personas.prompt_loader import PromptLoader
@@ -54,6 +56,23 @@ class FakeLLM:
         if isinstance(item, BaseException):
             raise item
         return item
+
+
+class BlockingLLM:
+    """Blocks on the first call until `release` is set, then returns each response in order."""
+
+    def __init__(self, responses: list[str]) -> None:
+        self.responses = list(responses)
+        self.calls: list[dict] = []
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def complete(self, *, system, messages, **kwargs) -> str:
+        self.calls.append({"system": system, "messages": messages, "kwargs": kwargs})
+        if not self.started.is_set():
+            self.started.set()
+            await self.release.wait()
+        return self.responses.pop(0)
 
 
 async def _seed_module_with_objectives(
@@ -209,6 +228,43 @@ async def test_index_module_falls_back_to_constructor_model_without_config(
     await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
 
     assert llm.calls[0]["kwargs"]["model"] == "constructor-fallback"
+
+
+async def test_duplicate_module_indexing_is_rejected_while_running(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=1, criteria_per_objective=1
+    )
+    responses = [json.dumps(_summary_payload(objective_slug=o.slug, criteria_count=1)) for o in objectives]
+    llm = BlockingLLM(responses)
+    service = MaterialIndexingService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        model="claude-test",
+    )
+
+    first = asyncio.create_task(
+        service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
+    )
+    await asyncio.wait_for(llm.started.wait(), timeout=1)
+
+    with pytest.raises(MaterialIndexingAlreadyRunning):
+        await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
+
+    llm.release.set()
+    created = await first
+    assert len(created) >= 1
+
+    # After completion the lock is released and another call is allowed.
+    llm.responses = responses
+    llm.started = asyncio.Event()
+    llm.release = asyncio.Event()
+    llm.release.set()
+    await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
 
 
 async def test_index_module_runs_per_objective(

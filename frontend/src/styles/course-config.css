@@ -148,6 +148,36 @@
   flex-wrap: wrap;
 }
 
+.course-tab-toolbar__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.summary-detail-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.summary-detail-grid dt {
+  font-weight: 600;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.summary-detail-grid dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  word-break: break-word;
+}
+
+.summary-detail-body {
+  white-space: pre-wrap;
+}
+
 .empty-state-actions {
   display: flex;
   flex-wrap: wrap;
@@ -312,6 +342,41 @@
 
 .record-row--edit {
   align-items: end;
+}
+
+.record-row--edit-stacked {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.record-row--edit-stacked > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.record-row--edit-stacked > label > input,
+.record-row--edit-stacked > label > textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.record-row--edit-stacked .criterion-editor {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+.record-row--edit-stacked .criterion-editor__row label,
+.record-row--edit-stacked .criterion-editor__row textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.record-row__edit-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
 }
 
 .debug-toolbar {

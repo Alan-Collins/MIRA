@@ -10,6 +10,7 @@ import zipfile
 
 from fastapi.testclient import TestClient
 
+from mira.course.material_indexing_service import MaterialIndexingAlreadyRunning
 from mira.course.objective_extraction_service import ObjectiveExtractionAlreadyRunning
 
 
@@ -1285,6 +1286,30 @@ def test_module_indexing_requires_manager_role(client: TestClient) -> None:
         headers=user_headers,
     )
     assert resp.status_code == 403
+
+
+def test_module_indexing_route_returns_already_running_409(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, module, _objective = _seed_module_with_approved_objective(client, headers)
+
+    class FakeIndexingService:
+        async def index_module(self, *, course_run_slug: str, module_slug: str):
+            raise MaterialIndexingAlreadyRunning(
+                "Material indexing is already running for this module."
+            )
+
+    client.app.state.material_indexing_service = FakeIndexingService()
+
+    response = client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=headers,
+    )
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert isinstance(detail, dict)
+    assert detail.get("already_running") is True
+    assert "force_required" not in detail
 
 
 def test_module_indexing_refuses_when_summaries_exist_without_force(client: TestClient) -> None:

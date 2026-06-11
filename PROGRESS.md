@@ -1,5 +1,27 @@
 # Progress
 
+## Course configuration tweaks (2026-05-19) ✅
+
+Manager UI improvements in `CourseConfigView` plus a backend concurrency guard.
+
+- Approved objectives — sorted by ID; Edit form now stacks vertically with criteria
+  filling the width; added a Cancel button that reverts unsaved changes.
+- Candidate objectives — Approve all / Reject all toolbar buttons with count-confirmation
+  modals; single Reject candidate now opens a confirmation modal; only `pending`
+  candidates are shown.
+- Summary browser — Index materials gets a spinner + disabled state while pending;
+  repeat clicks are ignored; 409 `already_running` opens a dedicated modal while 409
+  `force_required` still opens the existing force-rerun panel.
+- Summary browser — Approve all / Delete unapproved toolbar buttons (operate on the
+  filtered visible set, with count-confirmation); per-row View details modal exposing
+  summary uid, anchor, criterion description, audit log id, and timestamps.
+- Backend — `MaterialIndexingService` now holds an asyncio lock over per-module runs
+  and raises `MaterialIndexingAlreadyRunning`; route emits 409 with
+  `{"already_running": true}` (distinct from the existing `{"force_required": true}`).
+
+Tests: backend 51/51 in the indexing/route subsuites; frontend 690/690 across the
+project.
+
 ## Exercise archiving rework
 
 Per-student archive UX with progress labels (Not Started / In Progress / Finished)

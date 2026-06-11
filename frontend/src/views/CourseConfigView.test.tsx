@@ -455,6 +455,72 @@ describe('CourseConfigView', () => {
     });
   });
 
+  it('Approved Objectives are rendered in ascending ID order', async () => {
+    const obj_a = { ...OBJECTIVE, id: 99, slug: 'second', label: 'Z Second' };
+    const obj_b = { ...OBJECTIVE, id: 5, slug: 'first', label: 'A First' };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, objectives: [obj_a, obj_b] }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+
+    const rendered = screen.getAllByText(/^(A First|Z Second)$/).map((n) => n.textContent);
+    expect(rendered).toEqual(['A First', 'Z Second']);
+  });
+
+  it('Approved Objectives Edit objective shows a Cancel button that reverts unsaved changes', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    // criteria fetch for beginEditObjective
+    mockFetch.mockReturnValueOnce(makeResponse([{ id: 1, criterion_uid: 'c', objective_id: OBJECTIVE.id, position: 0, label: 'Existing criterion', description: null }]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+
+    await userEvent.click(screen.getByRole('button', { name: /edit objective/i }));
+
+    const labelInput = await screen.findByDisplayValue('List mutation');
+    await userEvent.clear(labelInput);
+    await userEvent.type(labelInput, 'Mutated Label');
+    expect(screen.getByDisplayValue('Mutated Label')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /cancel/i }));
+
+    // Edit row gone, original label preserved.
+    expect(screen.queryByDisplayValue('Mutated Label')).toBeNull();
+    expect(screen.getByText('List mutation')).toBeInTheDocument();
+    // No PUT issued.
+    expect(
+      mockFetch.mock.calls.some(
+        ([url, opts]) =>
+          String(url) === `/courses/cs1-spring/objectives/${OBJECTIVE.id}` &&
+          (opts as RequestInit | undefined)?.method === 'PUT',
+      ),
+    ).toBe(false);
+  });
+
+  it('Approved Objectives Edit row uses a stacked layout class', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+    await userEvent.click(screen.getByRole('button', { name: /edit objective/i }));
+
+    const editRow = await screen.findByTestId('objective-edit-row');
+    expect(editRow.className).toContain('record-row--edit-stacked');
+  });
+
   it('Approved Objectives tab derives slug from label on submit', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
@@ -547,6 +613,135 @@ describe('CourseConfigView', () => {
     expectFetch('/courses/cs1-spring/objective-candidates/41/approve', { method: 'POST' });
   });
 
+  it('filters out non-pending candidates from the Candidate Objectives view', async () => {
+    const approved = { ...CANDIDATE, id: 42, label: 'Approved candidate', status: 'approved' };
+    const rejected = { ...CANDIDATE, id: 43, label: 'Rejected candidate', status: 'rejected' };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ ...FULL_DETAIL, objective_candidates: [CANDIDATE, approved, rejected] }),
+    );
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+
+    expect(screen.getByText('List mutability')).toBeInTheDocument();
+    expect(screen.queryByText('Approved candidate')).toBeNull();
+    expect(screen.queryByText('Rejected candidate')).toBeNull();
+  });
+
+  it('Reject candidate opens a confirmation modal; cancel issues no POST', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+
+    await userEvent.click(screen.getByRole('button', { name: /reject candidate/i }));
+    expect(screen.getByRole('dialog', { name: /reject candidate/i })).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('dialog', { name: /reject candidate/i })).getByRole('button', { name: /^cancel$/i }));
+
+    expect(
+      mockFetch.mock.calls.some(
+        ([url, opts]) =>
+          String(url) === `/courses/cs1-spring/objective-candidates/${CANDIDATE.id}/reject` &&
+          (opts as RequestInit | undefined)?.method === 'POST',
+      ),
+    ).toBe(false);
+  });
+
+  it('Reject candidate confirm dispatches the reject POST', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse({}));
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ ...FULL_DETAIL, objective_candidates: [{ ...CANDIDATE, status: 'rejected' }] }),
+    );
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+
+    await userEvent.click(screen.getByRole('button', { name: /reject candidate/i }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: /reject candidate/i })).getByRole('button', { name: /reject candidate/i }));
+
+    expectFetch(`/courses/cs1-spring/objective-candidates/${CANDIDATE.id}/reject`, { method: 'POST' });
+    await waitFor(() => expect(screen.queryByText('List mutability')).toBeNull());
+  });
+
+  it('Approve all fires approve for each visible candidate after confirmation', async () => {
+    const cand2 = { ...CANDIDATE, id: 42, slug: 'tuples', label: 'Tuple immutability' };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ ...FULL_DETAIL, objective_candidates: [CANDIDATE, cand2] }),
+    );
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    // Two approve POSTs
+    mockFetch.mockReturnValueOnce(makeResponse({}));
+    mockFetch.mockReturnValueOnce(makeResponse({}));
+    // Detail reload
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+
+    await userEvent.click(screen.getByRole('button', { name: /^approve all/i }));
+    const dialog = await screen.findByRole('dialog', { name: /approve all candidates/i });
+    expect(within(dialog).getByText(/2/)).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: /approve all/i }));
+
+    await waitFor(() => {
+      const approves = mockFetch.mock.calls.filter(
+        ([url, opts]) =>
+          /\/objective-candidates\/\d+\/approve$/.test(String(url)) &&
+          (opts as RequestInit | undefined)?.method === 'POST',
+      );
+      expect(approves).toHaveLength(2);
+    });
+  });
+
+  it('Reject all fires reject for each visible candidate after confirmation', async () => {
+    const cand2 = { ...CANDIDATE, id: 42, slug: 'tuples', label: 'Tuple immutability' };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ ...FULL_DETAIL, objective_candidates: [CANDIDATE, cand2] }),
+    );
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse({}));
+    mockFetch.mockReturnValueOnce(makeResponse({}));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+
+    await userEvent.click(screen.getByRole('button', { name: /^reject all/i }));
+    const dialog = await screen.findByRole('dialog', { name: /reject all candidates/i });
+    await userEvent.click(within(dialog).getByRole('button', { name: /reject all/i }));
+
+    await waitFor(() => {
+      const rejects = mockFetch.mock.calls.filter(
+        ([url, opts]) =>
+          /\/objective-candidates\/\d+\/reject$/.test(String(url)) &&
+          (opts as RequestInit | undefined)?.method === 'POST',
+      );
+      expect(rejects).toHaveLength(2);
+    });
+  });
+
   it('edits a candidate field and updates the displayed row', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
@@ -620,6 +815,85 @@ describe('CourseConfigView', () => {
     await waitFor(() => expect(screen.getByText('create list literal')).toBeInTheDocument());
   });
 
+  it('Summary Browser tab shows a spinner and disables Index materials while pending; repeat clicks are ignored', async () => {
+    const indexing = deferred<FetchResponse>();
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    // SummaryBrowserTab mounts and loads summaries
+    mockFetch.mockReturnValueOnce(makeResponse({ module: MODULE_1, objectives: [] }));
+    // Index materials POST
+    mockFetch.mockReturnValueOnce(indexing.promise);
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /summary browser/i }));
+
+    const indexBtn = await screen.findByRole('button', { name: /index materials for week-01/i });
+    expect(indexBtn).toBeEnabled();
+    await userEvent.click(indexBtn);
+
+    const pending = screen.getByRole('button', { name: /indexing materials/i });
+    expect(pending).toBeDisabled();
+
+    await userEvent.click(pending);
+    const postCalls = mockFetch.mock.calls.filter(
+      ([url, opts]) =>
+        String(url) === '/courses/cs1-spring/modules/week-01/material-indexing' &&
+        (opts as RequestInit | undefined)?.method === 'POST',
+    );
+    expect(postCalls).toHaveLength(1);
+
+    indexing.resolve({ ok: true, status: 201, json: () => Promise.resolve([]) });
+    // Allow finally to run
+    await waitFor(() => expect(screen.queryByRole('button', { name: /indexing materials/i })).toBeNull());
+  });
+
+  it('Summary Browser tab opens the already-running modal on 409 already_running', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse({ module: MODULE_1, objectives: [] }));
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ detail: { already_running: true, message: 'busy' } }, false, 409),
+    );
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /summary browser/i }));
+
+    const indexBtn = await screen.findByRole('button', { name: /index materials for week-01/i });
+    await userEvent.click(indexBtn);
+
+    expect(
+      await screen.findByRole('dialog', { name: /material indexing already running/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('Summary Browser tab still opens the force-rerun panel on 409 force_required', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse({ module: MODULE_1, objectives: [] }));
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ detail: { force_required: true, existing_summary_count: 3 } }, false, 409),
+    );
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /summary browser/i }));
+
+    const indexBtn = await screen.findByRole('button', { name: /index materials for week-01/i });
+    await userEvent.click(indexBtn);
+
+    expect(
+      await screen.findByRole('dialog', { name: /force re-index confirmation/i }),
+    ).toBeInTheDocument();
+  });
+
   it('Summary Browser tab disables Index button until module objectives have criteria', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, objectives: [] }));
@@ -634,6 +908,135 @@ describe('CourseConfigView', () => {
 
     const indexBtn = await screen.findByRole('button', { name: /index materials for week-01/i });
     expect(indexBtn).toBeDisabled();
+  });
+
+  it('Summary Browser tab Approve all bulk-approves visible non-approved summaries', async () => {
+    const objWithCriteria = { ...OBJECTIVE };
+    const criterion = { id: 100, criterion_uid: 'c1', objective_id: OBJECTIVE.id, position: 0, label: 'Crit A', description: 'desc A' };
+    const summary_draft = {
+      id: 1, summary_uid: 'sum_1', objective_id: OBJECTIVE.id, criterion_id: null,
+      summary_body: 'Overall summary', source_material_id: MATERIAL.id,
+      source_material_slug: MATERIAL.slug, source_anchor: 'top',
+      support_status: 'supported', status: 'draft', audit_log_id: null,
+      created_at: '', updated_at: '',
+    };
+    const summary_approved = { ...summary_draft, id: 2, summary_uid: 'sum_2', status: 'approved', summary_body: 'Other summary' };
+    const moduleSummaries = {
+      module: MODULE_1,
+      objectives: [{ id: OBJECTIVE.id, slug: OBJECTIVE.slug, label: OBJECTIVE.label, status: 'approved', criteria: [criterion], summaries: [summary_draft, summary_approved] }],
+    };
+
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, objectives: [objWithCriteria] }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse(moduleSummaries));
+    // patch summary
+    mockFetch.mockReturnValueOnce(makeResponse({}));
+    // refresh moduleSummaries
+    mockFetch.mockReturnValueOnce(makeResponse(moduleSummaries));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /summary browser/i }));
+
+    await screen.findByText('Overall summary');
+    await userEvent.click(screen.getByRole('button', { name: /^approve all/i }));
+    const dialog = await screen.findByRole('dialog', { name: /approve all summaries/i });
+    expect(within(dialog).getByText(/1/)).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: /approve all/i }));
+
+    await waitFor(() => {
+      const patch = mockFetch.mock.calls.find(
+        ([url, opts]) =>
+          String(url) === '/courses/cs1-spring/summaries/sum_1' &&
+          (opts as RequestInit | undefined)?.method === 'PATCH',
+      );
+      expect(patch).toBeTruthy();
+      const body = JSON.parse(String((patch![1] as RequestInit).body));
+      expect(body).toEqual({ status: 'approved' });
+    });
+  });
+
+  it('Summary Browser tab Delete unapproved deletes non-approved visible summaries', async () => {
+    const objWithCriteria = { ...OBJECTIVE };
+    const criterion = { id: 100, criterion_uid: 'c1', objective_id: OBJECTIVE.id, position: 0, label: 'Crit A', description: 'desc A' };
+    const summary_draft = {
+      id: 1, summary_uid: 'sum_1', objective_id: OBJECTIVE.id, criterion_id: null,
+      summary_body: 'Overall summary', source_material_id: MATERIAL.id,
+      source_material_slug: MATERIAL.slug, source_anchor: 'top',
+      support_status: 'supported', status: 'draft', audit_log_id: null,
+      created_at: '', updated_at: '',
+    };
+    const summary_approved = { ...summary_draft, id: 2, summary_uid: 'sum_2', status: 'approved', summary_body: 'Other summary' };
+    const moduleSummaries = {
+      module: MODULE_1,
+      objectives: [{ id: OBJECTIVE.id, slug: OBJECTIVE.slug, label: OBJECTIVE.label, status: 'approved', criteria: [criterion], summaries: [summary_draft, summary_approved] }],
+    };
+
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, objectives: [objWithCriteria] }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse(moduleSummaries));
+    mockFetch.mockReturnValueOnce(makeResponse({}, true, 204));
+    mockFetch.mockReturnValueOnce(makeResponse(moduleSummaries));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /summary browser/i }));
+
+    await screen.findByText('Overall summary');
+    await userEvent.click(screen.getByRole('button', { name: /delete unapproved/i }));
+    const dialog = await screen.findByRole('dialog', { name: /delete unapproved summaries/i });
+    await userEvent.click(within(dialog).getByRole('button', { name: /delete unapproved/i }));
+
+    await waitFor(() => {
+      const deletes = mockFetch.mock.calls.filter(
+        ([url, opts]) =>
+          /\/summaries\/sum_\d+$/.test(String(url)) &&
+          (opts as RequestInit | undefined)?.method === 'DELETE',
+      );
+      expect(deletes).toHaveLength(1);
+      expect(String(deletes[0][0])).toContain('sum_1');
+    });
+  });
+
+  it('Summary Browser tab View details opens a modal showing extra fields', async () => {
+    const objWithCriteria = { ...OBJECTIVE };
+    const criterion = { id: 100, criterion_uid: 'c1', objective_id: OBJECTIVE.id, position: 0, label: 'Crit A', description: 'criterion description' };
+    const summary_full = {
+      id: 1, summary_uid: 'sum_xyz', objective_id: OBJECTIVE.id, criterion_id: 100,
+      summary_body: 'detail body', source_material_id: MATERIAL.id,
+      source_material_slug: 'lists-notes', source_anchor: 'anchor-1',
+      support_status: 'supported', status: 'draft', audit_log_id: 77,
+      created_at: '2026-05-10T10:00:00+00:00',
+      updated_at: '2026-05-11T10:00:00+00:00',
+    };
+    const moduleSummaries = {
+      module: MODULE_1,
+      objectives: [{ id: OBJECTIVE.id, slug: OBJECTIVE.slug, label: OBJECTIVE.label, status: 'approved', criteria: [criterion], summaries: [summary_full] }],
+    };
+
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, objectives: [objWithCriteria] }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse(moduleSummaries));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /summary browser/i }));
+
+    await screen.findByText('detail body');
+    await userEvent.click(screen.getByRole('button', { name: /view details/i }));
+
+    const dialog = await screen.findByRole('dialog', { name: /summary details/i });
+    expect(within(dialog).getByText(/sum_xyz/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/anchor-1/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/criterion description/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/77/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/2026-05-10/)).toBeInTheDocument();
   });
 
   it('empty state offers a Create button and an Import link', async () => {

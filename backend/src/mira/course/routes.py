@@ -14,7 +14,10 @@ from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
-from ..course.material_indexing_service import MaterialIndexingService
+from ..course.material_indexing_service import (
+    MaterialIndexingAlreadyRunning,
+    MaterialIndexingService,
+)
 from ..course.objective_extraction_service import (
     ObjectiveExtractionAlreadyRunning,
     ObjectiveExtractionService,
@@ -1182,6 +1185,14 @@ async def trigger_material_indexing(
         created = await _material_indexing_service(request).index_module(
             course_run_slug=run.slug, module_slug=module.slug
         )
+    except MaterialIndexingAlreadyRunning as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "already_running": True,
+                "message": "Material indexing is already running for this module.",
+            },
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return [await _attach_material_slug(repo, summary) for summary in created]

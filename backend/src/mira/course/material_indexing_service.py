@@ -11,6 +11,7 @@ calls within the same module hit the prompt cache.
 
 from __future__ import annotations
 
+import asyncio
 from time import perf_counter
 import json
 from typing import Any, Literal
@@ -92,6 +93,10 @@ class IndexedObjective(BaseModel):
     summaries: list[IndexedSummary] = Field(min_length=1)
 
 
+class MaterialIndexingAlreadyRunning(RuntimeError):
+    """Raised when a second concurrent indexing call targets the same module."""
+
+
 class MaterialIndexingService:
     def __init__(
         self,
@@ -109,6 +114,8 @@ class MaterialIndexingService:
         self._prompts = prompt_loader
         self._model = model
         self._config_repo = config_repo
+        self._running_modules: set[tuple[str, str]] = set()
+        self._running_guard = asyncio.Lock()
 
     async def _resolve_model(self) -> str | None:
         if self._config_repo is not None:
@@ -128,32 +135,50 @@ class MaterialIndexingService:
         module = await self._course_repo.get_module_by_slug(run.id, module_slug)
         if module is None:
             raise ValueError(f"Module not found: {module_slug}")
-        all_materials = await self._course_repo.list_materials(run.id)
-        materials = [m for m in all_materials if m.module_id == module.id]
-        if not materials:
-            raise ValueError(f"Module has no materials: {module_slug}")
-        objectives = [
-            o
-            for o in await self._course_repo.list_objectives(run.id)
-            if o.module_id == module.id and o.status == "approved"
-        ]
-        if not objectives:
-            return []
 
-        rendered_system_blocks = self._build_system_blocks(run, module, materials)
-        created: list[ObjectiveMaterialSummary] = []
-        for objective in objectives:
-            criteria = await self._course_repo.list_criteria_for_objective(objective.id)
-            persisted = await self._index_one_objective(
-                run=run,
-                module=module,
-                objective=objective,
-                criteria=criteria,
-                materials=materials,
-                system_blocks=rendered_system_blocks,
-            )
-            created.extend(persisted)
-        return created
+        key = (run.slug, module.slug)
+        await self._mark_running(key)
+        try:
+            all_materials = await self._course_repo.list_materials(run.id)
+            materials = [m for m in all_materials if m.module_id == module.id]
+            if not materials:
+                raise ValueError(f"Module has no materials: {module_slug}")
+            objectives = [
+                o
+                for o in await self._course_repo.list_objectives(run.id)
+                if o.module_id == module.id and o.status == "approved"
+            ]
+            if not objectives:
+                return []
+
+            rendered_system_blocks = self._build_system_blocks(run, module, materials)
+            created: list[ObjectiveMaterialSummary] = []
+            for objective in objectives:
+                criteria = await self._course_repo.list_criteria_for_objective(objective.id)
+                persisted = await self._index_one_objective(
+                    run=run,
+                    module=module,
+                    objective=objective,
+                    criteria=criteria,
+                    materials=materials,
+                    system_blocks=rendered_system_blocks,
+                )
+                created.extend(persisted)
+            return created
+        finally:
+            await self._mark_finished(key)
+
+    async def _mark_running(self, key: tuple[str, str]) -> None:
+        async with self._running_guard:
+            if key in self._running_modules:
+                raise MaterialIndexingAlreadyRunning(
+                    "Material indexing is already running for this module."
+                )
+            self._running_modules.add(key)
+
+    async def _mark_finished(self, key: tuple[str, str]) -> None:
+        async with self._running_guard:
+            self._running_modules.discard(key)
 
     async def reindex_objective(
         self, *, course_run_slug: str, objective_slug: str
