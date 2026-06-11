@@ -1,5 +1,92 @@
 # Progress
 
+## Review remediation + broken-code exercise + UX (2026-06-11) ✅
+
+Implemented the fixes from `.scratch/Fable_review.md` (priority groups 1–3), the new
+broken-code exercise type with a UI-enforced diagnosis form, and targeted UX/accessibility
+improvements. Backend 1040+ passed / frontend 704 passed.
+
+**Security/bug fixes (committed in 5 commits):**
+- W1: `on_join` enforces ownership; socket registered only after the check (no history
+  leak / live-broadcast subscription for non-owners).
+- W2: `at` visibility-preview param gated to managers on assignment context and student
+  exercise lists; removed from student-facing mentor tool schemas (executors pinned to
+  server time). Stale-dated tests rewritten with relative dates.
+- W3: hidden tests now require a per-run nonce sentinel in stdout — `exit(0)` in a
+  solution no longer records a pass; bash harness re-raises the test exit status.
+- W4: `complete()` omits `system` when None (the screener was likely 400-ing on every
+  call and failing open); screener fails **closed** on the student-reachable
+  `create_exercise` tool path, stays fail-open for manager HTTP routes.
+- L4/B5: per-frame WS error isolation (APIError → friendly system notice, socket stays
+  up; malformed JSON skipped); `mira.tasks.spawn()` holds refs to background tasks.
+- B1: preferred-name lookup uses `numeric_user_id` (was `int(username)`).
+- B2: pipeline in-flight lock claimed before first await (no double extraction).
+- B3: undated assignments sort last in active-assignment selection.
+- B6: per-conv in-memory state cleared when the last socket disconnects.
+- B7/B8: `ensure_session` INSERT OR IGNORE; greetings seeded via atomic
+  `append_message_if_absent` (no double greeting from two tabs).
+- L3: greeting + sweep LLM calls attributed to the user (daily caps now apply).
+- conftest: Docker stub is session-scoped and stubs the runner constructor — the full
+  backend suite now runs without Docker (the historical ~20 ERRORs are gone).
+
+**Broken-code exercise (backend + frontend):**
+- New kind `broken_code` / conv prefix `broken-code-`: buggy `starter_code` (required) +
+  required `hidden_tests`; `manager_prompt` doubles as the coach's private answer key.
+- `docs/prompts/broken_code_persona.md`: diagnose-then-fix protocol — no hints before a
+  `[DIAGNOSIS]` message, per-part feedback without revealing the key, never writes the
+  fix, uses `run_hidden_tests` privately, requires a sound explanation before completion.
+- Chat-service branch (plain-text "Debugging Coach" replies, auto-greeting, hidden-test
+  tool), run_code gate, summarizer scenario description + analytics eligibility.
+- Frontend `BrokenCodeView`: three-question diagnosis form (intent / bug / fix) gates the
+  editor + Run button; submission sent as a `[DIAGNOSIS]` chat message and recognised on
+  reconnect; routing, convId kind, home card, exercise list, and a manager config tab
+  (pair form reuse, mode/focus hidden, broken-code labels).
+- Student responses hide `completion_criteria`/`objective_references` for broken_code
+  (diagnosis rubric), consistent with TA exercises.
+
+**UX/accessibility:**
+- Typing indicator in `MessageList` while a reply is pending (derived from entries — no
+  protocol change); chat is a polite `aria-live` log for screen readers.
+- `ResizeHandle`: focusable separator with arrow-key resizing; reduced-motion respected.
+
+**Deferred (deliberately):**
+- Token streaming of LLM responses — large change interacting with tool loops, JSON
+  output parsing, and max-tokens retry paths; deserves its own session. The typing
+  indicator covers the perceived-latency gap meanwhile.
+- Mentor `create_exercise` support for broken_code kind (manager-authored only for now).
+- A1/A2 refactors (identity unification, ChatService decomposition), W8 retention policy,
+  P4 evidence calibration — tracked in `.scratch/Fable_review.md`.
+
+📋 Next: broken-code model config key (currently reuses `pair_coder_model`); consider
+P1 student debrief from the review; streaming session.
+
+
+## Full codebase review (2026-06-11) ✅
+
+Read-only review of backend, frontend, prompts, schema, and the example DB; no code
+changed. Report written to `.scratch/Fable_review.md` (not committed). Headline findings:
+
+- **Security:** `on_join` sends history/subscribes broadcasts without an ownership check;
+  student-reachable `at` query/tool param allows reading locked assignment solutions
+  ("time travel"); hidden tests pass on `exit(0)` (solution runs before tests, exit code 0
+  → "passed"); injection screener passes `system=None` and fails open, so it may be a
+  silent no-op in production.
+- **Likely bugs:** `int(username)` at `chat_service.py:854` silently breaks preferred-name
+  loading; any Anthropic APIError tears down the WebSocket with no user-visible error;
+  `maybe_run_pipeline` in-flight lock has a check-then-act race; undated assignments sort
+  first in `_active_assignment_for_student`; sweep/greeting LLM calls bypass the daily cap
+  (no user attribution).
+- **Architecture:** username-string vs numeric-id identity split (recommend standardizing
+  on `users.id`); 2,865-line ChatService god object (recommend per-persona handlers + tool
+  modules); manager-analytics tables defined in both `schema.sql` and `run_migrations`.
+- **Pedagogy:** TA office-hours loop records misconceptions but never tells the student —
+  recommend a post-session debrief / mentor handoff (top-ranked improvement); evidence
+  pipeline has no calibration loop; mentor system prompts embed the per-turn learning
+  brief, defeating prompt caching.
+
+Next steps 📋: triage report findings; quick wins listed in the report's final table
+(ownership check on join, gate `at`, per-frame WS error handling, `int(user_id)` fix).
+
 ## Course configuration tweaks (2026-05-19) ✅
 
 Manager UI improvements in `CourseConfigView` plus a backend concurrency guard.
