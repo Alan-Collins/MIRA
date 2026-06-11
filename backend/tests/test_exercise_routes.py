@@ -459,7 +459,24 @@ class _StubRunner:
 
     async def run(self, script: str, language: str, args: str = ""):
         self.calls.append((script, language, args))
+        if self.result.exit_code == 0:
+            from mira.execution.types import RunResult
+            return RunResult(
+                stdout=_echo_sentinel(script, self.result.stdout),
+                stderr=self.result.stderr,
+                exit_code=0,
+            )
         return self.result
+
+def _echo_sentinel(script: str, stdout: str) -> str:
+    """Simulate a successful hidden-test run: append the script's sentinel line."""
+    for line in script.splitlines():
+        if "__MIRA_HIDDEN_OK_" in line:
+            tail = line.split("__MIRA_HIDDEN_OK_")[-1]
+            token = tail.split("'")[0].split('"')[0]
+            return f"{stdout}__MIRA_HIDDEN_OK_{token}\n"
+    return stdout
+
 
 
 def _install_runner(client: TestClient, result):

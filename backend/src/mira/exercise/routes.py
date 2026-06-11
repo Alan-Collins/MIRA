@@ -843,7 +843,9 @@ async def debug_hidden_tests(
     """
     from ..execution.hidden_tests import (
         build_hidden_test_script,
+        generate_nonce,
         hidden_test_status,
+        strip_sentinel,
     )
 
     candidate = body.candidate_solution
@@ -870,14 +872,15 @@ async def debug_hidden_tests(
             detail=f"Unsupported hidden test language: {language}",
         )
 
-    script = build_hidden_test_script(candidate, exercise.hidden_tests, language)
+    nonce = generate_nonce()
+    script = build_hidden_test_script(candidate, exercise.hidden_tests, language, nonce=nonce)
     runner = request.app.state.runner
     result = await runner.run(script, language, "")
     return {
-        "status": hidden_test_status(result),
+        "status": hidden_test_status(result, nonce=nonce),
         "exit_code": result.exit_code,
-        "stdout": result.stdout,
-        "stderr": result.stderr,
+        "stdout": strip_sentinel(result.stdout, nonce),
+        "stderr": strip_sentinel(result.stderr, nonce),
         "language": language,
     }
 

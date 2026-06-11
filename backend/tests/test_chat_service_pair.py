@@ -121,6 +121,19 @@ class FakeRunner:
 
     async def run(self, script: str, language: str, args: str = "") -> RunResult:
         self.calls.append((script, language, args))
+        if self._result.exit_code == 0 and "__MIRA_HIDDEN_OK_" in script:
+            for line in script.splitlines():
+                if "__MIRA_HIDDEN_OK_" in line:
+                    tail = line.split("__MIRA_HIDDEN_OK_")[-1]
+                    token = tail.split("'")[0].split('"')[0]
+                    base = self._result.stdout
+                    if base and not base.endswith("\n"):
+                        base += "\n"
+                    return RunResult(
+                        stdout=f"{base}__MIRA_HIDDEN_OK_{token}\n",
+                        stderr=self._result.stderr,
+                        exit_code=0,
+                    )
         return self._result
 
 
@@ -447,16 +460,16 @@ async def test_hidden_test_tool_runs_privately_and_persists_success():
 
     await service.on_chat_message(conv_id="pair-private-pass", content="Run the checks.", user_id="alice")
 
-    assert runner.calls == [
-        (
-            "# solution under test\n"
-            "def add(a, b):\n    return a + b"
-            "\n\n# hidden tests\n"
-            "assert add(1, 2) == 3\n",
-            "python",
-            "",
-        )
-    ]
+    assert len(runner.calls) == 1
+    script, language, args = runner.calls[0]
+    assert script.startswith(
+        "# solution under test\n"
+        "def add(a, b):\n    return a + b"
+        "\n\n# hidden tests\n"
+        "assert add(1, 2) == 3\n"
+    )
+    assert "__MIRA_HIDDEN_OK_" in script, "script must emit the pass sentinel after the tests"
+    assert (language, args) == ("python", "")
     assert evidence_repo.hidden_test_runs[0]["status"] == "passed"
     assert evidence_repo.hidden_test_runs[0]["stdout"] == "secret pass\n"
     assert "secret pass" in (llm.tool_result or "")

@@ -1,7 +1,17 @@
-"""Private hidden-test execution helpers for pair-coding sessions."""
+"""Private hidden-test execution helpers for pair-coding sessions.
+
+A "passed" verdict requires a server-generated sentinel in stdout in addition
+to exit code 0. The sentinel is emitted only after the test code has run
+successfully, so a solution that exits 0 before the tests (``sys.exit(0)`` /
+``exit 0``) cannot fake a pass. The nonce is generated per run and never shown
+to the student or the persona, and the sentinel line is stripped from stored
+stdout. (A student who reads the running script from inside the sandbox can
+still extract the nonce — accepted residual risk for a practice tool.)
+"""
 
 from __future__ import annotations
 
+import secrets
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -9,43 +19,63 @@ from .base import CodeRunner
 from .types import RunResult
 from ..storage.evidence_repository import EvidenceRepository, HiddenTestRun
 
+_SENTINEL_PREFIX = "__MIRA_HIDDEN_OK_"
 
-def build_python_hidden_test_script(solution_code: str, test_code: str) -> str:
+
+def generate_nonce() -> str:
+    return secrets.token_hex(16)
+
+
+def sentinel_for(nonce: str) -> str:
+    return f"{_SENTINEL_PREFIX}{nonce}"
+
+
+def strip_sentinel(text: str, nonce: str) -> str:
+    sentinel = sentinel_for(nonce)
+    lines = [line for line in text.splitlines(keepends=True) if sentinel not in line]
+    return "".join(lines)
+
+
+def build_python_hidden_test_script(solution_code: str, test_code: str, nonce: str) -> str:
     return (
         "# solution under test\n"
         + solution_code
         + "\n\n# hidden tests\n"
         + test_code
-        + "\n"
+        + f"\n\nprint({sentinel_for(nonce)!r})\n"
     )
 
 
-def build_bash_hidden_test_script(solution_code: str, test_code: str) -> str:
+def build_bash_hidden_test_script(solution_code: str, test_code: str, nonce: str) -> str:
+    # Capture the test section's exit status before emitting the sentinel so
+    # the echo cannot mask a failing final test command, then re-raise it.
     return (
         "# solution under test\n"
         + solution_code
         + "\n\n# hidden tests\n"
         + test_code
-        + "\n"
+        + "\n__mira_status=$?\n"
+        + f'if [ "$__mira_status" -eq 0 ]; then echo {sentinel_for(nonce)!r}; fi\n'
+        + "exit $__mira_status\n"
     )
 
 
-def build_hidden_test_script(solution_code: str, test_code: str, language: str) -> str:
+def build_hidden_test_script(solution_code: str, test_code: str, language: str, *, nonce: str) -> str:
     if language == "python":
-        return build_python_hidden_test_script(solution_code, test_code)
+        return build_python_hidden_test_script(solution_code, test_code, nonce)
     if language == "bash":
-        return build_bash_hidden_test_script(solution_code, test_code)
+        return build_bash_hidden_test_script(solution_code, test_code, nonce)
     raise ValueError(f"Unsupported hidden test language: {language}")
 
 
-def hidden_test_status(result: RunResult) -> str:
+def hidden_test_status(result: RunResult, *, nonce: str) -> str:
     stderr = result.stderr.lower()
-    if result.exit_code == 0:
-        return "passed"
     if "code runner busy" in stderr:
         return "runner_error"
     if "timed out" in stderr or "timed out" in result.stdout.lower():
         return "timeout"
+    if result.exit_code == 0 and sentinel_for(nonce) in result.stdout:
+        return "passed"
     return "failed"
 
 
@@ -82,10 +112,12 @@ class HiddenTestExecutor:
         self._evidence_repo = evidence_repo
 
     async def run(self, request: HiddenTestRequest) -> HiddenTestRun:
+        nonce = generate_nonce()
         script = build_hidden_test_script(
             request.code_snapshot,
             request.test_code,
             request.language,
+            nonce=nonce,
         )
         result = await self._runner.run(script, request.language, "")
         return await self._evidence_repo.create_hidden_test_run(
@@ -95,8 +127,8 @@ class HiddenTestExecutor:
             user_id=request.user_id,
             code_snapshot=request.code_snapshot,
             test_code=request.test_code,
-            stdout=result.stdout,
-            stderr=result.stderr,
+            stdout=strip_sentinel(result.stdout, nonce),
+            stderr=strip_sentinel(result.stderr, nonce),
             exit_code=result.exit_code,
-            status=hidden_test_status(result),
+            status=hidden_test_status(result, nonce=nonce),
         )

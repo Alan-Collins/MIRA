@@ -17,7 +17,13 @@ class FakeRunner:
 
     async def run(self, script: str, language: str, args: str = "") -> RunResult:
         self.calls.append((script, language, args))
-        return RunResult(stdout="ok\n", stderr="", exit_code=0)
+        stdout = "ok\n"
+        for line in script.splitlines():
+            if "__MIRA_HIDDEN_OK_" in line:
+                tail = line.split("__MIRA_HIDDEN_OK_")[-1]
+                token = tail.split("'")[0].split('"')[0]
+                stdout = f"ok\n__MIRA_HIDDEN_OK_{token}\n"
+        return RunResult(stdout=stdout, stderr="", exit_code=0)
 
     async def stop(self) -> None:
         pass
