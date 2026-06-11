@@ -54,3 +54,58 @@ def test_render_strips_whitespace_addendum() -> None:
         manager_addendum="   ",
     )
     assert "<manager_addendum></manager_addendum>" in block
+
+
+# ---------------------------------------------------------------------------
+# Assignment selection: dated assignments take precedence over undated ones
+# ---------------------------------------------------------------------------
+
+
+async def test_active_assignment_prefers_dated_over_undated() -> None:
+    """A released assignment without a due date must not permanently shadow
+    dated assignments (None used to sort before every ISO date)."""
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from mira.orchestration.chat_service import ChatService
+    from mira.personas.prompt_loader import PromptLoader
+    from mira.personas.registry import build_default_registry
+    from mira.ws.connection_manager import ConnectionManager
+
+    now = datetime.now(timezone.utc)
+    undated = SimpleNamespace(
+        slug="undated", release_at=(now - timedelta(days=3)).isoformat(),
+        due_at=None, pre_due_help_policy="", post_due_help_policy="",
+    )
+    dated = SimpleNamespace(
+        slug="dated-hw", release_at=(now - timedelta(days=2)).isoformat(),
+        due_at=(now + timedelta(days=2)).isoformat(),
+        pre_due_help_policy="hints only", post_due_help_policy="",
+    )
+
+    class FakeCourseRepo:
+        async def list_runs(self):
+            return [SimpleNamespace(id=1)]
+
+        async def list_assignments(self, course_run_id):
+            return [undated, dated]
+
+    prompts_dir = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+    service = ChatService(
+        repo=AsyncMock(),
+        llm=AsyncMock(),
+        runner=None,
+        prompt_loader=PromptLoader(prompts_dir),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+        course_repo=FakeCourseRepo(),
+    )
+
+    active = await service._active_assignment_for_student()
+
+    assert active is not None
+    assignment, is_pre_due = active
+    assert assignment.slug == "dated-hw"
+    assert is_pre_due is True

@@ -306,3 +306,79 @@ async def test_on_chat_message_does_not_fire_when_summarizer_unset(
     await asyncio.sleep(0.05)
 
     assert fire_count == 0
+
+
+# ---------------------------------------------------------------------------
+# In-flight lock: concurrent triggers must not double-run the pipeline
+# ---------------------------------------------------------------------------
+
+
+async def test_concurrent_triggers_run_pipeline_once(repo: SqliteRepository):
+    """Two near-simultaneous triggers (e.g. disconnect + end_session) must not
+    both pass the in-flight check during the pre-lock awaits."""
+    import asyncio
+
+    conv_id = "office_hours-race"
+    await repo.ensure_session(conv_id, kind="student", user_id="alice")
+    await _seed_user_turns(repo, conv_id, 3)
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+
+    await asyncio.gather(
+        service.maybe_run_pipeline(conv_id, "alice", summarizer),
+        service.maybe_run_pipeline(conv_id, "alice", summarizer),
+    )
+
+    assert len(summarizer.calls) == 1, "pipeline must run exactly once for concurrent triggers"
+
+
+async def test_lock_released_after_early_return(repo: SqliteRepository):
+    """An early return (nothing new) must release the in-flight lock so a
+    later trigger with new messages still fires."""
+    conv_id = "office_hours-early"
+    await repo.ensure_session(conv_id, kind="student", user_id="alice")
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+
+    # No messages yet: early return.
+    await service.maybe_run_pipeline(conv_id, "alice", summarizer)
+    assert summarizer.calls == []
+
+    await _seed_user_turns(repo, conv_id, 3)
+    await service.maybe_run_pipeline(conv_id, "alice", summarizer)
+    assert len(summarizer.calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Spend attribution: numeric user id resolved when triggers omit it (sweep path)
+# ---------------------------------------------------------------------------
+
+
+async def test_numeric_user_id_resolved_from_username_when_missing(repo: SqliteRepository):
+    conv_id = "office_hours-attrib"
+    await repo.ensure_session(conv_id, kind="student", user_id="alice")
+    await _seed_user_turns(repo, conv_id, 3)
+    service = _make_chat_service(repo)
+
+    class FakeUserRepo:
+        async def get_by_username(self, username):
+            from types import SimpleNamespace
+            return SimpleNamespace(id=42, username=username) if username == "alice" else None
+
+    service._user_repo = FakeUserRepo()
+    summarizer = RecordingSummarizer2()
+
+    await service.maybe_run_pipeline(conv_id, "alice", summarizer)
+
+    assert summarizer.calls[0]["numeric_user_id"] == 42
+
+
+class RecordingSummarizer2:
+    """Records numeric_user_id passed through to run_pipeline."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    async def run_pipeline(self, conv_id, user_id, persona_name, messages, *,
+                           numeric_user_id=None, prior_events=None) -> None:
+        self.calls.append({"conv_id": conv_id, "numeric_user_id": numeric_user_id})

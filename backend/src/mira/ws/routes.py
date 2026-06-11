@@ -102,6 +102,10 @@ async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
     finally:
         for conv_id in joined:
             conns.unregister(conv_id, ws)
+            if not conns.connections(conv_id):
+                # Last socket gone: drop the conversation's in-memory context
+                # (repopulated on the next join).
+                handler._chat.clear_session_state(conv_id)
         summarizer = ws.app.state.summarizer
         for conv_id in joined:
             spawn(

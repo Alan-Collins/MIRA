@@ -303,3 +303,33 @@ async def test_run_migrations_adds_watermark_column_to_pre_existing_db(
         assert await repo.get_last_summarized_message_id("legacy") == 17
     finally:
         await repo.close()
+
+
+# ---------------------------------------------------------------------------
+# ensure_session race safety + greeting dedupe primitive
+# ---------------------------------------------------------------------------
+
+
+async def test_ensure_session_keeps_original_owner_on_repeat(repo):
+    first = await repo.ensure_session("office_hours-dup", "student", user_id="alice")
+    second = await repo.ensure_session("office_hours-dup", "student", user_id="bob")
+    assert first.user_id == "alice"
+    assert second.user_id == "alice", "a second join must not steal ownership"
+
+
+async def test_append_message_if_absent_inserts_into_empty_conversation(repo):
+    await repo.ensure_session("office_hours-greet", "student", user_id="alice")
+    msg = await repo.append_message_if_absent("office_hours-greet", "user", "Hi, how can I help?", hidden=True)
+    assert msg is not None
+    stored = await repo.list_messages("office_hours-greet")
+    assert len(stored) == 1
+    assert stored[0].hidden is True
+
+
+async def test_append_message_if_absent_noops_when_messages_exist(repo):
+    await repo.ensure_session("office_hours-greet2", "student", user_id="alice")
+    await repo.append_message("office_hours-greet2", "user", "already here")
+    msg = await repo.append_message_if_absent("office_hours-greet2", "user", "Hi, how can I help?", hidden=True)
+    assert msg is None
+    stored = await repo.list_messages("office_hours-greet2")
+    assert len(stored) == 1, "duplicate greeting must not be appended"

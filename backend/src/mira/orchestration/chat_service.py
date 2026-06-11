@@ -820,6 +820,8 @@ class ChatService:
         await self._repo.ensure_session(conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id)
         if not await self._require_owner(conv_id, user_id):
             return False
+        if numeric_user_id is not None:
+            self._session_numeric_user_id[conv_id] = numeric_user_id
         if kind == "student" and self._exercise_repo is not None:
             exercise = (
                 await self._exercise_repo.get(exercise_id)
@@ -832,7 +834,7 @@ class ChatService:
                 await self._repo.set_session_topic(
                     conv_id, self._resolve_topic_uid(exercise, topic_index) or None
                 )
-        elif kind == "pair_coder" and self._exercise_repo is not None:
+        elif kind in ("pair_coder", "broken_code") and self._exercise_repo is not None:
             exercise = (
                 await self._exercise_repo.get(exercise_id)
                 if exercise_id is not None else None
@@ -856,7 +858,7 @@ class ChatService:
         stored = await self._repo.list_messages(conv_id)
 
         code_history: list[CodeSnapshot] = []
-        if kind in ("pair_coder", "student"):
+        if kind in ("pair_coder", "student", "broken_code"):
             for m in stored:
                 if m.role == "assistant":
                     try:
@@ -870,7 +872,7 @@ class ChatService:
                             ))
                     except (json.JSONDecodeError, AttributeError, KeyError, TypeError):
                         pass
-                elif m.role == "user" and kind == "pair_coder":
+                elif m.role == "user" and kind in ("pair_coder", "broken_code"):
                     match = _DRIVER_CODE_RE.search(m.content)
                     if match and match.group(1) in ("python", "bash"):
                         code_history.append(CodeSnapshot(
@@ -878,7 +880,7 @@ class ChatService:
                             content=match.group(2),
                             ts=m.ts,
                         ))
-            if kind == "pair_coder":
+            if kind in ("pair_coder", "broken_code"):
                 code_history.sort(key=lambda s: s.ts)
 
         snapshot = HistorySnapshot(
@@ -898,12 +900,15 @@ class ChatService:
         if kind == "pair_coder" and not stored:
             spawn(self._send_auto_pair_greeting(conv_id))
 
+        if kind == "broken_code" and not stored:
+            spawn(self._send_auto_broken_code_greeting(conv_id))
+
         if kind == "mentor_standalone" and not stored and user_id:
             has_history = await self._repo.has_any_mentor_messages(user_id)
             if not has_history:
                 spawn(self._send_auto_mentor_greeting(conv_id))
 
-        if kind == "pair_coder":
+        if kind in ("pair_coder", "broken_code"):
             exercise = self._session_exercise.get(conv_id)
             snapshot = await self._repo.get_code_snapshot(conv_id)
             if snapshot:
@@ -1173,6 +1178,45 @@ class ChatService:
             await self._repo.append_message(conv_id, "assistant", raw)
             await self._handle_pair_reply(conv_id, mode, raw)
 
+        elif kind == "broken_code":
+            exercise = self._session_exercise.get(conv_id)
+            system = self._render_broken_code_system(conv_id)
+            try:
+                if self._has_hidden_test_tool(exercise):
+                    reply = await self._llm.complete_with_tools(
+                        system=system,
+                        messages=history,
+                        tools=[RUN_HIDDEN_TESTS_TOOL],
+                        tool_executor=lambda tool_name, tool_input: self._execute_pair_tool(
+                            conv_id=conv_id,
+                            user_id=user_id,
+                            tool_name=tool_name,
+                            tool_input=tool_input,
+                        ),
+                        model=await self._model_for("pair_coder_model"),
+                        cache=True,
+                        user_id=numeric_user_id,
+                        label="broken_code",
+                    )
+                else:
+                    reply = await self._llm.complete(
+                        system=system, messages=history,
+                        model=await self._model_for("pair_coder_model"),
+                        cache=True,
+                        user_id=numeric_user_id,
+                        label="broken_code",
+                    )
+            except MaxTokensExceededError:
+                await self._broadcast(conv_id, SystemMessage(
+                    content="The AI response was too long and could not be processed. Please try again."
+                ))
+                return
+            await self._repo.append_message(conv_id, "assistant", reply)
+            await self._broadcast(
+                conv_id,
+                ServerChatMessage(conv_id=conv_id, sender="Debugging Coach", content=reply),
+            )
+
         elif kind == "mentor":
             persona = self._personas.resolve(conv_id)
             transcript = await self._render_student_transcript(conv_id)
@@ -1323,7 +1367,9 @@ class ChatService:
                         if isinstance(value, str) and len(value) > limit:
                             return f"Error: {field} exceeds maximum length of {limit} characters."
                     is_safe, reason = await screen_exercise_content(
-                        self._llm, self._prompts, tool_input.get("manager_prompt")
+                        self._llm, self._prompts, tool_input.get("manager_prompt"),
+                        # Student-reachable path: a screener outage must block, not allow.
+                        fail_open=False,
                     )
                     if not is_safe:
                         return (
@@ -1787,76 +1833,104 @@ class ChatService:
         no-op. The ``_pipeline_started`` set is an in-flight lock (entered at
         start, released in ``finally``), not a once-ever flag.
         """
-        # In-flight lock: don't run twice concurrently for the same conv.
+        # In-flight lock: don't run twice concurrently for the same conv. The
+        # lock must be claimed before the first await — concurrent triggers
+        # (disconnect + end_session + post-turn) would otherwise all pass this
+        # check during the DB reads below and double-run the pipeline.
         if conv_id in self._pipeline_started:
             logger.debug("summarisation pipeline already in flight for %s, skipping", conv_id)
             return
-        kind = kind_for_conv_id(conv_id)
-        if kind not in ("student", "pair_coder", "mentor_standalone", "mentor"):
-            logger.debug("summarisation pipeline skipped: unsupported kind=%s for %s", kind, conv_id)
-            return
-
-        messages = await self._repo.list_messages(conv_id)
-        if not messages:
-            return
-        watermark = await self._repo.get_last_summarized_message_id(conv_id)
-        max_message_id = max(m.id for m in messages)
-        if max_message_id <= watermark:
-            logger.debug(
-                "summarisation pipeline skipped: nothing new for %s (watermark=%d, latest=%d)",
-                conv_id, watermark, max_message_id,
-            )
-            return
-        new_user_messages = [
-            m for m in messages if m.role == "user" and m.id > watermark
-        ]
-        if kind == "mentor":
-            min_turns = 1
-        elif kind == "mentor_standalone":
-            min_turns = 2
-        else:
-            min_turns = 3
-        if len(new_user_messages) < min_turns:
-            logger.debug(
-                "summarisation pipeline skipped: only %d new user message(s) for %s since "
-                "watermark=%d (need %d)",
-                len(new_user_messages), conv_id, watermark, min_turns,
-            )
-            return
-
-        prior_events: list[dict] = []
-        if self._evidence_repo is not None:
-            existing = await self._evidence_repo.list_events(conv_id=conv_id)
-            prior_events = [
-                {
-                    "objective_slug": (event.source_json or {}).get("objective_slug"),
-                    "status": event.status,
-                    "evidence_excerpt": event.evidence_excerpt,
-                    "interpretation": event.interpretation,
-                    "confidence": event.confidence,
-                    "created_at": event.created_at,
-                }
-                for event in existing
-            ]
-
         self._pipeline_started.add(conv_id)
-        persona_name = self._personas.resolve(conv_id).name
-        await self._repo.set_pipeline_status(conv_id, "running")
         try:
-            await summarizer.run_pipeline(
-                conv_id, user_id, persona_name, messages,
-                numeric_user_id=numeric_user_id,
-                prior_events=prior_events,
-            )
-            await self._repo.set_last_summarized_message_id(conv_id, max_message_id)
-            await self._repo.set_pipeline_status(conv_id, "complete")
-        except Exception:
-            logger.error("summarisation pipeline failed for %s", conv_id, exc_info=True)
-            await self._repo.set_pipeline_status(conv_id, "failed")
+            if numeric_user_id is None and user_id and self._user_repo is not None:
+                # Sweep-triggered runs only know the username; resolve the
+                # numeric id so pipeline LLM spend is capped and attributed.
+                try:
+                    user = await self._user_repo.get_by_username(user_id)
+                    if user is not None:
+                        numeric_user_id = user.id
+                except Exception:
+                    logger.warning("could not resolve numeric user id for %s", user_id)
+            kind = kind_for_conv_id(conv_id)
+            if kind not in ("student", "pair_coder", "mentor_standalone", "mentor", "broken_code"):
+                logger.debug("summarisation pipeline skipped: unsupported kind=%s for %s", kind, conv_id)
+                return
+
+            messages = await self._repo.list_messages(conv_id)
+            if not messages:
+                return
+            watermark = await self._repo.get_last_summarized_message_id(conv_id)
+            max_message_id = max(m.id for m in messages)
+            if max_message_id <= watermark:
+                logger.debug(
+                    "summarisation pipeline skipped: nothing new for %s (watermark=%d, latest=%d)",
+                    conv_id, watermark, max_message_id,
+                )
+                return
+            new_user_messages = [
+                m for m in messages if m.role == "user" and m.id > watermark
+            ]
+            if kind == "mentor":
+                min_turns = 1
+            elif kind == "mentor_standalone":
+                min_turns = 2
+            else:
+                min_turns = 3
+            if len(new_user_messages) < min_turns:
+                logger.debug(
+                    "summarisation pipeline skipped: only %d new user message(s) for %s since "
+                    "watermark=%d (need %d)",
+                    len(new_user_messages), conv_id, watermark, min_turns,
+                )
+                return
+
+            prior_events: list[dict] = []
+            if self._evidence_repo is not None:
+                existing = await self._evidence_repo.list_events(conv_id=conv_id)
+                prior_events = [
+                    {
+                        "objective_slug": (event.source_json or {}).get("objective_slug"),
+                        "status": event.status,
+                        "evidence_excerpt": event.evidence_excerpt,
+                        "interpretation": event.interpretation,
+                        "confidence": event.confidence,
+                        "created_at": event.created_at,
+                    }
+                    for event in existing
+                ]
+
+            persona_name = self._personas.resolve(conv_id).name
+            await self._repo.set_pipeline_status(conv_id, "running")
+            try:
+                await summarizer.run_pipeline(
+                    conv_id, user_id, persona_name, messages,
+                    numeric_user_id=numeric_user_id,
+                    prior_events=prior_events,
+                )
+                await self._repo.set_last_summarized_message_id(conv_id, max_message_id)
+                await self._repo.set_pipeline_status(conv_id, "complete")
+            except Exception:
+                logger.error("summarisation pipeline failed for %s", conv_id, exc_info=True)
+                await self._repo.set_pipeline_status(conv_id, "failed")
         finally:
             # In-flight lock releases on every exit path so subsequent calls
             # can re-fire once new messages accumulate.
             self._pipeline_started.discard(conv_id)
+
+    def clear_session_state(self, conv_id: str) -> None:
+        """Drop per-conversation in-memory context.
+
+        Called when the last socket for a conversation disconnects; everything
+        here is re-populated by the next join, so the dicts must not grow for
+        the lifetime of the process.
+        """
+        self._code_state.pop(conv_id, None)
+        self._session_exercise.pop(conv_id, None)
+        self._session_topic_index.pop(conv_id, None)
+        self._session_mode.pop(conv_id, None)
+        self._session_user_id.pop(conv_id, None)
+        self._session_numeric_user_id.pop(conv_id, None)
+        self._session_preferred_name.pop(conv_id, None)
 
     async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "", user_id: str | None = None) -> None:
         if not await self._require_owner(conv_id, user_id):
@@ -1873,7 +1947,7 @@ class ChatService:
     def _has_hidden_test_tool(self, exercise: Exercise | None) -> bool:
         return (
             exercise is not None
-            and exercise.kind == "pair_coding"
+            and exercise.kind in ("pair_coding", "broken_code")
             and bool(exercise.hidden_tests)
             and self._evidence_repo is not None
         )
@@ -2188,9 +2262,22 @@ class ChatService:
 
     # ---- Auto-greeting -----------------------------------------------------
 
+    async def _claim_auto_greeting(self, conv_id: str, greeting: str) -> bool:
+        """Atomically seed the hidden greeting turn; False if another fire won.
+
+        Falls back to a plain append for repositories (test fakes) that do not
+        implement ``append_message_if_absent``.
+        """
+        append_if_absent = getattr(self._repo, "append_message_if_absent", None)
+        if append_if_absent is None:
+            await self._repo.append_message(conv_id, "user", greeting, hidden=True)
+            return True
+        return await append_if_absent(conv_id, "user", greeting, hidden=True) is not None
+
     async def _send_auto_greeting(self, conv_id: str) -> None:
         greeting = "Hi, how can I help?"
-        await self._repo.append_message(conv_id, "user", greeting, hidden=True)
+        if not await self._claim_auto_greeting(conv_id, greeting):
+            return
         persona = self._personas.resolve(conv_id)
         exercise = self._session_exercise.get(conv_id)
         topic_index = self._session_topic_index.get(conv_id)
@@ -2204,6 +2291,7 @@ class ChatService:
                 output_config=STUDENT_OUTPUT_CONFIG,
                 model=await self._model_for("student_model"),
                 cache=True,
+                user_id=self._session_numeric_user_id.get(conv_id),
                 label="student",
             )
         except MaxTokensExceededError:
@@ -2214,7 +2302,8 @@ class ChatService:
 
     async def _send_auto_pair_greeting(self, conv_id: str) -> None:
         greeting = "Hi."
-        await self._repo.append_message(conv_id, "user", greeting, hidden=True)
+        if not await self._claim_auto_greeting(conv_id, greeting):
+            return
         exercise = self._session_exercise.get(conv_id)
         mode = (exercise.mode or "driver") if exercise else "driver"
         focus = (exercise.focus or "medium") if exercise else "medium"
@@ -2233,6 +2322,7 @@ class ChatService:
                 output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
                 model=await self._model_for("pair_coder_model"),
                 cache=True,
+                user_id=self._session_numeric_user_id.get(conv_id),
                 label="pair_coder",
             )
         except MaxTokensExceededError:
@@ -2240,6 +2330,48 @@ class ChatService:
             return
         await self._repo.append_message(conv_id, "assistant", raw)
         await self._handle_pair_reply(conv_id, mode, raw)
+
+    def _render_broken_code_system(self, conv_id: str) -> str:
+        exercise = self._session_exercise.get(conv_id)
+        manager_block = ""
+        if exercise is not None:
+            combined = "\n\n".join(
+                part for part in [
+                    exercise.manager_prompt or "",
+                    _criteria_block(exercise),
+                ] if part
+            )
+            manager_block = _manager_prompt_block(combined)
+        return self._prompts.render(
+            "broken_code_persona",
+            exercise_description=(exercise.description or "") if exercise else "",
+            starter_code=(exercise.starter_code or "") if exercise else "",
+            language=(exercise.starter_code_language or "python") if exercise else "python",
+            manager_prompt=manager_block,
+        )
+
+    async def _send_auto_broken_code_greeting(self, conv_id: str) -> None:
+        greeting = "Hi."
+        if not await self._claim_auto_greeting(conv_id, greeting):
+            return
+        system = self._render_broken_code_system(conv_id)
+        try:
+            reply = await self._llm.complete(
+                system=system,
+                messages=[{"role": "user", "content": greeting}],
+                model=await self._model_for("pair_coder_model"),
+                cache=True,
+                user_id=self._session_numeric_user_id.get(conv_id),
+                label="broken_code",
+            )
+        except MaxTokensExceededError:
+            logger.warning("broken-code auto-greeting truncated for %s; skipping", conv_id)
+            return
+        await self._repo.append_message(conv_id, "assistant", reply)
+        await self._broadcast(
+            conv_id,
+            ServerChatMessage(conv_id=conv_id, sender="Debugging Coach", content=reply),
+        )
 
     async def _send_auto_mentor_greeting(self, conv_id: str) -> None:
         preferred_name = self._session_preferred_name.get(conv_id)
@@ -2256,7 +2388,8 @@ class ChatService:
                 "Hello, we haven't met. Please introduce yourself and ask for my name. "
                 "I'm not sure where to start."
             )
-        await self._repo.append_message(conv_id, "user", greeting, hidden=True)
+        if not await self._claim_auto_greeting(conv_id, greeting):
+            return
         persona = self._personas.resolve(conv_id)
         personality_block = await self._load_personality_block()
         name_block = (
@@ -2294,6 +2427,7 @@ class ChatService:
                 tool_executor=_tool_executor,
                 model=await self._model_for("mentor_model"),
                 cache=True,
+                user_id=self._session_numeric_user_id.get(conv_id),
                 label="mentor_standalone",
             )
         except MaxTokensExceededError:
@@ -2465,7 +2599,9 @@ class ChatService:
             released.append((assignment, is_pre_due))
         if not released:
             return None
-        released.sort(key=lambda x: x[0].due_at or "")
+        # Soonest due date first; undated assignments sort last (a bare "" key
+        # would put them before every ISO date and shadow dated work).
+        released.sort(key=lambda x: (x[0].due_at is None, x[0].due_at or ""))
         return released[0]
 
     async def _load_personality_block(self) -> str:

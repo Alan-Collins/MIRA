@@ -168,3 +168,16 @@ async def test_spawn_holds_reference_until_done():
     await task
     await asyncio.sleep(0)
     assert task not in _background_tasks
+
+
+async def test_disconnect_clears_session_state_when_last_socket_leaves():
+    """Per-conversation in-memory state must be released when the last socket
+    for the conversation disconnects."""
+    messages = [
+        {"type": "join", "conv_id": "office_hours-u"},
+    ]
+    ws = _FakeWS(messages, dispatch_side_effects=["office_hours-u"])
+
+    await _run_endpoint(ws)
+
+    ws.handler_mock._chat.clear_session_state.assert_called_once_with("office_hours-u")

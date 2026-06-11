@@ -378,3 +378,80 @@ async def test_set_student_name_tool_uses_numeric_user_id() -> None:
 
     assert saved_calls == [(99, "Big A")]
     assert saved_calls[0][0] == 99  # integer, not int("student")
+
+
+# ---------------------------------------------------------------------------
+# Greeting dedupe: double-fire (two tabs joining a fresh conv) sends one greeting
+# ---------------------------------------------------------------------------
+
+
+async def test_auto_greeting_not_duplicated_when_fired_twice(tmp_path):
+    from mira.storage.sqlite import SqliteRepository
+
+    repo = SqliteRepository(tmp_path / "greet.sqlite")
+    await repo.connect()
+    try:
+        await repo.ensure_session("office_hours-double", "student", user_id="alice")
+        llm = AsyncMock()
+        llm.complete = AsyncMock(
+            return_value='{"response_message": "Hi!", "code": {"language": "none", "content": "", "args": ""}}'
+        )
+        service = ChatService(
+            repo=repo,
+            llm=llm,
+            runner=FakeRunner(),
+            prompt_loader=PromptLoader(PROMPTS_DIR),
+            personas=build_default_registry(),
+            conn_manager=ConnectionManager(),
+        )
+
+        await service._send_auto_greeting("office_hours-double")
+        await service._send_auto_greeting("office_hours-double")
+
+        stored = await repo.list_messages("office_hours-double")
+        hidden_greetings = [m for m in stored if m.role == "user" and m.hidden]
+        assistant_replies = [m for m in stored if m.role == "assistant"]
+        assert len(hidden_greetings) == 1, "second greeting fire must be a no-op"
+        assert len(assistant_replies) == 1
+        assert llm.complete.await_count == 1
+    finally:
+        await repo.close()
+
+
+async def test_auto_greeting_llm_call_attributed_to_user(tmp_path):
+    """Greeting LLM spend must count against the joining user's daily cap."""
+    from mira.storage.sqlite import SqliteRepository
+
+    repo = SqliteRepository(tmp_path / "attrib.sqlite")
+    await repo.connect()
+    try:
+        llm = AsyncMock()
+        llm.complete = AsyncMock(
+            return_value='{"response_message": "Hi!", "code": {"language": "none", "content": "", "args": ""}}'
+        )
+        service = ChatService(
+            repo=repo,
+            llm=llm,
+            runner=FakeRunner(),
+            prompt_loader=PromptLoader(PROMPTS_DIR),
+            personas=build_default_registry(),
+            conn_manager=ConnectionManager(),
+        )
+        ws = FakeWS()
+
+        await service.on_join(
+            conv_id="office_hours-attrib", is_popup=False, parent_conv_id=None,
+            user_id="alice", numeric_user_id=7, ws=ws,
+        )
+        # The greeting fires as a background task; aiosqlite hops threads, so
+        # poll with real (tiny) sleeps rather than bare loop yields.
+        import asyncio
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if llm.complete.await_count:
+                break
+
+        assert llm.complete.await_count == 1
+        assert llm.complete.call_args.kwargs.get("user_id") == 7
+    finally:
+        await repo.close()

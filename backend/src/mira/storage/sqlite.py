@@ -329,20 +329,17 @@ class SqliteRepository:
         if existing is not None:
             return existing
         created_at = _now_iso()
+        # OR IGNORE: two near-simultaneous joins (double-clicked tab, reconnect
+        # race) must not raise IntegrityError on the conv_id primary key.
         await self._conn.execute(
-            "INSERT INTO sessions (conv_id, kind, parent_conv_id, user_id, topic_uid, created_at)"
+            "INSERT OR IGNORE INTO sessions (conv_id, kind, parent_conv_id, user_id, topic_uid, created_at)"
             " VALUES (?, ?, ?, ?, ?, ?)",
             (conv_id, kind, parent_conv_id, user_id, topic_uid, created_at),
         )
         await self._conn.commit()
-        return Session(
-            conv_id=conv_id,
-            kind=kind,
-            parent_conv_id=parent_conv_id,
-            user_id=user_id,
-            created_at=created_at,
-            topic_uid=topic_uid,
-        )
+        session = await self.get_session(conv_id)
+        assert session is not None  # row exists: just inserted or won the race
+        return session
 
     async def get_session_owner(self, conv_id: str) -> str | None:
         async with self._conn.execute(
@@ -458,6 +455,27 @@ class SqliteRepository:
             (conv_id, role, content, ts, int(hidden)),
         )
         await self._conn.commit()
+        return Message(id=cur.lastrowid or 0, role=role, content=content, ts=ts, hidden=hidden)
+
+    async def append_message_if_absent(
+        self, conv_id: str, role: str, content: str, hidden: bool = False
+    ) -> Message | None:
+        """Append only when the conversation has no messages yet.
+
+        Atomic at the SQL level so two concurrent auto-greeting fires (two tabs
+        joining a fresh conversation) cannot both seed a greeting. Returns the
+        inserted message, or None when the conversation already has messages.
+        """
+        ts = _now_iso()
+        cur = await self._conn.execute(
+            "INSERT INTO messages (conv_id, role, content, ts, hidden)"
+            " SELECT ?, ?, ?, ?, ?"
+            " WHERE NOT EXISTS (SELECT 1 FROM messages WHERE conv_id = ?)",
+            (conv_id, role, content, ts, int(hidden), conv_id),
+        )
+        await self._conn.commit()
+        if cur.rowcount == 0:
+            return None
         return Message(id=cur.lastrowid or 0, role=role, content=content, ts=ts, hidden=hidden)
 
     async def clear_messages(self, conv_id: str) -> None:
