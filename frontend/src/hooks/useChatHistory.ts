@@ -2,7 +2,16 @@ import { useCallback, useState } from 'react';
 import type { HistoryMessage } from '../lib/protocol';
 
 export type ChatEntry =
-  | { kind: 'chat'; id: string; role: 'user' | 'peer'; senderName: string; text: string; ts: string }
+  | {
+      kind: 'chat';
+      id: string;
+      role: 'user' | 'peer';
+      senderName: string;
+      text: string;
+      ts: string;
+      /** True while a chat_chunk stream is accumulating into this entry. */
+      streaming?: boolean;
+    }
   | { kind: 'system'; id: string; text: string };
 
 let counter = 0;
@@ -32,6 +41,45 @@ export function useChatHistory(opts: UseChatHistoryOptions) {
     ]);
   }, []);
 
+  // ---- chat_chunk / chat_done streaming (see lib/protocol.ts) ----
+
+  const appendPeerDelta = useCallback((senderName: string, delta: string) => {
+    setEntries((prev) => {
+      const last = prev[prev.length - 1];
+      if (last && last.kind === 'chat' && last.role === 'peer' && last.streaming) {
+        return [...prev.slice(0, -1), { ...last, text: last.text + delta }];
+      }
+      return [
+        ...prev,
+        {
+          kind: 'chat',
+          id: nextId(),
+          role: 'peer',
+          senderName,
+          text: delta,
+          ts: new Date().toISOString(),
+          streaming: true,
+        },
+      ];
+    });
+  }, []);
+
+  const endPeerStream = useCallback((ts?: string | null) => {
+    setEntries((prev) => {
+      const last = prev[prev.length - 1];
+      if (!(last && last.kind === 'chat' && last.streaming)) return prev;
+      return [...prev.slice(0, -1), { ...last, streaming: false, ts: ts || last.ts }];
+    });
+  }, []);
+
+  const resetPeerStream = useCallback(() => {
+    setEntries((prev) => {
+      const last = prev[prev.length - 1];
+      if (!(last && last.kind === 'chat' && last.streaming)) return prev;
+      return prev.slice(0, -1);
+    });
+  }, []);
+
   const appendSystem = useCallback((text: string) => {
     setEntries((prev) => [...prev, { kind: 'system', id: nextId(), text }]);
   }, []);
@@ -54,5 +102,16 @@ export function useChatHistory(opts: UseChatHistoryOptions) {
 
   const clear = useCallback(() => setEntries([]), []);
 
-  return { entries, appendUser, appendPeer, appendSystem, appendUniqueSystem, seedFromHistory, clear };
+  return {
+    entries,
+    appendUser,
+    appendPeer,
+    appendPeerDelta,
+    endPeerStream,
+    resetPeerStream,
+    appendSystem,
+    appendUniqueSystem,
+    seedFromHistory,
+    clear,
+  };
 }

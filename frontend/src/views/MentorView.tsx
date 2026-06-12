@@ -24,6 +24,15 @@ export function MentorView() {
       case 'chat_message':
         if (msg.conv_id === convId) history.appendPeer(msg.sender || 'Mentor', msg.content, msg.timestamp);
         break;
+      case 'chat_chunk':
+        if (msg.conv_id === convId) {
+          if (msg.reset) history.resetPeerStream();
+          else history.appendPeerDelta(msg.sender || 'Mentor', msg.delta);
+        }
+        break;
+      case 'chat_done':
+        if (msg.conv_id === convId) history.endPeerStream(msg.ts);
+        break;
       case 'system':
         history.appendSystem(msg.content);
         break;

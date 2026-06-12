@@ -151,7 +151,7 @@ export function BrokenCodeView({ routeState }: Props) {
   const lastSentCodeRef = useRef<string>('');
   const pendingTerminalRef = useRef<TerminalLineData[]>([]);
 
-  const { seedFromHistory, appendPeer, appendSystem } = history;
+  const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem } = history;
 
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
@@ -173,6 +173,15 @@ export function BrokenCodeView({ routeState }: Props) {
         if (msg.conv_id === convId) {
           appendPeer(msg.sender || 'Debugging Coach', msg.content, msg.timestamp);
         }
+        break;
+      case 'chat_chunk':
+        if (msg.conv_id === convId) {
+          if (msg.reset) resetPeerStream();
+          else appendPeerDelta(msg.sender || 'Debugging Coach', msg.delta);
+        }
+        break;
+      case 'chat_done':
+        if (msg.conv_id === convId) endPeerStream(msg.ts);
         break;
       case 'code_update':
         setCodeValue(msg.content);
@@ -210,7 +219,7 @@ export function BrokenCodeView({ routeState }: Props) {
         );
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendSystem]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 

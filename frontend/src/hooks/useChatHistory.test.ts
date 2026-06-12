@@ -157,6 +157,104 @@ describe('seedFromHistory', () => {
   });
 });
 
+describe('peer streaming (appendPeerDelta / endPeerStream / resetPeerStream)', () => {
+  it('appendPeerDelta creates a streaming peer entry', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendPeerDelta('Mentor', 'Hel'));
+    expect(result.current.entries).toHaveLength(1);
+    const entry = result.current.entries[0];
+    expect(entry.kind).toBe('chat');
+    if (entry.kind === 'chat') {
+      expect(entry.role).toBe('peer');
+      expect(entry.senderName).toBe('Mentor');
+      expect(entry.text).toBe('Hel');
+    }
+  });
+
+  it('successive deltas accumulate into a single growing entry', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => {
+      result.current.appendPeerDelta('Mentor', 'Hel');
+      result.current.appendPeerDelta('Mentor', 'lo');
+      result.current.appendPeerDelta('Mentor', ' there');
+    });
+    expect(result.current.entries).toHaveLength(1);
+    const entry = result.current.entries[0];
+    if (entry.kind === 'chat') expect(entry.text).toBe('Hello there');
+  });
+
+  it('keeps a stable entry id while deltas accumulate', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendPeerDelta('Mentor', 'a'));
+    const id = result.current.entries[0].id;
+    act(() => result.current.appendPeerDelta('Mentor', 'b'));
+    expect(result.current.entries[0].id).toBe(id);
+  });
+
+  it('deltas after a completed peer message start a new bubble', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendPeer('Mentor', 'done message'));
+    act(() => result.current.appendPeerDelta('Mentor', 'new'));
+    expect(result.current.entries).toHaveLength(2);
+    const last = result.current.entries[1];
+    if (last.kind === 'chat') expect(last.text).toBe('new');
+  });
+
+  it('endPeerStream finalizes the bubble and applies the server ts', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => {
+      result.current.appendPeerDelta('Mentor', 'Hi');
+    });
+    act(() => result.current.endPeerStream('2026-06-12T10:00:00+00:00'));
+    const entry = result.current.entries[0];
+    if (entry.kind === 'chat') expect(entry.ts).toBe('2026-06-12T10:00:00+00:00');
+    // A later delta must not be appended to the finalized bubble.
+    act(() => result.current.appendPeerDelta('Mentor', 'next reply'));
+    expect(result.current.entries).toHaveLength(2);
+  });
+
+  it('endPeerStream without an active stream is a no-op', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendPeer('Mentor', 'plain'));
+    act(() => result.current.endPeerStream('2026-06-12T10:00:00+00:00'));
+    expect(result.current.entries).toHaveLength(1);
+    const entry = result.current.entries[0];
+    if (entry.kind === 'chat') expect(entry.ts).not.toBe('2026-06-12T10:00:00+00:00');
+  });
+
+  it('resetPeerStream removes the pending bubble', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendUser('question'));
+    act(() => result.current.appendPeerDelta('Mentor', 'Let me check'));
+    act(() => result.current.resetPeerStream());
+    expect(result.current.entries).toHaveLength(1);
+    expect(result.current.entries[0].kind).toBe('chat');
+    if (result.current.entries[0].kind === 'chat') {
+      expect(result.current.entries[0].role).toBe('user');
+    }
+  });
+
+  it('resetPeerStream without an active stream is a no-op', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendPeer('Mentor', 'plain'));
+    act(() => result.current.resetPeerStream());
+    expect(result.current.entries).toHaveLength(1);
+  });
+
+  it('streaming resumes cleanly after a reset', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendPeerDelta('Mentor', 'preamble'));
+    act(() => result.current.resetPeerStream());
+    act(() => {
+      result.current.appendPeerDelta('Mentor', 'real');
+      result.current.appendPeerDelta('Mentor', ' reply');
+    });
+    expect(result.current.entries).toHaveLength(1);
+    const entry = result.current.entries[0];
+    if (entry.kind === 'chat') expect(entry.text).toBe('real reply');
+  });
+});
+
 describe('clear', () => {
   it('resets entries to empty array', () => {
     const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));

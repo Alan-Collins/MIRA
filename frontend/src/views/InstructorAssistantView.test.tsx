@@ -186,3 +186,28 @@ describe('InstructorAssistantView', () => {
     expect(mockFetch).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('InstructorAssistantView — streamed replies (chat_chunk / chat_done)', () => {
+  it('accumulates chunks into one growing bubble and finalizes on chat_done', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation(() => makeConversationsResponse());
+
+    render(<InstructorAssistantView />);
+    await waitFor(() => expect(screen.getByText('Existing Assistant Chat')).toBeInTheDocument());
+    await user.click(screen.getByText('Existing Assistant Chat'));
+    await waitFor(() =>
+      expect(mockSend).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'join', conv_id: 'manager-assistant-aaa' }),
+      )
+    );
+
+    injectMessage({ type: 'chat_chunk', conv_id: 'manager-assistant-aaa', sender: 'Manager Assistant', delta: 'Cohort ' });
+    injectMessage({ type: 'chat_chunk', conv_id: 'manager-assistant-aaa', sender: 'Manager Assistant', delta: 'summary:' });
+    expect(screen.getByText('Cohort summary:')).toBeInTheDocument();
+    expect(screen.getAllByText('Manager Assistant')).toHaveLength(1);
+
+    injectMessage({ type: 'chat_done', conv_id: 'manager-assistant-aaa', ts: '2026-06-12T00:00:01Z' });
+    injectMessage({ type: 'chat_chunk', conv_id: 'manager-assistant-aaa', sender: 'Manager Assistant', delta: 'More detail' });
+    expect(screen.getAllByText('Manager Assistant')).toHaveLength(2);
+  });
+});

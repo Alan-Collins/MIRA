@@ -89,7 +89,7 @@ export function PairCodingView({ routeState }: Props) {
   const lastSentCodeRef = useRef<string>('');
   const pendingTerminalRef = useRef<TerminalLineData[]>([]);
 
-  const { seedFromHistory, appendPeer, appendSystem } = history;
+  const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem } = history;
 
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
@@ -116,6 +116,22 @@ export function PairCodingView({ routeState }: Props) {
             if (msg.timestamp) {
               setMsgCodeMap(prev => new Map([...prev, [msg.timestamp, idx]]));
             }
+          }
+        }
+        break;
+      case 'chat_chunk':
+        if (msg.conv_id === convId) {
+          if (msg.reset) resetPeerStream();
+          else appendPeerDelta(msg.sender || 'Pair Coder', msg.delta);
+        }
+        break;
+      case 'chat_done':
+        if (msg.conv_id === convId) {
+          endPeerStream(msg.ts);
+          if (pendingCodeIndexRef.current !== null) {
+            const idx = pendingCodeIndexRef.current;
+            pendingCodeIndexRef.current = null;
+            setMsgCodeMap(prev => new Map([...prev, [msg.ts, idx]]));
           }
         }
         break;
@@ -157,7 +173,7 @@ export function PairCodingView({ routeState }: Props) {
         );
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendSystem]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 

@@ -474,3 +474,29 @@ describe('MentorStandaloneView — initialConvId', () => {
     expect(screen.queryByRole('button', { name: /start new conversation/i })).not.toBeInTheDocument();
   });
 });
+
+describe('MentorStandaloneView — streamed replies (chat_chunk / chat_done)', () => {
+  it('accumulates chunks into one growing Mentor bubble and finalizes on chat_done', async () => {
+    await renderView();
+    act(() => { fireEvent.click(screen.getByText('Existing Chat')); });
+    await waitFor(() => expect(screen.getByPlaceholderText(/message/i)).toBeInTheDocument());
+
+    injectMessage({ type: 'chat_chunk', conv_id: 'mentor-standalone-aaa', sender: 'Mentor', delta: 'Good ' });
+    injectMessage({ type: 'chat_chunk', conv_id: 'mentor-standalone-aaa', sender: 'Mentor', delta: 'question.' });
+    expect(screen.getByText('Good question.')).toBeInTheDocument();
+    expect(screen.getAllByText('Mentor')).toHaveLength(1);
+
+    injectMessage({ type: 'chat_done', conv_id: 'mentor-standalone-aaa', ts: '2026-06-12T00:00:01Z' });
+    injectMessage({ type: 'chat_chunk', conv_id: 'mentor-standalone-aaa', sender: 'Mentor', delta: 'Another reply' });
+    expect(screen.getAllByText('Mentor')).toHaveLength(2);
+  });
+
+  it('ignores chunks for an inactive conversation', async () => {
+    await renderView();
+    act(() => { fireEvent.click(screen.getByText('Existing Chat')); });
+    await waitFor(() => expect(screen.getByPlaceholderText(/message/i)).toBeInTheDocument());
+
+    injectMessage({ type: 'chat_chunk', conv_id: 'mentor-standalone-other', sender: 'Mentor', delta: 'not ours' });
+    expect(screen.queryByText('not ours')).not.toBeInTheDocument();
+  });
+});

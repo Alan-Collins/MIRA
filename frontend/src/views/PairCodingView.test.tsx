@@ -1015,3 +1015,22 @@ describe('PairCodingView — terminal output prepend', () => {
     expect(match![1].length).toBeLessThanOrEqual(1500);
   });
 });
+
+describe('PairCodingView — streamed replies (chat_chunk / chat_done)', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+  });
+
+  it('accumulates chunks into one growing Pair Coder bubble and finalizes on chat_done', async () => {
+    await renderView();
+    injectMessage({ type: 'chat_chunk', conv_id: 'pair-test-id', sender: 'Pair Coder', delta: 'Nice ' });
+    injectMessage({ type: 'chat_chunk', conv_id: 'pair-test-id', sender: 'Pair Coder', delta: 'approach!' });
+    expect(screen.getByText('Nice approach!')).toBeInTheDocument();
+    expect(screen.getAllByText('Pair Coder')).toHaveLength(1);
+
+    injectMessage({ type: 'chat_done', conv_id: 'pair-test-id', ts: '2026-06-12T00:00:01Z' });
+    injectMessage({ type: 'chat_chunk', conv_id: 'pair-test-id', sender: 'Pair Coder', delta: 'Next turn' });
+    expect(screen.getAllByText('Pair Coder')).toHaveLength(2);
+  });
+});

@@ -68,6 +68,15 @@ export function InstructorAssistantView() {
           history.appendPeer(msg.sender || 'Instructor Assistant', msg.content, msg.timestamp);
         }
         break;
+      case 'chat_chunk':
+        if (msg.conv_id === activeConvId) {
+          if (msg.reset) history.resetPeerStream();
+          else history.appendPeerDelta(msg.sender || 'Instructor Assistant', msg.delta);
+        }
+        break;
+      case 'chat_done':
+        if (msg.conv_id === activeConvId) history.endPeerStream(msg.ts);
+        break;
       case 'system':
         history.appendSystem(msg.content);
         break;

@@ -162,3 +162,66 @@ describe('BrokenCodeView — diagnosis gate', () => {
     expect(screen.getByText('Read the code first.')).toBeInTheDocument();
   });
 });
+
+describe('BrokenCodeView — streamed replies (chat_chunk / chat_done)', () => {
+  it('accumulates chat_chunk deltas into a single growing bubble', () => {
+    renderView();
+    act(() => {
+      capturedOnMessage({ type: 'chat_chunk', conv_id: 'broken-code-test-id', sender: 'Debugging Coach', delta: 'Let me ' });
+      capturedOnMessage({ type: 'chat_chunk', conv_id: 'broken-code-test-id', sender: 'Debugging Coach', delta: 'think.' });
+    });
+    expect(screen.getByText('Let me think.')).toBeInTheDocument();
+    expect(screen.getAllByText('Debugging Coach')).toHaveLength(1);
+  });
+
+  it('suppresses the typing indicator once the first chunk arrives', () => {
+    renderView();
+    act(() => {
+      capturedOnMessage(
+        makeHistorySnapshot('broken-code-test-id', [
+          makeHistoryMessage({ role: 'user', content: '[DIAGNOSIS] something' }),
+        ])
+      );
+    });
+    expect(screen.getByLabelText('Waiting for reply')).toBeInTheDocument();
+    act(() => {
+      capturedOnMessage({ type: 'chat_chunk', conv_id: 'broken-code-test-id', sender: 'Debugging Coach', delta: 'Looking' });
+    });
+    expect(screen.queryByLabelText('Waiting for reply')).not.toBeInTheDocument();
+  });
+
+  it('chat_done finalizes the bubble so a later chunk starts a new one', () => {
+    renderView();
+    act(() => {
+      capturedOnMessage({ type: 'chat_chunk', conv_id: 'broken-code-test-id', sender: 'Debugging Coach', delta: 'First reply' });
+      capturedOnMessage({ type: 'chat_done', conv_id: 'broken-code-test-id', ts: '2026-06-12T00:00:01Z' });
+      capturedOnMessage({ type: 'chat_chunk', conv_id: 'broken-code-test-id', sender: 'Debugging Coach', delta: 'Second reply' });
+    });
+    expect(screen.getByText('First reply')).toBeInTheDocument();
+    expect(screen.getByText('Second reply')).toBeInTheDocument();
+    expect(screen.getAllByText('Debugging Coach')).toHaveLength(2);
+  });
+
+  it('a reset chunk discards the pending bubble (tool-use preamble)', () => {
+    renderView();
+    act(() => {
+      capturedOnMessage({ type: 'chat_chunk', conv_id: 'broken-code-test-id', sender: 'Debugging Coach', delta: 'Running the hidden tests' });
+      capturedOnMessage({ type: 'chat_chunk', conv_id: 'broken-code-test-id', sender: 'Debugging Coach', delta: '', reset: true });
+    });
+    expect(screen.queryByText('Running the hidden tests')).not.toBeInTheDocument();
+    act(() => {
+      capturedOnMessage({ type: 'chat_chunk', conv_id: 'broken-code-test-id', sender: 'Debugging Coach', delta: 'Tests pass now.' });
+      capturedOnMessage({ type: 'chat_done', conv_id: 'broken-code-test-id', ts: '2026-06-12T00:00:02Z' });
+    });
+    expect(screen.getByText('Tests pass now.')).toBeInTheDocument();
+    expect(screen.getAllByText('Debugging Coach')).toHaveLength(1);
+  });
+
+  it('ignores chunks addressed to a different conversation', () => {
+    renderView();
+    act(() => {
+      capturedOnMessage({ type: 'chat_chunk', conv_id: 'broken-code-other', sender: 'Debugging Coach', delta: 'not for us' });
+    });
+    expect(screen.queryByText('not for us')).not.toBeInTheDocument();
+  });
+});
