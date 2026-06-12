@@ -1067,6 +1067,46 @@ class ChatService:
                 )
             )
 
+    async def _call_pair_llm(
+        self,
+        *,
+        system: str,
+        messages: list[dict],
+        exercise: Exercise | None,
+        conv_id: str,
+        user_id: str | None,
+        numeric_user_id: int | None,
+        output_config: dict | None,
+    ) -> str:
+        """One pair-coder LLM call, with the hidden-test tool when the exercise has one."""
+        model = await self._model_for("pair_coder_model")
+        if self._has_hidden_test_tool(exercise):
+            return await self._llm.complete_with_tools(
+                system=system,
+                messages=messages,
+                tools=[RUN_HIDDEN_TESTS_TOOL],
+                tool_executor=lambda tool_name, tool_input: self._execute_pair_tool(
+                    conv_id=conv_id,
+                    user_id=user_id,
+                    tool_name=tool_name,
+                    tool_input=tool_input,
+                ),
+                output_config=output_config,
+                model=model,
+                cache=True,
+                user_id=numeric_user_id,
+                label="pair_coder",
+            )
+        return await self._llm.complete(
+            system=system,
+            messages=messages,
+            output_config=output_config,
+            model=model,
+            cache=True,
+            user_id=numeric_user_id,
+            label="pair_coder",
+        )
+
     async def _dispatch_llm(
         self,
         *,
@@ -1124,32 +1164,15 @@ class ChatService:
             )
             pair_output_config = PAIR_OUTPUT_CONFIG if mode == "navigator" else None
             try:
-                if self._has_hidden_test_tool(exercise):
-                    raw = await self._llm.complete_with_tools(
-                        system=system,
-                        messages=history,
-                        tools=[RUN_HIDDEN_TESTS_TOOL],
-                        tool_executor=lambda tool_name, tool_input: self._execute_pair_tool(
-                            conv_id=conv_id,
-                            user_id=user_id,
-                            tool_name=tool_name,
-                            tool_input=tool_input,
-                        ),
-                        output_config=pair_output_config,
-                        model=await self._model_for("pair_coder_model"),
-                        cache=True,
-                        user_id=numeric_user_id,
-                        label="pair_coder",
-                    )
-                else:
-                    raw = await self._llm.complete(
-                        system=system, messages=history,
-                        output_config=pair_output_config,
-                        model=await self._model_for("pair_coder_model"),
-                        cache=True,
-                        user_id=numeric_user_id,
-                        label="pair_coder",
-                    )
+                raw = await self._call_pair_llm(
+                    system=system,
+                    messages=history,
+                    exercise=exercise,
+                    conv_id=conv_id,
+                    user_id=user_id,
+                    numeric_user_id=numeric_user_id,
+                    output_config=pair_output_config,
+                )
             except MaxTokensExceededError as exc:
                 if mode != "navigator":
                     await self._broadcast(conv_id, SystemMessage(
@@ -1165,32 +1188,15 @@ class ChatService:
                     )},
                 ]
                 try:
-                    if self._has_hidden_test_tool(exercise):
-                        raw = await self._llm.complete_with_tools(
-                            system=system,
-                            messages=retry_messages,
-                            tools=[RUN_HIDDEN_TESTS_TOOL],
-                            tool_executor=lambda tool_name, tool_input: self._execute_pair_tool(
-                                conv_id=conv_id,
-                                user_id=user_id,
-                                tool_name=tool_name,
-                                tool_input=tool_input,
-                            ),
-                            output_config=pair_output_config,
-                            model=await self._model_for("pair_coder_model"),
-                            cache=True,
-                            user_id=numeric_user_id,
-                            label="pair_coder",
-                        )
-                    else:
-                        raw = await self._llm.complete(
-                            system=system, messages=retry_messages,
-                            output_config=pair_output_config,
-                            model=await self._model_for("pair_coder_model"),
-                            cache=True,
-                            user_id=numeric_user_id,
-                            label="pair_coder",
-                        )
+                    raw = await self._call_pair_llm(
+                        system=system,
+                        messages=retry_messages,
+                        exercise=exercise,
+                        conv_id=conv_id,
+                        user_id=user_id,
+                        numeric_user_id=numeric_user_id,
+                        output_config=pair_output_config,
+                    )
                 except MaxTokensExceededError:
                     await self._broadcast(conv_id, SystemMessage(
                         content="The AI response was too long and could not be parsed. Please ask for a shorter response."
