@@ -1,5 +1,54 @@
 # Progress
 
+## Streaming LLM responses, session 3 (2026-06-12) ✅
+
+Token-by-token streaming of assistant replies per
+`.scratch/post_review_plan/session_3_prompt.md` — both Stage 1 (plain-text
+personas) and Stage 2 (JSON personas) landed. Backend 1,114 passed / frontend
+740 passed + clean `tsc`. Six commits: protocol, LLM client, chat service,
+frontend Stage 1, Stage 2 backend+MainView. Decision via AskUserQuestion: no
+"working…" status while a tool runs — the existing typing indicator covers the
+wait (it shows while the user's message is last, and clears naturally when the
+first chunk lands).
+
+- **Protocol** (`ws/protocol.py` + `lib/protocol.ts`): `ChatChunk
+  {conv_id, sender, delta, reset}` and `ChatDone {conv_id, ts}`. Contract
+  (documented in both files): a streamed reply broadcasts `chat_chunk`* then
+  `chat_done` and **skips** the final `chat_message`; `ServerChatMessage`
+  remains the persisted/reconnect/greeting form. `reset=True` = discard the
+  accumulated bubble (tool-iteration preamble or truncation retry).
+- **AnthropicClient**: `complete()`/`complete_with_tools()` take an optional
+  async `on_delta` callback → `client.messages.stream()` +
+  `get_final_message()`; usage recording, daily-cap checks,
+  `MaxTokensExceededError` (raised after stream end from the final
+  stop_reason) and APIError logging preserved. Tool loops forward deltas
+  optimistically and fire `on_stream_reset` when a `tool_use` block reveals
+  the iteration was internal — only the final no-tool iteration's text
+  survives. No callback → unchanged `messages.create()` path.
+- **Chat service**: `_ReplyStream` bridges callbacks to broadcasts for all
+  six persona branches (pair driver/navigator, broken_code, mentor popup,
+  mentor_standalone, manager_assistant, student). On completion the reply is
+  persisted exactly as before and `chat_done` carries the persisted ts; on
+  mid-stream failure the bubble is finalized (`chat_done`) before the
+  ws/routes.py error notice, and partial text is never persisted. Greetings
+  stay non-streaming. Fake LLMs that ignore `on_delta` keep legacy behaviour
+  (existing tests unchanged).
+- **Stage 2 (JSON personas)**: `llm/json_stream.py` `ResponseMessageExtractor`
+  incrementally decodes the leading `response_message` string from the
+  accumulating structured-output JSON (deltas split anywhere, full escape +
+  surrogate-pair handling); schemas already had `response_message` first —
+  guard tests pin that ordering. `_JsonReplyStream` adapts it onto
+  `_ReplyStream`; the `code` field applies on completion as today. The
+  navigator truncation-retry resets bubble + extractor before retrying.
+- **Frontend**: `useChatHistory` gains `appendPeerDelta` (accumulates into
+  one growing `streaming` bubble with a stable entry id), `endPeerStream(ts)`
+  and `resetPeerStream`. All six chat views handle `chat_chunk`/`chat_done`;
+  PairCodingView also maps pending code snapshots on `chat_done` like it does
+  on `chat_message`.
+
+📋 Next: A1/A2 refactors; W8 retention policy; P4 calibration loop and P5
+items still open in `.scratch/Fable_review.md`.
+
 ## P1 student debrief loop, session 2 (2026-06-12) ✅
 
 Closed the review's top pedagogy gap (`.scratch/Fable_review.md` § P1, plus the P2 count
