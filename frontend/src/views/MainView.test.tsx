@@ -699,3 +699,29 @@ describe("MainView — I'm finished button", () => {
     expect(events[0].detail.state.exercise).toEqual(exercise);
   });
 });
+
+describe('MainView — streamed replies (chat_chunk / chat_done)', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+  });
+
+  it('accumulates chunks into one growing Student bubble and finalizes on chat_done', async () => {
+    await renderMainView();
+    injectMessage({ type: 'chat_chunk', conv_id: 'office_hours-test-id', sender: 'Student', delta: 'I would ' });
+    injectMessage({ type: 'chat_chunk', conv_id: 'office_hours-test-id', sender: 'Student', delta: 'use a loop' });
+    expect(screen.getByText('I would use a loop')).toBeInTheDocument();
+    expect(screen.getAllByText('Student')).toHaveLength(1);
+
+    injectMessage({ type: 'chat_done', conv_id: 'office_hours-test-id', ts: '2026-06-12T00:00:01Z' });
+    injectMessage({ type: 'chat_chunk', conv_id: 'office_hours-test-id', sender: 'Student', delta: 'Next turn' });
+    expect(screen.getAllByText('Student')).toHaveLength(2);
+  });
+
+  it('a reset chunk discards the pending bubble', async () => {
+    await renderMainView();
+    injectMessage({ type: 'chat_chunk', conv_id: 'office_hours-test-id', sender: 'Student', delta: 'preamble text' });
+    injectMessage({ type: 'chat_chunk', conv_id: 'office_hours-test-id', sender: 'Student', delta: '', reset: true });
+    expect(screen.queryByText('preamble text')).not.toBeInTheDocument();
+  });
+});

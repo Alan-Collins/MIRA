@@ -77,7 +77,7 @@ export function MainView({ routeState }: Props) {
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const pendingTerminalRef = useRef<TerminalLineData[]>([]);
 
-  const { seedFromHistory, appendPeer, appendSystem } = history;
+  const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem } = history;
 
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
@@ -91,6 +91,15 @@ export function MainView({ routeState }: Props) {
         break;
       case 'chat_message':
         if (msg.conv_id === convId) appendPeer(msg.sender || 'Student', msg.content, msg.timestamp);
+        break;
+      case 'chat_chunk':
+        if (msg.conv_id === convId) {
+          if (msg.reset) resetPeerStream();
+          else appendPeerDelta(msg.sender || 'Student', msg.delta);
+        }
+        break;
+      case 'chat_done':
+        if (msg.conv_id === convId) endPeerStream(msg.ts);
         break;
       case 'code_update':
         setHistoryState(prev => {
@@ -125,7 +134,7 @@ export function MainView({ routeState }: Props) {
         );
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendSystem]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 

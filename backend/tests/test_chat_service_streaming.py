@@ -11,6 +11,7 @@ Covers the Stage-1 streaming contract (see ws/protocol.py):
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -19,6 +20,7 @@ import anthropic
 import httpx
 import pytest
 
+from mira.execution.types import RunResult
 from mira.llm.anthropic_client import MaxTokensExceededError
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
@@ -86,6 +88,11 @@ class FakeWS:
         self.sent.append(data)
 
 
+class FakeRunner:
+    async def run(self, script: str, language: str, args: str = "") -> RunResult:
+        return RunResult(stdout="ok", stderr="", exit_code=0)
+
+
 class StreamingLLM:
     """Fake AnthropicClient that drives on_delta like the streaming path would.
 
@@ -147,7 +154,7 @@ def _make_service(
     service = ChatService(
         repo=repo,
         llm=llm,
-        runner=AsyncMock(),
+        runner=FakeRunner(),
         prompt_loader=PromptLoader(prompts_dir),
         personas=build_default_registry(),
         conn_manager=conn_manager,
@@ -330,6 +337,83 @@ async def test_max_tokens_after_stream_finalizes_then_notifies():
     assert types.index("chat_done") < types.index("system")
     after = await repo.list_messages("manager-assistant-3")
     assert len(after) == before + 1  # only the user turn
+
+
+# ---------------------------------------------------------------------------
+# Stage 2: JSON personas — stream the response_message field only
+# ---------------------------------------------------------------------------
+
+
+def _json_reply(message: str, code_language: str = "none", code_content: str = "") -> str:
+    return json.dumps({
+        "response_message": message,
+        "code": {"language": code_language, "content": code_content, "args": ""},
+    })
+
+
+def _delta_script(raw: str, chunk: int = 7) -> list[tuple[str, str]]:
+    return [("delta", raw[i:i + chunk]) for i in range(0, len(raw), chunk)]
+
+
+async def test_student_streams_response_message_only():
+    raw = _json_reply("Try a loop here", "python", "print(1)")
+    llm = StreamingLLM(_delta_script(raw), raw)
+    service, repo, ws = _make_service(llm)
+    await _join_and_clear(service, ws, "office_hours-x")
+
+    await service.on_chat_message(conv_id="office_hours-x", content="how do I repeat?")
+
+    chunks = [m for m in ws.sent if m["type"] == "chat_chunk"]
+    assert "".join(c["delta"] for c in chunks) == "Try a loop here"
+    assert all(c["sender"] == "Student" for c in chunks)
+    assert "chat_done" in _types(ws)
+    assert "chat_message" not in _types(ws)
+    # The code field still lands as a code_update on completion.
+    assert "code_update" in _types(ws)
+    # The raw JSON is persisted unchanged.
+    last = (await repo.list_messages("office_hours-x"))[-1]
+    assert (last.role, last.content) == ("assistant", raw)
+
+
+async def test_navigator_streams_response_message_only():
+    raw = _json_reply("Here is the code", "python", "print('hi')")
+    llm = StreamingLLM(_delta_script(raw), raw)
+    service, repo, ws = _make_service(llm, _pair_exercise(mode="navigator"))
+    await _join_and_clear(service, ws, "pair-nav-stream", exercise_id=1)
+
+    await service.on_chat_message(conv_id="pair-nav-stream", content="write it")
+
+    chunks = [m for m in ws.sent if m["type"] == "chat_chunk"]
+    assert "".join(c["delta"] for c in chunks) == "Here is the code"
+    assert all(c["sender"] == "Pair Coder" for c in chunks)
+    assert "chat_done" in _types(ws)
+    assert "chat_message" not in _types(ws)
+    assert "code_update" in _types(ws)
+    last = (await repo.list_messages("pair-nav-stream"))[-1]
+    assert (last.role, last.content) == ("assistant", raw)
+
+
+async def test_navigator_reset_restarts_json_extraction():
+    """A tool-iteration reset discards extracted preamble and the extractor state."""
+    final = _json_reply("All tests pass", "python", "x = 1")
+    llm = StreamingLLM(
+        [("delta", '{"response_message": "running the tests'), ("reset",)]
+        + _delta_script(final),
+        final,
+    )
+    ex = _pair_exercise(mode="navigator", hidden_tests="assert True")
+    service, repo, ws = _make_service(llm, ex, evidence_repo=AsyncMock())
+    await _join_and_clear(service, ws, "pair-nav-reset", exercise_id=1)
+
+    await service.on_chat_message(conv_id="pair-nav-reset", content="go")
+
+    chunks = [m for m in ws.sent if m["type"] == "chat_chunk"]
+    resets = [c for c in chunks if c["reset"]]
+    assert len(resets) == 1
+    after_reset = chunks[chunks.index(resets[0]) + 1:]
+    assert "".join(c["delta"] for c in after_reset) == "All tests pass"
+    assert "chat_done" in _types(ws)
+    assert "chat_message" not in _types(ws)
 
 
 async def test_mid_stream_failure_without_chunks_sends_no_chat_done():

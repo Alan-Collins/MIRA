@@ -57,6 +57,7 @@ from ..storage.profile_repository import ProfileRepository
 from ..storage.user_exercise_state_repository import UserExerciseStateRepository
 from ..ws.connection_manager import ConnectionManager
 from ..llm.anthropic_client import DailyCapExceededError, MaxTokensExceededError
+from ..llm.json_stream import ResponseMessageExtractor
 from ..ws.protocol import (
     ChatChunk,
     ChatDone,
@@ -804,6 +805,29 @@ class _ReplyStream:
         return True
 
 
+class _JsonReplyStream:
+    """Adapts a :class:`_ReplyStream` to JSON-persona deltas.
+
+    JSON personas stream the whole structured payload as text deltas; only the
+    leading ``response_message`` value should reach the client. A reset (tool
+    iteration discarded, or a truncated attempt being retried) restarts the
+    extractor alongside the client-side bubble.
+    """
+
+    def __init__(self, stream: _ReplyStream) -> None:
+        self._stream = stream
+        self._extractor = ResponseMessageExtractor()
+
+    async def on_delta(self, delta: str) -> None:
+        text = self._extractor.feed(delta)
+        if text:
+            await self._stream.on_delta(text)
+
+    async def on_reset(self) -> None:
+        self._extractor = ResponseMessageExtractor()
+        await self._stream.on_reset()
+
+
 class ChatService:
     def __init__(
         self,
@@ -1125,7 +1149,8 @@ class ChatService:
         user_id: str | None,
         numeric_user_id: int | None,
         output_config: dict | None,
-        stream: _ReplyStream | None = None,
+        on_delta=None,
+        on_stream_reset=None,
     ) -> str:
         """One pair-coder LLM call, with the hidden-test tool when the exercise has one."""
         model = await self._model_for("pair_coder_model")
@@ -1145,8 +1170,8 @@ class ChatService:
                 cache=True,
                 user_id=numeric_user_id,
                 label="pair_coder",
-                on_delta=stream.on_delta if stream else None,
-                on_stream_reset=stream.on_reset if stream else None,
+                on_delta=on_delta,
+                on_stream_reset=on_stream_reset,
             )
         return await self._llm.complete(
             system=system,
@@ -1156,7 +1181,7 @@ class ChatService:
             cache=True,
             user_id=numeric_user_id,
             label="pair_coder",
-            on_delta=stream.on_delta if stream else None,
+            on_delta=on_delta,
         )
 
     async def _dispatch_llm(
@@ -1178,6 +1203,8 @@ class ChatService:
             criteria = _criteria_block(exercise)
             if criteria:
                 system += "\n\n" + _manager_prompt_block(criteria)
+            stream = _ReplyStream(self, conv_id, "Student")
+            json_stream = _JsonReplyStream(stream)
             try:
                 raw = await self._llm.complete(
                     system=system, messages=history,
@@ -1186,14 +1213,19 @@ class ChatService:
                     cache=True,
                     user_id=numeric_user_id,
                     label="student",
+                    on_delta=json_stream.on_delta,
                 )
             except MaxTokensExceededError:
+                await stream.end()
                 await self._broadcast(conv_id, SystemMessage(
                     content="The AI response was too long and could not be processed. Please try again."
                 ))
                 return
-            await self._repo.append_message(conv_id, "assistant", raw)
-            await self._handle_student_reply(conv_id, raw)
+            except Exception:
+                await stream.end()
+                raise
+            msg = await self._repo.append_message(conv_id, "assistant", raw)
+            await self._handle_student_reply(conv_id, raw, stream=stream, ts=msg.ts)
 
         elif kind == "pair_coder":
             exercise = self._session_exercise.get(conv_id)
@@ -1215,9 +1247,14 @@ class ChatService:
                 starter_code=(exercise.starter_code or "") if exercise else "",
             )
             pair_output_config = PAIR_OUTPUT_CONFIG if mode == "navigator" else None
-            # Driver replies are plain text and stream; navigator replies are
-            # structured JSON and stay non-streaming (Stage 2).
-            stream = _ReplyStream(self, conv_id, "Pair Coder") if mode == "driver" else None
+            # Driver replies are plain text and stream directly; navigator
+            # replies are structured JSON — only the response_message value
+            # streams (extracted from the JSON prefix), code applies on
+            # completion as before.
+            stream = _ReplyStream(self, conv_id, "Pair Coder")
+            json_stream = _JsonReplyStream(stream) if mode == "navigator" else None
+            on_delta = json_stream.on_delta if json_stream else stream.on_delta
+            on_reset = json_stream.on_reset if json_stream else stream.on_reset
             try:
                 raw = await self._call_pair_llm(
                     system=system,
@@ -1227,16 +1264,18 @@ class ChatService:
                     user_id=user_id,
                     numeric_user_id=numeric_user_id,
                     output_config=pair_output_config,
-                    stream=stream,
+                    on_delta=on_delta,
+                    on_stream_reset=on_reset,
                 )
             except MaxTokensExceededError as exc:
                 if mode != "navigator":
-                    if stream is not None:
-                        await stream.end()
+                    await stream.end()
                     await self._broadcast(conv_id, SystemMessage(
                         content="The AI response was too long and could not be processed. Please try again."
                     ))
                     return
+                # Discard whatever streamed from the truncated attempt before retrying.
+                await on_reset()
                 retry_messages = history + [
                     {"role": "assistant", "content": exc.partial_text},
                     {"role": "user", "content": (
@@ -1254,24 +1293,26 @@ class ChatService:
                         user_id=user_id,
                         numeric_user_id=numeric_user_id,
                         output_config=pair_output_config,
+                        on_delta=on_delta,
+                        on_stream_reset=on_reset,
                     )
                 except MaxTokensExceededError:
+                    await stream.end()
                     await self._broadcast(conv_id, SystemMessage(
                         content="The AI response was too long and could not be parsed. Please ask for a shorter response."
                     ))
                     return
+                except Exception:
+                    await stream.end()
+                    raise
             except Exception:
                 # Finalize a half-streamed bubble so the socket-level error
                 # notice (ws/routes.py) lands after a closed stream; the
                 # partial text is never persisted.
-                if stream is not None:
-                    await stream.end()
+                await stream.end()
                 raise
             msg = await self._repo.append_message(conv_id, "assistant", raw)
-            # When chunks streamed, chat_done replaces the final chat_message.
-            streamed = stream is not None and await stream.end(ts=msg.ts)
-            if not streamed:
-                await self._handle_pair_reply(conv_id, mode, raw)
+            await self._handle_pair_reply(conv_id, mode, raw, stream=stream, ts=msg.ts)
 
         elif kind == "broken_code":
             exercise = self._session_exercise.get(conv_id)
@@ -2265,7 +2306,13 @@ class ChatService:
 
     # ---- Student reply handling --------------------------------------------
 
-    async def _handle_student_reply(self, conv_id: str, raw: str) -> None:
+    async def _handle_student_reply(
+        self,
+        conv_id: str,
+        raw: str,
+        stream: _ReplyStream | None = None,
+        ts: str | None = None,
+    ) -> None:
         try:
             parsed = json.loads(raw)
         except json.JSONDecodeError:
@@ -2273,7 +2320,9 @@ class ChatService:
             parsed = {"response_message": raw, "code": {"language": "none"}}
 
         message_body = parsed.get("response_message", "")
-        if message_body:
+        # When the message streamed, chat_done replaces the final chat_message.
+        streamed = stream is not None and await stream.end(ts=ts)
+        if message_body and not streamed:
             await self._broadcast(
                 conv_id,
                 ServerChatMessage(conv_id=conv_id, sender="Student", content=message_body),
@@ -2289,11 +2338,21 @@ class ChatService:
                 args=code.get("args", "") or "",
             )
 
-    async def _handle_pair_reply(self, conv_id: str, mode: str, raw: str) -> None:
+    async def _handle_pair_reply(
+        self,
+        conv_id: str,
+        mode: str,
+        raw: str,
+        stream: _ReplyStream | None = None,
+        ts: str | None = None,
+    ) -> None:
+        # When the message streamed, chat_done replaces the final chat_message.
+        streamed = stream is not None and await stream.end(ts=ts)
         if mode == "driver":
-            await self._broadcast(
-                conv_id, ServerChatMessage(conv_id=conv_id, sender="Pair Coder", content=raw)
-            )
+            if not streamed:
+                await self._broadcast(
+                    conv_id, ServerChatMessage(conv_id=conv_id, sender="Pair Coder", content=raw)
+                )
             return
         # navigator mode: same JSON parsing as student
         try:
@@ -2303,7 +2362,7 @@ class ChatService:
             parsed = {"response_message": raw, "code": {"language": "none"}}
 
         message_body = parsed.get("response_message", "")
-        if message_body:
+        if message_body and not streamed:
             await self._broadcast(
                 conv_id, ServerChatMessage(conv_id=conv_id, sender="Pair Coder", content=message_body)
             )
