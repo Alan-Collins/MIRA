@@ -19,7 +19,16 @@ export function LoginView() {
         body: JSON.stringify({ username, password }),
       });
       if (!resp.ok) {
-        setError('Invalid credentials');
+        if (resp.status === 429) {
+          const retryAfter = resp.headers?.get('Retry-After');
+          setError(
+            retryAfter
+              ? `Too many attempts — try again in ${retryAfter} s`
+              : 'Too many attempts — try again later'
+          );
+        } else {
+          setError('Invalid credentials');
+        }
         return;
       }
       const data = await resp.json() as { token: string; role: 'user' | 'manager' };

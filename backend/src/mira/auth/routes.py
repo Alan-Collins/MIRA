@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
+import math
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator
 
 from ..rate_limit import limiter
-from .backoff import get_backoff_delay, record_failure, record_success
+from .backoff import get_retry_after, record_failure, record_success
 from .middleware import require_auth
 from .models import User
 from .password import hash_password, verify_password
@@ -57,9 +57,13 @@ class MeDetailResponse(BaseModel):
 @router.post("/login", response_model=LoginResponse)
 @limiter.limit("10/minute")
 async def login(body: LoginRequest, request: Request) -> LoginResponse:
-    delay = get_backoff_delay(body.username)
-    if delay > 0:
-        await asyncio.sleep(delay)
+    retry_after = get_retry_after(body.username)
+    if retry_after > 0:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed login attempts",
+            headers={"Retry-After": str(math.ceil(retry_after))},
+        )
 
     user_repo = request.app.state.user_repo
     user = await user_repo.authenticate(body.username, body.password)

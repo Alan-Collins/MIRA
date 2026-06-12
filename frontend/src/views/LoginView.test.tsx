@@ -144,3 +144,47 @@ describe('LoginView — failed login', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 });
+
+describe('LoginView — rate limited (429)', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    localStorage.clear();
+  });
+
+  function make429Response(retryAfter?: string) {
+    return Promise.resolve({
+      ok: false,
+      status: 429,
+      headers: new Headers(retryAfter ? { 'Retry-After': retryAfter } : {}),
+      json: () => Promise.resolve({ detail: 'Too many failed login attempts' }),
+    } as unknown as Response);
+  }
+
+  it('shows retry countdown from the Retry-After header', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(make429Response('2'));
+    await renderLoginView();
+    await user.type(screen.getByLabelText(/username/i), 'alice');
+    await user.type(screen.getByLabelText(/password/i), 'wrong');
+    await user.click(screen.getByRole('button', { name: /log in/i }));
+    await waitFor(() =>
+      expect(
+        screen.getByText(/too many attempts — try again in 2 s/i)
+      ).toBeInTheDocument()
+    );
+  });
+
+  it('shows a generic too-many-attempts message when Retry-After is absent', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(make429Response());
+    await renderLoginView();
+    await user.type(screen.getByLabelText(/username/i), 'alice');
+    await user.type(screen.getByLabelText(/password/i), 'wrong');
+    await user.click(screen.getByRole('button', { name: /log in/i }));
+    await waitFor(() =>
+      expect(screen.getByText(/too many attempts/i)).toBeInTheDocument()
+    );
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+});
