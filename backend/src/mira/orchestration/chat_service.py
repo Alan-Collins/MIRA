@@ -58,6 +58,8 @@ from ..storage.user_exercise_state_repository import UserExerciseStateRepository
 from ..ws.connection_manager import ConnectionManager
 from ..llm.anthropic_client import DailyCapExceededError, MaxTokensExceededError
 from ..ws.protocol import (
+    ChatChunk,
+    ChatDone,
     CodeClear,
     CodeSnapshot,
     CodeUpdate,
@@ -756,6 +758,52 @@ def _criteria_block(exercise: Exercise | None) -> str:
     return "\n\n".join(parts)
 
 
+class _ReplyStream:
+    """Broadcast-side state for one streamed assistant reply.
+
+    Bridges AnthropicClient's on_delta/on_stream_reset callbacks to the
+    ChatChunk/ChatDone wire contract (see ws/protocol.py). ``end()`` reports
+    whether chunks were actually broadcast so callers can fall back to the
+    legacy ServerChatMessage when nothing streamed.
+    """
+
+    def __init__(self, service: "ChatService", conv_id: str, sender: str) -> None:
+        self._service = service
+        self._conv_id = conv_id
+        self._sender = sender
+        self.open = False
+
+    async def on_delta(self, delta: str) -> None:
+        self.open = True
+        await self._service._broadcast(
+            self._conv_id,
+            ChatChunk(conv_id=self._conv_id, sender=self._sender, delta=delta),
+        )
+
+    async def on_reset(self) -> None:
+        if not self.open:
+            return
+        self.open = False
+        await self._service._broadcast(
+            self._conv_id,
+            ChatChunk(conv_id=self._conv_id, sender=self._sender, delta="", reset=True),
+        )
+
+    async def end(self, ts: str | None = None) -> bool:
+        """Broadcast ChatDone if chunks are pending; True when the reply streamed."""
+        if not self.open:
+            return False
+        self.open = False
+        await self._service._broadcast(
+            self._conv_id,
+            ChatDone(
+                conv_id=self._conv_id,
+                ts=ts or datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        return True
+
+
 class ChatService:
     def __init__(
         self,
@@ -1077,6 +1125,7 @@ class ChatService:
         user_id: str | None,
         numeric_user_id: int | None,
         output_config: dict | None,
+        stream: _ReplyStream | None = None,
     ) -> str:
         """One pair-coder LLM call, with the hidden-test tool when the exercise has one."""
         model = await self._model_for("pair_coder_model")
@@ -1096,6 +1145,8 @@ class ChatService:
                 cache=True,
                 user_id=numeric_user_id,
                 label="pair_coder",
+                on_delta=stream.on_delta if stream else None,
+                on_stream_reset=stream.on_reset if stream else None,
             )
         return await self._llm.complete(
             system=system,
@@ -1105,6 +1156,7 @@ class ChatService:
             cache=True,
             user_id=numeric_user_id,
             label="pair_coder",
+            on_delta=stream.on_delta if stream else None,
         )
 
     async def _dispatch_llm(
@@ -1163,6 +1215,9 @@ class ChatService:
                 starter_code=(exercise.starter_code or "") if exercise else "",
             )
             pair_output_config = PAIR_OUTPUT_CONFIG if mode == "navigator" else None
+            # Driver replies are plain text and stream; navigator replies are
+            # structured JSON and stay non-streaming (Stage 2).
+            stream = _ReplyStream(self, conv_id, "Pair Coder") if mode == "driver" else None
             try:
                 raw = await self._call_pair_llm(
                     system=system,
@@ -1172,9 +1227,12 @@ class ChatService:
                     user_id=user_id,
                     numeric_user_id=numeric_user_id,
                     output_config=pair_output_config,
+                    stream=stream,
                 )
             except MaxTokensExceededError as exc:
                 if mode != "navigator":
+                    if stream is not None:
+                        await stream.end()
                     await self._broadcast(conv_id, SystemMessage(
                         content="The AI response was too long and could not be processed. Please try again."
                     ))
@@ -1202,12 +1260,23 @@ class ChatService:
                         content="The AI response was too long and could not be parsed. Please ask for a shorter response."
                     ))
                     return
-            await self._repo.append_message(conv_id, "assistant", raw)
-            await self._handle_pair_reply(conv_id, mode, raw)
+            except Exception:
+                # Finalize a half-streamed bubble so the socket-level error
+                # notice (ws/routes.py) lands after a closed stream; the
+                # partial text is never persisted.
+                if stream is not None:
+                    await stream.end()
+                raise
+            msg = await self._repo.append_message(conv_id, "assistant", raw)
+            # When chunks streamed, chat_done replaces the final chat_message.
+            streamed = stream is not None and await stream.end(ts=msg.ts)
+            if not streamed:
+                await self._handle_pair_reply(conv_id, mode, raw)
 
         elif kind == "broken_code":
             exercise = self._session_exercise.get(conv_id)
             system = self._render_broken_code_system(conv_id)
+            stream = _ReplyStream(self, conv_id, "Debugging Coach")
             try:
                 if self._has_hidden_test_tool(exercise):
                     reply = await self._llm.complete_with_tools(
@@ -1224,6 +1293,8 @@ class ChatService:
                         cache=True,
                         user_id=numeric_user_id,
                         label="broken_code",
+                        on_delta=stream.on_delta,
+                        on_stream_reset=stream.on_reset,
                     )
                 else:
                     reply = await self._llm.complete(
@@ -1232,17 +1303,23 @@ class ChatService:
                         cache=True,
                         user_id=numeric_user_id,
                         label="broken_code",
+                        on_delta=stream.on_delta,
                     )
             except MaxTokensExceededError:
+                await stream.end()
                 await self._broadcast(conv_id, SystemMessage(
                     content="The AI response was too long and could not be processed. Please try again."
                 ))
                 return
-            await self._repo.append_message(conv_id, "assistant", reply)
-            await self._broadcast(
-                conv_id,
-                ServerChatMessage(conv_id=conv_id, sender="Debugging Coach", content=reply),
-            )
+            except Exception:
+                await stream.end()
+                raise
+            msg = await self._repo.append_message(conv_id, "assistant", reply)
+            if not await stream.end(ts=msg.ts):
+                await self._broadcast(
+                    conv_id,
+                    ServerChatMessage(conv_id=conv_id, sender="Debugging Coach", content=reply),
+                )
 
         elif kind == "mentor":
             persona = self._personas.resolve(conv_id)
@@ -1313,6 +1390,7 @@ class ChatService:
                         return f"Error: {exc}"
                 return "Error: unknown tool."
 
+            stream = _ReplyStream(self, conv_id, "Mentor")
             try:
                 reply = await self._llm.complete_with_tools(
                     system=system, messages=history,
@@ -1322,17 +1400,24 @@ class ChatService:
                     cache=True,
                     user_id=numeric_user_id,
                     label="mentor",
+                    on_delta=stream.on_delta,
+                    on_stream_reset=stream.on_reset,
                 )
             except MaxTokensExceededError:
+                await stream.end()
                 await self._broadcast(conv_id, SystemMessage(
                     content="The AI response was too long and could not be processed. Please try again."
                 ))
                 return
-            await self._repo.append_message(conv_id, "assistant", reply)
-            await self._broadcast(
-                conv_id,
-                ServerChatMessage(conv_id=conv_id, sender="Mentor", content=reply),
-            )
+            except Exception:
+                await stream.end()
+                raise
+            msg = await self._repo.append_message(conv_id, "assistant", reply)
+            if not await stream.end(ts=msg.ts):
+                await self._broadcast(
+                    conv_id,
+                    ServerChatMessage(conv_id=conv_id, sender="Mentor", content=reply),
+                )
 
         elif kind == "mentor_standalone":
             persona = self._personas.resolve(conv_id)
@@ -1706,6 +1791,7 @@ class ChatService:
                         return f"Error: {exc}"
                 return "Error: unknown tool."
 
+            stream = _ReplyStream(self, conv_id, "Mentor")
             try:
                 reply = await self._llm.complete_with_tools(
                     system=system, messages=history,
@@ -1724,17 +1810,24 @@ class ChatService:
                     cache=True,
                     user_id=numeric_user_id,
                     label="mentor_standalone",
+                    on_delta=stream.on_delta,
+                    on_stream_reset=stream.on_reset,
                 )
             except MaxTokensExceededError:
+                await stream.end()
                 await self._broadcast(conv_id, SystemMessage(
                     content="The AI response was too long and could not be processed. Please try again."
                 ))
                 return
-            await self._repo.append_message(conv_id, "assistant", reply)
-            await self._broadcast(
-                conv_id,
-                ServerChatMessage(conv_id=conv_id, sender="Mentor", content=reply),
-            )
+            except Exception:
+                await stream.end()
+                raise
+            msg = await self._repo.append_message(conv_id, "assistant", reply)
+            if not await stream.end(ts=msg.ts):
+                await self._broadcast(
+                    conv_id,
+                    ServerChatMessage(conv_id=conv_id, sender="Mentor", content=reply),
+                )
             # Fire auto-title after the very first exchange (1 user + 1 assistant message).
             all_messages = await self._repo.list_messages(conv_id)
             if len(all_messages) == 2:
@@ -1805,6 +1898,7 @@ class ChatService:
                     return f"Error: failed to retrieve manager analytics data — {exc}"
                 return "Error: unknown tool."
 
+            stream = _ReplyStream(self, conv_id, "Manager Assistant")
             try:
                 reply = await self._llm.complete_with_tools(
                     system=system,
@@ -1832,8 +1926,11 @@ class ChatService:
                     cache=True,
                     user_id=numeric_user_id,
                     label="manager_assistant",
+                    on_delta=stream.on_delta,
+                    on_stream_reset=stream.on_reset,
                 )
             except MaxTokensExceededError:
+                await stream.end()
                 await self._broadcast(
                     conv_id,
                     SystemMessage(
@@ -1841,11 +1938,15 @@ class ChatService:
                     ),
                 )
                 return
-            await self._repo.append_message(conv_id, "assistant", reply)
-            await self._broadcast(
-                conv_id,
-                ServerChatMessage(conv_id=conv_id, sender="Manager Assistant", content=reply),
-            )
+            except Exception:
+                await stream.end()
+                raise
+            msg = await self._repo.append_message(conv_id, "assistant", reply)
+            if not await stream.end(ts=msg.ts):
+                await self._broadcast(
+                    conv_id,
+                    ServerChatMessage(conv_id=conv_id, sender="Manager Assistant", content=reply),
+                )
 
     async def maybe_run_pipeline(
         self,
