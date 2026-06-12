@@ -77,6 +77,35 @@ export interface ServerChatMessage {
   timestamp?: string | null;
 }
 
+/**
+ * One incremental piece of a streamed assistant reply.
+ *
+ * Streaming contract: while a plain-text persona reply streams, the server
+ * broadcasts `chat_chunk` frames (accumulate them into a single growing
+ * bubble) and finishes with `chat_done` — it does NOT send a final
+ * `chat_message` for that reply. `ServerChatMessage` remains the persisted
+ * form used by history snapshots, reconnects, and non-streamed replies
+ * (e.g. auto-greetings).
+ *
+ * `reset: true` means "discard the accumulated text and start over": the
+ * text streamed so far belonged to an internal tool-use iteration and is not
+ * part of the final reply.
+ */
+export interface ChatChunk {
+  type: 'chat_chunk';
+  conv_id: string;
+  sender: string;
+  delta: string;
+  reset?: boolean;
+}
+
+/** Terminates a `chat_chunk` stream; `ts` is the persisted timestamp. */
+export interface ChatDone {
+  type: 'chat_done';
+  conv_id: string;
+  ts: string;
+}
+
 export interface CodeUpdate {
   type: 'code_update';
   filename: string;
@@ -137,6 +166,8 @@ export interface RateLimitedMessage {
 export type ServerMessage =
   | HistorySnapshot
   | ServerChatMessage
+  | ChatChunk
+  | ChatDone
   | CodeUpdate
   | DiffUpdate
   | TerminalOutput

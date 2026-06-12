@@ -11,7 +11,9 @@ from mira.ws.handler import WSHandler
 from mira.ws.protocol import (
     CLIENT_MESSAGE,
     SERVER_MESSAGE,
+    ChatChunk,
     ChatCleared,
+    ChatDone,
     ClientChatMessage,
     CodeClear,
     CodePayload,
@@ -54,6 +56,9 @@ def test_client_messages_round_trip(model) -> None:
             messages=[HistoryMessage(role="user", content="hi", ts="2026-04-17T00:00:00+00:00")],
         ),
         ServerChatMessage(conv_id="office_hours-a", sender="Student", content="hello"),
+        ChatChunk(conv_id="mentor-a", sender="Mentor", delta="Hel"),
+        ChatChunk(conv_id="mentor-a", sender="Mentor", delta="", reset=True),
+        ChatDone(conv_id="mentor-a", ts="2026-06-12T00:00:00+00:00"),
         CodeUpdate(filename="question.py", language="python", content="print('ok')"),
         DiffUpdate(
             filename="question.py",
@@ -95,6 +100,19 @@ def test_end_session_rejects_unknown_status() -> None:
                 "status": "not_started",
             }
         )
+
+
+def test_chat_chunk_reset_defaults_false() -> None:
+    parsed = SERVER_MESSAGE.validate_python(
+        {"type": "chat_chunk", "conv_id": "mentor-a", "sender": "Mentor", "delta": "hi"}
+    )
+    assert isinstance(parsed, ChatChunk)
+    assert parsed.reset is False
+
+
+def test_chat_done_requires_ts() -> None:
+    with pytest.raises(ValidationError):
+        SERVER_MESSAGE.validate_python({"type": "chat_done", "conv_id": "mentor-a"})
 
 
 def test_code_update_requires_language() -> None:

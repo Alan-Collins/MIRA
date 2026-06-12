@@ -101,6 +101,36 @@ class ServerChatMessage(BaseModel):
     timestamp: str | None = None
 
 
+class ChatChunk(BaseModel):
+    """One incremental piece of a streamed assistant reply.
+
+    Streaming contract: while a plain-text persona reply streams, the server
+    broadcasts ``chat_chunk`` frames (the client accumulates them into a single
+    growing bubble) and finishes with ``chat_done`` — it does **not** send the
+    final ``chat_message`` for that reply, so clients must not expect one.
+    ``ServerChatMessage`` remains the persisted form used by history snapshots,
+    reconnects, and non-streamed replies (e.g. auto-greetings).
+
+    ``reset=True`` means "discard the accumulated text and start over": the
+    reply turned out to be an internal tool-use iteration whose preamble text
+    must not surface as part of the final reply.
+    """
+
+    type: Literal["chat_chunk"] = "chat_chunk"
+    conv_id: str
+    sender: str
+    delta: str
+    reset: bool = False
+
+
+class ChatDone(BaseModel):
+    """Terminates a ``chat_chunk`` stream; ``ts`` is the persisted timestamp."""
+
+    type: Literal["chat_done"] = "chat_done"
+    conv_id: str
+    ts: str
+
+
 class CodeUpdate(BaseModel):
     type: Literal["code_update"] = "code_update"
     filename: str
@@ -162,6 +192,8 @@ ServerMessage = Annotated[
     Union[
         HistorySnapshot,
         ServerChatMessage,
+        ChatChunk,
+        ChatDone,
         CodeUpdate,
         DiffUpdate,
         TerminalOutput,
