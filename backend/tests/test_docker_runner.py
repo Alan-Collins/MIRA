@@ -104,6 +104,28 @@ async def test_docker_runner_memory_limit() -> None:
     assert result.exit_code != 0 or "done" not in result.stdout
 
 
+async def test_docker_runner_disk_writes_bounded_by_tmpfs() -> None:
+    # /tmp is a 16 MB tmpfs; writing 32 MB must fail (ENOSPC) rather than
+    # filling the container's writable layer.
+    result = await _runner().run(
+        "with open('/tmp/fill', 'wb') as f:\n"
+        "    f.write(b'x' * (32 * 1024 * 1024))\n"
+        "print('wrote')\n",
+        "python",
+    )
+    assert result.exit_code != 0
+    assert "wrote" not in result.stdout
+
+
+async def test_docker_runner_args_quoted_spaces_single_arg() -> None:
+    result = await _runner().run(
+        "import sys\nprint(sys.argv[1:])\n",
+        "python",
+        args='--name "Alan C"',
+    )
+    assert result.stdout.strip() == "['--name', 'Alan C']"
+
+
 async def test_docker_runner_container_removed_after_run() -> None:
     import docker
     client = docker.from_env()

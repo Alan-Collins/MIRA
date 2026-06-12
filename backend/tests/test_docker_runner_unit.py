@@ -1,0 +1,200 @@
+"""DockerCodeRunner unit tests with a fake docker client (no Docker daemon needed).
+
+Covers the container-creation kwargs (sandbox hardening), the timeout/kill
+error path, and run.sh argument quoting. Behavior tests that need a real
+daemon live in test_docker_runner.py / test_docker_pool.py (Docker-gated).
+"""
+
+from __future__ import annotations
+
+import io
+import tarfile
+
+import pytest
+
+from mira.execution.docker_runner import DockerCodeRunner
+
+
+# ---------------------------------------------------------------------------
+# Fakes
+# ---------------------------------------------------------------------------
+
+class FakeContainer:
+    def __init__(self, exit_code: int = 0, wait_raises: bool = False,
+                 kill_raises: bool = False) -> None:
+        self.exit_code = exit_code
+        self.wait_raises = wait_raises
+        self.kill_raises = kill_raises
+        self.put_archive_calls: list[tuple[str, bytes]] = []
+        self.started = False
+        self.killed = False
+        self.removed = False
+
+    def put_archive(self, path: str, data) -> None:
+        raw = data.read() if hasattr(data, "read") else bytes(data)
+        self.put_archive_calls.append((path, raw))
+
+    def start(self) -> None:
+        self.started = True
+
+    def wait(self, timeout=None):
+        if self.wait_raises:
+            raise Exception("read timed out")
+        return {"StatusCode": self.exit_code}
+
+    def kill(self) -> None:
+        self.killed = True
+        if self.kill_raises:
+            raise Exception("container already exited")
+
+    def logs(self, stdout=False, stderr=False) -> bytes:
+        return b""
+
+    def remove(self, force=False) -> None:
+        self.removed = True
+
+
+class FakeContainers:
+    def __init__(self, container: FakeContainer) -> None:
+        self._container = container
+        self.create_kwargs: dict | None = None
+
+    def create(self, image, **kwargs):
+        self.create_kwargs = {"image": image, **kwargs}
+        return self._container
+
+    def list(self, all=False, filters=None):
+        return []
+
+
+class FakeClient:
+    def __init__(self, container: FakeContainer) -> None:
+        self.containers = FakeContainers(container)
+
+
+@pytest.fixture
+def fake_container():
+    return FakeContainer()
+
+
+@pytest.fixture
+def runner(monkeypatch, fake_container):
+    client = FakeClient(fake_container)
+    monkeypatch.setattr(
+        "mira.execution.docker_runner.docker.from_env", lambda: client
+    )
+    r = DockerCodeRunner(image="mira-runner:1")
+    # conftest's session-scoped stub replaces DockerCodeRunner.__init__ with a
+    # MagicMock client when the Docker daemon is unreachable; force the fake
+    # client either way so these tests are independent of daemon availability.
+    r._client = client
+    return r
+
+
+def _extract_tar(data: bytes) -> dict[str, bytes]:
+    out: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        for member in tar.getmembers():
+            if member.isfile():
+                out[member.name] = tar.extractfile(member).read()
+            else:
+                out[member.name] = b""
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Container creation kwargs (W9 hardening)
+# ---------------------------------------------------------------------------
+
+async def test_create_container_drops_all_capabilities(runner) -> None:
+    await runner._create_idle_container()
+    kwargs = runner._client.containers.create_kwargs
+    assert kwargs["cap_drop"] == ["ALL"]
+
+
+async def test_create_container_sets_no_new_privileges(runner) -> None:
+    await runner._create_idle_container()
+    kwargs = runner._client.containers.create_kwargs
+    assert kwargs["security_opt"] == ["no-new-privileges"]
+
+
+async def test_create_container_bounds_writable_dirs_with_tmpfs(runner) -> None:
+    await runner._create_idle_container()
+    kwargs = runner._client.containers.create_kwargs
+    tmpfs = kwargs["tmpfs"]
+    assert "size=16m" in tmpfs["/tmp"]
+    assert "size=16m" in tmpfs["/var/tmp"]
+
+
+async def test_create_container_command_runs_from_sandbox(runner) -> None:
+    """tmpfs at /tmp obscures injected files, so run.sh must live elsewhere."""
+    await runner._create_idle_container()
+    kwargs = runner._client.containers.create_kwargs
+    assert kwargs["command"] == ["sh", "/sandbox/run.sh"]
+
+
+async def test_create_container_keeps_existing_limits(runner) -> None:
+    await runner._create_idle_container()
+    kwargs = runner._client.containers.create_kwargs
+    assert kwargs["network_disabled"] is True
+    assert kwargs["mem_limit"] == "64m"
+    assert kwargs["pids_limit"] == 32
+    assert kwargs["user"] == "nobody"
+
+
+# ---------------------------------------------------------------------------
+# Script injection and argument quoting
+# ---------------------------------------------------------------------------
+
+async def test_scripts_injected_into_sandbox_dir(runner, fake_container) -> None:
+    result = await runner.run('print("hi")', "python")
+    assert result.exit_code == 0
+    path, data = fake_container.put_archive_calls[0]
+    assert path == "/"
+    files = _extract_tar(data)
+    assert "sandbox/script.py" in files
+    assert "sandbox/run.sh" in files
+    assert b"python3 /sandbox/script.py" in files["sandbox/run.sh"]
+
+
+async def test_args_with_quoted_spaces_become_single_arg(runner, fake_container) -> None:
+    await runner.run('print("hi")', "python", args='--name "Alan C"')
+    _, data = fake_container.put_archive_calls[0]
+    run_sh = _extract_tar(data)["sandbox/run.sh"].decode()
+    assert "--name 'Alan C'" in run_sh
+
+
+async def test_args_shell_metacharacters_are_quoted(runner, fake_container) -> None:
+    await runner.run('print("hi")', "python", args="$(reboot); echo")
+    _, data = fake_container.put_archive_calls[0]
+    run_sh = _extract_tar(data)["sandbox/run.sh"].decode()
+    assert "'$(reboot);'" in run_sh
+    assert "$(reboot); echo\n" not in run_sh
+
+
+async def test_args_unbalanced_quotes_return_friendly_error(runner, fake_container) -> None:
+    result = await runner.run('print("hi")', "python", args='"unbalanced')
+    assert result.exit_code == 1
+    assert "argument" in result.stderr.lower()
+    assert fake_container.put_archive_calls == []
+
+
+# ---------------------------------------------------------------------------
+# Timeout path
+# ---------------------------------------------------------------------------
+
+async def test_timeout_reports_timed_out_when_kill_succeeds(runner) -> None:
+    container = FakeContainer(wait_raises=True)
+    result = runner._run_in_container(container, "code", "script.py", "python3", [])
+    assert result.stderr == "Execution timed out."
+    assert container.killed
+    assert container.removed
+
+
+async def test_timeout_reports_timed_out_even_when_kill_raises(runner) -> None:
+    """A container that exits between wait-timeout and kill must not surface a runner error."""
+    container = FakeContainer(wait_raises=True, kill_raises=True)
+    result = runner._run_in_container(container, "code", "script.py", "python3", [])
+    assert result.stderr == "Execution timed out."
+    assert result.exit_code == 1
+    assert container.removed

@@ -10,8 +10,13 @@ replacement is created asynchronously to keep the pool full.
 
 The read-only rootfs flag is omitted because the Docker daemon rejects
 put_archive for read-only containers at the API level (daemon/archive.go).
-Isolation is enforced by network_disabled, mem_limit, pids_limit, and running
-as nobody.
+Isolation is enforced by network_disabled, mem_limit, pids_limit, cap_drop=ALL,
+no-new-privileges, and running as nobody.
+
+Scripts are injected into /sandbox (root-owned, in the writable layer) rather
+than /tmp: /tmp and /var/tmp carry size-limited tmpfs mounts to bound disk
+writes, and a tmpfs mount obscures any files injected at the same path before
+start. WORKDIR is /tmp, so student scratch writes land on the capped tmpfs.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import shlex
 import tarfile
 from concurrent.futures import ThreadPoolExecutor
 
@@ -101,7 +107,7 @@ class DockerCodeRunner:
         def _sync():
             return self._client.containers.create(
                 self._image,
-                command=["sh", "/tmp/run.sh"],
+                command=["sh", "/sandbox/run.sh"],
                 network_disabled=True,
                 mem_limit="64m",
                 memswap_limit="64m",
@@ -109,6 +115,13 @@ class DockerCodeRunner:
                 pids_limit=32,
                 labels={_MIRA_LABEL: "1"},
                 user="nobody",
+                cap_drop=["ALL"],
+                security_opt=["no-new-privileges"],
+                # Bound disk: these are the only dirs writable by nobody.
+                tmpfs={
+                    "/tmp": "size=16m,mode=1777",
+                    "/var/tmp": "size=16m,mode=1777",
+                },
                 detach=True,
             )
         return await asyncio.get_event_loop().run_in_executor(None, _sync)
@@ -152,6 +165,11 @@ class DockerCodeRunner:
             return RunResult(stdout="", stderr=f"Unsupported language: {language}", exit_code=1)
 
         try:
+            cmd_args = shlex.split(args) if args.strip() else []
+        except ValueError as exc:
+            return RunResult(stdout="", stderr=f"Invalid arguments: {exc}", exit_code=1)
+
+        try:
             container = await self._acquire_container()
         except RuntimeError as exc:
             return RunResult(stdout="", stderr=str(exc), exit_code=1)
@@ -161,7 +179,6 @@ class DockerCodeRunner:
 
         interpreter = _INTERPRETER[language]
         script_name = f"script{_SUFFIX[language]}"
-        cmd_args = args.split() if args.strip() else []
 
         try:
             loop = asyncio.get_event_loop()
@@ -186,30 +203,38 @@ class DockerCodeRunner:
         try:
             buf = io.BytesIO()
             with tarfile.open(fileobj=buf, mode="w") as tar:
+                dir_info = tarfile.TarInfo(name="sandbox")
+                dir_info.type = tarfile.DIRTYPE
+                dir_info.mode = 0o755
+                tar.addfile(dir_info)
+
                 script_data = code.encode()
-                script_info = tarfile.TarInfo(name=script_name)
+                script_info = tarfile.TarInfo(name=f"sandbox/{script_name}")
                 script_info.size = len(script_data)
                 script_info.mode = 0o755
                 tar.addfile(script_info, io.BytesIO(script_data))
 
-                run_sh = f"#!/bin/sh\nexec {interpreter} /tmp/{script_name}"
+                run_sh = f"#!/bin/sh\nexec {interpreter} /sandbox/{script_name}"
                 if args:
-                    run_sh += " " + " ".join(args)
+                    run_sh += " " + " ".join(shlex.quote(a) for a in args)
                 run_sh += "\n"
                 run_sh_data = run_sh.encode()
-                run_sh_info = tarfile.TarInfo(name="run.sh")
+                run_sh_info = tarfile.TarInfo(name="sandbox/run.sh")
                 run_sh_info.size = len(run_sh_data)
                 run_sh_info.mode = 0o755
                 tar.addfile(run_sh_info, io.BytesIO(run_sh_data))
 
             buf.seek(0)
-            container.put_archive("/tmp", buf)
+            container.put_archive("/", buf)
             container.start()
 
             try:
                 result = container.wait(timeout=_TIMEOUT_S)
             except Exception:
-                container.kill()
+                try:
+                    container.kill()
+                except Exception:
+                    pass  # container may have exited between wait-timeout and kill
                 return RunResult(stdout="", stderr="Execution timed out.", exit_code=1)
 
             stdout = container.logs(stdout=True, stderr=False).decode(errors="replace")
