@@ -465,6 +465,7 @@ describe('ExerciseListView — card actions', () => {
       'Pin',
       'Rename',
       'Download Transcript',
+      'Session Debrief',
       'Set Status',
       'Archive',
       'Report a Problem',
@@ -771,6 +772,242 @@ describe('ExerciseListView — custom exercises', () => {
     await renderView('ta_office_hours');
     await waitFor(() => screen.getByText('Intro Python'));
     expect(screen.queryByText(/custom/i)).not.toBeInTheDocument();
+  });
+});
+
+
+describe('ExerciseListView — Session debrief', () => {
+  function debriefItem(latest_event_id = 42) {
+    return {
+      ...item(EX_1),
+      debrief: { needs_review: true, flagged_count: 2, latest_event_id },
+    };
+  }
+
+  const DEBRIEF = {
+    exercise_id: 1,
+    needs_review: true,
+    latest_event_id: 42,
+    topics: [
+      {
+        topic_uid: 'lists',
+        topic_question: 'Why use lists?',
+        assessed: true,
+        conv_id: 'office_hours-conv-1',
+        assessed_at: '2026-06-10T00:00:00Z',
+        covered_components: 1,
+        total_components: 2,
+        flagged: [
+          {
+            objective_slug: 'lists-objective',
+            objective_label: 'Lists',
+            status: 'misconception',
+            note: 'The session suggests append and extend were mixed up.',
+            material_pointers: [
+              { material_slug: 'lists-chapter', material_title: 'Lists and Iteration', anchor: 'Loops' },
+            ],
+          },
+          {
+            objective_slug: 'tuples-objective',
+            objective_label: 'Tuples',
+            status: 'unresolved',
+            note: null,
+            material_pointers: [],
+          },
+        ],
+      },
+      {
+        topic_uid: 'tuples',
+        topic_question: 'Why use tuples?',
+        assessed: false,
+        conv_id: null,
+        assessed_at: null,
+        covered_components: 0,
+        total_components: 0,
+        flagged: [],
+      },
+    ],
+  };
+
+  function statusResponse(status: number, body: unknown = null): Promise<Response> {
+    return Promise.resolve({
+      ok: status >= 200 && status < 300,
+      status,
+      json: () => Promise.resolve(body),
+    } as Response);
+  }
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    localStorage.clear();
+  });
+
+  it('shows a Review suggested badge when the debrief has unseen flagged items', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem()], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    expect(screen.getByRole('button', { name: /^review suggested$/i })).toBeInTheDocument();
+  });
+
+  it('shows no badge when the item has no debrief', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [{ ...item(EX_1), debrief: null }], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    expect(screen.queryByRole('button', { name: /^review suggested$/i })).not.toBeInTheDocument();
+  });
+
+  it('shows no badge when the latest debrief has already been seen', async () => {
+    localStorage.setItem('mira:debrief-seen:1', '42');
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem(42)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    expect(screen.queryByRole('button', { name: /^review suggested$/i })).not.toBeInTheDocument();
+  });
+
+  it('re-shows the badge when a newer assessment lands after viewing', async () => {
+    localStorage.setItem('mira:debrief-seen:1', '42');
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem(50)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    expect(screen.getByRole('button', { name: /^review suggested$/i })).toBeInTheDocument();
+  });
+
+  it('clicking the badge opens the debrief modal without navigating to the exercise', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem()], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse(DEBRIEF));
+    await user.click(screen.getByRole('button', { name: /^review suggested$/i }));
+
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
+    expect(mockNavigate).not.toHaveBeenCalled();
+    const call = mockFetch.mock.calls.find(
+      (args) => (args[0] as string).includes('/exercises/1/debrief'),
+    );
+    expect(call).toBeDefined();
+  });
+
+  it('renders coverage counts, flagged items, and material pointers in the modal', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem()], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse(DEBRIEF));
+    await user.click(screen.getByRole('button', { name: /^review suggested$/i }));
+
+    await waitFor(() => screen.getByRole('dialog'));
+    expect(screen.getByText('Why use lists?')).toBeInTheDocument();
+    expect(screen.getByText(/1 of 2 key ideas covered/i)).toBeInTheDocument();
+    // Misconception: tentative wording plus the interpretation note.
+    expect(screen.getByText(/worth double-checking/i)).toBeInTheDocument();
+    expect(screen.getByText(/append and extend were mixed up/i)).toBeInTheDocument();
+    // Generic item for unresolved: names the objective only.
+    expect(screen.getByText(/worth reviewing Tuples/i)).toBeInTheDocument();
+    // Material pointer text.
+    expect(screen.getByText(/§Loops — Lists and Iteration/i)).toBeInTheDocument();
+    // Unassessed topic note.
+    expect(screen.getByText('Why use tuples?')).toBeInTheDocument();
+    expect(screen.getByText(/not analyzed yet/i)).toBeInTheDocument();
+  });
+
+  it('opens the debrief from the card menu', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse(DEBRIEF));
+    await user.click(screen.getByRole('menuitem', { name: /^session debrief$/i }));
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
+  });
+
+  it('does not offer Session Debrief in pair coding menus', async () => {
+    const user = userEvent.setup();
+    const pairEx = { ...EX_1, kind: 'pair_coding', mode: 'driver', ta_topics: [] };
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(pairEx)], archived: [] }));
+    await renderView('pair_coding');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    expect(screen.queryByRole('menuitem', { name: /session debrief/i })).not.toBeInTheDocument();
+  });
+
+  it('records the latest event id as seen when the modal opens, clearing the badge', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem()], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse(DEBRIEF));
+    await user.click(screen.getByRole('button', { name: /^review suggested$/i }));
+    await waitFor(() => screen.getByRole('dialog'));
+    expect(localStorage.getItem('mira:debrief-seen:1')).toBe('42');
+    await user.click(screen.getByRole('button', { name: /^close$/i }));
+    expect(screen.queryByRole('button', { name: /^review suggested$/i })).not.toBeInTheDocument();
+  });
+
+  it('shows a pipeline-running message when the debrief is empty and analysis is in flight', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(statusResponse(204));
+    mockFetch.mockReturnValueOnce(makeResponse({ is_running: true }));
+    await user.click(screen.getByRole('menuitem', { name: /^session debrief$/i }));
+    expect(await screen.findByText(/still being analyzed/i)).toBeInTheDocument();
+  });
+
+  it('shows a no-debrief message when empty and no analysis is running', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(statusResponse(204));
+    mockFetch.mockReturnValueOnce(makeResponse({ is_running: false }));
+    await user.click(screen.getByRole('menuitem', { name: /^session debrief$/i }));
+    expect(await screen.findByText(/no debrief yet/i)).toBeInTheDocument();
+  });
+
+  it('Discuss with my mentor shares flagged topics, starts the discussion, and navigates', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem()], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse(DEBRIEF));
+    await user.click(screen.getByRole('button', { name: /^review suggested$/i }));
+    await waitFor(() => screen.getByRole('dialog'));
+
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(statusResponse(204)); // share-with-mentor
+    mockFetch.mockReturnValueOnce(makeResponse({ conv_id: 'mentor-standalone-xyz' }));
+    await user.click(screen.getByRole('button', { name: /discuss with my mentor/i }));
+
+    await waitFor(() => {
+      const share = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/exercises/1/share-with-mentor'),
+      );
+      expect(share).toBeDefined();
+      expect(JSON.parse((share![1] as RequestInit).body as string)).toEqual({
+        topic_uid: 'lists',
+        conv_id: 'office_hours-conv-1',
+      });
+      const start = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/mentor/start-shared-discussion'),
+      );
+      expect(start).toBeDefined();
+    });
+    expect(mockNavigate).toHaveBeenCalledWith('mentor-standalone', {
+      convId: 'mentor-standalone-xyz',
+    });
   });
 });
 

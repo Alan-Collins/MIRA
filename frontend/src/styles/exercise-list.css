@@ -186,3 +186,82 @@
   padding: 1px 6px;
   white-space: nowrap;
 }
+
+.exercise-badge--debrief {
+  font-size: 11px;
+  font-weight: 600;
+  color: #d29922;
+  background: color-mix(in srgb, #d29922 12%, transparent);
+  border: 1px solid color-mix(in srgb, #d29922 35%, transparent);
+  border-radius: 4px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.exercise-badge--debrief:hover {
+  background: color-mix(in srgb, #d29922 24%, transparent);
+}
+
+.modal--debrief {
+  max-width: 560px;
+  max-height: 80vh;
+  overflow-y: auto;
+}
+
+.debrief-topic {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+
+.debrief-topic h4 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.debrief-topic__coverage {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.debrief-topic__clear {
+  margin: 0;
+  font-size: 13px;
+  color: var(--peer-text);
+}
+
+.debrief-topic__flags {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.debrief-flag {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--text-muted);
+  border-radius: 4px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.debrief-flag--misconception {
+  border-left-color: #d29922;
+}
+
+.debrief-flag p {
+  margin: 0;
+}
+
+.debrief-flag__materials {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}

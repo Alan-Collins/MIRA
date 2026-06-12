@@ -81,6 +81,35 @@ async def test_evidence_events_are_append_only(
         await evidence_repo.update_event_status(first.id, "mastered")
 
 
+async def test_list_events_filters_by_exercise_id(
+    sqlite_repo: SqliteRepository,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    run = await course_repo.create_run(run_uid="run-ex", template_id=None, slug="ex", title="EX")
+    exercise_repo = ExerciseRepository(sqlite_repo._conn)
+    first = await exercise_repo.create(kind="ta_office_hours", title="One")
+    second = await exercise_repo.create(kind="ta_office_hours", title="Two")
+    for uid, exercise_id in (("ev-a", first.id), ("ev-b", second.id), ("ev-c", first.id)):
+        await evidence_repo.append_event(
+            event_uid=uid,
+            user_id="alice",
+            course_run_id=run.id,
+            objective_id=None,
+            exercise_id=exercise_id,
+            conv_id=f"conv-{uid}",
+            session_id="session-1",
+            status="partial",
+            evidence_kind="student_statement",
+            evidence_excerpt="x",
+            interpretation="y",
+            confidence="low",
+        )
+
+    events = await evidence_repo.list_events(user_id="alice", exercise_id=first.id)
+    assert [event.event_uid for event in events] == ["ev-a", "ev-c"]
+
+
 async def test_student_objective_state_upsert_and_read(
     evidence_repo: EvidenceRepository, course_repo: CourseRepository
 ) -> None:

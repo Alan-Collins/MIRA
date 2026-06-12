@@ -15,6 +15,7 @@ export default defineConfig({
       '/exercises': BACKEND,
       '/export': BACKEND,
       '/manager': BACKEND,
+      '/mentor': BACKEND,
       '/users': BACKEND,
       '/ws': BACKEND,
     },

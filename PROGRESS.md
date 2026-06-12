@@ -1,5 +1,46 @@
 # Progress
 
+## P1 student debrief loop, session 2 (2026-06-12) ✅
+
+Closed the review's top pedagogy gap (`.scratch/Fable_review.md` § P1, plus the P2 count
+surface) per `.scratch/post_review_plan/session_2_prompt.md`. Backend 1,063 passed / 17
+Docker-gated skipped; frontend 720 passed. Decisions via AskUserQuestion: material pointers
+as plain text (no student material reader exists — pointers name §anchor + material title;
+mentor CTA is the in-app action), not_known/unresolved flags show a generic per-objective
+line only (the extractor's per-component interpretations can paraphrase hidden rubric text),
+badge clears on view via localStorage (`mira:debrief-seen:<exerciseId>` stores
+latest_event_id; reappears when a newer assessment lands).
+
+- **Backend `learning/debrief_service.py`:** `build_exercise_debrief()` derives, per
+  configured TA topic, the latest assessment: newest topic-relevant conversation, then the
+  newest completion event per expected component within it (the pipeline normalizer writes a
+  complete component set per assessed topic, so this survives incremental batches).
+  Misconceptions are collected across all batches of that conversation (incremental runs
+  only emit net-new signal), deduped per objective keeping the newest interpretation, and
+  suppress the generic flag for the same objective. Coverage = addressed/total counts only;
+  component text, excerpts, and completion interpretations never surface (asserted by a
+  rubric-leak test). Material pointers come from `objective_material_summaries` (≤3 per
+  flag, deduped by material+anchor).
+- **Routes:** `GET /exercises/{id}/debrief` (require_auth, own events only, 404 unknown
+  exercise, 204 before pipeline output); `student-list` items now carry
+  `debrief: {needs_review, flagged_count, latest_event_id} | null` (computed without
+  material lookups) so cards need no N+1 fetches. `EvidenceRepository.list_events` gained
+  an `exercise_id` filter.
+- **Frontend `ExerciseListView`:** "Review suggested" badge on TA cards (button,
+  stopPropagation, unseen-only) and a "Session Debrief" card-menu item open a modal:
+  per-topic "X of Y key ideas covered", flagged items ("Worth double-checking — <label>:
+  <note>" for misconceptions; generic line otherwise), "Review: §anchor — material" text
+  pointers, "Not analyzed yet" for unassessed topics. 204 path checks
+  `/auth/me/pipeline-status` ("still being analyzed" vs "no debrief yet"). "Discuss with my
+  mentor" shares each flagged topic (topic_uid + conv_id), calls start-shared-discussion,
+  and navigates to the mentor with the new conversation auto-joined
+  (`MentorStandaloneView` gained an `initialConvId` prop, wired through App.tsx routeState).
+- **Vite proxy:** added `/mentor` to the dev proxy table (contract test caught it; the
+  existing `${API_BASE}/mentor/...` calls had silently evaded the scan — latent dev bug).
+
+📋 Next: A1/A2 refactors; W8 retention policy; streaming session. P4 calibration loop and
+P5 items still open in `.scratch/Fable_review.md`.
+
 ## Review quick-wins batch, session 1 (2026-06-12) ✅
 
 Implemented the remaining small, independent fixes from `.scratch/Fable_review.md` per

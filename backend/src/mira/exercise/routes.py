@@ -8,13 +8,14 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
 from ..course.visibility import is_window_visible
+from ..learning.debrief_service import ExerciseDebrief, build_exercise_debrief
 from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise
 from ..storage.user_exercise_state_repository import (
@@ -428,6 +429,32 @@ def _prompt_loader(request: Request):
     return request.app.state.prompt_loader
 
 
+def _evidence_repo(request: Request):
+    return request.app.state.evidence_repo
+
+
+async def _debrief_summary_for(
+    request: Request, exercise: Exercise, user_id: str
+) -> DebriefSummaryResponse | None:
+    if exercise.kind != "ta_office_hours":
+        return None
+    debrief = await build_exercise_debrief(
+        evidence_repo=_evidence_repo(request),
+        course_repo=_course_repo(request),
+        conv_repo=_conv_repo(request),
+        exercise=exercise,
+        user_id=user_id,
+        include_materials=False,
+    )
+    if debrief is None:
+        return None
+    return DebriefSummaryResponse(
+        needs_review=debrief.needs_review,
+        flagged_count=sum(len(topic.flagged) for topic in debrief.topics),
+        latest_event_id=debrief.latest_event_id,
+    )
+
+
 def _topic_uids_from_exercise(exercise: Exercise) -> list[str]:
     if exercise.kind != "ta_office_hours":
         return []
@@ -471,6 +498,12 @@ class TopicStateResponse(BaseModel):
     status: str
 
 
+class DebriefSummaryResponse(BaseModel):
+    needs_review: bool
+    flagged_count: int
+    latest_event_id: int
+
+
 class StudentExerciseListItem(BaseModel):
     exercise: StudentExerciseResponse
     display_title: str
@@ -482,6 +515,7 @@ class StudentExerciseListItem(BaseModel):
     archived_at: str | None = None
     manager_archived: bool = False
     student_archived: bool = False
+    debrief: DebriefSummaryResponse | None = None
 
 
 class StudentListResponse(BaseModel):
@@ -565,6 +599,7 @@ async def get_student_list(
                 archived_at=archived_at,
                 manager_archived=manager_archived,
                 student_archived=student_archived,
+                debrief=await _debrief_summary_for(request, ex, user.username),
             )
         )
 
@@ -1077,6 +1112,28 @@ async def restart_student_conversation(
         )
     )
     await conv_repo.archive_session(body.conv_id, "student_restart")
+
+
+@router.get("/{exercise_id}/debrief", response_model=ExerciseDebrief)
+async def get_exercise_debrief(
+    exercise_id: int,
+    request: Request,
+    user: User = Depends(require_auth),
+):
+    """Post-session debrief for the requesting student (own data only)."""
+    ex = await _exercise_repo(request).get(exercise_id)
+    if ex is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    debrief = await build_exercise_debrief(
+        evidence_repo=_evidence_repo(request),
+        course_repo=_course_repo(request),
+        conv_repo=_conv_repo(request),
+        exercise=ex,
+        user_id=user.username,
+    )
+    if debrief is None:
+        return Response(status_code=204)
+    return debrief
 
 
 @router.post("/{exercise_id}/share-with-mentor", status_code=204)

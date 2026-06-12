@@ -81,7 +81,10 @@ export default function App() {
     case 'course-packages': return <CoursePackagesView />;
     case 'user-management': return <UserManagementView />;
     case 'settings': return <SettingsView />;
-    case 'mentor-standalone': return <MentorStandaloneView />;
+    case 'mentor-standalone': {
+      const s = routeState as { convId?: string } | undefined;
+      return <MentorStandaloneView initialConvId={s?.convId} />;
+    }
     case 'instructor-assistant': return <InstructorAssistantView />;
     case 'system-config': return <SystemConfigView />;
     case 'issue-reports': return <IssueReportsView />;

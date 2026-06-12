@@ -14,9 +14,13 @@ import type { ConversationMeta } from '../components/mentor/ConversationSidebar'
 const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
 
-export function MentorStandaloneView() {
+type Props = {
+  initialConvId?: string | null;
+};
+
+export function MentorStandaloneView({ initialConvId }: Props = {}) {
   const [conversations, setConversations] = useState<ConversationMeta[]>([]);
-  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [activeConvId, setActiveConvId] = useState<string | null>(initialConvId ?? null);
   const [nextIndex, setNextIndex] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [pipelineRunning, setPipelineRunning] = useState(false);

@@ -183,6 +183,7 @@ class EvidenceRepository:
         user_id: str | None = None,
         course_run_id: int | None = None,
         objective_id: int | None = None,
+        exercise_id: int | None = None,
         conv_id: str | None = None,
         limit: int | None = None,
     ) -> list[LearningEvidenceEvent]:
@@ -197,6 +198,9 @@ class EvidenceRepository:
         if objective_id is not None:
             clauses.append("objective_id = ?")
             params.append(objective_id)
+        if exercise_id is not None:
+            clauses.append("exercise_id = ?")
+            params.append(exercise_id)
         if conv_id is not None:
             clauses.append("conv_id = ?")
             params.append(conv_id)

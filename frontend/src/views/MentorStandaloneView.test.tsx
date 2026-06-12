@@ -455,3 +455,22 @@ describe('MentorStandaloneView — splash screen', () => {
     expect(mockNavigate).toHaveBeenCalledWith('user-home');
   });
 });
+
+describe('MentorStandaloneView — initialConvId', () => {
+  it('joins the initial conversation instead of showing the splash', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('pipeline-status')) return makePipelineStatusResponse(false);
+      if (url.includes('/mentor/pending-shares')) return makePendingSharesResponse(0);
+      return makeConversationsResponse();
+    });
+
+    render(<MentorStandaloneView initialConvId="mentor-standalone-from-debrief" />);
+
+    await waitFor(() => {
+      expect(mockSend).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'join', conv_id: 'mentor-standalone-from-debrief' }),
+      );
+    });
+    expect(screen.queryByRole('button', { name: /start new conversation/i })).not.toBeInTheDocument();
+  });
+});
