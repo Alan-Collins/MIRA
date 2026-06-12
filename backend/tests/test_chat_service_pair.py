@@ -41,7 +41,6 @@ def _make_exercise(
     starter_code_language: str | None = None,
     manager_prompt: str | None = None,
     hidden_tests: str | None = None,
-    hidden_test_language: str | None = None,
 ) -> Exercise:
     return Exercise(
         id=1,
@@ -57,7 +56,6 @@ def _make_exercise(
         starter_code=starter_code,
         starter_code_language=starter_code_language,
         hidden_tests=hidden_tests,
-        hidden_test_language=hidden_test_language,
     )
 
 
@@ -418,7 +416,6 @@ async def test_hidden_test_tool_available_for_pair_coder_with_hidden_tests():
         mode="driver",
         starter_code="def add(a, b):\n    return a + b",
         hidden_tests="assert add(1, 2) == 3",
-        hidden_test_language="python",
     )
     service, ws, _runner, _evidence_repo, llm = _make_tool_service(ex)
     await service.on_join(conv_id="pair-hidden", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws, exercise_id=1)
@@ -448,7 +445,6 @@ async def test_hidden_test_tool_runs_privately_and_persists_success():
         mode="driver",
         starter_code="def add(a, b):\n    return a + b",
         hidden_tests="assert add(1, 2) == 3",
-        hidden_test_language="python",
     )
     service, ws, runner, evidence_repo, llm = _make_tool_service(
         ex,
@@ -482,7 +478,6 @@ async def test_hidden_test_tool_uses_current_code_snapshot_over_starter_code():
         mode="driver",
         starter_code="def add(a, b):\n    return 0",
         hidden_tests="assert add(1, 2) == 3",
-        hidden_test_language="python",
     )
     service, ws, runner, _evidence_repo, _llm = _make_tool_service(
         ex,
@@ -512,7 +507,6 @@ async def test_hidden_test_tool_runs_privately_and_persists_failure():
             'assert split_words("a  b") == ["a", "b"], '
             '"Expected repeated spaces to be ignored."'
         ),
-        hidden_test_language="python",
     )
     service, ws, _runner, evidence_repo, llm = _make_tool_service(
         ex,
@@ -543,7 +537,6 @@ async def test_hidden_test_tool_reports_runner_busy_privately():
         mode="driver",
         starter_code="print('hi')",
         hidden_tests="assert True",
-        hidden_test_language="python",
     )
     service, ws, _runner, evidence_repo, llm = _make_tool_service(
         ex,
@@ -565,7 +558,6 @@ async def test_hidden_test_tool_reports_timeout_privately():
         mode="driver",
         starter_code="print('hi')",
         hidden_tests="assert True",
-        hidden_test_language="python",
     )
     service, ws, _runner, evidence_repo, llm = _make_tool_service(
         ex,

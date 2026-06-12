@@ -9,7 +9,7 @@ import pytest
 
 from mira.storage.exercise_repository import ExerciseRepository
 from mira.storage.issue_report_repository import IssueReportRepository
-from mira.storage.sqlite import SqliteRepository, run_migrations
+from mira.storage.sqlite import SqliteRepository
 
 
 @pytest.fixture
@@ -69,7 +69,9 @@ async def test_create_list_and_mark_issue_report_read_unread(
     assert await issue_repo.count_unread() == 1
 
 
-async def test_migration_adds_issue_reports_to_post_usage_migration_db(tmp_path: Path):
+async def test_connect_adds_issue_reports_to_post_usage_migration_db(tmp_path: Path):
+    """Pre-existing DBs gain missing tables via schema.sql on connect
+    (table creation lives in schema.sql alone, not in run_migrations)."""
     db_path = tmp_path / "pre_issue_reports.sqlite"
     async with aiosqlite.connect(db_path) as conn:
         await conn.execute(
@@ -86,8 +88,11 @@ async def test_migration_adds_issue_reports_to_post_usage_migration_db(tmp_path:
         )
         await conn.commit()
 
-        await run_migrations(conn)
-
-        async with conn.execute("PRAGMA table_info(issue_reports)") as cur:
+    repo = SqliteRepository(db_path)
+    await repo.connect()
+    try:
+        async with repo._conn.execute("PRAGMA table_info(issue_reports)") as cur:
             columns = {row[1] for row in await cur.fetchall()}
         assert {"id", "user_id", "exercise_id", "title", "created_at"} <= columns
+    finally:
+        await repo.close()

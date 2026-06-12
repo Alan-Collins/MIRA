@@ -46,7 +46,6 @@ class Exercise:
     objective_success_criteria_json: str = "{}"
     completion_criteria: str | None = None
     hidden_tests: str | None = None
-    hidden_test_language: str | None = None
 
 
 @dataclass(frozen=True)
@@ -67,7 +66,7 @@ _SELECT_COLS = (
     " kind, title, description, manager_prompt, topics, ta_topics_json,"
     " status, available_from, available_until, archived_at, objective_ids_json,"
     " objective_success_criteria_json, completion_criteria, hidden_tests,"
-    " hidden_test_language, created_at, updated_at,"
+    " created_at, updated_at,"
     " mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
     " created_by_user_id, target_user_id"
 )
@@ -82,16 +81,16 @@ def _row_to_exercise(row: tuple) -> Exercise:
         manager_prompt=row[8],
         topics=row[9],
         ta_topics_json=row[10] if len(row) > 10 and row[10] is not None else "[]",
-        created_at=row[20],
-        updated_at=row[21],
-        mode=row[22] if len(row) > 22 else None,
-        focus=row[23] if len(row) > 23 else None,
-        starter_code=row[24] if len(row) > 24 else None,
-        starter_code_language=row[25] if len(row) > 25 else None,
-        allow_student_reset=bool(row[26]) if len(row) > 26 else True,
-        persona_names=row[27] if len(row) > 27 else None,
-        created_by_user_id=row[28] if len(row) > 28 else None,
-        target_user_id=row[29] if len(row) > 29 else None,
+        created_at=row[19],
+        updated_at=row[20],
+        mode=row[21] if len(row) > 21 else None,
+        focus=row[22] if len(row) > 22 else None,
+        starter_code=row[23] if len(row) > 23 else None,
+        starter_code_language=row[24] if len(row) > 24 else None,
+        allow_student_reset=bool(row[25]) if len(row) > 25 else True,
+        persona_names=row[26] if len(row) > 26 else None,
+        created_by_user_id=row[27] if len(row) > 27 else None,
+        target_user_id=row[28] if len(row) > 28 else None,
         exercise_uid=row[1],
         slug=row[2],
         course_run_id=row[3],
@@ -104,7 +103,6 @@ def _row_to_exercise(row: tuple) -> Exercise:
         objective_success_criteria_json=row[16],
         completion_criteria=row[17],
         hidden_tests=row[18],
-        hidden_test_language=row[19],
     )
 
 
@@ -139,7 +137,6 @@ class ExerciseRepository:
         objective_success_criteria_json: str = "{}",
         completion_criteria: str | None = None,
         hidden_tests: str | None = None,
-        hidden_test_language: str | None = None,
     ) -> Exercise:
         now = _now_iso()
         async with self._conn.execute(
@@ -147,14 +144,14 @@ class ExerciseRepository:
             " (exercise_uid, slug, course_run_id, module_id, kind, title, description,"
             "  manager_prompt, topics, ta_topics_json, status, available_from, available_until,"
             "  archived_at, objective_ids_json, objective_success_criteria_json,"
-            "  completion_criteria, hidden_tests, hidden_test_language, created_at, updated_at,"
+            "  completion_criteria, hidden_tests, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 exercise_uid, slug, course_run_id, module_id, kind, title, description,
                 manager_prompt, topics, ta_topics_json, status, available_from, available_until,
                 archived_at, objective_ids_json, objective_success_criteria_json,
-                completion_criteria, hidden_tests, hidden_test_language, now, now, mode,
+                completion_criteria, hidden_tests, now, now, mode,
                 focus, starter_code, starter_code_language, int(allow_student_reset),
                 persona_names,
             ),
@@ -185,7 +182,6 @@ class ExerciseRepository:
         objective_success_criteria_json: str = "{}",
         completion_criteria: str | None = None,
         hidden_tests: str | None = None,
-        hidden_test_language: str | None = None,
     ) -> Exercise:
         """Create an exercise scoped to a specific user."""
         if persona_names is None:
@@ -198,14 +194,14 @@ class ExerciseRepository:
             "INSERT INTO exercises"
             " (kind, title, description, manager_prompt, topics, ta_topics_json, status,"
             "  objective_ids_json, objective_success_criteria_json, completion_criteria,"
-            "  hidden_tests, hidden_test_language, created_at, updated_at,"
+            "  hidden_tests, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, persona_names,"
             "  created_by_user_id, target_user_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 kind, title, description, manager_prompt, topics, ta_topics_json, objective_ids_json,
                 objective_success_criteria_json, completion_criteria, hidden_tests,
-                hidden_test_language, now, now, mode, focus, starter_code,
+                now, now, mode, focus, starter_code,
                 starter_code_language, persona_names, created_by_user_id, target_user_id,
             ),
         ) as cur:
@@ -277,7 +273,7 @@ class ExerciseRepository:
             "persona_names", "exercise_uid", "slug", "course_run_id", "module_id",
             "status", "available_from", "available_until", "archived_at",
             "objective_ids_json", "objective_success_criteria_json",
-            "completion_criteria", "hidden_tests", "hidden_test_language",
+            "completion_criteria", "hidden_tests",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
         updates["updated_at"] = _now_iso()

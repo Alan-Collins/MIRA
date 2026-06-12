@@ -350,7 +350,6 @@ async def test_create_persists_scheduled_exercise_fields(repo: ExerciseRepositor
         objective_success_criteria_json='{"tuple-mutability":["predict TypeError"]}',
         completion_criteria="Pass visible checks",
         hidden_tests="assert solve() == 42",
-        hidden_test_language="python",
     )
 
     fetched = await repo.get(ex.id)
@@ -365,7 +364,6 @@ async def test_create_persists_scheduled_exercise_fields(repo: ExerciseRepositor
     assert fetched.objective_success_criteria_json == '{"tuple-mutability":["predict TypeError"]}'
     assert fetched.completion_criteria == "Pass visible checks"
     assert fetched.hidden_tests == "assert solve() == 42"
-    assert fetched.hidden_test_language == "python"
 
 
 async def test_exercise_visibility_preview_returns_hidden_reasons(repo: ExerciseRepository):

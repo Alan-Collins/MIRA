@@ -101,7 +101,6 @@ async def _seed_course(course_repo: CourseRepository, exercise_repo: ExerciseRep
         objective_success_criteria_json='{"tuple-mutability":["Predict TypeError."]}',
         completion_criteria="Pass conceptual check.",
         hidden_tests="assert solve() == 42",
-        hidden_test_language="python",
     )
     await course_repo._conn.execute(
         "INSERT INTO sessions (conv_id, kind, user_id, created_at, exercise_id)"

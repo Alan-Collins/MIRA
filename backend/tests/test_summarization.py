@@ -175,7 +175,6 @@ async def _seed_evidence_exercise(conn) -> int:
         objective_success_criteria_json='{"recursion-base-case":["Explain the base case."]}',
         completion_criteria="Implement the function and explain the base case.",
         hidden_tests="assert f(0) == 0",
-        hidden_test_language="python",
         starter_code="def f(n):\n    return n\n",
         starter_code_language="python",
     )

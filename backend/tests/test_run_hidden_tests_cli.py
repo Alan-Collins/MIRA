@@ -58,7 +58,6 @@ async def test_run_hidden_tests_cli_uses_conversation_snapshot_and_persists(
             kind="pair_coding",
             title="Add",
             hidden_tests="assert add(1, 2) == 3",
-            hidden_test_language="python",
         )
         await repo.ensure_session(
             "pair-cli-1",

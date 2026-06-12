@@ -47,7 +47,6 @@ CREATE TABLE IF NOT EXISTS exercises (
     objective_success_criteria_json TEXT NOT NULL DEFAULT '{}',
     completion_criteria TEXT,
     hidden_tests   TEXT,
-    hidden_test_language TEXT,
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL,
     mode           TEXT,

@@ -657,7 +657,6 @@ def test_hidden_test_runs_endpoint_returns_debug_artifacts(client: TestClient):
             title="Split Words",
             slug="split-words",
             hidden_tests='assert split_words("a  b") == ["a", "b"]',
-            hidden_test_language="python",
         )
         await repo.ensure_session(
             "pair-hidden-1",
@@ -744,7 +743,6 @@ def _seed_structured_objective_fixture(client: TestClient) -> dict[str, int]:
             objective_ids_json='["tuple-mutability"]',
             completion_criteria="Return sorted tuple data.",
             hidden_tests='assert normalize((2, 1)) == (1, 2)',
-            hidden_test_language="python",
         )
         await course_repo.create_assignment(
             assignment_uid="assign-tuples",
