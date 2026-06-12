@@ -447,6 +447,45 @@ def test_student_ta_exercise_response_omits_expected_components(client: TestClie
     assert "expected_components" not in json.dumps(item)
 
 
+def test_student_pair_coding_response_omits_grading_rubric(client: TestClient):
+    """pair_coding student payloads must not expose the grading rubric
+    (objective success criteria / completion criteria) — consistent with the
+    ta_office_hours and broken_code treatment."""
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    create = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Rubric Hidden",
+            "status": "available",
+            "course_run_id": refs["course"]["id"],
+            "objective_references": [
+                {
+                    "objective_slug": "tuple-mutability",
+                    "success_criteria": ["Student predicts tuple assignment raises TypeError."],
+                }
+            ],
+            "completion_criteria": "All visible checks pass",
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    assert create.status_code == 201, create.text
+    # Managers still see the rubric.
+    assert create.json()["completion_criteria"] == "All visible checks pass"
+    assert create.json()["objective_references"] != []
+
+    user = _user_token(client)
+    resp = client.get(
+        "/exercises/active-list?kind=pair_coding",
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 200
+    item = resp.json()[0]
+    assert item["objective_references"] == []
+    assert item["completion_criteria"] is None
+
+
 # ---------------------------------------------------------------------------
 # POST /exercises/{id}/debug/hidden-tests (manager only)
 # ---------------------------------------------------------------------------

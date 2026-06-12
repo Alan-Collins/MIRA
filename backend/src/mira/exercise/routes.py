@@ -318,14 +318,10 @@ class StudentExerciseResponse(BaseModel):
             available_from=ex.available_from,
             available_until=ex.available_until,
             archived_at=ex.archived_at,
-            objective_references=(
-                [] if ex.kind in ("ta_office_hours", "broken_code")
-                else _references_from_exercise(ex)
-            ),
-            completion_criteria=(
-                None if ex.kind in ("ta_office_hours", "broken_code")
-                else ex.completion_criteria
-            ),
+            # Grading rubric fields are never sent to students: the evidence
+            # extractor scores against them (W7 — applies to every kind).
+            objective_references=[],
+            completion_criteria=None,
         )
 
 
