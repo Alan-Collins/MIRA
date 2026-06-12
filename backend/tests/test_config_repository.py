@@ -72,6 +72,7 @@ async def test_persona_model_defaults_are_sonnet(repo: ConfigRepository):
     """Conversation personas must default to Sonnet for reliable persona maintenance over long sessions."""
     assert await repo.get("student_model") == "claude-sonnet-4-6"
     assert await repo.get("pair_coder_model") == "claude-sonnet-4-6"
+    assert await repo.get("broken_code_model") == "claude-sonnet-4-6"
     assert await repo.get("mentor_model") == "claude-sonnet-4-6"
 
 

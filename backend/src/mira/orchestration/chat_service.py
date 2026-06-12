@@ -1220,7 +1220,7 @@ class ChatService:
                             tool_name=tool_name,
                             tool_input=tool_input,
                         ),
-                        model=await self._model_for("pair_coder_model"),
+                        model=await self._model_for("broken_code_model"),
                         cache=True,
                         user_id=numeric_user_id,
                         label="broken_code",
@@ -1228,7 +1228,7 @@ class ChatService:
                 else:
                     reply = await self._llm.complete(
                         system=system, messages=history,
-                        model=await self._model_for("pair_coder_model"),
+                        model=await self._model_for("broken_code_model"),
                         cache=True,
                         user_id=numeric_user_id,
                         label="broken_code",
@@ -2390,7 +2390,7 @@ class ChatService:
             reply = await self._llm.complete(
                 system=system,
                 messages=[{"role": "user", "content": greeting}],
-                model=await self._model_for("pair_coder_model"),
+                model=await self._model_for("broken_code_model"),
                 cache=True,
                 user_id=self._session_numeric_user_id.get(conv_id),
                 label="broken_code",

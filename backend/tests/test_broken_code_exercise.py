@@ -253,6 +253,55 @@ async def test_chat_turn_without_hidden_tests_uses_plain_complete():
     assert llm.complete_with_tools.await_count == 0
 
 
+class FakeConfigRepo:
+    def __init__(self, values: dict[str, str]) -> None:
+        self._values = values
+
+    async def get(self, key: str):
+        return self._values.get(key)
+
+
+async def test_broken_code_turn_uses_broken_code_model_config():
+    exercise = _broken_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    service._config_repo = FakeConfigRepo({
+        "broken_code_model": "model-bc",
+        "pair_coder_model": "model-pair",
+    })
+    ws = FakeWS()
+    conns.register("broken-code-m", ws)
+    await repo.ensure_session("broken-code-m", "broken_code", user_id="alice")
+    await repo.append_message("broken-code-m", "user", "seed")
+    await service.on_join(
+        conv_id="broken-code-m", is_popup=False, parent_conv_id=None,
+        user_id="alice", ws=ws, exercise_id=exercise.id,
+    )
+
+    await service.on_chat_message(conv_id="broken-code-m", content="diagnosis?", user_id="alice")
+
+    assert llm.complete_with_tools.call_args.kwargs["model"] == "model-bc"
+
+
+async def test_broken_code_greeting_uses_broken_code_model_config():
+    exercise = _broken_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    service._config_repo = FakeConfigRepo({
+        "broken_code_model": "model-bc",
+        "pair_coder_model": "model-pair",
+    })
+    ws = FakeWS()
+    conns.register("broken-code-mg", ws)
+
+    await service.on_join(
+        conv_id="broken-code-mg", is_popup=False, parent_conv_id=None,
+        user_id="alice", ws=ws, exercise_id=exercise.id,
+    )
+    await _drain_background_tasks()
+
+    assert llm.complete.await_count == 1
+    assert llm.complete.call_args.kwargs["model"] == "model-bc"
+
+
 async def test_auto_greeting_fires_for_fresh_broken_code_session():
     exercise = _broken_exercise()
     service, repo, conns, llm = _make_service(exercise)

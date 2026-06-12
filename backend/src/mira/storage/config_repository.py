@@ -15,6 +15,7 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "mentor_model": "claude-sonnet-4-6",
     "student_model": "claude-sonnet-4-6",
     "pair_coder_model": "claude-sonnet-4-6",
+    "broken_code_model": "claude-sonnet-4-6",
     "summarizer_model": "claude-sonnet-4-6",
     "objective_extraction_model": "claude-sonnet-4-6",
     "material_indexing_model": "claude-sonnet-4-6",
