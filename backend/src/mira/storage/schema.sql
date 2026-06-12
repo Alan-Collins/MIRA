@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     conv_id             TEXT PRIMARY KEY,
     kind                TEXT NOT NULL,
     parent_conv_id      TEXT,
-    user_id             TEXT,
+    user_id             INTEGER REFERENCES users(id),
     created_at          TEXT NOT NULL,
     conversation_title  TEXT,
     code_snapshot_language TEXT,
@@ -55,8 +55,8 @@ CREATE TABLE IF NOT EXISTS exercises (
     starter_code_language TEXT,
     allow_student_reset INTEGER DEFAULT 1,
     persona_names  TEXT,
-    created_by_user_id TEXT,
-    target_user_id TEXT
+    created_by_user_id INTEGER REFERENCES users(id),
+    target_user_id INTEGER REFERENCES users(id)
 );
 
 CREATE TABLE IF NOT EXISTS course_templates (
@@ -194,7 +194,7 @@ CREATE TABLE IF NOT EXISTS pipeline_audit_logs (
     entity_type TEXT,
     entity_id TEXT,
     conv_id TEXT,
-    user_id TEXT,
+    user_id INTEGER REFERENCES users(id),
     model TEXT,
     label TEXT,
     rendered_prompt TEXT,
@@ -212,7 +212,7 @@ CREATE TABLE IF NOT EXISTS pipeline_audit_logs (
 CREATE TABLE IF NOT EXISTS learning_evidence_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     event_uid TEXT NOT NULL UNIQUE,
-    user_id TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id),
     course_run_id INTEGER,
     objective_id INTEGER,
     exercise_id INTEGER,
@@ -231,7 +231,7 @@ CREATE TABLE IF NOT EXISTS learning_evidence_events (
 );
 
 CREATE TABLE IF NOT EXISTS student_objective_states (
-    user_id TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id),
     course_run_id INTEGER NOT NULL,
     objective_id INTEGER NOT NULL,
     current_status TEXT NOT NULL,
@@ -251,7 +251,7 @@ CREATE TABLE IF NOT EXISTS hidden_test_runs (
     run_uid TEXT NOT NULL UNIQUE,
     conv_id TEXT NOT NULL,
     exercise_id INTEGER NOT NULL,
-    user_id TEXT,
+    user_id INTEGER REFERENCES users(id),
     code_snapshot TEXT NOT NULL,
     test_code TEXT NOT NULL,
     stdout TEXT NOT NULL DEFAULT '',
@@ -284,7 +284,7 @@ CREATE TABLE IF NOT EXISTS system_config (
 CREATE TABLE IF NOT EXISTS session_summaries (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     conv_id      TEXT NOT NULL,
-    user_id      TEXT NOT NULL,
+    user_id      INTEGER NOT NULL REFERENCES users(id),
     persona_name TEXT NOT NULL,
     session_id   TEXT NOT NULL,
     summary_text TEXT NOT NULL,
@@ -297,7 +297,7 @@ CREATE INDEX IF NOT EXISTS idx_session_summaries_user_persona
 
 CREATE TABLE IF NOT EXISTS manager_session_insights (
     conv_id             TEXT PRIMARY KEY,
-    user_id             TEXT NOT NULL,
+    user_id             INTEGER NOT NULL REFERENCES users(id),
     session_kind        TEXT NOT NULL,
     exercise_id         INTEGER,
     summary_text        TEXT NOT NULL,
@@ -321,7 +321,7 @@ CREATE INDEX IF NOT EXISTS idx_manager_session_insights_exercise_id
 
 CREATE TABLE IF NOT EXISTS manager_concern_flags (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id           TEXT NOT NULL,
+    user_id           INTEGER NOT NULL REFERENCES users(id),
     conv_id           TEXT NOT NULL,
     exercise_id       INTEGER,
     category          TEXT NOT NULL,
@@ -341,7 +341,7 @@ CREATE INDEX IF NOT EXISTS idx_manager_concern_flags_exercise_id
 
 CREATE TABLE IF NOT EXISTS manager_concerns (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id           TEXT NOT NULL,
+    user_id           INTEGER NOT NULL REFERENCES users(id),
     category          TEXT NOT NULL,
     topic             TEXT,
     status            TEXT NOT NULL CHECK (status IN ('active', 'reduced')),
@@ -377,7 +377,7 @@ CREATE INDEX IF NOT EXISTS idx_manager_concern_events_conv_id
     ON manager_concern_events(conv_id);
 
 CREATE TABLE IF NOT EXISTS manager_student_profiles (
-    user_id                         TEXT PRIMARY KEY,
+    user_id                         INTEGER PRIMARY KEY REFERENCES users(id),
     profile_json                    TEXT NOT NULL,
     narrative_summary               TEXT NOT NULL,
     generated_from_insight_count    INTEGER NOT NULL,
@@ -430,7 +430,7 @@ CREATE INDEX IF NOT EXISTS idx_obj_material_summaries_status
     ON objective_material_summaries(status);
 
 CREATE TABLE IF NOT EXISTS user_exercise_state (
-    user_id        TEXT    NOT NULL,
+    user_id        INTEGER NOT NULL REFERENCES users(id),
     exercise_id    INTEGER NOT NULL,
     topic_uid      TEXT    NOT NULL DEFAULT '',
     status         TEXT    NOT NULL CHECK (status IN ('not_started', 'in_progress', 'finished')),
@@ -448,7 +448,7 @@ CREATE INDEX IF NOT EXISTS idx_user_exercise_state_user
 
 CREATE TABLE IF NOT EXISTS issue_reports (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id     TEXT NOT NULL,
+    user_id     INTEGER NOT NULL REFERENCES users(id),
     exercise_id INTEGER NOT NULL,
     conv_id     TEXT,
     topic_uid   TEXT,
@@ -469,7 +469,7 @@ CREATE INDEX IF NOT EXISTS idx_issue_reports_user_id
 
 CREATE TABLE IF NOT EXISTS user_shared_exercises (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id          TEXT NOT NULL,
+    user_id          INTEGER NOT NULL REFERENCES users(id),
     exercise_id      INTEGER NOT NULL,
     topic_uid        TEXT,
     conv_id          TEXT,

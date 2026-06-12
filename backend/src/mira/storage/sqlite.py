@@ -154,6 +154,193 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
     # reshapes pre-existing tables.
     await conn.commit()
 
+    await migrate_user_ids_to_int(conn)
+
+
+# A1: tables whose user_id-style columns moved from the username TEXT scheme to
+# users.id INTEGER + FK. (llm_usage was already INTEGER; messages keys via conv_id.)
+_USER_ID_TABLES: list[tuple[str, tuple[str, ...]]] = [
+    ("sessions", ("user_id",)),
+    ("exercises", ("created_by_user_id", "target_user_id")),
+    ("pipeline_audit_logs", ("user_id",)),
+    ("learning_evidence_events", ("user_id",)),
+    ("student_objective_states", ("user_id",)),
+    ("hidden_test_runs", ("user_id",)),
+    ("session_summaries", ("user_id",)),
+    ("manager_session_insights", ("user_id",)),
+    ("manager_concern_flags", ("user_id",)),
+    ("manager_concerns", ("user_id",)),
+    ("manager_student_profiles", ("user_id",)),
+    ("user_exercise_state", ("user_id",)),
+    ("issue_reports", ("user_id",)),
+    ("user_shared_exercises", ("user_id",)),
+]
+
+# (table, column) pairs declared NOT NULL: an unresolvable user_id cannot be
+# nulled, so the row is dropped (skip + warn). Every other pair is nullable, so
+# an unresolvable value becomes NULL and the row is kept.
+_NOT_NULL_USER_ID_COLS: set[tuple[str, str]] = {
+    ("learning_evidence_events", "user_id"),
+    ("student_objective_states", "user_id"),
+    ("session_summaries", "user_id"),
+    ("manager_session_insights", "user_id"),
+    ("manager_concern_flags", "user_id"),
+    ("manager_concerns", "user_id"),
+    ("manager_student_profiles", "user_id"),
+    ("user_exercise_state", "user_id"),
+    ("issue_reports", "user_id"),
+    ("user_shared_exercises", "user_id"),
+}
+
+# Child tables (no user_id of their own) that FK-reference a table whose orphan
+# rows may be dropped above; any now-dangling children are deleted before the
+# integrity check so a dropped parent can't fail PRAGMA foreign_key_check.
+_DANGLING_CLEANUP: list[tuple[str, str, str, str]] = [
+    # (child_table, child_fk_col, parent_table, parent_pk_col)
+    ("manager_concern_events", "concern_id", "manager_concerns", "id"),
+]
+
+
+async def _column_type(conn: aiosqlite.Connection, table: str, col: str) -> str | None:
+    async with conn.execute(f"PRAGMA table_info({table})") as cur:
+        for row in await cur.fetchall():
+            if row[1] == col:
+                return row[2]
+    return None
+
+
+async def _column_names(conn: aiosqlite.Connection, table: str) -> list[str]:
+    async with conn.execute(f"PRAGMA table_info({table})") as cur:
+        return [row[1] for row in await cur.fetchall()]
+
+
+async def _table_exists(conn: aiosqlite.Connection, table: str) -> bool:
+    async with conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ) as cur:
+        return await cur.fetchone() is not None
+
+
+async def migrate_user_ids_to_int(conn: aiosqlite.Connection) -> None:
+    """Rewire username-keyed user_id columns to users.id INTEGER + FK. Idempotent.
+
+    Pre-A1 databases keyed sessions, evidence, analytics, etc. by the username
+    string (and, for some session rows, the numeric id as text); the current
+    schema keys them by users.id with real foreign keys. This rebuilds each
+    affected table to the schema.sql shape and resolves each value to a users.id.
+    Rows whose user_id cannot be resolved are dropped (NOT NULL columns) or
+    nulled (nullable columns), with a warning — acceptable pre-release.
+
+    Mechanics follow SQLite's supported procedure for non-trivial schema changes:
+    foreign_keys OFF, legacy_alter_table ON (so renaming a referenced table does
+    not rewrite other tables' FK clauses), rename each table aside, recreate the
+    new shape from schema.sql (the sole DDL source), copy data with resolution,
+    then PRAGMA foreign_key_check before committing.
+    """
+    # Applicability + idempotency gate: a declared-TEXT sessions.user_id marks a
+    # pre-A1 DB. Absent (fresh/partial) or already INTEGER => nothing to do.
+    declared = await _column_type(conn, "sessions", "user_id")
+    if declared is None or declared.upper() != "TEXT":
+        return
+
+    async with conn.execute("SELECT id, username FROM users") as cur:
+        user_rows = await cur.fetchall()
+    valid_ids: set[int] = {uid for uid, _ in user_rows}
+    # numeric-id-as-text first, then username (username wins on collision).
+    resolve: dict[str, int] = {str(uid): uid for uid, _ in user_rows}
+    for uid, username in user_rows:
+        if username is not None:
+            resolve[str(username)] = uid
+
+    def resolve_value(raw: object) -> tuple[int | None, bool]:
+        if raw is None:
+            return None, True
+        if isinstance(raw, int):
+            return (raw, True) if raw in valid_ids else (None, False)
+        key = str(raw)
+        if key in resolve:
+            return resolve[key], True
+        return None, False
+
+    schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
+
+    await conn.commit()
+    await conn.execute("PRAGMA foreign_keys=OFF")
+    await conn.execute("PRAGMA legacy_alter_table=ON")
+    try:
+        present: list[tuple[str, tuple[str, ...]]] = []
+        for table, cols in _USER_ID_TABLES:
+            if not await _table_exists(conn, table):
+                continue
+            present.append((table, cols))
+            # Capture and drop explicitly-named indexes (sql IS NOT NULL skips the
+            # auto-indexes backing UNIQUE/PK) so schema.sql can recreate them.
+            async with conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+                " AND tbl_name=? AND sql IS NOT NULL",
+                (table,),
+            ) as icur:
+                idx_names = [r[0] for r in await icur.fetchall()]
+            await conn.execute(f"ALTER TABLE {table} RENAME TO _mig_{table}")
+            for idx in idx_names:
+                await conn.execute(f"DROP INDEX IF EXISTS {idx}")
+
+        # Recreate the renamed tables (new shape) and their indexes; every other
+        # table already exists, so its CREATE ... IF NOT EXISTS is a no-op.
+        await conn.executescript(schema_sql)
+
+        for table, user_cols in present:
+            old_cols = await _column_names(conn, f"_mig_{table}")
+            new_cols = set(await _column_names(conn, table))
+            shared = [c for c in old_cols if c in new_cols]
+            collist = ", ".join(shared)
+            placeholders = ", ".join("?" for _ in shared)
+            user_idx = {c: shared.index(c) for c in user_cols if c in shared}
+            async with conn.execute(f"SELECT {collist} FROM _mig_{table}") as rcur:
+                rows = await rcur.fetchall()
+            dropped = 0
+            for row in rows:
+                values = list(row)
+                drop_row = False
+                for col, i in user_idx.items():
+                    resolved, ok = resolve_value(values[i])
+                    if not ok and (table, col) in _NOT_NULL_USER_ID_COLS:
+                        drop_row = True
+                        break
+                    values[i] = resolved
+                if drop_row:
+                    dropped += 1
+                    continue
+                await conn.execute(
+                    f"INSERT INTO {table} ({collist}) VALUES ({placeholders})", values
+                )
+            if dropped:
+                logger.warning(
+                    "user-id migration: dropped %d %s row(s) with unresolvable user_id",
+                    dropped,
+                    table,
+                )
+            await conn.execute(f"DROP TABLE _mig_{table}")
+
+        # Remove children orphaned by any dropped parent rows above.
+        for child, fk_col, parent, pk_col in _DANGLING_CLEANUP:
+            if await _table_exists(conn, child) and await _table_exists(conn, parent):
+                await conn.execute(
+                    f"DELETE FROM {child} WHERE {fk_col} IS NOT NULL"
+                    f" AND {fk_col} NOT IN (SELECT {pk_col} FROM {parent})"
+                )
+
+        async with conn.execute("PRAGMA foreign_key_check") as fcur:
+            violations = await fcur.fetchall()
+        if violations:
+            await conn.rollback()
+            raise RuntimeError(
+                f"user-id migration left foreign-key violations: {violations[:5]}"
+            )
+        await conn.commit()
+    finally:
+        await conn.execute("PRAGMA foreign_keys=ON")
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
