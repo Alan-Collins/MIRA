@@ -713,6 +713,27 @@ def _manager_prompt_block(text: str) -> str:
     )
 
 
+def _with_session_context(history: list[dict], parts: list[str]) -> list[dict]:
+    """Prepend per-turn context to the latest user message (LLM-only, never persisted).
+
+    Volatile context (learning brief, active assignment) must stay out of the
+    system prompt: prompt caching is a prefix match, so any byte change there
+    invalidates the whole cache. Riding in the final user turn keeps the
+    persona text a stable, cacheable prefix.
+    """
+    if not parts:
+        return history
+    block = "<session_context>\n" + "\n\n".join(parts) + "\n</session_context>\n\n"
+    out = list(history)
+    for i in range(len(out) - 1, -1, -1):
+        if out[i].get("role") == "user":
+            updated = dict(out[i])
+            updated["content"] = block + str(updated.get("content", ""))
+            out[i] = updated
+            break
+    return out
+
+
 def _criteria_block(exercise: Exercise | None) -> str:
     if exercise is None:
         return ""
@@ -1233,13 +1254,14 @@ class ChatService:
                 if parent_user_id is None:
                     parent = await self._repo.get_session(session.parent_conv_id)
                     parent_user_id = parent.user_id if parent is not None else None
+            context_parts: list[str] = []
             if parent_user_id and self._learning_state_service is not None:
                 try:
                     brief = await self._learning_state_service.format_learning_brief(
                         user_id=parent_user_id
                     )
-                    system += (
-                        "\n\n<current_learning_brief>\n"
+                    context_parts.append(
+                        "<current_learning_brief>\n"
                         f"{brief}\n"
                         "</current_learning_brief>"
                     )
@@ -1252,12 +1274,13 @@ class ChatService:
                     assignment.pre_due_help_policy if is_pre_due
                     else assignment.post_due_help_policy
                 ) or None
-                system += "\n\n" + render_active_assignment_block(
+                context_parts.append(render_active_assignment_block(
                     assignment_slug=assignment.slug,
                     due_at=assignment.due_at or "",
                     is_pre_due=is_pre_due,
                     manager_addendum=addendum,
-                )
+                ))
+            history = _with_session_context(history, context_parts)
 
             async def _popup_tool_executor(tool_name: str, tool_input: dict) -> str:
                 if tool_name == "get_material_section":
@@ -1323,13 +1346,14 @@ class ChatService:
                 student_name_block=name_block,
             )
             user_id = self._session_user_id.get(conv_id)
+            context_parts = []
             if user_id and self._learning_state_service is not None:
                 try:
                     brief = await self._learning_state_service.format_learning_brief(
                         user_id=user_id
                     )
-                    system += (
-                        "\n\n<current_learning_brief>\n"
+                    context_parts.append(
+                        "<current_learning_brief>\n"
                         f"{brief}\n"
                         "</current_learning_brief>"
                     )
@@ -1342,12 +1366,13 @@ class ChatService:
                     assignment.pre_due_help_policy if is_pre_due
                     else assignment.post_due_help_policy
                 ) or None
-                system += "\n\n" + render_active_assignment_block(
+                context_parts.append(render_active_assignment_block(
                     assignment_slug=assignment.slug,
                     due_at=assignment.due_at or "",
                     is_pre_due=is_pre_due,
                     manager_addendum=addendum,
-                )
+                ))
+            history = _with_session_context(history, context_parts)
 
             _EXERCISE_FIELD_LIMITS: dict[str, int] = {
                 "title": 200,

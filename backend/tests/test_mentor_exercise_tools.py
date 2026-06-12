@@ -517,9 +517,14 @@ async def test_mentor_initial_brief_includes_high_priority_current_state(tmp_pat
             user_id="alice",
         )
 
-        system = llm.complete_with_tools.call_args.kwargs["system"]
-        assert "<current_learning_brief>" in system
-        assert "Tuple mutability: mastered" in system
+        kwargs = llm.complete_with_tools.call_args.kwargs
+        user_turns = [m for m in kwargs["messages"] if m.get("role") == "user"]
+        last_user = str(user_turns[-1]["content"])
+        assert "<current_learning_brief>" in last_user
+        assert "Tuple mutability: mastered" in last_user
+        # The brief content must stay out of the system prompt to keep it
+        # cacheable (the template may still mention the tag name in prose).
+        assert "Tuple mutability: mastered" not in kwargs["system"]
     finally:
         await real_repo.close()
 
