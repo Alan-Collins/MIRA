@@ -1,5 +1,29 @@
 # Progress
 
+## Post-review roadmap: prompts for sessions 4–7 + later tasks (2026-06-12) ✅
+
+Planning only — no code changed. Wrote the remaining session prompts in
+`.scratch/post_review_plan/` (gitignored), grounded in the post-session-3 codebase:
+
+- `session_4_prompt.md` — A1 identity unification on `users.id` (UserRef threading,
+  migration via the existing `run_migrations` rebuild pattern; A4 raw-`_conn` fold-in).
+- `session_5_prompt.md` — A2 ChatService decomposition (tool modules → PersonaHandler
+  per kind → manager formatters out; staged pure refactor; optional A3 fold-in).
+- `session_6_prompt.md` — W8 deletion cascade/retention/transparency (depends on A1;
+  enumerates the user-keyed tables from schema.sql; names the concern categories the
+  transparency page must disclose).
+- `session_7_prompt.md` — P4 calibration tooling (blind label sheets from
+  pipeline_audit_logs, agreement/kappa report by confidence level; confirmed
+  `derive_objective` ignores `confidence` today; state-rule changes out of scope).
+- `later_mentor_broken_code.md`, `later_broken_code_pilot.md`,
+  `later_ws_ticket_auth.md` (wraps `.scratch/security_prompts/issue_14.md` with
+  post-L4/B5 deltas), `later_before_script.md`.
+
+`plan.md` table updated: sessions 1–3 marked done, rows 4–7 + later list now point at
+the prompt files.
+
+📋 Next: run session 4 (A1). Sessions 5 and 6 depend on it.
+
 ## Streaming LLM responses, session 3 (2026-06-12) ✅
 
 Token-by-token streaming of assistant replies per
