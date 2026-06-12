@@ -1,5 +1,58 @@
 # Progress
 
+## Review quick-wins batch, session 1 (2026-06-12) ✅
+
+Implemented the remaining small, independent fixes from `.scratch/Fable_review.md` per
+`.scratch/post_review_plan/session_1_prompt.md`. Backend 1,045 passed / 17 Docker-gated
+skipped, frontend 706 passed. Decisions taken via AskUserQuestion: W7 → hide both
+rubric fields for pair_coding; registration_tokens → drop (turned out to be already absent).
+
+- **W9 sandbox hardening:** `cap_drop=ALL`, `security_opt=no-new-privileges`; disk bounded
+  with 16 MB tmpfs on `/tmp` **and** `/var/tmp` (the only nobody-writable dirs). Docker docs
+  confirm a tmpfs mount *obscures* pre-injected files, so scripts now go to `/sandbox` via
+  `put_archive("/")` and the container command is `sh /sandbox/run.sh` (WORKDIR stays /tmp,
+  so student scratch writes land on the capped tmpfs). Timeout-path `container.kill()`
+  wrapped (a container exiting between wait-timeout and kill no longer turns "timed out"
+  into "Runner error"). Args are `shlex.split` + `shlex.quote`d (quoted spaces become one
+  arg; metacharacters are literal; unbalanced quotes → friendly error). New non-gated unit
+  tests with a fake docker client (`test_docker_runner_unit.py`); two new Docker-gated
+  behavior tests (disk bound, quoted args) — **run `test_docker_runner.py` /
+  `test_docker_pool.py` locally before deploying: the /sandbox relocation needs a real
+  daemon to verify.**
+- **W6 login backoff:** in-handler `asyncio.sleep` replaced with immediate
+  `429 + Retry-After` (failure map now tracks last-failure time so the window actually
+  expires); map is LRU-bounded at 10k like `ws/rate_limiter.py`. LoginView shows
+  "Too many attempts — try again in N s" from the header (generic fallback for slowapi
+  429s without the header).
+- **L2:** manager-assistant prompt now declares transcript/evidence excerpts and
+  student-authored titles inside tool results as untrusted student input, never
+  instructions (+ template-content test). **Backend restart needed** (PromptLoader caches).
+- **L3 cache fix:** `<current_learning_brief>` + `<active_assignment>` no longer appended
+  to mentor/mentor_standalone **system prompts** — they ride in a `<session_context>`
+  block prepended to the final user turn (LLM-only, never persisted). System prompt is now
+  byte-identical across turns (asserted by new tests), so the `cache=True` prefix actually
+  hits. Both mentor prompt files updated to describe the new location.
+- **broken_code_model config key:** added to `CONFIG_DEFAULTS` (falls back to the global
+  default model when unset); the three broken-code `_model_for("pair_coder_model")` call
+  sites (tools/no-tools turn + greeting) now use it. Added to SystemConfigView's
+  HIDDEN_KEYS (model keys are not manager-editable; there are no model dropdowns).
+- **B10 schema drift:** the duplicated manager-analytics + issue_reports DDL deleted from
+  `run_migrations` — schema.sql (executed first on every connect, `IF NOT EXISTS`) is the
+  single DDL source; migration test updated to assert the connect-path contract. Dead
+  `exercises.hidden_test_language` column dropped end-to-end (schema, repository field +
+  SQL + allowlist, test fixtures); existing DBs keep a vestigial column harmlessly
+  (explicit column lists everywhere). `registration_tokens` was already absent — nothing
+  to drop.
+- **B9:** four near-identical pair-coder `complete*` call sites collapsed into one
+  `_call_pair_llm()` helper (pure refactor; `test_chat_service_pair.py` unchanged and green).
+- **W7:** `StudentExerciseResponse` now strips `objective_references` and
+  `completion_criteria` unconditionally (decision: hide for pair_coding too; they were the
+  evidence extractor's grading rubric, readable from the network tab). Manager responses
+  unchanged.
+
+📋 Next: P1 student debrief (highest-leverage pedagogy item); A1/A2 refactors; W8
+retention policy; streaming session. All tracked in `.scratch/Fable_review.md`.
+
 ## Review remediation + broken-code exercise + UX (2026-06-11) ✅
 
 Implemented the fixes from `.scratch/Fable_review.md` (priority groups 1–3), the new
