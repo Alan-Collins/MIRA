@@ -288,6 +288,250 @@ async def test_complete_logs_anthropic_status_error_context(client, caplog):
     assert "messages=1" in message
 
 
+# ---------------------------------------------------------------------------
+# Streaming (on_delta)
+# ---------------------------------------------------------------------------
+
+
+def _text_delta_event(text: str) -> MagicMock:
+    event = MagicMock()
+    event.type = "content_block_delta"
+    event.delta.type = "text_delta"
+    event.delta.text = text
+    return event
+
+
+def _tool_use_start_event() -> MagicMock:
+    event = MagicMock()
+    event.type = "content_block_start"
+    event.content_block.type = "tool_use"
+    return event
+
+
+class _FakeStream:
+    def __init__(self, events, final_message, error_at: int | None = None, error=None):
+        self._events = events
+        self._final = final_message
+        self._error_at = error_at
+        self._error = error
+
+    def __aiter__(self):
+        return self._gen()
+
+    async def _gen(self):
+        for i, event in enumerate(self._events):
+            if self._error_at is not None and i == self._error_at:
+                raise self._error
+            yield event
+
+    async def get_final_message(self):
+        return self._final
+
+
+class _FakeStreamManager:
+    def __init__(self, events, final_message, error_at: int | None = None, error=None):
+        self._stream = _FakeStream(events, final_message, error_at=error_at, error=error)
+
+    async def __aenter__(self):
+        return self._stream
+
+    async def __aexit__(self, *args):
+        return False
+
+
+class _DeltaRecorder:
+    def __init__(self) -> None:
+        self.deltas: list[str] = []
+        self.resets = 0
+
+    async def on_delta(self, text: str) -> None:
+        self.deltas.append(text)
+
+    async def on_reset(self) -> None:
+        self.resets += 1
+
+
+async def test_complete_streams_deltas_in_order(client):
+    svc, mock_api = client
+    final = _make_mock_response("Hello there")
+    final.stop_reason = "end_turn"
+    mock_api.messages.stream = MagicMock(
+        return_value=_FakeStreamManager(
+            [_text_delta_event("Hello"), _text_delta_event(" there")], final
+        )
+    )
+    rec = _DeltaRecorder()
+
+    result = await svc.complete(
+        system="sys",
+        messages=[{"role": "user", "content": "hello"}],
+        on_delta=rec.on_delta,
+    )
+
+    assert rec.deltas == ["Hello", " there"]
+    assert result == "Hello there"
+    mock_api.messages.create.assert_not_called()
+
+
+async def test_complete_streaming_raises_max_tokens_after_stream_end(client):
+    """All deltas are delivered first; MaxTokensExceededError uses the final stop_reason."""
+    svc, mock_api = client
+    final = _make_truncated_response("cut of")
+    mock_api.messages.stream = MagicMock(
+        return_value=_FakeStreamManager(
+            [_text_delta_event("cut"), _text_delta_event(" of")], final
+        )
+    )
+    rec = _DeltaRecorder()
+
+    with pytest.raises(MaxTokensExceededError) as exc_info:
+        await svc.complete(
+            system="sys",
+            messages=[{"role": "user", "content": "hello"}],
+            on_delta=rec.on_delta,
+        )
+
+    assert rec.deltas == ["cut", " of"]
+    assert exc_info.value.partial_text == "cut of"
+
+
+async def test_complete_streaming_logs_and_reraises_mid_stream_api_error(client, caplog):
+    svc, mock_api = client
+    response = httpx.Response(
+        529,
+        json={"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}},
+        request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"),
+    )
+    error = anthropic.APIStatusError("overloaded", response=response, body=response.json())
+    final = _make_mock_response("never reached")
+    mock_api.messages.stream = MagicMock(
+        return_value=_FakeStreamManager(
+            [_text_delta_event("par"), _text_delta_event("tial")],
+            final,
+            error_at=1,
+            error=error,
+        )
+    )
+    rec = _DeltaRecorder()
+
+    with caplog.at_level(logging.ERROR, logger="mira.llm.anthropic_client"):
+        with pytest.raises(anthropic.APIStatusError):
+            await svc.complete(
+                system="sys",
+                messages=[{"role": "user", "content": "hello"}],
+                on_delta=rec.on_delta,
+            )
+
+    assert rec.deltas == ["par"]
+    assert any("Anthropic API request failed" in r.message for r in caplog.records)
+
+
+async def test_complete_with_tools_streams_only_final_iteration(client):
+    """Tool-iteration preamble is forwarded then reset; only the final reply survives."""
+    svc, mock_api = client
+    tool_final = _make_tool_use_response("tu-1", "run_hidden_tests", {})
+    tool_final.stop_reason = "tool_use"
+    final = _make_mock_response("All done")
+    final.stop_reason = "end_turn"
+    mock_api.messages.stream = MagicMock(
+        side_effect=[
+            _FakeStreamManager(
+                [
+                    _text_delta_event("Let me check"),
+                    _tool_use_start_event(),
+                    _text_delta_event("internal-after-tool"),
+                ],
+                tool_final,
+            ),
+            _FakeStreamManager(
+                [_text_delta_event("All"), _text_delta_event(" done")], final
+            ),
+        ]
+    )
+    rec = _DeltaRecorder()
+    tool_executor = AsyncMock(return_value="tests passed")
+
+    result = await svc.complete_with_tools(
+        system="sys",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[{"name": "run_hidden_tests", "description": "runs", "input_schema": {}}],
+        tool_executor=tool_executor,
+        on_delta=rec.on_delta,
+        on_stream_reset=rec.on_reset,
+    )
+
+    assert result == "All done"
+    # Preamble forwarded, then reset once; text after the tool block never forwarded.
+    assert rec.deltas == ["Let me check", "All", " done"]
+    assert rec.resets == 1
+    tool_executor.assert_called_once()
+    mock_api.messages.create.assert_not_called()
+
+
+async def test_complete_with_tools_no_reset_when_tool_iteration_has_no_text(client):
+    svc, mock_api = client
+    tool_final = _make_tool_use_response("tu-1", "run_hidden_tests", {})
+    tool_final.stop_reason = "tool_use"
+    final = _make_mock_response("Done")
+    final.stop_reason = "end_turn"
+    mock_api.messages.stream = MagicMock(
+        side_effect=[
+            _FakeStreamManager([_tool_use_start_event()], tool_final),
+            _FakeStreamManager([_text_delta_event("Done")], final),
+        ]
+    )
+    rec = _DeltaRecorder()
+
+    result = await svc.complete_with_tools(
+        system="sys",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[{"name": "run_hidden_tests", "description": "runs", "input_schema": {}}],
+        tool_executor=AsyncMock(return_value="ok"),
+        on_delta=rec.on_delta,
+        on_stream_reset=rec.on_reset,
+    )
+
+    assert result == "Done"
+    assert rec.deltas == ["Done"]
+    assert rec.resets == 0
+
+
+async def test_complete_with_tools_streaming_raises_max_tokens_on_final(client):
+    svc, mock_api = client
+    final = _make_truncated_response("trunc")
+    mock_api.messages.stream = MagicMock(
+        return_value=_FakeStreamManager([_text_delta_event("trunc")], final)
+    )
+    rec = _DeltaRecorder()
+
+    with pytest.raises(MaxTokensExceededError) as exc_info:
+        await svc.complete_with_tools(
+            system="sys",
+            messages=[{"role": "user", "content": "go"}],
+            tools=[],
+            tool_executor=AsyncMock(return_value="unused"),
+            on_delta=rec.on_delta,
+        )
+
+    assert exc_info.value.partial_text == "trunc"
+    assert rec.deltas == ["trunc"]
+
+
+async def test_complete_without_on_delta_does_not_stream(client):
+    """The non-streaming path must keep using messages.create()."""
+    svc, mock_api = client
+    mock_api.messages.create.return_value = _make_mock_response("plain")
+    mock_api.messages.stream = MagicMock()
+
+    result = await svc.complete(
+        system="sys",
+        messages=[{"role": "user", "content": "hello"}],
+    )
+
+    assert result == "plain"
+    mock_api.messages.stream.assert_not_called()
+
+
 async def test_complete_omits_system_when_none(client):
     """system=None must be omitted entirely — the API rejects a null system."""
     svc, mock_api = client

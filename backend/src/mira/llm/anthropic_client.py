@@ -195,6 +195,42 @@ class AnthropicClient:
             label=label,
         )
 
+    # ---- Streaming helper ----------------------------------------------------
+
+    async def _stream_message(
+        self,
+        *,
+        params: dict,
+        on_delta: Callable[[str], Awaitable[None]],
+        on_stream_reset: Callable[[], Awaitable[None]] | None = None,
+    ) -> object:
+        """Stream one message, forwarding text deltas, and return the final message.
+
+        Deltas are forwarded optimistically. If a ``tool_use`` block starts,
+        the message is an internal tool iteration: ``on_stream_reset`` is
+        invoked (once) when preamble deltas were already forwarded, and no
+        further deltas are forwarded for this message.
+        """
+        forwarded = False
+        tool_seen = False
+        async with self._client.messages.stream(**params) as stream:
+            async for event in stream:
+                etype = getattr(event, "type", None)
+                if etype == "content_block_start" and getattr(
+                    event.content_block, "type", None
+                ) == "tool_use":
+                    if not tool_seen and forwarded and on_stream_reset is not None:
+                        await on_stream_reset()
+                    tool_seen = True
+                elif (
+                    etype == "content_block_delta"
+                    and getattr(event.delta, "type", None) == "text_delta"
+                    and not tool_seen
+                ):
+                    forwarded = True
+                    await on_delta(event.delta.text)
+            return await stream.get_final_message()
+
     # ---- Public API --------------------------------------------------------
 
     async def complete(
@@ -208,6 +244,7 @@ class AnthropicClient:
         cache: bool = False,
         user_id: int | None = None,
         label: str = "",
+        on_delta: Callable[[str], Awaitable[None]] | None = None,
     ) -> str:
         if user_id is not None and await self._is_over_cap(user_id):
             raise DailyCapExceededError()
@@ -230,7 +267,10 @@ class AnthropicClient:
             **kwargs,
         }
         try:
-            response = await self._client.messages.create(**params)
+            if on_delta is None:
+                response = await self._client.messages.create(**params)
+            else:
+                response = await self._stream_message(params=params, on_delta=on_delta)
         except APIError as exc:
             self._log_api_error(
                 exc,
@@ -268,8 +308,16 @@ class AnthropicClient:
         cache: bool = False,
         user_id: int | None = None,
         label: str = "",
+        on_delta: Callable[[str], Awaitable[None]] | None = None,
+        on_stream_reset: Callable[[], Awaitable[None]] | None = None,
     ) -> str:
-        """Complete with tool use support, executing tools until a final text response."""
+        """Complete with tool use support, executing tools until a final text response.
+
+        With ``on_delta``, each iteration streams its text deltas through the
+        callback; when an iteration turns out to request tools, already-forwarded
+        preamble triggers ``on_stream_reset`` so the caller can discard it —
+        only the final no-tool-use iteration's text survives.
+        """
         max_iterations = await self._get_config_int(
             "tool_use_loop_cap", MAX_TOOL_ITERATIONS_DEFAULT
         )
@@ -293,15 +341,23 @@ class AnthropicClient:
 
             resolved_model = model or self._model
             resolved_max_tokens = max_tokens or self._max_tokens
+            params: dict = {
+                "model": resolved_model,
+                "max_tokens": resolved_max_tokens,
+                "system": system,
+                "messages": msgs,
+                "tools": tools,
+                **kwargs,
+            }
             try:
-                response = await self._client.messages.create(
-                    model=resolved_model,
-                    max_tokens=resolved_max_tokens,
-                    system=system,
-                    messages=msgs,
-                    tools=tools,
-                    **kwargs,
-                )
+                if on_delta is None:
+                    response = await self._client.messages.create(**params)
+                else:
+                    response = await self._stream_message(
+                        params=params,
+                        on_delta=on_delta,
+                        on_stream_reset=on_stream_reset,
+                    )
             except APIError as exc:
                 self._log_api_error(
                     exc,
