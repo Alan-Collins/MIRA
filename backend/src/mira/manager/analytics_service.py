@@ -968,7 +968,7 @@ class ManagerAnalyticsService:
             user = users.get(state["user_id"])
             row = {
                 **self._objective_identity(objective),
-                "user_id": state["user_id"],
+                "user_id": user.username if user else str(state["user_id"]),
                 "username": user.username if user else None,
                 "preferred_name": user.preferred_name if user else None,
                 "current_status": state["current_status"],
@@ -1034,6 +1034,7 @@ class ManagerAnalyticsService:
             objectives=objectives,
             states=states,
             popup_usage=popup_usage,
+            users=users,
         )
         hidden_results = await self._objective_hidden_test_results(
             exercises=exercises,
@@ -1070,6 +1071,7 @@ class ManagerAnalyticsService:
         objectives: dict[int, dict[str, Any]],
         states: list[dict[str, Any]],
         popup_usage: dict[int, dict[str, int]],
+        users: dict[int, _UserSummary],
     ) -> list[dict[str, Any]]:
         state_by_user_objective = {
             (state["user_id"], state["objective_id"]): state
@@ -1109,7 +1111,10 @@ class ManagerAnalyticsService:
                 if mastered_any:
                     mastered_students.add(user_id)
                 else:
-                    completed_without_mastery.append({"user_id": user_id})
+                    u = users.get(user_id)
+                    completed_without_mastery.append(
+                        {"user_id": u.username if u else str(user_id)}
+                    )
             sample = sample_by_exercise[exercise_id]
             usage = popup_usage.get(exercise_id, {})
             rows.append(
@@ -1222,7 +1227,7 @@ class ManagerAnalyticsService:
                     user = users.get(state["user_id"])
                     gap_students.append(
                         {
-                            "user_id": state["user_id"],
+                            "user_id": user.username if user else str(state["user_id"]),
                             "username": user.username if user else None,
                             "preferred_name": user.preferred_name if user else None,
                             "current_status": state["current_status"],
@@ -1461,7 +1466,7 @@ class ManagerAnalyticsService:
             user = users.get(user_id)
             items.append(
                 {
-                    "user_id": user_id,
+                    "user_id": user.username if user else str(user_id),
                     "username": user.username if user else None,
                     "preferred_name": user.preferred_name if user else None,
                     "mentor_session_count": len(entries),
@@ -1548,7 +1553,7 @@ class ManagerAnalyticsService:
                 exercise = exercises.get(insight.exercise_id)
                 items.append(
                     {
-                        "user_id": user_id,
+                        "user_id": user.username if user else str(user_id),
                         "username": user.username if user else None,
                         "preferred_name": user.preferred_name if user else None,
                         "exercise_id": insight.exercise_id,

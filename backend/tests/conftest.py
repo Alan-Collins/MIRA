@@ -15,6 +15,19 @@ from fastapi.testclient import TestClient
 TEST_ADMIN_PASSWORD = "StrongAdminPass1"
 
 
+async def app_uid(client, username: str, role: str = "user") -> int:
+    """Resolve (create-if-absent, via the running app) a username to its users.id.
+
+    For client/route tests that seed FK-keyed rows for a user who isn't otherwise
+    created through the auth API.
+    """
+    user_repo = client.app.state.user_repo
+    user = await user_repo.get_by_username(username)
+    if user is None:
+        user = await user_repo.create_user(username, "securepass12345", role)
+    return user.id
+
+
 async def seed_users(conn, *users: tuple[int, str], role: str = "user") -> None:
     """Insert (id, username) rows so A1's user_id foreign keys are satisfiable.
 

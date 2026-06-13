@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from fastapi.testclient import TestClient
+from .conftest import app_uid
 from mira.execution.types import RunResult
 from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.manager_analytics_repository import ManagerConcernEventInput, ManagerConcernFlagInput
@@ -42,7 +43,7 @@ def test_extraction_debug_endpoint_returns_audit_and_events(client: TestClient) 
 
     async def _setup() -> None:
         repo = client.app.state.repo
-        await repo.ensure_session("pair-debug-1", kind="pair_coder", user_id="alice")
+        await repo.ensure_session("pair-debug-1", kind="pair_coder", user_id=await app_uid(client, "alice"))
         await repo.append_message("pair-debug-1", "user", "I think tuples are mutable.")
         audit = await PipelineAuditRepository(repo._conn).create_log(
             audit_uid="aud-debug",
@@ -51,7 +52,7 @@ def test_extraction_debug_endpoint_returns_audit_and_events(client: TestClient) 
             entity_type="session",
             entity_id="pair-debug-1",
             conv_id="pair-debug-1",
-            user_id="alice",
+            user_id=await app_uid(client, "alice"),
             rendered_prompt="prompt text",
             input_json={"transcript": "HUMAN USER: I think tuples are mutable."},
             output_config_json={"format": {"type": "json_schema"}},
@@ -60,7 +61,7 @@ def test_extraction_debug_endpoint_returns_audit_and_events(client: TestClient) 
         )
         await EvidenceRepository(repo._conn).append_event(
             event_uid="ev-debug",
-            user_id="alice",
+            user_id=await app_uid(client, "alice"),
             course_run_id=None,
             objective_id=None,
             exercise_id=None,
@@ -75,7 +76,7 @@ def test_extraction_debug_endpoint_returns_audit_and_events(client: TestClient) 
         )
         await client.app.state.profile_repo.save_session_summary(
             conv_id="pair-debug-1",
-            user_id="alice",
+            user_id=await app_uid(client, "alice"),
             persona_name="pair_coder",
             session_id="alice_pair_1",
             summary_text="# Learning Evidence Debug Summary",
@@ -348,7 +349,7 @@ def test_overview_returns_aggregate_signals_from_persisted_analytics(client: Tes
     assert "tab=summary" in loops_topic["evidence_link"]
 
     repeat_user = data["high_repeat_mentor_users"][0]
-    assert repeat_user["user_id"] == str(ids["alice_id"])
+    assert repeat_user["user_id"] == "alice"
     assert repeat_user["mentor_session_count"] == 3
     assert repeat_user["evidence_link"].startswith("mira://evidence?conv_id=mentor-repeat-3")
 
@@ -358,7 +359,7 @@ def test_overview_returns_aggregate_signals_from_persisted_analytics(client: Tes
     assert abandonment["insufficient_evidence_count"] == 1
 
     confusion = data["completed_followed_by_persistent_confusion"][0]
-    assert confusion["user_id"] == str(ids["alice_id"])
+    assert confusion["user_id"] == "alice"
     assert confusion["exercise_id"] == ids["loops_id"]
     assert confusion["topics"] == ["loops"]
     assert confusion["summary_link"] == (
@@ -377,7 +378,7 @@ def test_concerns_returns_flagged_items_with_evidence_links(client: TestClient):
 
     assert len(data["items"]) == 1
     item = data["items"][0]
-    assert item["user_id"] == str(ids["bob_id"])
+    assert item["user_id"] == "bob"
     assert item["exercise_id"] == ids["recursion_id"]
     assert item["category"] == "stress"
     assert item["severity"] == "high"
@@ -405,11 +406,11 @@ def test_exercise_detail_distinguishes_completed_abandoned_and_insufficient(clie
 
     assert data["most_missed_topics"][0]["topic"] == "recursion"
     student_map = {item["user_id"]: item for item in data["students"]}
-    assert student_map[str(ids["bob_id"])]["latest_status"] == "abandoned"
-    assert student_map[str(ids["bob_id"])]["evidence_link"] == (
+    assert student_map["bob"]["latest_status"] == "abandoned"
+    assert student_map["bob"]["evidence_link"] == (
         f"mira://evidence?conv_id=student-abandon-1&user_id={ids['bob_id']}&tab=summary"
     )
-    assert student_map[str(ids["alice_id"])]["latest_status"] == "insufficient_evidence"
+    assert student_map["alice"]["latest_status"] == "insufficient_evidence"
 
 
 def test_student_detail_uses_persisted_structured_analytics(client: TestClient):
@@ -454,7 +455,7 @@ def test_evidence_returns_transcript_and_summary_without_ws_access(client: TestC
     data = resp.json()
 
     assert data["conv_id"] == "student-complete-1"
-    assert data["user_id"] == str(ids["alice_id"])
+    assert data["user_id"] == "alice"
     assert data["session_kind"] == "student"
     assert data["summary_text"].startswith("Completed the loops drill")
     assert "profile_text" not in data
@@ -866,7 +867,7 @@ def test_overview_returns_objective_structured_analytics_with_evidence_links(cli
     objective = data["objectives"]["status_by_student"][0]
     assert objective["objective_id"] == ids["objective_id"]
     assert objective["objective_slug"] == "tuple-mutability"
-    assert objective["user_id"] == str(ids["alice_id"])
+    assert objective["user_id"] == "objective-alice"
     assert objective["current_status"] == "misconception"
     assert objective["trend"] == "regression"
     assert objective["assistance_context"] == "mentor_popup"
@@ -898,7 +899,7 @@ def test_structured_analytics_keep_completion_hidden_tests_and_mastery_separate(
     assert exercise_row["exercise_id"] == ids["exercise_id"]
     assert exercise_row["completed_count"] == 2
     assert exercise_row["mastered_student_count"] == 1
-    assert exercise_row["students_completed_without_mastery"][0]["user_id"] == str(ids["alice_id"])
+    assert exercise_row["students_completed_without_mastery"][0]["user_id"] == "objective-alice"
 
     hidden_row = data["objectives"]["hidden_test_results"][0]
     assert hidden_row["exercise_id"] == ids["exercise_id"]

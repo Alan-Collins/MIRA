@@ -78,7 +78,7 @@ def test_pair_transcript_renders_visible_messages_and_code_without_terminal_outp
     repo = client.app.state.repo
 
     async def seed() -> None:
-        await repo.ensure_session("pair-transcript-1", "pair_coder", user_id="regular")
+        await repo.ensure_session("pair-transcript-1", "pair_coder", user_id=(await client.app.state.user_repo.get_by_username("regular")).id)
         await repo.set_session_exercise("pair-transcript-1", ex_id)
         await repo.append_message(
             "pair-transcript-1",
@@ -141,12 +141,12 @@ def test_ta_transcript_groups_sessions_by_topic(client: TestClient):
     repo = client.app.state.repo
 
     async def seed() -> None:
-        await repo.ensure_session("office-topic-a", "student", user_id="regular")
+        await repo.ensure_session("office-topic-a", "student", user_id=(await client.app.state.user_repo.get_by_username("regular")).id)
         await repo.set_session_exercise("office-topic-a", ex_id)
         await repo.set_session_topic("office-topic-a", "arrays")
         await repo.append_message("office-topic-a", "user", "Question about arrays.")
         await repo.append_message("office-topic-a", "assistant", '{"response_message": "Array answer."}')
-        await repo.ensure_session("office-topic-b", "student", user_id="regular")
+        await repo.ensure_session("office-topic-b", "student", user_id=(await client.app.state.user_repo.get_by_username("regular")).id)
         await repo.set_session_exercise("office-topic-b", ex_id)
         await repo.set_session_topic("office-topic-b", "loops")
         await repo.append_message("office-topic-b", "user", "Question about loops.")
