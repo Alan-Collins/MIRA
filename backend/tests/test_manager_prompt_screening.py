@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
+from mira.auth.models import UserRef
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -424,10 +425,10 @@ async def test_create_exercise_tool_screens_unsafe() -> None:
         conv_id=conv_id,
         is_popup=False,
         parent_conv_id=None,
-        user_id="42",
+        user=UserRef(id=42, username="42"),
         ws=ws,
     )
-    await service.on_chat_message(conv_id=conv_id, content="make me an exercise", user_id="42")
+    await service.on_chat_message(conv_id=conv_id, content="make me an exercise", user=UserRef(id=42, username="42"))
 
     assert llm.tool_result is not None
     assert "unsafe" in llm.tool_result.lower() or "flagged" in llm.tool_result.lower()
@@ -455,10 +456,10 @@ async def test_create_exercise_tool_safe_saves() -> None:
         conv_id=conv_id,
         is_popup=False,
         parent_conv_id=None,
-        user_id="42",
+        user=UserRef(id=42, username="42"),
         ws=ws,
     )
-    await service.on_chat_message(conv_id=conv_id, content="make me an exercise", user_id="42")
+    await service.on_chat_message(conv_id=conv_id, content="make me an exercise", user=UserRef(id=42, username="42"))
 
     assert llm.tool_result is not None
     assert "error" not in llm.tool_result.lower()
@@ -493,10 +494,10 @@ async def test_create_exercise_tool_screen_failure_blocks_save() -> None:
         conv_id=conv_id,
         is_popup=False,
         parent_conv_id=None,
-        user_id="42",
+        user=UserRef(id=42, username="42"),
         ws=ws,
     )
-    await service.on_chat_message(conv_id=conv_id, content="make me an exercise", user_id="42")
+    await service.on_chat_message(conv_id=conv_id, content="make me an exercise", user=UserRef(id=42, username="42"))
 
     # Fail closed: a student-reachable path must not save when screening errors.
     assert len(exercise_repo.created) == 0

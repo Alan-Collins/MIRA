@@ -7,6 +7,7 @@ from typing import Any
 
 from unittest.mock import AsyncMock
 
+from mira.auth.models import UserRef
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry, kind_for_conv_id
@@ -456,15 +457,13 @@ async def test_manager_assistant_uses_complete_with_tools_for_student_overview()
         conv_id="manager-assistant-1",
         is_popup=False,
         parent_conv_id=None,
-        user_id="admin",
-        numeric_user_id=1,
+        user=UserRef(id=1, username="admin"),
         ws=ws,
     )
     await service.on_chat_message(
         conv_id="manager-assistant-1",
         content="Give me a quick summary of student 7.",
-        user_id="admin",
-        numeric_user_id=1,
+        user=UserRef(id=1, username="admin"),
     )
 
     assert llm.kwargs is not None
@@ -584,15 +583,13 @@ async def test_manager_assistant_conversation_evidence_tool_returns_transcript_a
         conv_id="manager-assistant-2",
         is_popup=False,
         parent_conv_id=None,
-        user_id="admin",
-        numeric_user_id=1,
+        user=UserRef(id=1, username="admin"),
         ws=ws,
     )
     await service.on_chat_message(
         conv_id="manager-assistant-2",
         content="Show me the evidence for student-1.",
-        user_id="admin",
-        numeric_user_id=1,
+        user=UserRef(id=1, username="admin"),
     )
 
     assert llm.tool_result is not None
@@ -611,15 +608,13 @@ async def test_manager_assistant_student_lookup_matches_username_and_preferred_n
         conv_id="manager-assistant-3",
         is_popup=False,
         parent_conv_id=None,
-        user_id="admin",
-        numeric_user_id=1,
+        user=UserRef(id=1, username="admin"),
         ws=ws,
     )
     await service.on_chat_message(
         conv_id="manager-assistant-3",
         content="Find Ali for me.",
-        user_id="admin",
-        numeric_user_id=1,
+        user=UserRef(id=1, username="admin"),
     )
 
     assert llm.tool_result is not None

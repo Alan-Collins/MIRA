@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
+from mira.auth.models import UserRef
 from mira.learning.state_service import LearningStateService
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
@@ -150,7 +151,7 @@ async def test_list_student_exercises_returns_exercises() -> None:
         conv_id="mentor-standalone-list",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-list", content="what exercises have I done?")
@@ -174,7 +175,7 @@ async def test_list_student_exercises_empty() -> None:
         conv_id="mentor-standalone-empty",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-empty", content="what exercises have I done?")
@@ -193,7 +194,7 @@ async def test_get_exercise_summary_returns_summary() -> None:
     """Tool result contains the session summary text for the given exercise."""
     summary_text = "Student demonstrated strong understanding of recursion base cases."
     profile_repo = FakeProfileRepoWithExercises(
-        summaries={("alice", 3): summary_text}
+        summaries={(1, 3): summary_text}
     )
     llm = FakeLLMCapturingToolResult("get_exercise_summary", {"exercise_id": 3})
     service, ws = _make_service(profile_repo, llm)
@@ -203,7 +204,7 @@ async def test_get_exercise_summary_returns_summary() -> None:
         conv_id="mentor-standalone-summary",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-summary", content="what happened in exercise 3?")
@@ -217,6 +218,8 @@ async def test_get_exercise_summary_fallback_when_no_summary(tmp_path) -> None:
 
     real_repo = SqliteRepository(tmp_path / "t.sqlite")
     await real_repo.connect()
+    from .conftest import seed_users
+    await seed_users(real_repo._conn, (1, "alice"), (42, "u42"), (99, "u99"))
 
     # Insert exercise and session with 4 visible messages
     await real_repo._db.execute(
@@ -248,10 +251,10 @@ async def test_get_exercise_summary_fallback_when_no_summary(tmp_path) -> None:
         conv_id="mentor-standalone-fallback2",
         is_popup=False,
         parent_conv_id=None,
-        user_id="99",
+        user=UserRef(id=99, username="99"),
         ws=ws,
     )
-    await service.on_chat_message(conv_id="mentor-standalone-fallback2", content="tell me about the exercise", user_id="99")
+    await service.on_chat_message(conv_id="mentor-standalone-fallback2", content="tell me about the exercise", user=UserRef(id=99, username="99"))
 
     result = llm.tool_result
     assert result is not None
@@ -317,10 +320,10 @@ async def test_create_exercise_tool_validates_limits() -> None:
         conv_id="mentor-standalone-toolval",
         is_popup=False,
         parent_conv_id=None,
-        user_id="42",
+        user=UserRef(id=42, username="42"),
         ws=ws,
     )
-    await service.on_chat_message(conv_id="mentor-standalone-toolval", content="make me an exercise", user_id="42")
+    await service.on_chat_message(conv_id="mentor-standalone-toolval", content="make me an exercise", user=UserRef(id=42, username="42"))
 
     assert llm.tool_result is not None
     assert "error" in llm.tool_result.lower()
@@ -352,13 +355,13 @@ async def test_create_exercise_tool_forwards_explicit_criteria_fields() -> None:
         conv_id="mentor-standalone-toolcriteria",
         is_popup=False,
         parent_conv_id=None,
-        user_id="42",
+        user=UserRef(id=42, username="42"),
         ws=ws,
     )
     await service.on_chat_message(
         conv_id="mentor-standalone-toolcriteria",
         content="make me an exercise",
-        user_id="42",
+        user=UserRef(id=42, username="42"),
     )
 
     assert llm.tool_result == "Exercise created with ID 1."
@@ -397,7 +400,7 @@ async def test_get_exercise_code_returns_code() -> None:
         conv_id="mentor-standalone-code",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-code", content="get code for exercise 5")
@@ -419,7 +422,7 @@ async def test_get_exercise_code_returns_not_found_message() -> None:
         conv_id="mentor-standalone-nocode",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-nocode", content="get code for exercise 99")
@@ -438,6 +441,8 @@ async def test_get_exercise_code_returns_not_found_message() -> None:
 async def _seed_learning_context(tmp_path):
     real_repo = SqliteRepository(tmp_path / "learning.sqlite")
     await real_repo.connect()
+    from .conftest import seed_users
+    await seed_users(real_repo._conn, (1, "alice"), (42, "u42"), (99, "u99"))
     course_repo = CourseRepository(real_repo._conn)
     evidence_repo = EvidenceRepository(real_repo._conn)
     state_service = LearningStateService(
@@ -459,7 +464,7 @@ async def _seed_learning_context(tmp_path):
     )
     await evidence_repo.append_event(
         event_uid="ev-mastered",
-        user_id="alice",
+        user_id=1,
         course_run_id=run.id,
         objective_id=objective.id,
         exercise_id=None,
@@ -471,7 +476,7 @@ async def _seed_learning_context(tmp_path):
         interpretation="Direct positive evidence.",
         confidence="high",
     )
-    await state_service.derive_for_student(user_id="alice")
+    await state_service.derive_for_student(user_id=1)
     return real_repo, course_repo, evidence_repo, state_service, run, objective
 
 
@@ -508,13 +513,13 @@ async def test_mentor_initial_brief_includes_high_priority_current_state(tmp_pat
             conv_id="mentor-standalone-brief",
             is_popup=False,
             parent_conv_id=None,
-            user_id="alice",
+            user=UserRef(id=1, username="alice"),
             ws=ws,
         )
         await service.on_chat_message(
             conv_id="mentor-standalone-brief",
             content="where am I doing well?",
-            user_id="alice",
+            user=UserRef(id=1, username="alice"),
         )
 
         kwargs = llm.complete_with_tools.call_args.kwargs
@@ -545,13 +550,13 @@ async def test_get_objective_history_tool_returns_ordered_timeline(tmp_path) -> 
             conv_id="mentor-standalone-history",
             is_popup=False,
             parent_conv_id=None,
-            user_id="alice",
+            user=UserRef(id=1, username="alice"),
             ws=ws,
         )
         await service.on_chat_message(
             conv_id="mentor-standalone-history",
             content="show objective history",
-            user_id="alice",
+            user=UserRef(id=1, username="alice"),
         )
 
         assert llm.tool_result is not None
@@ -615,13 +620,13 @@ async def test_get_assignment_context_tool_ignores_future_at(tmp_path) -> None:
             conv_id="mentor-standalone-timetravel",
             is_popup=False,
             parent_conv_id=None,
-            user_id="alice",
+            user=UserRef(id=1, username="alice"),
             ws=ws,
         )
         await service.on_chat_message(
             conv_id="mentor-standalone-timetravel",
             content="show me the assignment solution",
-            user_id="alice",
+            user=UserRef(id=1, username="alice"),
         )
 
         assert llm.tool_result is not None
