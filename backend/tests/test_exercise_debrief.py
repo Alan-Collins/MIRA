@@ -25,6 +25,8 @@ from mira.storage.sqlite import SqliteRepository
 async def sqlite_repo(tmp_path: Path):
     repo = SqliteRepository(tmp_path / "test.sqlite")
     await repo.connect()
+    from .conftest import seed_users
+    await seed_users(repo._conn, (1, "alice"))
     try:
         yield repo
     finally:
@@ -107,7 +109,7 @@ async def _seed_session(
     sqlite_repo: SqliteRepository,
     conv_id: str,
     *,
-    user_id: str = "alice",
+    user_id: int = 1,
     exercise_id: int = 7,
     topic_uid: str | None = None,
 ) -> None:
@@ -128,7 +130,7 @@ async def _completion_event(
     topic_uid: str,
     component: str,
     status: str,
-    user_id: str = "alice",
+    user_id: int = 1,
     exercise_id: int = 7,
 ):
     return await evidence_repo.append_event(
@@ -162,7 +164,7 @@ async def _misconception_event(
     conv_id: str,
     session_id: str,
     interpretation: str,
-    user_id: str = "alice",
+    user_id: int = 1,
     exercise_id: int = 7,
 ):
     return await evidence_repo.append_event(
@@ -205,7 +207,7 @@ async def test_debrief_none_when_no_events(sqlite_repo, course_repo, evidence_re
         course_repo=course_repo,
         conv_repo=sqlite_repo,
         exercise=exercise,
-        user_id="alice",
+        user_id=1,
     )
     assert debrief is None
 
@@ -226,7 +228,7 @@ async def test_debrief_none_for_exercise_without_ta_topics(
         course_run_id=run.id,
     )
     await _insert_exercise_row(sqlite_repo, exercise)
-    await sqlite_repo.ensure_session("pair-1", kind="pair_coder", user_id="alice")
+    await sqlite_repo.ensure_session("pair-1", kind="pair_coder", user_id=1)
     await sqlite_repo.set_session_exercise("pair-1", 7)
     await _misconception_event(
         evidence_repo,
@@ -243,7 +245,7 @@ async def test_debrief_none_for_exercise_without_ta_topics(
         course_repo=course_repo,
         conv_repo=sqlite_repo,
         exercise=exercise,
-        user_id="alice",
+        user_id=1,
     )
     assert debrief is None
 
@@ -287,7 +289,7 @@ async def test_debrief_counts_addressed_components(sqlite_repo, course_repo, evi
         course_repo=course_repo,
         conv_repo=sqlite_repo,
         exercise=exercise,
-        user_id="alice",
+        user_id=1,
     )
     assert debrief is not None
     assert debrief.exercise_id == 7
@@ -341,7 +343,7 @@ async def test_debrief_latest_batch_wins_within_conversation(
         course_repo=course_repo,
         conv_repo=sqlite_repo,
         exercise=exercise,
-        user_id="alice",
+        user_id=1,
     )
     topic = debrief.topics[0]
     assert topic.covered_components == 1
@@ -398,7 +400,7 @@ async def test_debrief_latest_conversation_wins_per_topic(
         course_repo=course_repo,
         conv_repo=sqlite_repo,
         exercise=exercise,
-        user_id="alice",
+        user_id=1,
     )
     topic = debrief.topics[0]
     assert topic.conv_id == "office_hours-new"
@@ -470,7 +472,7 @@ async def test_debrief_flags_grouped_per_objective_without_detail(
         course_repo=course_repo,
         conv_repo=sqlite_repo,
         exercise=exercise,
-        user_id="alice",
+        user_id=1,
     )
     topic = debrief.topics[0]
     assert topic.covered_components == 1
@@ -530,7 +532,7 @@ async def test_debrief_misconception_keeps_latest_note_and_suppresses_generic_fl
         course_repo=course_repo,
         conv_repo=sqlite_repo,
         exercise=exercise,
-        user_id="alice",
+        user_id=1,
     )
     topic = debrief.topics[0]
     assert len(topic.flagged) == 1
@@ -568,7 +570,7 @@ async def test_debrief_response_never_contains_component_text(
         course_repo=course_repo,
         conv_repo=sqlite_repo,
         exercise=exercise,
-        user_id="alice",
+        user_id=1,
     )
     assert secret not in debrief.model_dump_json()
     # The extractor's per-component interpretation/excerpt must not surface either.
@@ -606,7 +608,7 @@ async def test_debrief_unassessed_topics_listed(sqlite_repo, course_repo, eviden
         course_repo=course_repo,
         conv_repo=sqlite_repo,
         exercise=exercise,
-        user_id="alice",
+        user_id=1,
     )
     assert [t.topic_uid for t in debrief.topics] == ["t1", "t2"]
     t2 = debrief.topics[1]
@@ -641,7 +643,7 @@ async def test_debrief_misconception_only_conversation_counts_as_assessed(
         course_repo=course_repo,
         conv_repo=sqlite_repo,
         exercise=exercise,
-        user_id="alice",
+        user_id=1,
     )
     topic = debrief.topics[0]
     assert topic.assessed is True
@@ -704,7 +706,7 @@ async def test_debrief_material_pointers_resolved(sqlite_repo, course_repo, evid
         course_repo=course_repo,
         conv_repo=sqlite_repo,
         exercise=exercise,
-        user_id="alice",
+        user_id=1,
     )
     item = debrief.topics[0].flagged[0]
     assert len(item.material_pointers) == 1
@@ -718,7 +720,7 @@ async def test_debrief_material_pointers_resolved(sqlite_repo, course_repo, evid
         course_repo=course_repo,
         conv_repo=sqlite_repo,
         exercise=exercise,
-        user_id="alice",
+        user_id=1,
         include_materials=False,
     )
     assert light.topics[0].flagged[0].material_pointers == []
@@ -811,7 +813,9 @@ def _seed_debrief_events(
     loop = asyncio.get_event_loop()
     conv_repo = client.app.state.conv_repo
     evidence_repo = client.app.state.evidence_repo
-    loop.run_until_complete(conv_repo.ensure_session(conv_id, kind="student", user_id=user_id))
+    user_repo = client.app.state.user_repo
+    actor_uid = loop.run_until_complete(user_repo.get_by_username(user_id)).id
+    loop.run_until_complete(conv_repo.ensure_session(conv_id, kind="student", user_id=actor_uid))
     loop.run_until_complete(conv_repo.set_session_exercise(conv_id, exercise_id))
     loop.run_until_complete(conv_repo.set_session_topic(conv_id, "t1"))
     objective_id = refs["objective"]["id"]
@@ -823,7 +827,7 @@ def _seed_debrief_events(
         loop.run_until_complete(
             evidence_repo.append_event(
                 event_uid=f"{conv_id}-{uid}",
-                user_id=user_id,
+                user_id=actor_uid,
                 course_run_id=run_id,
                 objective_id=objective_id,
                 exercise_id=exercise_id,
