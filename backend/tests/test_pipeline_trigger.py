@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 
 from unittest.mock import AsyncMock
 
+from mira.auth.models import UserRef
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -154,7 +155,7 @@ async def test_end_session_dispatch_uses_create_task() -> None:
 
     with patch("asyncio.create_task") as mock_create_task:
         mock_create_task.return_value = MagicMock()
-        await handler.dispatch(ws, {"type": "end_session", "conv_id": "office_hours-abc"}, user_id="alice")
+        await handler.dispatch(ws, {"type": "end_session", "conv_id": "office_hours-abc"}, user=UserRef(id=1, username="alice"))
         mock_create_task.assert_called_once()
         # Close the coroutine that was passed to create_task but never awaited (the mock
         # discards it without running it, which would otherwise cause a RuntimeWarning).
@@ -178,11 +179,11 @@ async def test_end_session_dispatch_forwards_requested_status() -> None:
                 "conv_id": "office_hours-abc",
                 "status": "in_progress",
             },
-            user_id="alice",
+            user=UserRef(id=1, username="alice"),
         )
 
         chat.on_end_session.assert_awaited_once_with(
-            "office_hours-abc", user_id="alice", status="in_progress"
+            "office_hours-abc", user=UserRef(id=1, username="alice"), status="in_progress"
         )
         mock_create_task.call_args.args[0].close()
 
@@ -205,7 +206,7 @@ async def test_maybe_run_pipeline_skips_fewer_than_three_user_messages() -> None
         Message(role="user", content="bye", ts="t"),
     ]
 
-    await service.maybe_run_pipeline("office_hours-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("office_hours-abc", 1, mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 0
 
@@ -224,7 +225,7 @@ async def test_pipeline_not_triggered_when_joined_is_empty() -> None:
     # Replicate the routes.py finally block.
     for conv_id in joined:
         asyncio.create_task(
-            service.maybe_run_pipeline(conv_id, "alice", mock_summarizer)
+            service.maybe_run_pipeline(conv_id, 1, mock_summarizer)
         )
 
     assert len(mock_summarizer.run_pipeline_calls) == 0
@@ -246,8 +247,8 @@ async def test_maybe_run_pipeline_deduplicated_on_double_call() -> None:
         Message(role="user", content=f"msg {i}", ts="t") for i in range(3)
     ]
 
-    await service.maybe_run_pipeline("office_hours-abc", "alice", mock_summarizer)
-    await service.maybe_run_pipeline("office_hours-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("office_hours-abc", 1, mock_summarizer)
+    await service.maybe_run_pipeline("office_hours-abc", 1, mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 1
 
@@ -272,7 +273,7 @@ async def test_maybe_run_pipeline_triggers_for_mentor_standalone() -> None:
         Message(role="user", content="msg 2", ts="t"),
     ]
 
-    await service.maybe_run_pipeline("mentor-standalone-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("mentor-standalone-abc", 1, mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 1
 
@@ -293,7 +294,7 @@ async def test_maybe_run_pipeline_skips_mentor_standalone_below_threshold() -> N
         Message(role="assistant", content="reply", ts="t"),
     ]
 
-    await service.maybe_run_pipeline("mentor-standalone-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("mentor-standalone-abc", 1, mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 0
 
@@ -314,7 +315,7 @@ async def test_maybe_run_pipeline_triggers_mentor_popup_at_one_user_turn() -> No
         Message(role="assistant", content="The colon starts the block.", ts="t"),
     ]
 
-    await service.maybe_run_pipeline("mentor-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("mentor-abc", 1, mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 1
 
@@ -329,7 +330,7 @@ async def test_maybe_run_pipeline_skips_mentor_popup_with_zero_user_turns() -> N
         Message(role="assistant", content="How can I help?", ts="t"),
     ]
 
-    await service.maybe_run_pipeline("mentor-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("mentor-abc", 1, mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 0
 
@@ -352,8 +353,8 @@ async def test_maybe_run_pipeline_deduplication_mentor_standalone() -> None:
         Message(role="user", content=f"msg {i}", ts="t") for i in range(2)
     ]
 
-    await service.maybe_run_pipeline("mentor-standalone-abc", "alice", mock_summarizer)
-    await service.maybe_run_pipeline("mentor-standalone-abc", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("mentor-standalone-abc", 1, mock_summarizer)
+    await service.maybe_run_pipeline("mentor-standalone-abc", 1, mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 1
 
@@ -424,7 +425,7 @@ async def test_archive_session_triggers_pipeline_when_eligible() -> None:
         await handler.dispatch(
             ws,
             {"type": "archive_session", "conv_id": "office_hours-arc1", "reason": "student_reset"},
-            user_id=None,
+            user=None,
         )
         mock_create_task.assert_called_once()
         mock_create_task.call_args.args[0].close()
@@ -450,7 +451,7 @@ async def test_archive_session_skips_pipeline_too_few_messages() -> None:
         await handler.dispatch(
             ws,
             {"type": "archive_session", "conv_id": "office_hours-arc2", "reason": "student_reset"},
-            user_id=None,
+            user=None,
         )
         # The handler always schedules maybe_run_pipeline via create_task; the eligibility
         # check lives inside maybe_run_pipeline itself. Close the coroutine we patched away
@@ -458,7 +459,7 @@ async def test_archive_session_skips_pipeline_too_few_messages() -> None:
         if mock_create_task.call_args is not None:
             mock_create_task.call_args.args[0].close()
         # Simpler: call maybe_run_pipeline directly and assert it skips.
-        await service.maybe_run_pipeline("office_hours-arc2", "alice", mock_summarizer)
+        await service.maybe_run_pipeline("office_hours-arc2", 1, mock_summarizer)
         assert len(mock_summarizer.run_pipeline_calls) == 0
 
 
@@ -473,8 +474,8 @@ async def test_archive_session_does_not_double_pipeline() -> None:
         Message(role="user", content=f"msg {i}", ts="t") for i in range(3)
     ]
 
-    await service.maybe_run_pipeline("office_hours-arc3", "alice", mock_summarizer)
-    await service.maybe_run_pipeline("office_hours-arc3", "alice", mock_summarizer)
+    await service.maybe_run_pipeline("office_hours-arc3", 1, mock_summarizer)
+    await service.maybe_run_pipeline("office_hours-arc3", 1, mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 1
 

@@ -22,6 +22,7 @@ from mira.personas.registry import build_default_registry
 from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.profile_repository import ProfileRepository
 from mira.storage.sqlite import SqliteRepository
+from .conftest import seed_users
 from mira.ws.connection_manager import ConnectionManager
 
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
@@ -39,6 +40,7 @@ class RecordingSummarizer:
 async def repo(tmp_path: Path):
     r = SqliteRepository(tmp_path / "t.sqlite")
     await r.connect()
+    await seed_users(r._conn, (1, "alice"), (2, "bob"))
     try:
         yield r
     finally:
@@ -75,7 +77,7 @@ async def _seed_messages(repo: SqliteRepository, conv_id: str, n: int) -> int:
 async def test_list_sessions_with_unsummarised_messages_returns_lagging_sessions(
     repo: SqliteRepository,
 ) -> None:
-    await repo.ensure_session("office_hours-a", kind="student", user_id="alice")
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
     await _seed_messages(repo, "office_hours-a", n=3)
     # Watermark is 0 — should appear.
     rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
@@ -86,7 +88,7 @@ async def test_list_sessions_with_unsummarised_messages_returns_lagging_sessions
 async def test_list_sessions_with_unsummarised_messages_excludes_caught_up(
     repo: SqliteRepository,
 ) -> None:
-    await repo.ensure_session("office_hours-a", kind="student", user_id="alice")
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
     last_id = await _seed_messages(repo, "office_hours-a", n=3)
     await repo.set_last_summarized_message_id("office_hours-a", last_id)
     rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
@@ -96,7 +98,7 @@ async def test_list_sessions_with_unsummarised_messages_excludes_caught_up(
 async def test_list_sessions_with_unsummarised_messages_excludes_empty_sessions(
     repo: SqliteRepository,
 ) -> None:
-    await repo.ensure_session("office_hours-empty", kind="student", user_id="alice")
+    await repo.ensure_session("office_hours-empty", kind="student", user_id=1)
     rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
     assert all(r[0] != "office_hours-empty" for r in rows)
 
@@ -104,7 +106,7 @@ async def test_list_sessions_with_unsummarised_messages_excludes_empty_sessions(
 async def test_list_sessions_with_unsummarised_messages_excludes_archived(
     repo: SqliteRepository,
 ) -> None:
-    await repo.ensure_session("office_hours-a", kind="student", user_id="alice")
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
     await _seed_messages(repo, "office_hours-a", n=3)
     await repo.archive_session("office_hours-a", "student_reset")
     rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
@@ -119,8 +121,8 @@ async def test_list_sessions_with_unsummarised_messages_excludes_archived(
 async def test_sweep_dispatches_maybe_run_pipeline_for_each_lagging_session(
     repo: SqliteRepository,
 ) -> None:
-    await repo.ensure_session("office_hours-a", kind="student", user_id="alice")
-    await repo.ensure_session("office_hours-b", kind="student", user_id="bob")
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await repo.ensure_session("office_hours-b", kind="student", user_id=2)
     await _seed_messages(repo, "office_hours-a", n=3)
     await _seed_messages(repo, "office_hours-b", n=3)
 
@@ -158,7 +160,7 @@ async def test_sweep_respects_limit(
     repo: SqliteRepository,
 ) -> None:
     for i in range(5):
-        await repo.ensure_session(f"office_hours-{i}", kind="student", user_id="alice")
+        await repo.ensure_session(f"office_hours-{i}", kind="student", user_id=1)
         await _seed_messages(repo, f"office_hours-{i}", n=3)
 
     service = _make_chat_service(repo)

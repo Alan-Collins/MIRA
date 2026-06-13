@@ -412,22 +412,22 @@ async def test_run_pipeline_propagates_numeric_user_id_to_evidence_llm_call(
     summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
 
     await summarizer.run_pipeline(
-        "conv-1", "alice", "pair_coder", _MESSAGES, numeric_user_id=42
+        "conv-1", 42, "pair_coder", _MESSAGES
     )
 
     assert llm.calls[0]["kwargs"].get("user_id") == 42
 
 
-async def test_run_pipeline_omits_user_id_when_numeric_user_id_not_provided(
+async def test_run_pipeline_passes_numeric_user_id_to_llm(
     make_summarizer, conn
 ) -> None:
-    """Back-compat: omitting numeric_user_id keeps user_id absent / None on the LLM call."""
+    """A1: the numeric user_id (the only identity now) flows to the LLM call."""
     await _seed_evidence_exercise(conn)
     summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
 
-    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+    await summarizer.run_pipeline("conv-1", 7, "pair_coder", _MESSAGES)
 
-    assert llm.calls[0]["kwargs"].get("user_id") in (None,)
+    assert llm.calls[0]["kwargs"].get("user_id") == 7
 
 
 async def test_ta_topic_completion_requires_each_component_resolved(

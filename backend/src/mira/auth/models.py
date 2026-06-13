@@ -28,4 +28,4 @@ class UserRef:
 
     @classmethod
     def from_user(cls, user: "User") -> "UserRef":
-        return cls(id=user.id, username=user.username, role=user.role)
+        return cls(id=user.id, username=user.username, role=getattr(user, "role", None))
