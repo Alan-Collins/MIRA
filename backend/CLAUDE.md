@@ -10,7 +10,9 @@ See the root `CLAUDE.md` for the TDD workflow, commit conventions, and architect
 - `rate_limit.py` — SlowAPI limiter singleton; login rate limit (10/min) + per-username exponential backoff (`auth/backoff.py`)
 - `auth/` — JWT tokens (2h TTL, `token_version` revocation), bcrypt passwords, `require_auth`/`require_role` deps, user CRUD routes; `backoff.py` per-username delay state
 - `ws/` — WebSocket route (`/ws`) with Origin allowlist check; connection manager (conv_id → sockets); frame dispatcher; `rate_limiter.py` per-user inter-message floor
-- `orchestration/chat_service.py` — Core turn cycle: history fetch → LLM → persist → emit; handles all four conversation personas and the summarization pipeline trigger
+- `orchestration/chat_service.py` — Core turn cycle: join/ownership, history fetch, persist, code run/emit, auto-greetings, auto-title, and the summarization pipeline trigger. `_dispatch_llm` resolves a `PersonaHandler` and delegates the turn; it no longer contains per-persona branches.
+- `orchestration/handlers/` — one `PersonaHandler` per kind (`student`, `pair`, `broken_code`, `mentor` popup/standalone, `manager`); each owns its system prompt, tools, LLM call, and reply handling, reaching shared ChatService helpers via `DispatchContext.svc`
+- `orchestration/tools/` — per-domain tool-schema constants + executor classes (`mentor.py`, `manager.py`, `pair.py`); `orchestration/streaming.py` — `ReplyStream`/`JsonReplyStream`; `orchestration/prompt_context.py` — shared system-prompt helpers
 - `personas/` — `student`, `pair_coder`, `mentor`, `mentor_standalone`; `registry.py` maps conv_id prefix → persona kind; `prompt_loader.py` loads and renders `docs/prompts/*.md` templates
 - `exercise/` — Exercise CRUD routes; `GET /exercises/active-list?kind=` (student-facing, includes user-scoped exercises); `GET /exercises/custom-report` (manager); `Exercise` dataclass with `kind`, `mode`, `competence`, `starter_code`, `allow_student_reset`, `topics` (multi-topic text, `\n---\n` separated), `persona_names` (auto-derived from topics), `created_by_user_id`, `target_user_id`
 - `conversations/` — `GET /conversations` (list by kind), `PATCH /conversations/{conv_id}` (title rename)
@@ -28,10 +30,19 @@ through `app.state` in the lifespan function and inject via a FastAPI dependency
 
 ## Adding a new conversation persona
 
-Three touch points:
+Touch points (the per-persona turn flow now lives in its own handler class, not a
+branch in `chat_service.py`):
 1. Add the prefix pattern in `personas/registry.py` → `kind_for_conv_id()`
 2. Create a prompt file in `docs/prompts/` (see `docs/prompts/CLAUDE.md`)
-3. Add a handling branch in `orchestration/chat_service.py`
+3. Add a `Persona` builder (`personas/<kind>.py`) and register it (kind → Persona)
+   in `build_default_registry()`
+4. Add a `PersonaHandler` subclass in `orchestration/handlers/<kind>.py` that owns
+   the whole turn (build system prompt, pick tools, call the LLM with a
+   `ReplyStream`/`JsonReplyStream` bridge, handle the reply), and register it (kind →
+   handler) in `build_persona_handlers()`. `ChatService._dispatch_llm` resolves and
+   delegates to it automatically — no ChatService edit needed.
+5. If the persona has tools, add the schema dicts + an executor class in
+   `orchestration/tools/<domain>.py` and offer them from the handler.
 
 `conv_id` prefix convention (from `registry.py`):
 - `office_hours*` → student persona

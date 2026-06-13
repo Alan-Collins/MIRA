@@ -1,5 +1,73 @@
 # Progress
 
+## A2 ChatService decomposition, session 5 (2026-06-13) ✅
+
+Per `.scratch/post_review_plan/session_5_prompt.md`. **Pure refactor — both
+suites green after each stage (backend 1118 passed; +2 new executor tests over
+the 1116 baseline). A2 marked DONE in `.scratch/Fable_review.md`.** Three staged
+commits (`be5b422` stage 1 → `acc00e6` stage 2 → `813feb3` stage 3). A3 fold-in
+deliberately deferred (decision via AskUserQuestion: A3 is a behavior change;
+keep A2 a pure refactor). `chat_service.py`: **3159 → 1117 lines.**
+
+No prompt text, tool-schema content, broadcast ordering, or persistence behavior
+changed. The persona quirks survive verbatim: navigator max-tokens truncation
+retry (stream/extractor reset), broken-code hidden-test gating, the mentor
+`<session_context>` final-user-turn block (L3 cache fix), greeting idempotency.
+
+**Move-map (old location in `orchestration/chat_service.py` → new home):**
+- Tool-schema dict constants (`CREATE_EXERCISE_TOOL`, manager/mentor/pair) →
+  `orchestration/tools/{mentor,manager,pair}.py` (grouped lists:
+  `MENTOR_POPUP_TOOLS`, `MENTOR_STANDALONE_TOOLS`, `MANAGER_ASSISTANT_TOOLS`,
+  `RUN_HIDDEN_TESTS_TOOL`). `GET_MATERIAL_SECTION_TOOL` etc. import from
+  `orchestration.tools.mentor`, not `chat_service`.
+- Closure executors → executor classes: `_popup_tool_executor` →
+  `tools/mentor.py::MentorPopupToolExecutor`; `_exercise_tool_executor` →
+  `tools/mentor.py::MentorStandaloneToolExecutor`; `_manager_tool_executor` +
+  `_execute_manager_course_tool` + `_manager_tool_course_run` +
+  `_lookup_manager_students` → `tools/manager.py::ManagerToolExecutor`;
+  `_execute_pair_tool` → `tools/pair.py::PairToolExecutor` (+ module fn
+  `has_hidden_test_tool`). `_objective_references_to_storage` →
+  `tools/mentor.py::objective_references_to_storage`.
+- Five `_dispatch_llm` persona branches → `orchestration/handlers/` (one
+  `PersonaHandler` per kind: `student.py`, `pair.py`, `broken_code.py`,
+  `mentor.py` [`MentorPopupHandler` + `MentorStandaloneHandler`], `manager.py`).
+  `build_persona_handlers()` registers kind→handler on `PersonaRegistry`;
+  `PersonaRegistry.resolve_handler(conv_id)` resolves it. `_dispatch_llm` is now
+  a 6-line delegate; `on_chat_message`/auto-greeting helpers unchanged.
+- `_ReplyStream`/`_JsonReplyStream` → `orchestration/streaming.py` as
+  `ReplyStream`/`JsonReplyStream` (decoupled from ChatService — take a
+  `broadcast` callable, not the service).
+- `_manager_prompt_block`/`_with_session_context`/`_criteria_block` →
+  `orchestration/prompt_context.py` (public names without the underscore).
+- 8 `_format_manager_*` statics → `manager/analytics_formatters.py`
+  (`format_cohort_overview`, `format_student_search`, … ), beside
+  `ManagerAnalyticsService`; imported by `ManagerToolExecutor`.
+
+**Still on ChatService** (used by both dispatch handlers and the auto-greetings,
+so reached via `ctx.svc`): `_call_pair_llm`, `_pair_tool_call`,
+`_has_hidden_test_tool`, `_render_broken_code_system`,
+`_build_popup_exercise_context`, `_render_student_transcript`,
+`_active_assignment_for_student`, `_load_personality_block`,
+`_handle_student_reply`, `_handle_pair_reply`, `_handle_code_emission`, the
+`_send_auto_*` greetings, `_generate_auto_title`, `maybe_run_pipeline`, the
+session-state dicts, and `_xml_escape`/`_format_transcript`/`_display_content`.
+
+**Decision (Stage 1 location):** executors went to a new `orchestration/tools/`
+package rather than extending `learning/` — `learning/mentor_tools.py` holds
+backend-gated *helper functions* (pure data lookups), whereas these executors are
+orchestration concerns (broadcast, screen content, touch many repos) spanning
+mentor/manager/pair domains; co-locating them under orchestration keeps
+`learning/` from becoming a catch-all. New unit test
+`test_mentor_standalone_tool_executor.py` pins the W4 create_exercise fail-closed
+screening at the new executor seam.
+
+**Mechanical test updates:** tool-constant import paths
+(`test_chat_service_mentor.py`, `test_mentor_exercise_tools.py` → import from
+`orchestration.tools.mentor`); the 5 `service._execute_manager_course_tool(...)`
+calls in `test_manager_assistant_chat_service.py` → `ManagerToolExecutor(...)`;
+`test_new_tools_not_offered_to_student_or_pair_coder` rewritten to assert handler
+`tool_schemas()` instead of inspecting `_dispatch_llm` source-string structure.
+
 ## A1 identity unification on users.id (+ A4 fold-in), session 4 (2026-06-13) ✅
 
 Per `.scratch/post_review_plan/session_4_prompt.md`. **Done — both suites green
