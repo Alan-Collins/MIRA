@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from .conftest import app_uid
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -359,7 +360,7 @@ def test_student_list_distinguishes_student_and_manager_archived(client: TestCli
     repo = client.app.state.user_exercise_state_repo
     import asyncio
     asyncio.get_event_loop().run_until_complete(
-        repo.set_status("regular", ex_id, status="in_progress")
+        repo.set_status(_uid(client, "regular"), ex_id, status="in_progress")
     )
 
     # Manager archives course-wide
@@ -432,6 +433,10 @@ def test_student_archive_requires_auth(client: TestClient):
 # ---------------------------------------------------------------------------
 
 
+def _uid(client, username):
+    return asyncio.get_event_loop().run_until_complete(app_uid(client, username))
+
+
 def _seed_session_for_exercise(
     client: TestClient,
     *,
@@ -442,7 +447,8 @@ def _seed_session_for_exercise(
 ) -> None:
     repo = client.app.state.conv_repo
     loop = asyncio.get_event_loop()
-    loop.run_until_complete(repo.ensure_session(conv_id, kind=kind, user_id=user_id))
+    uid = loop.run_until_complete(app_uid(client, user_id))
+    loop.run_until_complete(repo.ensure_session(conv_id, kind=kind, user_id=uid))
     loop.run_until_complete(repo.set_session_exercise(conv_id, exercise_id))
 
 
@@ -476,7 +482,7 @@ def test_restart_archives_named_session_and_triggers_pipeline(client: TestClient
     pipeline.assert_called_once()
     assert pipeline.call_args.args[:3] == (
         "pair-restart-1",
-        "regular",
+        _uid(client, "regular"),
         client.app.state.summarizer,
     )
 
@@ -584,7 +590,7 @@ def test_student_list_reflects_in_progress_after_chat(client: TestClient):
     repo = client.app.state.user_exercise_state_repo
     import asyncio
     asyncio.get_event_loop().run_until_complete(
-        repo.set_status("regular", ex_id, status="in_progress")
+        repo.set_status(_uid(client, "regular"), ex_id, status="in_progress")
     )
 
     data = client.get(
@@ -605,10 +611,10 @@ def test_student_list_aggregates_topic_states_for_ta_exercise(client: TestClient
     loop = asyncio.get_event_loop()
     # Two finished, one not started → parent = in_progress
     loop.run_until_complete(
-        repo.set_status("regular", ex_id, topic_uid="a", status="finished")
+        repo.set_status(_uid(client, "regular"), ex_id, topic_uid="a", status="finished")
     )
     loop.run_until_complete(
-        repo.set_status("regular", ex_id, topic_uid="b", status="finished")
+        repo.set_status(_uid(client, "regular"), ex_id, topic_uid="b", status="finished")
     )
 
     data = client.get(
@@ -633,8 +639,8 @@ def test_student_list_parent_finished_when_all_topics_finished(client: TestClien
     repo = client.app.state.user_exercise_state_repo
     import asyncio
     loop = asyncio.get_event_loop()
-    loop.run_until_complete(repo.set_status("regular", ex_id, topic_uid="a", status="finished"))
-    loop.run_until_complete(repo.set_status("regular", ex_id, topic_uid="b", status="finished"))
+    loop.run_until_complete(repo.set_status(_uid(client, "regular"), ex_id, topic_uid="a", status="finished"))
+    loop.run_until_complete(repo.set_status(_uid(client, "regular"), ex_id, topic_uid="b", status="finished"))
 
     data = client.get(
         "/exercises/student-list?kind=ta_office_hours",
@@ -654,7 +660,7 @@ def test_student_state_manual_status_overrides_ta_parent_without_changing_topics
 
     import asyncio
     asyncio.get_event_loop().run_until_complete(
-        repo.set_status("regular", ex_id, topic_uid="a", status="finished")
+        repo.set_status(_uid(client, "regular"), ex_id, topic_uid="a", status="finished")
     )
 
     resp = client.patch(
@@ -689,7 +695,7 @@ def test_student_list_manager_archived_with_state_appears_in_archived(client: Te
     repo = client.app.state.user_exercise_state_repo
     import asyncio
     asyncio.get_event_loop().run_until_complete(
-        repo.set_status("regular", ex_id, status="in_progress")
+        repo.set_status(_uid(client, "regular"), ex_id, status="in_progress")
     )
 
     # Manager archives course-wide
@@ -814,8 +820,8 @@ def test_student_archive_rejects_other_users_custom_exercise(client: TestClient)
         repo.create_user_exercise(
             kind="pair_coding",
             title="Alice's custom",
-            created_by_user_id="alice",
-            target_user_id="alice",
+            created_by_user_id=_uid(client, "alice"),
+            target_user_id=_uid(client, "alice"),
         )
     )
     bob_token = client.post(
