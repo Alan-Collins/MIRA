@@ -27,6 +27,12 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "cap_cache_read_weight": "0.10",
     "cap_cache_creation_weight": "1.25",
     "tool_use_loop_cap": "20",
+    # Data retention window in days for conversation-level data (sessions,
+    # messages, audit logs, hidden-test runs). Empty = retention disabled: no
+    # data is ever auto-purged until a real value is set. Derived per-objective
+    # state (mastery, evidence events, profiles) is kept regardless. See
+    # docs/data-retention.md.
+    "retention_days": "",
 }
 
 

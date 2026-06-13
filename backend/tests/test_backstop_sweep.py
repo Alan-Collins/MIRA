@@ -16,7 +16,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mira.orchestration.chat_service import ChatService
-from mira.orchestration.sweep import sweep_unsummarised_sessions
+from mira.orchestration.sweep import run_retention_purge, sweep_unsummarised_sessions
+from mira.storage.config_repository import ConfigRepository
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
 from mira.storage.evidence_repository import EvidenceRepository
@@ -170,3 +171,46 @@ async def test_sweep_respects_limit(
     )
     assert dispatched == 2
     assert len(summarizer.calls) == 2
+
+
+# ---------------------------------------------------------------------------
+# run_retention_purge (config-driven)
+# ---------------------------------------------------------------------------
+
+
+async def test_run_retention_purge_noop_when_unset(repo: SqliteRepository) -> None:
+    """Default config (retention_days = '') purges nothing."""
+    config_repo = ConfigRepository(repo._conn)
+    await config_repo.set("retention_days", "")
+    await repo.ensure_session("office_hours-old", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-old", n=2)
+
+    purged = await run_retention_purge(repo=repo, config_repo=config_repo)
+    assert purged == 0
+
+
+async def test_run_retention_purge_uses_configured_window(
+    repo: SqliteRepository,
+) -> None:
+    """With a 30-day window, a session created 100 days ago is purged."""
+    config_repo = ConfigRepository(repo._conn)
+    await config_repo.set("retention_days", "30")
+
+    old = "2000-01-01T00:00:00+00:00"
+    await repo.ensure_session("office_hours-old", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-old", n=2)
+    # Backdate the session well past the window
+    await repo._conn.execute(
+        "UPDATE sessions SET created_at = ? WHERE conv_id = 'office_hours-old'",
+        (old,),
+    )
+    await repo._conn.commit()
+
+    purged = await run_retention_purge(repo=repo, config_repo=config_repo)
+    assert purged == 1
+
+    async with repo._conn.execute(
+        "SELECT COUNT(*) FROM sessions WHERE conv_id = 'office_hours-old'"
+    ) as cur:
+        (n,) = await cur.fetchone()
+    assert n == 0

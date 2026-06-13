@@ -19,9 +19,12 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Protocol
 
+from ..storage.retention import purge_expired_conversation_data
+
 if TYPE_CHECKING:
     from .chat_service import ChatService
     from ..storage.base import ConversationRepository
+    from ..storage.config_repository import ConfigRepository
     from ..summarization.summarizer import Summarizer
 
 logger = logging.getLogger(__name__)
@@ -57,6 +60,20 @@ async def sweep_unsummarised_sessions(
     return dispatched
 
 
+async def run_retention_purge(
+    *,
+    repo: "ConversationRepository",
+    config_repo: "ConfigRepository",
+) -> int:
+    """Read the configured retention window and purge expired data once.
+
+    No-op (returns 0) when ``retention_days`` is unset/empty/<=0. Errors are
+    swallowed by the caller so a purge failure can't kill the sweep loop.
+    """
+    retention_days = await config_repo.get("retention_days")
+    return await purge_expired_conversation_data(repo._conn, retention_days)
+
+
 async def run_periodic_sweep(
     *,
     repo: "_SweepableRepo | ConversationRepository",
@@ -64,11 +81,14 @@ async def run_periodic_sweep(
     summarizer: "Summarizer",
     interval_seconds: float,
     limit: int = 50,
+    config_repo: "ConfigRepository | None" = None,
 ) -> None:
     """Long-running coroutine: sweep every ``interval_seconds``.
 
-    Cancellation-friendly: catches ``asyncio.CancelledError`` to allow clean
-    shutdown from the FastAPI lifespan.
+    Each pass re-fires missed summarisation and, when ``config_repo`` is
+    provided and a retention window is configured, purges expired
+    conversation-level data. Cancellation-friendly: catches
+    ``asyncio.CancelledError`` to allow clean shutdown from the FastAPI lifespan.
     """
     while True:
         try:
@@ -81,6 +101,13 @@ async def run_periodic_sweep(
             )
             if dispatched:
                 logger.info("backstop sweep dispatched %d session(s)", dispatched)
+            if config_repo is not None:
+                try:
+                    purged = await run_retention_purge(repo=repo, config_repo=config_repo)
+                    if purged:
+                        logger.info("retention purge removed %d session(s)", purged)
+                except Exception:
+                    logger.exception("retention purge failed; continuing")
         except asyncio.CancelledError:
             logger.info("backstop sweep cancelled")
             raise
