@@ -22,6 +22,15 @@ def _user_token(client: TestClient, username: str = "testuser") -> str:
     return client.post("/auth/login", json={"username": username, "password": "securepass12345"}).json()["token"]
 
 
+async def _ensure_uid(client: TestClient, username: str) -> int:
+    """Create (idempotent) the user via the repo and return its numeric id."""
+    user_repo = client.app.state.user_repo
+    user = await user_repo.get_by_username(username)
+    if user is None:
+        user = await user_repo.create_user(username, "securepass12345", "user")
+    return user.id
+
+
 def _seed_user_data(client: TestClient, username: str = "testuser") -> None:
     """Seed sessions, messages, and a session summary for a user."""
     repo = client.app.state.repo
@@ -29,13 +38,14 @@ def _seed_user_data(client: TestClient, username: str = "testuser") -> None:
     conv_id = f"conv-{username}"
 
     async def _setup():
-        await repo.ensure_session(conv_id, kind="student", user_id=username)
+        uid = await _ensure_uid(client, username)
+        await repo.ensure_session(conv_id, kind="student", user_id=uid)
         await repo.append_message(conv_id, "user", "What is a tuple?")
         await repo.append_message(conv_id, "assistant", "A tuple is an immutable sequence.")
 
         await profile_repo.save_session_summary(
             conv_id=conv_id,
-            user_id=username,
+            user_id=uid,
             persona_name="student",
             session_id=f"{username}_student_1",
             summary_text="# Session Summary\n\n[MASTERED] tuples are immutable",
@@ -133,6 +143,7 @@ def _seed_custom_exercise(client: TestClient, username: str = "testuser") -> Non
     exercise_repo = client.app.state.exercise_repo
 
     async def _setup():
+        uid = await _ensure_uid(client, username)
         await exercise_repo.create_user_exercise(
             kind="ta_office_hours",
             title="My Recursion Exercise",
@@ -150,8 +161,8 @@ def _seed_custom_exercise(client: TestClient, username: str = "testuser") -> Non
                     ],
                 }
             ]),
-            created_by_user_id=username,
-            target_user_id=username,
+            created_by_user_id=uid,
+            target_user_id=uid,
         )
 
     loop = asyncio.new_event_loop()
