@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
+from mira.auth.models import UserRef
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -129,11 +130,11 @@ def _make_service(repo: FakeRepo) -> ChatService:
 async def test_chat_message_blocked_for_non_owner():
     """on_chat_message must silently drop the frame if the caller is not the owner."""
     repo = FakeRepo()
-    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id="alice")
+    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id=1)
     svc = _make_service(repo)
 
     # Bob tries to chat on alice's session
-    await svc.on_chat_message(conv_id="mentor-standalone-alice", content="hi", user_id="bob")
+    await svc.on_chat_message(conv_id="mentor-standalone-alice", content="hi", user=UserRef(id=2, username="bob"))
 
     messages = await repo.list_messages("mentor-standalone-alice")
     assert messages == [], "no message should be appended when ownership check fails"
@@ -142,10 +143,10 @@ async def test_chat_message_blocked_for_non_owner():
 async def test_chat_message_allowed_for_owner():
     """on_chat_message must proceed when the caller is the owner."""
     repo = FakeRepo()
-    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id="alice")
+    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id=1)
     svc = _make_service(repo)
 
-    await svc.on_chat_message(conv_id="mentor-standalone-alice", content="hello", user_id="alice")
+    await svc.on_chat_message(conv_id="mentor-standalone-alice", content="hello", user=UserRef(id=1, username="alice"))
 
     messages = await repo.list_messages("mentor-standalone-alice")
     user_msgs = [m for m in messages if m.role == "user"]
@@ -156,7 +157,7 @@ async def test_chat_message_allowed_for_owner():
 async def test_run_code_blocked_for_non_owner():
     """on_run_code must silently drop the frame if the caller is not the owner."""
     repo = FakeRepo()
-    repo.seed_session("pair-alice", "pair_coder", user_id="alice")
+    repo.seed_session("pair-alice", "pair_coder", user_id=1)
     runner = FakeRunner()
     svc = ChatService(
         repo=repo,
@@ -167,7 +168,7 @@ async def test_run_code_blocked_for_non_owner():
         conn_manager=ConnectionManager(),
     )
 
-    await svc.on_run_code(conv_id="pair-alice", language="python", content="print(1)", user_id="bob")
+    await svc.on_run_code(conv_id="pair-alice", language="python", content="print(1)", user=UserRef(id=2, username="bob"))
 
     assert runner.run_calls == [], "code runner must not be invoked when ownership check fails"
 
@@ -176,17 +177,17 @@ async def test_ownership_check_mentor_popup_blocked_on_foreign_parent():
     """on_chat_message on a mentor popup whose parent is owned by another user must be blocked."""
     repo = FakeRepo()
     # alice's student session
-    repo.seed_session("office_hours-alice", "student", user_id="alice")
+    repo.seed_session("office_hours-alice", "student", user_id=1)
     # bob creates a mentor popup whose parent is alice's student session
-    repo.seed_session("mentor-bob", "mentor", user_id="bob")
+    repo.seed_session("mentor-bob", "mentor", user_id=2)
     repo._sessions["mentor-bob"] = Session(
         conv_id="mentor-bob", kind="mentor", parent_conv_id="office_hours-alice",
-        user_id="bob", created_at="t",
+        user_id=2, created_at="t",
     )
     svc = _make_service(repo)
 
     # Bob sends a chat message on his mentor popup, but the parent belongs to alice
-    await svc.on_chat_message(conv_id="mentor-bob", content="hi", user_id="bob")
+    await svc.on_chat_message(conv_id="mentor-bob", content="hi", user=UserRef(id=2, username="bob"))
 
     messages = await repo.list_messages("mentor-bob")
     assert messages == [], "message should be blocked when parent is owned by a different user"
@@ -200,14 +201,14 @@ async def test_ownership_check_mentor_popup_blocked_on_foreign_parent():
 async def test_join_blocked_for_non_owner():
     """on_join must not send history (and must return False) for a foreign conv_id."""
     repo = FakeRepo()
-    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id="alice")
+    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id=1)
     await repo.append_message("mentor-standalone-alice", "user", "private question")
     svc = _make_service(repo)
     ws = FakeWS()
 
     joined = await svc.on_join(
         conv_id="mentor-standalone-alice", is_popup=False, parent_conv_id=None,
-        user_id="bob", ws=ws,
+        user=UserRef(id=2, username="bob"), ws=ws,
     )
 
     assert joined is False
@@ -217,14 +218,14 @@ async def test_join_blocked_for_non_owner():
 
 async def test_join_allowed_for_owner():
     repo = FakeRepo()
-    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id="alice")
+    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id=1)
     await repo.append_message("mentor-standalone-alice", "user", "hello")
     svc = _make_service(repo)
     ws = FakeWS()
 
     joined = await svc.on_join(
         conv_id="mentor-standalone-alice", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws,
+        user=UserRef(id=1, username="alice"), ws=ws,
     )
 
     assert joined is True
@@ -241,7 +242,7 @@ async def test_join_allowed_for_unowned_legacy_session():
 
     joined = await svc.on_join(
         conv_id="pair-legacy", is_popup=False, parent_conv_id=None,
-        user_id="bob", ws=ws,
+        user=UserRef(id=2, username="bob"), ws=ws,
     )
 
     assert joined is True
@@ -254,23 +255,23 @@ async def test_join_new_session_succeeds_and_records_owner():
 
     joined = await svc.on_join(
         conv_id="pair-fresh", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws,
+        user=UserRef(id=1, username="alice"), ws=ws,
     )
 
     assert joined is True
-    assert await repo.get_session_owner("pair-fresh") == "alice"
+    assert await repo.get_session_owner("pair-fresh") == 1
 
 
 async def test_join_popup_blocked_for_foreign_parent():
     """Joining a popup whose parent belongs to another user must be rejected."""
     repo = FakeRepo()
-    repo.seed_session("office_hours-alice", "student", user_id="alice")
+    repo.seed_session("office_hours-alice", "student", user_id=1)
     svc = _make_service(repo)
     ws = FakeWS()
 
     joined = await svc.on_join(
         conv_id="mentor-bobpopup", is_popup=True, parent_conv_id="office_hours-alice",
-        user_id="bob", ws=ws,
+        user=UserRef(id=2, username="bob"), ws=ws,
     )
 
     assert joined is False
@@ -282,7 +283,7 @@ async def test_handler_join_does_not_register_socket_for_non_owner():
     from mira.ws.handler import WSHandler
 
     repo = FakeRepo()
-    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id="alice")
+    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id=1)
     svc = _make_service(repo)
     conns = ConnectionManager()
     handler = WSHandler(chat_service=svc, conn_manager=conns)
@@ -291,7 +292,7 @@ async def test_handler_join_does_not_register_socket_for_non_owner():
     result = await handler.dispatch(
         ws,
         {"type": "join", "conv_id": "mentor-standalone-alice"},
-        user_id="bob",
+        user=UserRef(id=2, username="bob"),
     )
 
     assert result is None, "dispatch must not report the conv as joined"
@@ -303,7 +304,7 @@ async def test_handler_join_registers_socket_for_owner():
     from mira.ws.handler import WSHandler
 
     repo = FakeRepo()
-    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id="alice")
+    repo.seed_session("mentor-standalone-alice", "mentor_standalone", user_id=1)
     await repo.append_message("mentor-standalone-alice", "user", "hi")
     svc = _make_service(repo)
     conns = ConnectionManager()
@@ -313,7 +314,7 @@ async def test_handler_join_registers_socket_for_owner():
     result = await handler.dispatch(
         ws,
         {"type": "join", "conv_id": "mentor-standalone-alice"},
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
     )
 
     assert result == "mentor-standalone-alice"
@@ -337,7 +338,7 @@ class FakeUserRepo:
 async def test_mentor_join_fetches_preferred_name_with_numeric_user_id():
     """Non-numeric usernames must not break preferred-name loading on join."""
     repo = FakeRepo()
-    repo.seed_session("mentor-standalone-x", "mentor_standalone", user_id="alice")
+    repo.seed_session("mentor-standalone-x", "mentor_standalone", user_id=7)
     await repo.append_message("mentor-standalone-x", "user", "hi")
     svc = _make_service(repo)
     user_repo = FakeUserRepo()
@@ -346,7 +347,7 @@ async def test_mentor_join_fetches_preferred_name_with_numeric_user_id():
 
     await svc.on_join(
         conv_id="mentor-standalone-x", is_popup=False, parent_conv_id=None,
-        user_id="alice", numeric_user_id=7, ws=ws,
+        user=UserRef(id=7, username="alice"), ws=ws,
     )
 
     assert user_repo.calls == [7], "lookup must use the numeric DB id, not int(username)"
@@ -362,6 +363,8 @@ async def test_mentor_join_fetches_preferred_name_with_numeric_user_id():
 async def repo(tmp_path: Path):
     r = SqliteRepository(tmp_path / "t.sqlite")
     await r.connect()
+    from .conftest import seed_users
+    await seed_users(r._conn, (1, "alice"))
     try:
         yield r
     finally:
@@ -369,9 +372,9 @@ async def repo(tmp_path: Path):
 
 
 async def test_get_session_owner_returns_stored_user_id(repo: SqliteRepository):
-    await repo.ensure_session("mentor-standalone-x", "mentor_standalone", user_id="alice")
+    await repo.ensure_session("mentor-standalone-x", "mentor_standalone", user_id=1)
     owner = await repo.get_session_owner("mentor-standalone-x")
-    assert owner == "alice"
+    assert owner == 1
 
 
 async def test_get_session_owner_returns_none_for_missing_session(repo: SqliteRepository):
@@ -472,11 +475,15 @@ def test_create_conversation_seeds_session_in_db(client: TestClient):
         r = SqliteRepository(db_path)
         await r.connect()
         owner = await r.get_session_owner(conv_id)
+        async with r._conn.execute(
+            "SELECT id FROM users WHERE username = 'alice'"
+        ) as cur:
+            alice_id = (await cur.fetchone())[0]
         await r.close()
-        return owner
+        return owner, alice_id
 
-    owner = asyncio.get_event_loop().run_until_complete(_check())
-    assert owner == "alice"
+    owner, alice_id = asyncio.get_event_loop().run_until_complete(_check())
+    assert owner == alice_id
 
 
 def test_manager_assistant_create_requires_manager_role(client: TestClient):
