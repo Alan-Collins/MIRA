@@ -8,6 +8,7 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
+from .conftest import seed_users
 from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.exercise_repository import Exercise
@@ -224,6 +225,7 @@ async def test_extraction_context_includes_primary_and_secondary_labels(
     with tempfile.TemporaryDirectory() as tmp:
         real_repo = SqliteRepository(Path(tmp) / "ctx.sqlite")
         await real_repo.connect()
+        await seed_users(real_repo._conn, (1, "alice"), (2, "bob"))
         try:
             cr = CourseRepository(real_repo._conn)
             run = await cr.create_run(
@@ -256,7 +258,7 @@ async def test_extraction_context_includes_primary_and_secondary_labels(
                 title="Bash Script",
                 objective_ids_json=json.dumps(["pri-obj"]),
             )
-            await real_repo.ensure_session("conv-ctx", "pair_coder", user_id="alice")
+            await real_repo.ensure_session("conv-ctx", "pair_coder", user_id=1)
             await real_repo.set_session_exercise("conv-ctx", ex.id)
 
             evidence_repo = EvidenceRepository(real_repo._conn)
@@ -278,7 +280,7 @@ async def test_extraction_context_includes_primary_and_secondary_labels(
             msgs = [Message(role="user", content="hi", ts="t")]
             ctx = await summarizer._build_learning_evidence_context(
                 conv_id="conv-ctx",
-                user_id="alice",
+                user_id=1,
                 messages=msgs,
                 persona_name="pair_coder",
                 session_id="s1",

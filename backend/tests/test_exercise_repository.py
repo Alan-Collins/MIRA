@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from .conftest import seed_users
 from mira.storage.sqlite import SqliteRepository
 from mira.storage.exercise_repository import ExerciseRepository
 
@@ -16,6 +17,7 @@ from mira.storage.exercise_repository import ExerciseRepository
 async def sqlite_repo(tmp_path: Path):
     r = SqliteRepository(tmp_path / "t.sqlite")
     await r.connect()
+    await seed_users(r._conn, (1, 1), (2, 2))
     try:
         yield r
     finally:
@@ -158,13 +160,13 @@ async def test_create_user_exercise_sets_user_fields(repo: ExerciseRepository):
         kind="ta_office_hours",
         title="My Custom Exercise",
         topics="Recursion",
-        created_by_user_id="alice",
-        target_user_id="alice",
+        created_by_user_id=1,
+        target_user_id=1,
     )
     assert ex.id is not None
     assert ex.title == "My Custom Exercise"
-    assert ex.created_by_user_id == "alice"
-    assert ex.target_user_id == "alice"
+    assert ex.created_by_user_id == 1
+    assert ex.target_user_id == 1
 
 
 async def test_create_user_exercise_pair_coding(repo: ExerciseRepository):
@@ -174,13 +176,13 @@ async def test_create_user_exercise_pair_coding(repo: ExerciseRepository):
         description="Practice recursion",
         mode="driver",
         focus="medium",
-        created_by_user_id="bob",
-        target_user_id="bob",
+        created_by_user_id=2,
+        target_user_id=2,
     )
     assert ex.kind == "pair_coding"
     assert ex.mode == "driver"
     assert ex.focus == "medium"
-    assert ex.target_user_id == "bob"
+    assert ex.target_user_id == 2
 
 
 # ---------------------------------------------------------------------------
@@ -192,8 +194,8 @@ async def test_list_all_custom_exercises_returns_user_created(repo: ExerciseRepo
     custom = await repo.create_user_exercise(
         kind="ta_office_hours",
         title="My Custom",
-        created_by_user_id="alice",
-        target_user_id="alice",
+        created_by_user_id=1,
+        target_user_id=1,
     )
     results = await repo.list_all_custom_exercises()
     ids = {r.exercise.id for r in results}
@@ -211,8 +213,8 @@ async def test_list_all_custom_exercises_interacted_false_when_no_sessions(repo:
     await repo.create_user_exercise(
         kind="ta_office_hours",
         title="Not Started",
-        created_by_user_id="alice",
-        target_user_id="alice",
+        created_by_user_id=1,
+        target_user_id=1,
     )
     results = await repo.list_all_custom_exercises()
     assert len(results) == 1
@@ -228,8 +230,8 @@ async def test_create_user_exercise_with_manager_prompt(repo: ExerciseRepository
         kind="ta_office_hours",
         title="Prompt Test",
         manager_prompt="Require explanation of base cases before marking complete.",
-        created_by_user_id="alice",
-        target_user_id="alice",
+        created_by_user_id=1,
+        target_user_id=1,
     )
     fetched = await repo.get(ex.id)
     assert fetched is not None
@@ -240,8 +242,8 @@ async def test_create_user_exercise_manager_prompt_defaults_to_none(repo: Exerci
     ex = await repo.create_user_exercise(
         kind="ta_office_hours",
         title="No Prompt",
-        created_by_user_id="alice",
-        target_user_id="alice",
+        created_by_user_id=1,
+        target_user_id=1,
     )
     fetched = await repo.get(ex.id)
     assert fetched is not None
@@ -260,8 +262,8 @@ async def test_create_user_exercise_with_ta_topics_assigns_persona_names(repo: E
             {"uid": "recursion", "question": "Recursion?", "expected_components": []},
             {"uid": "sorting", "question": "Sorting?", "expected_components": []},
         ]),
-        created_by_user_id="alice",
-        target_user_id="alice",
+        created_by_user_id=1,
+        target_user_id=1,
     )
     fetched = await repo.get(ex.id)
     assert fetched is not None
@@ -278,8 +280,8 @@ async def test_create_user_exercise_single_ta_topic_assigns_one_persona_name(rep
         ta_topics_json=json.dumps([
             {"uid": "linked-lists", "question": "Linked lists?", "expected_components": []},
         ]),
-        created_by_user_id="alice",
-        target_user_id="alice",
+        created_by_user_id=1,
+        target_user_id=1,
     )
     fetched = await repo.get(ex.id)
     assert fetched is not None
@@ -292,8 +294,8 @@ async def test_create_user_exercise_without_topics_leaves_persona_names_none(rep
     ex = await repo.create_user_exercise(
         kind="pair_coding",
         title="No Topics",
-        created_by_user_id="alice",
-        target_user_id="alice",
+        created_by_user_id=1,
+        target_user_id=1,
     )
     fetched = await repo.get(ex.id)
     assert fetched is not None
@@ -322,8 +324,8 @@ async def test_list_by_kind_excludes_user_scoped_exercises(repo: ExerciseReposit
     await repo.create_user_exercise(
         kind="ta_office_hours",
         title="Custom Exercise",
-        created_by_user_id="alice",
-        target_user_id="alice",
+        created_by_user_id=1,
+        target_user_id=1,
     )
     results = await repo.list_by_kind("ta_office_hours")
     ids = {r.id for r in results}

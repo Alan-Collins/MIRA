@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from .conftest import seed_users
 from mira.learning.state_service import LearningStateService
 from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository, LearningEvidenceEvent
@@ -16,6 +17,7 @@ _SOURCE_JSON_UNSET = object()
 async def sqlite_repo(tmp_path: Path):
     repo = SqliteRepository(tmp_path / "test.sqlite")
     await repo.connect()
+    await seed_users(repo._conn, (1, "alice"), (2, "bob"))
     try:
         yield repo
     finally:
@@ -92,7 +94,7 @@ def _learning_event(
     return LearningEvidenceEvent(
         id=event_id,
         event_uid=f"ev{event_id}",
-        user_id="alice",
+        user_id=1,
         course_run_id=1,
         objective_id=10,
         exercise_id=None,
@@ -119,7 +121,7 @@ async def test_popup_mastered_caps_at_partial(service: LearningStateService) -> 
     ]
 
     derived = service.derive_objective(
-        user_id="alice",
+        user_id=1,
         course_run_id=1,
         objective_id=10,
         events=events,
@@ -147,7 +149,7 @@ async def test_unassisted_mastered_after_popup_assisted_promotes(
     ]
 
     derived = service.derive_objective(
-        user_id="alice",
+        user_id=1,
         course_run_id=1,
         objective_id=10,
         events=events,
@@ -176,7 +178,7 @@ async def test_popup_assisted_mastered_does_not_downgrade_already_mastered(
     ]
 
     derived = service.derive_objective(
-        user_id="alice",
+        user_id=1,
         course_run_id=1,
         objective_id=10,
         events=events,
@@ -205,7 +207,7 @@ async def test_popup_assisted_misconception_downgrades_from_mastered(
     ]
 
     derived = service.derive_objective(
-        user_id="alice",
+        user_id=1,
         course_run_id=1,
         objective_id=10,
         events=events,
@@ -226,7 +228,7 @@ async def test_popup_assisted_partial_fires_normally(
     ]
 
     derived = service.derive_objective(
-        user_id="alice",
+        user_id=1,
         course_run_id=1,
         objective_id=10,
         events=events,
@@ -247,7 +249,7 @@ async def test_popup_assisted_mastered_promotes_from_not_observed_to_partial(
     ]
 
     derived = service.derive_objective(
-        user_id="alice",
+        user_id=1,
         course_run_id=1,
         objective_id=10,
         events=events,
@@ -271,7 +273,7 @@ async def test_legacy_non_dict_source_json_mastery_is_unassisted(
     ]
 
     derived = service.derive_objective(
-        user_id="alice",
+        user_id=1,
         course_run_id=1,
         objective_id=10,
         events=events,
@@ -286,10 +288,10 @@ async def test_derivation_improves_from_struggling_to_mastered(
     course_repo: CourseRepository,
 ) -> None:
     run, objective = await _seed_objective(course_repo)
-    await _event(evidence_repo, uid="ev-1", user_id="alice", run_id=run.id, objective_id=objective.id, status="struggling")
-    mastered = await _event(evidence_repo, uid="ev-2", user_id="alice", run_id=run.id, objective_id=objective.id, status="mastered")
+    await _event(evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id, status="struggling")
+    mastered = await _event(evidence_repo, uid="ev-2", user_id=1, run_id=run.id, objective_id=objective.id, status="mastered")
 
-    states = await service.derive_for_student(user_id="alice")
+    states = await service.derive_for_student(user_id=1)
 
     assert len(states) == 1
     assert states[0].current_status == "mastered"
@@ -304,19 +306,19 @@ async def test_regression_only_occurs_after_prior_mastery(
     course_repo: CourseRepository,
 ) -> None:
     run, objective = await _seed_objective(course_repo)
-    struggling = await _event(evidence_repo, uid="ev-1", user_id="alice", run_id=run.id, objective_id=objective.id, status="struggling")
+    struggling = await _event(evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id, status="struggling")
 
-    states = await service.derive_for_student(user_id="alice")
+    states = await service.derive_for_student(user_id=1)
 
     assert states[0].current_status == "struggling"
     assert states[0].trend == "improving"
     assert states[0].latest_evidence_event_id == struggling.id
     assert states[0].regressed_at is None
 
-    mastered = await _event(evidence_repo, uid="ev-2", user_id="alice", run_id=run.id, objective_id=objective.id, status="mastered")
-    misconception = await _event(evidence_repo, uid="ev-3", user_id="alice", run_id=run.id, objective_id=objective.id, status="misconception")
+    mastered = await _event(evidence_repo, uid="ev-2", user_id=1, run_id=run.id, objective_id=objective.id, status="mastered")
+    misconception = await _event(evidence_repo, uid="ev-3", user_id=1, run_id=run.id, objective_id=objective.id, status="misconception")
 
-    states = await service.derive_for_student(user_id="alice")
+    states = await service.derive_for_student(user_id=1)
 
     assert states[0].current_status == "misconception"
     assert states[0].trend == "regression"
@@ -331,11 +333,11 @@ async def test_no_evidence_and_insufficient_evidence_do_not_downgrade(
     course_repo: CourseRepository,
 ) -> None:
     run, objective = await _seed_objective(course_repo)
-    mastered = await _event(evidence_repo, uid="ev-1", user_id="alice", run_id=run.id, objective_id=objective.id, status="mastered")
-    await _event(evidence_repo, uid="ev-2", user_id="alice", run_id=run.id, objective_id=objective.id, status="insufficient_evidence")
-    await _event(evidence_repo, uid="ev-3", user_id="alice", run_id=run.id, objective_id=objective.id, status="not_observed")
+    mastered = await _event(evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id, status="mastered")
+    await _event(evidence_repo, uid="ev-2", user_id=1, run_id=run.id, objective_id=objective.id, status="insufficient_evidence")
+    await _event(evidence_repo, uid="ev-3", user_id=1, run_id=run.id, objective_id=objective.id, status="not_observed")
 
-    states = await service.derive_for_student(user_id="alice")
+    states = await service.derive_for_student(user_id=1)
 
     assert states[0].current_status == "mastered"
     assert states[0].latest_evidence_event_id == mastered.id
@@ -348,12 +350,12 @@ async def test_learning_brief_prioritizes_current_high_risk_states(
 ) -> None:
     run, tuples = await _seed_objective(course_repo, "tuples")
     _, lists = await _seed_objective(course_repo, "lists")
-    await _event(evidence_repo, uid="ev-1", user_id="alice", run_id=run.id, objective_id=tuples.id, status="mastered")
-    await _event(evidence_repo, uid="ev-2", user_id="alice", run_id=run.id, objective_id=tuples.id, status="struggling")
-    await _event(evidence_repo, uid="ev-3", user_id="alice", run_id=lists.course_run_id, objective_id=lists.id, status="mastered")
-    await service.derive_for_student(user_id="alice")
+    await _event(evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=tuples.id, status="mastered")
+    await _event(evidence_repo, uid="ev-2", user_id=1, run_id=run.id, objective_id=tuples.id, status="struggling")
+    await _event(evidence_repo, uid="ev-3", user_id=1, run_id=lists.course_run_id, objective_id=lists.id, status="mastered")
+    await service.derive_for_student(user_id=1)
 
-    text = await service.format_learning_brief(user_id="alice")
+    text = await service.format_learning_brief(user_id=1)
 
     assert "Tuples Objective: struggling (regression)" in text
     assert "Lists Objective: mastered" in text
@@ -366,10 +368,10 @@ async def test_objective_history_returns_ordered_events_and_transition_rationale
     course_repo: CourseRepository,
 ) -> None:
     run, objective = await _seed_objective(course_repo)
-    await _event(evidence_repo, uid="ev-1", user_id="alice", run_id=run.id, objective_id=objective.id, status="partial")
-    await _event(evidence_repo, uid="ev-2", user_id="alice", run_id=run.id, objective_id=objective.id, status="mastered")
+    await _event(evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id, status="partial")
+    await _event(evidence_repo, uid="ev-2", user_id=1, run_id=run.id, objective_id=objective.id, status="mastered")
 
-    history = await service.objective_history(user_id="alice", objective_id=objective.id)
+    history = await service.objective_history(user_id=1, objective_id=objective.id)
 
     assert [event["event_uid"] for event in history["events"]] == ["ev-1", "ev-2"]
     assert "Direct evidence" in history["transitions"][0]["rationale"]
