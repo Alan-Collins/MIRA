@@ -1,5 +1,63 @@
 # Progress
 
+## W8 deletion cascade + retention + transparency, session 6 (2026-06-13) ✅
+
+Per `.scratch/post_review_plan/session_6_prompt.md` (depends on A1, which landed).
+**Both suites green: backend 1133 passed; frontend 745 passed + clean tsc.** W8
+marked DONE in `.scratch/Fable_review.md`. Decisions via AskUserQuestion: hard
+delete (not anonymize); delete `pipeline_audit_logs` + `llm_usage` with the user;
+keep derived per-objective state on retention purge; piggyback purge on the
+existing backstop sweep.
+
+- **Part 1 — deletion cascade.** `UserRepository.delete_user` (`auth/repository.py`)
+  rewritten from a one-line `DELETE FROM users` into a full single-transaction
+  cascade: collects the user's `sessions.conv_id`s, deletes child rows that FK to
+  `sessions(conv_id)` (`messages`, `session_summaries`,
+  `manager_session_insights`, `manager_concern_flags`), deletes
+  `manager_concern_events` via `manager_concerns.id` then the concerns,
+  direct-FK tables (`manager_student_profiles`, `hidden_test_runs`,
+  `student_objective_states`, `learning_evidence_events`, `pipeline_audit_logs`,
+  `llm_usage`, `user_exercise_state`, `issue_reports`, `user_shared_exercises`),
+  user-scoped `exercises` (created_by/target), then sessions, then the user row.
+  Nulls `objective_extraction_candidates.audit_log_id` first (no ON DELETE
+  clause). New `list_conv_ids_for_user` helper. Route (`auth/user_routes.py`)
+  now closes live WS connections (`ConnectionManager.close_conv`, new) and clears
+  `ChatService.clear_session_state` per conv before returning 204.
+  - Tests: `test_user_deletion_cascade.py` — introspects `sqlite_master` for every
+    `user_id`-bearing table, seeds a row in each, deletes, asserts zero remain +
+    `PRAGMA foreign_key_check` clean (so a future table missing the cascade
+    fails); plus messages-via-sessions, concern-events-via-concerns, and
+    user-scoped-exercise cases. `test_connection_manager.py` — `close_conv`
+    closes+unregisters all, no-op on unknown, unregisters even if `close` raises.
+- **Part 2 — retention policy.** `retention_days` added to `CONFIG_DEFAULTS`
+  (`storage/config_repository.py`), default `""` = disabled (no silent deletion).
+  New `storage/retention.py::purge_expired_conversation_data(conn, retention_days)`:
+  no-op when unset/<=0; else deletes sessions older than the window + their
+  conversation-level data (messages, session summaries, per-session manager
+  analytics, hidden-test runs, conversation-tied audit logs), nulls
+  `issue_reports.conv_id` and dangling child `parent_conv_id`, **keeps** the
+  derived per-objective rollup (`learning_evidence_events`,
+  `student_objective_states`, `manager_student_profiles`) and `llm_usage`. Wired
+  into the backstop sweep: `sweep.py::run_retention_purge` reads the config key;
+  `run_periodic_sweep` takes an optional `config_repo` and purges each pass
+  (errors swallowed so a purge failure can't kill the loop); `server.py` passes
+  `config_repo`. `docs/data-retention.md` documents what's stored, retention, and
+  what deletion removes. Tests: `test_retention_purge.py` (6) + 2 in
+  `test_backstop_sweep.py`.
+- **Part 3 — transparency.** `DataTransparencySection` in `SettingsView.tsx`
+  (Data tab, above Export): static component naming what's stored (transcripts,
+  code, learning-evidence judgments, **concern flags: stress / self-doubt /
+  working below level / repetition / other**, hidden-test runs, token usage), who
+  sees it (instructors+managers, the student), and choices (download via
+  `/export/me`, request deletion, retention "until deleted" while §2 unset).
+  `.transparency-*` CSS in `settings.css`. Tests: 5 in `SettingsView.test.tsx`.
+
+**Open (out of scope, noted for the user):** (1) username-in-logs hygiene pass;
+(2) **whether the affect-adjacent concern categories (`stress`, `self_doubt`,
+`below_level`) should exist at all** — the review flagged these as the most
+sensitive and least verifiable part of the pipeline; this session disclosed them
+honestly to students rather than removing them. **Decision deferred to the user.**
+
 ## A2 ChatService decomposition, session 5 (2026-06-13) ✅
 
 Per `.scratch/post_review_plan/session_5_prompt.md`. **Pure refactor — both

@@ -270,6 +270,48 @@ describe('SettingsView — Data category', () => {
   });
 });
 
+describe('SettingsView — What MIRA records transparency section', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockGetUserRole.mockReturnValue('user');
+    mockGetUsername.mockReturnValue('testuser');
+    mockFetch.mockReturnValueOnce(makeMeResponse());
+  });
+
+  it('shows the "What MIRA records about you" heading in the Data tab', async () => {
+    await renderView();
+    await userEvent.click(screen.getByText('Data'));
+    expect(screen.getByText(/what mira records about you/i)).toBeInTheDocument();
+  });
+
+  it('names the affect-adjacent concern categories honestly', async () => {
+    await renderView();
+    await userEvent.click(screen.getByText('Data'));
+    expect(screen.getByText(/stress/i)).toBeInTheDocument();
+    expect(screen.getByText(/self-doubt/i)).toBeInTheDocument();
+    expect(screen.getByText(/working below level/i)).toBeInTheDocument();
+  });
+
+  it('discloses who can see the data (instructors and the student)', async () => {
+    await renderView();
+    await userEvent.click(screen.getByText('Data'));
+    expect(screen.getByText(/instructors and managers/i)).toBeInTheDocument();
+  });
+
+  it('states the retention window as "until deleted" when no window is set', async () => {
+    await renderView();
+    await userEvent.click(screen.getByText('Data'));
+    expect(screen.getByText(/until.*delete/i)).toBeInTheDocument();
+  });
+
+  it('mentions the student can download and request deletion of their data', async () => {
+    await renderView();
+    await userEvent.click(screen.getByText('Data'));
+    expect(screen.getByText(/request.*deletion/i)).toBeInTheDocument();
+  });
+});
+
 describe('SettingsView — Export My Data button', () => {
   beforeEach(() => {
     mockFetch.mockReset();
