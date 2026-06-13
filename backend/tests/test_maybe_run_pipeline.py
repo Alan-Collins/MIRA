@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from mira.auth.models import UserRef
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -51,6 +52,8 @@ class RecordingSummarizer:
 async def repo(tmp_path: Path):
     r = SqliteRepository(tmp_path / "t.sqlite")
     await r.connect()
+    from .conftest import seed_users
+    await seed_users(r._conn, (1, "alice"))
     try:
         yield r
     finally:
@@ -91,13 +94,13 @@ async def test_skips_when_watermark_is_at_or_above_latest_message(
     repo: SqliteRepository,
 ) -> None:
     """If everything has already been summarised, nothing fires."""
-    await repo.ensure_session("office_hours-a", kind="student", user_id="alice")
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
     last_id = await _seed_user_turns(repo, "office_hours-a", count=5)
     await repo.set_last_summarized_message_id("office_hours-a", last_id)
 
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
-    await service.maybe_run_pipeline("office_hours-a", "alice", summarizer)
+    await service.maybe_run_pipeline("office_hours-a", 1, summarizer)
 
     assert summarizer.calls == []
 
@@ -110,12 +113,12 @@ async def test_skips_when_watermark_is_at_or_above_latest_message(
 async def test_advances_watermark_to_last_message_id_after_run(
     repo: SqliteRepository,
 ) -> None:
-    await repo.ensure_session("office_hours-a", kind="student", user_id="alice")
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
     last_id = await _seed_user_turns(repo, "office_hours-a", count=4)
 
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
-    await service.maybe_run_pipeline("office_hours-a", "alice", summarizer)
+    await service.maybe_run_pipeline("office_hours-a", 1, summarizer)
 
     # Summarizer was called.
     assert len(summarizer.calls) == 1
@@ -133,12 +136,12 @@ async def test_skips_when_new_user_turns_below_threshold(
 ) -> None:
     """With only 1 new user turn since watermark (below min_turns=3 for student),
     do not fire."""
-    await repo.ensure_session("office_hours-a", kind="student", user_id="alice")
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
     await _seed_user_turns(repo, "office_hours-a", count=1)
 
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
-    await service.maybe_run_pipeline("office_hours-a", "alice", summarizer)
+    await service.maybe_run_pipeline("office_hours-a", 1, summarizer)
 
     assert summarizer.calls == []
 
@@ -153,12 +156,12 @@ async def test_second_run_includes_prior_events_from_first_pass(
 ) -> None:
     """A second maybe_run_pipeline after the first run completes should pass
     the events the first pass wrote as prior_events to the summarizer."""
-    await repo.ensure_session("office_hours-a", kind="student", user_id="alice")
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
     await _seed_user_turns(repo, "office_hours-a", count=3)
 
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
-    await service.maybe_run_pipeline("office_hours-a", "alice", summarizer)
+    await service.maybe_run_pipeline("office_hours-a", 1, summarizer)
     assert len(summarizer.calls) == 1
     assert summarizer.calls[0]["prior_events"] == []
 
@@ -166,7 +169,7 @@ async def test_second_run_includes_prior_events_from_first_pass(
     evidence_repo = EvidenceRepository(repo._conn)
     await evidence_repo.append_event(
         event_uid="ev_test",
-        user_id="alice",
+        user_id=1,
         course_run_id=None,
         objective_id=None,
         exercise_id=None,
@@ -182,7 +185,7 @@ async def test_second_run_includes_prior_events_from_first_pass(
 
     # Add more turns and re-fire.
     await _seed_user_turns(repo, "office_hours-a", count=3)
-    await service.maybe_run_pipeline("office_hours-a", "alice", summarizer)
+    await service.maybe_run_pipeline("office_hours-a", 1, summarizer)
 
     assert len(summarizer.calls) == 2
     prior = summarizer.calls[1]["prior_events"]
@@ -200,7 +203,7 @@ async def test_in_flight_lock_prevents_concurrent_runs(
 ) -> None:
     """If maybe_run_pipeline is invoked while a run is in flight for the same
     conv_id, the second call no-ops."""
-    await repo.ensure_session("office_hours-a", kind="student", user_id="alice")
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
     await _seed_user_turns(repo, "office_hours-a", count=3)
 
     service = _make_chat_service(repo)
@@ -220,7 +223,7 @@ async def test_in_flight_lock_prevents_concurrent_runs(
     # Manually pre-occupy the in-flight lock to simulate concurrent fire.
     service._pipeline_started.add("office_hours-a")
     try:
-        await service.maybe_run_pipeline("office_hours-a", "alice", summarizer)
+        await service.maybe_run_pipeline("office_hours-a", 1, summarizer)
     finally:
         service._pipeline_started.discard("office_hours-a")
 
@@ -240,7 +243,7 @@ async def test_on_chat_message_schedules_summarisation_when_summarizer_present(
     (subject to the watermark + threshold gate inside maybe_run_pipeline)."""
     import asyncio
 
-    await repo.ensure_session("office_hours-a", kind="student", user_id="alice")
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
     service._summarizer = summarizer
@@ -253,31 +256,27 @@ async def test_on_chat_message_schedules_summarisation_when_summarizer_present(
 
     async def recording_maybe_run_pipeline(
         conv_id: str,
-        user_id: str,
+        user_id: int | None,
         s: Any,
-        *,
-        numeric_user_id: int | None = None,
     ) -> None:
         fire_calls.append({
             "conv_id": conv_id,
             "user_id": user_id,
             "summarizer_is_service_summarizer": s is service._summarizer,
         })
-        await real_maybe_run_pipeline(
-            conv_id, user_id, s, numeric_user_id=numeric_user_id
-        )
+        await real_maybe_run_pipeline(conv_id, user_id, s)
 
     service.maybe_run_pipeline = recording_maybe_run_pipeline  # type: ignore[assignment]
 
     await service.on_chat_message(
-        conv_id="office_hours-a", content="hi", user_id="alice"
+        conv_id="office_hours-a", content="hi", user=UserRef(id=1, username="alice")
     )
     # Yield so the background task can run.
     await asyncio.sleep(0.05)
 
     assert len(fire_calls) == 1
     assert fire_calls[0]["conv_id"] == "office_hours-a"
-    assert fire_calls[0]["user_id"] == "alice"
+    assert fire_calls[0]["user_id"] == 1
     assert fire_calls[0]["summarizer_is_service_summarizer"] is True
 
 
@@ -287,7 +286,7 @@ async def test_on_chat_message_does_not_fire_when_summarizer_unset(
     """No summarizer wired ⇒ no firing attempt (legacy / test-only contexts)."""
     import asyncio
 
-    await repo.ensure_session("office_hours-a", kind="student", user_id="alice")
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
     service = _make_chat_service(repo)
     service._dispatch_llm = AsyncMock()
     assert service._summarizer is None
@@ -301,7 +300,7 @@ async def test_on_chat_message_does_not_fire_when_summarizer_unset(
     service.maybe_run_pipeline = recording  # type: ignore[assignment]
 
     await service.on_chat_message(
-        conv_id="office_hours-a", content="hi", user_id="alice"
+        conv_id="office_hours-a", content="hi", user=UserRef(id=1, username="alice")
     )
     await asyncio.sleep(0.05)
 
@@ -319,14 +318,14 @@ async def test_concurrent_triggers_run_pipeline_once(repo: SqliteRepository):
     import asyncio
 
     conv_id = "office_hours-race"
-    await repo.ensure_session(conv_id, kind="student", user_id="alice")
+    await repo.ensure_session(conv_id, kind="student", user_id=1)
     await _seed_user_turns(repo, conv_id, 3)
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
 
     await asyncio.gather(
-        service.maybe_run_pipeline(conv_id, "alice", summarizer),
-        service.maybe_run_pipeline(conv_id, "alice", summarizer),
+        service.maybe_run_pipeline(conv_id, 1, summarizer),
+        service.maybe_run_pipeline(conv_id, 1, summarizer),
     )
 
     assert len(summarizer.calls) == 1, "pipeline must run exactly once for concurrent triggers"
@@ -336,49 +335,43 @@ async def test_lock_released_after_early_return(repo: SqliteRepository):
     """An early return (nothing new) must release the in-flight lock so a
     later trigger with new messages still fires."""
     conv_id = "office_hours-early"
-    await repo.ensure_session(conv_id, kind="student", user_id="alice")
+    await repo.ensure_session(conv_id, kind="student", user_id=1)
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
 
     # No messages yet: early return.
-    await service.maybe_run_pipeline(conv_id, "alice", summarizer)
+    await service.maybe_run_pipeline(conv_id, 1, summarizer)
     assert summarizer.calls == []
 
     await _seed_user_turns(repo, conv_id, 3)
-    await service.maybe_run_pipeline(conv_id, "alice", summarizer)
+    await service.maybe_run_pipeline(conv_id, 1, summarizer)
     assert len(summarizer.calls) == 1
 
 
 # ---------------------------------------------------------------------------
-# Spend attribution: numeric user id resolved when triggers omit it (sweep path)
+# Spend attribution: the numeric user id is threaded straight to the pipeline
+# (A1 — the sweep reads it from sessions, so no username→id resolution is needed)
 # ---------------------------------------------------------------------------
 
 
-async def test_numeric_user_id_resolved_from_username_when_missing(repo: SqliteRepository):
+async def test_numeric_user_id_passed_through_to_pipeline(repo: SqliteRepository):
     conv_id = "office_hours-attrib"
-    await repo.ensure_session(conv_id, kind="student", user_id="alice")
+    await repo.ensure_session(conv_id, kind="student", user_id=1)
     await _seed_user_turns(repo, conv_id, 3)
     service = _make_chat_service(repo)
-
-    class FakeUserRepo:
-        async def get_by_username(self, username):
-            from types import SimpleNamespace
-            return SimpleNamespace(id=42, username=username) if username == "alice" else None
-
-    service._user_repo = FakeUserRepo()
     summarizer = RecordingSummarizer2()
 
-    await service.maybe_run_pipeline(conv_id, "alice", summarizer)
+    await service.maybe_run_pipeline(conv_id, 1, summarizer)
 
-    assert summarizer.calls[0]["numeric_user_id"] == 42
+    assert summarizer.calls[0]["user_id"] == 1
 
 
 class RecordingSummarizer2:
-    """Records numeric_user_id passed through to run_pipeline."""
+    """Records the numeric user_id passed through to run_pipeline."""
 
     def __init__(self) -> None:
         self.calls: list[dict] = []
 
     async def run_pipeline(self, conv_id, user_id, persona_name, messages, *,
-                           numeric_user_id=None, prior_events=None) -> None:
-        self.calls.append({"conv_id": conv_id, "numeric_user_id": numeric_user_id})
+                           prior_events=None) -> None:
+        self.calls.append({"conv_id": conv_id, "user_id": user_id})
