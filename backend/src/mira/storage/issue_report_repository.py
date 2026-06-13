@@ -80,7 +80,7 @@ class IssueReportRepository:
         async with self._conn.execute(
             f"SELECT {_SELECT}"
             " FROM issue_reports ir"
-            " LEFT JOIN users u ON u.username = ir.user_id"
+            " LEFT JOIN users u ON u.id = ir.user_id"
             " LEFT JOIN exercises e ON e.id = ir.exercise_id"
             " WHERE ir.id = ?",
             (report_id,),
@@ -92,7 +92,7 @@ class IssueReportRepository:
         async with self._conn.execute(
             f"SELECT {_SELECT}"
             " FROM issue_reports ir"
-            " LEFT JOIN users u ON u.username = ir.user_id"
+            " LEFT JOIN users u ON u.id = ir.user_id"
             " LEFT JOIN exercises e ON e.id = ir.exercise_id"
             " ORDER BY ir.created_at DESC, ir.id DESC"
         ) as cur:

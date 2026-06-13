@@ -44,9 +44,12 @@ def test_pipeline_status_returns_true_when_pipeline_running(client: TestClient) 
 
     async def _set_running():
         async with aiosqlite.connect(db_path) as db:
+            async with db.execute("SELECT id FROM users WHERE username = 'testuser'") as cur:
+                uid = (await cur.fetchone())[0]
             await db.execute(
                 "INSERT INTO sessions (conv_id, kind, user_id, created_at, pipeline_status)"
-                " VALUES ('pair-test', 'pair_coder', 'testuser', '2024-01-01', 'running')"
+                " VALUES ('pair-test', 'pair_coder', ?, '2024-01-01', 'running')",
+                (uid,),
             )
             await db.commit()
 

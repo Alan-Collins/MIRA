@@ -28,6 +28,11 @@ def _user_token(client: TestClient, username: str = "regular") -> str:
     ).json()["token"]
 
 
+async def _uid(repo, username: str) -> int:
+    async with repo._conn.execute("SELECT id FROM users WHERE username = ?", (username,)) as cur:
+        return (await cur.fetchone())[0]
+
+
 def _make_pair(client: TestClient, mgr: str, title: str = "Pair Drill") -> int:
     return client.post(
         "/exercises",
@@ -155,7 +160,8 @@ def test_issue_report_can_link_owned_session_and_evidence_falls_back_to_raw_mess
     repo = client.app.state.repo
 
     async def seed() -> None:
-        await repo.ensure_session("pair-issue-1", "pair_coder", user_id="regular")
+        uid = await _uid(repo, "regular")
+        await repo.ensure_session("pair-issue-1", "pair_coder", user_id=uid)
         await repo.set_session_exercise("pair-issue-1", ex_id)
         await repo.append_message("pair-issue-1", "user", "I hit an error.")
         await repo.append_message("pair-issue-1", "assistant", "Tell me what happened.")
@@ -198,7 +204,8 @@ def test_issue_report_rejects_other_students_session(client: TestClient):
     repo = client.app.state.repo
 
     async def seed() -> None:
-        await repo.ensure_session("pair-alice-1", "pair_coder", user_id="alice")
+        uid = await _uid(repo, "alice")
+        await repo.ensure_session("pair-alice-1", "pair_coder", user_id=uid)
         await repo.set_session_exercise("pair-alice-1", ex_id)
 
     asyncio.run(seed())
@@ -232,7 +239,8 @@ def test_issue_report_rejects_topic_uid_that_mismatches_session(client: TestClie
     repo = client.app.state.repo
 
     async def seed() -> None:
-        await repo.ensure_session("office-topic-lists", "student", user_id="regular")
+        uid = await _uid(repo, "regular")
+        await repo.ensure_session("office-topic-lists", "student", user_id=uid)
         await repo.set_session_exercise("office-topic-lists", ex_id)
         await repo.set_session_topic("office-topic-lists", "lists")
 
