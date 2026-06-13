@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import importlib.util
 
+from .conftest import seed_users
 from mira.execution.types import RunResult
 from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.exercise_repository import ExerciseRepository
@@ -53,6 +54,7 @@ async def test_run_hidden_tests_cli_uses_conversation_snapshot_and_persists(
     get_settings.cache_clear()
     repo = SqliteRepository(db_path)
     await repo.connect()
+    await seed_users(repo._conn, (1, "alice"))
     try:
         exercise = await ExerciseRepository(repo._conn).create(
             kind="pair_coding",
@@ -63,7 +65,7 @@ async def test_run_hidden_tests_cli_uses_conversation_snapshot_and_persists(
             "pair-cli-1",
             kind="pair_coder",
             parent_conv_id=None,
-            user_id="alice",
+            user_id=1,
         )
         await repo.set_session_exercise("pair-cli-1", exercise.id)
         await repo.save_code_snapshot(
@@ -87,6 +89,7 @@ async def test_run_hidden_tests_cli_uses_conversation_snapshot_and_persists(
 
     repo = SqliteRepository(db_path)
     await repo.connect()
+    await seed_users(repo._conn, (1, "alice"))
     try:
         runs = await EvidenceRepository(repo._conn).list_hidden_test_runs(conv_id="pair-cli-1")
     finally:

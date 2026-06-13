@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from .conftest import seed_users
 from mira.course.package_export import CoursePackageExporter
 from mira.course.package_import import CoursePackageImporter, ImportOptions
 from mira.storage.course_repository import CourseRepository
@@ -18,6 +19,7 @@ from mira.storage.sqlite import SqliteRepository
 async def sqlite_repo(tmp_path: Path):
     repo = SqliteRepository(tmp_path / "test.sqlite")
     await repo.connect()
+    await seed_users(repo._conn, (1, "alice"))
     try:
         yield repo
     finally:
@@ -104,13 +106,13 @@ async def _seed_course(course_repo: CourseRepository, exercise_repo: ExerciseRep
     )
     await course_repo._conn.execute(
         "INSERT INTO sessions (conv_id, kind, user_id, created_at, exercise_id)"
-        " VALUES ('student-session', 'student', 'alice', '2027-01-01T00:00:00+00:00', 1)"
+        " VALUES ('student-session', 'student', 1, '2027-01-01T00:00:00+00:00', 1)"
     )
     await course_repo._conn.execute(
         "INSERT INTO learning_evidence_events"
         " (event_uid, user_id, course_run_id, objective_id, exercise_id, conv_id,"
         "  session_id, status, evidence_kind, evidence_excerpt, interpretation, confidence, source_json, created_at)"
-        " VALUES ('ev-1', 'alice', ?, 1, 1, 'student-session', 's1', 'mastered',"
+        " VALUES ('ev-1', 1, ?, 1, 1, 'student-session', 's1', 'mastered',"
         " 'student_statement', 'I know this', 'Mastered', 'high', '{}', '2027-01-01T00:00:00+00:00')",
         (run.id,),
     )
@@ -306,6 +308,7 @@ async def test_import_round_trips_criteria_and_summaries(
     from mira.storage.sqlite import SqliteRepository as FreshSqliteRepo
     fresh_sqlite = FreshSqliteRepo(tmp_path / "fresh.sqlite")
     await fresh_sqlite.connect()
+    await seed_users(fresh_sqlite._conn, (1, "alice"))
     try:
         fresh_course_repo = CourseRepository(fresh_sqlite._conn)
         fresh_exercise_repo = type(exercise_repo)(fresh_sqlite._conn)

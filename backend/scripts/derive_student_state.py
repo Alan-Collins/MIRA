@@ -25,6 +25,18 @@ async def run(argv: list[str] | None = None) -> int:
     repo = SqliteRepository(settings.db_path)
     await repo.connect()
     try:
+        # A1: storage keys on users.id; accept a username or a numeric id here.
+        if str(args.user_id).isdigit():
+            user_id: int | None = int(args.user_id)
+        else:
+            async with repo._conn.execute(
+                "SELECT id FROM users WHERE username = ?", (args.user_id,)
+            ) as cur:
+                row = await cur.fetchone()
+            user_id = row[0] if row else None
+        if user_id is None:
+            print(f"user not found: {args.user_id}")
+            return 1
         course_repo = CourseRepository(repo._conn)
         course_run_id = None
         if args.course_run:
@@ -38,7 +50,7 @@ async def run(argv: list[str] | None = None) -> int:
             course_repo=course_repo,
         )
         states = await service.derive_for_student(
-            user_id=args.user_id,
+            user_id=user_id,
             course_run_id=course_run_id,
         )
         print(f"derived {len(states)} objective state(s) for {args.user_id}")

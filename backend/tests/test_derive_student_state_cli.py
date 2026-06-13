@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from .conftest import seed_users
 from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.sqlite import SqliteRepository
@@ -16,6 +17,7 @@ async def test_cli_derives_state_for_one_student(tmp_path: Path, capsys) -> None
     get_settings.cache_clear()
     repo = SqliteRepository(db_path)
     await repo.connect()
+    await seed_users(repo._conn, (1, "alice"))
     try:
         course_repo = CourseRepository(repo._conn)
         evidence_repo = EvidenceRepository(repo._conn)
@@ -34,7 +36,7 @@ async def test_cli_derives_state_for_one_student(tmp_path: Path, capsys) -> None
         )
         await evidence_repo.append_event(
             event_uid="ev-cli",
-            user_id="alice",
+            user_id=1,
             course_run_id=run.id,
             objective_id=objective.id,
             exercise_id=None,
@@ -60,9 +62,10 @@ async def test_cli_derives_state_for_one_student(tmp_path: Path, capsys) -> None
 
     repo = SqliteRepository(db_path)
     await repo.connect()
+    await seed_users(repo._conn, (1, "alice"))
     try:
         state = await EvidenceRepository(repo._conn).get_objective_state(
-            user_id="alice",
+            user_id=1,
             course_run_id=run.id,
             objective_id=objective.id,
         )

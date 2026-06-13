@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 
+from .conftest import seed_users
 from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.exercise_repository import ExerciseRepository
@@ -49,6 +50,7 @@ async def test_cli_triggers_session_evidence_extraction(tmp_path: Path) -> None:
     db_path = tmp_path / "test.sqlite"
     repo = SqliteRepository(db_path)
     await repo.connect()
+    await seed_users(repo._conn, (1, "alice"))
     try:
         course_repo = CourseRepository(repo._conn)
         run = await course_repo.create_run(
@@ -71,7 +73,7 @@ async def test_cli_triggers_session_evidence_extraction(tmp_path: Path) -> None:
             objective_ids_json='["tuple-mutability"]',
             completion_criteria="Pass hidden tests.",
         )
-        await repo.ensure_session("pair-1", kind="pair_coder", user_id="alice")
+        await repo.ensure_session("pair-1", kind="pair_coder", user_id=1)
         await repo.set_session_exercise("pair-1", exercise.id)
         await repo.append_message("pair-1", "user", "I guess they are equivalent.")
         await repo.append_message("pair-1", "assistant", "Let's compare mutability.")
@@ -93,6 +95,7 @@ async def test_cli_triggers_session_evidence_extraction(tmp_path: Path) -> None:
 
     repo = SqliteRepository(db_path)
     await repo.connect()
+    await seed_users(repo._conn, (1, "alice"))
     try:
         events = await EvidenceRepository(repo._conn).list_events(conv_id="pair-1")
     finally:

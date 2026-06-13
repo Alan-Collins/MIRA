@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from .conftest import seed_users
 from mira.storage.course_repository import CourseRepository
 from mira.storage.exercise_repository import ExerciseRepository
 from mira.storage.sqlite import SqliteRepository, migrate_success_criteria_to_rows
@@ -21,6 +22,7 @@ def _now_iso() -> str:
 async def sqlite_repo(tmp_path: Path):
     repo = SqliteRepository(tmp_path / "test.sqlite")
     await repo.connect()
+    await seed_users(repo._conn, (1, "student-1"))
     try:
         yield repo
     finally:
@@ -366,7 +368,7 @@ async def test_delete_run_cascades_exercises_and_user_exercise_state(
         "INSERT INTO user_exercise_state"
         " (user_id, exercise_id, topic_uid, status, updated_at)"
         " VALUES (?, ?, ?, ?, ?)",
-        ("student-1", exercise.id, "", "in_progress", _now_iso()),
+        (1, exercise.id, "", "in_progress", _now_iso()),
     )
     await sqlite_repo._conn.commit()
 
@@ -397,7 +399,7 @@ async def test_delete_run_clears_learning_evidence_and_objective_states(
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             "evt-run-delete",
-            "student-1",
+            1,
             run.id,
             objective.id,
             exercise.id,
@@ -416,7 +418,7 @@ async def test_delete_run_clears_learning_evidence_and_objective_states(
         " (user_id, course_run_id, objective_id, current_status, trend,"
         " latest_evidence_event_id, updated_at)"
         " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        ("student-1", run.id, objective.id, "progressing", "up", event_id, _now_iso()),
+        (1, run.id, objective.id, "progressing", "up", event_id, _now_iso()),
     )
     await sqlite_repo._conn.commit()
 
@@ -496,7 +498,7 @@ async def test_delete_objective_clears_evidence_and_states(
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             "evt-objective-delete",
-            "student-1",
+            1,
             run.id,
             objective.id,
             "observed",
@@ -514,7 +516,7 @@ async def test_delete_objective_clears_evidence_and_states(
         " (user_id, course_run_id, objective_id, current_status, trend,"
         " latest_evidence_event_id, updated_at)"
         " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        ("student-1", run.id, objective.id, "progressing", "flat", event_id, _now_iso()),
+        (1, run.id, objective.id, "progressing", "flat", event_id, _now_iso()),
     )
     candidate = await repo.create_objective_candidate(
         candidate_uid="cand-objective-delete",
