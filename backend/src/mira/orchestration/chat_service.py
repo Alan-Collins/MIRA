@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 from pydantic import BaseModel
 
+from ..auth.models import UserRef
 from ..execution.base import CodeRunner
 from ..tasks import spawn
 from ..course.active_assignment_policies import render_active_assignment_block
@@ -878,10 +879,9 @@ class ChatService:
         self._session_topic_index: dict[str, int | None] = {}
         # conv_id → mode override for pair_coder sessions.
         self._session_mode: dict[str, str | None] = {}
-        # conv_id → user_id for mentor_standalone sessions (needed at chat time).
-        self._session_user_id: dict[str, str] = {}
-        # conv_id → numeric DB user id for mentor_standalone (needed for user_repo calls).
-        self._session_numeric_user_id: dict[str, int] = {}
+        # conv_id → the one UserRef for the joined owner (id is the canonical
+        # storage key; username/role are for display and tool calls only).
+        self._session_user: dict[str, UserRef] = {}
         # conv_ids for which the summarization pipeline has already been started.
         self._pipeline_started: set[str] = set()
         # conv_id → preferred name fetched at mentor_standalone join time.
@@ -892,6 +892,11 @@ class ChatService:
             return None
         return await self._config_repo.get(config_key)
 
+    def _session_uid(self, conv_id: str) -> int | None:
+        """Numeric users.id for the conversation's joined owner, or None."""
+        user = self._session_user.get(conv_id)
+        return user.id if user is not None else None
+
     # ---- WebSocket entry points --------------------------------------------
 
     async def on_join(
@@ -900,8 +905,7 @@ class ChatService:
         conv_id: str,
         is_popup: bool,
         parent_conv_id: str | None,
-        user_id: str | None,
-        numeric_user_id: int | None = None,
+        user: UserRef | None,
         ws: Any,
         exercise_id: int | None = None,
         topic_index: int | None = None,
@@ -909,12 +913,13 @@ class ChatService:
     ) -> bool:
         """Join a conversation. Returns False when the caller is not the owner;
         in that case nothing (history, code state, greetings) is sent."""
+        user_id = user.id if user is not None else None
         kind = kind_for_conv_id(conv_id)
         await self._repo.ensure_session(conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id)
-        if not await self._require_owner(conv_id, user_id):
+        if not await self._require_owner(conv_id, user):
             return False
-        if numeric_user_id is not None:
-            self._session_numeric_user_id[conv_id] = numeric_user_id
+        if user is not None:
+            self._session_user[conv_id] = user
         if kind == "student" and self._exercise_repo is not None:
             exercise = (
                 await self._exercise_repo.get(exercise_id)
@@ -936,16 +941,13 @@ class ChatService:
             self._session_mode[conv_id] = mode
             if exercise is not None:
                 await self._repo.set_session_exercise(conv_id, exercise.id)
-        if kind == "mentor_standalone" and user_id:
-            self._session_user_id[conv_id] = user_id
-            if numeric_user_id is not None:
-                self._session_numeric_user_id[conv_id] = numeric_user_id
+        if kind == "mentor_standalone" and user is not None:
             preferred_name = None
-            if self._user_repo is not None and numeric_user_id is not None:
+            if self._user_repo is not None:
                 try:
-                    preferred_name = await self._user_repo.get_preferred_name(numeric_user_id)
+                    preferred_name = await self._user_repo.get_preferred_name(user.id)
                 except Exception:
-                    logger.warning("preferred-name lookup failed for user %s", numeric_user_id)
+                    logger.warning("preferred-name lookup failed for user %s", user.id)
             self._session_preferred_name[conv_id] = preferred_name
 
         stored = await self._repo.list_messages(conv_id)
@@ -1018,13 +1020,14 @@ class ChatService:
                 )
         return True
 
-    async def _require_owner(self, conv_id: str, user_id: str | None) -> bool:
-        """Return True iff user_id is the recorded owner of conv_id.
+    async def _require_owner(self, conv_id: str, user: UserRef | None) -> bool:
+        """Return True iff ``user`` is the recorded owner (users.id) of conv_id.
 
         For mentor popup sessions, also checks that the parent conv_id is owned
         by the same user.  Silently returns False (do not log) to avoid leaking
         whether a conv_id exists.
         """
+        user_id = user.id if user is not None else None
         owner = await self._repo.get_session_owner(conv_id)
         if owner is None:
             return True  # unowned session; allow unauthenticated local/test paths
@@ -1055,7 +1058,7 @@ class ChatService:
         return str(topic.get("uid", ""))
 
     async def _record_progress(
-        self, conv_id: str, user_id: str | None, status: str
+        self, conv_id: str, user_id: int | None, status: str
     ) -> None:
         """Write a (user, exercise, topic_uid, status) row to user_exercise_state.
 
@@ -1077,24 +1080,24 @@ class ChatService:
     async def on_end_session(
         self,
         conv_id: str,
-        user_id: str | None = None,
+        user: UserRef | None = None,
         *,
         status: Literal["in_progress", "finished"] = "finished",
     ) -> None:
         """Mark the current (user, exercise, topic) with the selected leave status."""
-        if not await self._require_owner(conv_id, user_id):
+        if not await self._require_owner(conv_id, user):
             return
-        await self._record_progress(conv_id, user_id, status)
+        await self._record_progress(conv_id, user.id if user else None, status)
 
-    async def on_chat_cleared(self, *, conv_id: str, user_id: str | None = None) -> None:
-        if not await self._require_owner(conv_id, user_id):
+    async def on_chat_cleared(self, *, conv_id: str, user: UserRef | None = None) -> None:
+        if not await self._require_owner(conv_id, user):
             return
         await self._repo.archive_session(conv_id, "student_reset")
         await self._broadcast(conv_id, TerminalClear())
         await self._broadcast(conv_id, CodeClear())
 
-    async def on_archive_session(self, conv_id: str, reason: str, user_id: str | None = None) -> None:
-        if not await self._require_owner(conv_id, user_id):
+    async def on_archive_session(self, conv_id: str, reason: str, user: UserRef | None = None) -> None:
+        if not await self._require_owner(conv_id, user):
             return
         await self._repo.archive_session(conv_id, reason)
         self._code_state.pop(conv_id, None)
@@ -1105,11 +1108,11 @@ class ChatService:
         *,
         conv_id: str,
         content: str,
-        user_id: str | None = None,
-        numeric_user_id: int | None = None,
+        user: UserRef | None = None,
     ) -> None:
-        if not await self._require_owner(conv_id, user_id):
+        if not await self._require_owner(conv_id, user):
             return
+        user_id = user.id if user is not None else None
         kind = kind_for_conv_id(conv_id)
         await self._repo.append_message(conv_id, "user", content)
         await self._record_progress(conv_id, user_id, "in_progress")
@@ -1124,19 +1127,15 @@ class ChatService:
                 kind=kind,
                 history=history,
                 user_id=user_id,
-                numeric_user_id=numeric_user_id,
             )
         except DailyCapExceededError:
             await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
 
         # Periodic incremental summarisation: maybe_run_pipeline's own
         # watermark + threshold check decides whether to actually fire.
-        if self._summarizer is not None and user_id:
+        if self._summarizer is not None and user_id is not None:
             spawn(
-                self.maybe_run_pipeline(
-                    conv_id, user_id, self._summarizer,
-                    numeric_user_id=numeric_user_id,
-                )
+                self.maybe_run_pipeline(conv_id, user_id, self._summarizer)
             )
 
     async def _call_pair_llm(
@@ -1146,8 +1145,7 @@ class ChatService:
         messages: list[dict],
         exercise: Exercise | None,
         conv_id: str,
-        user_id: str | None,
-        numeric_user_id: int | None,
+        user_id: int | None,
         output_config: dict | None,
         on_delta=None,
         on_stream_reset=None,
@@ -1168,7 +1166,7 @@ class ChatService:
                 output_config=output_config,
                 model=model,
                 cache=True,
-                user_id=numeric_user_id,
+                user_id=user_id,
                 label="pair_coder",
                 on_delta=on_delta,
                 on_stream_reset=on_stream_reset,
@@ -1179,7 +1177,7 @@ class ChatService:
             output_config=output_config,
             model=model,
             cache=True,
-            user_id=numeric_user_id,
+            user_id=user_id,
             label="pair_coder",
             on_delta=on_delta,
         )
@@ -1190,8 +1188,7 @@ class ChatService:
         conv_id: str,
         kind: str,
         history: list[dict],
-        user_id: str | None,
-        numeric_user_id: int | None,
+        user_id: int | None,
     ) -> None:
         if kind == "student":
             persona = self._personas.resolve(conv_id)
@@ -1211,7 +1208,7 @@ class ChatService:
                     output_config=STUDENT_OUTPUT_CONFIG,
                     model=await self._model_for("student_model"),
                     cache=True,
-                    user_id=numeric_user_id,
+                    user_id=user_id,
                     label="student",
                     on_delta=json_stream.on_delta,
                 )
@@ -1262,7 +1259,6 @@ class ChatService:
                     exercise=exercise,
                     conv_id=conv_id,
                     user_id=user_id,
-                    numeric_user_id=numeric_user_id,
                     output_config=pair_output_config,
                     on_delta=on_delta,
                     on_stream_reset=on_reset,
@@ -1291,7 +1287,6 @@ class ChatService:
                         exercise=exercise,
                         conv_id=conv_id,
                         user_id=user_id,
-                        numeric_user_id=numeric_user_id,
                         output_config=pair_output_config,
                         on_delta=on_delta,
                         on_stream_reset=on_reset,
@@ -1332,7 +1327,7 @@ class ChatService:
                         ),
                         model=await self._model_for("broken_code_model"),
                         cache=True,
-                        user_id=numeric_user_id,
+                        user_id=user_id,
                         label="broken_code",
                         on_delta=stream.on_delta,
                         on_stream_reset=stream.on_reset,
@@ -1342,7 +1337,7 @@ class ChatService:
                         system=system, messages=history,
                         model=await self._model_for("broken_code_model"),
                         cache=True,
-                        user_id=numeric_user_id,
+                        user_id=user_id,
                         label="broken_code",
                         on_delta=stream.on_delta,
                     )
@@ -1439,7 +1434,7 @@ class ChatService:
                     tool_executor=_popup_tool_executor,
                     model=await self._model_for("mentor_model"),
                     cache=True,
-                    user_id=numeric_user_id,
+                    user_id=user_id,
                     label="mentor",
                     on_delta=stream.on_delta,
                     on_stream_reset=stream.on_reset,
@@ -1477,7 +1472,7 @@ class ChatService:
                 personality_description=personality_block,
                 student_name_block=name_block,
             )
-            user_id = self._session_user_id.get(conv_id)
+            user_id = self._session_uid(conv_id)
             context_parts = []
             if user_id and self._learning_state_service is not None:
                 try:
@@ -1618,7 +1613,7 @@ class ChatService:
                     name = tool_input.get("name", "").strip()
                     if not name:
                         return "Error: name cannot be empty."
-                    numeric_uid = self._session_numeric_user_id.get(conv_id)
+                    numeric_uid = self._session_uid(conv_id)
                     if self._user_repo is not None and numeric_uid is not None:
                         try:
                             await self._user_repo.update_preferred_name(numeric_uid, name)
@@ -1660,14 +1655,9 @@ class ChatService:
                         )
                         if summary:
                             return summary
-                        async with self._repo._conn.execute(  # noqa: SLF001
-                            "SELECT COUNT(*) FROM messages m"
-                            " JOIN sessions s ON m.conv_id = s.conv_id"
-                            " WHERE s.user_id = ? AND s.exercise_id = ? AND m.hidden = 0",
-                            (user_id, int(exercise_id)),
-                        ) as cur:
-                            row = await cur.fetchone()
-                        count = row[0] if row else 0
+                        count = await self._repo.count_visible_messages_for_user_exercise(
+                            user_id, int(exercise_id)
+                        )
                         return (
                             f"No session summary available yet for exercise {exercise_id}."
                             f" The session has {count} visible messages."
@@ -1849,7 +1839,7 @@ class ChatService:
                     tool_executor=_exercise_tool_executor,
                     model=await self._model_for("mentor_model"),
                     cache=True,
-                    user_id=numeric_user_id,
+                    user_id=user_id,
                     label="mentor_standalone",
                     on_delta=stream.on_delta,
                     on_stream_reset=stream.on_reset,
@@ -1874,7 +1864,7 @@ class ChatService:
             if len(all_messages) == 2:
                 spawn(
                     self._generate_auto_title(
-                        conv_id, all_messages, numeric_user_id=numeric_user_id
+                        conv_id, all_messages, user_id=user_id
                     )
                 )
 
@@ -1965,7 +1955,7 @@ class ChatService:
                     tool_executor=_manager_tool_executor,
                     model=await self._model_for("mentor_model"),
                     cache=True,
-                    user_id=numeric_user_id,
+                    user_id=user_id,
                     label="manager_assistant",
                     on_delta=stream.on_delta,
                     on_stream_reset=stream.on_reset,
@@ -1992,12 +1982,13 @@ class ChatService:
     async def maybe_run_pipeline(
         self,
         conv_id: str,
-        user_id: str,
+        user_id: int | None,
         summarizer: "Summarizer",
-        *,
-        numeric_user_id: int | None = None,
     ) -> None:
         """Fire the summarisation pipeline if there is new unsummarised work.
+
+        ``user_id`` is the numeric users.id (the WS path passes the joined
+        owner's id; the backstop sweep passes the id read from ``sessions``).
 
         Incremental model: the session carries a ``last_summarized_message_id``
         watermark. Each call extracts only the evidence the watermark hasn't
@@ -2015,15 +2006,6 @@ class ChatService:
             return
         self._pipeline_started.add(conv_id)
         try:
-            if numeric_user_id is None and user_id and self._user_repo is not None:
-                # Sweep-triggered runs only know the username; resolve the
-                # numeric id so pipeline LLM spend is capped and attributed.
-                try:
-                    user = await self._user_repo.get_by_username(user_id)
-                    if user is not None:
-                        numeric_user_id = user.id
-                except Exception:
-                    logger.warning("could not resolve numeric user id for %s", user_id)
             kind = kind_for_conv_id(conv_id)
             if kind not in ("student", "pair_coder", "mentor_standalone", "mentor", "broken_code"):
                 logger.debug("summarisation pipeline skipped: unsupported kind=%s for %s", kind, conv_id)
@@ -2077,7 +2059,6 @@ class ChatService:
             try:
                 await summarizer.run_pipeline(
                     conv_id, user_id, persona_name, messages,
-                    numeric_user_id=numeric_user_id,
                     prior_events=prior_events,
                 )
                 await self._repo.set_last_summarized_message_id(conv_id, max_message_id)
@@ -2101,12 +2082,11 @@ class ChatService:
         self._session_exercise.pop(conv_id, None)
         self._session_topic_index.pop(conv_id, None)
         self._session_mode.pop(conv_id, None)
-        self._session_user_id.pop(conv_id, None)
-        self._session_numeric_user_id.pop(conv_id, None)
+        self._session_user.pop(conv_id, None)
         self._session_preferred_name.pop(conv_id, None)
 
-    async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "", user_id: str | None = None) -> None:
-        if not await self._require_owner(conv_id, user_id):
+    async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "", user: UserRef | None = None) -> None:
+        if not await self._require_owner(conv_id, user):
             return
         await self._handle_code_emission(conv_id, language=language, content=content, args=args)
 
@@ -2257,7 +2237,7 @@ class ChatService:
         self,
         *,
         conv_id: str,
-        user_id: str | None,
+        user_id: int | None,
         tool_name: str,
         tool_input: dict,
     ) -> str:
@@ -2425,7 +2405,7 @@ class ChatService:
         conv_id: str,
         messages: list[Message],
         *,
-        numeric_user_id: int | None = None,
+        user_id: int | None = None,
     ) -> None:
         try:
             convo = "\n".join(f"{m.role.upper()}: {m.content}" for m in messages)
@@ -2441,7 +2421,7 @@ class ChatService:
                 system=system,
                 messages=history,
                 label="auto_title",
-                user_id=numeric_user_id,
+                user_id=user_id,
             )
             stripped = title.strip()
             if stripped:
@@ -2482,7 +2462,7 @@ class ChatService:
                 output_config=STUDENT_OUTPUT_CONFIG,
                 model=await self._model_for("student_model"),
                 cache=True,
-                user_id=self._session_numeric_user_id.get(conv_id),
+                user_id=self._session_uid(conv_id),
                 label="student",
             )
         except MaxTokensExceededError:
@@ -2513,7 +2493,7 @@ class ChatService:
                 output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
                 model=await self._model_for("pair_coder_model"),
                 cache=True,
-                user_id=self._session_numeric_user_id.get(conv_id),
+                user_id=self._session_uid(conv_id),
                 label="pair_coder",
             )
         except MaxTokensExceededError:
@@ -2552,7 +2532,7 @@ class ChatService:
                 messages=[{"role": "user", "content": greeting}],
                 model=await self._model_for("broken_code_model"),
                 cache=True,
-                user_id=self._session_numeric_user_id.get(conv_id),
+                user_id=self._session_uid(conv_id),
                 label="broken_code",
             )
         except MaxTokensExceededError:
@@ -2600,7 +2580,7 @@ class ChatService:
         async def _tool_executor(tool_name: str, tool_input: dict) -> str:
             if tool_name == "set_student_name":
                 name = tool_input.get("name", "").strip()
-                numeric_uid = self._session_numeric_user_id.get(conv_id)
+                numeric_uid = self._session_uid(conv_id)
                 if name and self._user_repo and numeric_uid is not None:
                     try:
                         await self._user_repo.update_preferred_name(numeric_uid, name)
@@ -2618,7 +2598,7 @@ class ChatService:
                 tool_executor=_tool_executor,
                 model=await self._model_for("mentor_model"),
                 cache=True,
-                user_id=self._session_numeric_user_id.get(conv_id),
+                user_id=self._session_uid(conv_id),
                 label="mentor_standalone",
             )
         except MaxTokensExceededError:
@@ -2830,23 +2810,7 @@ class ChatService:
         if self._user_repo is None:
             return "Error: user repository is not available."
         needle = query.lower()
-        users: list[Any]
-        if hasattr(self._user_repo, "_conn"):
-            async with self._user_repo._conn.execute(  # noqa: SLF001
-                "SELECT id, username, role, preferred_name FROM users ORDER BY id"
-            ) as cur:
-                rows = await cur.fetchall()
-            users = [
-                {
-                    "id": row[0],
-                    "username": row[1],
-                    "role": row[2],
-                    "preferred_name": row[3],
-                }
-                for row in rows
-            ]
-        else:
-            users = await self._user_repo.list_users()
+        users: list[Any] = await self._user_repo.list_users()
         matches = []
         for user in users:
             user_id = str(user["id"] if isinstance(user, dict) else user.id)

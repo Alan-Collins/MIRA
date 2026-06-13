@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
 from ..orchestration.chat_service import ChatService
+
+if TYPE_CHECKING:
+    from ..auth.models import UserRef
 from ..tasks import spawn
 from ..personas.registry import kind_for_conv_id
 from .connection_manager import ConnectionManager
@@ -56,8 +59,7 @@ class WSHandler:
         self,
         ws: Any,
         raw: dict[str, Any],
-        user_id: str | None = None,
-        numeric_user_id: int | None = None,
+        user: "UserRef | None" = None,
     ) -> str | None:
         """Route one incoming frame. Returns the conv_id the socket joined, if any."""
         try:
@@ -72,8 +74,7 @@ class WSHandler:
                 conv_id=msg.conv_id,
                 is_popup=msg.is_popup,
                 parent_conv_id=msg.parent_conv_id,
-                user_id=user_id,
-                numeric_user_id=numeric_user_id,
+                user=user,
                 ws=ws,
                 exercise_id=msg.exercise_id,
                 topic_index=msg.topic_index,
@@ -93,8 +94,7 @@ class WSHandler:
             await self._chat.on_chat_message(
                 conv_id=msg.conv_id,
                 content=msg.content,
-                user_id=user_id,
-                numeric_user_id=numeric_user_id,
+                user=user,
             )
             return None
 
@@ -102,11 +102,10 @@ class WSHandler:
             summarizer = ws.app.state.summarizer
             spawn(
                 self._chat.maybe_run_pipeline(
-                    msg.conv_id, user_id, summarizer,
-                    numeric_user_id=numeric_user_id,
+                    msg.conv_id, user.id if user else None, summarizer,
                 )
             )
-            await self._chat.on_chat_cleared(conv_id=msg.conv_id, user_id=user_id)
+            await self._chat.on_chat_cleared(conv_id=msg.conv_id, user=user)
             return None
 
         if isinstance(msg, RunCodeRequest):
@@ -122,7 +121,7 @@ class WSHandler:
                 language=msg.code.language,
                 content=msg.code.content,
                 args=msg.code.args,
-                user_id=user_id,
+                user=user,
             )
             return None
 
@@ -130,23 +129,21 @@ class WSHandler:
             summarizer = ws.app.state.summarizer
             spawn(
                 self._chat.maybe_run_pipeline(
-                    msg.conv_id, user_id, summarizer,
-                    numeric_user_id=numeric_user_id,
+                    msg.conv_id, user.id if user else None, summarizer,
                 )
             )
-            await self._chat.on_archive_session(msg.conv_id, msg.reason, user_id=user_id)
+            await self._chat.on_archive_session(msg.conv_id, msg.reason, user=user)
             return None
 
         if isinstance(msg, EndSession):
             summarizer = ws.app.state.summarizer
             spawn(
                 self._chat.maybe_run_pipeline(
-                    msg.conv_id, user_id, summarizer,
-                    numeric_user_id=numeric_user_id,
+                    msg.conv_id, user.id if user else None, summarizer,
                 )
             )
             await self._chat.on_end_session(
-                msg.conv_id, user_id=user_id, status=msg.status
+                msg.conv_id, user=user, status=msg.status
             )
             return None
 

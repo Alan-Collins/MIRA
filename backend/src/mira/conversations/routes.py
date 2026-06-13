@@ -66,7 +66,7 @@ async def create_conversation(
         conv_id,
         kind=session_kind,
         parent_conv_id=body.parent_conv_id,
-        user_id=current_user.username,
+        user_id=current_user.id,
     )
     return CreateConversationResponse(conv_id=conv_id)
 
@@ -95,7 +95,7 @@ async def list_conversations(
 ) -> list[ConversationMetaResponse]:
     _require_manager_for_manager_assistant(kind=kind, user=current_user)
     repo = request.app.state.conv_repo
-    items = await repo.list_conversations(kind=kind, user_id=current_user.username)
+    items = await repo.list_conversations(kind=kind, user_id=current_user.id)
     return [
         ConversationMetaResponse(
             conv_id=item.conv_id,
@@ -117,7 +117,7 @@ async def delete_conversation(
     repo = request.app.state.conv_repo
     try:
         found = await repo.archive_conversation(
-            conv_id=conv_id, user_id=current_user.username
+            conv_id=conv_id, user_id=current_user.id
         )
     except PermissionError:
         raise HTTPException(status_code=403, detail="Not the owner of this conversation")
@@ -136,7 +136,7 @@ async def update_conversation_title(
     repo = request.app.state.conv_repo
     try:
         updated = await repo.update_conversation_title(
-            conv_id=conv_id, title=body.title, user_id=current_user.username
+            conv_id=conv_id, title=body.title, user_id=current_user.id
         )
     except PermissionError:
         raise HTTPException(status_code=403, detail="Not the owner of this conversation")

@@ -35,7 +35,7 @@ _TERMINAL_OUTPUT_RE = re.compile(r'\[TERMINAL OUTPUT\]\n```\n.*?```\n\n?', re.DO
 
 @dataclass(frozen=True)
 class _UserSummary:
-    user_id: str
+    user_id: int
     username: str
     preferred_name: str | None
 
@@ -243,8 +243,8 @@ class ManagerAnalyticsService:
         latest_event = events[-1] if events else None
         return {
             "id": concern.id,
-            "user_id": concern.user_id,
-            "username": user.username if user else concern.user_id,
+            "user_id": user.username if user else str(concern.user_id),
+            "username": user.username if user else str(concern.user_id),
             "preferred_name": user.preferred_name if user else None,
             "conv_id": concern.latest_conv_id,
             "exercise_id": latest_event.exercise_id if latest_event else None,
@@ -306,7 +306,7 @@ class ManagerAnalyticsService:
             user = users.get(user_id)
             students.append(
                 {
-                    "user_id": user_id,
+                    "user_id": user.username if user else str(user_id),
                     "username": user.username if user else None,
                     "preferred_name": user.preferred_name if user else None,
                     "latest_status": self._status_of(latest),
@@ -389,7 +389,7 @@ class ManagerAnalyticsService:
             )
 
         return {
-            "user_id": user_id,
+            "user_id": user.username,
             "username": user.username,
             "preferred_name": user.preferred_name,
             "manager_profile": manager_profile.profile_json if manager_profile else None,
@@ -434,10 +434,12 @@ class ManagerAnalyticsService:
         exercises = await self._load_exercises()
         exercise = exercises.get(insight.exercise_id) if insight.exercise_id is not None else None
         evidence_events = await self._evidence_events(conv_id=conv_id)
+        users = await self._load_users()
+        user = users.get(insight.user_id)
 
         return {
             "conv_id": insight.conv_id,
-            "user_id": insight.user_id,
+            "user_id": user.username if user else str(insight.user_id),
             "exercise_id": insight.exercise_id,
             "exercise": (
                 {"id": exercise.exercise_id, "title": exercise.title}
@@ -484,10 +486,12 @@ class ManagerAnalyticsService:
             if self._exercise_repo is not None and session.exercise_id is not None
             else None
         )
-        user_id = session.user_id or ""
+        user_id = session.user_id
+        users = await self._load_users()
+        user = users.get(user_id) if user_id is not None else None
         return {
             "conv_id": session.conv_id,
-            "user_id": user_id,
+            "user_id": user.username if user else (str(user_id) if user_id is not None else ""),
             "exercise_id": session.exercise_id,
             "exercise": (
                 {"id": exercise.id, "title": exercise.title}
@@ -596,6 +600,12 @@ class ManagerAnalyticsService:
         objective = await self._objective_by_id(objective_id)
         if objective is None:
             raise HTTPException(status_code=404, detail="Objective not found")
+        resolved_user_id = (
+            await resolve_student_key(self._repo._conn, user_id)
+            if user_id is not None
+            else None
+        )
+        user_id = resolved_user_id
         events = await self._evidence_events(
             objective_id=objective_id,
             user_id=user_id,
@@ -645,8 +655,6 @@ class ManagerAnalyticsService:
         topic_needle = topic.lower().strip() if topic else None
         items = []
         for user_id, user in users.items():
-            if user_id != user.username:
-                continue
             profile = profiles_by_user.get(user_id)
             if needle and needle not in user.username.lower() and not (
                 user.preferred_name and needle in user.preferred_name.lower()
@@ -664,7 +672,7 @@ class ManagerAnalyticsService:
                 continue
             items.append(
                 {
-                    "user_id": user_id,
+                    "user_id": user.username,
                     "username": user.username,
                     "preferred_name": user.preferred_name,
                     "manager_profile_summary": profile.narrative_summary if profile else None,
@@ -690,8 +698,8 @@ class ManagerAnalyticsService:
             user = users.get(user_id)
             students.append(
                 {
-                    "user_id": user_id,
-                    "username": user.username if user else user_id,
+                    "user_id": user.username if user else str(user_id),
+                    "username": user.username if user else str(user_id),
                     "preferred_name": user.preferred_name if user else None,
                     "latest_status": self._status_of(latest),
                     "latest_effectiveness": self._effectiveness_rating_of(latest),
@@ -706,16 +714,16 @@ class ManagerAnalyticsService:
             "students": students,
         }
 
-    async def _load_users(self) -> dict[str, _UserSummary]:
+    async def _load_users(self) -> dict[int, _UserSummary]:
         async with self._repo._conn.execute(
             "SELECT id, username, preferred_name FROM users ORDER BY id"
         ) as cur:
             rows = await cur.fetchall()
-        users: dict[str, _UserSummary] = {}
+        users: dict[int, _UserSummary] = {}
         for row in rows:
-            summary = _UserSummary(user_id=row[1], username=row[1], preferred_name=row[2])
-            users[row[1]] = summary
-            users[str(row[0])] = summary
+            users[row[0]] = _UserSummary(
+                user_id=row[0], username=row[1], preferred_name=row[2]
+            )
         return users
 
     async def _load_exercises(self) -> dict[int, _ExerciseSummary]:
@@ -771,13 +779,11 @@ class ManagerAnalyticsService:
             for row in rows
         }
 
-    async def _student_aliases(self, username: str) -> set[str]:
-        aliases = {username}
-        async with self._repo._conn.execute("SELECT id FROM users WHERE username = ?", (username,)) as cur:
-            row = await cur.fetchone()
-        if row:
-            aliases.add(str(row[0]))
-        return aliases
+    async def _student_aliases(self, user_id: int) -> set[int]:
+        # A1 unified storage on users.id, so a student is keyed by exactly one
+        # id; the alias set (which once bridged username vs numeric-id-as-text)
+        # collapses to that single id.
+        return {user_id}
 
     def _build_most_missed_topics(
         self, insights: list[ManagerSessionInsight], *, limit: int = 5

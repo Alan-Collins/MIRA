@@ -309,11 +309,10 @@ class Summarizer:
     async def run_pipeline(
         self,
         conv_id: str,
-        user_id: str,
+        user_id: int,
         persona_name: str,
         messages: list[Message],
         *,
-        numeric_user_id: int | None = None,
         prior_events: list[dict] | None = None,
     ) -> None:
         """Extract structured evidence and persist a derived Markdown debug summary.
@@ -339,7 +338,6 @@ class Summarizer:
             persona_name=persona_name,
             session_id=session_id,
             scenario_description=scenario_description,
-            numeric_user_id=numeric_user_id,
             prior_events=prior_events,
         )
         events = await self._persist_learning_evidence(
@@ -369,7 +367,6 @@ class Summarizer:
             persona_name=persona_name,
             session_summary=session_summary,
             messages=messages,
-            numeric_user_id=numeric_user_id,
         )
 
     async def extract_learning_evidence(
@@ -381,7 +378,6 @@ class Summarizer:
         persona_name: str,
         session_id: str,
         scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
-        numeric_user_id: int | None = None,
         prior_events: list[dict] | None = None,
     ) -> tuple[ExtractedLearningEvidence, object | None]:
         if self._evidence_repo is None or self._audit_repo is None:
@@ -412,7 +408,7 @@ class Summarizer:
                 max_tokens=_EVIDENCE_EXTRACTION_MAX_TOKENS,
                 label=f"{LEARNING_EVIDENCE_PIPELINE_NAME}:{persona_name}",
                 model=model,
-                user_id=numeric_user_id,
+                user_id=user_id,
             )
             parsed_output = json.loads(raw_output.strip())
             extracted = ExtractedLearningEvidence.model_validate(parsed_output)
@@ -594,7 +590,6 @@ class Summarizer:
         persona_name: str,
         session_summary: str,
         messages: list[Message],
-        numeric_user_id: int | None = None,
     ) -> None:
         if self._manager_analytics_repo is None:
             return
@@ -616,7 +611,7 @@ class Summarizer:
                 ),
                 session_summary=session_summary,
                 messages=messages,
-                numeric_user_id=numeric_user_id,
+                user_id=user_id,
             )
             await self._manager_analytics_repo.upsert_session_insight(
                 conv_id=conv_id,
@@ -677,7 +672,6 @@ class Summarizer:
                     await self._manager_profile_service.update_student_profile(
                         user_id=user_id,
                         insight=insight,
-                        numeric_user_id=numeric_user_id,
                     )
         except Exception:
             logger.exception("manager analytics extraction failed for conv_id=%s", conv_id)
@@ -692,7 +686,7 @@ class Summarizer:
         session_summary: str,
         messages: list[Message],
         scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
-        numeric_user_id: int | None = None,
+        user_id: int | None = None,
     ) -> dict:
         transcript = self._format_transcript(messages)
         hidden_test_context = await self._format_hidden_test_context(conv_id)
@@ -714,63 +708,26 @@ class Summarizer:
             max_tokens=_MANAGER_ANALYTICS_MAX_TOKENS,
             label=f"manager_analytics:{session_kind}",
             model=await self._resolve_model(),
-            user_id=numeric_user_id,
+            user_id=user_id,
         )
         return json.loads(response.strip())
 
     async def _get_session_metadata(
         self, conv_id: str, *, fallback_kind: str
     ) -> tuple[str, int | None]:
-        async with self._profile_repo._conn.execute(
-            "SELECT kind, exercise_id FROM sessions WHERE conv_id = ?",
-            (conv_id,),
-        ) as cur:
-            row = await cur.fetchone()
-        if row is None:
+        meta = await self._profile_repo.get_session_kind_and_exercise(conv_id)
+        if meta is None:
             return fallback_kind, None
-        return (row[0] or fallback_kind), row[1]
+        kind, exercise_id = meta
+        return (kind or fallback_kind), exercise_id
 
     async def _resolve_exercise_via_parent(self, conv_id: str) -> int | None:
         """For popup mentor sessions, exercise_id lives on the parent row."""
-        async with self._profile_repo._conn.execute(
-            "SELECT s2.exercise_id"
-            " FROM sessions s1 JOIN sessions s2 ON s2.conv_id = s1.parent_conv_id"
-            " WHERE s1.conv_id = ?",
-            (conv_id,),
-        ) as cur:
-            row = await cur.fetchone()
-        return row[0] if row is not None else None
+        return await self._profile_repo.get_parent_exercise_id(conv_id)
 
     async def _load_popup_evidence_for_parent(self, parent_conv_id: str) -> list[dict]:
         """Return popup-derived events emitted during child popup sessions of this parent."""
-        async with self._profile_repo._conn.execute(
-            """
-            SELECT
-                json_extract(e.source_json, '$.objective_slug') AS objective_slug,
-                e.status, e.evidence_kind, e.evidence_excerpt, e.interpretation,
-                e.confidence, e.created_at, e.conv_id AS popup_conv_id
-            FROM learning_evidence_events e
-            JOIN sessions s ON s.conv_id = e.conv_id
-            WHERE s.parent_conv_id = ?
-              AND json_extract(e.source_json, '$.assistance_context') = 'mentor_popup'
-            ORDER BY e.created_at
-            """,
-            (parent_conv_id,),
-        ) as cur:
-            rows = await cur.fetchall()
-        return [
-            {
-                "objective_slug": row[0],
-                "status": row[1],
-                "evidence_kind": row[2],
-                "evidence_excerpt": row[3],
-                "interpretation": row[4],
-                "confidence": row[5],
-                "created_at": row[6],
-                "popup_conv_id": row[7],
-            }
-            for row in rows
-        ]
+        return await self._profile_repo.list_popup_evidence_for_parent(parent_conv_id)
 
     async def _format_hidden_test_context(self, conv_id: str) -> str:
         if self._evidence_repo is None:
@@ -853,14 +810,7 @@ class Summarizer:
         }
 
     async def _get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:
-        async with self._profile_repo._conn.execute(
-            "SELECT code_snapshot_language, code_snapshot_content FROM sessions WHERE conv_id = ?",
-            (conv_id,),
-        ) as cur:
-            row = await cur.fetchone()
-        if row is None or row[0] is None or row[1] is None:
-            return None
-        return row[0], row[1]
+        return await self._profile_repo.get_session_code_snapshot(conv_id)
 
     async def _tiered_objectives_for_exercise(
         self, exercise

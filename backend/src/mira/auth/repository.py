@@ -112,10 +112,12 @@ class UserRepository:
 
     async def list_users(self) -> list[User]:
         async with self._conn.execute(
-            "SELECT id, username, role FROM users ORDER BY id"
+            "SELECT id, username, role, preferred_name FROM users ORDER BY id"
         ) as cur:
             rows = await cur.fetchall()
-        return [User(id=r[0], username=r[1], role=r[2]) for r in rows]
+        return [
+            User(id=r[0], username=r[1], role=r[2], preferred_name=r[3]) for r in rows
+        ]
 
     async def list_all_users(self) -> list[UserRecord]:
         async with self._conn.execute(

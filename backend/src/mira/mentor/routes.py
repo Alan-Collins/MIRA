@@ -107,7 +107,7 @@ async def get_pending_shares(
     request: Request,
     user: User = Depends(require_auth),
 ) -> PendingSharesResponse:
-    shares = await _shared_repo(request).list_pending_for_user(user.username)
+    shares = await _shared_repo(request).list_pending_for_user(user.id)
     items = [
         item
         for share in shares
@@ -151,7 +151,7 @@ async def start_shared_discussion(
     request: Request,
     user: User = Depends(require_auth),
 ) -> StartSharedDiscussionResponse:
-    shares = await _shared_repo(request).list_pending_for_user(user.username)
+    shares = await _shared_repo(request).list_pending_for_user(user.id)
     if not shares:
         raise HTTPException(status_code=409, detail="No shared exercises are pending")
 
@@ -165,10 +165,10 @@ async def start_shared_discussion(
 
     conv_id = f"mentor-standalone-{secrets.token_urlsafe(16)}"
     conv_repo = _conv_repo(request)
-    await conv_repo.ensure_session(conv_id, kind="mentor_standalone", user_id=user.username)
+    await conv_repo.ensure_session(conv_id, kind="mentor_standalone", user_id=user.id)
     titles = [title for title, _marker in rendered]
     await conv_repo.set_conversation_title(conv_id, _conversation_title(titles))
     marker_body = "\n\n".join(marker for _title, marker in rendered)
     await conv_repo.append_message(conv_id, "user", marker_body, hidden=True)
-    await _shared_repo(request).consume_pending_for_user(user.username, conv_id)
+    await _shared_repo(request).consume_pending_for_user(user.id, conv_id)
     return StartSharedDiscussionResponse(conv_id=conv_id)

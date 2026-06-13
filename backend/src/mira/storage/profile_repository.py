@@ -71,6 +71,71 @@ class ProfileRepository:
             })
         return result
 
+    async def get_session_kind_and_exercise(
+        self, conv_id: str
+    ) -> tuple[str, int | None] | None:
+        """Return (kind, exercise_id) for a session, or None when it is absent."""
+        async with self._conn.execute(
+            "SELECT kind, exercise_id FROM sessions WHERE conv_id = ?",
+            (conv_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return row[0], row[1]
+
+    async def get_parent_exercise_id(self, conv_id: str) -> int | None:
+        """For a popup session, return the exercise_id recorded on its parent."""
+        async with self._conn.execute(
+            "SELECT s2.exercise_id"
+            " FROM sessions s1 JOIN sessions s2 ON s2.conv_id = s1.parent_conv_id"
+            " WHERE s1.conv_id = ?",
+            (conv_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row is not None else None
+
+    async def get_session_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:
+        async with self._conn.execute(
+            "SELECT code_snapshot_language, code_snapshot_content FROM sessions WHERE conv_id = ?",
+            (conv_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None or row[0] is None or row[1] is None:
+            return None
+        return row[0], row[1]
+
+    async def list_popup_evidence_for_parent(self, parent_conv_id: str) -> list[dict]:
+        """Popup-derived evidence events emitted during a parent's popup sessions."""
+        async with self._conn.execute(
+            """
+            SELECT
+                json_extract(e.source_json, '$.objective_slug') AS objective_slug,
+                e.status, e.evidence_kind, e.evidence_excerpt, e.interpretation,
+                e.confidence, e.created_at, e.conv_id AS popup_conv_id
+            FROM learning_evidence_events e
+            JOIN sessions s ON s.conv_id = e.conv_id
+            WHERE s.parent_conv_id = ?
+              AND json_extract(e.source_json, '$.assistance_context') = 'mentor_popup'
+            ORDER BY e.created_at
+            """,
+            (parent_conv_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            {
+                "objective_slug": row[0],
+                "status": row[1],
+                "evidence_kind": row[2],
+                "evidence_excerpt": row[3],
+                "interpretation": row[4],
+                "confidence": row[5],
+                "created_at": row[6],
+                "popup_conv_id": row[7],
+            }
+            for row in rows
+        ]
+
     async def get_latest_session_summary_for_exercise(
         self, user_id: str, exercise_id: int
     ) -> str | None:

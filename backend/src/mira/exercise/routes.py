@@ -218,8 +218,8 @@ class ExerciseResponse(BaseModel):
     starter_code_language: str | None = None
     allow_student_reset: bool = True
     persona_names: str | None = None
-    created_by_user_id: str | None = None
-    target_user_id: str | None = None
+    created_by_user_id: int | None = None
+    target_user_id: int | None = None
     exercise_uid: str | None = None
     slug: str | None = None
     course_run_id: int | None = None
@@ -281,8 +281,8 @@ class StudentExerciseResponse(BaseModel):
     starter_code_language: str | None = None
     allow_student_reset: bool = True
     persona_names: str | None = None
-    created_by_user_id: str | None = None
-    target_user_id: str | None = None
+    created_by_user_id: int | None = None
+    target_user_id: int | None = None
     slug: str | None = None
     course_run_id: int | None = None
     module_id: int | None = None
@@ -559,14 +559,14 @@ async def get_student_list(
     # `at` is a manager-only preview; students must not see scheduled exercises early.
     now = _parse_at(at if user.role == "manager" else None)
     visibility_records = await exercise_repo.list_visibility_by_kind(
-        kind, now=now, user_id=user.username
+        kind, now=now, user_id=user.id
     )
 
     active: list[StudentExerciseListItem] = []
     archived: list[StudentExerciseListItem] = []
     for record in visibility_records:
         ex = record.exercise
-        state_rows = await state_repo.list_states_for_exercise(user.username, ex.id)
+        state_rows = await state_repo.list_states_for_exercise(user.id, ex.id)
         parent = next((r for r in state_rows if r.topic_uid == ""), None)
         student_archived = parent is not None and parent.archived_at is not None
         manager_archived = not record.visible
@@ -599,7 +599,7 @@ async def get_student_list(
                 archived_at=archived_at,
                 manager_archived=manager_archived,
                 student_archived=student_archived,
-                debrief=await _debrief_summary_for(request, ex, user.username),
+                debrief=await _debrief_summary_for(request, ex, user.id),
             )
         )
 
@@ -638,7 +638,7 @@ async def list_active_exercises(
     repo = _exercise_repo(request)
     # `at` is a manager-only preview; students must not see scheduled exercises early.
     now = _parse_at(at if user.role == "manager" else None)
-    exercises = await repo.list_available_by_kind(kind, user_id=user.username, now=now)
+    exercises = await repo.list_available_by_kind(kind, user_id=user.id, now=now)
     return [StudentExerciseResponse.from_exercise(ex) for ex in exercises]
 
 
@@ -765,7 +765,7 @@ async def get_exercise_counts(
     user: User = Depends(require_auth),
 ) -> ExerciseCountsResponse:
     conv_repo = _conv_repo(request)
-    counts = await conv_repo.get_exercise_counts(user_id=user.username)
+    counts = await conv_repo.get_exercise_counts(user_id=user.id)
     return ExerciseCountsResponse(counts=counts)
 
 
@@ -1032,7 +1032,7 @@ async def update_student_exercise_state(
     request: Request,
     user: User = Depends(require_auth),
 ) -> None:
-    ex = await _resolve_student_archive_target(request, exercise_id, user.username)
+    ex = await _resolve_student_archive_target(request, exercise_id, user.id)
     if "topic_uid" in body.model_fields_set or "status" in body.model_fields_set:
         if (
             "display_title" in body.model_fields_set
@@ -1044,7 +1044,7 @@ async def update_student_exercise_state(
         if body.status is None:
             raise HTTPException(status_code=422, detail="Status is required")
         await _user_state_repo(request).set_status(
-            user.username, exercise_id, topic_uid=topic_uid, status=body.status
+            user.id, exercise_id, topic_uid=topic_uid, status=body.status
         )
         return
 
@@ -1054,7 +1054,7 @@ async def update_student_exercise_state(
         effective_title = display_title or ex.title
         if await _student_visible_display_title_exists(
             request,
-            user_id=user.username,
+            user_id=user.id,
             kind=ex.kind,
             title=effective_title,
             exclude_exercise_id=exercise_id,
@@ -1065,11 +1065,11 @@ async def update_student_exercise_state(
         kwargs["manual_status"] = body.manual_status
     if kwargs:
         await _user_state_repo(request).set_student_state(
-            user.username, exercise_id, **kwargs
+            user.id, exercise_id, **kwargs
         )
     if "pinned" in body.model_fields_set:
         await _user_state_repo(request).set_pinned(
-            user.username, exercise_id, pinned=bool(body.pinned)
+            user.id, exercise_id, pinned=bool(body.pinned)
         )
 
 
@@ -1088,7 +1088,7 @@ async def restart_student_conversation(
     request: Request,
     user: User = Depends(require_auth),
 ) -> None:
-    ex = await _resolve_student_archive_target(request, exercise_id, user.username)
+    ex = await _resolve_student_archive_target(request, exercise_id, user.id)
     if ex.allow_student_reset is False:
         raise HTTPException(status_code=403, detail="Student reset is disabled for this exercise")
 
@@ -1097,7 +1097,7 @@ async def restart_student_conversation(
     expected_kind = _session_kind_for_exercise(ex)
     if (
         session is None
-        or session.user_id != user.username
+        or session.user_id != user.id
         or (expected_kind is not None and session.kind != expected_kind)
         or (session.exercise_id is not None and session.exercise_id != exercise_id)
     ):
@@ -1106,9 +1106,8 @@ async def restart_student_conversation(
     asyncio.create_task(
         request.app.state.chat_service.maybe_run_pipeline(
             body.conv_id,
-            user.username,
+            user.id,
             request.app.state.summarizer,
-            numeric_user_id=user.id,
         )
     )
     await conv_repo.archive_session(body.conv_id, "student_restart")
@@ -1129,7 +1128,7 @@ async def get_exercise_debrief(
         course_repo=_course_repo(request),
         conv_repo=_conv_repo(request),
         exercise=ex,
-        user_id=user.username,
+        user_id=user.id,
     )
     if debrief is None:
         return Response(status_code=204)
@@ -1143,12 +1142,12 @@ async def share_exercise_with_mentor(
     request: Request,
     user: User = Depends(require_auth),
 ) -> None:
-    ex = await _resolve_student_archive_target(request, exercise_id, user.username)
+    ex = await _resolve_student_archive_target(request, exercise_id, user.id)
     topic_uid = body.topic_uid
     if topic_uid:
         topic_uid = _validate_ta_topic_uid(ex, topic_uid)
     await _shared_exercise_repo(request).record_share(
-        user_id=user.username,
+        user_id=user.id,
         exercise_id=exercise_id,
         topic_uid=topic_uid,
         conv_id=body.conv_id,
@@ -1178,7 +1177,7 @@ async def create_issue_report(
     request: Request,
     user: User = Depends(require_auth),
 ) -> dict:
-    ex = await _resolve_student_archive_target(request, exercise_id, user.username)
+    ex = await _resolve_student_archive_target(request, exercise_id, user.id)
     title = body.title.strip()
     if not title:
         raise HTTPException(status_code=422, detail="Issue title is required")
@@ -1190,7 +1189,7 @@ async def create_issue_report(
         session = await conv_repo.get_session(conv_id)
         if (
             session is None
-            or session.user_id != user.username
+            or session.user_id != user.id
             or session.exercise_id != exercise_id
         ):
             raise HTTPException(status_code=404, detail="Conversation not found")
@@ -1199,7 +1198,7 @@ async def create_issue_report(
         topic_uid = topic_uid or session.topic_uid
     else:
         sessions = await conv_repo.list_sessions_for_exercise_user(
-            user.username, exercise_id
+            user.id, exercise_id
         )
         if topic_uid:
             sessions = [session for session in sessions if session.topic_uid == topic_uid]
@@ -1212,7 +1211,7 @@ async def create_issue_report(
         topic_uid = _validate_ta_topic_uid(ex, topic_uid)
 
     report = await _issue_report_repo(request).create(
-        user_id=user.username,
+        user_id=user.id,
         exercise_id=exercise_id,
         conv_id=conv_id,
         topic_uid=topic_uid,
@@ -1297,13 +1296,13 @@ async def download_student_transcript(
     request: Request,
     user: User = Depends(require_auth),
 ) -> PlainTextResponse:
-    exercise = await _resolve_student_archive_target(request, exercise_id, user.username)
+    exercise = await _resolve_student_archive_target(request, exercise_id, user.id)
     conv_repo = _conv_repo(request)
     state_rows = await _user_state_repo(request).list_states_for_exercise(
-        user.username, exercise_id
+        user.id, exercise_id
     )
     parent = next((row for row in state_rows if row.topic_uid == ""), None)
-    sessions = await conv_repo.list_sessions_for_exercise_user(user.username, exercise_id)
+    sessions = await conv_repo.list_sessions_for_exercise_user(user.id, exercise_id)
     title = _display_title_for(exercise, parent)
     lines = [f"# {title}"]
     if title != exercise.title:
@@ -1364,8 +1363,8 @@ async def student_archive_exercise(
     request: Request,
     user: User = Depends(require_auth),
 ) -> None:
-    await _resolve_student_archive_target(request, exercise_id, user.username)
-    await _user_state_repo(request).archive_for_user(user.username, exercise_id)
+    await _resolve_student_archive_target(request, exercise_id, user.id)
+    await _user_state_repo(request).archive_for_user(user.id, exercise_id)
 
 
 @router.post("/{exercise_id}/student-unarchive", status_code=204)
@@ -1374,5 +1373,5 @@ async def student_unarchive_exercise(
     request: Request,
     user: User = Depends(require_auth),
 ) -> None:
-    await _resolve_student_archive_target(request, exercise_id, user.username)
-    await _user_state_repo(request).unarchive_for_user(user.username, exercise_id)
+    await _resolve_student_archive_target(request, exercise_id, user.id)
+    await _user_state_repo(request).unarchive_for_user(user.id, exercise_id)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from ..auth.middleware import require_role
@@ -169,21 +169,16 @@ async def get_summary(
             cache_read_tokens=cr or 0,
         )
 
-    # Map session.user_id (stored as the string username or numeric-id-as-text)
-    # to the numeric users.id, so the usage rows above can be looked up.
+    # sessions.user_id is now the numeric users.id (A1), matching llm_usage; map
+    # it back to the username for display (decision 1 keeps usernames in payloads).
     async with conn.execute("SELECT id, username FROM users") as cur:
         user_lookup_rows = await cur.fetchall()
-    numeric_id_for_session_key: dict[str, int] = {}
-    for uid, username in user_lookup_rows:
-        numeric_id_for_session_key[str(uid)] = uid
-        if username:
-            numeric_id_for_session_key[username] = uid
+    username_by_id: dict[int, str] = {uid: username for uid, username in user_lookup_rows}
 
     by_user: list[UserStat] = []
     for r in user_rows:
         session_key, total_sessions, total_messages, last_active = r
-        numeric_id = numeric_id_for_session_key.get(session_key)
-        bucket = usage_by_user_id.get(numeric_id) if numeric_id is not None else None
+        bucket = usage_by_user_id.get(session_key)
 
         input_tokens = bucket["input"] if bucket else 0
         output_tokens = bucket["output"] if bucket else 0
@@ -201,7 +196,7 @@ async def get_summary(
 
         by_user.append(
             UserStat(
-                user_id=session_key,
+                user_id=username_by_id.get(session_key) or str(session_key),
                 total_sessions=total_sessions,
                 total_messages=total_messages,
                 last_active=last_active,
@@ -413,12 +408,6 @@ async def get_hourly_active(
     return [HourlyStat(hour=h, unique_users=by_hour.get(h, 0)) for h in range(24)]
 
 
-async def _numeric_id_for_username(conn, username: str) -> int | None:
-    async with conn.execute("SELECT id FROM users WHERE username = ?", (username,)) as cur:
-        row = await cur.fetchone()
-    return row[0] if row else None
-
-
 @router.get("/user/{user_id}/tokens", response_model=list[ModelTokenStat])
 async def get_user_token_detail(
     user_id: str,
@@ -426,10 +415,7 @@ async def get_user_token_detail(
     _user: User = Depends(require_role("manager")),
 ) -> list[ModelTokenStat]:
     conn = request.app.state.repo._conn
-    username = await resolve_student_key(conn, user_id)
-    numeric_id = await _numeric_id_for_username(conn, username)
-    if numeric_id is None:
-        raise HTTPException(status_code=404, detail="User not found")
+    numeric_id = await resolve_student_key(conn, user_id)
     async with conn.execute(
         """SELECT model,
                   SUM(input_tokens), SUM(output_tokens),
@@ -456,42 +442,32 @@ async def get_user_detail(
 ) -> UserDetailResponse:
     conn = request.app.state.repo._conn
     response_user_id = str(user_id).strip()
-    username = await resolve_student_key(conn, user_id)
-    numeric_id = await _numeric_id_for_username(conn, username)
-    session_ids = [username]
-    if numeric_id is not None:
-        session_ids.append(str(numeric_id))
-    placeholders = ",".join("?" for _ in session_ids)
-
-    # Validate user exists
-    async with conn.execute("SELECT id FROM users WHERE username = ?", (username,)) as cur:
-        if await cur.fetchone() is None:
-            raise HTTPException(status_code=404, detail="User not found")
+    numeric_id = await resolve_student_key(conn, user_id)
 
     async with conn.execute(
-        f"""
+        """
         SELECT COUNT(DISTINCT s.conv_id),
                COUNT(m.id),
                MIN(s.created_at),
                MAX(m.ts)
         FROM sessions s
         LEFT JOIN messages m ON m.conv_id = s.conv_id
-        WHERE s.user_id IN ({placeholders})
+        WHERE s.user_id = ?
         """,
-        tuple(session_ids),
+        (numeric_id,),
     ) as cur:
         agg = await cur.fetchone()
 
     async with conn.execute(
-        f"""
+        """
         SELECT s.conv_id, s.kind, s.created_at, COUNT(m.id) AS message_count
         FROM sessions s
         LEFT JOIN messages m ON m.conv_id = s.conv_id
-        WHERE s.user_id IN ({placeholders})
+        WHERE s.user_id = ?
         GROUP BY s.conv_id
         ORDER BY s.created_at DESC
         """,
-        tuple(session_ids),
+        (numeric_id,),
     ) as cur:
         session_rows = await cur.fetchall()
 

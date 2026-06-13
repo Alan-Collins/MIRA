@@ -136,7 +136,7 @@ async def pipeline_status(
     current_user: User = Depends(require_auth),
 ) -> PipelineStatusResponse:
     repo = request.app.state.repo
-    is_running = await repo.get_user_running_pipeline(current_user.username)
+    is_running = await repo.get_user_running_pipeline(current_user.id)
     return PipelineStatusResponse(is_running=is_running)
 
 

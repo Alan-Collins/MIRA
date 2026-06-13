@@ -43,14 +43,21 @@ def _transcript_md(messages: list[tuple[str, str, str]]) -> str:
     return "\n".join(lines)
 
 
-async def build_user_zip(conn: aiosqlite.Connection, user_id: str) -> bytes:
+async def build_user_zip(
+    conn: aiosqlite.Connection, user_id: int, display_name: str | None = None
+) -> bytes:
+    """Export one user's data. ``user_id`` is the numeric users.id (storage key);
+    ``display_name`` (the username) names the top-level folder for readability."""
+    folder = display_name or str(user_id)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-        await _write_user_data(zf, conn, user_id, prefix=f"{user_id}/")
+        await _write_user_data(zf, conn, user_id, prefix=f"{folder}/")
     return buf.getvalue()
 
 
 async def build_all_users_zip(conn: aiosqlite.Connection) -> bytes:
+    async with conn.execute("SELECT id, username FROM users") as cur:
+        username_by_id = {row[0]: row[1] for row in await cur.fetchall()}
     async with conn.execute(
         "SELECT DISTINCT user_id FROM sessions WHERE user_id IS NOT NULL"
         " UNION SELECT DISTINCT user_id FROM session_summaries"
@@ -61,14 +68,15 @@ async def build_all_users_zip(conn: aiosqlite.Connection) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for uid in user_ids:
-            await _write_user_data(zf, conn, uid, prefix=f"{uid}/")
+            folder = username_by_id.get(uid, str(uid))
+            await _write_user_data(zf, conn, uid, prefix=f"{folder}/")
     return buf.getvalue()
 
 
 async def _write_user_data(
     zf: zipfile.ZipFile,
     conn: aiosqlite.Connection,
-    user_id: str,
+    user_id: int,
     prefix: str,
 ) -> None:
     # Custom exercises created for this user

@@ -24,7 +24,7 @@ async def export_me(
     current_user: User = Depends(require_auth),
 ) -> Response:
     conn = request.app.state.repo._conn
-    data = await build_user_zip(conn, current_user.username)
+    data = await build_user_zip(conn, current_user.id, current_user.username)
     filename = f"mira_export_{current_user.username}_{_today()}.zip"
     return Response(
         content=data,

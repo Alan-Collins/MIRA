@@ -633,6 +633,19 @@ class SqliteRepository:
         await self.set_conversation_title(conv_id, title)
         return True
 
+    async def count_visible_messages_for_user_exercise(
+        self, user_id: int, exercise_id: int
+    ) -> int:
+        """Count non-hidden messages across this user's sessions for an exercise."""
+        async with self._conn.execute(
+            "SELECT COUNT(*) FROM messages m"
+            " JOIN sessions s ON m.conv_id = s.conv_id"
+            " WHERE s.user_id = ? AND s.exercise_id = ? AND m.hidden = 0",
+            (user_id, exercise_id),
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row else 0
+
     async def get_code_snapshot_for_exercise(
         self, user_id: str, exercise_id: int
     ) -> tuple[str, str] | None:

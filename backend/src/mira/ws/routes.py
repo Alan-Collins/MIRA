@@ -8,6 +8,7 @@ import logging
 from anthropic import APIError
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from ..auth.models import UserRef
 from ..auth.tokens import decode_access_token
 from ..config import get_settings
 from ..tasks import spawn
@@ -52,6 +53,7 @@ async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
         await ws.close(code=4001)
         return
     await ws.accept()
+    user_ref = UserRef.from_user(user)
     handler = ws.app.state.ws_handler
     conns = ws.app.state.conn_manager
 
@@ -82,7 +84,7 @@ async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
             # Per-frame error isolation: a transient LLM/API failure (or any
             # bug in one frame's handling) must not tear down the socket.
             try:
-                conv_id = await handler.dispatch(ws, raw, user_id=user.username, numeric_user_id=user.id)
+                conv_id = await handler.dispatch(ws, raw, user=user_ref)
             except WebSocketDisconnect:
                 raise
             except APIError:
@@ -109,8 +111,5 @@ async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
         summarizer = ws.app.state.summarizer
         for conv_id in joined:
             spawn(
-                handler._chat.maybe_run_pipeline(
-                    conv_id, user.username, summarizer,
-                    numeric_user_id=user.id,
-                )
+                handler._chat.maybe_run_pipeline(conv_id, user.id, summarizer)
             )
