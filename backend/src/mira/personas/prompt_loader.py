@@ -35,6 +35,8 @@ class PromptLoader:
             key = m.group(1)
             if key not in ctx:
                 raise KeyError(f"missing placeholder {key!r} in prompt {name!r}")
-            return ctx[key]
+            # Callers may pass non-str context (e.g. a numeric user_id); the
+            # substituted value must be a string for re.sub.
+            return str(ctx[key])
 
         return _PLACEHOLDER_RE.sub(_sub, template)

@@ -175,7 +175,7 @@ async def test_manager_profile_service_propagates_numeric_user_id_to_llm() -> No
         prompt_loader=PromptLoader(PROMPTS_DIR),
     )
 
-    await service.update_student_profile(user_id="alice", insight=insight, numeric_user_id=99)
+    await service.update_student_profile(user_id=99, insight=insight)
 
     assert llm.kwargs is not None
     assert llm.kwargs.get("user_id") == 99
@@ -209,7 +209,7 @@ async def test_manager_profile_service_emits_session_kind_in_label() -> None:
     assert llm.kwargs.get("label") == "manager_profile:student"
 
 
-async def test_manager_profile_service_omits_user_id_when_not_provided() -> None:
+async def test_manager_profile_service_passes_numeric_user_id_to_llm() -> None:
     response = {
         "profile_json": {
             "student": {"user_id": "alice", "username": "alice", "preferred_name": None},
@@ -230,7 +230,7 @@ async def test_manager_profile_service_omits_user_id_when_not_provided() -> None
         prompt_loader=PromptLoader(PROMPTS_DIR),
     )
 
-    await service.update_student_profile(user_id="alice", insight=insight)
+    await service.update_student_profile(user_id=5, insight=insight)
 
     assert llm.kwargs is not None
-    assert llm.kwargs.get("user_id") is None
+    assert llm.kwargs.get("user_id") == 5
