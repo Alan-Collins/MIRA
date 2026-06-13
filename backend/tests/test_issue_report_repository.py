@@ -57,7 +57,7 @@ async def test_create_list_and_mark_issue_report_read_unread(
     reports = await issue_repo.list_reports()
     assert [report.id for report in reports] == [created.id]
     assert reports[0].exercise_title == "Pair Drill"
-    assert reports[0].username == 1
+    assert reports[0].username == "alice"
     assert await issue_repo.count_unread() == 1
 
     read = await issue_repo.set_read(created.id, read=True)
