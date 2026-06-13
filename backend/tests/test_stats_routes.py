@@ -39,7 +39,7 @@ def _seed_data(client: TestClient, token: str) -> dict:
     loop = asyncio.new_event_loop()
     user = loop.run_until_complete(_setup())
     loop.close()
-    return {"user_id": user.id}
+    return {"user_id": user.id, "username": user.username}
 
 
 # ---------------------------------------------------------------------------
@@ -85,8 +85,8 @@ def test_summary_returns_correct_aggregates(client: TestClient):
 
     # by_user: alice should appear
     by_user = {row["user_id"]: row for row in data["by_user"]}
-    assert str(ids["user_id"]) in by_user
-    alice = by_user[str(ids["user_id"])]
+    assert ids["username"] in by_user
+    alice = by_user[ids["username"]]
     assert alice["total_sessions"] == 3
     assert alice["total_messages"] == 4  # 2 + 1 + 1
     assert alice["input_tokens"] == 0
@@ -178,7 +178,7 @@ def test_summary_includes_token_counts(client: TestClient):
     data = resp.json()
 
     by_user = {row["user_id"]: row for row in data["by_user"]}
-    alice = by_user[str(user_id)]
+    alice = by_user[ids["username"]]
     assert alice["input_tokens"] == 1500
     assert alice["output_tokens"] == 500
     assert alice["cache_read_tokens"] == 200
@@ -273,7 +273,7 @@ def test_summary_includes_effective_input_and_spend(client: TestClient):
     data = resp.json()
 
     by_user = {row["user_id"]: row for row in data["by_user"]}
-    alice = by_user[str(user_id)]
+    alice = by_user[ids["username"]]
 
     # Effective input: 1000 + 2000*0.10 + 400*1.25 = 1000 + 200 + 500 = 1700
     assert alice["effective_input_tokens"] == 1700
@@ -294,7 +294,7 @@ def test_summary_zero_tokens_has_zero_spend_and_zero_rate(client: TestClient):
     ids = _seed_data(client, token)
     resp = client.get("/manager/stats/summary", headers={"Authorization": f"Bearer {token}"})
     by_user = {row["user_id"]: row for row in resp.json()["by_user"]}
-    alice = by_user[str(ids["user_id"])]
+    alice = by_user[ids["username"]]
     assert alice["effective_input_tokens"] == 0
     assert alice["estimated_spend_usd"] == 0.0
     assert alice["cache_hit_rate"] == 0.0
@@ -334,7 +334,7 @@ def test_summary_spend_combines_sonnet_and_haiku_correctly(client: TestClient):
 
     resp = client.get("/manager/stats/summary", headers={"Authorization": f"Bearer {token}"})
     by_user = {row["user_id"]: row for row in resp.json()["by_user"]}
-    alice = by_user[str(user_id)]
+    alice = by_user[ids["username"]]
     assert alice["estimated_spend_usd"] == pytest.approx(3.00 + 5.00)
 
 
