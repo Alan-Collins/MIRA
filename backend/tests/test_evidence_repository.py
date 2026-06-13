@@ -8,12 +8,14 @@ from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.exercise_repository import ExerciseRepository
 from mira.storage.sqlite import SqliteRepository
+from .conftest import seed_users
 
 
 @pytest.fixture
 async def sqlite_repo(tmp_path: Path):
     repo = SqliteRepository(tmp_path / "test.sqlite")
     await repo.connect()
+    await seed_users(repo._conn, (1, "alice"))
     try:
         yield repo
     finally:
@@ -44,7 +46,7 @@ async def test_evidence_events_are_append_only(
 
     first = await evidence_repo.append_event(
         event_uid="ev-1",
-        user_id="alice",
+        user_id=1,
         course_run_id=run.id,
         objective_id=objective.id,
         exercise_id=None,
@@ -59,7 +61,7 @@ async def test_evidence_events_are_append_only(
     )
     second = await evidence_repo.append_event(
         event_uid="ev-2",
-        user_id="alice",
+        user_id=1,
         course_run_id=run.id,
         objective_id=objective.id,
         exercise_id=None,
@@ -73,7 +75,7 @@ async def test_evidence_events_are_append_only(
         source_json={"turn": 5},
     )
 
-    events = await evidence_repo.list_events(user_id="alice", objective_id=objective.id)
+    events = await evidence_repo.list_events(user_id=1, objective_id=objective.id)
 
     assert [event.event_uid for event in events] == ["ev-1", "ev-2"]
     assert first.id != second.id
@@ -93,7 +95,7 @@ async def test_list_events_filters_by_exercise_id(
     for uid, exercise_id in (("ev-a", first.id), ("ev-b", second.id), ("ev-c", first.id)):
         await evidence_repo.append_event(
             event_uid=uid,
-            user_id="alice",
+            user_id=1,
             course_run_id=run.id,
             objective_id=None,
             exercise_id=exercise_id,
@@ -106,7 +108,7 @@ async def test_list_events_filters_by_exercise_id(
             confidence="low",
         )
 
-    events = await evidence_repo.list_events(user_id="alice", exercise_id=first.id)
+    events = await evidence_repo.list_events(user_id=1, exercise_id=first.id)
     assert [event.event_uid for event in events] == ["ev-a", "ev-c"]
 
 
@@ -123,7 +125,7 @@ async def test_student_objective_state_upsert_and_read(
     )
     event = await evidence_repo.append_event(
         event_uid="ev-state",
-        user_id="alice",
+        user_id=1,
         course_run_id=run.id,
         objective_id=objective.id,
         exercise_id=None,
@@ -137,7 +139,7 @@ async def test_student_objective_state_upsert_and_read(
     )
 
     await evidence_repo.upsert_objective_state(
-        user_id="alice",
+        user_id=1,
         course_run_id=run.id,
         objective_id=objective.id,
         current_status="partial",
@@ -145,7 +147,7 @@ async def test_student_objective_state_upsert_and_read(
         latest_evidence_event_id=event.id,
     )
     await evidence_repo.upsert_objective_state(
-        user_id="alice",
+        user_id=1,
         course_run_id=run.id,
         objective_id=objective.id,
         current_status="mastered",
@@ -155,7 +157,7 @@ async def test_student_objective_state_upsert_and_read(
     )
 
     state = await evidence_repo.get_objective_state(
-        user_id="alice",
+        user_id=1,
         course_run_id=run.id,
         objective_id=objective.id,
     )
@@ -177,7 +179,7 @@ async def test_hidden_test_run_persistence(
         run_uid="htr-1",
         conv_id="conv-1",
         exercise_id=exercise.id,
-        user_id="alice",
+        user_id=1,
         code_snapshot="print(add(1, 2))",
         test_code="assert add(1, 2) == 3",
         stdout="ok",
@@ -190,7 +192,7 @@ async def test_hidden_test_run_persistence(
 
     assert fetched is not None
     assert fetched.run_uid == "htr-1"
-    assert fetched.user_id == "alice"
+    assert fetched.user_id == 1
     assert fetched.stdout == "ok"
 
 
@@ -205,7 +207,7 @@ async def test_list_hidden_test_runs_for_conversation(
         run_uid="htr-1",
         conv_id="conv-1",
         exercise_id=exercise.id,
-        user_id="alice",
+        user_id=1,
         code_snapshot="print('first')",
         test_code="assert True",
         stdout="",
@@ -217,7 +219,7 @@ async def test_list_hidden_test_runs_for_conversation(
         run_uid="htr-2",
         conv_id="conv-2",
         exercise_id=exercise.id,
-        user_id="alice",
+        user_id=1,
         code_snapshot="print('other')",
         test_code="assert True",
         stdout="",
@@ -229,7 +231,7 @@ async def test_list_hidden_test_runs_for_conversation(
         run_uid="htr-3",
         conv_id="conv-1",
         exercise_id=exercise.id,
-        user_id="alice",
+        user_id=1,
         code_snapshot="print('second')",
         test_code="assert False",
         stdout="",

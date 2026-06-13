@@ -6,12 +6,14 @@ import pytest
 
 from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 from mira.storage.sqlite import SqliteRepository
+from .conftest import seed_users
 
 
 @pytest.fixture
 async def sqlite_repo(tmp_path: Path):
     repo = SqliteRepository(tmp_path / "test.sqlite")
     await repo.connect()
+    await seed_users(repo._conn, (1, "alice"))
     try:
         yield repo
     finally:
@@ -30,7 +32,7 @@ async def test_pipeline_audit_logs_persist_debug_fields(repo: PipelineAuditRepos
         entity_type="session",
         entity_id="conv-1",
         conv_id="conv-1",
-        user_id="alice",
+        user_id=1,
         model="claude-sonnet",
         label="session summary",
         rendered_prompt="Summarize this.",

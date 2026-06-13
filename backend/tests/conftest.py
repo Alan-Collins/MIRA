@@ -15,6 +15,21 @@ from fastapi.testclient import TestClient
 TEST_ADMIN_PASSWORD = "StrongAdminPass1"
 
 
+async def seed_users(conn, *users: tuple[int, str], role: str = "user") -> None:
+    """Insert (id, username) rows so A1's user_id foreign keys are satisfiable.
+
+    Used by repo/route unit tests that key sessions/evidence/state by users.id.
+    """
+    now = datetime.now(timezone.utc).isoformat()
+    for uid, username in users:
+        await conn.execute(
+            "INSERT OR IGNORE INTO users (id, username, hashed_password, role, created_at)"
+            " VALUES (?, ?, 'x', ?, ?)",
+            (uid, username, role, now),
+        )
+    await conn.commit()
+
+
 def _docker_available() -> bool:
     try:
         import docker

@@ -13,12 +13,14 @@ from mira.storage.manager_analytics_repository import (
     ManagerConcernFlagInput,
 )
 from mira.storage.sqlite import SqliteRepository
+from .conftest import seed_users
 
 
 @pytest.fixture
 async def sqlite_repo(tmp_path: Path):
     repo = SqliteRepository(tmp_path / "test.sqlite")
     await repo.connect()
+    await seed_users(repo._conn, (1, "alice"), (2, "bob"))
     try:
         yield repo
     finally:
@@ -40,7 +42,7 @@ async def _insert_session(
     *,
     conv_id: str,
     kind: str = "student",
-    user_id: str = "alice",
+    user_id: str = 1,
     exercise_id: int | None = None,
 ) -> None:
     await db.execute(
@@ -88,7 +90,7 @@ async def test_upsert_session_insight_creates_and_updates_one_row_per_conv_id(
 
     await repo.upsert_session_insight(
         conv_id="conv-1",
-        user_id="alice",
+        user_id=1,
         session_kind="student",
         exercise_id=7,
         summary_text="Initial summary",
@@ -118,7 +120,7 @@ async def test_upsert_session_insight_creates_and_updates_one_row_per_conv_id(
     created = await repo.get_session_insight("conv-1")
     assert created is not None
     assert created.conv_id == "conv-1"
-    assert created.user_id == "alice"
+    assert created.user_id == 1
     assert created.session_kind == "student"
     assert created.exercise_id == 7
     assert created.summary_text == "Initial summary"
@@ -135,7 +137,7 @@ async def test_upsert_session_insight_creates_and_updates_one_row_per_conv_id(
 
     await repo.upsert_session_insight(
         conv_id="conv-1",
-        user_id="alice",
+        user_id=1,
         session_kind="student",
         exercise_id=7,
         summary_text="Updated summary",
@@ -170,7 +172,7 @@ async def test_apply_concern_events_preserves_history_and_reduces_without_deleti
     await _insert_session(db, conv_id="conv-reduced", exercise_id=1)
 
     await repo.apply_concern_events(
-        user_id="alice",
+        user_id=1,
         conv_id="conv-open",
         exercise_id=1,
         events=[
@@ -185,7 +187,7 @@ async def test_apply_concern_events_preserves_history_and_reduces_without_deleti
         ],
     )
     await repo.apply_concern_events(
-        user_id="alice",
+        user_id=1,
         conv_id="conv-reduced",
         exercise_id=1,
         events=[
@@ -219,7 +221,7 @@ async def test_replace_concern_flags_removes_stale_rows_and_preserves_new_values
         "conv-2",
         [
             ManagerConcernFlagInput(
-                user_id="alice",
+                user_id=1,
                 conv_id="conv-2",
                 exercise_id=12,
                 category="stress",
@@ -228,7 +230,7 @@ async def test_replace_concern_flags_removes_stale_rows_and_preserves_new_values
                 evidence_excerpt="I can't keep up with this pace.\nPlease slow down.",
             ),
             ManagerConcernFlagInput(
-                user_id="alice",
+                user_id=1,
                 conv_id="conv-2",
                 exercise_id=12,
                 category="repetition",
@@ -244,7 +246,7 @@ async def test_replace_concern_flags_removes_stale_rows_and_preserves_new_values
 
     replacement = [
         ManagerConcernFlagInput(
-            user_id="alice",
+            user_id=1,
             conv_id="conv-2",
             exercise_id=12,
             category="self_doubt",
@@ -274,7 +276,7 @@ async def test_replace_concern_flags_rejects_mismatched_conv_id(
             "conv-3",
             [
                 ManagerConcernFlagInput(
-                    user_id="alice",
+                    user_id=1,
                     conv_id="different-conv",
                     exercise_id=None,
                     category="other",
@@ -290,11 +292,11 @@ async def test_list_methods_return_persisted_records_with_parsed_json(
     db, repo: ManagerAnalyticsRepository
 ) -> None:
     await _insert_session(db, conv_id="conv-a", exercise_id=1)
-    await _insert_session(db, conv_id="conv-b", exercise_id=2, user_id="bob")
+    await _insert_session(db, conv_id="conv-b", exercise_id=2, user_id=2)
 
     await repo.upsert_session_insight(
         conv_id="conv-a",
-        user_id="alice",
+        user_id=1,
         session_kind="student",
         exercise_id=1,
         summary_text="A summary",
@@ -306,7 +308,7 @@ async def test_list_methods_return_persisted_records_with_parsed_json(
     )
     await repo.upsert_session_insight(
         conv_id="conv-b",
-        user_id="bob",
+        user_id=2,
         session_kind="mentor_standalone",
         exercise_id=2,
         summary_text="B summary",
@@ -320,7 +322,7 @@ async def test_list_methods_return_persisted_records_with_parsed_json(
         "conv-b",
         [
             ManagerConcernFlagInput(
-                user_id="bob",
+                user_id=2,
                 conv_id="conv-b",
                 exercise_id=2,
                 category="other",

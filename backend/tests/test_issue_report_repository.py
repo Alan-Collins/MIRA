@@ -10,12 +10,14 @@ import pytest
 from mira.storage.exercise_repository import ExerciseRepository
 from mira.storage.issue_report_repository import IssueReportRepository
 from mira.storage.sqlite import SqliteRepository
+from .conftest import seed_users
 
 
 @pytest.fixture
 async def sqlite_repo(tmp_path: Path):
     repo = SqliteRepository(tmp_path / "issue_reports.sqlite")
     await repo.connect()
+    await seed_users(repo._conn, (1, "alice"))
     try:
         yield repo
     finally:
@@ -38,11 +40,11 @@ async def test_create_list_and_mark_issue_report_read_unread(
     issue_repo: IssueReportRepository,
 ):
     ex = await exercise_repo.create(kind="pair_coding", title="Pair Drill")
-    await sqlite_repo.ensure_session("pair-report-1", "pair_coder", user_id="alice")
+    await sqlite_repo.ensure_session("pair-report-1", "pair_coder", user_id=1)
     await sqlite_repo.set_session_exercise("pair-report-1", ex.id)
 
     created = await issue_repo.create(
-        user_id="alice",
+        user_id=1,
         exercise_id=ex.id,
         conv_id="pair-report-1",
         topic_uid=None,
@@ -55,7 +57,7 @@ async def test_create_list_and_mark_issue_report_read_unread(
     reports = await issue_repo.list_reports()
     assert [report.id for report in reports] == [created.id]
     assert reports[0].exercise_title == "Pair Drill"
-    assert reports[0].username == "alice"
+    assert reports[0].username == 1
     assert await issue_repo.count_unread() == 1
 
     read = await issue_repo.set_read(created.id, read=True)
@@ -90,6 +92,7 @@ async def test_connect_adds_issue_reports_to_post_usage_migration_db(tmp_path: P
 
     repo = SqliteRepository(db_path)
     await repo.connect()
+    await seed_users(repo._conn, (1, "alice"))
     try:
         async with repo._conn.execute("PRAGMA table_info(issue_reports)") as cur:
             columns = {row[1] for row in await cur.fetchall()}
