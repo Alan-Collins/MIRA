@@ -33,6 +33,13 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+from .conftest import app_uid
+
+
+def _uid(client, username):
+    return _run(app_uid(client, username))
+
+
 def _create_pair(client: TestClient, title: str = "Pair Drill") -> int:
     ex = _run(client.app.state.exercise_repo.create(kind="pair_coding", title=title))
     return ex.id
@@ -61,7 +68,7 @@ def test_share_with_mentor_inserts_pending_row(client: TestClient):
     )
 
     assert resp.status_code == 204
-    pending = _run(client.app.state.shared_exercise_repo.list_pending_for_user("regular"))
+    pending = _run(client.app.state.shared_exercise_repo.list_pending_for_user(_uid(client, "regular")))
     assert len(pending) == 1
     assert pending[0].exercise_id == ex_id
     assert pending[0].conv_id == "pair-1"
@@ -87,8 +94,8 @@ def test_share_with_mentor_rejects_other_users_custom_exercise(client: TestClien
         client.app.state.exercise_repo.create_user_exercise(
             kind="pair_coding",
             title="Alice custom",
-            created_by_user_id="alice",
-            target_user_id="alice",
+            created_by_user_id=_uid(client, "alice"),
+            target_user_id=_uid(client, "alice"),
         )
     )
 
@@ -106,11 +113,11 @@ def test_pending_shares_returns_only_unconsumed_for_calling_user(client: TestCli
     _user_token(client, username="bob")
     ex_id = _create_pair(client)
     repo = client.app.state.shared_exercise_repo
-    _run(repo.record_share(user_id="alice", exercise_id=ex_id, topic_uid=None, conv_id=None))
+    _run(repo.record_share(user_id=_uid(client, "alice"), exercise_id=ex_id, topic_uid=None, conv_id=None))
     bob_share = _run(
-        repo.record_share(user_id="bob", exercise_id=ex_id, topic_uid=None, conv_id=None)
+        repo.record_share(user_id=_uid(client, "bob"), exercise_id=ex_id, topic_uid=None, conv_id=None)
     )
-    _run(repo.consume_pending_for_user("bob", "mentor-standalone-bob"))
+    _run(repo.consume_pending_for_user(_uid(client, "bob"), "mentor-standalone-bob"))
 
     resp = client.get(
         "/mentor/pending-shares",
@@ -129,11 +136,11 @@ def test_start_shared_discussion_creates_mentor_session_and_hidden_markers(clien
     ex_id = _create_pair(client, title="Original Pair")
     _run(
         client.app.state.user_exercise_state_repo.set_student_state(
-            "regular", ex_id, display_title="Renamed Pair"
+            _uid(client, "regular"), ex_id, display_title="Renamed Pair"
         )
     )
     repo = client.app.state.shared_exercise_repo
-    _run(repo.record_share(user_id="regular", exercise_id=ex_id, topic_uid=None, conv_id="pair-1"))
+    _run(repo.record_share(user_id=_uid(client, "regular"), exercise_id=ex_id, topic_uid=None, conv_id="pair-1"))
 
     resp = client.post(
         "/mentor/start-shared-discussion",
@@ -144,15 +151,15 @@ def test_start_shared_discussion_creates_mentor_session_and_hidden_markers(clien
     conv_id = resp.json()["conv_id"]
     session = _run(client.app.state.conv_repo.get_session(conv_id))
     assert session.kind == "mentor_standalone"
-    assert session.user_id == "regular"
-    conversations = _run(client.app.state.conv_repo.list_conversations("mentor_standalone", "regular"))
+    assert session.user_id == _uid(client, "regular")
+    conversations = _run(client.app.state.conv_repo.list_conversations("mentor_standalone", _uid(client, "regular")))
     assert conversations[0].title == "Discussing Renamed Pair"
     messages = _run(client.app.state.conv_repo.list_messages(conv_id))
     assert len(messages) == 1
     assert messages[0].hidden is True
     assert "[SHARED EXERCISE]" in messages[0].content
     assert "Related conversation: pair-1" in messages[0].content
-    assert _run(repo.list_pending_for_user("regular")) == []
+    assert _run(repo.list_pending_for_user(_uid(client, "regular"))) == []
 
 
 def test_shared_marker_omits_optional_topic_and_related_lines(client: TestClient):
@@ -160,7 +167,7 @@ def test_shared_marker_omits_optional_topic_and_related_lines(client: TestClient
     ex_id = _create_pair(client)
     _run(
         client.app.state.shared_exercise_repo.record_share(
-            user_id="regular", exercise_id=ex_id, topic_uid=None, conv_id=None
+            user_id=_uid(client, "regular"), exercise_id=ex_id, topic_uid=None, conv_id=None
         )
     )
 

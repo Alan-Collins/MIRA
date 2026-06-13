@@ -1137,6 +1137,8 @@ def test_counts_user_scoped_exercise_excluded_for_other_user(client: TestClient)
         from mira.storage.sqlite import SqliteRepository
         repo = SqliteRepository(db_path)
         await repo.connect()
+        from .conftest import seed_users
+        await seed_users(repo._conn, (900, "ex-manager"), (901, "ex-other"))
         ex_repo = ExerciseRepository(repo._conn)
         await ex_repo.create_user_exercise(
             kind="ta_office_hours",
@@ -1149,8 +1151,8 @@ def test_counts_user_scoped_exercise_excluded_for_other_user(client: TestClient)
             starter_code=None,
             starter_code_language=None,
             persona_names=None,
-            created_by_user_id="manager",
-            target_user_id="other_user",
+            created_by_user_id=900,
+            target_user_id=901,
         )
         await repo.close()
 
