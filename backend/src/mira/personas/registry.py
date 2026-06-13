@@ -1,6 +1,8 @@
-"""Maps conv_id prefix → Persona."""
+"""Maps conv_id prefix → Persona (prompt template) and → PersonaHandler (turn flow)."""
 
 from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 from .base import Persona
 from .broken_code import build_broken_code_persona
@@ -9,14 +11,26 @@ from .pair_coder import build_pair_coder_persona
 from .student import build_student_persona
 from .mentor import build_mentor_persona, build_mentor_standalone_persona
 
+if TYPE_CHECKING:
+    from ..orchestration.handlers import PersonaHandler
+
 
 class PersonaRegistry:
-    def __init__(self, by_kind: dict[str, Persona]) -> None:
+    def __init__(
+        self,
+        by_kind: dict[str, Persona],
+        handlers: "dict[str, PersonaHandler] | None" = None,
+    ) -> None:
         self._by_kind = dict(by_kind)
+        self._handlers: dict[str, Any] = dict(handlers or {})
 
     def resolve(self, conv_id: str) -> Persona:
         kind = kind_for_conv_id(conv_id)
         return self._by_kind[kind]
+
+    def resolve_handler(self, conv_id: str) -> "PersonaHandler":
+        kind = kind_for_conv_id(conv_id)
+        return self._handlers[kind]
 
 
 def kind_for_conv_id(conv_id: str) -> str:
@@ -36,6 +50,10 @@ def kind_for_conv_id(conv_id: str) -> str:
 
 
 def build_default_registry() -> PersonaRegistry:
+    # Imported lazily: handlers live in the orchestration package, which imports
+    # this module — keep the dependency one-directional at import time.
+    from ..orchestration.handlers import build_persona_handlers
+
     return PersonaRegistry(
         {
             "student": build_student_persona(),
@@ -44,5 +62,6 @@ def build_default_registry() -> PersonaRegistry:
             "manager_assistant": build_manager_assistant_persona(),
             "pair_coder": build_pair_coder_persona("driver"),
             "broken_code": build_broken_code_persona(),
-        }
+        },
+        handlers=build_persona_handlers(),
     )

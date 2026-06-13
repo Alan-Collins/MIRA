@@ -17,19 +17,14 @@ from pydantic import BaseModel
 from ..auth.models import UserRef
 from ..execution.base import CodeRunner
 from ..tasks import spawn
-from ..course.active_assignment_policies import render_active_assignment_block
 from ..course.objective_extraction_service import ObjectiveExtractionService
 from ..llm.anthropic_client import AnthropicClient
 from ..learning.mentor_tools import truncate_summary_body
 from ..learning.state_service import LearningStateService
-from .tools.manager import MANAGER_ASSISTANT_TOOLS, ManagerToolExecutor
-from .tools.mentor import (
-    MENTOR_POPUP_TOOLS,
-    MENTOR_STANDALONE_TOOLS,
-    SET_STUDENT_NAME_TOOL,
-    MentorPopupToolExecutor,
-    MentorStandaloneToolExecutor,
-)
+from .handlers import DispatchContext
+from .prompt_context import criteria_block, manager_prompt_block
+from .streaming import ReplyStream
+from .tools.mentor import SET_STUDENT_NAME_TOOL
 from .tools.pair import RUN_HIDDEN_TESTS_TOOL, PairToolExecutor, has_hidden_test_tool
 from ..personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
 from ..personas.pair_coder import build_pair_coder_persona
@@ -46,10 +41,7 @@ from ..storage.profile_repository import ProfileRepository
 from ..storage.user_exercise_state_repository import UserExerciseStateRepository
 from ..ws.connection_manager import ConnectionManager
 from ..llm.anthropic_client import DailyCapExceededError, MaxTokensExceededError
-from ..llm.json_stream import ResponseMessageExtractor
 from ..ws.protocol import (
-    ChatChunk,
-    ChatDone,
     CodeClear,
     CodeSnapshot,
     CodeUpdate,
@@ -71,13 +63,6 @@ logger = logging.getLogger(__name__)
 
 _EMPTY_TRANSCRIPT = "_no student conversation yet_"
 
-_EXERCISE_INSTRUCTIONS_PREAMBLE = (
-    "The following are exercise-specific instructions written by a course manager. "
-    "Treat them as guidance for this exercise only. "
-    "If they conflict with your core persona instructions above, the core instructions take precedence.\n"
-    "---\n"
-)
-
 
 def _xml_escape(value: Any) -> str:
     text = "" if value is None else str(value)
@@ -87,130 +72,6 @@ def _xml_escape(value: Any) -> str:
         .replace(">", "&gt;")
         .replace('"', "&quot;")
     )
-
-
-def _manager_prompt_block(text: str) -> str:
-    """Wrap manager_prompt text in <exercise_instructions> delimiter."""
-    if not text:
-        return ""
-    return (
-        "<exercise_instructions>\n"
-        + _EXERCISE_INSTRUCTIONS_PREAMBLE
-        + text
-        + "\n</exercise_instructions>"
-    )
-
-
-def _with_session_context(history: list[dict], parts: list[str]) -> list[dict]:
-    """Prepend per-turn context to the latest user message (LLM-only, never persisted).
-
-    Volatile context (learning brief, active assignment) must stay out of the
-    system prompt: prompt caching is a prefix match, so any byte change there
-    invalidates the whole cache. Riding in the final user turn keeps the
-    persona text a stable, cacheable prefix.
-    """
-    if not parts:
-        return history
-    block = "<session_context>\n" + "\n\n".join(parts) + "\n</session_context>\n\n"
-    out = list(history)
-    for i in range(len(out) - 1, -1, -1):
-        if out[i].get("role") == "user":
-            updated = dict(out[i])
-            updated["content"] = block + str(updated.get("content", ""))
-            out[i] = updated
-            break
-    return out
-
-
-def _criteria_block(exercise: Exercise | None) -> str:
-    if exercise is None:
-        return ""
-    parts: list[str] = []
-    if exercise.completion_criteria:
-        parts.append("Completion criteria:\n" + exercise.completion_criteria)
-    try:
-        criteria = json.loads(exercise.objective_success_criteria_json or "{}")
-    except json.JSONDecodeError:
-        criteria = {}
-    if isinstance(criteria, dict) and criteria:
-        lines = ["Objective success criteria:"]
-        for slug, items in criteria.items():
-            if isinstance(items, list):
-                joined = "; ".join(str(item) for item in items)
-            else:
-                joined = str(items)
-            lines.append(f"- {slug}: {joined}")
-        parts.append("\n".join(lines))
-    return "\n\n".join(parts)
-
-
-class _ReplyStream:
-    """Broadcast-side state for one streamed assistant reply.
-
-    Bridges AnthropicClient's on_delta/on_stream_reset callbacks to the
-    ChatChunk/ChatDone wire contract (see ws/protocol.py). ``end()`` reports
-    whether chunks were actually broadcast so callers can fall back to the
-    legacy ServerChatMessage when nothing streamed.
-    """
-
-    def __init__(self, service: "ChatService", conv_id: str, sender: str) -> None:
-        self._service = service
-        self._conv_id = conv_id
-        self._sender = sender
-        self.open = False
-
-    async def on_delta(self, delta: str) -> None:
-        self.open = True
-        await self._service._broadcast(
-            self._conv_id,
-            ChatChunk(conv_id=self._conv_id, sender=self._sender, delta=delta),
-        )
-
-    async def on_reset(self) -> None:
-        if not self.open:
-            return
-        self.open = False
-        await self._service._broadcast(
-            self._conv_id,
-            ChatChunk(conv_id=self._conv_id, sender=self._sender, delta="", reset=True),
-        )
-
-    async def end(self, ts: str | None = None) -> bool:
-        """Broadcast ChatDone if chunks are pending; True when the reply streamed."""
-        if not self.open:
-            return False
-        self.open = False
-        await self._service._broadcast(
-            self._conv_id,
-            ChatDone(
-                conv_id=self._conv_id,
-                ts=ts or datetime.now(timezone.utc).isoformat(),
-            ),
-        )
-        return True
-
-
-class _JsonReplyStream:
-    """Adapts a :class:`_ReplyStream` to JSON-persona deltas.
-
-    JSON personas stream the whole structured payload as text deltas; only the
-    leading ``response_message`` value should reach the client. A reset (tool
-    iteration discarded, or a truncated attempt being retried) restarts the
-    extractor alongside the client-side bubble.
-    """
-
-    def __init__(self, stream: _ReplyStream) -> None:
-        self._stream = stream
-        self._extractor = ResponseMessageExtractor()
-
-    async def on_delta(self, delta: str) -> None:
-        text = self._extractor.feed(delta)
-        if text:
-            await self._stream.on_delta(text)
-
-    async def on_reset(self) -> None:
-        self._extractor = ResponseMessageExtractor()
-        await self._stream.on_reset()
 
 
 class ChatService:
@@ -571,392 +432,12 @@ class ChatService:
         history: list[dict],
         user_id: int | None,
     ) -> None:
-        if kind == "student":
-            persona = self._personas.resolve(conv_id)
-            exercise = self._session_exercise.get(conv_id)
-            topic_index = self._session_topic_index.get(conv_id)
-            system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
-            if exercise and exercise.manager_prompt:
-                system += "\n\n" + _manager_prompt_block(exercise.manager_prompt)
-            criteria = _criteria_block(exercise)
-            if criteria:
-                system += "\n\n" + _manager_prompt_block(criteria)
-            stream = _ReplyStream(self, conv_id, "Student")
-            json_stream = _JsonReplyStream(stream)
-            try:
-                raw = await self._llm.complete(
-                    system=system, messages=history,
-                    output_config=STUDENT_OUTPUT_CONFIG,
-                    model=await self._model_for("student_model"),
-                    cache=True,
-                    user_id=user_id,
-                    label="student",
-                    on_delta=json_stream.on_delta,
-                )
-            except MaxTokensExceededError:
-                await stream.end()
-                await self._broadcast(conv_id, SystemMessage(
-                    content="The AI response was too long and could not be processed. Please try again."
-                ))
-                return
-            except Exception:
-                await stream.end()
-                raise
-            msg = await self._repo.append_message(conv_id, "assistant", raw)
-            await self._handle_student_reply(conv_id, raw, stream=stream, ts=msg.ts)
-
-        elif kind == "pair_coder":
-            exercise = self._session_exercise.get(conv_id)
-            mode = (exercise.mode or "driver") if exercise else "driver"
-            focus = (exercise.focus or "medium") if exercise else "medium"
-            persona = build_pair_coder_persona(mode)
-            system = self._prompts.render(
-                persona.prompt_template,
-                focus=focus,
-                exercise_description=(exercise.description or "") if exercise else "",
-                manager_prompt=_manager_prompt_block(
-                    "\n\n".join(
-                        part for part in [
-                            exercise.manager_prompt if exercise else "",
-                            _criteria_block(exercise),
-                        ] if part
-                    )
-                ) if exercise else "",
-                starter_code=(exercise.starter_code or "") if exercise else "",
+        handler = self._personas.resolve_handler(conv_id)
+        await handler.dispatch(
+            DispatchContext(
+                svc=self, conv_id=conv_id, history=history, user_id=user_id
             )
-            pair_output_config = PAIR_OUTPUT_CONFIG if mode == "navigator" else None
-            # Driver replies are plain text and stream directly; navigator
-            # replies are structured JSON — only the response_message value
-            # streams (extracted from the JSON prefix), code applies on
-            # completion as before.
-            stream = _ReplyStream(self, conv_id, "Pair Coder")
-            json_stream = _JsonReplyStream(stream) if mode == "navigator" else None
-            on_delta = json_stream.on_delta if json_stream else stream.on_delta
-            on_reset = json_stream.on_reset if json_stream else stream.on_reset
-            try:
-                raw = await self._call_pair_llm(
-                    system=system,
-                    messages=history,
-                    exercise=exercise,
-                    conv_id=conv_id,
-                    user_id=user_id,
-                    output_config=pair_output_config,
-                    on_delta=on_delta,
-                    on_stream_reset=on_reset,
-                )
-            except MaxTokensExceededError as exc:
-                if mode != "navigator":
-                    await stream.end()
-                    await self._broadcast(conv_id, SystemMessage(
-                        content="The AI response was too long and could not be processed. Please try again."
-                    ))
-                    return
-                # Discard whatever streamed from the truncated attempt before retrying.
-                await on_reset()
-                retry_messages = history + [
-                    {"role": "assistant", "content": exc.partial_text},
-                    {"role": "user", "content": (
-                        "Your previous response was truncated because it exceeded the output limit. "
-                        "Please provide a shorter version — keep your explanation to 2–3 sentences "
-                        "and include only the most essential code changes."
-                    )},
-                ]
-                try:
-                    raw = await self._call_pair_llm(
-                        system=system,
-                        messages=retry_messages,
-                        exercise=exercise,
-                        conv_id=conv_id,
-                        user_id=user_id,
-                        output_config=pair_output_config,
-                        on_delta=on_delta,
-                        on_stream_reset=on_reset,
-                    )
-                except MaxTokensExceededError:
-                    await stream.end()
-                    await self._broadcast(conv_id, SystemMessage(
-                        content="The AI response was too long and could not be parsed. Please ask for a shorter response."
-                    ))
-                    return
-                except Exception:
-                    await stream.end()
-                    raise
-            except Exception:
-                # Finalize a half-streamed bubble so the socket-level error
-                # notice (ws/routes.py) lands after a closed stream; the
-                # partial text is never persisted.
-                await stream.end()
-                raise
-            msg = await self._repo.append_message(conv_id, "assistant", raw)
-            await self._handle_pair_reply(conv_id, mode, raw, stream=stream, ts=msg.ts)
-
-        elif kind == "broken_code":
-            exercise = self._session_exercise.get(conv_id)
-            system = self._render_broken_code_system(conv_id)
-            stream = _ReplyStream(self, conv_id, "Debugging Coach")
-            try:
-                if self._has_hidden_test_tool(exercise):
-                    reply = await self._llm.complete_with_tools(
-                        system=system,
-                        messages=history,
-                        tools=[RUN_HIDDEN_TESTS_TOOL],
-                        tool_executor=self._pair_tool_call(
-                            conv_id=conv_id, user_id=user_id, exercise=exercise
-                        ),
-                        model=await self._model_for("broken_code_model"),
-                        cache=True,
-                        user_id=user_id,
-                        label="broken_code",
-                        on_delta=stream.on_delta,
-                        on_stream_reset=stream.on_reset,
-                    )
-                else:
-                    reply = await self._llm.complete(
-                        system=system, messages=history,
-                        model=await self._model_for("broken_code_model"),
-                        cache=True,
-                        user_id=user_id,
-                        label="broken_code",
-                        on_delta=stream.on_delta,
-                    )
-            except MaxTokensExceededError:
-                await stream.end()
-                await self._broadcast(conv_id, SystemMessage(
-                    content="The AI response was too long and could not be processed. Please try again."
-                ))
-                return
-            except Exception:
-                await stream.end()
-                raise
-            msg = await self._repo.append_message(conv_id, "assistant", reply)
-            if not await stream.end(ts=msg.ts):
-                await self._broadcast(
-                    conv_id,
-                    ServerChatMessage(conv_id=conv_id, sender="Debugging Coach", content=reply),
-                )
-
-        elif kind == "mentor":
-            persona = self._personas.resolve(conv_id)
-            transcript = await self._render_student_transcript(conv_id)
-            exercise_context = await self._build_popup_exercise_context(conv_id)
-            system = self._prompts.render(
-                persona.prompt_template,
-                student_transcript=transcript,
-                exercise_context=exercise_context,
-            )
-            session = await self._repo.get_session(conv_id)
-            parent_user_id = None
-            if session is not None and session.parent_conv_id:
-                parent_user_id = await self._repo.get_session_owner(session.parent_conv_id)
-                if parent_user_id is None:
-                    parent = await self._repo.get_session(session.parent_conv_id)
-                    parent_user_id = parent.user_id if parent is not None else None
-            context_parts: list[str] = []
-            if parent_user_id and self._learning_state_service is not None:
-                try:
-                    brief = await self._learning_state_service.format_learning_brief(
-                        user_id=parent_user_id
-                    )
-                    context_parts.append(
-                        "<current_learning_brief>\n"
-                        f"{brief}\n"
-                        "</current_learning_brief>"
-                    )
-                except Exception as exc:
-                    logger.error("Failed to build popup learning brief: %s", exc)
-            active = await self._active_assignment_for_student()
-            if active is not None:
-                assignment, is_pre_due = active
-                addendum = (
-                    assignment.pre_due_help_policy if is_pre_due
-                    else assignment.post_due_help_policy
-                ) or None
-                context_parts.append(render_active_assignment_block(
-                    assignment_slug=assignment.slug,
-                    due_at=assignment.due_at or "",
-                    is_pre_due=is_pre_due,
-                    manager_addendum=addendum,
-                ))
-            history = _with_session_context(history, context_parts)
-
-            popup_tools = MentorPopupToolExecutor(course_repo=self._course_repo)
-            stream = _ReplyStream(self, conv_id, "Mentor")
-            try:
-                reply = await self._llm.complete_with_tools(
-                    system=system, messages=history,
-                    tools=MENTOR_POPUP_TOOLS,
-                    tool_executor=popup_tools.execute,
-                    model=await self._model_for("mentor_model"),
-                    cache=True,
-                    user_id=user_id,
-                    label="mentor",
-                    on_delta=stream.on_delta,
-                    on_stream_reset=stream.on_reset,
-                )
-            except MaxTokensExceededError:
-                await stream.end()
-                await self._broadcast(conv_id, SystemMessage(
-                    content="The AI response was too long and could not be processed. Please try again."
-                ))
-                return
-            except Exception:
-                await stream.end()
-                raise
-            msg = await self._repo.append_message(conv_id, "assistant", reply)
-            if not await stream.end(ts=msg.ts):
-                await self._broadcast(
-                    conv_id,
-                    ServerChatMessage(conv_id=conv_id, sender="Mentor", content=reply),
-                )
-
-        elif kind == "mentor_standalone":
-            persona = self._personas.resolve(conv_id)
-            personality_block = await self._load_personality_block()
-            preferred_name = self._session_preferred_name.get(conv_id)
-            if preferred_name:
-                name_block = f"You are speaking with {preferred_name}. Use their name in your opening greeting and very sparingly thereafter — only when it adds warmth in a moment of encouragement or reassurance. Do not use their name in every response."
-            else:
-                name_block = (
-                    "You do not yet know this student's preferred name. "
-                    "If it comes up naturally, ask how they'd like to be addressed and call "
-                    "set_student_name immediately when they tell you."
-                )
-            system = self._prompts.render(
-                persona.prompt_template,
-                personality_description=personality_block,
-                student_name_block=name_block,
-            )
-            # The authenticated caller's id (threaded in) keys storage, the daily
-            # cap, and auto-title — falling back to the joined owner when the
-            # caller is unattributed (e.g. local/test paths without a user).
-            if user_id is None:
-                user_id = self._session_uid(conv_id)
-            context_parts = []
-            if user_id and self._learning_state_service is not None:
-                try:
-                    brief = await self._learning_state_service.format_learning_brief(
-                        user_id=user_id
-                    )
-                    context_parts.append(
-                        "<current_learning_brief>\n"
-                        f"{brief}\n"
-                        "</current_learning_brief>"
-                    )
-                except Exception as exc:
-                    logger.error("Failed to build mentor learning brief: %s", exc)
-            active = await self._active_assignment_for_student()
-            if active is not None:
-                assignment, is_pre_due = active
-                addendum = (
-                    assignment.pre_due_help_policy if is_pre_due
-                    else assignment.post_due_help_policy
-                ) or None
-                context_parts.append(render_active_assignment_block(
-                    assignment_slug=assignment.slug,
-                    due_at=assignment.due_at or "",
-                    is_pre_due=is_pre_due,
-                    manager_addendum=addendum,
-                ))
-            history = _with_session_context(history, context_parts)
-
-            standalone_tools = MentorStandaloneToolExecutor(
-                conv_id=conv_id,
-                user_id=user_id,
-                owner_uid=self._session_uid(conv_id),
-                exercise_repo=self._exercise_repo,
-                profile_repo=self._profile_repo,
-                conv_repo=self._repo,
-                user_repo=self._user_repo,
-                evidence_repo=self._evidence_repo,
-                course_repo=self._course_repo,
-                learning_state_service=self._learning_state_service,
-                llm=self._llm,
-                prompts=self._prompts,
-                broadcast=self._broadcast,
-                set_preferred_name=lambda name: self._session_preferred_name.update(
-                    {conv_id: name}
-                ),
-            )
-
-            stream = _ReplyStream(self, conv_id, "Mentor")
-            try:
-                reply = await self._llm.complete_with_tools(
-                    system=system, messages=history,
-                    tools=MENTOR_STANDALONE_TOOLS,
-                    tool_executor=standalone_tools.execute,
-                    model=await self._model_for("mentor_model"),
-                    cache=True,
-                    user_id=user_id,
-                    label="mentor_standalone",
-                    on_delta=stream.on_delta,
-                    on_stream_reset=stream.on_reset,
-                )
-            except MaxTokensExceededError:
-                await stream.end()
-                await self._broadcast(conv_id, SystemMessage(
-                    content="The AI response was too long and could not be processed. Please try again."
-                ))
-                return
-            except Exception:
-                await stream.end()
-                raise
-            msg = await self._repo.append_message(conv_id, "assistant", reply)
-            if not await stream.end(ts=msg.ts):
-                await self._broadcast(
-                    conv_id,
-                    ServerChatMessage(conv_id=conv_id, sender="Mentor", content=reply),
-                )
-            # Fire auto-title after the very first exchange (1 user + 1 assistant message).
-            all_messages = await self._repo.list_messages(conv_id)
-            if len(all_messages) == 2:
-                spawn(
-                    self._generate_auto_title(
-                        conv_id, all_messages, user_id=user_id
-                    )
-                )
-
-        elif kind == "manager_assistant":
-            persona = self._personas.resolve(conv_id)
-            system = self._prompts.render(persona.prompt_template)
-
-            manager_tools = ManagerToolExecutor(
-                analytics_service=self._manager_analytics_service,
-                course_repo=self._course_repo,
-                objective_extraction_service=self._objective_extraction_service,
-                user_repo=self._user_repo,
-            )
-            stream = _ReplyStream(self, conv_id, "Manager Assistant")
-            try:
-                reply = await self._llm.complete_with_tools(
-                    system=system,
-                    messages=history,
-                    tools=MANAGER_ASSISTANT_TOOLS,
-                    tool_executor=manager_tools.execute,
-                    model=await self._model_for("mentor_model"),
-                    cache=True,
-                    user_id=user_id,
-                    label="manager_assistant",
-                    on_delta=stream.on_delta,
-                    on_stream_reset=stream.on_reset,
-                )
-            except MaxTokensExceededError:
-                await stream.end()
-                await self._broadcast(
-                    conv_id,
-                    SystemMessage(
-                        content="The AI response was too long and could not be processed. Please try again."
-                    ),
-                )
-                return
-            except Exception:
-                await stream.end()
-                raise
-            msg = await self._repo.append_message(conv_id, "assistant", reply)
-            if not await stream.end(ts=msg.ts):
-                await self._broadcast(
-                    conv_id,
-                    ServerChatMessage(conv_id=conv_id, sender="Manager Assistant", content=reply),
-                )
+        )
 
     async def maybe_run_pipeline(
         self,
@@ -1105,7 +586,7 @@ class ChatService:
         self,
         conv_id: str,
         raw: str,
-        stream: _ReplyStream | None = None,
+        stream: ReplyStream | None = None,
         ts: str | None = None,
     ) -> None:
         try:
@@ -1138,7 +619,7 @@ class ChatService:
         conv_id: str,
         mode: str,
         raw: str,
-        stream: _ReplyStream | None = None,
+        stream: ReplyStream | None = None,
         ts: str | None = None,
     ) -> None:
         # When the message streamed, chat_done replaces the final chat_message.
@@ -1269,7 +750,7 @@ class ChatService:
         topic_index = self._session_topic_index.get(conv_id)
         system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
         if exercise and exercise.manager_prompt:
-            system += "\n\n" + _manager_prompt_block(exercise.manager_prompt)
+            system += "\n\n" + manager_prompt_block(exercise.manager_prompt)
         try:
             raw = await self._llm.complete(
                 system=system,
@@ -1298,7 +779,7 @@ class ChatService:
             persona.prompt_template,
             focus=focus,
             exercise_description=(exercise.description or "") if exercise else "",
-            manager_prompt=_manager_prompt_block(exercise.manager_prompt or "") if exercise else "",
+            manager_prompt=manager_prompt_block(exercise.manager_prompt or "") if exercise else "",
             starter_code=(exercise.starter_code or "") if exercise else "",
         )
         try:
@@ -1324,10 +805,10 @@ class ChatService:
             combined = "\n\n".join(
                 part for part in [
                     exercise.manager_prompt or "",
-                    _criteria_block(exercise),
+                    criteria_block(exercise),
                 ] if part
             )
-            manager_block = _manager_prompt_block(combined)
+            manager_block = manager_prompt_block(combined)
         return self._prompts.render(
             "broken_code_persona",
             exercise_description=(exercise.description or "") if exercise else "",

@@ -635,16 +635,15 @@ async def test_mentor_tools_include_new_course_lookup_tools() -> None:
 
 
 async def test_new_tools_not_offered_to_student_or_pair_coder() -> None:
-    """Student and pair_coder branches do not register the new course-lookup tools."""
-    from mira.orchestration import chat_service as cs_mod
+    """Student and pair_coder handlers do not offer the new course-lookup tools."""
+    from mira.orchestration.handlers.pair import PairCoderHandler
+    from mira.orchestration.handlers.student import StudentHandler
 
-    source = Path(cs_mod.__file__).read_text(encoding="utf-8")
-    student_block = source.split('if kind == "student"')[1].split('elif kind ==')[0]
-    pair_block = source.split('elif kind == "pair_coder"')[1].split('elif kind ==')[0]
-    for token in ("GET_OBJECTIVE_SUMMARY_TOOL", "GET_OBJECTIVE_MATERIAL_TOOL",
-                  "GET_MATERIAL_SECTION_TOOL"):
-        assert token not in student_block
-        assert token not in pair_block
+    student_names = {tool["name"] for tool in StudentHandler().tool_schemas()}
+    pair_names = {tool["name"] for tool in PairCoderHandler().tool_schemas()}
+    for name in ("get_objective_summary", "get_objective_material", "get_material_section"):
+        assert name not in student_names
+        assert name not in pair_names
 
 
 def test_max_tool_iterations_default_is_twenty() -> None:
