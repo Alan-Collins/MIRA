@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
+from mira.auth.models import UserRef
 from mira.orchestration.chat_service import ChatService, GET_MATERIAL_SECTION_TOOL
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -218,7 +219,7 @@ async def test_mentor_standalone_creates_exercise_via_tool() -> None:
         conv_id="mentor-standalone-abc",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-abc", content="make me an exercise")
@@ -284,7 +285,7 @@ async def test_mentor_standalone_forwards_manager_prompt() -> None:
         conv_id="mentor-standalone-mp",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-mp", content="make me an exercise")
@@ -330,7 +331,7 @@ async def test_mentor_standalone_tool_error_returns_gracefully() -> None:
         conv_id="mentor-standalone-err",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     # Should not raise
@@ -399,8 +400,7 @@ async def test_set_student_name_persists_to_user_repo() -> None:
         conv_id="mentor-standalone-name",
         is_popup=False,
         parent_conv_id=None,
-        user_id="42",
-        numeric_user_id=42,
+        user=UserRef(id=42, username="42"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-name", content="My name is Jordan")
@@ -420,8 +420,7 @@ async def test_set_student_name_updates_session_cache() -> None:
         conv_id="mentor-standalone-cache",
         is_popup=False,
         parent_conv_id=None,
-        user_id="7",
-        numeric_user_id=7,
+        user=UserRef(id=7, username="7"),
         ws=ws,
     )
     assert service._session_preferred_name.get("mentor-standalone-cache") is None
@@ -475,7 +474,7 @@ async def test_personality_warm_injects_dr_avery_name() -> None:
         conv_id="mentor-standalone-warm",
         is_popup=False,
         parent_conv_id=None,
-        user_id="1",
+        user=UserRef(id=1, username="1"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-warm", content="hello")
@@ -494,7 +493,7 @@ async def test_personality_formal_injects_professor_whitfield_name() -> None:
         conv_id="mentor-standalone-formal",
         is_popup=False,
         parent_conv_id=None,
-        user_id="1",
+        user=UserRef(id=1, username="1"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-formal", content="hello")
@@ -513,7 +512,7 @@ async def test_personality_unknown_value_falls_back_to_warm() -> None:
         conv_id="mentor-standalone-fallback",
         is_popup=False,
         parent_conv_id=None,
-        user_id="1",
+        user=UserRef(id=1, username="1"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-fallback", content="hello")
@@ -550,8 +549,7 @@ async def test_known_preferred_name_injected_into_system_prompt() -> None:
         conv_id="mentor-standalone-named",
         is_popup=False,
         parent_conv_id=None,
-        user_id="5",
-        numeric_user_id=5,
+        user=UserRef(id=5, username="5"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-named", content="hello")
@@ -587,7 +585,7 @@ async def test_unknown_preferred_name_prompts_mentor_to_ask() -> None:
         conv_id="mentor-standalone-unknown",
         is_popup=False,
         parent_conv_id=None,
-        user_id="99",
+        user=UserRef(id=99, username="99"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-unknown", content="hello")
@@ -623,7 +621,7 @@ async def test_mentor_tools_include_new_course_lookup_tools() -> None:
         conv_id="mentor-standalone-tools",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     await service.on_chat_message(conv_id="mentor-standalone-tools", content="hi")
@@ -691,6 +689,8 @@ async def test_mentor_session_walks_tool_chain_for_topic_question(tmp_path) -> N
 
     real_repo = SqliteRepository(tmp_path / "chain.sqlite")
     await real_repo.connect()
+    from .conftest import seed_users
+    await seed_users(real_repo._conn, (1, "alice"))
     try:
         course_repo = CourseRepository(real_repo._conn)
         evidence_repo = EvidenceRepository(real_repo._conn)
@@ -767,7 +767,7 @@ async def test_mentor_session_walks_tool_chain_for_topic_question(tmp_path) -> N
 
         # Seed a stored mentor message so the auto-greeting branch is skipped.
         await real_repo.ensure_session(
-            "mentor-standalone-chain", "mentor_standalone", user_id="alice"
+            "mentor-standalone-chain", "mentor_standalone", user_id=1
         )
         await real_repo.append_message("mentor-standalone-chain", "assistant", "hi")
 
@@ -775,13 +775,13 @@ async def test_mentor_session_walks_tool_chain_for_topic_question(tmp_path) -> N
             conv_id="mentor-standalone-chain",
             is_popup=False,
             parent_conv_id=None,
-            user_id="alice",
+            user=UserRef(id=1, username="alice"),
             ws=ws,
         )
         await service.on_chat_message(
             conv_id="mentor-standalone-chain",
             content="Explain $PATH",
-            user_id="alice",
+            user=UserRef(id=1, username="alice"),
         )
 
         # The tools were called in order.
@@ -998,14 +998,14 @@ async def _make_popup_service(
     )
     ws = FakeWS()
     service._conns.register("mentor-popup", ws)
-    await repo.ensure_session("office_hours-parent", "student", user_id="alice")
+    await repo.ensure_session("office_hours-parent", "student", user_id=1)
     await repo.set_session_exercise("office_hours-parent", exercise.id)
     await repo.append_message("office_hours-parent", "user", "Parent transcript marker")
     await service.on_join(
         conv_id="mentor-popup",
         is_popup=True,
         parent_conv_id="office_hours-parent",
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     return service, repo, ws, llm
@@ -1066,12 +1066,12 @@ async def test_popup_exercise_context_empty_when_parent_has_no_exercise() -> Non
     )
     ws = FakeWS()
     service._conns.register("mentor-popup", ws)
-    await repo.ensure_session("office_hours-parent", "student", user_id="alice")
+    await repo.ensure_session("office_hours-parent", "student", user_id=1)
     await service.on_join(
         conv_id="mentor-popup",
         is_popup=True,
         parent_conv_id="office_hours-parent",
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
 
@@ -1099,7 +1099,7 @@ async def test_popup_exercise_context_empty_when_no_parent() -> None:
         conv_id="mentor-popup",
         is_popup=True,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
 
@@ -1118,7 +1118,7 @@ async def test_popup_injects_current_learning_brief_for_parent_owner() -> None:
     await service.on_chat_message(
         conv_id="mentor-popup",
         content="help",
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
     )
 
     # The brief rides in the final user turn so the system prompt stays a
@@ -1137,8 +1137,8 @@ async def test_popup_system_prompt_identical_across_consecutive_turns() -> None:
         learning_state_service=FakeLearningStateService(),
     )
 
-    await service.on_chat_message(conv_id="mentor-popup", content="help", user_id="alice")
-    await service.on_chat_message(conv_id="mentor-popup", content="more help", user_id="alice")
+    await service.on_chat_message(conv_id="mentor-popup", content="help", user=UserRef(id=1, username="alice"))
+    await service.on_chat_message(conv_id="mentor-popup", content="more help", user=UserRef(id=1, username="alice"))
 
     assert len(llm.systems) >= 2
     assert llm.systems[-1] == llm.systems[-2]
@@ -1265,7 +1265,7 @@ async def _join_and_message(
     service._conns.register(conv_id, ws)
     await service.on_join(
         conv_id=conv_id, is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws,
+        user=UserRef(id=1, username="alice"), ws=ws,
     )
     await service.on_chat_message(conv_id=conv_id, content=content)
 
@@ -1375,7 +1375,7 @@ async def test_active_assignment_block_not_injected_for_student_persona() -> Non
     service._conns.register("office_hours-stud", ws)
     await service.on_join(
         conv_id="office_hours-stud", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws,
+        user=UserRef(id=1, username="alice"), ws=ws,
     )
     await service.on_chat_message(conv_id="office_hours-stud", content="hi")
     assert '<active_assignment slug=' not in llm.system
@@ -1402,7 +1402,7 @@ async def test_active_assignment_block_not_injected_for_pair_coder_persona() -> 
     service._conns.register("pair-coder-pair", ws)
     await service.on_join(
         conv_id="pair-coder-pair", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws,
+        user=UserRef(id=1, username="alice"), ws=ws,
     )
     await service.on_chat_message(conv_id="pair-coder-pair", content="hi")
     assert '<active_assignment slug=' not in llm.system
