@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 
+from mira.auth.models import UserRef
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry, kind_for_conv_id
@@ -184,12 +185,12 @@ async def test_on_join_sends_buggy_starter_code():
     service, repo, conns, llm = _make_service(exercise)
     ws = FakeWS()
     # Seed history so the auto-greeting does not fire in this test.
-    await repo.ensure_session("broken-code-j", "broken_code", user_id="alice")
+    await repo.ensure_session("broken-code-j", "broken_code", user_id=1)
     await repo.append_message("broken-code-j", "user", "hi")
 
     await service.on_join(
         conv_id="broken-code-j", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=exercise.id,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=exercise.id,
     )
 
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
@@ -208,17 +209,17 @@ async def test_chat_turn_uses_broken_code_persona_with_hidden_test_tool():
     service, repo, conns, llm = _make_service(exercise)
     ws = FakeWS()
     conns.register("broken-code-c", ws)
-    await repo.ensure_session("broken-code-c", "broken_code", user_id="alice")
+    await repo.ensure_session("broken-code-c", "broken_code", user_id=1)
     await repo.append_message("broken-code-c", "user", "seed")
     await service.on_join(
         conv_id="broken-code-c", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=exercise.id,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=exercise.id,
     )
 
     await service.on_chat_message(
         conv_id="broken-code-c",
         content="[DIAGNOSIS]\nIntended: sum 1..n\nBug: range(n) stops at n-1\nFix: range(1, n+1)",
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
     )
 
     assert llm.complete_with_tools.await_count == 1
@@ -240,14 +241,14 @@ async def test_chat_turn_without_hidden_tests_uses_plain_complete():
     service, repo, conns, llm = _make_service(exercise)
     ws = FakeWS()
     conns.register("broken-code-p", ws)
-    await repo.ensure_session("broken-code-p", "broken_code", user_id="alice")
+    await repo.ensure_session("broken-code-p", "broken_code", user_id=1)
     await repo.append_message("broken-code-p", "user", "seed")
     await service.on_join(
         conv_id="broken-code-p", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=exercise.id,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=exercise.id,
     )
 
-    await service.on_chat_message(conv_id="broken-code-p", content="what now?", user_id="alice")
+    await service.on_chat_message(conv_id="broken-code-p", content="what now?", user=UserRef(id=1, username="alice"))
 
     assert llm.complete.await_count >= 1
     assert llm.complete_with_tools.await_count == 0
@@ -270,14 +271,14 @@ async def test_broken_code_turn_uses_broken_code_model_config():
     })
     ws = FakeWS()
     conns.register("broken-code-m", ws)
-    await repo.ensure_session("broken-code-m", "broken_code", user_id="alice")
+    await repo.ensure_session("broken-code-m", "broken_code", user_id=1)
     await repo.append_message("broken-code-m", "user", "seed")
     await service.on_join(
         conv_id="broken-code-m", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=exercise.id,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=exercise.id,
     )
 
-    await service.on_chat_message(conv_id="broken-code-m", content="diagnosis?", user_id="alice")
+    await service.on_chat_message(conv_id="broken-code-m", content="diagnosis?", user=UserRef(id=1, username="alice"))
 
     assert llm.complete_with_tools.call_args.kwargs["model"] == "model-bc"
 
@@ -294,7 +295,7 @@ async def test_broken_code_greeting_uses_broken_code_model_config():
 
     await service.on_join(
         conv_id="broken-code-mg", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=exercise.id,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=exercise.id,
     )
     await _drain_background_tasks()
 
@@ -310,7 +311,7 @@ async def test_auto_greeting_fires_for_fresh_broken_code_session():
 
     await service.on_join(
         conv_id="broken-code-g", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=exercise.id,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=exercise.id,
     )
     await _drain_background_tasks()
 
@@ -331,7 +332,7 @@ async def test_run_code_allowed_for_broken_code():
     service, repo, conns, llm = _make_service(exercise)
     handler = WSHandler(chat_service=service, conn_manager=conns)
     ws = FakeWS()
-    await repo.ensure_session("broken-code-r", "broken_code", user_id="alice")
+    await repo.ensure_session("broken-code-r", "broken_code", user_id=1)
 
     await handler.dispatch(
         ws,
@@ -340,7 +341,7 @@ async def test_run_code_allowed_for_broken_code():
             "conv_id": "broken-code-r",
             "code": {"language": "python", "content": "print(1)", "args": ""},
         },
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
     )
 
     assert service._runner.calls, "broken_code sessions must be able to run code"
@@ -356,9 +357,11 @@ async def test_maybe_run_pipeline_accepts_broken_code(tmp_path):
 
     repo = SqliteRepository(tmp_path / "bc.sqlite")
     await repo.connect()
+    from .conftest import seed_users
+    await seed_users(repo._conn, (1, "alice"), (42, "u42"))
     try:
         conv_id = "broken-code-pipe"
-        await repo.ensure_session(conv_id, kind="broken_code", user_id="alice")
+        await repo.ensure_session(conv_id, kind="broken_code", user_id=1)
         for i in range(3):
             await repo.append_message(conv_id, "user", f"u{i}")
             await repo.append_message(conv_id, "assistant", f"a{i}")
@@ -375,7 +378,7 @@ async def test_maybe_run_pipeline_accepts_broken_code(tmp_path):
 
         class Summ:
             async def run_pipeline(self, conv_id, user_id, persona_name, messages, *,
-                                   numeric_user_id=None, prior_events=None):
+                                   numeric_user=None, prior_events=None):
                 calls.append(persona_name)
 
         await service.maybe_run_pipeline(conv_id, "alice", Summ())

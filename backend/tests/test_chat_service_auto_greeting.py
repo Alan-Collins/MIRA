@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
+from mira.auth.models import UserRef
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -143,7 +144,7 @@ async def test_auto_greeting_sent_on_new_student_session() -> None:
         conv_id="office_hours-abc",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     await _flush_tasks()
@@ -172,7 +173,7 @@ async def test_auto_greeting_not_sent_on_reconnect() -> None:
         conv_id="office_hours-abc",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     await _flush_tasks()
@@ -245,7 +246,7 @@ async def test_history_snapshot_excludes_hidden_messages() -> None:
         conv_id="office_hours-abc",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
 
@@ -271,7 +272,7 @@ async def test_mentor_auto_greeting_fires_on_first_contact() -> None:
         conv_id="mentor-standalone-abc",
         is_popup=False,
         parent_conv_id=None,
-        user_id="42",
+        user=UserRef(id=42, username="42"),
         ws=ws,
     )
     await _flush_tasks()
@@ -297,7 +298,7 @@ async def test_mentor_auto_greeting_does_not_fire_on_returning_user() -> None:
         conv_id="mentor-standalone-abc",
         is_popup=False,
         parent_conv_id=None,
-        user_id="42",
+        user=UserRef(id=42, username="42"),
         ws=ws,
     )
     await _flush_tasks()
@@ -326,7 +327,7 @@ async def test_mentor_auto_greeting_name_known_does_not_ask() -> None:
     service._conns.register("mentor-standalone-abc", ws)
     # Simulate that on_join already populated the preferred name
     service._session_preferred_name["mentor-standalone-abc"] = "Alice"
-    service._session_user_id["mentor-standalone-abc"] = "42"
+    service._session_user["mentor-standalone-abc"] = UserRef(id=42, username="42")
 
     await repo.ensure_session("mentor-standalone-abc", kind="mentor_standalone")
     await service._send_auto_mentor_greeting("mentor-standalone-abc")
@@ -365,14 +366,13 @@ async def test_set_student_name_tool_uses_numeric_user_id() -> None:
     service._conns.register("mentor-standalone-xyz", ws)
 
     # Provide the numeric id (99) separately from the string username ("student").
-    service._session_user_id["mentor-standalone-xyz"] = "student"
-    service._session_numeric_user_id["mentor-standalone-xyz"] = 99
+    service._session_user["mentor-standalone-xyz"] = UserRef(id=99, username="student")
     service._session_preferred_name["mentor-standalone-xyz"] = None
 
     await repo.ensure_session("mentor-standalone-xyz", kind="mentor_standalone")
 
     # Simulate the tool executor being called with set_student_name.
-    numeric_uid = service._session_numeric_user_id.get("mentor-standalone-xyz")
+    numeric_uid = service._session_uid("mentor-standalone-xyz")
     assert numeric_uid is not None
     await service._user_repo.update_preferred_name(numeric_uid, "Big A")  # type: ignore[union-attr]
 
@@ -390,8 +390,10 @@ async def test_auto_greeting_not_duplicated_when_fired_twice(tmp_path):
 
     repo = SqliteRepository(tmp_path / "greet.sqlite")
     await repo.connect()
+    from .conftest import seed_users
+    await seed_users(repo._conn, (1, "alice"), (7, "u7"), (42, "u42"))
     try:
-        await repo.ensure_session("office_hours-double", "student", user_id="alice")
+        await repo.ensure_session("office_hours-double", "student", user_id=1)
         llm = AsyncMock()
         llm.complete = AsyncMock(
             return_value='{"response_message": "Hi!", "code": {"language": "none", "content": "", "args": ""}}'
@@ -424,6 +426,8 @@ async def test_auto_greeting_llm_call_attributed_to_user(tmp_path):
 
     repo = SqliteRepository(tmp_path / "attrib.sqlite")
     await repo.connect()
+    from .conftest import seed_users
+    await seed_users(repo._conn, (1, "alice"), (7, "u7"), (42, "u42"))
     try:
         llm = AsyncMock()
         llm.complete = AsyncMock(
@@ -441,7 +445,7 @@ async def test_auto_greeting_llm_call_attributed_to_user(tmp_path):
 
         await service.on_join(
             conv_id="office_hours-attrib", is_popup=False, parent_conv_id=None,
-            user_id="alice", numeric_user_id=7, ws=ws,
+            user=UserRef(id=7, username="alice"), ws=ws,
         )
         # The greeting fires as a background task; aiosqlite hops threads, so
         # poll with real (tiny) sleeps rather than bare loop yields.
