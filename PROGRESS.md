@@ -1,83 +1,56 @@
 # Progress
 
-## A1 identity unification on users.id, session 4 (2026-06-13) 🔄
+## A1 identity unification on users.id (+ A4 fold-in), session 4 (2026-06-13) ✅
 
-Per `.scratch/post_review_plan/session_4_prompt.md` (A1 + A4 fold-in). **Production
-refactor complete and committed; test-fixture migration partial (in progress).**
+Per `.scratch/post_review_plan/session_4_prompt.md`. **Done — both suites green
+(backend 1116 passed, frontend 740 passed; A1 and A4 marked DONE in
+`.scratch/Fable_review.md`).** Committed across 21 staged commits (`61708db` →
+the issue-report fix).
 
 Decisions via AskUserQuestion: (1) keep usernames in HTTP URLs/payloads, resolve
-username→id at the boundary, ids everywhere internally (no frontend changes);
+username→id at the boundary, ids everywhere internally (frontend unchanged);
 (2) migration auto-runs in `run_migrations`; (3) orphan rows skip+warn (dropped
 where NOT NULL, nulled where nullable by the FK-enforcing rebuild).
 
-**Done + committed:**
-- **Stage 1 (`61708db`) — schema + migration.** All 15 username-keyed columns →
-  `INTEGER REFERENCES users(id)` in `schema.sql`. New `migrate_user_ids_to_int` in
+- **Schema + migration (stage 1).** All 15 username-keyed columns →
+  `INTEGER REFERENCES users(id)` in `schema.sql`. `migrate_user_ids_to_int` in
   `sqlite.py`: gated on a declared-TEXT `sessions.user_id`; foreign_keys OFF +
   legacy_alter_table ON; rename each affected table aside (drop named indexes),
   recreate from schema.sql (sole DDL source), copy rows resolving username/
   numeric-id-as-text → users.id, drop NOT NULL orphans / null nullable orphans,
   clean dangling `manager_concern_events`, `PRAGMA foreign_key_check`, commit. TDD
-  test `tests/test_user_id_migration.py` (old-shape DB → connect() → rows rewired,
-  FK valid, idempotent on reconnect).
-- **Stage 2 (`6add619`) — UserRef threading + boundary + A4.** Frozen
-  `UserRef(id, username, role)` in `auth/models.py`, built in `ws/routes.py`,
-  threaded handler→ChatService (one `_session_user` dict + `_session_uid`) →
-  summarizer/profile_service; the `(user_id:str, numeric_user_id:int)` pair is
-  gone. Pipeline boundary (`maybe_run_pipeline`/`run_pipeline`/`update_student_
-  profile`) carries one numeric `user_id`. HTTP routes resolve username→id at the
-  edge, key storage by id, keep usernames in payloads; `resolve_student_key`→id;
-  analytics keyed internally by users.id (alias bridge removed) emits usernames;
-  export queries by id / names the folder by username. A4: raw `_conn` queries
-  extracted into named repo methods. All `src/` imports clean.
-- **mentor_standalone bug fixed (stage 3c):** the dispatch branch no longer
-  clobbers the caller's threaded `user_id` with the on_join session id (falls back
-  only when the caller is unattributed) — cap/storage/auto-title follow the
-  authenticated caller even when session state was not populated.
-- **Stage 3a–3d — test migration so far (committed):** `seed_users(conn, *(id,
-  username))` helper in `tests/conftest.py`. Green: repo-unit tests
-  (user_exercise_state, evidence, profile, issue_report, pipeline_audit,
-  shared_exercise, manager_analytics repos); maybe_run_pipeline; chat FakeRepo
-  tests (pair, streaming, exercise_join, archive, code_history, progress_state,
-  run_code_gate, auto_title); conversation_ownership.
+  test `tests/test_user_id_migration.py`.
+- **UserRef threading + boundary (stage 2).** Frozen `UserRef(id, username, role)`
+  built in `ws/routes.py`, threaded handler→ChatService (one `_session_user` dict
+  + `_session_uid`) → summarizer/profile_service; the `(user_id:str,
+  numeric_user_id:int)` pair is gone. Pipeline boundary carries one numeric
+  `user_id`. HTTP routes resolve username→id at the edge and key storage by id
+  while keeping usernames in payloads; `resolve_student_key`→id; analytics keyed
+  internally by users.id (alias bridge removed) and emits usernames in every
+  payload; stats/export query by id and display the username; the
+  `derive_student_state` CLI resolves a username-or-id `--user-id`.
+- **A4 fold-in.** Raw `self._repo._conn` / `_user_repo._conn` / `_profile_repo._conn`
+  queries extracted into named repo methods (`count_visible_messages_for_user_
+  exercise`, `list_users`, `get_session_kind_and_exercise`, `get_parent_exercise_id`,
+  `get_session_code_snapshot`, `list_popup_evidence_for_parent`).
+- **Bugs fixed along the way:** mentor_standalone dispatch no longer clobbers the
+  caller's threaded user_id with the on_join session id; the issue-report repo
+  JOIN now matches `users.id` (was `u.username = ir.user_id`, which left username
+  null after A1); `prompt_loader.render` coerces ctx values to str so a numeric
+  user_id substitutes cleanly; `lookup_student`/`get_student_overview` agree via
+  `resolve_student_key`→id.
+- **Test migration (stages 3a–3t).** `seed_users` + `app_uid` conftest helpers;
+  every user-keyed fixture migrated to numeric ids (repo seeds, lifecycle calls
+  carry `UserRef`, route seeds resolve username→id, payload assertions expect
+  usernames). Frontend suite re-run: 740 passed (an initial run flagged one flaky
+  test that passed on re-run) — confirms decision 1 needed no frontend changes.
 
-**Remaining (test-fixture churn only — no production work left):** ~25 test files
-still red, two mechanical patterns (baseline before migration: 288 failed / 742
-passed / 69 errors).
-- **Pattern A (FakeRepo chat tests):** `service.on_*`/`handler.dispatch` take
-  `user=UserRef(id=N, username="X")`; **repo-method** calls (`ensure_session`,
-  `seed_session`, `append_event`, state repos) KEEP `user_id=<int>`;
-  `maybe_run_pipeline` 2nd arg is the numeric id; assertions on stored/recorded
-  user_id expect the int. Files: test_chat_service_mentor, _auto_greeting,
-  test_broken_code_exercise, test_manager_assistant_chat_service,
-  test_ws_error_handling, test_pipeline_trigger, test_backstop_sweep,
-  test_summarization, test_manager_profile_service, test_run_hidden_tests_cli,
-  test_tiered_evidence_scope.
-- **Pattern B (real-SqliteRepository / `client` route tests):** seed the user(s)
-  (or look up the authenticated user's id) and insert sessions/evidence/state with
-  the numeric id; route payloads still return usernames so most response
-  assertions stay strings. A string user_id insert now raises `FOREIGN KEY
-  constraint failed` (and a follow-on "database is locked" in conftest `_reset_db`
-  from the leftover txn — fixing the FK insert clears the lock). Files:
-  test_manager_analytics_routes (also covers the **lookup_student/get_student_
-  overview** id-type fix — search→overview round-trips by username, resolved to id
-  internally), test_exercise_student_list_routes, test_exercise_debrief,
-  test_conversation_list, test_export_routes, test_sqlite_repo,
-  test_exercise_repository, test_mentor_exercise_tools, test_shared_exercise_routes,
-  test_issue_report_routes, test_stats_routes, test_learning_state_service,
-  test_student_transcript_routes, test_manager_prompt_screening,
-  test_course_repository, test_course_package, test_ws_origin,
-  test_pipeline_status_endpoint, plus singletons.
-
-Deviations to carry into session 5: the summarizer/pipeline boundary carries a
-numeric `user_id` rather than a full UserRef (the sweep only has the id from
-sessions; `session_id` is an opaque label). A few deep analytics debug payloads
-still emit the numeric id in `user_id` rather than the username (functionally
-correct; resolve_student_key accepts both).
-
-📋 Next: finish the test-fixture migration (patterns A/B) to green both suites;
-verify the frontend suite is unaffected; then mark A1/A4 `- DONE` in
-`.scratch/Fable_review.md`.
+Deviations recorded for session 5 (A2): the summarizer/pipeline boundary carries a
+numeric `user_id` rather than a full UserRef — the backstop sweep only has the id
+from `sessions` and `session_id` is an opaque label, so threading the full ref
+there would add a needless lookup. Analytics payloads emit the username in
+`user_id` (decision 1); `_evidence_link` deep-link params still carry the numeric
+id (frontend uses conv_id + the `username` field for display).
 
 ## Post-review roadmap: prompts for sessions 4–7 + later tasks (2026-06-12) ✅
 
