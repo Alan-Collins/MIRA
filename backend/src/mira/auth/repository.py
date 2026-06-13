@@ -138,12 +138,100 @@ class UserRepository:
 
     async def delete_user(self, username: str) -> bool:
         async with self._conn.execute(
-            "DELETE FROM users WHERE username = ?",
-            (username,),
+            "SELECT id FROM users WHERE username = ?", (username,)
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return False
+        uid: int = row[0]
+
+        # Collect conv_ids owned by this user so we can delete child rows
+        # that FK to sessions(conv_id) rather than directly to users(id).
+        async with self._conn.execute(
+            "SELECT conv_id FROM sessions WHERE user_id = ?", (uid,)
+        ) as cur:
+            conv_rows = await cur.fetchall()
+        conv_ids = tuple(r[0] for r in conv_rows)
+
+        # Null any objective_extraction_candidates that point at this user's
+        # audit logs (objective_material_summaries has ON DELETE SET NULL so it
+        # auto-nulls; objective_extraction_candidates does not).
+        await self._conn.execute(
+            """UPDATE objective_extraction_candidates
+               SET audit_log_id = NULL
+               WHERE audit_log_id IN (
+                   SELECT id FROM pipeline_audit_logs WHERE user_id = ?
+               )""",
+            (uid,),
+        )
+
+        # Delete rows that FK to sessions(conv_id)
+        if conv_ids:
+            ph = ",".join("?" * len(conv_ids))
+            for table in (
+                "messages",
+                "session_summaries",
+                "manager_session_insights",
+                "manager_concern_flags",
+            ):
+                await self._conn.execute(
+                    f"DELETE FROM {table} WHERE conv_id IN ({ph})",
+                    conv_ids,
+                )
+
+        # manager_concern_events → manager_concerns → users(id)
+        await self._conn.execute(
+            """DELETE FROM manager_concern_events
+               WHERE concern_id IN (
+                   SELECT id FROM manager_concerns WHERE user_id = ?
+               )""",
+            (uid,),
+        )
+        await self._conn.execute(
+            "DELETE FROM manager_concerns WHERE user_id = ?", (uid,)
+        )
+
+        # Direct user_id FK tables
+        for table in (
+            "manager_student_profiles",
+            "hidden_test_runs",
+            "student_objective_states",
+            "learning_evidence_events",
+            "pipeline_audit_logs",
+            "llm_usage",
+            "user_exercise_state",
+            "issue_reports",
+            "user_shared_exercises",
+        ):
+            await self._conn.execute(
+                f"DELETE FROM {table} WHERE user_id = ?", (uid,)
+            )
+
+        # User-scoped exercises created by or targeting this user
+        await self._conn.execute(
+            "DELETE FROM exercises WHERE created_by_user_id = ? OR target_user_id = ?",
+            (uid, uid),
+        )
+
+        # Sessions (safe now — all child rows removed)
+        await self._conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+
+        # Finally the user row itself
+        async with self._conn.execute(
+            "DELETE FROM users WHERE id = ?", (uid,)
         ) as cur:
             deleted = cur.rowcount > 0
+
         await self._conn.commit()
         return deleted
+
+    async def list_conv_ids_for_user(self, user_id: int) -> list[str]:
+        """Return all conv_ids owned by user_id (for session-state cleanup)."""
+        async with self._conn.execute(
+            "SELECT conv_id FROM sessions WHERE user_id = ?", (user_id,)
+        ) as cur:
+            rows = await cur.fetchall()
+        return [r[0] for r in rows]
 
     async def update_role(self, user_id: int, role: str) -> None:
         await self._conn.execute(

@@ -86,6 +86,13 @@ async def delete_user(
     if target is None:
         raise HTTPException(status_code=404, detail="User not found")
     await user_repo.bump_token_version(target.id)
+    # Collect conv_ids before deletion so we can clear in-memory state after.
+    conv_ids = await user_repo.list_conv_ids_for_user(target.id)
     deleted = await user_repo.delete_user(username)
     if not deleted:
         raise HTTPException(status_code=404, detail="User not found")
+    chat_service = request.app.state.chat_service
+    conn_manager = request.app.state.conn_manager
+    for conv_id in conv_ids:
+        await conn_manager.close_conv(conv_id)
+        chat_service.clear_session_state(conv_id)
