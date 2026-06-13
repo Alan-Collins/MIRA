@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+from mira.auth.models import UserRef
 from mira.ws.connection_manager import ConnectionManager
 from mira.ws.handler import WSHandler
 
@@ -36,7 +37,7 @@ async def test_run_code_rejected_in_student_session():
     handler, on_run_code = _make_handler()
     ws = FakeWS()
 
-    await handler.dispatch(ws, {**RUN_CODE_FRAME, "conv_id": "office_hours-alice"}, user_id="alice")
+    await handler.dispatch(ws, {**RUN_CODE_FRAME, "conv_id": "office_hours-alice"}, user=UserRef(id=1, username="alice"))
 
     on_run_code.assert_not_called()
 
@@ -46,7 +47,7 @@ async def test_run_code_rejected_in_mentor_standalone_session():
     handler, on_run_code = _make_handler()
     ws = FakeWS()
 
-    await handler.dispatch(ws, {**RUN_CODE_FRAME, "conv_id": "mentor-standalone-alice"}, user_id="alice")
+    await handler.dispatch(ws, {**RUN_CODE_FRAME, "conv_id": "mentor-standalone-alice"}, user=UserRef(id=1, username="alice"))
 
     on_run_code.assert_not_called()
 
@@ -56,7 +57,7 @@ async def test_run_code_rejected_in_mentor_popup_session():
     handler, on_run_code = _make_handler()
     ws = FakeWS()
 
-    await handler.dispatch(ws, {**RUN_CODE_FRAME, "conv_id": "mentor-alice"}, user_id="alice")
+    await handler.dispatch(ws, {**RUN_CODE_FRAME, "conv_id": "mentor-alice"}, user=UserRef(id=1, username="alice"))
 
     on_run_code.assert_not_called()
 
@@ -66,14 +67,14 @@ async def test_run_code_allowed_in_pair_coder_session():
     handler, on_run_code = _make_handler()
     ws = FakeWS()
 
-    await handler.dispatch(ws, {**RUN_CODE_FRAME, "conv_id": "pair-alice"}, user_id="alice")
+    await handler.dispatch(ws, {**RUN_CODE_FRAME, "conv_id": "pair-alice"}, user=UserRef(id=1, username="alice"))
 
     on_run_code.assert_called_once_with(
         conv_id="pair-alice",
         language="python",
         content="print(1)",
         args="",
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
     )
 
 
@@ -82,7 +83,7 @@ async def test_run_code_sends_system_message_on_rejection():
     handler, _ = _make_handler()
     ws = FakeWS()
 
-    await handler.dispatch(ws, {**RUN_CODE_FRAME, "conv_id": "office_hours-alice"}, user_id="alice")
+    await handler.dispatch(ws, {**RUN_CODE_FRAME, "conv_id": "office_hours-alice"}, user=UserRef(id=1, username="alice"))
 
     assert len(ws.sent) == 1
     msg = ws.sent[0]
@@ -95,7 +96,7 @@ async def test_run_code_no_system_message_when_allowed():
     handler, _ = _make_handler()
     ws = FakeWS()
 
-    await handler.dispatch(ws, {**RUN_CODE_FRAME, "conv_id": "pair-alice"}, user_id="alice")
+    await handler.dispatch(ws, {**RUN_CODE_FRAME, "conv_id": "pair-alice"}, user=UserRef(id=1, username="alice"))
 
     system_msgs = [m for m in ws.sent if m.get("type") == "system"]
     assert system_msgs == []

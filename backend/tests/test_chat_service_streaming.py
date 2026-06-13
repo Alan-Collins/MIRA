@@ -20,6 +20,7 @@ import anthropic
 import httpx
 import pytest
 
+from mira.auth.models import UserRef
 from mira.execution.types import RunResult
 from mira.llm.anthropic_client import MaxTokensExceededError
 from mira.orchestration.chat_service import ChatService
@@ -168,7 +169,7 @@ def _make_service(
 async def _join_and_clear(service: ChatService, ws: FakeWS, conv_id: str, exercise_id: int | None = None) -> None:
     await service.on_join(
         conv_id=conv_id, is_popup=False, parent_conv_id=None,
-        user_id=None, ws=ws, exercise_id=exercise_id,
+        user=None, ws=ws, exercise_id=exercise_id,
     )
     service._conns.register(conv_id, ws)
     ws.sent.clear()

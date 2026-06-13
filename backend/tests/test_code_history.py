@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
+from mira.auth.models import UserRef
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -132,7 +133,7 @@ def _nav_reply_lang_none() -> str:
 async def test_code_history_empty_when_no_messages():
     service, _ = _make_service(_make_exercise())
     ws = FakeWS()
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws)
     snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
     assert snapshot["code_history"] == []
 
@@ -146,7 +147,7 @@ async def test_code_history_populated_from_stored_assistant_messages():
     await repo.append_message("pair-abc", "assistant", _nav_reply("print('v2')"))
 
     ws = FakeWS()
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws)
     snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
 
     assert len(snapshot["code_history"]) == 2
@@ -162,7 +163,7 @@ async def test_code_history_skips_messages_with_null_code():
     await repo.append_message("pair-abc", "assistant", _nav_reply("x = 1"))
 
     ws = FakeWS()
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws)
     snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
 
     assert len(snapshot["code_history"]) == 1
@@ -176,7 +177,7 @@ async def test_code_history_skips_messages_with_language_none():
     await repo.append_message("pair-abc", "assistant", _nav_reply("y = 2"))
 
     ws = FakeWS()
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws)
     snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
 
     assert len(snapshot["code_history"]) == 1
@@ -189,7 +190,7 @@ async def test_code_history_preserves_timestamps():
     m = await repo.append_message("pair-abc", "assistant", _nav_reply("z = 3"))
 
     ws = FakeWS()
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws)
     snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
 
     assert snapshot["code_history"][0]["ts"] == m.ts
@@ -201,7 +202,7 @@ async def test_code_history_supports_bash_language():
     await repo.append_message("pair-abc", "assistant", _nav_reply("echo hi", language="bash"))
 
     ws = FakeWS()
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws)
     snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
 
     assert len(snapshot["code_history"]) == 1
@@ -215,7 +216,7 @@ async def test_code_history_empty_for_student_session_without_code():
     await repo.append_message("office_hours-abc", "assistant", "Hello student")
 
     ws = FakeWS()
-    await service.on_join(conv_id="office_hours-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="office_hours-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws)
     snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
     assert snapshot["code_history"] == []
 
@@ -230,7 +231,7 @@ async def test_student_session_populates_code_history():
     await repo.append_message("office_hours-abc", "assistant", _nav_reply("print('world')"))
 
     ws = FakeWS()
-    await service.on_join(conv_id="office_hours-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="office_hours-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws)
     snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
 
     assert len(snapshot["code_history"]) == 2
@@ -247,7 +248,7 @@ async def test_code_history_skips_non_driver_user_messages():
     await repo.append_message("pair-abc", "assistant", _nav_reply("a = 1"))
 
     ws = FakeWS()
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws)
     snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
 
     assert len(snapshot["code_history"]) == 1
@@ -266,7 +267,7 @@ async def test_driver_session_extracts_code_from_user_messages():
     )
 
     ws = FakeWS()
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws)
     snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
 
     assert len(snapshot["code_history"]) == 2
@@ -289,7 +290,7 @@ async def test_driver_history_sorted_by_timestamp():
     )
 
     ws = FakeWS()
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws)
     snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
 
     assert len(snapshot["code_history"]) == 2
@@ -308,7 +309,7 @@ async def test_navigator_user_messages_produce_no_spurious_entries():
     await repo.append_message("pair-abc", "assistant", _nav_reply("result = []"))
 
     ws = FakeWS()
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws)
     snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
 
     assert len(snapshot["code_history"]) == 1

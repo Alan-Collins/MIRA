@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock
 from mira.execution.types import RunResult
 from mira.llm.anthropic_client import MaxTokensExceededError
 from mira.orchestration.chat_service import ChatService
+from mira.auth.models import UserRef
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
 from mira.storage.base import ConversationRepository, Message, Session
@@ -222,7 +223,7 @@ def _make_tool_service(
 async def test_join_emits_starter_code_when_exercise_has_it():
     ex = _make_exercise(starter_code="print('hello')")
     service, ws, _ = _make_service(ex)
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
     assert len(code_updates) == 1
     assert code_updates[0]["content"] == "print('hello')"
@@ -231,7 +232,7 @@ async def test_join_emits_starter_code_when_exercise_has_it():
 async def test_join_emits_starter_code_with_bash_language_when_configured():
     ex = _make_exercise(starter_code="echo hello", starter_code_language="bash")
     service, ws, _ = _make_service(ex)
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
     assert len(code_updates) == 1
     assert code_updates[0]["language"] == "bash"
@@ -240,7 +241,7 @@ async def test_join_emits_starter_code_with_bash_language_when_configured():
 async def test_join_emits_python_language_when_starter_code_language_is_none():
     ex = _make_exercise(starter_code="print('hi')", starter_code_language=None)
     service, ws, _ = _make_service(ex)
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
     assert code_updates[0]["language"] == "python"
 
@@ -258,14 +259,14 @@ async def test_reconnect_restores_last_code_snapshot_instead_of_starter_code():
         "code": {"language": "python", "content": "print('ai code')", "args": ""},
     }))
     # First session: join + chat (AI writes code)
-    await service.on_join(conv_id="pair-x", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-x", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     service._conns.register("pair-x", ws)
     await service.on_chat_message(conv_id="pair-x", content="write something")
     ws.sent.clear()
 
     # Reconnect: simulate a fresh join on same conv_id
     ws2 = FakeWS()
-    await service.on_join(conv_id="pair-x", is_popup=False, parent_conv_id=None, user_id=None, ws=ws2, exercise_id=1)
+    await service.on_join(conv_id="pair-x", is_popup=False, parent_conv_id=None, user=None, ws=ws2, exercise_id=1)
     code_updates = [m for m in ws2.sent if m.get("type") == "code_update"]
     assert len(code_updates) == 1
     assert code_updates[0]["content"] == "print('ai code')"
@@ -275,7 +276,7 @@ async def test_reconnect_falls_back_to_starter_code_when_no_snapshot():
     """If no code has been emitted yet, on_join should still send starter code."""
     ex = _make_exercise(starter_code="# starter")
     service, ws, _ = _make_service(ex)
-    await service.on_join(conv_id="pair-y", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-y", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
     assert len(code_updates) == 1
     assert code_updates[0]["content"] == "# starter"
@@ -284,14 +285,14 @@ async def test_reconnect_falls_back_to_starter_code_when_no_snapshot():
 async def test_join_does_not_emit_code_update_when_starter_code_is_none():
     ex = _make_exercise(starter_code=None)
     service, ws, _ = _make_service(ex)
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
     assert len(code_updates) == 0
 
 
 async def test_join_does_not_emit_code_update_when_no_exercise():
     service, ws, _ = _make_service(None)
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
     assert len(code_updates) == 0
 
@@ -299,7 +300,7 @@ async def test_join_does_not_emit_code_update_when_no_exercise():
 async def test_join_still_emits_history_snapshot():
     ex = _make_exercise()
     service, ws, _ = _make_service(ex)
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     snapshots = [m for m in ws.sent if m.get("type") == "history_snapshot"]
     assert len(snapshots) == 1
 
@@ -317,7 +318,7 @@ async def test_navigator_mode_chat_emits_code_update():
     })
     service, ws, _ = _make_service(ex, llm_reply=nav_reply)
     # Join first to populate session exercise
-    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     ws.sent.clear()
 
     conn_manager = service._conns
@@ -336,7 +337,7 @@ async def test_navigator_mode_chat_emits_server_chat_message():
         "code": {"language": "python", "content": "pass", "args": ""},
     })
     service, ws, _ = _make_service(ex, llm_reply=nav_reply)
-    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     ws.sent.clear()
     service._conns.register("pair-nav", ws)
 
@@ -352,7 +353,7 @@ async def test_navigator_mode_null_code_skips_code_update():
         "code": None,
     })
     service, ws, _ = _make_service(ex, llm_reply=nav_reply)
-    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     ws.sent.clear()
     service._conns.register("pair-nav", ws)
 
@@ -368,7 +369,7 @@ async def test_navigator_mode_language_none_skips_code_update():
         "code": {"language": "none", "content": "", "args": ""},
     })
     service, ws, _ = _make_service(ex, llm_reply=nav_reply)
-    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     ws.sent.clear()
     service._conns.register("pair-nav", ws)
 
@@ -385,7 +386,7 @@ async def test_navigator_mode_language_none_skips_code_update():
 async def test_driver_mode_chat_emits_plain_text_message():
     ex = _make_exercise(mode="driver")
     service, ws, _ = _make_service(ex, llm_reply="Try using a for loop instead.")
-    await service.on_join(conv_id="pair-drv", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-drv", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     ws.sent.clear()
     service._conns.register("pair-drv", ws)
 
@@ -397,7 +398,7 @@ async def test_driver_mode_chat_emits_plain_text_message():
 async def test_driver_mode_does_not_emit_code_update():
     ex = _make_exercise(mode="driver")
     service, ws, _ = _make_service(ex, llm_reply="Looks good, but consider edge cases.")
-    await service.on_join(conv_id="pair-drv", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-drv", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     ws.sent.clear()
     service._conns.register("pair-drv", ws)
 
@@ -418,11 +419,11 @@ async def test_hidden_test_tool_available_for_pair_coder_with_hidden_tests():
         hidden_tests="assert add(1, 2) == 3",
     )
     service, ws, _runner, _evidence_repo, llm = _make_tool_service(ex)
-    await service.on_join(conv_id="pair-hidden", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-hidden", is_popup=False, parent_conv_id=None, user=UserRef(id=1, username="alice"), ws=ws, exercise_id=1)
     ws.sent.clear()
     service._conns.register("pair-hidden", ws)
 
-    await service.on_chat_message(conv_id="pair-hidden", content="Can you check my solution?", user_id="alice")
+    await service.on_chat_message(conv_id="pair-hidden", content="Can you check my solution?", user=UserRef(id=1, username="alice"))
 
     assert llm.tools_seen
     assert any(tool["name"] == "run_hidden_tests" for tool in llm.tools_seen[0])
@@ -431,11 +432,11 @@ async def test_hidden_test_tool_available_for_pair_coder_with_hidden_tests():
 async def test_hidden_test_tool_not_available_without_hidden_tests():
     ex = _make_exercise(mode="driver", hidden_tests=None)
     service, ws, _runner, _evidence_repo, llm = _make_tool_service(ex)
-    await service.on_join(conv_id="pair-no-hidden", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-no-hidden", is_popup=False, parent_conv_id=None, user=UserRef(id=1, username="alice"), ws=ws, exercise_id=1)
     ws.sent.clear()
     service._conns.register("pair-no-hidden", ws)
 
-    await service.on_chat_message(conv_id="pair-no-hidden", content="Can you check it?", user_id="alice")
+    await service.on_chat_message(conv_id="pair-no-hidden", content="Can you check it?", user=UserRef(id=1, username="alice"))
 
     assert llm.tools_seen == []
 
@@ -450,11 +451,11 @@ async def test_hidden_test_tool_runs_privately_and_persists_success():
         ex,
         runner_result=RunResult(stdout="secret pass\n", stderr="", exit_code=0),
     )
-    await service.on_join(conv_id="pair-private-pass", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-private-pass", is_popup=False, parent_conv_id=None, user=UserRef(id=1, username="alice"), ws=ws, exercise_id=1)
     ws.sent.clear()
     service._conns.register("pair-private-pass", ws)
 
-    await service.on_chat_message(conv_id="pair-private-pass", content="Run the checks.", user_id="alice")
+    await service.on_chat_message(conv_id="pair-private-pass", content="Run the checks.", user=UserRef(id=1, username="alice"))
 
     assert len(runner.calls) == 1
     script, language, args = runner.calls[0]
@@ -483,7 +484,7 @@ async def test_hidden_test_tool_uses_current_code_snapshot_over_starter_code():
         ex,
         runner_result=RunResult(stdout="", stderr="", exit_code=0),
     )
-    await service.on_join(conv_id="pair-current-code", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-current-code", is_popup=False, parent_conv_id=None, user=UserRef(id=1, username="alice"), ws=ws, exercise_id=1)
     await service._repo.save_code_snapshot(
         "pair-current-code",
         "python",
@@ -492,7 +493,7 @@ async def test_hidden_test_tool_uses_current_code_snapshot_over_starter_code():
     ws.sent.clear()
     service._conns.register("pair-current-code", ws)
 
-    await service.on_chat_message(conv_id="pair-current-code", content="Run hidden checks.", user_id="alice")
+    await service.on_chat_message(conv_id="pair-current-code", content="Run hidden checks.", user=UserRef(id=1, username="alice"))
 
     script = runner.calls[0][0]
     assert "return a + b" in script
@@ -516,11 +517,11 @@ async def test_hidden_test_tool_runs_privately_and_persists_failure():
             exit_code=1,
         ),
     )
-    await service.on_join(conv_id="pair-private-fail", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-private-fail", is_popup=False, parent_conv_id=None, user=UserRef(id=1, username="alice"), ws=ws, exercise_id=1)
     ws.sent.clear()
     service._conns.register("pair-private-fail", ws)
 
-    await service.on_chat_message(conv_id="pair-private-fail", content="Run hidden checks.", user_id="alice")
+    await service.on_chat_message(conv_id="pair-private-fail", content="Run hidden checks.", user=UserRef(id=1, username="alice"))
 
     run = evidence_repo.hidden_test_runs[0]
     assert run["status"] == "failed"
@@ -542,11 +543,11 @@ async def test_hidden_test_tool_reports_runner_busy_privately():
         ex,
         runner_result=RunResult(stdout="", stderr="code runner busy — queue full", exit_code=1),
     )
-    await service.on_join(conv_id="pair-hidden-busy", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-hidden-busy", is_popup=False, parent_conv_id=None, user=UserRef(id=1, username="alice"), ws=ws, exercise_id=1)
     ws.sent.clear()
     service._conns.register("pair-hidden-busy", ws)
 
-    await service.on_chat_message(conv_id="pair-hidden-busy", content="Check it.", user_id="alice")
+    await service.on_chat_message(conv_id="pair-hidden-busy", content="Check it.", user=UserRef(id=1, username="alice"))
 
     assert evidence_repo.hidden_test_runs[0]["status"] == "runner_error"
     assert "temporarily busy" in (llm.tool_result or "")
@@ -563,11 +564,11 @@ async def test_hidden_test_tool_reports_timeout_privately():
         ex,
         runner_result=RunResult(stdout="", stderr="Execution timed out.", exit_code=1),
     )
-    await service.on_join(conv_id="pair-hidden-timeout", is_popup=False, parent_conv_id=None, user_id="alice", ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-hidden-timeout", is_popup=False, parent_conv_id=None, user=UserRef(id=1, username="alice"), ws=ws, exercise_id=1)
     ws.sent.clear()
     service._conns.register("pair-hidden-timeout", ws)
 
-    await service.on_chat_message(conv_id="pair-hidden-timeout", content="Check it.", user_id="alice")
+    await service.on_chat_message(conv_id="pair-hidden-timeout", content="Check it.", user=UserRef(id=1, username="alice"))
 
     assert evidence_repo.hidden_test_runs[0]["status"] == "timeout"
     assert "timed out" in (llm.tool_result or "").lower()
@@ -586,7 +587,7 @@ async def test_hidden_test_tool_not_offered_to_ta_office_hours():
         conv_id="office_hours-hidden-guard",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     service._conns.register("office_hours-hidden-guard", ws)
@@ -594,7 +595,7 @@ async def test_hidden_test_tool_not_offered_to_ta_office_hours():
     await service.on_chat_message(
         conv_id="office_hours-hidden-guard",
         content="Can you help?",
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
     )
 
     assert llm.tools_seen == []
@@ -609,7 +610,7 @@ async def test_hidden_test_tool_not_offered_to_mentor_popup():
         conv_id="mentor-hidden-guard",
         is_popup=True,
         parent_conv_id="pair-hidden-guard",
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
         ws=ws,
     )
     service._conns.register("mentor-hidden-guard", ws)
@@ -617,7 +618,7 @@ async def test_hidden_test_tool_not_offered_to_mentor_popup():
     await service.on_chat_message(
         conv_id="mentor-hidden-guard",
         content="Can you debrief?",
-        user_id="alice",
+        user=UserRef(id=1, username="alice"),
     )
 
     tool_names = {tool["name"] for batch in llm.tools_seen for tool in batch}
@@ -634,8 +635,7 @@ async def test_hidden_test_tool_not_offered_to_mentor_standalone():
         conv_id="mentor-standalone-hidden-guard",
         is_popup=False,
         parent_conv_id=None,
-        user_id="alice",
-        numeric_user_id=7,
+        user=UserRef(id=7, username="alice"),
         ws=ws,
     )
     service._conns.register("mentor-standalone-hidden-guard", ws)
@@ -643,8 +643,7 @@ async def test_hidden_test_tool_not_offered_to_mentor_standalone():
     await service.on_chat_message(
         conv_id="mentor-standalone-hidden-guard",
         content="Can you advise me?",
-        user_id="alice",
-        numeric_user_id=7,
+        user=UserRef(id=7, username="alice"),
     )
 
     assert llm.tools_seen
@@ -749,7 +748,7 @@ async def test_auto_greeting_sent_on_new_pair_session():
     service, ws, _ = _make_service(ex, llm_reply=nav_reply)
     service._conns.register("pair-abc", ws)
 
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     await _flush_tasks()
 
     repo = service._repo
@@ -775,7 +774,7 @@ async def test_auto_greeting_not_sent_on_pair_reconnect():
     }))
 
     service._conns.register("pair-abc", ws)
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     await _flush_tasks()
 
     msgs = await repo.list_messages("pair-abc")
@@ -798,7 +797,7 @@ async def test_auto_greeting_hidden_not_in_history_snapshot():
     await repo.append_message("pair-abc", "user", "Hi. Let's begin.", hidden=True)
     await repo.append_message("pair-abc", "assistant", nav_reply)
 
-    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
 
     snapshot = next(m for m in ws.sent if m.get("type") == "history_snapshot")
     assert len(snapshot["messages"]) == 1
@@ -826,8 +825,8 @@ async def test_navigator_retries_once_on_truncation():
         good_reply,
     ]
 
-    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
-    await service.on_chat_message(conv_id="pair-nav", content="write a function", user_id=None)
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
+    await service.on_chat_message(conv_id="pair-nav", content="write a function", user=None)
 
     # LLM was called twice (first truncation, then retry).
     assert service._llm.complete.call_count == 2
@@ -850,8 +849,8 @@ async def test_navigator_broadcasts_system_message_when_both_attempts_truncate()
 
     service._llm.complete.side_effect = MaxTokensExceededError('{"response_message": "cut')
 
-    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user_id=None, ws=ws, exercise_id=1)
-    await service.on_chat_message(conv_id="pair-nav", content="write me something long", user_id=None)
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
+    await service.on_chat_message(conv_id="pair-nav", content="write me something long", user=None)
 
     system_msgs = [m for m in ws.sent if m.get("type") == "system"]
     assert any("too long" in m.get("content", "").lower() for m in system_msgs)

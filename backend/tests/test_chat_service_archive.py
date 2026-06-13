@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
+from mira.auth.models import UserRef
 from mira.execution.types import RunResult
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
@@ -191,7 +192,7 @@ async def test_on_join_sets_exercise_id_for_student_session() -> None:
 
     await service.on_join(
         conv_id="office_hours-abc", is_popup=False, parent_conv_id=None,
-        user_id=None, ws=ws, exercise_id=3,
+        user=None, ws=ws, exercise_id=3,
     )
 
     assert repo._exercise_ids.get("office_hours-abc") == 3
@@ -203,7 +204,7 @@ async def test_on_join_sets_exercise_id_for_pair_coder_session() -> None:
 
     await service.on_join(
         conv_id="pair-abc", is_popup=False, parent_conv_id=None,
-        user_id=None, ws=ws, exercise_id=7,
+        user=None, ws=ws, exercise_id=7,
     )
 
     assert repo._exercise_ids.get("pair-abc") == 7
@@ -212,7 +213,7 @@ async def test_on_join_sets_exercise_id_for_pair_coder_session() -> None:
 async def test_on_join_does_not_set_exercise_id_when_no_exercise_id() -> None:
     service, repo, ws = _make_service(exercises={})
 
-    await service.on_join(conv_id="office_hours-abc", is_popup=False, parent_conv_id=None, user_id=None, ws=ws)
+    await service.on_join(conv_id="office_hours-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws)
 
     assert "office_hours-abc" not in repo._exercise_ids
 

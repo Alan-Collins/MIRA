@@ -1472,7 +1472,11 @@ class ChatService:
                 personality_description=personality_block,
                 student_name_block=name_block,
             )
-            user_id = self._session_uid(conv_id)
+            # The authenticated caller's id (threaded in) keys storage, the daily
+            # cap, and auto-title — falling back to the joined owner when the
+            # caller is unattributed (e.g. local/test paths without a user).
+            if user_id is None:
+                user_id = self._session_uid(conv_id)
             context_parts = []
             if user_id and self._learning_state_service is not None:
                 try:

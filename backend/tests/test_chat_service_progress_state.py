@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
+from mira.auth.models import UserRef
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -180,10 +181,10 @@ async def test_chat_message_in_ta_office_hours_sets_topic_in_progress():
     )
     await service.on_join(
         conv_id="office_hours-a", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=10, topic_index=1, mode=None,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=10, topic_index=1, mode=None,
     )
-    await service.on_chat_message(conv_id="office_hours-a", content="hi", user_id="alice")
-    assert ("alice", 10, "tuples", "in_progress") in state.calls
+    await service.on_chat_message(conv_id="office_hours-a", content="hi", user=UserRef(id=1, username="alice"))
+    assert (1, 10, "tuples", "in_progress") in state.calls
 
 
 async def test_chat_message_in_pair_coding_sets_empty_topic_in_progress():
@@ -194,10 +195,10 @@ async def test_chat_message_in_pair_coding_sets_empty_topic_in_progress():
     )
     await service.on_join(
         conv_id="pair-a", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=5, topic_index=None, mode="driver",
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=5, topic_index=None, mode="driver",
     )
-    await service.on_chat_message(conv_id="pair-a", content="hi", user_id="alice")
-    assert ("alice", 5, "", "in_progress") in state.calls
+    await service.on_chat_message(conv_id="pair-a", content="hi", user=UserRef(id=1, username="alice"))
+    assert (1, 5, "", "in_progress") in state.calls
 
 
 async def test_chat_message_in_mentor_does_not_touch_state():
@@ -205,7 +206,7 @@ async def test_chat_message_in_mentor_does_not_touch_state():
     service, _, ws, _ = _make_service(state_repo=state)
     await service.on_join(
         conv_id="mentor-a", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws,
+        user=UserRef(id=1, username="alice"), ws=ws,
     )
     # Mentor responses don't touch state — skip the LLM dispatch entirely by
     # not letting it run; just check no state write happened during join.
@@ -221,9 +222,9 @@ async def test_chat_message_without_user_id_does_not_touch_state():
     # Join with no user_id (anonymous test path)
     await service.on_join(
         conv_id="pair-a", is_popup=False, parent_conv_id=None,
-        user_id=None, ws=ws, exercise_id=5, topic_index=None, mode="driver",
+        user=None, ws=ws, exercise_id=5, topic_index=None, mode="driver",
     )
-    await service.on_chat_message(conv_id="pair-a", content="hi", user_id=None)
+    await service.on_chat_message(conv_id="pair-a", content="hi", user=None)
     assert state.calls == []
 
 
@@ -235,10 +236,10 @@ async def test_chat_message_without_state_repo_is_noop():
     )
     await service.on_join(
         conv_id="pair-a", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=5, topic_index=None, mode="driver",
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=5, topic_index=None, mode="driver",
     )
     # Should not raise.
-    await service.on_chat_message(conv_id="pair-a", content="hi", user_id="alice")
+    await service.on_chat_message(conv_id="pair-a", content="hi", user=UserRef(id=1, username="alice"))
 
 
 async def test_chat_message_with_out_of_range_topic_index_falls_back_to_empty():
@@ -249,12 +250,12 @@ async def test_chat_message_with_out_of_range_topic_index_falls_back_to_empty():
     )
     await service.on_join(
         conv_id="office_hours-a", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=10, topic_index=99, mode=None,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=10, topic_index=99, mode=None,
     )
-    await service.on_chat_message(conv_id="office_hours-a", content="hi", user_id="alice")
+    await service.on_chat_message(conv_id="office_hours-a", content="hi", user=UserRef(id=1, username="alice"))
     # Out-of-range index resolves to empty uid (parent row)
     statuses = [c for c in state.calls if c[3] == "in_progress"]
-    assert statuses[0] == ("alice", 10, "", "in_progress")
+    assert statuses[0] == (1, 10, "", "in_progress")
 
 
 # ---------------------------------------------------------------------------
@@ -270,10 +271,10 @@ async def test_end_session_in_ta_office_hours_sets_topic_finished():
     )
     await service.on_join(
         conv_id="office_hours-a", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=10, topic_index=0, mode=None,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=10, topic_index=0, mode=None,
     )
-    await service.on_end_session(conv_id="office_hours-a", user_id="alice")
-    assert ("alice", 10, "lists", "finished") in state.calls
+    await service.on_end_session(conv_id="office_hours-a", user=UserRef(id=1, username="alice"))
+    assert (1, 10, "lists", "finished") in state.calls
 
 
 async def test_end_session_in_pair_coding_sets_parent_finished():
@@ -284,10 +285,10 @@ async def test_end_session_in_pair_coding_sets_parent_finished():
     )
     await service.on_join(
         conv_id="pair-a", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=5, topic_index=None, mode="driver",
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=5, topic_index=None, mode="driver",
     )
-    await service.on_end_session(conv_id="pair-a", user_id="alice")
-    assert ("alice", 5, "", "finished") in state.calls
+    await service.on_end_session(conv_id="pair-a", user=UserRef(id=1, username="alice"))
+    assert (1, 5, "", "finished") in state.calls
 
 
 async def test_end_session_can_change_finished_back_to_in_progress():
@@ -298,15 +299,15 @@ async def test_end_session_can_change_finished_back_to_in_progress():
     )
     await service.on_join(
         conv_id="pair-a", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=5, topic_index=None, mode="driver",
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=5, topic_index=None, mode="driver",
     )
 
-    await service.on_end_session(conv_id="pair-a", user_id="alice", status="finished")
-    await service.on_end_session(conv_id="pair-a", user_id="alice", status="in_progress")
+    await service.on_end_session(conv_id="pair-a", user=UserRef(id=1, username="alice"), status="finished")
+    await service.on_end_session(conv_id="pair-a", user=UserRef(id=1, username="alice"), status="in_progress")
 
     assert state.calls[-2:] == [
-        ("alice", 5, "", "finished"),
-        ("alice", 5, "", "in_progress"),
+        (1, 5, "", "finished"),
+        (1, 5, "", "in_progress"),
     ]
 
 
@@ -314,7 +315,7 @@ async def test_end_session_without_exercise_context_is_noop():
     state = FakeStateRepo()
     service, _, ws, _ = _make_service(state_repo=state)
     # No on_join for this conv_id — no exercise context cached.
-    await service.on_end_session(conv_id="office_hours-orphan", user_id="alice")
+    await service.on_end_session(conv_id="office_hours-orphan", user=UserRef(id=1, username="alice"))
     assert state.calls == []
 
 
@@ -337,14 +338,14 @@ async def test_archive_session_does_not_record_state_transition():
     )
     await service.on_join(
         conv_id="pair-a", is_popup=False, parent_conv_id=None,
-        user_id="alice", ws=ws, exercise_id=5, topic_index=None, mode="driver",
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=5, topic_index=None, mode="driver",
     )
     # Establish in_progress
-    await service.on_chat_message(conv_id="pair-a", content="hi", user_id="alice")
+    await service.on_chat_message(conv_id="pair-a", content="hi", user=UserRef(id=1, username="alice"))
     pre_calls = list(state.calls)
 
     # Manager-style archive
-    await service.on_archive_session("pair-a", "exercise_edit", user_id="alice")
+    await service.on_archive_session("pair-a", "exercise_edit", user=UserRef(id=1, username="alice"))
 
     # No new state-table writes
     assert state.calls == pre_calls

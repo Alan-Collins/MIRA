@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from mira.auth.models import UserRef
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -174,7 +175,7 @@ async def test_auto_title_propagates_numeric_user_id_to_llm():
     """When the chat caller provides numeric_user_id, the auto-title LLM call carries user_id."""
     repo = FakeRepo()
     conv_id = "mentor-standalone-uid"
-    await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None, user_id="alice")
+    await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None, user_id=77)
 
     llm = AsyncMock()
     llm.complete_with_tools = AsyncMock(return_value="Hello there.")
@@ -182,7 +183,7 @@ async def test_auto_title_propagates_numeric_user_id_to_llm():
     service = _make_service(repo, llm)
 
     await service.on_chat_message(
-        conv_id=conv_id, content="Hi", user_id="alice", numeric_user_id=77
+        conv_id=conv_id, content="Hi", user=UserRef(id=77, username="alice")
     )
     await asyncio.sleep(0.05)
 

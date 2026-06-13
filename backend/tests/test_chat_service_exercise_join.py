@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
+from mira.auth.models import UserRef
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -154,7 +155,7 @@ async def test_on_join_uses_exercise_id_from_join_message():
         conv_id="office_hours-abc",
         is_popup=False,
         parent_conv_id=None,
-        user_id=None,
+        user=None,
         ws=ws,
         exercise_id=42,
         topic_index=None,
@@ -174,7 +175,7 @@ async def test_on_join_without_exercise_id_caches_no_exercise():
         conv_id="office_hours-abc",
         is_popup=False,
         parent_conv_id=None,
-        user_id=None,
+        user=None,
         ws=ws,
         exercise_id=None,
         topic_index=None,
@@ -194,7 +195,7 @@ async def test_on_join_stores_topic_index():
         conv_id="office_hours-abc",
         is_popup=False,
         parent_conv_id=None,
-        user_id=None,
+        user=None,
         ws=ws,
         exercise_id=1,
         topic_index=2,
@@ -212,7 +213,7 @@ async def test_on_join_stores_none_topic_index_when_not_given():
         conv_id="office_hours-abc",
         is_popup=False,
         parent_conv_id=None,
-        user_id=None,
+        user=None,
         ws=ws,
         exercise_id=None,
         topic_index=None,
@@ -236,7 +237,7 @@ async def test_on_join_stores_mode_for_pair_coder():
         conv_id="pair-abc",
         is_popup=False,
         parent_conv_id=None,
-        user_id=None,
+        user=None,
         ws=ws,
         exercise_id=None,
         topic_index=None,
@@ -254,7 +255,7 @@ async def test_on_join_mode_none_when_not_given():
         conv_id="pair-abc",
         is_popup=False,
         parent_conv_id=None,
-        user_id=None,
+        user=None,
         ws=ws,
         exercise_id=None,
         topic_index=None,
