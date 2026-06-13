@@ -27,6 +27,22 @@ def _other_token(client: TestClient) -> str:
     return _user_token(client, "bob")
 
 
+def _ensure_user(client: TestClient, username: str) -> None:
+    """Create the user via the API (idempotent) so FK-keyed seeds and later
+    logins agree; ``admin`` already exists from app startup."""
+    if username == "admin":
+        return
+    _user_token(client, username)
+
+
+async def _uid(repo, username: str) -> int:
+    """Resolve a username to its numeric users.id for FK-keyed seeds."""
+    async with repo._conn.execute(
+        "SELECT id FROM users WHERE username = ?", (username,)
+    ) as cur:
+        return (await cur.fetchone())[0]
+
+
 def _seed_session(client: TestClient, conv_id: str, user_id: str = "alice") -> None:
     """Insert a mentor_standalone session via WebSocket join."""
     import asyncio
@@ -34,10 +50,13 @@ def _seed_session(client: TestClient, conv_id: str, user_id: str = "alice") -> N
 
     db_path = os.environ["MIRA_DB_PATH"]
 
+    _ensure_user(client, user_id)
+
     async def _insert():
         repo = SqliteRepository(db_path)
         await repo.connect()
-        await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None, user_id=user_id)
+        uid = await _uid(repo, user_id)
+        await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None, user_id=uid)
         await repo.close()
 
     asyncio.get_event_loop().run_until_complete(_insert())
@@ -55,10 +74,13 @@ def _seed_session_with_messages(
 
     db_path = os.environ["MIRA_DB_PATH"]
 
+    _ensure_user(client, user_id)
+
     async def _insert():
         repo = SqliteRepository(db_path)
         await repo.connect()
-        await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None, user_id=user_id)
+        uid = await _uid(repo, user_id)
+        await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None, user_id=uid)
         for role, content in (messages or []):
             await repo.append_message(conv_id, role, content)
         await repo.close()
@@ -76,14 +98,17 @@ def _seed_manager_assistant_session(
 
     db_path = os.environ["MIRA_DB_PATH"]
 
+    _ensure_user(client, user_id)
+
     async def _insert():
         repo = SqliteRepository(db_path)
         await repo.connect()
+        uid = await _uid(repo, user_id)
         await repo.ensure_session(
             conv_id,
             kind="manager_assistant",
             parent_conv_id=None,
-            user_id=user_id,
+            user_id=uid,
         )
         await repo.close()
 
@@ -152,15 +177,18 @@ def test_list_conversations_sorted_by_last_message_desc(client: TestClient):
 
     db_path = os.environ["MIRA_DB_PATH"]
 
+    _ensure_user(client, "alice")
+
     async def _setup():
         repo = SqliteRepository(db_path)
         await repo.connect()
-        await repo.ensure_session("mentor-standalone-old", kind="mentor_standalone", parent_conv_id=None, user_id="alice")
+        uid = await _uid(repo, "alice")
+        await repo.ensure_session("mentor-standalone-old", kind="mentor_standalone", parent_conv_id=None, user_id=uid)
         await repo.append_message("mentor-standalone-old", "user", "first")
         # small sleep to get different timestamps
         import asyncio as _asyncio
         await _asyncio.sleep(0.01)
-        await repo.ensure_session("mentor-standalone-new", kind="mentor_standalone", parent_conv_id=None, user_id="alice")
+        await repo.ensure_session("mentor-standalone-new", kind="mentor_standalone", parent_conv_id=None, user_id=uid)
         await repo.append_message("mentor-standalone-new", "user", "second")
         await repo.close()
 
