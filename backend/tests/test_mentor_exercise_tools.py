@@ -574,7 +574,7 @@ async def test_get_objective_history_tool_returns_ordered_timeline(tmp_path) -> 
 def test_student_facing_course_tools_do_not_expose_at_parameter() -> None:
     """The mentor tool schemas must not let the model (or a prompting student)
     pick the clock used for visibility gating."""
-    from mira.orchestration.chat_service import (
+    from mira.orchestration.tools.mentor import (
         GET_ASSIGNMENT_CONTEXT_TOOL,
         GET_CURRENT_COURSE_CONTEXT_TOOL,
     )

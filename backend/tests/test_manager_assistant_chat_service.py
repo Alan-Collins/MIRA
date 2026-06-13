@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 
 from mira.auth.models import UserRef
 from mira.orchestration.chat_service import ChatService
+from mira.orchestration.tools.manager import ManagerToolExecutor
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry, kind_for_conv_id
 from mira.storage.base import Message, Session
@@ -503,13 +504,14 @@ async def test_manager_assistant_uses_complete_with_tools_for_student_overview()
 async def test_manager_assistant_course_authoring_tools_are_draft_only() -> None:
     course_repo = FakeCourseRepo()
     extraction = FakeObjectiveExtractionService(course_repo.candidate)
-    service, _, _ = _make_service(
-        FakeLLMManagerTools("list_course_runs", {}),
+    executor = ManagerToolExecutor(
+        analytics_service=None,
         course_repo=course_repo,
         objective_extraction_service=extraction,
+        user_repo=None,
     )
 
-    material_result = await service._execute_manager_course_tool(
+    material_result = await executor.execute_course_tool(
         "draft_course_material",
         {
             "course_run_slug": "intro-python",
@@ -522,20 +524,20 @@ async def test_manager_assistant_course_authoring_tools_are_draft_only() -> None
     assert "Draft material saved" in material_result
     assert course_repo.materials[0].status == "draft"
 
-    extraction_result = await service._execute_manager_course_tool(
+    extraction_result = await executor.execute_course_tool(
         "trigger_objective_extraction",
         {"course_run_slug": "intro-python", "module_slug": "recursion"},
     )
     assert "Objective candidates created" in extraction_result
     assert extraction.calls == [{"course_run_slug": "intro-python", "module_slug": "recursion"}]
 
-    candidates_result = await service._execute_manager_course_tool(
+    candidates_result = await executor.execute_course_tool(
         "list_objective_candidates",
         {"course_run_slug": "intro-python", "module_id": 2},
     )
     assert "recursion-progress" in candidates_result
 
-    topic_result = await service._execute_manager_course_tool(
+    topic_result = await executor.execute_course_tool(
         "draft_ta_topic_specs",
         {
             "course_run_slug": "intro-python",
@@ -556,7 +558,7 @@ async def test_manager_assistant_course_authoring_tools_are_draft_only() -> None
     assert "Validated draft TA topic specs" in topic_result
     assert "publish" in topic_result.lower()
 
-    unknown_result = await service._execute_manager_course_tool(
+    unknown_result = await executor.execute_course_tool(
         "draft_ta_topic_specs",
         {
             "course_run_slug": "intro-python",

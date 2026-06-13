@@ -1,0 +1,804 @@
+"""Mentor tools: popup (course material lookup) + standalone (exercise authoring,
+learning brief, course context).
+
+The popup mentor (inside an office-hours session) only exposes
+``get_material_section``. The standalone mentor exposes exercise creation, the
+student name memory, exercise history, the learning brief, and the backend-gated
+course-context lookups.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+import logging
+from typing import Any, Awaitable, Callable
+
+from pydantic import BaseModel
+
+from ...exercise.service import screen_exercise_content
+from ...learning.mentor_tools import (
+    get_assignment_context,
+    get_current_course_context,
+    get_material_section,
+    get_objective_history,
+    get_objective_material,
+    get_objective_summary,
+    get_recent_learning_evidence,
+    get_student_learning_brief,
+)
+from ...learning.state_service import LearningStateService
+from ...llm.anthropic_client import AnthropicClient
+from ...personas.prompt_loader import PromptLoader
+from ...storage.base import ConversationRepository
+from ...storage.course_repository import CourseRepository
+from ...storage.evidence_repository import EvidenceRepository
+from ...storage.exercise_repository import ExerciseRepository
+from ...storage.profile_repository import ProfileRepository
+from ...ws.protocol import ExerciseCreated
+
+logger = logging.getLogger(__name__)
+
+
+# ---- Tool schemas ----------------------------------------------------------
+
+SET_STUDENT_NAME_TOOL: dict = {
+    "name": "set_student_name",
+    "description": (
+        "Record the student's preferred name so it is remembered in all future sessions. "
+        "Call this immediately when the student tells you how they'd like to be addressed."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "description": "The student's preferred name or how they'd like to be addressed.",
+            }
+        },
+        "required": ["name"],
+    },
+}
+
+CREATE_EXERCISE_TOOL: dict = {
+    "name": "create_exercise",
+    "description": (
+        "Create a custom practice exercise tailored to this student's learning needs. "
+        "Use this when the student asks for a practice exercise, or when you identify a "
+        "clear gap that would benefit from hands-on practice. "
+        "Confirm the topic and type with the student before calling this tool if their "
+        "intent is ambiguous."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "kind": {
+                "type": "string",
+                "enum": ["ta_office_hours", "pair_coding"],
+                "description": "ta_office_hours for concept explanation practice; pair_coding for coding exercises.",
+            },
+            "title": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Short descriptive title for the exercise. Required for pair_coding and ta_office_hours exercises.",
+            },
+            "description": {
+                "type": "string",
+                "maxLength": 2000,
+                "description": "Short summary visible to students. Only include for pair_coding exercises — do not set for ta_office_hours.",
+            },
+            "ta_topics": {
+                "type": "array",
+                "description": (
+                    "Structured TA office-hours topics. Each topic has the question the AI "
+                    "student should ask and hidden expected-answer components linked to "
+                    "objective slugs."
+                ),
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "uid": {"type": "string"},
+                        "question": {"type": "string"},
+                        "expected_components": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "objective_slug": {"type": "string"},
+                                    "component": {"type": "string"},
+                                },
+                                "required": ["objective_slug", "component"],
+                            },
+                        },
+                    },
+                    "required": ["uid", "question", "expected_components"],
+                },
+            },
+            "mode": {
+                "type": "string",
+                "enum": ["driver", "navigator"],
+                "description": "Role for the AI in pair_coding. driver: AI guides and human user writes code; navigator: AI writes code.",
+            },
+            "focus": {
+                "type": "string",
+                "enum": ["low", "medium", "high"],
+                "description": (
+                    "Interaction focus for pair_coding exercises. "
+                    "Low: line-by-line detail and concrete guidance — best when the goal is careful reasoning through implementation details. "
+                    "High: big-picture design questions and minimal hand-holding — best when the concept, not the implementation, is the focus. "
+                    "Required for pair_coding exercises."
+                ),
+            },
+            "starter_code": {
+                "type": "string",
+                "maxLength": 32000,
+                "description": "Optional starter code for pair_coding exercises. Only include starter code if necessary for exercise completion or if valuable for teaching purposes. Optional for pair_coding exercises.",
+            },
+            "manager_prompt": {
+                "type": "string",
+                "maxLength": 4000,
+                "description": (
+                    "Provide additional guidance for the persona that may be specific to the "
+                    "exercise you are designing. Do not put success or completion criteria here; "
+                    "use the explicit criteria fields instead."
+                ),
+            },
+            "objective_references": {
+                "type": "array",
+                "description": (
+                    "Approved objective slugs this exercise targets, with objective-specific "
+                    "success criteria. Use stable objective slugs when known."
+                ),
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "objective_slug": {"type": "string"},
+                        "success_criteria": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
+                    },
+                    "required": ["objective_slug", "success_criteria"],
+                },
+            },
+            "completion_criteria": {
+                "type": "string",
+                "maxLength": 4000,
+                "description": (
+                    "Explicit criteria for pair_coding completion. For ta_office_hours, use ta_topics expected_components."
+                ),
+            },
+            "hidden_tests": {
+                "type": "string",
+                "maxLength": 32000,
+                "description": (
+                    "Optional private functional checks for pair_coding exercises. These are stored "
+                    "separately from starter_code and are not shown to students. The hidden tests "
+                    "are concatenated with the student's current code into a single script and run "
+                    "in the language given by starter_code_language."
+                ),
+            },
+        },
+        "required": ["kind", "title"],
+    },
+}
+
+LIST_STUDENT_EXERCISES_TOOL: dict = {
+    "name": "list_student_exercises",
+    "description": (
+        "Return a list of exercises this student has session history for, "
+        "including the exercise ID, title, kind, and a brief description. "
+        "Use this at the start of a debrief conversation when the student mentions "
+        "a recent exercise, rather than asking them to describe it from memory."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+    },
+}
+
+GET_EXERCISE_SUMMARY_TOOL: dict = {
+    "name": "get_exercise_summary",
+    "description": (
+        "Return the session summary for a specific exercise, identified by its ID. "
+        "Call list_student_exercises first to find the correct exercise ID. "
+        "The summary is pre-digested from the session transcript and is suitable "
+        "for grounding a debrief discussion."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "exercise_id": {
+                "type": "integer",
+                "description": "The ID of the exercise to retrieve the summary for.",
+            }
+        },
+        "required": ["exercise_id"],
+    },
+}
+
+GET_EXERCISE_CODE_TOOL: dict = {
+    "name": "get_exercise_code",
+    "description": (
+        "Retrieve the student's final code state from a pair coding exercise. "
+        "Use this when you want to build on code the student wrote previously — "
+        "for example, pass the returned code as starter_code when calling create_exercise "
+        "to create a follow-up exercise that extends their prior work."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "exercise_id": {
+                "type": "integer",
+                "description": "The ID of the pair coding exercise. Use list_student_exercises to find it.",
+            }
+        },
+        "required": ["exercise_id"],
+    },
+}
+
+GET_STUDENT_LEARNING_BRIEF_TOOL: dict = {
+    "name": "get_student_learning_brief",
+    "description": (
+        "Return a compact current objective-state brief for this student. Use this first "
+        "when the student asks about progress, strengths, gaps, or what to practice next."
+    ),
+    "input_schema": {"type": "object", "properties": {}, "required": []},
+}
+
+GET_OBJECTIVE_HISTORY_TOOL: dict = {
+    "name": "get_objective_history",
+    "description": (
+        "Return the ordered evidence timeline and derived-state transition rationale for "
+        "one approved objective."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "objective_id": {"type": "integer", "description": "Approved objective ID."}
+        },
+        "required": ["objective_id"],
+    },
+}
+
+GET_RECENT_LEARNING_EVIDENCE_TOOL: dict = {
+    "name": "get_recent_learning_evidence",
+    "description": "Return recent structured learning evidence events for this student.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "limit": {"type": "integer", "minimum": 1, "maximum": 25}
+        },
+        "required": [],
+    },
+}
+
+GET_CURRENT_COURSE_CONTEXT_TOOL: dict = {
+    "name": "get_current_course_context",
+    "description": (
+        "Return currently visible course materials and assignments for a course run. "
+        "Backend gates date-hidden content and explains withheld records."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+        },
+        "required": ["course_run_slug"],
+    },
+}
+
+GET_OBJECTIVE_SUMMARY_TOOL: dict = {
+    "name": "get_objective_summary",
+    "description": (
+        "Return the objective, its visible mastery criteria, and 1-3 sentence summaries of "
+        "how the materials teach each criterion. Use this whenever a specific topic is in "
+        "play to learn what the student has been taught about it."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "objective_slug": {"type": "string"},
+        },
+        "required": ["course_run_slug", "objective_slug"],
+    },
+}
+
+GET_OBJECTIVE_MATERIAL_TOOL: dict = {
+    "name": "get_objective_material",
+    "description": (
+        "Return source-material pointers (slug + anchor) for an objective without the "
+        "summary text. Use this when you want to direct the student to a section without "
+        "reading the summary into your context."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "objective_slug": {"type": "string"},
+            "criterion_index": {
+                "type": "integer",
+                "description": "Optional 0-based criterion position to filter pointers.",
+            },
+        },
+        "required": ["course_run_slug", "objective_slug"],
+    },
+}
+
+GET_MATERIAL_SECTION_TOOL: dict = {
+    "name": "get_material_section",
+    "description": (
+        "Return a roughly 1-3 paragraph excerpt of a course material centred on an anchor "
+        "(heading slug or literal substring). Use only when you need exact wording."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "material_slug": {"type": "string"},
+            "anchor": {"type": "string"},
+        },
+        "required": ["course_run_slug", "material_slug", "anchor"],
+    },
+}
+
+GET_ASSIGNMENT_CONTEXT_TOOL: dict = {
+    "name": "get_assignment_context",
+    "description": (
+        "Return assignment context for a course run. Backend withholds locked solutions "
+        "before solution_visible_from and explains withheld fields."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "assignment_slug": {"type": "string"},
+        },
+        "required": ["course_run_slug", "assignment_slug"],
+    },
+}
+
+# The mentor popup (inside an office-hours session) only reads course material.
+MENTOR_POPUP_TOOLS: list[dict] = [GET_MATERIAL_SECTION_TOOL]
+
+# The standalone mentor's full toolset.
+MENTOR_STANDALONE_TOOLS: list[dict] = [
+    CREATE_EXERCISE_TOOL,
+    SET_STUDENT_NAME_TOOL,
+    LIST_STUDENT_EXERCISES_TOOL,
+    GET_EXERCISE_SUMMARY_TOOL,
+    GET_EXERCISE_CODE_TOOL,
+    GET_STUDENT_LEARNING_BRIEF_TOOL,
+    GET_OBJECTIVE_HISTORY_TOOL,
+    GET_RECENT_LEARNING_EVIDENCE_TOOL,
+    GET_CURRENT_COURSE_CONTEXT_TOOL,
+    GET_OBJECTIVE_SUMMARY_TOOL,
+    GET_OBJECTIVE_MATERIAL_TOOL,
+    GET_MATERIAL_SECTION_TOOL,
+    GET_ASSIGNMENT_CONTEXT_TOOL,
+]
+
+_EXERCISE_FIELD_LIMITS: dict[str, int] = {
+    "title": 200,
+    "description": 2000,
+    "manager_prompt": 4000,
+    "starter_code": 32000,
+    "completion_criteria": 4000,
+    "hidden_tests": 32000,
+}
+
+
+def objective_references_to_storage(refs: Any) -> tuple[str, str]:
+    if not isinstance(refs, list):
+        return "[]", "{}"
+    slugs: list[str] = []
+    criteria: dict[str, list[str]] = {}
+    for ref in refs:
+        if not isinstance(ref, dict):
+            continue
+        slug = str(ref.get("objective_slug") or "").strip()
+        if not slug:
+            continue
+        raw_criteria = ref.get("success_criteria")
+        if not isinstance(raw_criteria, list):
+            raw_criteria = []
+        slugs.append(slug)
+        criteria[slug] = [str(item) for item in raw_criteria if str(item).strip()]
+    return (
+        json.dumps(slugs, separators=(",", ":")),
+        json.dumps(criteria, separators=(",", ":"), sort_keys=True),
+    )
+
+
+# ---- Executors -------------------------------------------------------------
+
+
+class MentorPopupToolExecutor:
+    """``get_material_section`` for the popup mentor inside an office-hours session."""
+
+    def __init__(self, *, course_repo: CourseRepository | None) -> None:
+        self._course_repo = course_repo
+
+    async def execute(self, tool_name: str, tool_input: dict) -> str:
+        if tool_name == "get_material_section":
+            if self._course_repo is None:
+                return "Error: tool not available."
+            course_run_slug = str(tool_input.get("course_run_slug", "")).strip()
+            material_slug = str(tool_input.get("material_slug", "")).strip()
+            anchor = str(tool_input.get("anchor", "")).strip()
+            if not (course_run_slug and material_slug and anchor):
+                return "Error: course_run_slug, material_slug, and anchor are required."
+            try:
+                return json.dumps(
+                    await get_material_section(
+                        course_repo=self._course_repo,
+                        course_run_slug=course_run_slug,
+                        material_slug=material_slug,
+                        anchor=anchor,
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+            except Exception as exc:
+                logger.error("popup get_material_section failed: %s", exc)
+                return f"Error: {exc}"
+        return "Error: unknown tool."
+
+
+class MentorStandaloneToolExecutor:
+    """The standalone mentor's exercise-authoring + learning/course toolset.
+
+    Services come from the constructor; the per-conversation context (conv_id,
+    the threaded ``user_id`` keying storage, and the joined-owner ``owner_uid``
+    used for the name memory) is per-instance. ``broadcast`` emits
+    ``ExerciseCreated``; ``set_preferred_name`` updates the cached session name.
+    """
+
+    def __init__(
+        self,
+        *,
+        conv_id: str,
+        user_id: int | None,
+        owner_uid: int | None,
+        exercise_repo: ExerciseRepository | None,
+        profile_repo: ProfileRepository | None,
+        conv_repo: ConversationRepository,
+        user_repo: Any | None,
+        evidence_repo: EvidenceRepository | None,
+        course_repo: CourseRepository | None,
+        learning_state_service: LearningStateService | None,
+        llm: AnthropicClient,
+        prompts: PromptLoader,
+        broadcast: Callable[[str, BaseModel], Awaitable[None]],
+        set_preferred_name: Callable[[str], None],
+    ) -> None:
+        self._conv_id = conv_id
+        self._user_id = user_id
+        self._owner_uid = owner_uid
+        self._exercise_repo = exercise_repo
+        self._profile_repo = profile_repo
+        self._repo = conv_repo
+        self._user_repo = user_repo
+        self._evidence_repo = evidence_repo
+        self._course_repo = course_repo
+        self._learning_state_service = learning_state_service
+        self._llm = llm
+        self._prompts = prompts
+        self._broadcast = broadcast
+        self._set_preferred_name = set_preferred_name
+
+    async def execute(self, tool_name: str, tool_input: dict) -> str:
+        conv_id = self._conv_id
+        user_id = self._user_id
+        if tool_name == "create_exercise":
+            if self._exercise_repo is None or not user_id:
+                return "Error: tool not available."
+            for field, limit in _EXERCISE_FIELD_LIMITS.items():
+                value = tool_input.get(field)
+                if isinstance(value, str) and len(value) > limit:
+                    return f"Error: {field} exceeds maximum length of {limit} characters."
+            is_safe, reason = await screen_exercise_content(
+                self._llm, self._prompts, tool_input.get("manager_prompt"),
+                # Student-reachable path: a screener outage must block, not allow.
+                fail_open=False,
+            )
+            if not is_safe:
+                return (
+                    f"Error: the manager_prompt was flagged as potentially unsafe "
+                    f"({reason}). Please revise it."
+                )
+            try:
+                kind = tool_input.get("kind", "ta_office_hours")
+                description = (
+                    None if kind == "ta_office_hours"
+                    else tool_input.get("description")
+                )
+                topics = None
+                ta_topics_json = "[]"
+                objective_references = tool_input.get("objective_references")
+                if kind == "ta_office_hours":
+                    if tool_input.get("completion_criteria") is not None:
+                        return "Error: use ta_topics expected_components for TA office-hours completion criteria."
+                    ta_topics = tool_input.get("ta_topics")
+                    if not isinstance(ta_topics, list) or not ta_topics:
+                        return "Error: ta_office_hours exercises require structured ta_topics."
+                    derived_refs: dict[str, list[str]] = {}
+                    for topic in ta_topics:
+                        if not isinstance(topic, dict):
+                            return "Error: each ta_topics item must be an object."
+                        if not str(topic.get("uid") or "").strip():
+                            return "Error: each ta_topics item requires a uid."
+                        if not str(topic.get("question") or "").strip():
+                            return "Error: each ta_topics item requires a question."
+                        components = topic.get("expected_components")
+                        if not isinstance(components, list) or not components:
+                            return "Error: each ta_topics item requires expected_components."
+                        for component in components:
+                            if not isinstance(component, dict):
+                                return "Error: each expected component must be an object."
+                            slug = str(component.get("objective_slug") or "").strip()
+                            text = str(component.get("component") or "").strip()
+                            if not slug or not text:
+                                return "Error: each expected component requires objective_slug and component."
+                            derived_refs.setdefault(slug, []).append(text)
+                    objective_references = [
+                        {"objective_slug": slug, "success_criteria": criteria}
+                        for slug, criteria in derived_refs.items()
+                    ]
+                    ta_topics_json = json.dumps(ta_topics, separators=(",", ":"))
+                objective_ids_json, objective_success_criteria_json = (
+                    objective_references_to_storage(objective_references)
+                )
+                criteria_fields: dict[str, Any] = {}
+                if objective_references:
+                    criteria_fields["objective_ids_json"] = objective_ids_json
+                    criteria_fields["objective_success_criteria_json"] = (
+                        objective_success_criteria_json
+                    )
+                if tool_input.get("completion_criteria") is not None:
+                    criteria_fields["completion_criteria"] = tool_input.get(
+                        "completion_criteria"
+                    )
+                if tool_input.get("hidden_tests") is not None:
+                    criteria_fields["hidden_tests"] = tool_input.get("hidden_tests")
+                exercise = await self._exercise_repo.create_user_exercise(
+                    kind=kind,
+                    title=tool_input.get("title", "Custom Exercise"),
+                    description=description,
+                    manager_prompt=tool_input.get("manager_prompt"),
+                    topics=topics,
+                    ta_topics_json=ta_topics_json,
+                    mode=tool_input.get("mode"),
+                    focus=tool_input.get("focus"),
+                    starter_code=tool_input.get("starter_code"),
+                    created_by_user_id=user_id,
+                    target_user_id=user_id,
+                    **criteria_fields,
+                )
+                await self._broadcast(
+                    conv_id,
+                    ExerciseCreated(
+                        conv_id=conv_id,
+                        exercise_id=exercise.id,
+                        title=exercise.title,
+                        kind=exercise.kind,
+                    ),
+                )
+                return f"Exercise created with ID {exercise.id}."
+            except Exception as exc:
+                logger.error("Failed to create exercise via tool: %s", exc)
+                return f"Error: failed to create exercise — {exc}"
+        elif tool_name == "set_student_name":
+            name = tool_input.get("name", "").strip()
+            if not name:
+                return "Error: name cannot be empty."
+            numeric_uid = self._owner_uid
+            if self._user_repo is not None and numeric_uid is not None:
+                try:
+                    await self._user_repo.update_preferred_name(numeric_uid, name)
+                    self._set_preferred_name(name)
+                except Exception as exc:
+                    logger.error("Failed to set student name: %s", exc)
+                    return f"Error: failed to save name — {exc}"
+            return f"Name set to {name}."
+        elif tool_name == "list_student_exercises":
+            if self._profile_repo is None or not user_id:
+                return "Error: tool not available."
+            try:
+                exercises = await self._profile_repo.list_exercises_with_sessions(user_id)
+                if not exercises:
+                    return "No exercise history found for this student."
+                lines = ["Exercises with session history (most recent first):"]
+                for ex in exercises:
+                    desc_suffix = (
+                        f" — {ex['description']}"
+                        if ex.get('description') and ex.get('kind') != 'ta_office_hours'
+                        else ""
+                    )
+                    lines.append(
+                        f"- ID {ex['id']}: {ex['title']} ({ex['kind']}){desc_suffix}"
+                    )
+                return "\n".join(lines)
+            except Exception as exc:
+                logger.error("Failed to list student exercises: %s", exc)
+                return f"Error: {exc}"
+        elif tool_name == "get_exercise_summary":
+            if self._profile_repo is None or not user_id:
+                return "Error: tool not available."
+            exercise_id = tool_input.get("exercise_id")
+            if exercise_id is None:
+                return "Error: exercise_id is required."
+            try:
+                summary = await self._profile_repo.get_latest_session_summary_for_exercise(
+                    user_id, int(exercise_id)
+                )
+                if summary:
+                    return summary
+                count = await self._repo.count_visible_messages_for_user_exercise(
+                    user_id, int(exercise_id)
+                )
+                return (
+                    f"No session summary available yet for exercise {exercise_id}."
+                    f" The session has {count} visible messages."
+                )
+            except Exception as exc:
+                logger.error("Failed to get exercise summary: %s", exc)
+                return f"Error: {exc}"
+        elif tool_name == "get_exercise_code":
+            exercise_id = tool_input.get("exercise_id")
+            if exercise_id is None or not user_id:
+                return "Error: exercise_id is required."
+            try:
+                result = await self._repo.get_code_snapshot_for_exercise(
+                    user_id, int(exercise_id)
+                )
+                if result is None:
+                    return f"No code snapshot found for exercise {exercise_id}."
+                language, code = result
+                return f"Language: {language}\n\n```{language}\n{code}\n```"
+            except Exception as exc:
+                logger.error("Failed to get exercise code: %s", exc)
+                return f"Error: {exc}"
+        elif tool_name == "get_student_learning_brief":
+            if self._learning_state_service is None or not user_id:
+                return "Error: tool not available."
+            try:
+                return json.dumps(
+                    await get_student_learning_brief(
+                        state_service=self._learning_state_service,
+                        user_id=user_id,
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+            except Exception as exc:
+                logger.error("Failed to get learning brief: %s", exc)
+                return f"Error: {exc}"
+        elif tool_name == "get_objective_history":
+            if self._learning_state_service is None or not user_id:
+                return "Error: tool not available."
+            objective_id = tool_input.get("objective_id")
+            if objective_id is None:
+                return "Error: objective_id is required."
+            try:
+                return json.dumps(
+                    await get_objective_history(
+                        state_service=self._learning_state_service,
+                        user_id=user_id,
+                        objective_id=int(objective_id),
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+            except Exception as exc:
+                logger.error("Failed to get objective history: %s", exc)
+                return f"Error: {exc}"
+        elif tool_name == "get_recent_learning_evidence":
+            if self._evidence_repo is None or not user_id:
+                return "Error: tool not available."
+            try:
+                return json.dumps(
+                    await get_recent_learning_evidence(
+                        evidence_repo=self._evidence_repo,
+                        user_id=user_id,
+                        limit=int(tool_input.get("limit", 10)),
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+            except Exception as exc:
+                logger.error("Failed to get recent learning evidence: %s", exc)
+                return f"Error: {exc}"
+        elif tool_name == "get_current_course_context":
+            if self._course_repo is None:
+                return "Error: tool not available."
+            try:
+                return json.dumps(
+                    await get_current_course_context(
+                        course_repo=self._course_repo,
+                        course_run_slug=str(tool_input.get("course_run_slug", "")),
+                        # Always server time: model-supplied clocks would let a
+                        # student prompt their way past visibility gates.
+                        at=datetime.now(timezone.utc),
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+            except Exception as exc:
+                logger.error("Failed to get course context: %s", exc)
+                return f"Error: {exc}"
+        elif tool_name == "get_objective_summary":
+            if self._course_repo is None:
+                return "Error: tool not available."
+            try:
+                return json.dumps(
+                    await get_objective_summary(
+                        course_repo=self._course_repo,
+                        course_run_slug=str(tool_input.get("course_run_slug", "")),
+                        objective_slug=str(tool_input.get("objective_slug", "")),
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+            except Exception as exc:
+                logger.error("Failed to get objective summary: %s", exc)
+                return f"Error: {exc}"
+        elif tool_name == "get_objective_material":
+            if self._course_repo is None:
+                return "Error: tool not available."
+            criterion_index = tool_input.get("criterion_index")
+            try:
+                return json.dumps(
+                    await get_objective_material(
+                        course_repo=self._course_repo,
+                        course_run_slug=str(tool_input.get("course_run_slug", "")),
+                        objective_slug=str(tool_input.get("objective_slug", "")),
+                        criterion_index=(
+                            int(criterion_index)
+                            if criterion_index is not None
+                            else None
+                        ),
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+            except Exception as exc:
+                logger.error("Failed to get objective material: %s", exc)
+                return f"Error: {exc}"
+        elif tool_name == "get_material_section":
+            if self._course_repo is None:
+                return "Error: tool not available."
+            try:
+                return json.dumps(
+                    await get_material_section(
+                        course_repo=self._course_repo,
+                        course_run_slug=str(tool_input.get("course_run_slug", "")),
+                        material_slug=str(tool_input.get("material_slug", "")),
+                        anchor=str(tool_input.get("anchor", "")),
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+            except Exception as exc:
+                logger.error("Failed to get material section: %s", exc)
+                return f"Error: {exc}"
+        elif tool_name == "get_assignment_context":
+            if self._course_repo is None:
+                return "Error: tool not available."
+            try:
+                return json.dumps(
+                    await get_assignment_context(
+                        course_repo=self._course_repo,
+                        course_run_slug=str(tool_input.get("course_run_slug", "")),
+                        assignment_slug=str(tool_input.get("assignment_slug", "")),
+                        at=datetime.now(timezone.utc),
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+            except Exception as exc:
+                logger.error("Failed to get assignment context: %s", exc)
+                return f"Error: {exc}"
+        return "Error: unknown tool."

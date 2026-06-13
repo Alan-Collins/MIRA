@@ -7,7 +7,8 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 from mira.auth.models import UserRef
-from mira.orchestration.chat_service import ChatService, GET_MATERIAL_SECTION_TOOL
+from mira.orchestration.chat_service import ChatService
+from mira.orchestration.tools.mentor import GET_MATERIAL_SECTION_TOOL
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
 from mira.storage.base import Message, Session
