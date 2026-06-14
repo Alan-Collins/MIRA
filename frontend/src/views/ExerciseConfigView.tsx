@@ -67,6 +67,14 @@ type ObjectiveReference = {
   success_criteria: string[];
 };
 
+// While editing, success criteria are held as the raw textarea text (one criterion
+// per line) so leading/trailing spaces and blank lines survive each keystroke. They
+// are normalized into the ObjectiveReference array shape on save.
+type ObjectiveReferenceDraft = {
+  objective_slug: string;
+  success_criteria: string;
+};
+
 type TaExpectedComponent = {
   objective_slug: string;
   component: string;
@@ -86,7 +94,7 @@ type MetaFormState = {
   available_from: string;
   available_until: string;
   archived_at: string;
-  objective_references: ObjectiveReference[];
+  objective_references: ObjectiveReferenceDraft[];
   completion_criteria: string;
   hidden_tests: string;
 };
@@ -290,7 +298,10 @@ export function ExerciseConfigView() {
       available_from: toInputDateTime(ex.available_from),
       available_until: toInputDateTime(ex.available_until),
       archived_at: toInputDateTime(ex.archived_at),
-      objective_references: ex.objective_references ?? [],
+      objective_references: (ex.objective_references ?? []).map((ref) => ({
+        objective_slug: ref.objective_slug,
+        success_criteria: ref.success_criteria.join('\n'),
+      })),
       completion_criteria: ex.completion_criteria ?? '',
       hidden_tests: ex.hidden_tests ?? '',
     });
@@ -322,7 +333,10 @@ export function ExerciseConfigView() {
       available_from: metaForm.available_from || null,
       available_until: metaForm.available_until || null,
       archived_at: metaForm.archived_at || null,
-      objective_references: metaForm.objective_references,
+      objective_references: metaForm.objective_references.map((ref) => ({
+        objective_slug: ref.objective_slug,
+        success_criteria: ref.success_criteria.split('\n').map((item) => item.trim()).filter(Boolean),
+      })),
       completion_criteria: metaForm.completion_criteria || null,
     };
     const shared = activeTab === 'ta_office_hours'
@@ -403,9 +417,7 @@ export function ExerciseConfigView() {
         };
       }
       if (f.objective_references.some((ref) => ref.objective_slug === objective.slug)) return f;
-      const suggested = objective.success_criteria
-        ? objective.success_criteria.split('\n').map((item) => item.trim()).filter(Boolean)
-        : [];
+      const suggested = objective.success_criteria ?? '';
       return {
         ...f,
         objective_references: [
@@ -421,7 +433,7 @@ export function ExerciseConfigView() {
       ...f,
       objective_references: f.objective_references.map((ref) => (
         ref.objective_slug === objectiveSlug
-          ? { ...ref, success_criteria: text.split('\n').map((item) => item.trim()).filter(Boolean) }
+          ? { ...ref, success_criteria: text }
           : ref
       )),
     }));
@@ -582,7 +594,7 @@ export function ExerciseConfigView() {
                             <label>
                               Success criteria for {objective.label}
                               <textarea
-                                value={ref.success_criteria.join('\n')}
+                                value={ref.success_criteria}
                                 onChange={(e) => updateObjectiveCriteria(objective.slug, e.target.value)}
                               />
                             </label>
