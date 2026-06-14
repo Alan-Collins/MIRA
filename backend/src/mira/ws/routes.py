@@ -9,7 +9,7 @@ from anthropic import APIError
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from ..auth.models import UserRef
-from ..auth.tokens import decode_access_token
+from ..auth.ws_tickets import consume_ticket
 from ..config import get_settings
 from ..tasks import spawn
 from ..ws import rate_limiter
@@ -39,16 +39,17 @@ async def _get_min_interval(app: object) -> float:
 
 
 @router.websocket("/ws")
-async def websocket_endpoint(ws: WebSocket, token: str | None = None) -> None:
+async def websocket_endpoint(ws: WebSocket, ticket: str | None = None) -> None:
     # Origin validation — must run before ws.accept().
-    # Preserved verbatim for Issue 14 (ticket-based auth refactor).
     settings = get_settings()
     origin = ws.headers.get("origin")
     if origin not in settings.allowed_origins_set:
         await ws.close(code=4003)
         return
 
-    user = None if token is None else await decode_access_token(token, ws.app.state.user_repo)
+    # Auth is by single-use ticket (Issue 14), not a JWT in the URL. The ticket
+    # was minted from an authenticated POST /auth/ws-ticket and is consumed here.
+    user = None if ticket is None else consume_ticket(ticket)
     if user is None:
         await ws.close(code=4001)
         return

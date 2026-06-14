@@ -252,24 +252,25 @@ def test_auth_me_invalid_token(client: TestClient):
 
 
 # ---------------------------------------------------------------------------
-# WebSocket: reject without token
+# WebSocket: ticket-based auth (Issue 14)
 # ---------------------------------------------------------------------------
 
-def test_websocket_rejected_without_token(client: TestClient):
+def test_websocket_rejected_without_ticket(client: TestClient):
     with pytest.raises(Exception):
-        with client.websocket_connect("/ws"):
+        with client.websocket_connect("/ws", headers={"Origin": "http://localhost:5173"}):
             pass
 
 
-def test_websocket_rejected_with_invalid_token(client: TestClient):
+def test_websocket_rejected_with_invalid_ticket(client: TestClient):
     with pytest.raises(Exception):
-        with client.websocket_connect("/ws?token=invalid"):
+        with client.websocket_connect("/ws?ticket=invalid", headers={"Origin": "http://localhost:5173"}):
             pass
 
 
-def test_websocket_accepted_with_valid_token(client: TestClient):
+def test_websocket_accepted_with_valid_ticket(client: TestClient):
     login = client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
     token = login.json()["token"]
+    ticket = client.post("/auth/ws-ticket", headers={"Authorization": f"Bearer {token}"}).json()["ticket"]
     # Should connect without raising (we close immediately after)
-    with client.websocket_connect(f"/ws?token={token}", headers={"Origin": "http://localhost:5173"}):
+    with client.websocket_connect(f"/ws?ticket={ticket}", headers={"Origin": "http://localhost:5173"}):
         pass  # connected successfully

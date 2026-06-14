@@ -93,9 +93,17 @@ def _create_exercise(client: TestClient, token: str, kind: str = "ta_office_hour
     return resp.json()
 
 
+def _ws_ticket(client: TestClient, user_token: str) -> str:
+    """Exchange a JWT for a single-use WebSocket ticket (Issue 14)."""
+    resp = client.post("/auth/ws-ticket", headers={"Authorization": f"Bearer {user_token}"})
+    assert resp.status_code == 200
+    return resp.json()["ticket"]
+
+
 def _join_ws(client: TestClient, conv_id: str, user_token: str, exercise_id: int) -> None:
     """Join via WebSocket, which creates a session bound to the given exercise_id."""
-    with client.websocket_connect(f"/ws?token={user_token}", headers={"Origin": "http://localhost:5173"}) as ws:
+    ticket = _ws_ticket(client, user_token)
+    with client.websocket_connect(f"/ws?ticket={ticket}", headers={"Origin": "http://localhost:5173"}) as ws:
         ws.send_json({
             "type": "join", "conv_id": conv_id, "is_popup": False,
             "exercise_id": exercise_id,
@@ -146,7 +154,7 @@ def test_session_count_excludes_archived_sessions(client: TestClient):
     _join_ws(client, "office_hours-archived", user_token, ex["id"])
 
     # Archive the session directly via WS
-    with client.websocket_connect(f"/ws?token={user_token}", headers={"Origin": "http://localhost:5173"}) as ws:
+    with client.websocket_connect(f"/ws?ticket={_ws_ticket(client, user_token)}", headers={"Origin": "http://localhost:5173"}) as ws:
         ws.send_json({"type": "join", "conv_id": "office_hours-archived", "is_popup": False, "exercise_id": ex["id"]})
         ws.receive_json()  # history_snapshot
         ws.send_json({"type": "archive_session", "conv_id": "office_hours-archived", "reason": "test"})

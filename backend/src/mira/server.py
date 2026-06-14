@@ -243,9 +243,28 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.summarisation_sweep_task = sweep_task
 
+    # Periodically drop expired single-use WS tickets so the process-local
+    # store cannot grow unbounded (Issue 14). Spawned via the tasks helper so
+    # the handle is held (B5 fix) rather than relying on a weak reference.
+    from .auth.ws_tickets import prune_expired
+    from .tasks import spawn
+
+    async def _prune_ws_tickets_loop() -> None:
+        while True:
+            await asyncio.sleep(60)
+            prune_expired()
+
+    prune_task = spawn(_prune_ws_tickets_loop(), name="prune-ws-tickets")
+    app.state.prune_ws_tickets_task = prune_task
+
     try:
         yield
     finally:
+        prune_task.cancel()
+        try:
+            await prune_task
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
         sweep_task.cancel()
         try:
             await sweep_task

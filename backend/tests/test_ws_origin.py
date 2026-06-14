@@ -84,7 +84,7 @@ async def test_ws_rejects_unknown_origin():
     settings = _make_settings()
 
     with patch("mira.ws.routes.get_settings", return_value=settings):
-        await websocket_endpoint(ws, token="dummy")
+        await websocket_endpoint(ws, ticket="dummy")
 
     assert ws.close_code == 4003
     assert not ws.accepted
@@ -98,7 +98,7 @@ async def test_ws_rejects_missing_origin():
     settings = _make_settings()
 
     with patch("mira.ws.routes.get_settings", return_value=settings):
-        await websocket_endpoint(ws, token="dummy")
+        await websocket_endpoint(ws, ticket="dummy")
 
     assert ws.close_code == 4003
     assert not ws.accepted
@@ -113,8 +113,8 @@ async def test_ws_accepts_allowed_origin():
     fake_user = _FakeUser()
 
     with patch("mira.ws.routes.get_settings", return_value=settings), \
-         patch("mira.ws.routes.decode_access_token", new=AsyncMock(return_value=fake_user)):
-        await websocket_endpoint(ws, token="dummy")
+         patch("mira.ws.routes.consume_ticket", return_value=fake_user):
+        await websocket_endpoint(ws, ticket="dummy")
 
     assert ws.accepted
     assert ws.close_code != 4003
@@ -129,8 +129,8 @@ async def test_ws_accepts_second_allowed_origin():
     fake_user = _FakeUser()
 
     with patch("mira.ws.routes.get_settings", return_value=settings), \
-         patch("mira.ws.routes.decode_access_token", new=AsyncMock(return_value=fake_user)):
-        await websocket_endpoint(ws, token="dummy")
+         patch("mira.ws.routes.consume_ticket", return_value=fake_user):
+        await websocket_endpoint(ws, ticket="dummy")
 
     assert ws.accepted
     assert ws.close_code != 4003

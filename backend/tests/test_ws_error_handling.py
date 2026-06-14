@@ -92,8 +92,8 @@ async def _run_endpoint(ws: _FakeWS) -> None:
 
     settings = Settings(**_SETTINGS)
     with patch("mira.ws.routes.get_settings", return_value=settings), \
-         patch("mira.ws.routes.decode_access_token", new=AsyncMock(return_value=_FakeUser())):
-        await websocket_endpoint(ws, token="dummy")
+         patch("mira.ws.routes.consume_ticket", return_value=_FakeUser()):
+        await websocket_endpoint(ws, ticket="dummy")
 
 
 def _system_frames(ws: _FakeWS) -> list[dict]:
