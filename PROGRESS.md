@@ -1,5 +1,41 @@
 # Progress
 
+## Issue 14 — ticket-based WebSocket auth (2026-06-14) ✅
+
+Per `.scratch/post_review_plan/later_ws_ticket_auth.md` (wrapping
+`.scratch/security_prompts/done/issue_14.md`). The JWT no longer travels in the
+`/ws?token=` URL (it leaked into uvicorn/proxy access logs and browser history).
+Replaced with a short-lived single-use ticket. W5's first bullet marked `- DONE`
+in `.scratch/Fable_review.md`; issue doc moved to `security_prompts/done/`.
+
+- **Ticket store** — `auth/ws_tickets.py`: process-local `dict` mapping ticket →
+  `(User, monotonic-expiry)`. `issue_ticket` (32-byte hex), `consume_ticket`
+  (single-use `pop`, returns `None` if unknown/expired), `prune_expired`. TTL 30 s.
+- **Endpoint** — `POST /auth/ws-ticket` (`require_auth`) returns `{"ticket": ...}`.
+  JWT appears only in the Authorization header.
+- **WS route swap** — `ws/routes.py` now takes `ticket` (not `token`) and calls the
+  synchronous `consume_ticket` instead of `await decode_access_token`; the import of
+  `decode_access_token` is gone. Origin allowlist check and per-frame error isolation
+  preserved untouched. `consume_ticket` returns the full `User`, so the existing
+  `UserRef.from_user(user)` threading (A1) is unchanged.
+- **Prune loop** — `server.py` lifespan spawns `_prune_ws_tickets_loop` (60 s) via
+  `mira.tasks.spawn` (B5 fix — strong ref), cancelled on shutdown alongside the sweep.
+- **Frontend** — `useWebSocket.ts` gains exported `openWebSocket(url)` which fetches a
+  fresh ticket then opens `…?ticket=`. The connect path is now async; **every** reconnect
+  fetches a new ticket. A 401 from the ticket endpoint clears local auth, routes to
+  `login`, and stops the reconnect loop (other fetch failures still retry on the 3 s
+  cadence).
+- **Decisions / caveats** — Process-local store + the ≤30 s `token_version` revocation
+  window are accepted-and-documented in `.scratch/open_questions.md` (default per the
+  ticket; not re-validating `token_version` at consume time).
+- **Tests** — backend `test_ws_tickets.py` (store single-use/expiry/prune with mocked
+  `time.monotonic`, endpoint auth, WS upgrade accept/reject/expired). Updated WS fixtures
+  in `test_ws_origin.py`, `test_ws_error_handling.py`, `test_ws_rate_limit.py` (patch
+  `consume_ticket`, pass `ticket=`) and the `?token=`→`?ticket=` integration flows in
+  `test_auth.py` and `test_exercise_session_lifecycle.py`. Frontend `useWebSocket.test.ts`
+  adds `openWebSocket` (fetch-before-connect, 401→login) and reconnect-fetches-fresh-ticket
+  coverage. Backend 1152 passed / 17 skipped; frontend 748 passed.
+
 ## P4 evidence-calibration tooling, session 7 (2026-06-13) ✅
 
 Per `.scratch/post_review_plan/session_7_prompt.md`. **Deliverables 1–3 landed;
