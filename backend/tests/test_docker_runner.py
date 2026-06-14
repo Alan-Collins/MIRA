@@ -137,6 +137,69 @@ async def test_docker_runner_container_removed_after_run() -> None:
     assert containers == [], f"Leaked containers: {containers}"
 
 
+# ---------------------------------------------------------------------------
+# before_script (sandbox setup)
+# ---------------------------------------------------------------------------
+
+async def test_before_script_seeds_file_visible_to_student_script() -> None:
+    # before.sh runs in the workdir (/tmp); the student script reads what it wrote.
+    result = await _runner().run(
+        "print(open('in.txt').read().strip())\n",
+        "python",
+        before_script="echo seeded > in.txt\n",
+    )
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "seeded"
+
+
+async def test_before_script_stdout_discarded_on_success() -> None:
+    result = await _runner().run(
+        "print('student-output')\n",
+        "python",
+        before_script="echo SETUP-CHATTER\n",
+    )
+    assert result.exit_code == 0
+    assert "SETUP-CHATTER" not in result.stdout
+    assert result.stdout.strip() == "student-output"
+
+
+async def test_before_script_failure_marks_setup_and_skips_student_script() -> None:
+    from mira.execution.types import SETUP_FAILED_MARKER, is_setup_failure
+
+    result = await _runner().run(
+        "print('STUDENT-RAN')\n",
+        "python",
+        before_script="echo 'permission denied' 1>&2\nexit 7\n",
+    )
+    assert result.exit_code == 7
+    assert is_setup_failure(result)
+    assert SETUP_FAILED_MARKER in result.stderr
+    # The student script must not run when setup fails.
+    assert "STUDENT-RAN" not in result.stdout
+    # Setup stderr is surfaced (for server-side logging), only on failure.
+    assert "permission denied" in result.stderr
+
+
+async def test_before_script_runs_with_sh_for_bash_exercise() -> None:
+    result = await _runner().run(
+        "cat data/seed.txt\n",
+        "bash",
+        before_script="mkdir -p data && echo ok > data/seed.txt\n",
+    )
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "ok"
+
+
+async def test_before_script_container_removed_after_setup_failure() -> None:
+    import docker
+    client = docker.from_env()
+    await _runner().run("print('x')\n", "python", before_script="exit 1\n")
+    containers = client.containers.list(
+        all=True, filters={"label": "mira-runner=1"}
+    )
+    assert containers == [], f"Leaked containers after setup failure: {containers}"
+
+
 async def test_docker_runner_container_removed_after_timeout() -> None:
     import docker
     client = docker.from_env()
