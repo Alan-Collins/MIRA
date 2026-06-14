@@ -424,6 +424,21 @@ _EXERCISE_FIELD_LIMITS: dict[str, int] = {
 }
 
 
+def mentor_student_name_block(preferred_name: str | None) -> str:
+    """Prompt block telling the mentor how to use (or ask for) the student's name.
+
+    Shared by the standalone mentor handler and ChatService's auto-greeting so
+    the wording stays identical across both entry points.
+    """
+    if preferred_name:
+        return f"You are speaking with {preferred_name}. Use their name in your opening greeting and very sparingly thereafter — only when it adds warmth in a moment of encouragement or reassurance. Do not use their name in every response."
+    return (
+        "You do not yet know this student's preferred name. "
+        "If it comes up naturally, ask how they'd like to be addressed and call "
+        "set_student_name immediately when they tell you."
+    )
+
+
 def objective_references_to_storage(refs: Any) -> tuple[str, str]:
     if not isinstance(refs, list):
         return "[]", "{}"
@@ -559,338 +574,350 @@ class MentorStandaloneToolExecutor:
         return None
 
     async def execute(self, tool_name: str, tool_input: dict) -> str:
+        dispatch = {
+            "create_exercise": self._create_exercise,
+            "set_student_name": self._set_student_name,
+            "list_student_exercises": self._list_student_exercises,
+            "get_exercise_summary": self._get_exercise_summary,
+            "get_exercise_code": self._get_exercise_code,
+            "get_student_learning_brief": self._get_student_learning_brief,
+            "get_objective_history": self._get_objective_history,
+            "get_recent_learning_evidence": self._get_recent_learning_evidence,
+            "get_current_course_context": self._get_current_course_context,
+            "get_objective_summary": self._get_objective_summary,
+            "get_objective_material": self._get_objective_material,
+            "get_material_section": self._get_material_section,
+            "get_assignment_context": self._get_assignment_context,
+        }
+        handler = dispatch.get(tool_name)
+        if handler is None:
+            return "Error: unknown tool."
+        return await handler(tool_input)
+
+    async def _json_or_error(
+        self, label: str, make_coro: Callable[[], Awaitable[Any]]
+    ) -> str:
+        """JSON-encode a coroutine's result, or log + format any error.
+
+        ``make_coro`` is a thunk so all argument evaluation (int()/str()
+        coercions, datetime.now) happens inside the try, exactly as the
+        pre-refactor inline branches did.
+        """
+        try:
+            return json.dumps(await make_coro(), indent=2, sort_keys=True)
+        except Exception as exc:
+            logger.error("%s: %s", label, exc)
+            return f"Error: {exc}"
+
+    async def _create_exercise(self, tool_input: dict) -> str:
         conv_id = self._conv_id
         user_id = self._user_id
-        if tool_name == "create_exercise":
-            if self._exercise_repo is None or not user_id:
-                return "Error: tool not available."
-            for field, limit in _EXERCISE_FIELD_LIMITS.items():
-                value = tool_input.get(field)
-                if isinstance(value, str) and len(value) > limit:
-                    return f"Error: {field} exceeds maximum length of {limit} characters."
-            is_safe, reason = await screen_exercise_content(
-                self._llm, self._prompts, tool_input.get("manager_prompt"),
-                # Student-reachable path: a screener outage must block, not allow.
-                fail_open=False,
+        if self._exercise_repo is None or not user_id:
+            return "Error: tool not available."
+        for field, limit in _EXERCISE_FIELD_LIMITS.items():
+            value = tool_input.get(field)
+            if isinstance(value, str) and len(value) > limit:
+                return f"Error: {field} exceeds maximum length of {limit} characters."
+        is_safe, reason = await screen_exercise_content(
+            self._llm, self._prompts, tool_input.get("manager_prompt"),
+            # Student-reachable path: a screener outage must block, not allow.
+            fail_open=False,
+        )
+        if not is_safe:
+            return (
+                f"Error: the manager_prompt was flagged as potentially unsafe "
+                f"({reason}). Please revise it."
             )
-            if not is_safe:
-                return (
-                    f"Error: the manager_prompt was flagged as potentially unsafe "
-                    f"({reason}). Please revise it."
-                )
-            try:
-                kind = tool_input.get("kind", "ta_office_hours")
-                description = (
-                    None if kind == "ta_office_hours"
-                    else tool_input.get("description")
-                )
-                topics = None
-                ta_topics_json = "[]"
-                objective_references = tool_input.get("objective_references")
-                if kind == "ta_office_hours":
-                    if tool_input.get("completion_criteria") is not None:
-                        return "Error: use ta_topics expected_components for TA office-hours completion criteria."
-                    ta_topics = tool_input.get("ta_topics")
-                    if not isinstance(ta_topics, list) or not ta_topics:
-                        return "Error: ta_office_hours exercises require structured ta_topics."
-                    derived_refs: dict[str, list[str]] = {}
-                    for topic in ta_topics:
-                        if not isinstance(topic, dict):
-                            return "Error: each ta_topics item must be an object."
-                        if not str(topic.get("uid") or "").strip():
-                            return "Error: each ta_topics item requires a uid."
-                        if not str(topic.get("question") or "").strip():
-                            return "Error: each ta_topics item requires a question."
-                        components = topic.get("expected_components")
-                        if not isinstance(components, list) or not components:
-                            return "Error: each ta_topics item requires expected_components."
-                        for component in components:
-                            if not isinstance(component, dict):
-                                return "Error: each expected component must be an object."
-                            slug = str(component.get("objective_slug") or "").strip()
-                            text = str(component.get("component") or "").strip()
-                            if not slug or not text:
-                                return "Error: each expected component requires objective_slug and component."
-                            derived_refs.setdefault(slug, []).append(text)
-                    objective_references = [
-                        {"objective_slug": slug, "success_criteria": criteria}
-                        for slug, criteria in derived_refs.items()
-                    ]
-                    ta_topics_json = json.dumps(ta_topics, separators=(",", ":"))
-                elif kind == "broken_code":
-                    # Mirror the manager-route requirements; the mentor path
-                    # additionally requires manager_prompt — it is the coach's
-                    # private answer key, not optional behavioural guidance.
-                    if not (tool_input.get("starter_code") or "").strip():
-                        return "Error: broken_code exercises require starter_code (the buggy program)."
-                    if not (tool_input.get("hidden_tests") or "").strip():
-                        return (
-                            "Error: broken_code exercises require hidden_tests that fail on the "
-                            "buggy code and pass once fixed."
-                        )
-                    if not (tool_input.get("manager_prompt") or "").strip():
-                        return (
-                            "Error: broken_code exercises require manager_prompt stating the "
-                            "code's intent, the planted bug, and the fix (the private answer key)."
-                        )
-                    integrity_error = await self._broken_code_integrity_error(
-                        starter_code=tool_input.get("starter_code") or "",
-                        hidden_tests=tool_input.get("hidden_tests") or "",
-                    )
-                    if integrity_error is not None:
-                        return integrity_error
-                objective_ids_json, objective_success_criteria_json = (
-                    objective_references_to_storage(objective_references)
-                )
-                criteria_fields: dict[str, Any] = {}
-                if objective_references:
-                    criteria_fields["objective_ids_json"] = objective_ids_json
-                    criteria_fields["objective_success_criteria_json"] = (
-                        objective_success_criteria_json
-                    )
+        try:
+            kind = tool_input.get("kind", "ta_office_hours")
+            description = (
+                None if kind == "ta_office_hours"
+                else tool_input.get("description")
+            )
+            topics = None
+            ta_topics_json = "[]"
+            objective_references = tool_input.get("objective_references")
+            if kind == "ta_office_hours":
                 if tool_input.get("completion_criteria") is not None:
-                    criteria_fields["completion_criteria"] = tool_input.get(
-                        "completion_criteria"
+                    return "Error: use ta_topics expected_components for TA office-hours completion criteria."
+                ta_topics = tool_input.get("ta_topics")
+                if not isinstance(ta_topics, list) or not ta_topics:
+                    return "Error: ta_office_hours exercises require structured ta_topics."
+                derived_refs: dict[str, list[str]] = {}
+                for topic in ta_topics:
+                    if not isinstance(topic, dict):
+                        return "Error: each ta_topics item must be an object."
+                    if not str(topic.get("uid") or "").strip():
+                        return "Error: each ta_topics item requires a uid."
+                    if not str(topic.get("question") or "").strip():
+                        return "Error: each ta_topics item requires a question."
+                    components = topic.get("expected_components")
+                    if not isinstance(components, list) or not components:
+                        return "Error: each ta_topics item requires expected_components."
+                    for component in components:
+                        if not isinstance(component, dict):
+                            return "Error: each expected component must be an object."
+                        slug = str(component.get("objective_slug") or "").strip()
+                        text = str(component.get("component") or "").strip()
+                        if not slug or not text:
+                            return "Error: each expected component requires objective_slug and component."
+                        derived_refs.setdefault(slug, []).append(text)
+                objective_references = [
+                    {"objective_slug": slug, "success_criteria": criteria}
+                    for slug, criteria in derived_refs.items()
+                ]
+                ta_topics_json = json.dumps(ta_topics, separators=(",", ":"))
+            elif kind == "broken_code":
+                # Mirror the manager-route requirements; the mentor path
+                # additionally requires manager_prompt — it is the coach's
+                # private answer key, not optional behavioural guidance.
+                if not (tool_input.get("starter_code") or "").strip():
+                    return "Error: broken_code exercises require starter_code (the buggy program)."
+                if not (tool_input.get("hidden_tests") or "").strip():
+                    return (
+                        "Error: broken_code exercises require hidden_tests that fail on the "
+                        "buggy code and pass once fixed."
                     )
-                if tool_input.get("hidden_tests") is not None:
-                    criteria_fields["hidden_tests"] = tool_input.get("hidden_tests")
-                exercise = await self._exercise_repo.create_user_exercise(
-                    kind=kind,
-                    title=tool_input.get("title", "Custom Exercise"),
-                    description=description,
-                    manager_prompt=tool_input.get("manager_prompt"),
-                    topics=topics,
-                    ta_topics_json=ta_topics_json,
-                    mode=tool_input.get("mode"),
-                    focus=tool_input.get("focus"),
-                    starter_code=tool_input.get("starter_code"),
-                    before_script=tool_input.get("before_script"),
-                    created_by_user_id=user_id,
-                    target_user_id=user_id,
-                    **criteria_fields,
-                )
-                await self._broadcast(
-                    conv_id,
-                    ExerciseCreated(
-                        conv_id=conv_id,
-                        exercise_id=exercise.id,
-                        title=exercise.title,
-                        kind=exercise.kind,
-                    ),
-                )
-                return f"Exercise created with ID {exercise.id}."
-            except Exception as exc:
-                logger.error("Failed to create exercise via tool: %s", exc)
-                return f"Error: failed to create exercise — {exc}"
-        elif tool_name == "set_student_name":
-            name = tool_input.get("name", "").strip()
-            if not name:
-                return "Error: name cannot be empty."
-            numeric_uid = self._owner_uid
-            if self._user_repo is not None and numeric_uid is not None:
-                try:
-                    await self._user_repo.update_preferred_name(numeric_uid, name)
-                    self._set_preferred_name(name)
-                except Exception as exc:
-                    logger.error("Failed to set student name: %s", exc)
-                    return f"Error: failed to save name — {exc}"
-            return f"Name set to {name}."
-        elif tool_name == "list_student_exercises":
-            if self._profile_repo is None or not user_id:
-                return "Error: tool not available."
-            try:
-                exercises = await self._profile_repo.list_exercises_with_sessions(user_id)
-                if not exercises:
-                    return "No exercise history found for this student."
-                lines = ["Exercises with session history (most recent first):"]
-                for ex in exercises:
-                    desc_suffix = (
-                        f" — {ex['description']}"
-                        if ex.get('description') and ex.get('kind') != 'ta_office_hours'
-                        else ""
+                if not (tool_input.get("manager_prompt") or "").strip():
+                    return (
+                        "Error: broken_code exercises require manager_prompt stating the "
+                        "code's intent, the planted bug, and the fix (the private answer key)."
                     )
-                    lines.append(
-                        f"- ID {ex['id']}: {ex['title']} ({ex['kind']}){desc_suffix}"
-                    )
-                return "\n".join(lines)
-            except Exception as exc:
-                logger.error("Failed to list student exercises: %s", exc)
-                return f"Error: {exc}"
-        elif tool_name == "get_exercise_summary":
-            if self._profile_repo is None or not user_id:
-                return "Error: tool not available."
-            exercise_id = tool_input.get("exercise_id")
-            if exercise_id is None:
-                return "Error: exercise_id is required."
+                integrity_error = await self._broken_code_integrity_error(
+                    starter_code=tool_input.get("starter_code") or "",
+                    hidden_tests=tool_input.get("hidden_tests") or "",
+                )
+                if integrity_error is not None:
+                    return integrity_error
+            objective_ids_json, objective_success_criteria_json = (
+                objective_references_to_storage(objective_references)
+            )
+            criteria_fields: dict[str, Any] = {}
+            if objective_references:
+                criteria_fields["objective_ids_json"] = objective_ids_json
+                criteria_fields["objective_success_criteria_json"] = (
+                    objective_success_criteria_json
+                )
+            if tool_input.get("completion_criteria") is not None:
+                criteria_fields["completion_criteria"] = tool_input.get(
+                    "completion_criteria"
+                )
+            if tool_input.get("hidden_tests") is not None:
+                criteria_fields["hidden_tests"] = tool_input.get("hidden_tests")
+            exercise = await self._exercise_repo.create_user_exercise(
+                kind=kind,
+                title=tool_input.get("title", "Custom Exercise"),
+                description=description,
+                manager_prompt=tool_input.get("manager_prompt"),
+                topics=topics,
+                ta_topics_json=ta_topics_json,
+                mode=tool_input.get("mode"),
+                focus=tool_input.get("focus"),
+                starter_code=tool_input.get("starter_code"),
+                before_script=tool_input.get("before_script"),
+                created_by_user_id=user_id,
+                target_user_id=user_id,
+                **criteria_fields,
+            )
+            await self._broadcast(
+                conv_id,
+                ExerciseCreated(
+                    conv_id=conv_id,
+                    exercise_id=exercise.id,
+                    title=exercise.title,
+                    kind=exercise.kind,
+                ),
+            )
+            return f"Exercise created with ID {exercise.id}."
+        except Exception as exc:
+            logger.error("Failed to create exercise via tool: %s", exc)
+            return f"Error: failed to create exercise — {exc}"
+
+    async def _set_student_name(self, tool_input: dict) -> str:
+        name = tool_input.get("name", "").strip()
+        if not name:
+            return "Error: name cannot be empty."
+        numeric_uid = self._owner_uid
+        if self._user_repo is not None and numeric_uid is not None:
             try:
-                summary = await self._profile_repo.get_latest_session_summary_for_exercise(
-                    user_id, int(exercise_id)
-                )
-                if summary:
-                    return summary
-                count = await self._repo.count_visible_messages_for_user_exercise(
-                    user_id, int(exercise_id)
-                )
-                return (
-                    f"No session summary available yet for exercise {exercise_id}."
-                    f" The session has {count} visible messages."
-                )
+                await self._user_repo.update_preferred_name(numeric_uid, name)
+                self._set_preferred_name(name)
             except Exception as exc:
-                logger.error("Failed to get exercise summary: %s", exc)
-                return f"Error: {exc}"
-        elif tool_name == "get_exercise_code":
-            exercise_id = tool_input.get("exercise_id")
-            if exercise_id is None or not user_id:
-                return "Error: exercise_id is required."
-            try:
-                result = await self._repo.get_code_snapshot_for_exercise(
-                    user_id, int(exercise_id)
+                logger.error("Failed to set student name: %s", exc)
+                return f"Error: failed to save name — {exc}"
+        return f"Name set to {name}."
+
+    async def _list_student_exercises(self, tool_input: dict) -> str:
+        user_id = self._user_id
+        if self._profile_repo is None or not user_id:
+            return "Error: tool not available."
+        try:
+            exercises = await self._profile_repo.list_exercises_with_sessions(user_id)
+            if not exercises:
+                return "No exercise history found for this student."
+            lines = ["Exercises with session history (most recent first):"]
+            for ex in exercises:
+                desc_suffix = (
+                    f" — {ex['description']}"
+                    if ex.get('description') and ex.get('kind') != 'ta_office_hours'
+                    else ""
                 )
-                if result is None:
-                    return f"No code snapshot found for exercise {exercise_id}."
-                language, code = result
-                return f"Language: {language}\n\n```{language}\n{code}\n```"
-            except Exception as exc:
-                logger.error("Failed to get exercise code: %s", exc)
-                return f"Error: {exc}"
-        elif tool_name == "get_student_learning_brief":
-            if self._learning_state_service is None or not user_id:
-                return "Error: tool not available."
-            try:
-                return json.dumps(
-                    await get_student_learning_brief(
-                        state_service=self._learning_state_service,
-                        user_id=user_id,
-                    ),
-                    indent=2,
-                    sort_keys=True,
+                lines.append(
+                    f"- ID {ex['id']}: {ex['title']} ({ex['kind']}){desc_suffix}"
                 )
-            except Exception as exc:
-                logger.error("Failed to get learning brief: %s", exc)
-                return f"Error: {exc}"
-        elif tool_name == "get_objective_history":
-            if self._learning_state_service is None or not user_id:
-                return "Error: tool not available."
-            objective_id = tool_input.get("objective_id")
-            if objective_id is None:
-                return "Error: objective_id is required."
-            try:
-                return json.dumps(
-                    await get_objective_history(
-                        state_service=self._learning_state_service,
-                        user_id=user_id,
-                        objective_id=int(objective_id),
-                    ),
-                    indent=2,
-                    sort_keys=True,
-                )
-            except Exception as exc:
-                logger.error("Failed to get objective history: %s", exc)
-                return f"Error: {exc}"
-        elif tool_name == "get_recent_learning_evidence":
-            if self._evidence_repo is None or not user_id:
-                return "Error: tool not available."
-            try:
-                return json.dumps(
-                    await get_recent_learning_evidence(
-                        evidence_repo=self._evidence_repo,
-                        user_id=user_id,
-                        limit=int(tool_input.get("limit", 10)),
-                    ),
-                    indent=2,
-                    sort_keys=True,
-                )
-            except Exception as exc:
-                logger.error("Failed to get recent learning evidence: %s", exc)
-                return f"Error: {exc}"
-        elif tool_name == "get_current_course_context":
-            if self._course_repo is None:
-                return "Error: tool not available."
-            try:
-                return json.dumps(
-                    await get_current_course_context(
-                        course_repo=self._course_repo,
-                        course_run_slug=str(tool_input.get("course_run_slug", "")),
-                        # Always server time: model-supplied clocks would let a
-                        # student prompt their way past visibility gates.
-                        at=datetime.now(timezone.utc),
-                    ),
-                    indent=2,
-                    sort_keys=True,
-                )
-            except Exception as exc:
-                logger.error("Failed to get course context: %s", exc)
-                return f"Error: {exc}"
-        elif tool_name == "get_objective_summary":
-            if self._course_repo is None:
-                return "Error: tool not available."
-            try:
-                return json.dumps(
-                    await get_objective_summary(
-                        course_repo=self._course_repo,
-                        course_run_slug=str(tool_input.get("course_run_slug", "")),
-                        objective_slug=str(tool_input.get("objective_slug", "")),
-                    ),
-                    indent=2,
-                    sort_keys=True,
-                )
-            except Exception as exc:
-                logger.error("Failed to get objective summary: %s", exc)
-                return f"Error: {exc}"
-        elif tool_name == "get_objective_material":
-            if self._course_repo is None:
-                return "Error: tool not available."
-            criterion_index = tool_input.get("criterion_index")
-            try:
-                return json.dumps(
-                    await get_objective_material(
-                        course_repo=self._course_repo,
-                        course_run_slug=str(tool_input.get("course_run_slug", "")),
-                        objective_slug=str(tool_input.get("objective_slug", "")),
-                        criterion_index=(
-                            int(criterion_index)
-                            if criterion_index is not None
-                            else None
-                        ),
-                    ),
-                    indent=2,
-                    sort_keys=True,
-                )
-            except Exception as exc:
-                logger.error("Failed to get objective material: %s", exc)
-                return f"Error: {exc}"
-        elif tool_name == "get_material_section":
-            if self._course_repo is None:
-                return "Error: tool not available."
-            try:
-                return json.dumps(
-                    await get_material_section(
-                        course_repo=self._course_repo,
-                        course_run_slug=str(tool_input.get("course_run_slug", "")),
-                        material_slug=str(tool_input.get("material_slug", "")),
-                        anchor=str(tool_input.get("anchor", "")),
-                    ),
-                    indent=2,
-                    sort_keys=True,
-                )
-            except Exception as exc:
-                logger.error("Failed to get material section: %s", exc)
-                return f"Error: {exc}"
-        elif tool_name == "get_assignment_context":
-            if self._course_repo is None:
-                return "Error: tool not available."
-            try:
-                return json.dumps(
-                    await get_assignment_context(
-                        course_repo=self._course_repo,
-                        course_run_slug=str(tool_input.get("course_run_slug", "")),
-                        assignment_slug=str(tool_input.get("assignment_slug", "")),
-                        at=datetime.now(timezone.utc),
-                    ),
-                    indent=2,
-                    sort_keys=True,
-                )
-            except Exception as exc:
-                logger.error("Failed to get assignment context: %s", exc)
-                return f"Error: {exc}"
-        return "Error: unknown tool."
+            return "\n".join(lines)
+        except Exception as exc:
+            logger.error("Failed to list student exercises: %s", exc)
+            return f"Error: {exc}"
+
+    async def _get_exercise_summary(self, tool_input: dict) -> str:
+        user_id = self._user_id
+        if self._profile_repo is None or not user_id:
+            return "Error: tool not available."
+        exercise_id = tool_input.get("exercise_id")
+        if exercise_id is None:
+            return "Error: exercise_id is required."
+        try:
+            summary = await self._profile_repo.get_latest_session_summary_for_exercise(
+                user_id, int(exercise_id)
+            )
+            if summary:
+                return summary
+            count = await self._repo.count_visible_messages_for_user_exercise(
+                user_id, int(exercise_id)
+            )
+            return (
+                f"No session summary available yet for exercise {exercise_id}."
+                f" The session has {count} visible messages."
+            )
+        except Exception as exc:
+            logger.error("Failed to get exercise summary: %s", exc)
+            return f"Error: {exc}"
+
+    async def _get_exercise_code(self, tool_input: dict) -> str:
+        user_id = self._user_id
+        exercise_id = tool_input.get("exercise_id")
+        if exercise_id is None or not user_id:
+            return "Error: exercise_id is required."
+        try:
+            result = await self._repo.get_code_snapshot_for_exercise(
+                user_id, int(exercise_id)
+            )
+            if result is None:
+                return f"No code snapshot found for exercise {exercise_id}."
+            language, code = result
+            return f"Language: {language}\n\n```{language}\n{code}\n```"
+        except Exception as exc:
+            logger.error("Failed to get exercise code: %s", exc)
+            return f"Error: {exc}"
+
+    async def _get_student_learning_brief(self, tool_input: dict) -> str:
+        user_id = self._user_id
+        if self._learning_state_service is None or not user_id:
+            return "Error: tool not available."
+        return await self._json_or_error(
+            "Failed to get learning brief",
+            lambda: get_student_learning_brief(
+                state_service=self._learning_state_service,
+                user_id=user_id,
+            ),
+        )
+
+    async def _get_objective_history(self, tool_input: dict) -> str:
+        user_id = self._user_id
+        if self._learning_state_service is None or not user_id:
+            return "Error: tool not available."
+        objective_id = tool_input.get("objective_id")
+        if objective_id is None:
+            return "Error: objective_id is required."
+        return await self._json_or_error(
+            "Failed to get objective history",
+            lambda: get_objective_history(
+                state_service=self._learning_state_service,
+                user_id=user_id,
+                objective_id=int(objective_id),
+            ),
+        )
+
+    async def _get_recent_learning_evidence(self, tool_input: dict) -> str:
+        user_id = self._user_id
+        if self._evidence_repo is None or not user_id:
+            return "Error: tool not available."
+        return await self._json_or_error(
+            "Failed to get recent learning evidence",
+            lambda: get_recent_learning_evidence(
+                evidence_repo=self._evidence_repo,
+                user_id=user_id,
+                limit=int(tool_input.get("limit", 10)),
+            ),
+        )
+
+    async def _get_current_course_context(self, tool_input: dict) -> str:
+        if self._course_repo is None:
+            return "Error: tool not available."
+        return await self._json_or_error(
+            "Failed to get course context",
+            lambda: get_current_course_context(
+                course_repo=self._course_repo,
+                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                # Always server time: model-supplied clocks would let a
+                # student prompt their way past visibility gates.
+                at=datetime.now(timezone.utc),
+            ),
+        )
+
+    async def _get_objective_summary(self, tool_input: dict) -> str:
+        if self._course_repo is None:
+            return "Error: tool not available."
+        return await self._json_or_error(
+            "Failed to get objective summary",
+            lambda: get_objective_summary(
+                course_repo=self._course_repo,
+                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                objective_slug=str(tool_input.get("objective_slug", "")),
+            ),
+        )
+
+    async def _get_objective_material(self, tool_input: dict) -> str:
+        if self._course_repo is None:
+            return "Error: tool not available."
+        criterion_index = tool_input.get("criterion_index")
+        return await self._json_or_error(
+            "Failed to get objective material",
+            lambda: get_objective_material(
+                course_repo=self._course_repo,
+                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                objective_slug=str(tool_input.get("objective_slug", "")),
+                criterion_index=(
+                    int(criterion_index)
+                    if criterion_index is not None
+                    else None
+                ),
+            ),
+        )
+
+    async def _get_material_section(self, tool_input: dict) -> str:
+        if self._course_repo is None:
+            return "Error: tool not available."
+        return await self._json_or_error(
+            "Failed to get material section",
+            lambda: get_material_section(
+                course_repo=self._course_repo,
+                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                material_slug=str(tool_input.get("material_slug", "")),
+                anchor=str(tool_input.get("anchor", "")),
+            ),
+        )
+
+    async def _get_assignment_context(self, tool_input: dict) -> str:
+        if self._course_repo is None:
+            return "Error: tool not available."
+        return await self._json_or_error(
+            "Failed to get assignment context",
+            lambda: get_assignment_context(
+                course_repo=self._course_repo,
+                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                assignment_slug=str(tool_input.get("assignment_slug", "")),
+                at=datetime.now(timezone.utc),
+            ),
+        )

@@ -9,11 +9,11 @@ hitting (session 1's L3 fix).
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 from ...course.active_assignment_policies import render_active_assignment_block
 from ...llm.anthropic_client import MaxTokensExceededError
 from ...tasks import spawn
-from ...ws.protocol import ServerChatMessage, SystemMessage
 from ..prompt_context import with_session_context
 from ..streaming import ReplyStream
 from ..tools.mentor import (
@@ -21,10 +21,52 @@ from ..tools.mentor import (
     MENTOR_STANDALONE_TOOLS,
     MentorPopupToolExecutor,
     MentorStandaloneToolExecutor,
+    mentor_student_name_block,
 )
-from .base import DispatchContext, PersonaHandler
+from .base import DispatchContext, PersonaHandler, finalize_reply, notify_too_long
+
+if TYPE_CHECKING:
+    from ..chat_service import ChatService
 
 logger = logging.getLogger(__name__)
+
+
+async def build_mentor_context_parts(
+    svc: "ChatService", user_id: int | None, *, brief_error_label: str
+) -> list[str]:
+    """Volatile per-turn context blocks shared by both mentor handlers.
+
+    Builds the learning brief (for ``user_id``, when known) and the active
+    assignment block. Returned parts ride in the final user turn via
+    ``with_session_context`` so the cacheable system prefix stays stable.
+    """
+    parts: list[str] = []
+    if user_id and svc._learning_state_service is not None:
+        try:
+            brief = await svc._learning_state_service.format_learning_brief(
+                user_id=user_id
+            )
+            parts.append(
+                "<current_learning_brief>\n"
+                f"{brief}\n"
+                "</current_learning_brief>"
+            )
+        except Exception as exc:
+            logger.error("%s: %s", brief_error_label, exc)
+    active = await svc._active_assignment_for_student()
+    if active is not None:
+        assignment, is_pre_due = active
+        addendum = (
+            assignment.pre_due_help_policy if is_pre_due
+            else assignment.post_due_help_policy
+        ) or None
+        parts.append(render_active_assignment_block(
+            assignment_slug=assignment.slug,
+            due_at=assignment.due_at or "",
+            is_pre_due=is_pre_due,
+            manager_addendum=addendum,
+        ))
+    return parts
 
 
 class MentorPopupHandler(PersonaHandler):
@@ -51,32 +93,9 @@ class MentorPopupHandler(PersonaHandler):
             if parent_user_id is None:
                 parent = await svc._repo.get_session(session.parent_conv_id)
                 parent_user_id = parent.user_id if parent is not None else None
-        context_parts: list[str] = []
-        if parent_user_id and svc._learning_state_service is not None:
-            try:
-                brief = await svc._learning_state_service.format_learning_brief(
-                    user_id=parent_user_id
-                )
-                context_parts.append(
-                    "<current_learning_brief>\n"
-                    f"{brief}\n"
-                    "</current_learning_brief>"
-                )
-            except Exception as exc:
-                logger.error("Failed to build popup learning brief: %s", exc)
-        active = await svc._active_assignment_for_student()
-        if active is not None:
-            assignment, is_pre_due = active
-            addendum = (
-                assignment.pre_due_help_policy if is_pre_due
-                else assignment.post_due_help_policy
-            ) or None
-            context_parts.append(render_active_assignment_block(
-                assignment_slug=assignment.slug,
-                due_at=assignment.due_at or "",
-                is_pre_due=is_pre_due,
-                manager_addendum=addendum,
-            ))
+        context_parts = await build_mentor_context_parts(
+            svc, parent_user_id, brief_error_label="Failed to build popup learning brief"
+        )
         history = with_session_context(history, context_parts)
 
         popup_tools = MentorPopupToolExecutor(course_repo=svc._course_repo)
@@ -94,20 +113,12 @@ class MentorPopupHandler(PersonaHandler):
                 on_stream_reset=stream.on_reset,
             )
         except MaxTokensExceededError:
-            await stream.end()
-            await svc._broadcast(conv_id, SystemMessage(
-                content="The AI response was too long and could not be processed. Please try again."
-            ))
+            await notify_too_long(svc, conv_id, stream)
             return
         except Exception:
             await stream.end()
             raise
-        msg = await svc._repo.append_message(conv_id, "assistant", reply)
-        if not await stream.end(ts=msg.ts):
-            await svc._broadcast(
-                conv_id,
-                ServerChatMessage(conv_id=conv_id, sender="Mentor", content=reply),
-            )
+        await finalize_reply(svc, conv_id, stream, reply, "Mentor")
 
 
 class MentorStandaloneHandler(PersonaHandler):
@@ -121,15 +132,9 @@ class MentorStandaloneHandler(PersonaHandler):
         history = ctx.history
         persona = svc._personas.resolve(conv_id)
         personality_block = await svc._load_personality_block()
-        preferred_name = svc._session_preferred_name.get(conv_id)
-        if preferred_name:
-            name_block = f"You are speaking with {preferred_name}. Use their name in your opening greeting and very sparingly thereafter — only when it adds warmth in a moment of encouragement or reassurance. Do not use their name in every response."
-        else:
-            name_block = (
-                "You do not yet know this student's preferred name. "
-                "If it comes up naturally, ask how they'd like to be addressed and call "
-                "set_student_name immediately when they tell you."
-            )
+        name_block = mentor_student_name_block(
+            svc._session_preferred_name.get(conv_id)
+        )
         system = svc._prompts.render(
             persona.prompt_template,
             personality_description=personality_block,
@@ -140,32 +145,9 @@ class MentorStandaloneHandler(PersonaHandler):
         # caller is unattributed (e.g. local/test paths without a user).
         if user_id is None:
             user_id = svc._session_uid(conv_id)
-        context_parts = []
-        if user_id and svc._learning_state_service is not None:
-            try:
-                brief = await svc._learning_state_service.format_learning_brief(
-                    user_id=user_id
-                )
-                context_parts.append(
-                    "<current_learning_brief>\n"
-                    f"{brief}\n"
-                    "</current_learning_brief>"
-                )
-            except Exception as exc:
-                logger.error("Failed to build mentor learning brief: %s", exc)
-        active = await svc._active_assignment_for_student()
-        if active is not None:
-            assignment, is_pre_due = active
-            addendum = (
-                assignment.pre_due_help_policy if is_pre_due
-                else assignment.post_due_help_policy
-            ) or None
-            context_parts.append(render_active_assignment_block(
-                assignment_slug=assignment.slug,
-                due_at=assignment.due_at or "",
-                is_pre_due=is_pre_due,
-                manager_addendum=addendum,
-            ))
+        context_parts = await build_mentor_context_parts(
+            svc, user_id, brief_error_label="Failed to build mentor learning brief"
+        )
         history = with_session_context(history, context_parts)
 
         standalone_tools = MentorStandaloneToolExecutor(
@@ -202,20 +184,12 @@ class MentorStandaloneHandler(PersonaHandler):
                 on_stream_reset=stream.on_reset,
             )
         except MaxTokensExceededError:
-            await stream.end()
-            await svc._broadcast(conv_id, SystemMessage(
-                content="The AI response was too long and could not be processed. Please try again."
-            ))
+            await notify_too_long(svc, conv_id, stream)
             return
         except Exception:
             await stream.end()
             raise
-        msg = await svc._repo.append_message(conv_id, "assistant", reply)
-        if not await stream.end(ts=msg.ts):
-            await svc._broadcast(
-                conv_id,
-                ServerChatMessage(conv_id=conv_id, sender="Mentor", content=reply),
-            )
+        await finalize_reply(svc, conv_id, stream, reply, "Mentor")
         # Fire auto-title after the very first exchange (1 user + 1 assistant message).
         all_messages = await svc._repo.list_messages(conv_id)
         if len(all_messages) == 2:

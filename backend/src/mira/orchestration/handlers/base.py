@@ -12,8 +12,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ...storage.base import Message
+from ...ws.protocol import ServerChatMessage, SystemMessage
+from ..streaming import ReplyStream
+
 if TYPE_CHECKING:
     from ..chat_service import ChatService
+
+
+# Single source for the user-facing notice when a reply hits the output cap.
+# Shared by every handler so the wording can't drift between personas.
+_TOO_LONG_NOTICE = (
+    "The AI response was too long and could not be processed. Please try again."
+)
 
 
 @dataclass
@@ -22,6 +33,30 @@ class DispatchContext:
     conv_id: str
     history: list[dict]
     user_id: int | None
+
+
+async def notify_too_long(svc: "ChatService", conv_id: str, stream: ReplyStream) -> None:
+    """Close a half-streamed bubble and post the standard 'response too long' notice."""
+    await stream.end()
+    await svc._broadcast(conv_id, SystemMessage(content=_TOO_LONG_NOTICE))
+
+
+async def finalize_reply(
+    svc: "ChatService", conv_id: str, stream: ReplyStream, reply: str, sender: str
+) -> Message:
+    """Persist a plain-text assistant reply, falling back to ServerChatMessage.
+
+    For personas whose reply is plain text: append it, and if nothing streamed
+    (``stream.end`` returns False) broadcast the legacy ServerChatMessage so the
+    client still renders the bubble. Returns the persisted message.
+    """
+    msg = await svc._repo.append_message(conv_id, "assistant", reply)
+    if not await stream.end(ts=msg.ts):
+        await svc._broadcast(
+            conv_id,
+            ServerChatMessage(conv_id=conv_id, sender=sender, content=reply),
+        )
+    return msg
 
 
 class PersonaHandler:

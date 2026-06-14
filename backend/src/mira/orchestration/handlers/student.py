@@ -5,10 +5,9 @@ from __future__ import annotations
 from ...llm.anthropic_client import MaxTokensExceededError
 from ...personas.student import RESPONSE_OUTPUT_CONFIG as STUDENT_OUTPUT_CONFIG
 from ...personas.student import format_topics
-from ...ws.protocol import SystemMessage
 from ..prompt_context import criteria_block, manager_prompt_block
 from ..streaming import JsonReplyStream, ReplyStream
-from .base import DispatchContext, PersonaHandler
+from .base import DispatchContext, PersonaHandler, notify_too_long
 
 
 class StudentHandler(PersonaHandler):
@@ -39,10 +38,7 @@ class StudentHandler(PersonaHandler):
                 on_delta=json_stream.on_delta,
             )
         except MaxTokensExceededError:
-            await stream.end()
-            await svc._broadcast(conv_id, SystemMessage(
-                content="The AI response was too long and could not be processed. Please try again."
-            ))
+            await notify_too_long(svc, conv_id, stream)
             return
         except Exception:
             await stream.end()

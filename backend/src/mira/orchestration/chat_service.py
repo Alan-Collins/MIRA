@@ -25,7 +25,7 @@ from ..learning.state_service import LearningStateService
 from .handlers import DispatchContext
 from .prompt_context import criteria_block, manager_prompt_block
 from .streaming import ReplyStream
-from .tools.mentor import SET_STUDENT_NAME_TOOL
+from .tools.mentor import SET_STUDENT_NAME_TOOL, mentor_student_name_block
 from .tools.pair import RUN_HIDDEN_TESTS_TOOL, PairToolExecutor, has_hidden_test_tool
 from ..personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
 from ..personas.pair_coder import build_pair_coder_persona
@@ -881,15 +881,7 @@ class ChatService:
             return
         persona = self._personas.resolve(conv_id)
         personality_block = await self._load_personality_block()
-        name_block = (
-            f"You are speaking with {preferred_name}. Use their name in your opening greeting and very sparingly thereafter — only when it adds warmth in a moment of encouragement or reassurance. Do not use their name in every response."
-            if preferred_name
-            else (
-                "You do not yet know this student's preferred name. "
-                "If it comes up naturally, ask how they'd like to be addressed and call "
-                "set_student_name immediately when they tell you."
-            )
-        )
+        name_block = mentor_student_name_block(preferred_name)
         system = self._prompts.render(
             persona.prompt_template,
             personality_description=personality_block,

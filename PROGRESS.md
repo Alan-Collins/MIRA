@@ -1,5 +1,57 @@
 # Progress
 
+## Post-implementation review + A2 refactor-quality cleanup (2026-06-14) ✅
+
+Reviewed the implemented post-review work (sessions 1–7 + the `later_*` tasks; A4
+folded into A1, broken-code pilot is human-run). Assessment: **the A2 ChatService
+decomposition was performed well** — `chat_service.py` dropped 3159→1131 lines and
+is no longer the largest module (it now sits 6th, behind pre-existing out-of-scope
+files: `analytics_service.py`, `course/routes.py`, `exercise/routes.py`,
+`summarizer.py`, `course_repository.py`). Handlers, tool executors, streaming, and
+prompt-context are cleanly decoupled — nothing outside `orchestration/` reaches
+into ChatService internals. Spot-checked the destructive newer features for
+correctness: the retention purge and user-deletion cascade both commit as a single
+transaction (connection uses the default deferred `isolation_level`, not
+autocommit, so the "one transaction" guarantees hold), and the Docker
+`before_script` run.sh assembly / setup-failure marker handling is sound.
+
+Fixed the three refactor-quality issues found (all behavior-preserving; no prompt
+text, tool schemas, broadcast ordering, or persistence changed):
+
+- **Handler boilerplate (6× duplication).** The per-handler tail —
+  `MaxTokensExceededError` → "response too long" SystemMessage, and the
+  append+`stream.end`+ServerChatMessage-fallback finalize — was copy-pasted across
+  all six persona handlers, including six copies of the user-facing "too long"
+  string. Extracted `notify_too_long` and `finalize_reply` into
+  `orchestration/handlers/base.py` (single source for the notice text). Applied to
+  student/broken_code/manager/mentor-popup/mentor-standalone; pair keeps its custom
+  navigator-retry flow but reuses `notify_too_long`.
+- **Mentor duplication.** The student-name prompt block was duplicated verbatim in
+  `MentorStandaloneHandler` and `ChatService._send_auto_mentor_greeting` → extracted
+  `mentor_student_name_block()` into `orchestration/tools/mentor.py` (imported by
+  both). The learning-brief + active-assignment per-turn context building was
+  duplicated across both mentor handlers → extracted
+  `build_mentor_context_parts(svc, user_id, *, brief_error_label)` in
+  `handlers/mentor.py` (the popup passes the parent owner's id, standalone the
+  caller's; log labels preserved).
+- **`MentorStandaloneToolExecutor.execute` god-method (the one genuine remaining
+  smell).** Was a 340-line, 13-way `if/elif`. Split into a small dispatch table +
+  one focused method per tool; `execute` is now ~20 lines. The genuinely complex
+  branch (`_create_exercise`, validation + integrity check + persistence) now
+  stands alone (~120 lines). The eight near-identical course/learning JSON lookups
+  share a `_json_or_error(label, make_coro)` thunk helper — the thunk keeps every
+  argument coercion (`int()`/`str()`/`datetime.now`) inside the original try, so
+  error handling is byte-for-byte identical to before.
+
+- **Tests.** Backend 1178 passed / 23 skipped (the 23 are Docker-gated behavior
+  tests — Docker was unavailable for this run; they are unrelated to these
+  pure-Python orchestration changes and pass when Docker is up). Frontend 749
+  passed (no frontend changes). `ruff` clean on `orchestration/`. No new tests
+  added: these are silent structural refactors whose behavior is already pinned by
+  the existing handler integration tests (`test_chat_service_*`,
+  `test_manager_assistant_chat_service`, `test_broken_code_exercise`) and
+  `test_mentor_standalone_tool_executor` (51 passed against the executor seam).
+
 ## Mentor-created broken_code exercises + inject-a-bug (2026-06-14) ✅
 
 Per `.scratch/post_review_plan/later_mentor_broken_code.md`. The standalone mentor can now

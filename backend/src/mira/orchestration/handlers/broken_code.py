@@ -4,10 +4,9 @@ hidden-test tool gated on the exercise carrying hidden tests)."""
 from __future__ import annotations
 
 from ...llm.anthropic_client import MaxTokensExceededError
-from ...ws.protocol import ServerChatMessage, SystemMessage
 from ..streaming import ReplyStream
 from ..tools.pair import RUN_HIDDEN_TESTS_TOOL
-from .base import DispatchContext, PersonaHandler
+from .base import DispatchContext, PersonaHandler, finalize_reply, notify_too_long
 
 
 class BrokenCodeHandler(PersonaHandler):
@@ -48,17 +47,9 @@ class BrokenCodeHandler(PersonaHandler):
                     on_delta=stream.on_delta,
                 )
         except MaxTokensExceededError:
-            await stream.end()
-            await svc._broadcast(conv_id, SystemMessage(
-                content="The AI response was too long and could not be processed. Please try again."
-            ))
+            await notify_too_long(svc, conv_id, stream)
             return
         except Exception:
             await stream.end()
             raise
-        msg = await svc._repo.append_message(conv_id, "assistant", reply)
-        if not await stream.end(ts=msg.ts):
-            await svc._broadcast(
-                conv_id,
-                ServerChatMessage(conv_id=conv_id, sender="Debugging Coach", content=reply),
-            )
+        await finalize_reply(svc, conv_id, stream, reply, "Debugging Coach")
