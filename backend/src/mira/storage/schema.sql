@@ -493,3 +493,21 @@ CREATE TABLE IF NOT EXISTS llm_usage (
     cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, date, model, label)
 );
+
+-- Human-labelled calibration rows for the evidence-extractor agreement loop.
+-- Deliberately NOT keyed by users.id and NOT FK'd to sessions: a label is an
+-- offline analysis artifact authored by an instructor (free-text `labeller`),
+-- with its own lifecycle independent of student data, retention purges, and the
+-- W8 user-deletion cascade. Keyed by objective_slug (always present) rather than
+-- objective_id (nullable for events with no resolved objective).
+CREATE TABLE IF NOT EXISTS calibration_labels (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    conv_id        TEXT NOT NULL,
+    objective_id   INTEGER,
+    objective_slug TEXT NOT NULL,
+    labeller       TEXT NOT NULL,
+    human_status   TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    UNIQUE (conv_id, objective_slug, labeller)
+);
