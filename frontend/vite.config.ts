@@ -7,6 +7,7 @@ const BACKEND = 'http://localhost:8765';
 export default defineConfig({
   plugins: [react()],
   server: {
+    host: true,
     proxy: {
       '/auth': BACKEND,
       '/conversations': BACKEND,
