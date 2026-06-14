@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS exercises (
     focus          TEXT,
     starter_code   TEXT,
     starter_code_language TEXT,
+    before_script  TEXT,
     allow_student_reset INTEGER DEFAULT 1,
     persona_names  TEXT,
     created_by_user_id INTEGER REFERENCES users(id),

@@ -90,6 +90,12 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
         )
         await conn.commit()
 
+    async with conn.execute("PRAGMA table_info(exercises)") as cur:
+        exercise_cols = {row[1] for row in await cur.fetchall()}
+    if exercise_cols and "before_script" not in exercise_cols:
+        await conn.execute("ALTER TABLE exercises ADD COLUMN before_script TEXT")
+        await conn.commit()
+
     async with conn.execute("PRAGMA table_info(user_exercise_state)") as cur:
         state_cols = {row[1] for row in await cur.fetchall()}
     if state_cols and "display_title" not in state_cols:

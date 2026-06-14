@@ -303,6 +303,45 @@ async def test_create_user_exercise_without_topics_leaves_persona_names_none(rep
 
 
 # ---------------------------------------------------------------------------
+# before_script (sandbox setup) round-trips
+# ---------------------------------------------------------------------------
+
+async def test_create_persists_before_script(repo: ExerciseRepository):
+    ex = await repo.create(
+        kind="pair_coding", title="Setup Test", before_script="mkdir data\n"
+    )
+    assert ex.before_script == "mkdir data\n"
+    fetched = await repo.get(ex.id)
+    assert fetched is not None
+    assert fetched.before_script == "mkdir data\n"
+
+
+async def test_before_script_defaults_to_none(repo: ExerciseRepository):
+    ex = await repo.create(kind="pair_coding", title="No Setup")
+    assert ex.before_script is None
+
+
+async def test_update_persists_before_script(repo: ExerciseRepository):
+    ex = await repo.create(kind="pair_coding", title="Setup Update")
+    updated = await repo.update(ex.id, before_script="echo hi > seed.txt\n")
+    assert updated.before_script == "echo hi > seed.txt\n"
+    fetched = await repo.get(ex.id)
+    assert fetched is not None
+    assert fetched.before_script == "echo hi > seed.txt\n"
+
+
+async def test_create_user_exercise_persists_before_script(repo: ExerciseRepository):
+    ex = await repo.create_user_exercise(
+        kind="pair_coding",
+        title="User Setup",
+        before_script="touch ready\n",
+        created_by_user_id="1",
+        target_user_id="1",
+    )
+    assert ex.before_script == "touch ready\n"
+
+
+# ---------------------------------------------------------------------------
 # starter_code_language in update
 # ---------------------------------------------------------------------------
 
