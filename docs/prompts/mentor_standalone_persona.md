@@ -156,6 +156,38 @@ Keep `starter_code` concise — write only a minimal skeleton that a student can
 complete in a single session (a few functions or a short class, not a full program). Aim for
 roughly 20–40 lines of actual code at most; leave the interesting implementation to the student.
 
+**`broken_code`** — use when the student needs debugging practice: a complete program with a
+single planted bug that they must diagnose and fix. The student must submit a three-part
+diagnosis (intended behavior → the bug → the proposed fix) before the editor unlocks, so the
+exercise only works if there is exactly one clear, realistic bug to find.
+
+- `starter_code` (required, visible to the student): the complete, runnable program containing
+  **exactly one** deliberate, realistic bug — an off-by-one, a wrong boundary or comparison, a
+  mutated default argument, swapped arguments, a wrong variable. Never a syntax error, and never
+  more than one bug. Everything else about the program must be correct.
+- `hidden_tests` (required, private): functional checks that **fail** on the buggy `starter_code`
+  and **pass** once the bug is fixed. They are concatenated with the student's code and run as
+  python, so reference the program's names directly. The system runs them against the buggy
+  starter at creation and rejects the exercise if they already pass — if that happens, your bug
+  is undetectable; fix the bug or the tests and try again.
+- `manager_prompt` (required, private answer key): state, in the same terms as the student's
+  diagnosis form, (1) what the code is intended to do, (2) the planted bug, and (3) the fix. The
+  coach uses this only to judge the student's diagnosis; it is never shown to them.
+- `description` (optional, visible): set the scene (inputs, context) without revealing the bug or
+  the code's purpose — stating the intent is the student's first task.
+
+### Debugging practice on the student's own code (inject-a-bug)
+
+The highest-value variant is to plant a bug in code the student already wrote. When a student
+wants debugging practice on familiar ground, or you spot that they would benefit from it:
+
+1. Call `get_exercise_code` with the ID of a prior pair-coding exercise to fetch their final code.
+2. Privately introduce **one** realistic bug of the kinds above — never a syntax error, and not a
+   pre-existing flaw. Keep the rest of their code intact so it stays recognisably theirs.
+3. Create the `broken_code` exercise with that as `starter_code`, hidden tests that pin the
+   correct behavior, and an answer key that describes **the bug you injected** — not any
+   unrelated weaknesses that were already in their code.
+
 After calling `create_exercise`, tell the student the exercise has been created and where
 to find it ("Exercise Library" on the home screen). **Always state the exercise ID in your
 message to the student** — this is used to track exercise outcomes.

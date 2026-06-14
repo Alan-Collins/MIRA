@@ -17,6 +17,12 @@ from typing import Any, Awaitable, Callable
 from pydantic import BaseModel
 
 from ...exercise.service import screen_exercise_content
+from ...execution.base import CodeRunner
+from ...execution.hidden_tests import (
+    build_hidden_test_script,
+    generate_nonce,
+    hidden_test_status,
+)
 from ...learning.mentor_tools import (
     get_assignment_context,
     get_current_course_context,
@@ -74,8 +80,12 @@ CREATE_EXERCISE_TOOL: dict = {
         "properties": {
             "kind": {
                 "type": "string",
-                "enum": ["ta_office_hours", "pair_coding"],
-                "description": "ta_office_hours for concept explanation practice; pair_coding for coding exercises.",
+                "enum": ["ta_office_hours", "pair_coding", "broken_code"],
+                "description": (
+                    "ta_office_hours for concept explanation practice; pair_coding for coding "
+                    "exercises; broken_code for debugging practice on a program that contains one "
+                    "planted bug the student must diagnose and fix."
+                ),
             },
             "title": {
                 "type": "string",
@@ -132,15 +142,25 @@ CREATE_EXERCISE_TOOL: dict = {
             "starter_code": {
                 "type": "string",
                 "maxLength": 32000,
-                "description": "Optional starter code for pair_coding exercises. Only include starter code if necessary for exercise completion or if valuable for teaching purposes. Optional for pair_coding exercises.",
+                "description": (
+                    "For pair_coding: optional starter code — only include it if necessary for "
+                    "exercise completion or valuable for teaching. "
+                    "For broken_code: REQUIRED. The complete program the student debugs. It must "
+                    "contain exactly one deliberate, realistic bug (e.g. off-by-one, wrong "
+                    "boundary, mutated default argument, swapped arguments) — never a syntax error "
+                    "and never more than one bug. The program must otherwise be correct and runnable."
+                ),
             },
             "manager_prompt": {
                 "type": "string",
                 "maxLength": 4000,
                 "description": (
-                    "Provide additional guidance for the persona that may be specific to the "
-                    "exercise you are designing. Do not put success or completion criteria here; "
-                    "use the explicit criteria fields instead."
+                    "For pair_coding/ta_office_hours: additional behavioural guidance for the "
+                    "persona. Do not put success or completion criteria here; use the explicit "
+                    "criteria fields instead. "
+                    "For broken_code: REQUIRED. This is the coach's private answer key — it must "
+                    "state, in terms that match the student's three-part diagnosis form, (1) the "
+                    "code's intended behavior, (2) the planted bug, and (3) the fix."
                 ),
             },
             "objective_references": {
@@ -172,10 +192,12 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "string",
                 "maxLength": 32000,
                 "description": (
-                    "Optional private functional checks for pair_coding exercises. These are stored "
-                    "separately from starter_code and are not shown to students. The hidden tests "
-                    "are concatenated with the student's current code into a single script and run "
-                    "in the language given by starter_code_language."
+                    "Private functional checks. Optional for pair_coding; REQUIRED for broken_code. "
+                    "These are stored separately from starter_code and are not shown to students. The "
+                    "hidden tests are concatenated with the student's current code into a single "
+                    "script and run in the language given by starter_code_language. For broken_code "
+                    "they must FAIL when run against the buggy starter_code and PASS once the bug is "
+                    "fixed — they are how the exercise's resolution is detected."
                 ),
             },
             "before_script": {
@@ -484,6 +506,7 @@ class MentorStandaloneToolExecutor:
         prompts: PromptLoader,
         broadcast: Callable[[str, BaseModel], Awaitable[None]],
         set_preferred_name: Callable[[str], None],
+        runner: CodeRunner | None = None,
     ) -> None:
         self._conv_id = conv_id
         self._user_id = user_id
@@ -499,6 +522,40 @@ class MentorStandaloneToolExecutor:
         self._prompts = prompts
         self._broadcast = broadcast
         self._set_preferred_name = set_preferred_name
+        self._runner = runner
+
+    async def _broken_code_integrity_error(
+        self, *, starter_code: str, hidden_tests: str
+    ) -> str | None:
+        """Run the hidden tests against the buggy starter; reject if they pass.
+
+        A broken_code exercise collapses if its hidden tests already pass on the
+        unfixed program — the planted bug is then undetectable. We run them once
+        in the sandbox at creation and refuse the exercise on a ``passed``
+        verdict, using the same sentinel-based pass detection the student-facing
+        ``run_hidden_tests`` tool uses. Inconclusive verdicts (timeout, setup or
+        runner error) do not block creation; only a clear pass does. Skipped
+        entirely when no runner is wired (e.g. unit tests without Docker).
+        """
+        if self._runner is None:
+            return None
+        # Mentor-created coding exercises carry no language field, so the
+        # student-facing tool runs them as python; match that here.
+        language = "python"
+        nonce = generate_nonce()
+        script = build_hidden_test_script(starter_code, hidden_tests, language, nonce=nonce)
+        try:
+            result = await self._runner.run(script, language, "")
+        except Exception as exc:
+            logger.error("broken_code integrity check failed to run: %s", exc)
+            return None
+        if hidden_test_status(result, nonce=nonce) == "passed":
+            return (
+                "Error: the hidden tests pass on the buggy starter_code, so the planted bug is "
+                "not detectable and the exercise has no failing state to fix. Revise the bug or "
+                "the tests so the tests FAIL on the starter code and PASS only once it is fixed."
+            )
+        return None
 
     async def execute(self, tool_name: str, tool_input: dict) -> str:
         conv_id = self._conv_id
@@ -559,6 +616,28 @@ class MentorStandaloneToolExecutor:
                         for slug, criteria in derived_refs.items()
                     ]
                     ta_topics_json = json.dumps(ta_topics, separators=(",", ":"))
+                elif kind == "broken_code":
+                    # Mirror the manager-route requirements; the mentor path
+                    # additionally requires manager_prompt — it is the coach's
+                    # private answer key, not optional behavioural guidance.
+                    if not (tool_input.get("starter_code") or "").strip():
+                        return "Error: broken_code exercises require starter_code (the buggy program)."
+                    if not (tool_input.get("hidden_tests") or "").strip():
+                        return (
+                            "Error: broken_code exercises require hidden_tests that fail on the "
+                            "buggy code and pass once fixed."
+                        )
+                    if not (tool_input.get("manager_prompt") or "").strip():
+                        return (
+                            "Error: broken_code exercises require manager_prompt stating the "
+                            "code's intent, the planted bug, and the fix (the private answer key)."
+                        )
+                    integrity_error = await self._broken_code_integrity_error(
+                        starter_code=tool_input.get("starter_code") or "",
+                        hidden_tests=tool_input.get("hidden_tests") or "",
+                    )
+                    if integrity_error is not None:
+                        return integrity_error
                 objective_ids_json, objective_success_criteria_json = (
                     objective_references_to_storage(objective_references)
                 )

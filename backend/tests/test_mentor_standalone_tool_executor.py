@@ -8,10 +8,15 @@ path so the guarantee survives the A2 decomposition.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
-from mira.orchestration.tools.mentor import MentorStandaloneToolExecutor
+from mira.execution.types import RunResult
+from mira.orchestration.tools.mentor import (
+    CREATE_EXERCISE_TOOL,
+    MentorStandaloneToolExecutor,
+)
 from mira.personas.prompt_loader import PromptLoader
 from mira.storage.exercise_repository import Exercise
 from mira.ws.protocol import ExerciseCreated
@@ -59,7 +64,34 @@ class SafeScreenerLLM:
         return json.dumps({"is_safe": True, "reason": ""})
 
 
-def _make_executor(llm, exercise_repo) -> tuple[MentorStandaloneToolExecutor, list[Any]]:
+class FakeRunner:
+    """Stands in for the sandbox runner in the broken_code integrity check.
+
+    With ``simulate_pass=True`` it echoes the per-run sentinel embedded in the
+    script (mimicking hidden tests that pass on the buggy starter); otherwise it
+    returns a nonzero exit with no sentinel (tests fail, i.e. the bug is real).
+    """
+
+    def __init__(self, *, simulate_pass: bool) -> None:
+        self.simulate_pass = simulate_pass
+        self.calls: list[tuple[str, str]] = []
+
+    async def run(self, script, language, args="", before_script=None) -> RunResult:
+        self.calls.append((script, language))
+        if self.simulate_pass:
+            match = re.search(r"__MIRA_HIDDEN_OK_[0-9a-f]+", script)
+            stdout = (match.group(0) if match else "") + "\n"
+            return RunResult(stdout=stdout, stderr="", exit_code=0)
+        return RunResult(stdout="", stderr="AssertionError: boom", exit_code=1)
+
+
+_BUGGY_STARTER = "def add(a, b):\n    return a - b\n"
+_HIDDEN_TESTS = "assert add(2, 3) == 5\n"
+
+
+def _make_executor(
+    llm, exercise_repo, runner=None
+) -> tuple[MentorStandaloneToolExecutor, list[Any]]:
     broadcasts: list[Any] = []
 
     async def _broadcast(conv_id, msg):
@@ -80,8 +112,15 @@ def _make_executor(llm, exercise_repo) -> tuple[MentorStandaloneToolExecutor, li
         prompts=PromptLoader(PROMPTS_DIR),
         broadcast=_broadcast,
         set_preferred_name=lambda name: None,
+        runner=runner,
     )
     return executor, broadcasts
+
+
+def test_create_exercise_tool_schema_offers_broken_code_kind() -> None:
+    enum = CREATE_EXERCISE_TOOL["input_schema"]["properties"]["kind"]["enum"]
+    assert "broken_code" in enum
+    assert set(enum) == {"ta_office_hours", "pair_coding", "broken_code"}
 
 
 async def test_create_exercise_fails_closed_when_screener_unavailable() -> None:
@@ -127,3 +166,154 @@ async def test_create_exercise_succeeds_when_screener_passes() -> None:
     assert conv_id == "mentor-standalone-1"
     assert isinstance(msg, ExerciseCreated)
     assert msg.exercise_id == 1
+
+
+async def test_create_broken_code_succeeds_when_tests_fail_on_buggy_code() -> None:
+    repo = FakeExerciseRepo()
+    runner = FakeRunner(simulate_pass=False)
+    executor, broadcasts = _make_executor(SafeScreenerLLM(), repo, runner=runner)
+
+    result = await executor.execute(
+        "create_exercise",
+        {
+            "kind": "broken_code",
+            "title": "Fix the adder",
+            "starter_code": _BUGGY_STARTER,
+            "hidden_tests": _HIDDEN_TESTS,
+            "manager_prompt": "Intent: add a and b. Bug: uses - not +. Fix: return a + b.",
+        },
+    )
+
+    assert result == "Exercise created with ID 1."
+    assert len(runner.calls) == 1  # integrity check ran once
+    assert len(repo.created) == 1
+    created = repo.created[0]
+    assert created["kind"] == "broken_code"
+    assert created["starter_code"] == _BUGGY_STARTER
+    assert created["hidden_tests"] == _HIDDEN_TESTS
+    assert created["manager_prompt"].startswith("Intent:")
+    assert len(broadcasts) == 1
+
+
+async def test_create_broken_code_rejected_when_tests_pass_on_buggy_code() -> None:
+    repo = FakeExerciseRepo()
+    runner = FakeRunner(simulate_pass=True)
+    executor, broadcasts = _make_executor(SafeScreenerLLM(), repo, runner=runner)
+
+    result = await executor.execute(
+        "create_exercise",
+        {
+            "kind": "broken_code",
+            "title": "Fix the adder",
+            "starter_code": _BUGGY_STARTER,
+            "hidden_tests": _HIDDEN_TESTS,
+            "manager_prompt": "Intent: add a and b. Bug: uses - not +. Fix: return a + b.",
+        },
+    )
+
+    assert result.startswith("Error:")
+    assert "not detectable" in result
+    assert len(runner.calls) == 1
+    # The bug is undetectable: nothing is created or broadcast.
+    assert repo.created == []
+    assert broadcasts == []
+
+
+async def test_create_broken_code_requires_starter_hidden_and_manager_prompt() -> None:
+    base = {
+        "kind": "broken_code",
+        "title": "Fix the adder",
+        "starter_code": _BUGGY_STARTER,
+        "hidden_tests": _HIDDEN_TESTS,
+        "manager_prompt": "Intent/bug/fix.",
+    }
+    for missing in ("starter_code", "hidden_tests", "manager_prompt"):
+        repo = FakeExerciseRepo()
+        runner = FakeRunner(simulate_pass=False)
+        executor, broadcasts = _make_executor(SafeScreenerLLM(), repo, runner=runner)
+        payload = {k: v for k, v in base.items() if k != missing}
+
+        result = await executor.execute("create_exercise", payload)
+
+        assert result.startswith("Error:"), missing
+        assert missing in result, missing
+        # Validation precedes the integrity run, so the runner is never touched.
+        assert runner.calls == []
+        assert repo.created == []
+        assert broadcasts == []
+
+
+async def test_create_broken_code_skips_integrity_check_without_runner() -> None:
+    repo = FakeExerciseRepo()
+    executor, broadcasts = _make_executor(SafeScreenerLLM(), repo, runner=None)
+
+    result = await executor.execute(
+        "create_exercise",
+        {
+            "kind": "broken_code",
+            "title": "Fix the adder",
+            "starter_code": _BUGGY_STARTER,
+            "hidden_tests": _HIDDEN_TESTS,
+            "manager_prompt": "Intent/bug/fix.",
+        },
+    )
+
+    assert result == "Exercise created with ID 1."
+    assert repo.created[0]["kind"] == "broken_code"
+    assert len(broadcasts) == 1
+
+
+def _docker_runner_or_skip():
+    """Return a real DockerCodeRunner, or skip if Docker/the image is absent."""
+    import pytest
+
+    try:
+        import docker
+
+        docker.from_env().images.get("mira-runner:1")
+    except Exception:
+        pytest.skip("Docker not available or mira-runner:1 image not built")
+    from mira.execution.docker_runner import DockerCodeRunner
+
+    return DockerCodeRunner(image="mira-runner:1")
+
+
+async def test_create_broken_code_integrity_check_against_real_sandbox() -> None:
+    """End-to-end: the integrity check runs hidden tests in the real sandbox.
+
+    A genuinely buggy starter (tests fail) is accepted; a starter with no real
+    bug (tests pass) is rejected because the bug would be undetectable.
+    """
+    runner = _docker_runner_or_skip()
+
+    repo = FakeExerciseRepo()
+    executor, broadcasts = _make_executor(SafeScreenerLLM(), repo, runner=runner)
+    accepted = await executor.execute(
+        "create_exercise",
+        {
+            "kind": "broken_code",
+            "title": "Adder",
+            "starter_code": _BUGGY_STARTER,  # add() subtracts -> tests fail
+            "hidden_tests": _HIDDEN_TESTS,
+            "manager_prompt": "Intent: add. Bug: subtracts. Fix: add.",
+        },
+    )
+    assert accepted == "Exercise created with ID 1."
+    assert len(broadcasts) == 1
+
+    repo_ok = FakeExerciseRepo()
+    executor_ok, broadcasts_ok = _make_executor(SafeScreenerLLM(), repo_ok, runner=runner)
+    rejected = await executor_ok.execute(
+        "create_exercise",
+        {
+            "kind": "broken_code",
+            "title": "Adder",
+            "starter_code": "def add(a, b):\n    return a + b\n",  # correct -> tests pass
+            "hidden_tests": _HIDDEN_TESTS,
+            "manager_prompt": "Intent: add. Bug: subtracts. Fix: add.",
+        },
+    )
+    assert rejected.startswith("Error:")
+    assert "not detectable" in rejected
+    assert repo_ok.created == []
+    assert broadcasts_ok == []

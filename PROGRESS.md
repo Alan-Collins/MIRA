@@ -1,5 +1,45 @@
 # Progress
 
+## Mentor-created broken_code exercises + inject-a-bug (2026-06-14) ✅
+
+Per `.scratch/post_review_plan/later_mentor_broken_code.md`. The standalone mentor can now
+author `broken_code` exercises via its existing `create_exercise` tool, including the
+inject-a-bug variant (plant one bug into the student's own prior pair-coding code). Two
+decisions confirmed up front (AskUserQuestion): **add** the creation-time integrity check
+(reject if hidden tests pass on the buggy starter); **keep** screening at `manager_prompt`
+only (starter_code/hidden_tests are mentor-authored but execute only in the sandbox /
+already-trusted answer-key surface).
+
+- **Schema + validation** (`orchestration/tools/mentor.py`) — `broken_code` added to the
+  `create_exercise` `kind` enum; `starter_code`/`hidden_tests`/`manager_prompt` field
+  descriptions spell out the broken-code contract (exactly one realistic bug, tests fail on
+  buggy code + pass once fixed, manager_prompt = private answer key in diagnosis-form terms).
+  Executor requires all three non-empty for `broken_code` (mirrors the manager-route checks
+  in `exercise/routes.py`, plus manager_prompt which the mentor path treats as the answer
+  key). The W4 fail-closed `manager_prompt` screener stays unchanged on this path.
+- **Creation-time integrity check** — `MentorStandaloneToolExecutor._broken_code_integrity_error`
+  runs the hidden tests against the buggy starter once in the sandbox (via the injected
+  `CodeRunner`, threaded from `svc._runner` in `handlers/mentor.py`) using the same
+  sentinel-based pass detection as the student `run_hidden_tests` tool. A `passed` verdict
+  rejects the exercise (bug undetectable); timeout/setup/runner errors are inconclusive and
+  do **not** block; the check is skipped when no runner is wired (non-Docker unit tests).
+- **Inject-a-bug + broken_code guidance** — `docs/prompts/mentor_standalone_persona.md` gains
+  a `broken_code` section (required fields, single-bug rule, creation-time rejection note) and
+  an "inject-a-bug" subsection: fetch prior code with `get_exercise_code`, plant exactly one
+  realistic bug (not a syntax error, not a pre-existing flaw), answer key describes the
+  *injected* bug. Prompt-file change needs a backend restart (PromptLoader cache).
+- **Frontend** — no change needed: the active-list endpoint already returns user-scoped
+  (`target_user_id`) broken_code exercises, `StudentExerciseResponse` carries `starter_code`,
+  and `ExerciseListView`/`BrokenCodeView` route and gate on the exercise/conv state with no
+  manager-authored assumption. Verified by reading the routing + diagnosis gate.
+- **Tests** — `test_mentor_standalone_tool_executor.py`: schema enum, broken_code happy path
+  (tests fail → created), integrity reject (tests pass → "not detectable", nothing created),
+  required-field validation precedes the run, runner-absent skip, **plus a Docker-gated
+  end-to-end integrity test** (real sandbox: buggy adder accepted, correct adder rejected) —
+  **ran here against real Docker**. `test_mentor_persona_prompt.py`: broken_code + inject-a-bug
+  prompt content. Backend 1201 passed; frontend broken_code/list suites green. This unblocks
+  the pilot (`later_broken_code_pilot.md`) — mentor-side authoring is now ready.
+
 ## Before-script (sandbox setup) for coding exercises (2026-06-14) ✅
 
 Per `.scratch/post_review_plan/later_before_script.md`. Optional per-exercise

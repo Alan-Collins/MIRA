@@ -185,6 +185,7 @@ class MentorStandaloneHandler(PersonaHandler):
             set_preferred_name=lambda name: svc._session_preferred_name.update(
                 {conv_id: name}
             ),
+            runner=svc._runner,
         )
 
         stream = ReplyStream(svc._broadcast, conv_id, "Mentor")

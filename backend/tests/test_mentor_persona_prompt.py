@@ -55,6 +55,21 @@ def test_mentor_standalone_persona_includes_repeat_fetches_guidance() -> None:
     assert "Do not refetch" in rendered
 
 
+def test_mentor_standalone_persona_describes_broken_code_kind() -> None:
+    rendered = _render_standalone()
+    assert "broken_code" in rendered
+    # The three required fields and the single-bug rule must be spelled out.
+    assert "exactly one" in rendered
+    assert "answer key" in rendered
+    assert "diagnosis" in rendered
+
+
+def test_mentor_standalone_persona_describes_inject_a_bug_variant() -> None:
+    rendered = _render_standalone()
+    assert "get_exercise_code" in rendered
+    assert "inject" in rendered.lower()
+
+
 def test_mentor_persona_describes_tool_chain() -> None:
     rendered = _render_mentor()
     assert "get_material_section" in rendered
