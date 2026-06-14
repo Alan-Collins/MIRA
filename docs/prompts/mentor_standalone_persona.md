@@ -151,6 +151,18 @@ complete. This is separate from objective success criteria.
   language given by `starter_code_language` — so write them in the same language as the
   starter code, and reference student-defined names directly. Use only when the desired
   behavior can be checked without revealing the solution.
+- `before_script` (private, optional): a POSIX shell (`sh`) script that runs inside the
+  isolated sandbox **before the student's code on every run**, and before any hidden tests.
+  Use it for one thing only: preparing an environment the student's code needs but should not
+  have to build itself — creating files or directories, or seeding input-data files the
+  exercise reads (for example, writing a `data.csv` the student is asked to parse). It runs in
+  the same working directory as the student's code, so any files it creates are readable by
+  that code; it is always run with `sh` regardless of `starter_code_language`. **Omit it for
+  the common, self-contained exercise — most exercises need no setup at all.** Never use it
+  for imports, helper functions, or any logic the student is meant to write, and never to
+  stage part of the solution. It is never shown to the student: its output is discarded when
+  it succeeds, and if it fails the student sees only a generic "setup failed" message and
+  their code does not run — so keep it short and robust.
 
 Keep `starter_code` concise — write only a minimal skeleton that a student can realistically
 complete in a single session (a few functions or a short class, not a full program). Aim for
@@ -175,6 +187,10 @@ exercise only works if there is exactly one clear, realistic bug to find.
   coach uses this only to judge the student's diagnosis; it is never shown to them.
 - `description` (optional, visible): set the scene (inputs, context) without revealing the bug or
   the code's purpose — stating the intent is the student's first task.
+- `before_script` (optional, private): the same sandbox `sh` setup script as for pair_coding —
+  it runs before the student's code and the hidden tests, and is used only to seed files or data
+  the program reads. Omit it unless the buggy program genuinely depends on external files;
+  debugging exercises are usually self-contained.
 
 ### Debugging practice on the student's own code (inject-a-bug)
 

@@ -204,10 +204,18 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "string",
                 "maxLength": 32000,
                 "description": (
-                    "Optional sandbox setup script for pair_coding exercises. It is run with sh "
-                    "inside the sandbox before the student's code on every execution (and before "
-                    "hidden tests), to create files/directories or seed input data the exercise "
-                    "expects. Never shown to students; its output is hidden on success."
+                    "Optional sandbox setup script for pair_coding and broken_code exercises. It "
+                    "is run with sh (POSIX shell, regardless of the exercise language) inside the "
+                    "isolated, network-disabled sandbox before the student's code on every "
+                    "execution and before hidden tests. Use it ONLY to prepare the environment the "
+                    "student's code needs but should not have to write itself — e.g. create "
+                    "files/directories or seed input data files. It runs in the same working "
+                    "directory as the student's code, so files it creates are readable by that "
+                    "code. OMIT it (leave unset) for the common case where the exercise is "
+                    "self-contained: do not use it for imports, helper functions, or any logic the "
+                    "student should write, and never to hide part of the solution. Never shown to "
+                    "students; its stdout is discarded on success and if it fails the student sees "
+                    "only a generic 'setup failed' message and their code does not run."
                 ),
             },
         },
