@@ -18,7 +18,8 @@ export default defineConfig({
       '/manager': BACKEND,
       '/mentor': BACKEND,
       '/users': BACKEND,
-      '/ws': BACKEND,
+      // WebSocket upgrades need ws:true; a plain string target only proxies HTTP.
+      '/ws': { target: BACKEND, ws: true },
     },
   },
   // Vitest's `test` field isn't in vite 8's (rolldown) UserConfig types, and

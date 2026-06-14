@@ -11,7 +11,7 @@ import { Tooltip } from '../components/Tooltip';
 import { ConversationSidebar } from '../components/mentor/ConversationSidebar';
 import type { ConversationMeta } from '../components/mentor/ConversationSidebar';
 
-const WS_URL = import.meta.env.VITE_WS_URL ?? `ws://${window.location.hostname}:8765/ws`;
+const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
 
 type Props = {

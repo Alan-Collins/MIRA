@@ -40,7 +40,13 @@ class Settings(BaseSettings):
     docker_queue_max: int = Field(default=8, alias="MIRA_DOCKER_QUEUE_MAX")
     docker_queue_timeout: float = Field(default=5.0, alias="MIRA_DOCKER_QUEUE_TIMEOUT")
     allowed_origins: str = Field(
-        default="http://localhost:5173,http://localhost:8765",
+        # Dev defaults cover both loopback spellings: with the WS now proxied
+        # through Vite, the backend sees the browser's real Origin, which may be
+        # localhost or 127.0.0.1 depending on how the dev page is opened.
+        default=(
+            "http://localhost:5173,http://localhost:8765,"
+            "http://127.0.0.1:5173,http://127.0.0.1:8765"
+        ),
         alias="MIRA_ALLOWED_ORIGINS",
     )
     model: str = Field(default="claude-sonnet-4-6", alias="MIRA_MODEL")
