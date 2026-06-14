@@ -1,5 +1,45 @@
 # Progress
 
+## Before-script (sandbox setup) for coding exercises (2026-06-14) ✅
+
+Per `.scratch/post_review_plan/later_before_script.md`. Optional per-exercise
+`before_script` for the coding kinds (`pair_coding`, `broken_code`) that runs with
+`sh` inside the sandbox **before the student's script on every run** (and before hidden
+tests), to create files/seed input data. Never shown to students. Decisions confirmed
+up front (AskUserQuestion): generic failure message only (setup stderr logged
+server-side), mentor `create_exercise` accepts it for parity, setup stdout discarded on
+success.
+
+- **Schema/storage** — `exercises.before_script TEXT` in `schema.sql` plus a
+  `PRAGMA table_info(exercises)` + `ALTER TABLE … ADD COLUMN` upgrade in
+  `run_migrations`. `Exercise` dataclass field, `_SELECT_COLS` (appended at the end so
+  existing row indices are unshifted; `row[29]`), `create`/`create_user_exercise`/
+  `update` allowlist all thread it (mirrors `starter_code`).
+- **Runner** (`execution/docker_runner.py`) — `run()`/`_run_in_container()` take
+  `before_script: str | None`. When present, a second tar member `/sandbox/before.sh`
+  is injected and `run.sh` runs it first with `sh`: its stdout is discarded
+  (`>/dev/null`), stderr captured to a temp file; on nonzero exit it `cat`s that
+  stderr, emits `SETUP_FAILED_MARKER`, and exits without running the student script.
+  Marker + `is_setup_failure`/`strip_setup_marker` helpers live in `execution/types.py`
+  (runner-agnostic; re-exported from `docker_runner`).
+- **Call sites** — `ChatService._handle_code_emission` pulls `before_script` from the
+  session exercise, passes it (conditionally, to avoid breaking fake runners), and on
+  setup failure logs the stderr and broadcasts a generic "setup failed — report to your
+  instructor" SystemMessage with no terminal output. `HiddenTestExecutor`/`PairToolExecutor`
+  thread it too; setup failure maps to a new `setup_error` hidden-test status.
+- **HTTP/tool/packaging** — Create/Update requests + `ExerciseResponse` carry it (32 000
+  max); **excluded from `StudentExerciseResponse`**. Mentor `create_exercise` tool gains
+  the schema property + field limit + executor wiring. Course package export/import
+  round-trips it as `exercises/<slug>.before.sh`.
+- **Frontend** — `ExerciseConfigView` "Sandbox setup script" textarea on the shared
+  pair-coding/broken-code form; loaded/saved as `before_script`.
+- **Tests** — Unit `run.sh` assembly + marker parsing in `test_docker_runner_unit.py`
+  (non-Docker-gated); repo round-trip, route round-trip + student-exclusion, hidden-test
+  threading/`setup_error`, chat-service generic-failure/discard, mentor tool, course
+  package round-trip; frontend save test. Backend 1188 passed, frontend 749 passed.
+  **Docker-gated behavior tests (file actually created/visible to the student script,
+  setup-failure path) were NOT added — ask Alan to run those locally per the prompt.**
+
 ## Issue 14 — ticket-based WebSocket auth (2026-06-14) ✅
 
 Per `.scratch/post_review_plan/later_ws_ticket_auth.md` (wrapping
