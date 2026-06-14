@@ -36,6 +36,9 @@ from .llm.anthropic_client import AnthropicClient
 from .logging_setup import configure_logging
 from .manager.analytics_routes import router as manager_analytics_router
 from .manager.analytics_service import ManagerAnalyticsService
+from .manager.calibration_routes import router as manager_calibration_router
+from .learning.calibration_service import CalibrationService
+from .storage.calibration_repository import CalibrationLabelRepository
 from .manager.config_routes import router as manager_config_router
 from .manager.issue_routes import router as manager_issue_router
 from .manager.profile_service import ManagerProfileService
@@ -87,6 +90,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     config_repo = ConfigRepository(repo._conn)
     profile_repo = ProfileRepository(repo._conn)
     manager_analytics_repo = ManagerAnalyticsRepository(repo._conn)
+    calibration_repo = CalibrationLabelRepository(repo._conn)
     issue_report_repo = IssueReportRepository(repo._conn)
     shared_exercise_repo = SharedExerciseRepository(repo._conn)
     pipeline_audit_repo = PipelineAuditRepository(repo._conn)
@@ -163,6 +167,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         exercise_repo=exercise_repo,
         course_repo=course_repo,
     )
+    calibration_service = CalibrationService(
+        conn=repo._conn,
+        audit_repo=pipeline_audit_repo,
+        evidence_repo=evidence_repo,
+        exercise_repo=exercise_repo,
+        course_repo=course_repo,
+        calibration_repo=calibration_repo,
+    )
     chat_service = ChatService(
         repo=repo,
         llm=llm,
@@ -199,6 +211,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.shared_exercise_repo = shared_exercise_repo
     app.state.pipeline_audit_repo = pipeline_audit_repo
     app.state.manager_analytics_service = manager_analytics_service
+    app.state.calibration_service = calibration_service
     app.state.manager_profile_service = manager_profile_service
     app.state.objective_extraction_service = objective_extraction_service
     app.state.material_indexing_service = material_indexing_service
@@ -261,6 +274,7 @@ def create_app() -> FastAPI:
     app.include_router(manager_stats_router)
     app.include_router(manager_user_router)
     app.include_router(manager_analytics_router)
+    app.include_router(manager_calibration_router)
     app.include_router(manager_issue_router)
     app.include_router(mentor_router)
 

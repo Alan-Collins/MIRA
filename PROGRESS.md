@@ -1,5 +1,68 @@
 # Progress
 
+## P4 evidence-calibration tooling, session 7 (2026-06-13) ✅
+
+Per `.scratch/post_review_plan/session_7_prompt.md`. **Deliverables 1–3 landed;
+P4 marked DONE in `.scratch/Fable_review.md`.** Decisions via AskUserQuestion
+(all recommended options): manager endpoints returning files (no new UI — the
+consumer is the instructor hand-labelling offline); default sample N=20
+stratified by kind; deliverable 4 (inter-run consistency probe) stubbed as a
+follow-up. The session produced *measurement tooling* only — no change to
+`derive_objective`'s rules (still ignores `confidence`); that decision waits on
+this session's labelled data.
+
+- **Pure agreement math** — `learning/calibration_report.py` (no I/O):
+  `CalibrationRecord`, `percent_agreement`, `cohens_kappa` (returns 1.0 on the
+  single-category `pe==1` degenerate case), `confusion_matrix`,
+  `agreement_by_confidence` (the review's headline question: is `confidence=low`
+  trustworthy?), `agreement_breakdown(key_fn)`, `strongest_disagreements`
+  (high-confidence first), `render_markdown_report`. `STATUS_LABELS` = the six
+  objective statuses + calibration-only `no_evidence` (extractor stayed silent,
+  distinct from an explicit `not_observed` event). 12 unit tests with
+  hand-computed kappa fixture (`test_calibration_report.py`).
+- **Label table + repo** — `calibration_labels` (schema.sql) keyed
+  `UNIQUE(conv_id, objective_slug, labeller)`. **Deliberately not keyed by
+  users.id and not FK'd to sessions**: a label is an offline analysis artifact
+  with its own lifecycle, so it stays out of the W8 deletion cascade and
+  retention purge (verified — those suites still green). `objective_slug` is the
+  unique key (always present) since `objective_id` is nullable.
+  `storage/calibration_repository.py::CalibrationLabelRepository` (upsert / get /
+  list_for_labeller / list_labellers). 5 tests.
+- **Service** — `learning/calibration_service.py::CalibrationService`:
+  - `build_sample_zip(n)` — samples completed convs (≥1 *succeeded*
+    `learning_evidence_extraction` audit log), stratified round-robin across
+    session kinds, deterministic (ordered by conv_id) so re-exports diff cleanly.
+    Per conv emits `transcript.md` (pulled from the audit `input_json.transcript`
+    — exactly what the extractor saw) + `context.md` (exercise + objective defs
+    with success criteria). Top-level `labels.csv` (blind — `human_status` left
+    empty), `answers.json` (extractor verdicts withheld from the sheet), and a
+    `README.md`. A calibration unit = (conv × objective): the union of objectives
+    the extractor emitted events for and the exercise's *targeted* objectives it
+    stayed silent on (→ `no_evidence`); multiple events per objective reduce to
+    the most recent (max id).
+  - `import_labels_csv(csv_text, labeller)` — `csv.DictReader`, validates
+    `human_status` ∈ label set, skips blanks, upserts; returns
+    `{imported, skipped, errors}`.
+  - `build_report_markdown(labeller)` — joins stored labels against the **live**
+    evidence events (immutable source of truth) recomputing each extractor
+    verdict, then renders the report.
+  - 6 integration tests (`test_calibration_service.py`) incl. silent-objective
+    and multi-event-reduction paths.
+- **Routes** — `manager/calibration_routes.py` (all `require_role("manager")`):
+  `GET /manager/analytics/calibration/sample?n=` → ZIP;
+  `POST …/labels?labeller=` (raw CSV body, `utf-8-sig` for Excel BOM) → import
+  counts; `GET …/report?labeller=` → `text/markdown` download. Wired in
+  `server.py` (`calibration_repo`, `calibration_service`, router mount). 4 HTTP
+  tests incl. 403-for-non-manager on sample + report.
+
+**Out of scope (follow-ups):** (1) **deliverable 4** — inter-run consistency
+probe (re-run the extractor K times on an already-summarized conv via a
+no-persist dry-run path through the summarizer, `cache=False`, manager-triggered
+with explicit K, real token cost) — stubbed this session. (2) Weight/ignore
+`confidence` in `LearningStateService.derive_objective` (or require two
+concurring events) — needs the labelled data this tooling now produces.
+(3) Surface derivation rationale to managers in the UI.
+
 ## W8 deletion cascade + retention + transparency, session 6 (2026-06-13) ✅
 
 Per `.scratch/post_review_plan/session_6_prompt.md` (depends on A1, which landed).
