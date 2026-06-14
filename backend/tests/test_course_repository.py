@@ -85,6 +85,55 @@ async def _seed_run_with_module_children(repo: CourseRepository, *, suffix: str 
     return run, module, material, assignment, objective
 
 
+async def test_objective_coverage_classifies_covered_excluded_uncovered(
+    repo: CourseRepository, exercise_repo: ExerciseRepository
+) -> None:
+    run = await repo.create_run(
+        run_uid="run-cov", template_id=None, slug="cov-run", title="Coverage Run"
+    )
+    await repo.create_objective(
+        objective_uid="obj-covered", course_run_id=run.id, module_id=None,
+        slug="covered", label="Covered",
+    )
+    await repo.create_objective(
+        objective_uid="obj-uncovered", course_run_id=run.id, module_id=None,
+        slug="uncovered", label="Uncovered",
+    )
+    excluded = await repo.create_objective(
+        objective_uid="obj-excluded", course_run_id=run.id, module_id=None,
+        slug="excluded", label="Excluded",
+    )
+    await repo.update_objective(excluded.id, practice_excluded=True)
+    # A candidate (non-approved) objective must be ignored entirely by the gate.
+    await repo.create_objective(
+        objective_uid="obj-candidate", course_run_id=run.id, module_id=None,
+        slug="candidate", label="Candidate", status="candidate",
+    )
+
+    # A live exercise targets "covered"; an archived exercise targets "uncovered"
+    # (archived must not count as coverage).
+    await exercise_repo.create(
+        kind="pair_coding", title="Live", course_run_id=run.id,
+        objective_ids_json='["covered"]',
+    )
+    await exercise_repo.create(
+        kind="pair_coding", title="Archived", course_run_id=run.id,
+        status="archived", objective_ids_json='["uncovered"]',
+    )
+
+    coverage = await repo.objective_coverage(run.id, exercise_repo=exercise_repo)
+    by_slug = {c.objective.slug: c for c in coverage}
+
+    assert set(by_slug) == {"covered", "uncovered", "excluded"}  # candidate excluded
+    assert by_slug["covered"].covered is True
+    assert by_slug["covered"].needs_attention is False
+    assert [e.title for e in by_slug["covered"].targeting_exercises] == ["Live"]
+    assert by_slug["uncovered"].covered is False
+    assert by_slug["uncovered"].needs_attention is True
+    assert by_slug["excluded"].covered is False
+    assert by_slug["excluded"].needs_attention is False
+
+
 async def test_create_get_list_update_course_template(repo: CourseRepository) -> None:
     template = await repo.create_template(
         template_uid="tmpl-intro-python",

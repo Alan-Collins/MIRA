@@ -301,6 +301,8 @@ class FakeCourseRepo:
             starts_at=None,
             ends_at=None,
             timezone="America/New_York",
+            published=False,
+            published_at=None,
             created_at="t",
             updated_at="t",
         )
@@ -327,6 +329,7 @@ class FakeCourseRepo:
             success_criteria="Student explains base cases.",
             source="manual",
             status="approved",
+            practice_excluded=False,
             created_at="t",
             updated_at="t",
         )

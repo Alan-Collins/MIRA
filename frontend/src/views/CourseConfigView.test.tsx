@@ -243,6 +243,72 @@ describe('CourseConfigView', () => {
     expect(screen.getByText('List mutability')).toBeInTheDocument();
   });
 
+  it('renders publish readiness, disables Publish until ready, and excludes an objective', async () => {
+    const coverage = {
+      objectives: [
+        {
+          objective: { ...OBJECTIVE, id: 31, slug: 'covered', label: 'Covered' },
+          covered: true,
+          practice_excluded: false,
+          status: 'covered' as const,
+          targeting_exercises: [{ id: 5, title: 'Lists Drill', kind: 'pair_coding' }],
+        },
+        {
+          objective: { ...OBJECTIVE, id: 32, slug: 'gap', label: 'Gap' },
+          covered: false,
+          practice_excluded: false,
+          status: 'needs_attention' as const,
+          targeting_exercises: [],
+        },
+      ],
+      ready: false,
+      published: false,
+      published_at: null,
+    };
+    const detail = { ...FULL_DETAIL, coverage };
+
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(detail));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByTestId('publish-readiness'));
+
+    // Status chips per objective.
+    const panel = screen.getByTestId('publish-readiness');
+    expect(within(screen.getByTestId('coverage-covered')).getByText(/Covered — Lists Drill/)).toBeInTheDocument();
+    expect(within(screen.getByTestId('coverage-gap')).getByText(/Needs attention/)).toBeInTheDocument();
+
+    // Publish blocked while an objective needs attention.
+    expect(within(panel).getByRole('button', { name: /publish course/i })).toBeDisabled();
+
+    // Exclude the gap objective; reload returns a ready, all-resolved coverage.
+    const readyDetail = {
+      ...detail,
+      coverage: {
+        ...coverage,
+        ready: true,
+        objectives: [
+          coverage.objectives[0],
+          { ...coverage.objectives[1], practice_excluded: true, status: 'excluded' as const },
+        ],
+      },
+    };
+    mockFetch.mockReturnValueOnce(makeResponse({}, true, 200)); // PUT objective
+    mockFetch.mockReturnValueOnce(makeResponse(readyDetail)); // reload detail
+    mockFetch.mockReturnValueOnce(makeResponse([])); // reload findings
+
+    await userEvent.click(within(screen.getByTestId('coverage-gap')).getByRole('button', { name: /exclude from practice/i }));
+
+    const putCall = expectFetch(/\/courses\/cs1-spring\/objectives\/32$/, { method: 'PUT' });
+    expect(fetchBody(putCall)).toEqual({ practice_excluded: true });
+
+    await waitFor(() =>
+      expect(within(screen.getByTestId('coverage-gap')).getByText(/Excluded from practice/)).toBeInTheDocument(),
+    );
+    expect(within(screen.getByTestId('publish-readiness')).getByRole('button', { name: /publish course/i })).toBeEnabled();
+  });
+
   it('opens the Add Module modal, derives slug from title, submits, and selects the created module', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, modules: [] }));

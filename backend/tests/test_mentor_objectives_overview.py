@@ -1,0 +1,135 @@
+"""Tests for the mentor get_objectives_overview tool: state classification,
+module time-gating, exclusion, completion, and recommendation ordering."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from mira.learning.mentor_tools import get_objectives_overview
+from mira.storage.course_repository import CourseRepository
+from mira.storage.evidence_repository import EvidenceRepository
+from mira.storage.exercise_repository import ExerciseRepository
+from mira.storage.profile_repository import ProfileRepository
+from mira.storage.sqlite import SqliteRepository
+
+from .conftest import seed_users
+
+NOW = datetime(2026, 6, 14, 12, 0, tzinfo=timezone.utc)
+USER = "1"
+
+
+@pytest.fixture
+async def sqlite_repo(tmp_path: Path):
+    repo = SqliteRepository(tmp_path / "test.sqlite")
+    await repo.connect()
+    await seed_users(repo._conn, (1, "student-1"))
+    try:
+        yield repo
+    finally:
+        await repo.close()
+
+
+async def _mark_completed(sqlite_repo: SqliteRepository, exercise_id: int) -> None:
+    await sqlite_repo._conn.execute(
+        "INSERT INTO sessions (conv_id, kind, user_id, exercise_id, created_at)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (f"pair-{exercise_id}", "pair_coding", USER, exercise_id, NOW.isoformat()),
+    )
+    await sqlite_repo._conn.commit()
+
+
+async def test_objectives_overview_state_gating_completion_and_ordering(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    course_repo = CourseRepository(sqlite_repo._conn)
+    exercise_repo = ExerciseRepository(sqlite_repo._conn)
+    evidence_repo = EvidenceRepository(sqlite_repo._conn)
+    profile_repo = ProfileRepository(sqlite_repo._conn)
+
+    run = await course_repo.create_run(
+        run_uid="run-ov", template_id=None, slug="ov-run", title="Overview Run"
+    )
+    past_module = await course_repo.create_module(
+        module_uid="mod-past", course_run_id=run.id, slug="week-01", title="Week 1",
+        starts_at=(NOW - timedelta(days=1)).isoformat(),
+    )
+    future_module = await course_repo.create_module(
+        module_uid="mod-future", course_run_id=run.id, slug="week-09", title="Week 9",
+        starts_at=(NOW + timedelta(days=10)).isoformat(),
+    )
+
+    weak = await course_repo.create_objective(
+        objective_uid="obj-weak", course_run_id=run.id, module_id=past_module.id,
+        slug="weak", label="Weak",
+    )
+    await course_repo.create_objective(
+        objective_uid="obj-fresh", course_run_id=run.id, module_id=None,
+        slug="fresh", label="Fresh",
+    )
+    mastered = await course_repo.create_objective(
+        objective_uid="obj-mastered", course_run_id=run.id, module_id=None,
+        slug="mastered", label="Mastered",
+    )
+    # Omitted: future-module objective and an excluded one.
+    await course_repo.create_objective(
+        objective_uid="obj-future", course_run_id=run.id, module_id=future_module.id,
+        slug="future-topic", label="Future",
+    )
+    excluded = await course_repo.create_objective(
+        objective_uid="obj-excluded", course_run_id=run.id, module_id=None,
+        slug="excluded", label="Excluded",
+    )
+    await course_repo.update_objective(excluded.id, practice_excluded=True)
+
+    # A completed exercise targets "weak"; an uncompleted one targets "fresh".
+    weak_ex = await exercise_repo.create(
+        kind="pair_coding", title="Weak Drill", course_run_id=run.id,
+        objective_ids_json='["weak"]',
+    )
+    await exercise_repo.create(
+        kind="pair_coding", title="Fresh Drill", course_run_id=run.id,
+        objective_ids_json='["fresh"]',
+    )
+    await _mark_completed(sqlite_repo, weak_ex.id)
+
+    for objective_id, status in ((weak.id, "misconception"), (mastered.id, "mastered")):
+        await evidence_repo.upsert_objective_state(
+            user_id=USER, course_run_id=run.id, objective_id=objective_id,
+            current_status=status, trend="stable", latest_evidence_event_id=None,
+        )
+
+    result = await get_objectives_overview(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+        evidence_repo=evidence_repo, profile_repo=profile_repo,
+        user_id=USER, course_run_slug="ov-run", at=NOW,
+    )
+
+    objectives = result["objectives"]
+    slugs = [o["objective"]["slug"] for o in objectives]
+    # future-topic and excluded omitted; ordered misconception -> untouched -> mastered.
+    assert slugs == ["weak", "fresh", "mastered"]
+
+    by_slug = {o["objective"]["slug"]: o for o in objectives}
+    assert by_slug["weak"]["student_state"] == "misconception"
+    assert by_slug["fresh"]["student_state"] == "untouched"
+    assert by_slug["mastered"]["student_state"] == "mastered"
+    assert by_slug["weak"]["targeting_exercises"][0]["student_completed"] is True
+    assert by_slug["fresh"]["targeting_exercises"][0]["student_completed"] is False
+    assert by_slug["mastered"]["targeting_exercises"] == []
+
+
+async def test_objectives_overview_unknown_run_returns_error(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    course_repo = CourseRepository(sqlite_repo._conn)
+    result = await get_objectives_overview(
+        course_repo=course_repo,
+        exercise_repo=ExerciseRepository(sqlite_repo._conn),
+        evidence_repo=EvidenceRepository(sqlite_repo._conn),
+        profile_repo=ProfileRepository(sqlite_repo._conn),
+        user_id=USER, course_run_slug="nope", at=NOW,
+    )
+    assert result["error"] == "course_run_not_found"

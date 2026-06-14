@@ -10,7 +10,19 @@ from typing import Any
 from ..course.visibility import assignment_solution_visible, is_window_visible
 from ..storage.course_repository import CourseAssignment, CourseRepository
 from ..storage.evidence_repository import EvidenceRepository
+from ..storage.exercise_repository import ExerciseRepository
+from ..storage.profile_repository import ProfileRepository
 from .state_service import LearningStateService
+
+# Recommendation priority for the objectives overview: active gaps first, mastered last.
+# Objectives with no evidence are reported as "untouched".
+_OVERVIEW_STATE_RANK = {
+    "misconception": 0,
+    "struggling": 1,
+    "partial": 2,
+    "untouched": 3,
+    "mastered": 4,
+}
 
 # Per-summary cap, in characters. Truncation preserves sentence boundaries.
 _SUMMARY_BODY_CAP = 600
@@ -50,6 +62,89 @@ async def get_objective_history(
         user_id=user_id,
         objective_id=objective_id,
     )
+
+
+def _module_started(starts_at: str | None, now: datetime) -> bool:
+    """True if a module's start has passed (or it has no start / is course-wide)."""
+    if not starts_at:
+        return True
+    parsed = datetime.fromisoformat(starts_at)
+    if parsed.tzinfo is None and now.tzinfo is not None:
+        parsed = parsed.replace(tzinfo=now.tzinfo)
+    return now >= parsed
+
+
+async def get_objectives_overview(
+    *,
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+    evidence_repo: EvidenceRepository,
+    profile_repo: ProfileRepository,
+    user_id: str,
+    course_run_slug: str,
+    at: datetime,
+) -> dict[str, Any]:
+    """The full objective map for a run, scoped to active-or-past modules.
+
+    Per approved, non-excluded objective whose module has started: the student's current
+    state (``"untouched"`` when there is no evidence), the manager exercises targeting it,
+    and whether the student has done each. Excluded and not-yet-taught objectives are
+    omitted, so recommendations never contradict manager intent or surface future material.
+    """
+    run = await course_repo.get_run_by_slug(course_run_slug)
+    if run is None:
+        return {"error": "course_run_not_found", "course_run_slug": course_run_slug}
+
+    coverage = await course_repo.objective_coverage(run.id, exercise_repo=exercise_repo)
+    module_starts = {m.id: m.starts_at for m in await course_repo.list_modules(run.id)}
+    states = await evidence_repo.list_objective_states(user_id=user_id, course_run_id=run.id)
+    status_by_objective = {s.objective_id: s.current_status for s in states}
+    completed_exercise_ids = {
+        ex["id"] for ex in await profile_repo.list_exercises_with_sessions(user_id)
+    }
+
+    entries: list[dict[str, Any]] = []
+    for c in coverage:
+        obj = c.objective
+        if obj.practice_excluded:
+            continue
+        if obj.module_id is not None and not _module_started(
+            module_starts.get(obj.module_id), at
+        ):
+            continue
+        student_state = status_by_objective.get(obj.id, "untouched")
+        targeting = [
+            {
+                "exercise_id": ex.id,
+                "title": ex.title,
+                "kind": ex.kind,
+                "student_completed": ex.id in completed_exercise_ids,
+            }
+            for ex in c.targeting_exercises
+        ]
+        entries.append(
+            {
+                "objective": {
+                    "slug": obj.slug,
+                    "label": obj.label,
+                    "description": obj.description,
+                },
+                "student_state": student_state,
+                "targeting_exercises": targeting,
+            }
+        )
+
+    entries.sort(
+        key=lambda e: (
+            _OVERVIEW_STATE_RANK.get(e["student_state"], 3),
+            0 if any(not t["student_completed"] for t in e["targeting_exercises"]) else 1,
+            e["objective"]["slug"],
+        )
+    )
+    return {
+        "course_run": {"slug": run.slug, "title": run.title},
+        "objectives": entries,
+    }
 
 
 async def get_recent_learning_evidence(

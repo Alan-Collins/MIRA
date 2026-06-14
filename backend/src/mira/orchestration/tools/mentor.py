@@ -30,6 +30,7 @@ from ...learning.mentor_tools import (
     get_objective_history,
     get_objective_material,
     get_objective_summary,
+    get_objectives_overview,
     get_recent_learning_evidence,
     get_student_learning_brief,
 )
@@ -307,6 +308,25 @@ GET_RECENT_LEARNING_EVIDENCE_TOOL: dict = {
     },
 }
 
+GET_OBJECTIVES_OVERVIEW_TOOL: dict = {
+    "name": "get_objectives_overview",
+    "description": (
+        "Return the full objective map for a course run: each objective's current student "
+        "state (including ones not yet practiced, reported as \"untouched\"), which existing "
+        "exercises target it, and whether the student has done them. Use this to decide what "
+        "to recommend next and to prefer pointing the student at an existing exercise before "
+        "creating a custom one. Objectives the manager excluded from practice, and those whose "
+        "module has not started yet, are omitted."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+        },
+        "required": ["course_run_slug"],
+    },
+}
+
 GET_CURRENT_COURSE_CONTEXT_TOOL: dict = {
     "name": "get_current_course_context",
     "description": (
@@ -406,6 +426,7 @@ MENTOR_STANDALONE_TOOLS: list[dict] = [
     GET_STUDENT_LEARNING_BRIEF_TOOL,
     GET_OBJECTIVE_HISTORY_TOOL,
     GET_RECENT_LEARNING_EVIDENCE_TOOL,
+    GET_OBJECTIVES_OVERVIEW_TOOL,
     GET_CURRENT_COURSE_CONTEXT_TOOL,
     GET_OBJECTIVE_SUMMARY_TOOL,
     GET_OBJECTIVE_MATERIAL_TOOL,
@@ -583,6 +604,7 @@ class MentorStandaloneToolExecutor:
             "get_student_learning_brief": self._get_student_learning_brief,
             "get_objective_history": self._get_objective_history,
             "get_recent_learning_evidence": self._get_recent_learning_evidence,
+            "get_objectives_overview": self._get_objectives_overview,
             "get_current_course_context": self._get_current_course_context,
             "get_objective_summary": self._get_objective_summary,
             "get_objective_material": self._get_objective_material,
@@ -849,6 +871,31 @@ class MentorStandaloneToolExecutor:
                 evidence_repo=self._evidence_repo,
                 user_id=user_id,
                 limit=int(tool_input.get("limit", 10)),
+            ),
+        )
+
+    async def _get_objectives_overview(self, tool_input: dict) -> str:
+        user_id = self._user_id
+        if (
+            self._course_repo is None
+            or self._exercise_repo is None
+            or self._evidence_repo is None
+            or self._profile_repo is None
+            or not user_id
+        ):
+            return "Error: tool not available."
+        return await self._json_or_error(
+            "Failed to get objectives overview",
+            lambda: get_objectives_overview(
+                course_repo=self._course_repo,
+                exercise_repo=self._exercise_repo,
+                evidence_repo=self._evidence_repo,
+                profile_repo=self._profile_repo,
+                user_id=user_id,
+                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                # Always server time: model-supplied clocks would let a
+                # student prompt their way past module time-gating.
+                at=datetime.now(timezone.utc),
             ),
         )
 

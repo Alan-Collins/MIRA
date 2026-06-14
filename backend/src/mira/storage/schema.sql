@@ -79,6 +79,8 @@ CREATE TABLE IF NOT EXISTS course_runs (
     starts_at TEXT,
     ends_at TEXT,
     timezone TEXT NOT NULL DEFAULT 'America/New_York',
+    published INTEGER NOT NULL DEFAULT 0,
+    published_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (template_id) REFERENCES course_templates(id)
@@ -156,6 +158,7 @@ CREATE TABLE IF NOT EXISTS course_objectives (
     source TEXT NOT NULL DEFAULT 'manual',
     status TEXT NOT NULL DEFAULT 'approved'
         CHECK (status IN ('candidate', 'approved', 'rejected', 'merged')),
+    practice_excluded INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(course_run_id, slug),

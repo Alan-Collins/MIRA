@@ -809,6 +809,8 @@ _POPUP_RUN = CourseRun(
     starts_at=None,
     ends_at=None,
     timezone="UTC",
+    published=False,
+    published_at=None,
     created_at="t",
     updated_at="t",
 )
@@ -824,6 +826,7 @@ _POPUP_OBJECTIVE = CourseObjective(
     success_criteria=None,
     source="manual",
     status="approved",
+    practice_excluded=False,
     created_at="t",
     updated_at="t",
 )
@@ -1155,7 +1158,8 @@ _RECENT_PAST = "2025-06-01T00:00:00+00:00"
 _RUN_1 = CourseRun(
     id=1, run_uid="run-1", template_id=None, slug="cs1",
     title="CS 101", starts_at=None, ends_at=None,
-    timezone="UTC", created_at="t", updated_at="t",
+    timezone="UTC", published=False, published_at=None,
+    created_at="t", updated_at="t",
 )
 
 

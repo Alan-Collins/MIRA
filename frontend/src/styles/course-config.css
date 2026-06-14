@@ -661,6 +661,29 @@
   flex-wrap: wrap;
 }
 
+.coverage-status {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+}
+
+.coverage-status--covered {
+  color: var(--success, #4a4);
+  border-color: var(--success, #4a4);
+}
+
+.coverage-status--excluded {
+  color: var(--text-muted);
+  border-color: var(--text-muted);
+}
+
+.coverage-status--needs_attention {
+  color: var(--danger, #d44);
+  border-color: var(--danger, #d44);
+}
+
 .summary-status,
 .summary-support {
   font-weight: 600;

@@ -193,6 +193,107 @@ def _insert_exercise(client: TestClient, *, course_run_id: int, module_id: int |
         con.close()
 
 
+def _insert_targeting_exercise(
+    client: TestClient,
+    *,
+    course_run_id: int,
+    slug: str,
+    objective_slugs: list[str],
+    status: str = "available",
+) -> None:
+    import json
+
+    con = sqlite3.connect(client._mira_db_path)  # type: ignore[attr-defined]
+    try:
+        now = _now_iso()
+        con.execute(
+            "INSERT INTO exercises"
+            " (exercise_uid, slug, course_run_id, module_id, kind, title,"
+            " ta_topics_json, status, objective_ids_json, objective_success_criteria_json,"
+            " created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                f"ex-{slug}", slug, course_run_id, None, "pair_coding",
+                slug.replace("-", " ").title(), "[]", status,
+                json.dumps(objective_slugs), "{}", now, now,
+            ),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def test_publish_blocked_until_objectives_covered_or_excluded(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    _create_objective(client, headers, course, module_id=None, slug="covered")
+    gap = _create_objective(client, headers, course, module_id=None, slug="gap")
+
+    # No exercise targets either objective yet → publish blocked, lists both.
+    resp = client.post(f"/courses/{course['slug']}/publish", headers=headers)
+    assert resp.status_code == 409
+    blocked = {o["slug"] for o in resp.json()["detail"]["objectives"]}
+    assert blocked == {"covered", "gap"}
+    assert client.get(f"/courses/{course['slug']}", headers=headers).json()["run"]["published"] is False
+
+    # Cover one objective with an exercise, exclude the other from practice.
+    _insert_targeting_exercise(
+        client, course_run_id=course["id"], slug="ex-covered", objective_slugs=["covered"]
+    )
+    client.put(
+        f"/courses/{course['slug']}/objectives/{gap['id']}",
+        json={"practice_excluded": True},
+        headers=headers,
+    )
+
+    resp = client.post(f"/courses/{course['slug']}/publish", headers=headers)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["published"] is True
+    assert body["published_at"]
+
+
+def test_coverage_endpoint_reports_per_objective_status(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    _create_objective(client, headers, course, module_id=None, slug="covered")
+    _create_objective(client, headers, course, module_id=None, slug="gap")
+    excluded = _create_objective(client, headers, course, module_id=None, slug="excluded")
+    _insert_targeting_exercise(
+        client, course_run_id=course["id"], slug="ex-covered", objective_slugs=["covered"]
+    )
+    client.put(
+        f"/courses/{course['slug']}/objectives/{excluded['id']}",
+        json={"practice_excluded": True},
+        headers=headers,
+    )
+
+    resp = client.get(f"/courses/{course['slug']}/coverage", headers=headers)
+    assert resp.status_code == 200
+    body = resp.json()
+    status_by_slug = {e["objective"]["slug"]: e["status"] for e in body["objectives"]}
+    assert status_by_slug == {
+        "covered": "covered",
+        "gap": "needs_attention",
+        "excluded": "excluded",
+    }
+    assert body["ready"] is False  # the "gap" objective still needs attention
+
+
+def test_update_objective_sets_practice_excluded(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    obj = _create_objective(client, headers, course, module_id=None, slug="not-suited")
+
+    updated = client.put(
+        f"/courses/{course['slug']}/objectives/{obj['id']}",
+        json={"practice_excluded": True},
+        headers=headers,
+    )
+    assert updated.status_code == 200
+    assert updated.json()["practice_excluded"] is True
+
+
 def test_course_routes_require_manager_role(client: TestClient) -> None:
     headers = _user_headers(client)
 

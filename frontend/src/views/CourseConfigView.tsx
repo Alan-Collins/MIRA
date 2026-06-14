@@ -15,6 +15,8 @@ type CourseRun = {
   starts_at: string | null;
   ends_at: string | null;
   timezone: string;
+  published: boolean;
+  published_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -80,8 +82,24 @@ type CourseObjective = {
   success_criteria: string | null;
   source: string;
   status: string;
+  practice_excluded: boolean;
   created_at: string;
   updated_at: string;
+};
+
+type CoverageEntry = {
+  objective: CourseObjective;
+  covered: boolean;
+  practice_excluded: boolean;
+  status: 'covered' | 'excluded' | 'needs_attention';
+  targeting_exercises: Array<{ id: number; title: string; kind: string }>;
+};
+
+type CourseCoverage = {
+  objectives: CoverageEntry[];
+  ready: boolean;
+  published: boolean;
+  published_at: string | null;
 };
 
 type CriterionPayload = { label: string; description: string | null };
@@ -162,6 +180,7 @@ type CourseDetail = {
   assignments: CourseAssignment[];
   objectives: CourseObjective[];
   objective_candidates?: ObjectiveCandidate[];
+  coverage?: CourseCoverage;
 };
 
 type DeleteTarget =
@@ -459,6 +478,8 @@ export function CourseConfigView() {
   const [courses, setCourses] = useState<CourseRun[]>([]);
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [detail, setDetail] = useState<CourseDetail | null>(null);
+  const [coverage, setCoverage] = useState<CourseCoverage | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
 
   const [selectedModuleId, setSelectedModuleId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('materials');
@@ -564,10 +585,49 @@ export function CourseConfigView() {
     }
   }
 
+  async function publishCourse() {
+    if (!selectedSlug) return;
+    setPublishError(null);
+    const resp = await fetch(`/courses/${selectedSlug}/publish`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    if (resp.status === 409) {
+      const body = await resp.json();
+      const slugs: string[] = (body?.detail?.objectives ?? []).map(
+        (o: { label?: string; slug: string }) => o.label || o.slug,
+      );
+      setPublishError(
+        `Cannot publish: ${slugs.length} objective(s) need an exercise or must be excluded — ${slugs.join(', ')}.`,
+      );
+      return;
+    }
+    if (!resp.ok) {
+      setPublishError(`Publish failed (${resp.status})`);
+      return;
+    }
+    await loadDetail(selectedSlug);
+  }
+
+  async function setObjectiveExcluded(objective: CourseObjective, excluded: boolean) {
+    if (!selectedSlug) return;
+    const resp = await fetch(`/courses/${selectedSlug}/objectives/${objective.id}`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ practice_excluded: excluded }),
+    });
+    if (!resp.ok) {
+      setError(`Update objective failed (${resp.status})`);
+      return;
+    }
+    await loadDetail(selectedSlug);
+  }
+
   async function loadDetail(slug: string) {
     try {
       const fresh = await fetchCourse(slug);
       setDetail(fresh);
+      setCoverage(fresh.coverage ?? null);
       // Keep the currently-selected module if it still exists; otherwise clear.
       setSelectedModuleId((prev) =>
         prev && fresh.modules.some((m) => m.id === prev) ? prev : null,
@@ -1792,6 +1852,80 @@ export function CourseConfigView() {
                   </button>
                 ))}
               </nav>
+
+              {coverage && (
+                <section className="course-panel publish-readiness" data-testid="publish-readiness">
+                  <div className="course-tab-toolbar">
+                    <h2>
+                      Publish readiness{' '}
+                      {coverage.published ? (
+                        <span className="coverage-status coverage-status--covered">Published</span>
+                      ) : coverage.ready ? (
+                        <span className="coverage-status coverage-status--covered">Ready to publish</span>
+                      ) : (
+                        <span className="coverage-status coverage-status--needs_attention">Not ready</span>
+                      )}
+                    </h2>
+                    <div className="course-tab-toolbar__actions">
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={!coverage.ready}
+                        onClick={publishCourse}
+                      >
+                        {coverage.published ? 'Re-publish' : 'Publish course'}
+                      </button>
+                    </div>
+                  </div>
+                  {publishError && <p className="error-message" role="alert">{publishError}</p>}
+                  <p className="course-help">
+                    Every approved objective must be targeted by an exercise or marked excluded
+                    from practice before the course can be published.
+                  </p>
+                  <div className="record-list">
+                    {coverage.objectives.length === 0 && (
+                      <p className="empty-state">No approved objectives yet.</p>
+                    )}
+                    {coverage.objectives.map((entry) => (
+                      <div
+                        key={entry.objective.id}
+                        className="record-row"
+                        data-testid={`coverage-${entry.objective.slug}`}
+                      >
+                        <strong>{entry.objective.label}</strong>
+                        <FieldId label="slug" value={entry.objective.slug} />
+                        <span
+                          className={`coverage-status coverage-status--${entry.status}`}
+                          data-testid="coverage-status"
+                        >
+                          {entry.status === 'covered'
+                            ? `Covered — ${entry.targeting_exercises.map((e) => e.title).join(', ')}`
+                            : entry.status === 'excluded'
+                              ? 'Excluded from practice'
+                              : 'Needs attention'}
+                        </span>
+                        {entry.status === 'excluded' ? (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            onClick={() => setObjectiveExcluded(entry.objective, false)}
+                          >
+                            Un-exclude
+                          </button>
+                        ) : !entry.covered ? (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            onClick={() => setObjectiveExcluded(entry.objective, true)}
+                          >
+                            Exclude from practice
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
 
               {!selectedModule ? (
                 <section className="course-panel">

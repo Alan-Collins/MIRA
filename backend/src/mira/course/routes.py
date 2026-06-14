@@ -33,6 +33,7 @@ from ..learning.state_service import LearningStateService
 from ..storage.course_repository import (
     CourseAssignment,
     CourseRepository,
+    ObjectiveCoverage,
     ObjectiveExtractionCandidate,
 )
 from ..storage.exercise_repository import ExerciseRepository
@@ -245,6 +246,7 @@ class ObjectiveUpdateRequest(BaseModel):
     success_criteria: str | None = None
     source: str | None = None
     status: str | None = None
+    practice_excluded: bool | None = None
     criteria: list[CriterionPayload] | None = None
 
 
@@ -425,6 +427,7 @@ async def get_course(
 ) -> dict[str, Any]:
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
+    coverage = await repo.objective_coverage(run.id, exercise_repo=_exercise_repo(request))
     return {
         "run": _dump(run),
         "modules": [_dump(item) for item in await repo.list_modules(run.id)],
@@ -434,6 +437,12 @@ async def get_course(
         "objective_candidates": [
             _dump(item) for item in await repo.list_objective_candidates(course_run_id=run.id)
         ],
+        "coverage": {
+            "objectives": [_coverage_entry(c) for c in coverage],
+            "ready": not any(c.needs_attention for c in coverage),
+            "published": run.published,
+            "published_at": run.published_at,
+        },
     }
 
 
@@ -469,6 +478,69 @@ async def course_run_delete_impact(
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
     return await repo.count_run_children(run.id)
+
+
+def _coverage_entry(c: ObjectiveCoverage) -> dict[str, Any]:
+    if c.objective.practice_excluded:
+        status = "excluded"
+    elif c.covered:
+        status = "covered"
+    else:
+        status = "needs_attention"
+    return {
+        "objective": _dump(c.objective),
+        "covered": c.covered,
+        "practice_excluded": c.objective.practice_excluded,
+        "status": status,
+        "targeting_exercises": [
+            {"id": e.id, "title": e.title, "kind": e.kind} for e in c.targeting_exercises
+        ],
+    }
+
+
+@router.get("/{run_slug}/coverage")
+async def course_coverage(
+    run_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    coverage = await repo.objective_coverage(run.id, exercise_repo=_exercise_repo(request))
+    return {
+        "objectives": [_coverage_entry(c) for c in coverage],
+        "ready": not any(c.needs_attention for c in coverage),
+        "published": run.published,
+        "published_at": run.published_at,
+    }
+
+
+@router.post("/{run_slug}/publish")
+async def publish_course(
+    run_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    """Mark a run published. Blocked until every approved objective is covered or excluded."""
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    coverage = await repo.objective_coverage(run.id, exercise_repo=_exercise_repo(request))
+    unresolved = [c for c in coverage if c.needs_attention]
+    if unresolved:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "objectives_uncovered",
+                "objectives": [
+                    {"id": c.objective.id, "slug": c.objective.slug, "label": c.objective.label}
+                    for c in unresolved
+                ],
+            },
+        )
+    updated = await repo.update_run(
+        run.id, published=True, published_at=_now().isoformat()
+    )
+    return _dump(updated)
 
 
 @router.post("/{run_slug}/modules", status_code=201)

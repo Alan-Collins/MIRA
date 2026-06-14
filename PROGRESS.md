@@ -1,5 +1,39 @@
 # Progress
 
+## Untouched learning objectives: manager publish gate + mentor coverage tool (2026-06-14) ✅
+
+Closed the gap where "untouched" learning objectives (no exercise targets them, or no
+student evidence) had zero functional impact and the standalone mentor could not even
+discover which objectives existed. Two coordinated parts:
+
+**Manager hard gate (course-creation side).** Added `course_objectives.practice_excluded`
+and `course_runs.published`/`published_at` (schema only — pre-release, no migration).
+`CourseRepository.objective_coverage(run_id, exercise_repo=…)` classifies each approved
+objective as covered (≥1 live manager exercise targets its slug), excluded, or
+needs-attention. New `POST /courses/{slug}/publish` returns 409 listing offenders until
+every approved objective is covered or excluded; `GET /courses/{slug}/coverage` (and a
+`coverage` block folded into the existing `GET /courses/{slug}` detail) feeds a new
+**Publish readiness panel** in `CourseConfigView` — status chips per objective, inline
+"Exclude from practice", and a Publish button disabled until ready. Objectives the manager
+excludes are preserved (not deleted), so curriculum records that don't suit the practice
+app survive.
+
+**Mentor coverage tool (runtime side).** New `get_objectives_overview(course_run_slug)`
+tool returns, per approved **non-excluded** objective whose **module has started**
+(time-gated so future material is never recommended): the student's state
+(`misconception|struggling|partial|mastered|untouched`), the manager exercises targeting
+it, and whether the student completed each. Ordered active-gaps-first, mastered-last.
+`mentor_standalone_persona.md` gained a "Choosing what to practice next" decision tree:
+prioritise misconception/partial over untouched; point students at an existing un-done
+exercise before authoring a custom one; when all targeting exercises are done and the
+objective is still weak, review first then prefer a *fresh varied* exercise (incl.
+inject-a-bug on the student's own code) for active gaps, or a light repeat near mastery.
+
+Tests: backend `objective_coverage`, publish-gate 409/success, practice_excluded PUT, and
+`get_objectives_overview` (untouched state, future-module omission, exclusion, completion,
+ordering); frontend readiness-panel render + exclude-clears-blocker. Full suites green
+(backend 1207+ passed; frontend 750 passed; tsc + ruff clean).
+
 ## Post-implementation review + A2 refactor-quality cleanup (2026-06-14) ✅
 
 Reviewed the implemented post-review work (sessions 1–7 + the `later_*` tasks; A4

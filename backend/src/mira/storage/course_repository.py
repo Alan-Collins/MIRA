@@ -5,11 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import aiosqlite
 
 from mira.course.visibility import assignment_solution_visible, is_window_visible
+
+if TYPE_CHECKING:
+    from mira.storage.exercise_repository import Exercise, ExerciseRepository
 
 
 def _now_iso() -> str:
@@ -37,6 +41,8 @@ class CourseRun:
     starts_at: str | None
     ends_at: str | None
     timezone: str
+    published: bool
+    published_at: str | None
     created_at: str
     updated_at: str
 
@@ -106,6 +112,7 @@ class CourseObjective:
     success_criteria: str | None
     source: str
     status: str
+    practice_excluded: bool
     created_at: str
     updated_at: str
 
@@ -172,8 +179,28 @@ class CourseVisibilityPreview:
     assignments: list[VisibilityPreviewItem]
 
 
+@dataclass(frozen=True)
+class ObjectiveCoverage:
+    """One approved objective plus the manager exercises that target it."""
+
+    objective: CourseObjective
+    targeting_exercises: list["Exercise"]
+
+    @property
+    def covered(self) -> bool:
+        return bool(self.targeting_exercises)
+
+    @property
+    def needs_attention(self) -> bool:
+        """Approved objective with no targeting exercise and not deliberately excluded."""
+        return not self.covered and not self.objective.practice_excluded
+
+
 _TEMPLATE_COLS = "id, template_uid, slug, title, description, created_at, updated_at"
-_RUN_COLS = "id, run_uid, template_id, slug, title, starts_at, ends_at, timezone, created_at, updated_at"
+_RUN_COLS = (
+    "id, run_uid, template_id, slug, title, starts_at, ends_at, timezone,"
+    " published, published_at, created_at, updated_at"
+)
 _MODULE_COLS = "id, module_uid, course_run_id, slug, title, position, starts_at, ends_at, created_at, updated_at"
 _MATERIAL_COLS = (
     "id, material_uid, course_run_id, module_id, slug, title, content_type, body,"
@@ -186,7 +213,7 @@ _ASSIGNMENT_COLS = (
 )
 _OBJECTIVE_COLS = (
     "id, objective_uid, course_run_id, module_id, slug, label, description,"
-    " success_criteria, source, status, created_at, updated_at"
+    " success_criteria, source, status, practice_excluded, created_at, updated_at"
 )
 _CANDIDATE_COLS = (
     "id, candidate_uid, course_run_id, module_id, material_id, slug, label,"
@@ -208,7 +235,20 @@ def _template(row: tuple) -> CourseTemplate:
 
 
 def _run(row: tuple) -> CourseRun:
-    return CourseRun(*row)
+    return CourseRun(
+        id=row[0],
+        run_uid=row[1],
+        template_id=row[2],
+        slug=row[3],
+        title=row[4],
+        starts_at=row[5],
+        ends_at=row[6],
+        timezone=row[7],
+        published=bool(row[8]),
+        published_at=row[9],
+        created_at=row[10],
+        updated_at=row[11],
+    )
 
 
 def _module(row: tuple) -> CourseModule:
@@ -242,7 +282,21 @@ def _summary(row: tuple) -> ObjectiveMaterialSummary:
 
 
 def _objective(row: tuple) -> CourseObjective:
-    return CourseObjective(*row)
+    return CourseObjective(
+        id=row[0],
+        objective_uid=row[1],
+        course_run_id=row[2],
+        module_id=row[3],
+        slug=row[4],
+        label=row[5],
+        description=row[6],
+        success_criteria=row[7],
+        source=row[8],
+        status=row[9],
+        practice_excluded=bool(row[10]),
+        created_at=row[11],
+        updated_at=row[12],
+    )
 
 
 def _decode_list(value: str | None) -> list[str]:
@@ -383,7 +437,7 @@ class CourseRepository:
             "course_runs",
             run_id,
             fields,
-            {"template_id", "slug", "title", "starts_at", "ends_at", "timezone"},
+            {"template_id", "slug", "title", "starts_at", "ends_at", "timezone", "published", "published_at"},
             self.get_run,
         )
 
@@ -808,12 +862,37 @@ class CourseRepository:
             _objective,
         )
 
+    async def objective_coverage(
+        self, course_run_id: int, *, exercise_repo: "ExerciseRepository"
+    ) -> list[ObjectiveCoverage]:
+        """Per approved objective, the live manager exercises that target its slug.
+
+        Only manager (non user-scoped) exercises count — ``list_by_course_run`` already
+        excludes ``target_user_id`` rows. Archived exercises are ignored.
+        """
+        objectives = [
+            o for o in await self.list_objectives(course_run_id) if o.status == "approved"
+        ]
+        exercises = [
+            ex
+            for ex in await exercise_repo.list_by_course_run(course_run_id)
+            if ex.status != "archived" and ex.archived_at is None
+        ]
+        by_slug: dict[str, list[Exercise]] = {}
+        for ex in exercises:
+            for slug in _decode_list(ex.objective_ids_json):
+                by_slug.setdefault(slug, []).append(ex)
+        return [
+            ObjectiveCoverage(objective=obj, targeting_exercises=by_slug.get(obj.slug, []))
+            for obj in objectives
+        ]
+
     async def update_objective(self, objective_id: int, **fields) -> CourseObjective:
         return await self._update(
             "course_objectives",
             objective_id,
             fields,
-            {"module_id", "slug", "label", "description", "success_criteria", "source", "status"},
+            {"module_id", "slug", "label", "description", "success_criteria", "source", "status", "practice_excluded"},
             self.get_objective,
         )
 
