@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from ..auth.models import UserRef
 from ..execution.base import CodeRunner
+from ..execution.types import is_setup_failure, strip_setup_marker
 from ..tasks import spawn
 from ..course.objective_extraction_service import ObjectiveExtractionService
 from ..llm.anthropic_client import AnthropicClient
@@ -676,12 +677,33 @@ class ChatService:
             conv_id, CodeUpdate(filename=filename, language=language, content=content)
         )
 
-        result = await self._runner.run(content, language, args)
+        exercise = self._session_exercise.get(conv_id)
+        before_script = exercise.before_script if exercise is not None else None
+        run_kwargs = {"before_script": before_script} if before_script else {}
+        result = await self._runner.run(content, language, args, **run_kwargs)
         if result.exit_code != 0 and "code runner busy" in result.stderr:
             await self._broadcast(
                 conv_id,
                 SystemMessage(
                     content="The code runner is currently busy. Please try again in a moment."
+                ),
+            )
+            return
+        if is_setup_failure(result):
+            # The exercise's sandbox setup script failed. Never reveal the
+            # script or its output to the student; log the setup stderr so a
+            # manager can diagnose, and show a generic message.
+            logger.warning(
+                "before_script failed for %s (exercise %s): %s",
+                conv_id,
+                exercise.id if exercise is not None else "?",
+                strip_setup_marker(result.stderr).strip(),
+            )
+            await self._broadcast(
+                conv_id,
+                SystemMessage(
+                    content="This exercise's setup failed to run. "
+                    "Please report this to your instructor."
                 ),
             )
             return

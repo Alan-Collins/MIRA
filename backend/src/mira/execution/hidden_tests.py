@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from .base import CodeRunner
-from .types import RunResult
+from .types import RunResult, is_setup_failure, strip_setup_marker
 from ..storage.evidence_repository import EvidenceRepository, HiddenTestRun
 
 _SENTINEL_PREFIX = "__MIRA_HIDDEN_OK_"
@@ -72,6 +72,8 @@ def hidden_test_status(result: RunResult, *, nonce: str) -> str:
     stderr = result.stderr.lower()
     if "code runner busy" in stderr:
         return "runner_error"
+    if is_setup_failure(result):
+        return "setup_error"
     if "timed out" in stderr or "timed out" in result.stdout.lower():
         return "timeout"
     if result.exit_code == 0 and sentinel_for(nonce) in result.stdout:
@@ -84,6 +86,11 @@ def format_hidden_test_result(run: HiddenTestRun) -> str:
         header = "Hidden tests passed."
     elif run.status == "runner_error":
         header = "Hidden tests could not run because the code runner is temporarily busy."
+    elif run.status == "setup_error":
+        header = (
+            "Hidden tests could not run because the exercise's sandbox setup failed. "
+            "This is an exercise configuration problem, not a fault in the student's code."
+        )
     elif run.status == "timeout":
         header = "Hidden tests timed out."
     else:
@@ -104,6 +111,7 @@ class HiddenTestRequest:
     code_snapshot: str
     test_code: str
     language: str
+    before_script: str | None = None
 
 
 class HiddenTestExecutor:
@@ -119,7 +127,10 @@ class HiddenTestExecutor:
             request.language,
             nonce=nonce,
         )
-        result = await self._runner.run(script, request.language, "")
+        run_kwargs = (
+            {"before_script": request.before_script} if request.before_script else {}
+        )
+        result = await self._runner.run(script, request.language, "", **run_kwargs)
         return await self._evidence_repo.create_hidden_test_run(
             run_uid=f"htr_{uuid4().hex}",
             conv_id=request.conv_id,
@@ -127,8 +138,8 @@ class HiddenTestExecutor:
             user_id=request.user_id,
             code_snapshot=request.code_snapshot,
             test_code=request.test_code,
-            stdout=strip_sentinel(result.stdout, nonce),
-            stderr=strip_sentinel(result.stderr, nonce),
+            stdout=strip_setup_marker(strip_sentinel(result.stdout, nonce)),
+            stderr=strip_setup_marker(strip_sentinel(result.stderr, nonce)),
             exit_code=result.exit_code,
             status=hidden_test_status(result, nonce=nonce),
         )

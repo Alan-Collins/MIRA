@@ -109,6 +109,7 @@ class PairToolExecutor:
                     code_snapshot=code_snapshot,
                     test_code=exercise.hidden_tests or "",
                     language=language,
+                    before_script=exercise.before_script,
                 )
             )
         except Exception as exc:

@@ -147,3 +147,52 @@ async def test_executor_marks_early_exit_zero_as_failed():
     ))
 
     assert run.status == "failed"
+
+
+class BeforeScriptRecordingRunner:
+    """Records before_script and echoes the sentinel for a passing run."""
+
+    def __init__(self) -> None:
+        self.before_script: str | None = "unset"
+
+    async def run(self, script, language, args="", before_script=None):
+        self.before_script = before_script
+        marker = [line for line in script.splitlines() if "__MIRA_HIDDEN_OK_" in line][-1]
+        token = marker.split("__MIRA_HIDDEN_OK_")[-1].split("'")[0].split('"')[0]
+        return RunResult(stdout=f"__MIRA_HIDDEN_OK_{token}\n", stderr="", exit_code=0)
+
+
+async def test_executor_threads_before_script_to_runner():
+    runner = BeforeScriptRecordingRunner()
+    executor = HiddenTestExecutor(runner=runner, evidence_repo=FakeEvidenceRepo())
+
+    await executor.run(HiddenTestRequest(
+        conv_id="pair-x", exercise_id=1, user_id="alice",
+        code_snapshot="def f(): return 1", test_code="assert f() == 1",
+        language="python", before_script="mkdir data\n",
+    ))
+
+    assert runner.before_script == "mkdir data\n"
+
+
+class SetupFailingRunner:
+    """Simulates run.sh emitting the setup-failure marker."""
+
+    async def run(self, script, language, args="", before_script=None):
+        from mira.execution.types import SETUP_FAILED_MARKER
+        return RunResult(stdout="", stderr=f"boom\n{SETUP_FAILED_MARKER}\n", exit_code=3)
+
+
+async def test_executor_marks_setup_failure_as_setup_error():
+    evidence = FakeEvidenceRepo()
+    executor = HiddenTestExecutor(runner=SetupFailingRunner(), evidence_repo=evidence)
+
+    run = await executor.run(HiddenTestRequest(
+        conv_id="pair-x", exercise_id=1, user_id="alice",
+        code_snapshot="def f(): return 1", test_code="assert f() == 1",
+        language="python", before_script="exit 3\n",
+    ))
+
+    assert run.status == "setup_error"
+    # The marker must never be persisted in stored output.
+    assert "__MIRA_SETUP_FAILED__" not in evidence.kwargs["stderr"]

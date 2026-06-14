@@ -117,9 +117,13 @@ class FakeRunner:
     def __init__(self, result: RunResult | None = None) -> None:
         self._result = result or RunResult(stdout="ok", stderr="", exit_code=0)
         self.calls: list[tuple[str, str, str]] = []
+        self.before_scripts: list[str | None] = []
 
-    async def run(self, script: str, language: str, args: str = "") -> RunResult:
+    async def run(
+        self, script: str, language: str, args: str = "", before_script: str | None = None
+    ) -> RunResult:
         self.calls.append((script, language, args))
+        self.before_scripts.append(before_script)
         if self._result.exit_code == 0 and "__MIRA_HIDDEN_OK_" in script:
             for line in script.splitlines():
                 if "__MIRA_HIDDEN_OK_" in line:
@@ -689,6 +693,56 @@ async def test_on_run_code_emits_code_update():
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
     assert len(code_updates) == 1
     assert code_updates[0]["content"] == "x = 1"
+
+
+# ---------------------------------------------------------------------------
+# before_script (sandbox setup) on run_code
+# ---------------------------------------------------------------------------
+
+
+async def test_run_code_threads_before_script_to_runner():
+    ex = _make_exercise()
+    object.__setattr__(ex, "before_script", "mkdir data\n")
+    service, ws, runner = _make_service(ex)
+    service._session_exercise["pair-abc"] = ex
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(conv_id="pair-abc", language="python", content="print(1)", args="")
+    assert runner.before_scripts == ["mkdir data\n"]
+
+
+async def test_run_code_without_before_script_passes_none():
+    ex = _make_exercise()
+    service, ws, runner = _make_service(ex)
+    service._session_exercise["pair-abc"] = ex
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(conv_id="pair-abc", language="python", content="print(1)", args="")
+    assert runner.before_scripts == [None]
+
+
+async def test_setup_failure_shows_generic_message_and_no_terminal_output():
+    from mira.execution.types import SETUP_FAILED_MARKER
+
+    ex = _make_exercise()
+    object.__setattr__(ex, "before_script", "exit 7\n")
+    setup_failed = RunResult(
+        stdout="", stderr=f"permission denied\n{SETUP_FAILED_MARKER}\n", exit_code=7
+    )
+    service, ws, _ = _make_service(ex)
+    service._runner = FakeRunner(setup_failed)
+    service._session_exercise["pair-abc"] = ex
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(conv_id="pair-abc", language="python", content="print(1)", args="")
+
+    systems = [m for m in ws.sent if m.get("type") == "system"]
+    assert any("setup failed" in m["content"].lower() for m in systems)
+    # Setup script text/output must never reach the student.
+    assert not any("permission denied" in str(m) for m in ws.sent)
+    assert SETUP_FAILED_MARKER not in str(ws.sent)
+    # Student script output is suppressed on setup failure.
+    assert [m for m in ws.sent if m.get("type") == "terminal_output"] == []
 
 
 # ---------------------------------------------------------------------------
