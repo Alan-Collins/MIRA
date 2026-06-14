@@ -194,6 +194,54 @@ def test_create_exercise_accepts_schedule_objectives_and_private_hidden_tests(cl
     assert "hidden_test_language" not in data
 
 
+def test_create_and_update_exercise_round_trips_before_script(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Setup Drill",
+            "starter_code_language": "python",
+            "before_script": "mkdir -p data\necho seed > data/in.txt\n",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 201
+    ex_id = resp.json()["id"]
+    assert resp.json()["before_script"] == "mkdir -p data\necho seed > data/in.txt\n"
+
+    updated = client.put(
+        f"/exercises/{ex_id}",
+        json={"before_script": "touch ready\n"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["before_script"] == "touch ready\n"
+
+
+def test_student_active_list_never_exposes_before_script(client: TestClient):
+    token = _manager_token(client)
+    student = _user_token(client)
+    client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Hidden Setup",
+            "status": "available",
+            "starter_code_language": "python",
+            "before_script": "echo SECRET-SETUP\n",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    resp = client.get(
+        "/exercises/active-list?kind=pair_coding",
+        headers={"Authorization": f"Bearer {student}"},
+    )
+    assert resp.status_code == 200
+    assert "before_script" not in resp.text
+    assert "SECRET-SETUP" not in resp.text
+
+
 def test_create_exercise_rejects_duplicate_title_within_kind(client: TestClient):
     token = _manager_token(client)
     first = client.post(

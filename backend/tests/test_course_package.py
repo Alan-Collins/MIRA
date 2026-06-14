@@ -103,6 +103,7 @@ async def _seed_course(course_repo: CourseRepository, exercise_repo: ExerciseRep
         objective_success_criteria_json='{"tuple-mutability":["Predict TypeError."]}',
         completion_criteria="Pass conceptual check.",
         hidden_tests="assert solve() == 42",
+        before_script="mkdir data\necho seed > data/in.txt\n",
     )
     await course_repo._conn.execute(
         "INSERT INTO sessions (conv_id, kind, user_id, created_at, exercise_id)"
@@ -138,6 +139,8 @@ async def test_export_package_includes_expected_files_and_excludes_student_data(
     assert "assignments/tuples-hw.solution.md" in names
     assert "tests/tuple-drill.hidden.python" in names
     assert manifest["exercises"][0]["hidden_tests_path"] == "tests/tuple-drill.hidden.python"
+    assert "exercises/tuple-drill.before.sh" in names
+    assert manifest["exercises"][0]["before_script_path"] == "exercises/tuple-drill.before.sh"
     serialized = package.decode("latin1")
     assert "student-session" not in serialized
     assert "ev-1" not in serialized
@@ -176,6 +179,7 @@ async def test_round_trip_import_preserves_course_content_hidden_tests_and_date_
     assert assignments[0].pre_due_help_policy == "hints_only"
     assert exercises[0].starter_code == "def solve():\n    pass"
     assert exercises[0].hidden_tests == "assert solve() == 42"
+    assert exercises[0].before_script == "mkdir data\necho seed > data/in.txt\n"
     assert exercises[0].objective_ids_json == '["tuple-mutability"]'
 
 

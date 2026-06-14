@@ -231,6 +231,7 @@ class ExerciseResponse(BaseModel):
     objective_references: list[ObjectiveReference] = Field(default_factory=list)
     completion_criteria: str | None = None
     hidden_tests: str | None = None
+    before_script: str | None = None
 
     @classmethod
     def from_exercise(cls, ex: Exercise) -> "ExerciseResponse":
@@ -263,6 +264,7 @@ class ExerciseResponse(BaseModel):
             objective_references=_references_from_exercise(ex),
             completion_criteria=ex.completion_criteria,
             hidden_tests=ex.hidden_tests,
+            before_script=ex.before_script,
         )
 
 
@@ -368,6 +370,7 @@ class CreateExerciseRequest(BaseModel):
     objective_references: list[ObjectiveReference] = Field(default_factory=list)
     completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
     hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
+    before_script: Annotated[str | None, Field(max_length=32000)] = None
 
 
 class UpdateExerciseRequest(BaseModel):
@@ -391,6 +394,7 @@ class UpdateExerciseRequest(BaseModel):
     objective_references: list[ObjectiveReference] | None = None
     completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
     hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
+    before_script: Annotated[str | None, Field(max_length=32000)] = None
 
 
 def _exercise_repo(request: Request):
@@ -744,6 +748,7 @@ async def create_exercise(
         objective_success_criteria_json=objective_success_criteria_json,
         completion_criteria=body.completion_criteria,
         hidden_tests=body.hidden_tests,
+        before_script=body.before_script,
     )
     return ExerciseResponse.from_exercise(ex)
 

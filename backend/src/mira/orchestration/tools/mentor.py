@@ -178,6 +178,16 @@ CREATE_EXERCISE_TOOL: dict = {
                     "in the language given by starter_code_language."
                 ),
             },
+            "before_script": {
+                "type": "string",
+                "maxLength": 32000,
+                "description": (
+                    "Optional sandbox setup script for pair_coding exercises. It is run with sh "
+                    "inside the sandbox before the student's code on every execution (and before "
+                    "hidden tests), to create files/directories or seed input data the exercise "
+                    "expects. Never shown to students; its output is hidden on success."
+                ),
+            },
         },
         "required": ["kind", "title"],
     },
@@ -387,6 +397,7 @@ _EXERCISE_FIELD_LIMITS: dict[str, int] = {
     "starter_code": 32000,
     "completion_criteria": 4000,
     "hidden_tests": 32000,
+    "before_script": 32000,
 }
 
 
@@ -573,6 +584,7 @@ class MentorStandaloneToolExecutor:
                     mode=tool_input.get("mode"),
                     focus=tool_input.get("focus"),
                     starter_code=tool_input.get("starter_code"),
+                    before_script=tool_input.get("before_script"),
                     created_by_user_id=user_id,
                     target_user_id=user_id,
                     **criteria_fields,

@@ -375,6 +375,68 @@ async def test_create_exercise_tool_forwards_explicit_criteria_fields() -> None:
     assert "hidden_test_language" not in exercise_repo.created[0]
 
 
+async def test_create_exercise_tool_forwards_before_script() -> None:
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "pair_coding",
+            "title": "Setup Drill",
+            "description": "Practice with seeded input.",
+            "before_script": "mkdir data\necho seed > data/in.txt\n",
+        },
+    )
+    service, ws = _make_service_with_exercise_repo(llm, exercise_repo)
+    service._conns.register("mentor-standalone-beforescript", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-beforescript",
+        is_popup=False,
+        parent_conv_id=None,
+        user=UserRef(id=42, username="42"),
+        ws=ws,
+    )
+    await service.on_chat_message(
+        conv_id="mentor-standalone-beforescript",
+        content="make me an exercise",
+        user=UserRef(id=42, username="42"),
+    )
+
+    assert llm.tool_result == "Exercise created with ID 1."
+    assert exercise_repo.created[0]["before_script"] == "mkdir data\necho seed > data/in.txt\n"
+
+
+async def test_create_exercise_tool_validates_before_script_limit() -> None:
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "pair_coding",
+            "title": "Too Big",
+            "before_script": "x" * 32001,
+        },
+    )
+    service, ws = _make_service_with_exercise_repo(llm, exercise_repo)
+    service._conns.register("mentor-standalone-beforelimit", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-beforelimit",
+        is_popup=False,
+        parent_conv_id=None,
+        user=UserRef(id=42, username="42"),
+        ws=ws,
+    )
+    await service.on_chat_message(
+        conv_id="mentor-standalone-beforelimit",
+        content="make me an exercise",
+        user=UserRef(id=42, username="42"),
+    )
+
+    assert llm.tool_result is not None
+    assert "error" in llm.tool_result.lower()
+    assert len(exercise_repo.created) == 0
+
+
 # ---------------------------------------------------------------------------
 # get_exercise_code tool
 # ---------------------------------------------------------------------------

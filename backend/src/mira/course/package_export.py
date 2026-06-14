@@ -138,6 +138,11 @@ class CoursePackageExporter:
                         if exercise.hidden_tests is not None and exercise.slug
                         else None
                     ),
+                    "before_script_path": (
+                        _file_path("exercises", f"{exercise.slug}.before", "sh")
+                        if exercise.before_script is not None and exercise.slug
+                        else None
+                    ),
                 }
                 for exercise in exercises
                 if exercise.slug
@@ -166,6 +171,11 @@ class CoursePackageExporter:
                     zf.writestr(
                         _file_path("tests", f"{exercise.slug}.hidden", exercise.starter_code_language or "txt"),
                         exercise.hidden_tests,
+                    )
+                if exercise.before_script is not None:
+                    zf.writestr(
+                        _file_path("exercises", f"{exercise.slug}.before", "sh"),
+                        exercise.before_script,
                     )
         return buf.getvalue()
 

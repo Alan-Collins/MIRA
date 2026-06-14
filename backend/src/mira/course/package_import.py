@@ -150,6 +150,7 @@ class CoursePackageValidator:
             if isinstance(exercise, dict):
                 _read_text(zf, exercise.get("starter_code_path"), errors)
                 _read_text(zf, exercise.get("hidden_tests_path"), errors)
+                _read_text(zf, exercise.get("before_script_path"), errors)
         for obj_index, objective in enumerate(manifest.get("objectives") or []):
             if not isinstance(objective, dict):
                 continue
@@ -452,6 +453,7 @@ class CoursePackageImporter:
                 ),
                 completion_criteria=exercise.get("completion_criteria"),
                 hidden_tests=_read_text(zf, exercise.get("hidden_tests_path"), []),
+                before_script=_read_text(zf, exercise.get("before_script_path"), []),
             )
             created.append({"kind": "exercise", "slug": created_exercise.slug or ""})
 
