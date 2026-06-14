@@ -229,7 +229,7 @@ async def test_chat_turn_uses_broken_code_persona_with_hidden_test_tool():
     assert "sum_to(n) should return" in system
     assert "range(1, n + 1)" in system, "manager bug notes must be available to the coach"
     tool_names = [t["name"] for t in kwargs["tools"]]
-    assert tool_names == ["run_hidden_tests"]
+    assert tool_names == ["run_hidden_tests", "unlock_editor"]
 
     chat_frames = [m for m in ws.sent if m.get("type") == "chat_message"]
     assert chat_frames, "reply must be broadcast"
@@ -321,30 +321,104 @@ async def test_auto_greeting_fires_for_fresh_broken_code_session():
 
 
 # ---------------------------------------------------------------------------
-# run_code gate: allowed for broken_code conversations
+# run_code gate: locked until the coach unlocks the editor
 # ---------------------------------------------------------------------------
 
 
-async def test_run_code_allowed_for_broken_code():
+def _run_code_frame(conv_id: str) -> dict:
+    return {
+        "type": "run_code",
+        "conv_id": conv_id,
+        "code": {"language": "python", "content": "print(1)", "args": ""},
+    }
+
+
+async def test_run_code_rejected_while_broken_code_editor_locked():
     from mira.ws.handler import WSHandler
 
     exercise = _broken_exercise()
     service, repo, conns, llm = _make_service(exercise)
     handler = WSHandler(chat_service=service, conn_manager=conns)
     ws = FakeWS()
+    conns.register("broken-code-r", ws)
     await repo.ensure_session("broken-code-r", "broken_code", user_id=1)
 
-    await handler.dispatch(
-        ws,
-        {
-            "type": "run_code",
-            "conv_id": "broken-code-r",
-            "code": {"language": "python", "content": "print(1)", "args": ""},
-        },
-        user=UserRef(id=1, username="alice"),
+    await handler.dispatch(ws, _run_code_frame("broken-code-r"), user=UserRef(id=1, username="alice"))
+
+    assert not service._runner.calls, "locked broken_code session must not run code"
+    system_msgs = [m for m in ws.sent if m.get("type") == "system"]
+    assert any("diagnosis" in m["content"].lower() for m in system_msgs)
+
+
+async def test_run_code_allowed_after_broken_code_editor_unlocked():
+    from mira.ws.handler import WSHandler
+
+    exercise = _broken_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    handler = WSHandler(chat_service=service, conn_manager=conns)
+    ws = FakeWS()
+    conns.register("broken-code-u", ws)
+    await repo.ensure_session("broken-code-u", "broken_code", user_id=1)
+    # Coach unlocks the editor.
+    await service._unlock_broken_code_editor("broken-code-u")
+
+    await handler.dispatch(ws, _run_code_frame("broken-code-u"), user=UserRef(id=1, username="alice"))
+
+    assert service._runner.calls, "unlocked broken_code session must be able to run code"
+
+
+async def test_unlock_editor_persists_marker_and_broadcasts():
+    exercise = _broken_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    ws = FakeWS()
+    conns.register("broken-code-unlock", ws)
+    await repo.ensure_session("broken-code-unlock", "broken_code", user_id=1)
+
+    result = await service._unlock_broken_code_editor("broken-code-unlock")
+
+    assert "unlocked" in result.lower()
+    stored = await repo.list_messages("broken-code-unlock")
+    markers = [m for m in stored if m.content == "[EDITOR UNLOCKED]"]
+    assert len(markers) == 1 and markers[0].hidden, "unlock must persist one hidden marker"
+    assert any(m.get("type") == "editor_unlocked" for m in ws.sent), "client must be notified"
+
+    # Idempotent: a second unlock does not append a duplicate marker.
+    await service._unlock_broken_code_editor("broken-code-unlock")
+    stored = await repo.list_messages("broken-code-unlock")
+    assert sum(1 for m in stored if m.content == "[EDITOR UNLOCKED]") == 1
+
+
+async def test_unlock_via_tool_executor_dispatch():
+    """The bound tool executor routes unlock_editor to the unlock path."""
+    exercise = _broken_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    conns.register("broken-code-tool", FakeWS())
+    await repo.ensure_session("broken-code-tool", "broken_code", user_id=1)
+
+    run = service._pair_tool_call(conv_id="broken-code-tool", user_id=1, exercise=exercise)
+    result = await run("unlock_editor", {})
+
+    assert "unlocked" in result.lower()
+    assert await service._is_editor_unlocked("broken-code-tool")
+
+
+async def test_history_snapshot_reflects_unlocked_state_on_rejoin():
+    exercise = _broken_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    await repo.ensure_session("broken-code-snap", "broken_code", user_id=1)
+    await repo.append_message("broken-code-snap", "user", "seed")
+    await service._unlock_broken_code_editor("broken-code-snap")
+
+    ws = FakeWS()
+    await service.on_join(
+        conv_id="broken-code-snap", is_popup=False, parent_conv_id=None,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=exercise.id,
     )
 
-    assert service._runner.calls, "broken_code sessions must be able to run code"
+    snapshots = [m for m in ws.sent if m.get("type") == "history_snapshot"]
+    assert snapshots and snapshots[0]["editor_unlocked"] is True
+    # The hidden marker must not surface in the displayed transcript.
+    assert all("[EDITOR UNLOCKED]" not in msg["content"] for msg in snapshots[0]["messages"])
 
 
 # ---------------------------------------------------------------------------

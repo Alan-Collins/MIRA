@@ -91,6 +91,10 @@ class HistorySnapshot(BaseModel):
     conv_id: str
     messages: list[HistoryMessage]
     code_history: list[CodeSnapshot] = []
+    # Broken-code only: True once the coach has unlocked the editor for this
+    # session (see EditorUnlocked). Lets a reconnecting client restore the
+    # unlocked state instead of re-locking the editor.
+    editor_unlocked: bool = False
 
 
 class ServerChatMessage(BaseModel):
@@ -188,6 +192,14 @@ class RateLimitedMessage(BaseModel):
     retry_after_seconds: float | None = None
 
 
+class EditorUnlocked(BaseModel):
+    """Broken-code only: the coach judged the diagnosis sound and granted the
+    student edit/run access. The client unlocks the editor and Run button."""
+
+    type: Literal["editor_unlocked"] = "editor_unlocked"
+    conv_id: str
+
+
 ServerMessage = Annotated[
     Union[
         HistorySnapshot,
@@ -203,6 +215,7 @@ ServerMessage = Annotated[
         ExerciseReset,
         ExerciseCreated,
         RateLimitedMessage,
+        EditorUnlocked,
     ],
     Field(discriminator="type"),
 ]

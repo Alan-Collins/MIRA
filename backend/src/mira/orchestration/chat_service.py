@@ -26,7 +26,12 @@ from .handlers import DispatchContext
 from .prompt_context import criteria_block, manager_prompt_block
 from .streaming import ReplyStream
 from .tools.mentor import SET_STUDENT_NAME_TOOL, mentor_student_name_block
-from .tools.pair import RUN_HIDDEN_TESTS_TOOL, PairToolExecutor, has_hidden_test_tool
+from .tools.pair import (
+    EDITOR_UNLOCKED_MARKER,
+    RUN_HIDDEN_TESTS_TOOL,
+    PairToolExecutor,
+    has_hidden_test_tool,
+)
 from ..personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
 from ..personas.pair_coder import build_pair_coder_persona
 from ..personas.prompt_loader import PromptLoader
@@ -232,6 +237,7 @@ class ChatService:
                 if not m.hidden
             ],
             code_history=code_history,
+            editor_unlocked=any(m.content == EDITOR_UNLOCKED_MARKER for m in stored),
         )
         await ws.send_json(snapshot.model_dump())
 
@@ -365,6 +371,7 @@ class ChatService:
         history = [
             {"role": m.role, "content": m.content}
             for m in await self._repo.list_messages(conv_id)
+            if m.content != EDITOR_UNLOCKED_MARKER
         ]
 
         try:
@@ -549,6 +556,14 @@ class ChatService:
     async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "", user: UserRef | None = None) -> None:
         if not await self._require_owner(conv_id, user):
             return
+        # Broken-code sessions stay locked until the coach unlocks the editor;
+        # reject run requests until then so a non-UI client cannot bypass the gate.
+        if kind_for_conv_id(conv_id) == "broken_code" and not await self._is_editor_unlocked(conv_id):
+            await self._broadcast(
+                conv_id,
+                SystemMessage(content="Submit a sound diagnosis before running the code."),
+            )
+            return
         await self._handle_code_emission(conv_id, language=language, content=content, args=args)
 
     async def notify_exercise_reset(self, exercise_id: int) -> None:
@@ -562,7 +577,12 @@ class ChatService:
         return has_hidden_test_tool(exercise, evidence_repo=self._evidence_repo)
 
     def _pair_tool_call(self, *, conv_id, user_id, exercise):
-        """Bind a 2-arg tool_executor for the pair/broken-code hidden-test tool."""
+        """Bind a 2-arg tool_executor for the pair/broken-code hidden-test tool.
+
+        Broken-code sessions also expose ``unlock_editor``, handled here (rather
+        than in ``PairToolExecutor``) because granting edit access broadcasts to
+        the client and persists session state via ChatService helpers.
+        """
         executor = PairToolExecutor(
             runner=self._runner,
             evidence_repo=self._evidence_repo,
@@ -570,6 +590,8 @@ class ChatService:
         )
 
         async def _run(tool_name: str, tool_input: dict) -> str:
+            if tool_name == "unlock_editor":
+                return await self._unlock_broken_code_editor(conv_id)
             return await executor.execute(
                 conv_id=conv_id,
                 user_id=user_id,
@@ -580,6 +602,25 @@ class ChatService:
             )
 
         return _run
+
+    async def _is_editor_unlocked(self, conv_id: str) -> bool:
+        """True once the coach has unlocked the broken-code editor for this session."""
+        return any(
+            m.content == EDITOR_UNLOCKED_MARKER
+            for m in await self._repo.list_messages(conv_id)
+        )
+
+    async def _unlock_broken_code_editor(self, conv_id: str) -> str:
+        """Grant the student edit/run access: persist a hidden breadcrumb (idempotent)
+        and notify the live client. Returns the tool result for the coach."""
+        from ..ws.protocol import EditorUnlocked
+
+        if not await self._is_editor_unlocked(conv_id):
+            await self._repo.append_message(
+                conv_id, "assistant", EDITOR_UNLOCKED_MARKER, hidden=True
+            )
+        await self._broadcast(conv_id, EditorUnlocked(conv_id=conv_id))
+        return "The editor is now unlocked; the student can edit and run the code."
 
     # ---- Student reply handling --------------------------------------------
 

@@ -67,6 +67,8 @@ export interface HistorySnapshot {
   conv_id: string;
   messages: HistoryMessage[];
   code_history: CodeSnapshot[];
+  /** Broken-code only: true once the coach has unlocked the editor for this session. */
+  editor_unlocked?: boolean;
 }
 
 export interface ServerChatMessage {
@@ -163,6 +165,12 @@ export interface RateLimitedMessage {
   retry_after_seconds: number | null;
 }
 
+/** Broken-code only: the coach judged the diagnosis sound and granted edit/run access. */
+export interface EditorUnlocked {
+  type: 'editor_unlocked';
+  conv_id: string;
+}
+
 export type ServerMessage =
   | HistorySnapshot
   | ServerChatMessage
@@ -176,4 +184,5 @@ export type ServerMessage =
   | SystemMessage
   | ExerciseReset
   | ExerciseCreated
-  | RateLimitedMessage;
+  | RateLimitedMessage
+  | EditorUnlocked;

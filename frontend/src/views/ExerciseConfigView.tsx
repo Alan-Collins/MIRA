@@ -112,6 +112,11 @@ type PairFormState = {
   title: string;
   description: string;
   manager_prompt: string;
+  // Broken-code only: the answer key, authored as three fields and composed
+  // into manager_prompt on save (see composeBrokenCodePrompt / parseBrokenCodePrompt).
+  intended_behavior: string;
+  the_bug: string;
+  the_fix: string;
   mode: string;
   focus: string;
   starter_code: string;
@@ -141,8 +146,41 @@ function emptyTaForm(): TaFormState {
 }
 const EMPTY_PAIR_FORM: PairFormState = {
   title: '', description: '', manager_prompt: '',
+  intended_behavior: '', the_bug: '', the_fix: '',
   mode: 'driver', focus: 'medium', starter_code: '', starter_code_language: 'python', before_script: '', allow_student_reset: true,
 };
+
+// Broken-code answer key is authored as three fields but stored in the single
+// manager_prompt column. Compose on save with stable headers; parse back on edit.
+function composeBrokenCodePrompt(intent: string, bug: string, fix: string): string {
+  return [
+    `## Intended behavior\n${intent.trim()}`,
+    `## The bug\n${bug.trim()}`,
+    `## The fix\n${fix.trim()}`,
+  ].join('\n\n');
+}
+
+function parseBrokenCodePrompt(text: string | null): { intended_behavior: string; the_bug: string; the_fix: string } {
+  const empty = { intended_behavior: '', the_bug: '', the_fix: '' };
+  if (!text) return empty;
+  const re = /^##\s+(Intended behavior|The bug|The fix)\s*$/gim;
+  const matches = [...text.matchAll(re)];
+  if (matches.length === 0) {
+    // Legacy free-text answer key: keep it rather than silently dropping it.
+    return { ...empty, intended_behavior: text.trim() };
+  }
+  const sections: Record<string, string> = {};
+  matches.forEach((m, i) => {
+    const start = (m.index ?? 0) + m[0].length;
+    const end = i + 1 < matches.length ? (matches[i + 1].index ?? text.length) : text.length;
+    sections[m[1].toLowerCase()] = text.slice(start, end).trim();
+  });
+  return {
+    intended_behavior: sections['intended behavior'] ?? '',
+    the_bug: sections['the bug'] ?? '',
+    the_fix: sections['the fix'] ?? '',
+  };
+}
 const EMPTY_META_FORM: MetaFormState = {
   slug: '',
   course_run_id: '',
@@ -282,6 +320,7 @@ export function ExerciseConfigView() {
         title: ex.title,
         description: ex.description ?? '',
         manager_prompt: ex.manager_prompt ?? '',
+        ...parseBrokenCodePrompt(activeTab === 'broken_code' ? ex.manager_prompt : null),
         mode: ex.mode ?? 'driver',
         focus: ex.focus ?? 'medium',
         starter_code: ex.starter_code ?? '',
@@ -362,13 +401,17 @@ export function ExerciseConfigView() {
           kind: activeTab,
           title: pairForm.title,
           description: pairForm.description || null,
-          manager_prompt: pairForm.manager_prompt || null,
+          manager_prompt: activeTab === 'broken_code'
+            ? composeBrokenCodePrompt(pairForm.intended_behavior, pairForm.the_bug, pairForm.the_fix)
+            : (pairForm.manager_prompt || null),
           ...(activeTab === 'pair_coding' ? { mode: pairForm.mode, focus: pairForm.focus } : {}),
           starter_code: pairForm.starter_code || null,
           starter_code_language: pairForm.starter_code_language,
           before_script: pairForm.before_script || null,
           allow_student_reset: pairForm.allow_student_reset,
           ...schedule,
+          // Broken-code uses the three-field answer key, not completion criteria.
+          ...(activeTab === 'broken_code' ? { completion_criteria: null } : {}),
           hidden_tests: metaForm.hidden_tests || null,
         };
 
@@ -572,10 +615,12 @@ export function ExerciseConfigView() {
               )}
               {activeTab !== 'ta_office_hours' && (
                 <>
-                  <label>
-                    Completion criteria
-                    <textarea value={metaForm.completion_criteria} onChange={(e) => setMetaForm((f) => ({ ...f, completion_criteria: e.target.value }))} />
-                  </label>
+                  {activeTab !== 'broken_code' && (
+                    <label>
+                      Completion criteria
+                      <textarea value={metaForm.completion_criteria} onChange={(e) => setMetaForm((f) => ({ ...f, completion_criteria: e.target.value }))} />
+                    </label>
+                  )}
                   <div className="objectives-field">
                     <span className="topics-field__label">Approved objectives</span>
                     {safeObjectives.length ? safeObjectives.map((objective) => {
@@ -807,12 +852,27 @@ export function ExerciseConfigView() {
                   <span className="label-header">Sandbox setup script <HelpIcon text="Optional. Runs with sh inside the sandbox before the student's code on every execution (and before hidden tests) — use it to create files/directories or seed input data the exercise expects. Never shown to students; its output is hidden on success. If it fails, the student sees a generic 'setup failed' message and their code does not run." /></span>
                   <textarea value={pairForm.before_script} onChange={(e) => setPairForm((f) => ({ ...f, before_script: e.target.value }))} placeholder="e.g. mkdir -p data && echo seed > data/in.txt" />
                 </label>
+                {activeTab === 'broken_code' ? (
+                  <>
+                    <label>
+                      <span className="label-header">Intended behavior <HelpIcon text="The coach's private answer key (part 1 of 3): what the code is supposed to do. Used to judge the student's diagnosis; never revealed to them." /></span>
+                      <textarea value={pairForm.intended_behavior} onChange={(e) => setPairForm((f) => ({ ...f, intended_behavior: e.target.value }))} placeholder="What the code is meant to do when correct" />
+                    </label>
+                    <label>
+                      <span className="label-header">The bug <HelpIcon text="The coach's private answer key (part 2 of 3): the specific planted fault. Never revealed to the student." /></span>
+                      <textarea value={pairForm.the_bug} onChange={(e) => setPairForm((f) => ({ ...f, the_bug: e.target.value }))} placeholder="The specific defect students must diagnose" />
+                    </label>
+                    <label>
+                      <span className="label-header">The fix <HelpIcon text="The coach's private answer key (part 3 of 3): the change that resolves the bug. Never revealed to the student." /></span>
+                      <textarea value={pairForm.the_fix} onChange={(e) => setPairForm((f) => ({ ...f, the_fix: e.target.value }))} placeholder="The correct change that resolves the bug" />
+                    </label>
+                  </>
+                ) : (
                 <label>
-                  <span className="label-header">Manager prompt <HelpIcon text={activeTab === 'broken_code'
-                    ? "The coach's private answer key: describe the planted bug, the intended behavior, and the expected fix. The AI uses this to judge diagnoses without revealing it."
-                    : "Optional behavioural guidance for the AI pair coder — what to watch for in the student's approach, when to prompt vs. wait, how to handle specific errors, disallowed shortcuts. Do NOT put completion or success criteria here; use Completion criteria and Approved objectives for those."} /></span>
+                  <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the AI pair coder — what to watch for in the student's approach, when to prompt vs. wait, how to handle specific errors, disallowed shortcuts. Do NOT put completion or success criteria here; use Completion criteria and Approved objectives for those." /></span>
                   <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
+                )}
                 <label>
                   <span className="label-header">Hidden tests <HelpIcon text="Private functional checks for pair coding. Concatenated with the student's current code into a single script and run in the same language as the starter code (no separate test file). Reference student-defined names directly (e.g. `assert solve(5) == 25`). Plain `assert` statements are the simplest form; unittest works only if you call unittest.main() yourself. Students never see these." /></span>
                   <textarea value={metaForm.hidden_tests} onChange={(e) => setMetaForm((f) => ({ ...f, hidden_tests: e.target.value }))} placeholder="Private tests, not starter code" />

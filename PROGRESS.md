@@ -1,5 +1,47 @@
 # Progress
 
+## Broken-code exercise: four testing-feedback fixes (2026-06-14) ✅
+
+Four issues found while testing the new `broken_code` exercise type, fixed across both
+stacks:
+
+1. **Structured authoring (Issue 1).** [ExerciseConfigView.tsx](frontend/src/views/ExerciseConfigView.tsx)
+   now shows three answer-key fields — Intended behavior / The bug / The fix — for
+   broken-code instead of one free-text manager prompt, and hides the redundant
+   Completion criteria field. The three fields compose into the single `manager_prompt`
+   column via `composeBrokenCodePrompt` (stable `##` headers) and parse back on edit via
+   `parseBrokenCodePrompt` (legacy free-text falls into the first field). `completion_criteria`
+   is saved as null for broken-code. No backend/schema change.
+
+2. **`[DIAGNOSIS]` no longer leaks into chat (Issue 2).** [BrokenCodeView.tsx](frontend/src/views/BrokenCodeView.tsx)
+   strips the marker line for display (new `extractDiagnosisText`, mirroring
+   `extractCodeChangeText`) on both the live submit echo and history replay, while the
+   full marked message is still sent on the wire so the coach detects it.
+
+3. **Editor unlock is now earned via a coach tool call (Issue 3).** New `unlock_editor`
+   tool ([tools/pair.py](backend/src/mira/orchestration/tools/pair.py)) offered by
+   [BrokenCodeHandler](backend/src/mira/orchestration/handlers/broken_code.py). The coach
+   calls it only when the diagnosis is sound; the executor persists a hidden
+   `[EDITOR UNLOCKED]` breadcrumb and broadcasts a new `EditorUnlocked` message.
+   `HistorySnapshot.editor_unlocked` restores the state on reconnect. `on_run_code` rejects
+   runs for locked broken-code sessions (server-side enforcement). The frontend keeps the
+   editor/Run locked and the diagnosis form visible (for resubmission) until the
+   `editor_unlocked` message arrives. The hidden marker is filtered out of the LLM history
+   to avoid consecutive assistant turns.
+
+4. **Tighter anti-leak prompt (Issue 4).** [broken_code_persona.md](docs/prompts/broken_code_persona.md):
+   folded in the user's line and added — no confirm/deny of bug location, separate OK
+   factual corrections from NOT-OK construct reveals, never pre-state what an experiment
+   reveals, and a hint-ladder (smallest nudge first). Tied the fix-phase wording to
+   `unlock_editor`. (Prompt change needs a backend restart to take effect.)
+
+**Tests:** backend `uv run pytest` — broken-code + run-code-gate green (added unlock/marker/
+snapshot/gate tests; updated tool-list + run-gate expectations). Frontend `npm test` →
+759 passed; `tsc --noEmit` clean. Added BrokenCodeView tests (locked-until-unlock, marker
+stripping, snapshot restore) and ExerciseConfigView compose/parse round-trip tests.
+**Manual UI:** not run this session (recommended: create a broken-code exercise, submit a
+wrong then sound diagnosis, confirm lock/unlock + clean chat).
+
 ## Untouched learning objectives: manager publish gate + mentor coverage tool (2026-06-14) ✅
 
 Closed the gap where "untouched" learning objectives (no exercise targets them, or no

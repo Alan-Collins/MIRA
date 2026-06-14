@@ -900,3 +900,116 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
     });
   });
 });
+
+describe('ExerciseConfigView — broken-code answer-key fields', () => {
+  const BROKEN_WITH_KEY = {
+    id: 9,
+    kind: 'broken_code',
+    title: 'Off By One',
+    description: 'sum_to(n) should sum 1..n.',
+    manager_prompt: '## Intended behavior\nSum 1..n inclusive\n\n## The bug\nrange(n) stops at n-1\n\n## The fix\nUse range(1, n + 1)',
+    topics: null,
+    ta_topics: [],
+    persona_names: null,
+    mode: 'driver',
+    focus: 'medium',
+    starter_code: 'def sum_to(n):\n    return sum(range(n))\n',
+    starter_code_language: 'python',
+    allow_student_reset: true,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    slug: 'off-by-one',
+    course_run_id: null,
+    module_id: null,
+    status: 'available',
+    available_from: null,
+    available_until: null,
+    archived_at: null,
+    objective_references: [],
+    completion_criteria: null,
+    hidden_tests: 'assert sum_to(3) == 6',
+  };
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('hides the free-text manager prompt and completion criteria on the broken-code form', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=broken_code') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /broken code/i }));
+    await user.click(screen.getByRole('button', { name: /broken code/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+
+    expect(screen.getByPlaceholderText(/what the code is meant to do/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/specific defect/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/correct change that resolves/i)).toBeInTheDocument();
+    expect(screen.queryByText(/^Completion criteria$/)).not.toBeInTheDocument();
+  });
+
+  it('composes the three answer-key fields into manager_prompt and nulls completion_criteria', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=broken_code') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === '/exercises' && opts?.method === 'POST') {
+        return makeResponse({ ...BROKEN_WITH_KEY, id: 12 }, true, 201);
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /broken code/i }));
+    await user.click(screen.getByRole('button', { name: /broken code/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+
+    await user.type(screen.getByLabelText(/title/i), 'Off By One');
+    await user.type(screen.getByPlaceholderText(/what the code is meant to do/i), 'Sum 1..n inclusive');
+    await user.type(screen.getByPlaceholderText(/specific defect/i), 'range(n) stops at n-1');
+    await user.type(screen.getByPlaceholderText(/correct change that resolves/i), 'Use range(1, n + 1)');
+    await user.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find((args) =>
+        args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(postCall).toBeDefined();
+      const body = JSON.parse(postCall![1].body as string);
+      expect(body.manager_prompt).toContain('## Intended behavior\nSum 1..n inclusive');
+      expect(body.manager_prompt).toContain('## The bug\nrange(n) stops at n-1');
+      expect(body.manager_prompt).toContain('## The fix\nUse range(1, n + 1)');
+      expect(body.completion_criteria).toBeNull();
+    });
+  });
+
+  it('parses an existing manager_prompt back into the three fields on edit', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=broken_code') return makeResponse([BROKEN_WITH_KEY]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /broken code/i }));
+    await user.click(screen.getByRole('button', { name: /broken code/i }));
+    await waitFor(() => screen.getByText('Off By One'));
+    await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+
+    expect((screen.getByPlaceholderText(/what the code is meant to do/i) as HTMLTextAreaElement).value)
+      .toBe('Sum 1..n inclusive');
+    expect((screen.getByPlaceholderText(/specific defect/i) as HTMLTextAreaElement).value)
+      .toBe('range(n) stops at n-1');
+    expect((screen.getByPlaceholderText(/correct change that resolves/i) as HTMLTextAreaElement).value)
+      .toBe('Use range(1, n + 1)');
+  });
+});

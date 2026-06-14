@@ -102,7 +102,7 @@ describe('BrokenCodeView — diagnosis gate', () => {
     expect(submit).toBeEnabled();
   });
 
-  it('submitting sends a [DIAGNOSIS] chat message and unlocks the editor', async () => {
+  it('submitting sends a [DIAGNOSIS] chat message but keeps the editor locked', async () => {
     renderView();
     await fillAndSubmitDiagnosis();
 
@@ -115,23 +115,77 @@ describe('BrokenCodeView — diagnosis gate', () => {
     expect(chatSends[0].content).toContain('range(n) stops at n-1');
     expect(chatSends[0].content).toContain('use range(1, n + 1)');
 
-    expect(screen.queryByText(/diagnose before you edit/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^run$/i })).toBeInTheDocument();
+    // The editor stays locked and the form remains available for resubmission
+    // until the coach unlocks it.
+    expect(screen.getByText(/diagnose before you edit/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^run$/i })).not.toBeInTheDocument();
   });
 
-  it('treats an existing [DIAGNOSIS] message in history as already submitted', () => {
+  it('hides the [DIAGNOSIS] marker from the chat transcript but keeps the answers', async () => {
     renderView();
+    await fillAndSubmitDiagnosis();
+
+    // The submitted diagnosis is echoed into the chat without the marker line.
+    expect(screen.getByText(/Intended behavior: Sum 1\.\.n inclusive/)).toBeInTheDocument();
+    expect(screen.queryByText(/\[DIAGNOSIS\]/)).not.toBeInTheDocument();
+  });
+
+  it('unlocks the editor and Run only when an editor_unlocked message arrives', async () => {
+    renderView();
+    await fillAndSubmitDiagnosis();
+    expect(screen.queryByRole('button', { name: /^run$/i })).not.toBeInTheDocument();
+
     act(() => {
-      capturedOnMessage(
-        makeHistorySnapshot('broken-code-test-id', [
-          makeHistoryMessage({ role: 'user', content: '[DIAGNOSIS]\nIntended behavior: sums\nThe bug: off by one\nProposed fix: fix range' }),
-          makeHistoryMessage({ role: 'assistant', content: 'Good start — what does range(n) produce?' }),
-        ])
-      );
+      capturedOnMessage({ type: 'editor_unlocked', conv_id: 'broken-code-test-id' });
     });
 
     expect(screen.queryByText(/diagnose before you edit/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^run$/i })).toBeInTheDocument();
+    const editor = screen.getByLabelText('code editor');
+    expect(editor.getAttribute('contenteditable')).toBe('true');
+  });
+
+  it('ignores editor_unlocked addressed to a different conversation', async () => {
+    renderView();
+    await fillAndSubmitDiagnosis();
+    act(() => {
+      capturedOnMessage({ type: 'editor_unlocked', conv_id: 'broken-code-other' });
+    });
+    expect(screen.getByText(/diagnose before you edit/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^run$/i })).not.toBeInTheDocument();
+  });
+
+  it('restores the unlocked editor from a history snapshot editor_unlocked flag', () => {
+    renderView();
+    act(() => {
+      capturedOnMessage({
+        ...makeHistorySnapshot('broken-code-test-id', [
+          makeHistoryMessage({ role: 'user', content: '[DIAGNOSIS]\nIntended behavior: sums\nThe bug: off by one\nProposed fix: fix range' }),
+          makeHistoryMessage({ role: 'assistant', content: 'Good diagnosis — go ahead and fix it.' }),
+        ]),
+        editor_unlocked: true,
+      });
+    });
+
+    expect(screen.queryByText(/diagnose before you edit/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^run$/i })).toBeInTheDocument();
+  });
+
+  it('keeps the editor locked when history has a diagnosis but no unlock flag', () => {
+    renderView();
+    act(() => {
+      capturedOnMessage(
+        makeHistorySnapshot('broken-code-test-id', [
+          makeHistoryMessage({ role: 'user', content: '[DIAGNOSIS]\nIntended behavior: sums\nThe bug: wrong guess\nProposed fix: nope' }),
+          makeHistoryMessage({ role: 'assistant', content: 'Not quite — try tracing the loop.' }),
+        ])
+      );
+    });
+
+    // A submitted-but-wrong diagnosis must not unlock; marker is hidden from chat.
+    expect(screen.getByText(/diagnose before you edit/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^run$/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/\[DIAGNOSIS\]/)).not.toBeInTheDocument();
   });
 
   it('seeds the editor with the buggy starter code from code_update', () => {

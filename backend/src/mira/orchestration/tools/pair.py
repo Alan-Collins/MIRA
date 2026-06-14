@@ -22,6 +22,11 @@ from ...storage.exercise_repository import Exercise
 
 logger = logging.getLogger(__name__)
 
+# Hidden breadcrumb message appended when the coach unlocks the broken-code
+# editor. It is the persistent source of truth for the unlocked state (survives
+# reconnects/restarts) but is kept out of the chat display and the LLM context.
+EDITOR_UNLOCKED_MARKER = "[EDITOR UNLOCKED]"
+
 RUN_HIDDEN_TESTS_TOOL: dict = {
     "name": "run_hidden_tests",
     "description": (
@@ -29,6 +34,22 @@ RUN_HIDDEN_TESTS_TOOL: dict = {
         "Use this only when you need a private correctness signal to guide the student. "
         "Do not quote hidden test code or raw hidden output to the student; use the result to "
         "decide what hint, debugging question, or encouragement to give next."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+    },
+}
+
+UNLOCK_EDITOR_TOOL: dict = {
+    "name": "unlock_editor",
+    "description": (
+        "Broken-code only. Grant the student edit/run access to the code. The editor stays "
+        "locked until you call this, so the student cannot change or run the code beforehand. "
+        "Call it only once their diagnosis is sound — intended behavior and bug correct and a "
+        "plausible fix that follows from them. Do not call it for a vague, partial, or wrong "
+        "diagnosis. This is irreversible for the session."
     ),
     "input_schema": {
         "type": "object",

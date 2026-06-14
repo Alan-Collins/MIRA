@@ -5,13 +5,15 @@ from __future__ import annotations
 
 from ...llm.anthropic_client import MaxTokensExceededError
 from ..streaming import ReplyStream
-from ..tools.pair import RUN_HIDDEN_TESTS_TOOL
+from ..tools.pair import RUN_HIDDEN_TESTS_TOOL, UNLOCK_EDITOR_TOOL
 from .base import DispatchContext, PersonaHandler, finalize_reply, notify_too_long
+
+BROKEN_CODE_TOOLS = [RUN_HIDDEN_TESTS_TOOL, UNLOCK_EDITOR_TOOL]
 
 
 class BrokenCodeHandler(PersonaHandler):
     def tool_schemas(self) -> list[dict]:
-        return [RUN_HIDDEN_TESTS_TOOL]
+        return list(BROKEN_CODE_TOOLS)
 
     async def dispatch(self, ctx: DispatchContext) -> None:
         svc = ctx.svc
@@ -26,7 +28,7 @@ class BrokenCodeHandler(PersonaHandler):
                 reply = await svc._llm.complete_with_tools(
                     system=system,
                     messages=history,
-                    tools=[RUN_HIDDEN_TESTS_TOOL],
+                    tools=BROKEN_CODE_TOOLS,
                     tool_executor=svc._pair_tool_call(
                         conv_id=conv_id, user_id=user_id, exercise=exercise
                     ),

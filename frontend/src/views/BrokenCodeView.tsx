@@ -47,6 +47,13 @@ function formatDiagnosis(intent: string, bug: string, fix: string): string {
   return `${DIAGNOSIS_MARKER}\nIntended behavior: ${intent.trim()}\nWhat's wrong: ${bug.trim()}\nProposed fix: ${fix.trim()}`;
 }
 
+// Drop the [DIAGNOSIS] marker line for display while keeping the three answers.
+function extractDiagnosisText(content: string): string {
+  return content.startsWith(`${DIAGNOSIS_MARKER}\n`)
+    ? content.slice(DIAGNOSIS_MARKER.length + 1)
+    : content.slice(DIAGNOSIS_MARKER.length).replace(/^\s+/, '');
+}
+
 type DiagnosisPanelProps = {
   onSubmit: (intent: string, bug: string, fix: string) => void;
 };
@@ -62,7 +69,8 @@ function DiagnosisPanel({ onSubmit }: DiagnosisPanelProps) {
       <h3 className="diagnosis-panel__title">Diagnose before you edit</h3>
       <p className="diagnosis-panel__hint">
         Read the code on the left, then answer all three questions. The editor and
-        Run button unlock once you submit your diagnosis.
+        Run button unlock once the coach agrees your diagnosis is sound — revise and
+        resubmit if it isn't there yet.
       </p>
       <label className="diagnosis-panel__label" htmlFor="diagnosis-intent">
         1. What is this code intended to do?
@@ -115,7 +123,7 @@ export function BrokenCodeView({ routeState }: Props) {
   const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
   const [showResetModal, setShowResetModal] = useState(false);
   const [showDescriptionModal, setShowDescriptionModal] = useState(false);
-  const [diagnosisSubmitted, setDiagnosisSubmitted] = useState(false);
+  const [editorUnlocked, setEditorUnlocked] = useState(false);
 
   const description = routeState?.exercise?.description ?? null;
 
@@ -157,11 +165,10 @@ export function BrokenCodeView({ routeState }: Props) {
     switch (msg.type) {
       case 'history_snapshot':
         if (msg.conv_id === convId) {
-          if (msg.messages.some(m => m.role === 'user' && isDiagnosisMessage(m.content))) {
-            setDiagnosisSubmitted(true);
-          }
+          if (msg.editor_unlocked) setEditorUnlocked(true);
           const displayable = msg.messages
             .map(m => isCodeChangeMessage(m.content) ? { ...m, content: extractCodeChangeText(m.content) } : m)
+            .map(m => isDiagnosisMessage(m.content) ? { ...m, content: extractDiagnosisText(m.content) } : m)
             .filter(m => m.content.trim() !== '');
           seedFromHistory(displayable);
           if (msg.code_history.length > 0) {
@@ -218,6 +225,12 @@ export function BrokenCodeView({ routeState }: Props) {
             : 'Please wait a moment before sending another message.'
         );
         break;
+      case 'editor_unlocked':
+        if (msg.conv_id === convId) {
+          setEditorUnlocked(true);
+          appendSystem('The coach unlocked the editor — make your fix.');
+        }
+        break;
     }
   }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem]);
 
@@ -246,7 +259,7 @@ export function BrokenCodeView({ routeState }: Props) {
 
   const handleSend = (text: string) => {
     let content = text;
-    if (diagnosisSubmitted && codeValue.trim() && codeValue !== lastSentCodeRef.current) {
+    if (editorUnlocked && codeValue.trim() && codeValue !== lastSentCodeRef.current) {
       content = `[CODE CHANGE]\n${text}\n\n\`\`\`${codeLanguage}\n${codeValue}\n\`\`\``;
       lastSentCodeRef.current = codeValue;
       const snap: CodeSnapshot = { language: codeLanguage, content: codeValue, ts: new Date().toISOString() };
@@ -265,9 +278,11 @@ export function BrokenCodeView({ routeState }: Props) {
 
   const handleSubmitDiagnosis = (intent: string, bug: string, fix: string) => {
     const content = formatDiagnosis(intent, bug, fix);
-    history.appendUser(content);
+    // Show the answers without the [DIAGNOSIS] marker; send the marked form so
+    // the coach still detects the diagnosis. Editor stays locked until the coach
+    // unlocks it via the editor_unlocked message.
+    history.appendUser(extractDiagnosisText(content));
     send({ type: 'chat_message', conv_id: convId, content });
-    setDiagnosisSubmitted(true);
   };
 
   const handleRunCode = () => {
@@ -284,7 +299,7 @@ export function BrokenCodeView({ routeState }: Props) {
     setCodeLanguage('python');
     setHistoryState({ snapshots: [], index: -1 });
     setTermLines([]);
-    setDiagnosisSubmitted(false);
+    setEditorUnlocked(false);
     lastSentCodeRef.current = '';
     pendingTerminalRef.current = [];
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername(),
@@ -393,7 +408,7 @@ export function BrokenCodeView({ routeState }: Props) {
             title={routeState?.exercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
           >Start Again</button>
         </Tooltip>
-        {diagnosisSubmitted && (
+        {editorUnlocked && (
           <button className="btn-primary" onClick={handleRunCode}>Run</button>
         )}
         <div style={{ flex: 1 }} />
@@ -404,7 +419,7 @@ export function BrokenCodeView({ routeState }: Props) {
             language={codeLanguage}
             value={isAtCurrent ? codeValue : (historyState.snapshots[historyState.index]?.content ?? codeValue)}
             onChange={setCodeValue}
-            readOnly={!diagnosisSubmitted || !isAtCurrent}
+            readOnly={!editorUnlocked || !isAtCurrent}
             historyIndex={historyState.index}
             historyLength={historyState.snapshots.length}
             onBack={handleHistoryBack}
@@ -424,7 +439,7 @@ export function BrokenCodeView({ routeState }: Props) {
           onResize={handleHorizontalResize}
         />
         <div className="right-col" style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
-          {!diagnosisSubmitted && <DiagnosisPanel onSubmit={handleSubmitDiagnosis} />}
+          {!editorUnlocked && <DiagnosisPanel onSubmit={handleSubmitDiagnosis} />}
           <ChatPanel
             convId={convId}
             entries={history.entries}
