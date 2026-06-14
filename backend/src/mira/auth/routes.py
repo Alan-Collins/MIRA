@@ -13,6 +13,7 @@ from .middleware import require_auth
 from .models import User
 from .password import hash_password, verify_password
 from .tokens import create_access_token
+from .ws_tickets import issue_ticket
 
 router = APIRouter(prefix="/auth")
 
@@ -124,6 +125,20 @@ async def change_password(
     await user_repo.update_password(current_user.id, new_hashed)
     await user_repo.bump_token_version(current_user.id)
     return {"message": "Password changed successfully"}
+
+
+class WsTicketResponse(BaseModel):
+    ticket: str
+
+
+@router.post("/ws-ticket", response_model=WsTicketResponse)
+async def create_ws_ticket(
+    current_user: User = Depends(require_auth),
+) -> WsTicketResponse:
+    """Exchange a valid JWT (Authorization header) for a short-lived, single-use
+    WebSocket ticket. The ticket — not the JWT — is what appears in the ``/ws``
+    URL, keeping the token out of access logs and browser history."""
+    return WsTicketResponse(ticket=issue_ticket(current_user))
 
 
 class PipelineStatusResponse(BaseModel):
