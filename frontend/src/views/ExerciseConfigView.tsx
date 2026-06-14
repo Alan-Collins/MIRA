@@ -17,6 +17,7 @@ type Exercise = {
   focus: string | null;
   starter_code: string | null;
   starter_code_language: string | null;
+  before_script?: string | null;
   allow_student_reset: boolean;
   created_at: string;
   updated_at: string;
@@ -107,6 +108,7 @@ type PairFormState = {
   focus: string;
   starter_code: string;
   starter_code_language: string;
+  before_script: string;
   allow_student_reset: boolean;
 };
 
@@ -131,7 +133,7 @@ function emptyTaForm(): TaFormState {
 }
 const EMPTY_PAIR_FORM: PairFormState = {
   title: '', description: '', manager_prompt: '',
-  mode: 'driver', focus: 'medium', starter_code: '', starter_code_language: 'python', allow_student_reset: true,
+  mode: 'driver', focus: 'medium', starter_code: '', starter_code_language: 'python', before_script: '', allow_student_reset: true,
 };
 const EMPTY_META_FORM: MetaFormState = {
   slug: '',
@@ -276,6 +278,7 @@ export function ExerciseConfigView() {
         focus: ex.focus ?? 'medium',
         starter_code: ex.starter_code ?? '',
         starter_code_language: ex.starter_code_language ?? 'python',
+        before_script: ex.before_script ?? '',
         allow_student_reset: ex.allow_student_reset ?? true,
       });
     }
@@ -349,6 +352,7 @@ export function ExerciseConfigView() {
           ...(activeTab === 'pair_coding' ? { mode: pairForm.mode, focus: pairForm.focus } : {}),
           starter_code: pairForm.starter_code || null,
           starter_code_language: pairForm.starter_code_language,
+          before_script: pairForm.before_script || null,
           allow_student_reset: pairForm.allow_student_reset,
           ...schedule,
           hidden_tests: metaForm.hidden_tests || null,
@@ -786,6 +790,10 @@ export function ExerciseConfigView() {
                     <option value="python">Python</option>
                     <option value="bash">Bash</option>
                   </select>
+                </label>
+                <label>
+                  <span className="label-header">Sandbox setup script <HelpIcon text="Optional. Runs with sh inside the sandbox before the student's code on every execution (and before hidden tests) — use it to create files/directories or seed input data the exercise expects. Never shown to students; its output is hidden on success. If it fails, the student sees a generic 'setup failed' message and their code does not run." /></span>
+                  <textarea value={pairForm.before_script} onChange={(e) => setPairForm((f) => ({ ...f, before_script: e.target.value }))} placeholder="e.g. mkdir -p data && echo seed > data/in.txt" />
                 </label>
                 <label>
                   <span className="label-header">Manager prompt <HelpIcon text={activeTab === 'broken_code'
