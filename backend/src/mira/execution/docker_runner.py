@@ -32,7 +32,12 @@ import docker
 import docker.errors
 
 from ..tasks import spawn
-from .types import RunResult
+from .types import (
+    SETUP_FAILED_MARKER,
+    RunResult,
+    is_setup_failure,  # noqa: F401  re-exported for callers/tests
+    strip_setup_marker,  # noqa: F401  re-exported for callers/tests
+)
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +165,13 @@ class DockerCodeRunner:
             async with self._waiters_lock:
                 self._waiters -= 1
 
-    async def run(self, script: str, language: str, args: str = "") -> RunResult:
+    async def run(
+        self,
+        script: str,
+        language: str,
+        args: str = "",
+        before_script: str | None = None,
+    ) -> RunResult:
         if language not in _INTERPRETER:
             return RunResult(stdout="", stderr=f"Unsupported language: {language}", exit_code=1)
 
@@ -185,7 +196,7 @@ class DockerCodeRunner:
             return await loop.run_in_executor(
                 _executor,
                 self._run_in_container,
-                container, script, script_name, interpreter, cmd_args,
+                container, script, script_name, interpreter, cmd_args, before_script,
             )
         except Exception as exc:
             logger.error("docker runner error: %s", exc)
@@ -198,6 +209,7 @@ class DockerCodeRunner:
         script_name: str,
         interpreter: str,
         args: list[str],
+        before_script: str | None = None,
     ) -> RunResult:
         """Inject script, start container, collect output. Always removes container."""
         try:
@@ -214,10 +226,35 @@ class DockerCodeRunner:
                 script_info.mode = 0o755
                 tar.addfile(script_info, io.BytesIO(script_data))
 
-                run_sh = f"#!/bin/sh\nexec {interpreter} /sandbox/{script_name}"
+                student_cmd = f"exec {interpreter} /sandbox/{script_name}"
                 if args:
-                    run_sh += " " + " ".join(shlex.quote(a) for a in args)
-                run_sh += "\n"
+                    student_cmd += " " + " ".join(shlex.quote(a) for a in args)
+
+                if before_script is not None:
+                    before_data = before_script.encode()
+                    before_info = tarfile.TarInfo(name="sandbox/before.sh")
+                    before_info.size = len(before_data)
+                    before_info.mode = 0o755
+                    tar.addfile(before_info, io.BytesIO(before_data))
+                    # Setup runs first (always sh). Its stdout is discarded so
+                    # it never leaks into the student's visible output; its
+                    # stderr is captured and surfaced only on failure (for
+                    # server-side logging). On nonzero exit, emit a marker so
+                    # callers distinguish "setup failed" from "student code
+                    # failed" and never run the student script.
+                    run_sh = (
+                        "#!/bin/sh\n"
+                        "sh /sandbox/before.sh >/dev/null 2>/tmp/.mira_setup_err\n"
+                        "__mira_setup_status=$?\n"
+                        'if [ "$__mira_setup_status" -ne 0 ]; then\n'
+                        "  cat /tmp/.mira_setup_err 1>&2\n"
+                        f"  echo {SETUP_FAILED_MARKER} 1>&2\n"
+                        '  exit "$__mira_setup_status"\n'
+                        "fi\n"
+                        f"{student_cmd}\n"
+                    )
+                else:
+                    run_sh = f"#!/bin/sh\n{student_cmd}\n"
                 run_sh_data = run_sh.encode()
                 run_sh_info = tarfile.TarInfo(name="sandbox/run.sh")
                 run_sh_info.size = len(run_sh_data)

@@ -180,6 +180,64 @@ async def test_args_unbalanced_quotes_return_friendly_error(runner, fake_contain
 
 
 # ---------------------------------------------------------------------------
+# before_script (sandbox setup) assembly
+# ---------------------------------------------------------------------------
+
+async def test_before_script_injected_as_before_sh(runner, fake_container) -> None:
+    await runner.run('print("hi")', "python", before_script="mkdir data\n")
+    _, data = fake_container.put_archive_calls[0]
+    files = _extract_tar(data)
+    assert files["sandbox/before.sh"] == b"mkdir data\n"
+
+
+async def test_run_sh_chains_before_script_before_student_script(runner, fake_container) -> None:
+    await runner.run('print("hi")', "python", before_script="mkdir data\n")
+    _, data = fake_container.put_archive_calls[0]
+    run_sh = _extract_tar(data)["sandbox/run.sh"].decode()
+    # before.sh runs first, with sh regardless of the exercise language
+    before_pos = run_sh.find("/sandbox/before.sh")
+    script_pos = run_sh.find("python3 /sandbox/script.py")
+    assert before_pos != -1 and script_pos != -1
+    assert before_pos < script_pos
+    assert "sh /sandbox/before.sh" in run_sh
+
+
+async def test_run_sh_emits_setup_marker_and_stops_on_before_failure(runner, fake_container) -> None:
+    from mira.execution.docker_runner import SETUP_FAILED_MARKER
+
+    await runner.run('print("hi")', "python", before_script="exit 3\n")
+    _, data = fake_container.put_archive_calls[0]
+    run_sh = _extract_tar(data)["sandbox/run.sh"].decode()
+    assert SETUP_FAILED_MARKER in run_sh
+    # On nonzero setup exit the student script must not run (guarded, not exec'd first)
+    assert run_sh.index(SETUP_FAILED_MARKER) < run_sh.index("python3 /sandbox/script.py")
+
+
+async def test_no_before_script_omits_before_sh(runner, fake_container) -> None:
+    await runner.run('print("hi")', "python")
+    _, data = fake_container.put_archive_calls[0]
+    files = _extract_tar(data)
+    assert "sandbox/before.sh" not in files
+    assert "/sandbox/before.sh" not in files["sandbox/run.sh"].decode()
+
+
+def test_is_setup_failure_detects_marker() -> None:
+    from mira.execution.docker_runner import SETUP_FAILED_MARKER, is_setup_failure
+    from mira.execution.types import RunResult
+
+    failed = RunResult(stdout="", stderr=f"boom\n{SETUP_FAILED_MARKER}\n", exit_code=3)
+    assert is_setup_failure(failed) is True
+    assert is_setup_failure(RunResult(stdout="", stderr="oops", exit_code=1)) is False
+
+
+def test_strip_setup_marker_removes_marker_line() -> None:
+    from mira.execution.docker_runner import SETUP_FAILED_MARKER, strip_setup_marker
+
+    text = f"setup stderr line\n{SETUP_FAILED_MARKER}\n"
+    assert strip_setup_marker(text) == "setup stderr line\n"
+
+
+# ---------------------------------------------------------------------------
 # Timeout path
 # ---------------------------------------------------------------------------
 
