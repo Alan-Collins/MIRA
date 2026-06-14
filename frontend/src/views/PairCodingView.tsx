@@ -45,7 +45,7 @@ function extractCodeChangeText(content: string): string {
 
 export function PairCodingView({ routeState }: Props) {
   const hasRouteConvId = Boolean(routeState?.convId);
-  const loadState: 'loading' | 'ready' | 'no-exercise' = hasRouteConvId ? 'ready' : 'no-exercise';
+  const loadState: 'ready' | 'no-exercise' = hasRouteConvId ? 'ready' : 'no-exercise';
   const [convId, setConvId] = useState(routeState?.convId ?? '');
   const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
   const modeRef = useRef<string | null>(routeState?.mode ?? null);
@@ -114,7 +114,8 @@ export function PairCodingView({ routeState }: Props) {
             const idx = pendingCodeIndexRef.current;
             pendingCodeIndexRef.current = null;
             if (msg.timestamp) {
-              setMsgCodeMap(prev => new Map([...prev, [msg.timestamp, idx]]));
+              const ts = msg.timestamp;
+              setMsgCodeMap(prev => new Map([...prev, [ts, idx]]));
             }
           }
         }
@@ -307,7 +308,6 @@ export function PairCodingView({ routeState }: Props) {
     history.appendSystem(`Opened mentor chat (conv: ${supConvId})`);
   };
 
-  if (loadState === 'loading') return <div className="loading">Loading exercise…</div>;
   if (loadState === 'no-exercise') return (
     <div className="no-exercise-view">
       <ManagerBanner />

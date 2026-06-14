@@ -8,7 +8,7 @@ vi.mock('../lib/auth', () => ({ getToken: () => 'test-token' }));
 
 const mockGetOrCreateForPair = vi.fn(() => 'pair_1_driver-testid');
 const mockFreshForPair = vi.fn(() => Promise.resolve('pair_1_driver-fresh'));
-const mockPeekForPair = vi.fn(() => 'pair_1_driver-current');
+const mockPeekForPair = vi.fn((): string | null => 'pair_1_driver-current');
 const mockGetOrCreateConvId = vi.fn(() => Promise.resolve('broken-code-testid'));
 vi.mock('../lib/convId', () => ({
   getOrCreateConvIdForPair: mockGetOrCreateForPair,

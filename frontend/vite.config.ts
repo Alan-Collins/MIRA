@@ -20,6 +20,9 @@ export default defineConfig({
       '/ws': BACKEND,
     },
   },
+  // Vitest's `test` field isn't in vite 8's (rolldown) UserConfig types, and
+  // importing defineConfig from 'vitest/config' clashes on the plugin type.
+  // @ts-expect-error -- valid Vitest config; type augmentation is unavailable here
   test: {
     environment: 'jsdom',
     globals: true,

@@ -132,6 +132,7 @@ describe('MentorStandaloneView — conversation list', () => {
       type: 'history_snapshot',
       conv_id: 'mentor-standalone-aaa',
       messages: [{ role: 'user', content: 'Hello from history', ts: '2024-01-01T12:00:00Z' }],
+      code_history: [],
     });
     await waitFor(() => expect(screen.getByText('Hello from history')).toBeInTheDocument());
   });

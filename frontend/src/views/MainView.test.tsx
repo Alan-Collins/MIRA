@@ -198,7 +198,7 @@ describe('MainView — routeState', () => {
     exercise?: { allow_student_reset?: boolean };
   }) {
     const { MainView } = await import('./MainView');
-    const result = render(<MainView routeState={routeState} />);
+    const result = render(<MainView routeState={routeState as never} />);
     await waitFor(() => screen.getByRole('textbox'));
     return result;
   }
@@ -555,7 +555,7 @@ describe('MainView — description modal', () => {
   async function renderWithDescription(description: string | null) {
     const { MainView } = await import('./MainView');
     const result = render(
-      <MainView routeState={{ convId: 'office_hours-route-id', exercise: { description } }} />
+      <MainView routeState={{ convId: 'office_hours-route-id', exercise: { description } } as never} />
     );
     await waitFor(() => screen.getByRole('textbox'));
     return result;

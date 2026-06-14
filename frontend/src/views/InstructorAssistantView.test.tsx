@@ -114,6 +114,7 @@ describe('InstructorAssistantView', () => {
       type: 'history_snapshot',
       conv_id: 'manager-assistant-aaa',
       messages: [{ role: 'user', content: 'Prior manager question', ts: '2024-01-01T12:00:00Z' }],
+      code_history: [],
     });
 
     await waitFor(() => expect(screen.getByText('Prior manager question')).toBeInTheDocument());

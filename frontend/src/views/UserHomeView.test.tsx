@@ -15,10 +15,6 @@ vi.mock('../lib/auth', () => ({
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
 
-function makeResponse(body: unknown, ok = true): Promise<Response> {
-  return Promise.resolve({ ok, status: ok ? 200 : 401, json: () => Promise.resolve(body) } as Response);
-}
-
 async function renderView() {
   vi.resetModules();
   const { UserHomeView } = await import('./UserHomeView');

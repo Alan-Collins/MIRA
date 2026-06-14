@@ -131,7 +131,6 @@ describe('NavigatorCodePanel — view mode persistence', () => {
   });
 
   it('preserves Diff view when navigating between two diff states', async () => {
-    const user = userEvent.setup();
     const { rerender } = render(
       <NavigatorCodePanel history={THREE} historyIndex={1} onBack={vi.fn()} onForward={vi.fn()} />,
     );

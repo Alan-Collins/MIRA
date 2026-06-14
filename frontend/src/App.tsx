@@ -65,11 +65,11 @@ export default function App() {
       return <PersonaSelectView exercise={s.exercise} />;
     }
     case 'ta-office-hours': {
-      const s = routeState as { exerciseId?: number; topicIndex?: number; convId?: string; exercise?: unknown } | undefined;
+      const s = routeState as Parameters<typeof MainView>[0]['routeState'];
       return <MainView routeState={s} />;
     }
     case 'pair-coding': {
-      const s = routeState as { exerciseId?: number; mode?: string; convId?: string; exercise?: unknown } | undefined;
+      const s = routeState as Parameters<typeof PairCodingView>[0]['routeState'];
       return <PairCodingView routeState={s} />;
     }
     case 'broken-code': {

@@ -46,7 +46,7 @@ function authHeaders(): Record<string, string> {
 }
 
 export function SystemConfigView() {
-  const [config, setConfig] = useState<ConfigMap>({});
+  const [, setConfig] = useState<ConfigMap>({});
   const [draft, setDraft] = useState<ConfigMap>({});
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [loading, setLoading] = useState(true);

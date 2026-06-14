@@ -39,6 +39,7 @@ function formatShortDate(date: string): string {
 
 type CustomTooltipProps = TooltipProps<number, string> & {
   payload?: Array<{ payload?: SpendTrendPoint }>;
+  label?: string | number;
 };
 
 function CustomTooltip({ active, payload, label }: CustomTooltipProps) {

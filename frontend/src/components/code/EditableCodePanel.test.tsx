@@ -18,11 +18,11 @@ beforeAll(() => {
 });
 
 function getCMEditor() {
-  return document.querySelector('.cm-editor') as Element;
+  return document.querySelector('.cm-editor') as HTMLElement;
 }
 
 function getCMContent() {
-  return document.querySelector('.cm-content') as Element;
+  return document.querySelector('.cm-content') as HTMLElement;
 }
 
 function getCMView() {

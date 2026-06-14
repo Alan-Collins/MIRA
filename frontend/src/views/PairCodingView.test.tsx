@@ -60,6 +60,7 @@ const MOCK_EXERCISE = {
   mode: 'driver',
   focus: 'medium',
   starter_code: null,
+  allow_student_reset: true,
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
 };
@@ -146,7 +147,7 @@ describe('PairCodingView — routeState', () => {
     exercise?: { allow_student_reset?: boolean };
   }) {
     const { PairCodingView } = await import('./PairCodingView');
-    const result = render(<PairCodingView routeState={routeState} />);
+    const result = render(<PairCodingView routeState={routeState as never} />);
     // Navigator mode uses NavigatorCodePanel (no textarea); wait for the TopBar instead
     await waitFor(() => screen.getByRole('button', { name: /start again/i }));
     return result;
@@ -468,7 +469,7 @@ describe('PairCodingView — description modal', () => {
   async function renderWithDescription(description: string | null) {
     const { PairCodingView } = await import('./PairCodingView');
     const result = render(
-      <PairCodingView routeState={{ convId: 'pair-route-id', exercise: { description } }} />
+      <PairCodingView routeState={{ convId: 'pair-route-id', exercise: { description } } as never} />
     );
     await waitFor(() => screen.getByRole('textbox', { name: /code/i }));
     return result;

@@ -122,7 +122,7 @@ describe('UserManagementView — delete flow', () => {
 
     await waitFor(() => {
       const deleteCalls = mockFetch.mock.calls.filter(
-        ([url, opts]: [string, RequestInit]) =>
+        ([url, opts]: any[]) =>
           url === '/users/alice' && opts.method === 'DELETE',
       );
       expect(deleteCalls.length).toBe(1);
@@ -197,7 +197,7 @@ describe('UserManagementView — create form', () => {
 
     await waitFor(() => {
       const postCalls = mockFetch.mock.calls.filter(
-        ([url, opts]: [string, RequestInit]) => url === '/users' && opts.method === 'POST',
+        ([url, opts]: any[]) => url === '/users' && opts.method === 'POST',
       );
       expect(postCalls.length).toBe(1);
       const body = JSON.parse(postCalls[0][1].body as string);
@@ -281,7 +281,7 @@ describe('UserManagementView — preferred name editing', () => {
 
     await waitFor(() => {
       const patchCall = mockFetch.mock.calls.find(
-        ([url, opts]: [string, RequestInit]) =>
+        ([url, opts]: any[]) =>
           url === '/manager/users/2' && opts.method === 'PATCH',
       );
       expect(patchCall).toBeDefined();

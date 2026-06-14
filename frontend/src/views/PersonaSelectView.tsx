@@ -12,6 +12,7 @@ type Exercise = {
   id: number;
   kind: string;
   title: string;
+  description?: string | null;
   topics: string | null;
   ta_topics?: TaTopic[];
   persona_names: string | null;
