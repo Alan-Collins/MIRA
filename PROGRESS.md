@@ -37,8 +37,10 @@ success.
   (non-Docker-gated); repo round-trip, route round-trip + student-exclusion, hidden-test
   threading/`setup_error`, chat-service generic-failure/discard, mentor tool, course
   package round-trip; frontend save test. Backend 1188 passed, frontend 749 passed.
-  **Docker-gated behavior tests (file actually created/visible to the student script,
-  setup-failure path) were NOT added — ask Alan to run those locally per the prompt.**
+  Docker-gated behavior tests (seeded file visible to the student script, stdout
+  discarded on success, setup-failure marks/skips/surfaces-stderr, sh for bash,
+  container cleanup) added in `test_docker_runner.py` — **ran here against real Docker**
+  (16 passed; Docker + `mira-runner:1` are available in this environment).
 
 ## Issue 14 — ticket-based WebSocket auth (2026-06-14) ✅
 
