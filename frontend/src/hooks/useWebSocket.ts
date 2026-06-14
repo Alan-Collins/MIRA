@@ -1,10 +1,39 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ClientMessage, ServerMessage } from '../lib/protocol';
-import { getToken } from '../lib/auth';
+import { getToken, clearToken } from '../lib/auth';
+import { navigate } from '../lib/navigate';
 
 export type WsStatus = 'connecting' | 'connected' | 'disconnected';
 
 const RECONNECT_MS = 3000;
+
+/** Thrown when the ticket endpoint reports the JWT is no longer valid. */
+const AUTH_EXPIRED = 'auth-expired';
+
+/**
+ * Open a WebSocket using a fresh single-use ticket (Issue 14). The JWT is sent
+ * only in the Authorization header of the ticket request — never in the URL —
+ * so it stays out of access logs and browser history. A 401 means the token is
+ * gone/expired: clear local auth, route to login, and signal the caller to stop
+ * retrying.
+ */
+export async function openWebSocket(url: string): Promise<WebSocket> {
+  const token = getToken();
+  const resp = await fetch('/auth/ws-ticket', {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (resp.status === 401) {
+    clearToken();
+    navigate('login');
+    throw new Error(AUTH_EXPIRED);
+  }
+  if (!resp.ok) {
+    throw new Error(`ws-ticket fetch failed: ${resp.status}`);
+  }
+  const { ticket } = (await resp.json()) as { ticket: string };
+  return new WebSocket(`${url}?ticket=${encodeURIComponent(ticket)}`);
+}
 
 export function useWebSocket(url: string, onMessage: (msg: ServerMessage) => void) {
   const [status, setStatus] = useState<WsStatus>('connecting');
@@ -18,11 +47,28 @@ export function useWebSocket(url: string, onMessage: (msg: ServerMessage) => voi
   useEffect(() => {
     let disposed = false;
 
-    function connect() {
+    function scheduleReconnect() {
+      if (disposed) return;
+      reconnectRef.current = window.setTimeout(connect, RECONNECT_MS);
+    }
+
+    async function connect() {
       setStatus('connecting');
-      const token = getToken();
-      const wsUrl = token ? `${url}?token=${encodeURIComponent(token)}` : url;
-      const ws = new WebSocket(wsUrl);
+      let ws: WebSocket;
+      try {
+        ws = await openWebSocket(url);
+      } catch (err) {
+        // An expired/absent token already redirected to login — stop the loop.
+        if (err instanceof Error && err.message === AUTH_EXPIRED) return;
+        // Any other failure (network, 5xx): retry on the same cadence as a drop.
+        scheduleReconnect();
+        return;
+      }
+      if (disposed) {
+        // Unmounted while the ticket was in flight — don't leak the socket.
+        ws.close();
+        return;
+      }
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -34,8 +80,7 @@ export function useWebSocket(url: string, onMessage: (msg: ServerMessage) => voi
 
       ws.onclose = () => {
         setStatus('disconnected');
-        if (disposed) return;
-        reconnectRef.current = window.setTimeout(connect, RECONNECT_MS);
+        scheduleReconnect();
       };
 
       ws.onerror = () => {
