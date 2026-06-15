@@ -223,3 +223,76 @@ def test_export_all_contains_all_users(client: TestClient):
         bob_files = [n for n in names if n.startswith("bob/")]
         assert len(alice_files) > 0
         assert len(bob_files) > 0
+
+
+def _seed_learning_evidence(client: TestClient, username: str = "testuser") -> None:
+    """Seed a course run/objective, an evidence event, and an aggregated state."""
+    from mira.storage.course_repository import CourseRepository
+    from mira.storage.evidence_repository import EvidenceRepository
+
+    repo = client.app.state.repo
+
+    async def _setup():
+        uid = await _ensure_uid(client, username)
+        cr = CourseRepository(repo._conn)
+        run = await cr.create_run(run_uid="r-exp", template_id=None, slug="cs-exp", title="CS Export")
+        obj = await cr.create_objective(
+            objective_uid="o-exp", course_run_id=run.id, module_id=None,
+            slug="loops", label="For and while loops", status="approved",
+        )
+        ev_repo = EvidenceRepository(repo._conn)
+        event = await ev_repo.append_event(
+            event_uid="ev-exp-1", user_id=uid, course_run_id=run.id, objective_id=obj.id,
+            exercise_id=None, conv_id=f"conv-{username}", session_id=f"{username}_student_1",
+            status="partial", evidence_kind="diffs", evidence_excerpt="for a, b in zip(...)",
+            interpretation="Replaced while with for/zip", confidence="medium",
+            source_json={"objective_slug": "loops"},
+        )
+        await ev_repo.upsert_objective_state(
+            user_id=uid, course_run_id=run.id, objective_id=obj.id,
+            current_status="partial", trend="improving",
+            latest_evidence_event_id=event.id,
+        )
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_setup())
+    loop.close()
+
+
+def test_export_me_zip_contains_learning_profile_and_evidence(client: TestClient):
+    username = "testuser"
+    _seed_user_data(client, username)
+    _seed_learning_evidence(client, username)
+    token = _user_token(client, username)
+
+    resp = client.get("/export/me", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        names = zf.namelist()
+        profile_files = [n for n in names if n.endswith("learning_profile/profile.md")]
+        evidence_files = [n for n in names if n.endswith("learning_profile/evidence_events.json")]
+        assert len(profile_files) == 1
+        assert len(evidence_files) == 1
+
+        profile = zf.read(profile_files[0]).decode()
+        assert "For and while loops" in profile
+        assert "partial" in profile
+
+        events = json.loads(zf.read(evidence_files[0]).decode())
+        assert events[0]["objective_slug"] == "loops"
+        assert events[0]["status"] == "partial"
+        assert events[0]["source"]["objective_slug"] == "loops"
+
+
+def test_export_me_no_learning_profile_when_no_evidence(client: TestClient):
+    # Distinct user so evidence seeded for "testuser" elsewhere (shared client
+    # fixture / DB) doesn't bleed in.
+    username = "noevidence_user"
+    _seed_user_data(client, username)
+    token = _user_token(client, username)
+
+    resp = client.get("/export/me", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        assert not [n for n in zf.namelist() if "learning_profile/" in n]

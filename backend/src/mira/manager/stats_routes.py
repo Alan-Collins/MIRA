@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel
 
 from ..auth.middleware import require_role
@@ -406,6 +406,54 @@ async def get_hourly_active(
         rows = await cur.fetchall()
     by_hour = {r[0]: r[1] for r in rows}
     return [HourlyStat(hour=h, unique_users=by_hour.get(h, 0)) for h in range(24)]
+
+
+@router.get("/response-delays.csv")
+async def get_response_delays_csv(
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> Response:
+    """Raw CSV of human reply delays: for each visible user turn, the seconds
+    between the preceding AI turn and the user's reply. Used to judge whether
+    replies typically land inside the 5-minute prompt-cache window."""
+    conn = request.app.state.repo._conn
+    async with conn.execute(
+        """
+        SELECT m.conv_id, s.kind, m.role, m.ts, m.hidden, m.content_json
+        FROM messages m
+        JOIN sessions s ON s.conv_id = m.conv_id
+        WHERE s.user_id IS NOT NULL
+        ORDER BY m.conv_id, m.id
+        """
+    ) as cur:
+        rows = await cur.fetchall()
+
+    def _parse(ts: str) -> datetime | None:
+        try:
+            return datetime.fromisoformat(ts)
+        except (ValueError, TypeError):
+            return None
+
+    lines = ["conv_id,kind,gap_seconds"]
+    last_assistant: dict[str, datetime | None] = {}
+    for conv_id, kind, role, ts, hidden, content_json in rows:
+        if hidden:
+            continue
+        if role == "assistant":
+            last_assistant[conv_id] = _parse(ts)
+        elif role == "user" and content_json is None:
+            # Visible human turn (tool-result plumbing carries content_json).
+            prev = last_assistant.get(conv_id)
+            cur_ts = _parse(ts)
+            if prev is not None and cur_ts is not None:
+                gap = (cur_ts - prev).total_seconds()
+                if gap >= 0:
+                    lines.append(f"{conv_id},{kind},{gap:.3f}")
+    return Response(
+        content="\n".join(lines) + "\n",
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=response_delays.csv"},
+    )
 
 
 @router.get("/user/{user_id}/tokens", response_model=list[ModelTokenStat])

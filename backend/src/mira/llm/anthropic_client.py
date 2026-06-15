@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 
 from anthropic import APIError, AsyncAnthropic
 
+from .request_logger import trace_llm_call
+
 if TYPE_CHECKING:
     from ..storage.config_repository import ConfigRepository
     from ..storage.usage_repository import UsageRepository
@@ -222,7 +224,13 @@ class AnthropicClient:
         output_cap = await self._get_config_int("daily_output_token_cap", 50_000)
         return effective_input >= input_cap or out >= output_cap
 
-    async def _record_usage(self, user_id: int | None, response: object, label: str = "") -> None:
+    async def _record_usage(
+        self,
+        user_id: int | None,
+        response: object,
+        label: str = "",
+        params: dict | None = None,
+    ) -> None:
         usage = response.usage  # type: ignore[attr-defined]
         model = getattr(response, "model", self._model)
         cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
@@ -231,6 +239,10 @@ class AnthropicClient:
             "LLM call label=%s user_id=%s model=%s in=%d out=%d cache_read=%d cache_create=%d",
             label or "(unlabeled)", user_id, model,
             usage.input_tokens, usage.output_tokens, cache_read, cache_create,
+        )
+        # Optional full request/response trace (no-op unless MIRA_LLM_TRACE_ENABLED).
+        trace_llm_call(
+            label=label, user_id=user_id, model=model, params=params, response=response,
         )
         if self._usage_repo is None or user_id is None:
             return
@@ -331,7 +343,7 @@ class AnthropicClient:
             )
             raise
 
-        await self._record_usage(user_id, response, label)
+        await self._record_usage(user_id, response, label, params=params)
 
         partial = "".join(
             block.text for block in response.content if getattr(block, "type", None) == "text"
@@ -429,7 +441,7 @@ class AnthropicClient:
                 )
                 raise
 
-            await self._record_usage(user_id, response, label)
+            await self._record_usage(user_id, response, label, params=params)
 
             tool_use_blocks = [b for b in response.content if getattr(b, "type", None) == "tool_use"]
             if not tool_use_blocks:

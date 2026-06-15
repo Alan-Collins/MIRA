@@ -650,3 +650,59 @@ def test_user_token_detail_returns_per_model(client: TestClient):
     assert haiku["output_tokens"] == 50
     assert haiku["cache_read_tokens"] == 0
     assert haiku["cache_creation_tokens"] == 0
+
+
+# ---------------------------------------------------------------------------
+# GET /manager/stats/response-delays.csv (Issue 10)
+# ---------------------------------------------------------------------------
+
+
+def _seed_delay_data(client: TestClient) -> None:
+    """Seed one conv with a known assistant->user reply gap, plus a hidden
+    tool-result user row that must be excluded."""
+    repo = client.app.state.repo
+    user_repo = client.app.state.user_repo
+    import asyncio
+
+    async def _setup():
+        user = await user_repo.create_user("delayuser", "securepass12345", "user")
+        conv = "student-delay"
+        await repo.ensure_session(conv, kind="student", user_id=str(user.id))
+        a = await repo.append_message(conv, "assistant", "what do you think?")
+        u = await repo.append_message(conv, "user", "I think it's a loop")
+        # Hidden tool-result plumbing row: must not produce a gap.
+        await repo.append_message(conv, "user", "", hidden=True, content_json="[]")
+        # Set controlled timestamps: 90s gap between assistant and user.
+        await repo._conn.execute(
+            "UPDATE messages SET ts = ? WHERE id = ?", ("2026-06-15T10:00:00+00:00", a.id))
+        await repo._conn.execute(
+            "UPDATE messages SET ts = ? WHERE id = ?", ("2026-06-15T10:01:30+00:00", u.id))
+        await repo._conn.commit()
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_setup())
+    loop.close()
+
+
+def test_response_delays_csv_requires_manager(client: TestClient):
+    token = _user_token(client)
+    resp = client.get("/manager/stats/response-delays.csv",
+                      headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 403
+
+
+def test_response_delays_csv_computes_gap_and_excludes_tool_rows(client: TestClient):
+    _seed_delay_data(client)
+    token = _manager_token(client)
+    resp = client.get("/manager/stats/response-delays.csv",
+                      headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    assert "text/csv" in resp.headers["content-type"]
+    lines = resp.text.strip().splitlines()
+    assert lines[0] == "conv_id,kind,gap_seconds"
+    delay_rows = [ln for ln in lines[1:] if ln.startswith("student-delay,")]
+    # Exactly one gap (the hidden tool-result user row is excluded).
+    assert len(delay_rows) == 1
+    conv_id, kind, gap = delay_rows[0].split(",")
+    assert kind == "student"
+    assert abs(float(gap) - 90.0) < 0.001

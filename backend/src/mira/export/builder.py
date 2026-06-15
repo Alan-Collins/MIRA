@@ -139,3 +139,85 @@ async def _write_user_data(
                 zf.writestr(f"{session_dir}summary_{persona_name}.md", summary_text)
         else:
             zf.writestr(f"{session_dir}summary_pending.md", "_Summary not yet available._\n")
+
+    await _write_learning_profile(zf, conn, user_id, prefix)
+
+
+_STATE_ORDER = {
+    "misconception": 0, "struggling": 1, "partial": 2, "mastered": 3, "untouched": 4,
+}
+
+
+async def _write_learning_profile(
+    zf: zipfile.ZipFile,
+    conn: aiosqlite.Connection,
+    user_id: int,
+    prefix: str,
+) -> None:
+    """Write the student's aggregated learning profile (per-objective mastery
+    state) and the raw structured evidence events that back it."""
+    # Aggregated per-objective state, joined to objective + course-run labels.
+    async with conn.execute(
+        "SELECT cr.slug, cr.title, co.slug, co.label, sos.current_status, sos.trend,"
+        "       sos.mastered_at, sos.regressed_at, sos.updated_at"
+        " FROM student_objective_states sos"
+        " JOIN course_objectives co ON co.id = sos.objective_id"
+        " LEFT JOIN course_runs cr ON cr.id = sos.course_run_id"
+        " WHERE sos.user_id = ?"
+        " ORDER BY cr.slug, co.slug",
+        (user_id,),
+    ) as cur:
+        states = await cur.fetchall()
+
+    if states:
+        by_run: dict[str, list[tuple]] = {}
+        for row in states:
+            run_label = f"{row[1] or 'Unknown course'} (`{row[0] or '—'}`)"
+            by_run.setdefault(run_label, []).append(row)
+        lines = ["# Learning Profile\n",
+                 "Aggregated mastery state per objective, derived from evidence "
+                 "collected across all sessions.\n"]
+        for run_label, rows in by_run.items():
+            lines.append(f"\n## {run_label}\n")
+            rows.sort(key=lambda r: (_STATE_ORDER.get(r[4], 9), r[2]))
+            for _, _, obj_slug, obj_label, status, trend, mastered_at, _regressed, updated in rows:
+                detail = f"**{obj_label}** (`{obj_slug}`): {status} (trend: {trend})"
+                if mastered_at:
+                    detail += f" — mastered {_format_timestamp(mastered_at)}"
+                detail += f"  \n  _last updated {_format_timestamp(updated)}_"
+                lines.append(f"- {detail}")
+        zf.writestr(f"{prefix}learning_profile/profile.md", "\n".join(lines) + "\n")
+
+    # Raw structured evidence events (the source rows the markdown summaries render from).
+    async with conn.execute(
+        "SELECT e.event_uid, e.created_at, e.status, e.evidence_kind, e.evidence_excerpt,"
+        "       e.interpretation, e.confidence, e.source_json, e.conv_id, e.session_id,"
+        "       co.slug, co.label"
+        " FROM learning_evidence_events e"
+        " LEFT JOIN course_objectives co ON co.id = e.objective_id"
+        " WHERE e.user_id = ?"
+        " ORDER BY e.created_at, e.id",
+        (user_id,),
+    ) as cur:
+        events = await cur.fetchall()
+
+    if events:
+        payload = []
+        for row in events:
+            (event_uid, created_at, status, kind, excerpt, interpretation, confidence,
+             source_json, conv_id, session_id, obj_slug, obj_label) = row
+            try:
+                source = json.loads(source_json) if source_json else {}
+            except (json.JSONDecodeError, TypeError):
+                source = source_json
+            payload.append({
+                "event_uid": event_uid, "created_at": created_at, "status": status,
+                "evidence_kind": kind, "evidence_excerpt": excerpt,
+                "interpretation": interpretation, "confidence": confidence,
+                "objective_slug": obj_slug, "objective_label": obj_label,
+                "conv_id": conv_id, "session_id": session_id, "source": source,
+            })
+        zf.writestr(
+            f"{prefix}learning_profile/evidence_events.json",
+            json.dumps(payload, indent=2),
+        )

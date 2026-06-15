@@ -68,6 +68,16 @@ class Settings(BaseSettings):
     summarisation_disconnect_grace_seconds: float = Field(
         default=30.0, alias="MIRA_SUMMARISATION_DISCONNECT_GRACE_SECONDS"
     )
+    # Optional full LLM request/response trace logging. Off by default; when on,
+    # every Anthropic call appends one JSONL record (request + response) to a
+    # size-rotated file set, capped by max_bytes * max_files total. Safe to run
+    # in prod under the 25GB disk thanks to the cap.
+    llm_trace_enabled: bool = Field(default=False, alias="MIRA_LLM_TRACE_ENABLED")
+    llm_trace_dir: Path = Field(default=Path("llm_traces"), alias="MIRA_LLM_TRACE_DIR")
+    llm_trace_max_bytes: int = Field(
+        default=50_000_000, alias="MIRA_LLM_TRACE_MAX_BYTES"
+    )
+    llm_trace_max_files: int = Field(default=20, alias="MIRA_LLM_TRACE_MAX_FILES")
 
 
 @lru_cache(maxsize=1)

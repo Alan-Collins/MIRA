@@ -22,7 +22,20 @@ Completed:
   anchors/freeform/open-threads (unioned across passes, read from audit
   `parsed_output_json`) into the extraction context; prompt gained a dedupe section.
 
-In progress: Issue 6 (export profile + evidence). Pending: 10, 5, 4, 7, 8.
+- ✅ **Issue 6 — export learning profile + evidence.** `_write_learning_profile`
+  ([export/builder.py]) adds `learning_profile/profile.md` (aggregated
+  `student_objective_states` joined to objective/run labels) and
+  `learning_profile/evidence_events.json` (raw `learning_evidence_events`) per user;
+  applies to /export/me and /export/all.
+- ✅ **Issue 10 — response-delay export.** `GET /manager/stats/response-delays.csv`
+  emits one `conv_id,kind,gap_seconds` row per visible user reply (gap from the preceding
+  AI turn), excluding tool-plumbing rows. Feeds the deferred 1-hour-TTL decision.
+- ✅ **Issue 5 — LLM request/response trace logging.** New
+  [llm/request_logger.py] writes one JSONL record (request + response) per call to a
+  size-rotated file set, gated by `MIRA_LLM_TRACE_ENABLED` (+ dir/max_bytes/max_files);
+  hooked in `AnthropicClient._record_usage`. No-op when off.
+
+In progress: Issue 4 (mentor prefix trim). Pending: 7, 8 (frontend).
 
 ## Student-facing help system (2026-06-15) ✅
 
