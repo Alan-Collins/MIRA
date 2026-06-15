@@ -1,5 +1,29 @@
 # Progress
 
+## Pipeline cost + triggering + summary/export/UI fixes (2026-06-15) 🔄
+
+Plan: `~/.claude/plans/issues-questions-i-have-shimmering-dragon.md`. Ten issues.
+
+Completed:
+- ✅ **Issue 1 — pipeline only runs after a session is truly closed.** Removed the
+  unconditional `maybe_run_pipeline` spawn on socket drop ([ws/routes.py]). The backstop
+  sweep is now connection-aware: `ConnectionManager` tracks `_disconnected_at`
+  (`is_connected` / `disconnected_since`); the sweep skips connected convs and convs
+  disconnected less than the grace (`MIRA_SUMMARISATION_DISCONNECT_GRACE_SECONDS`, 30s),
+  runs the rest (incl. no-record convs after a restart). Sweep interval default lowered
+  300s→30s. Explicit EndSession/Archive/ChatCleared still fire immediately.
+- ✅ **Issue 9 — pipeline vs daily cap.** `maybe_run_pipeline` now catches
+  `DailyCapExceededError` distinctly: status `deferred_cap` (not `failed`), watermark
+  unadvanced, info-level log; the sweep retries after the cap resets.
+- ✅ **Issue 2 — extraction prompt trimmed.** Material `body` dropped from the extraction
+  context (~17K tokens); code snapshot + hidden-test stdout/stderr/snapshot capped via
+  `_truncate_blob` (~2000 chars, head+tail).
+- ✅ **Issue 3 — duplicate anchors fixed.** `_prior_summary_lists` feeds prior
+  anchors/freeform/open-threads (unioned across passes, read from audit
+  `parsed_output_json`) into the extraction context; prompt gained a dedupe section.
+
+In progress: Issue 6 (export profile + evidence). Pending: 10, 5, 4, 7, 8.
+
 ## Student-facing help system (2026-06-15) ✅
 
 Added an in-app help system for students. Two access points, one shared content source.

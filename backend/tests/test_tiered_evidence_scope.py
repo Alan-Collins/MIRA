@@ -245,6 +245,13 @@ async def test_extraction_context_includes_primary_and_secondary_labels(
                 objective_uid="o-sec", course_run_id=run.id, module_id=mod1.id,
                 slug="sec-obj", label="Secondary Obj", status="approved",
             )
+            # A material with a large body: it must NOT bleed into the context
+            # (Issue 2 — bodies are excluded to keep extraction prompts small).
+            await cr.create_material(
+                material_uid="mat-1", course_run_id=run.id, module_id=mod2.id,
+                slug="reading-1", title="Reading 1", content_type="markdown",
+                body="LONG BODY " * 2000,
+            )
 
             # Create a matching exercise in the exercise table
             from mira.storage.exercise_repository import ExerciseRepository
@@ -292,5 +299,29 @@ async def test_extraction_context_includes_primary_and_secondary_labels(
             secondary_slugs = [o["slug"] for o in ctx["secondary_objectives"]]
             assert "pri-obj" in primary_slugs
             assert "sec-obj" in secondary_slugs
+
+            # Issue 2: materials are surfaced as slug/title/content_type only —
+            # no large body bleeds into the extraction prompt.
+            materials = ctx["course_context"]["materials"]
+            assert materials, "expected the module material to be present"
+            for m in materials:
+                assert "body" not in m
+                assert set(m) == {"slug", "title", "content_type"}
         finally:
             await real_repo.close()
+
+
+def test_truncate_blob_keeps_head_and_tail_and_elides_middle() -> None:
+    from mira.summarization.summarizer import _truncate_blob, _EVIDENCE_FIELD_CHAR_CAP
+
+    assert _truncate_blob(None) is None
+    assert _truncate_blob("short") == "short"
+
+    big = "A" * 100 + "B" * 10_000 + "Z" * 100
+    out = _truncate_blob(big, cap=600)
+    assert len(out) < len(big)
+    assert out.startswith("A")
+    assert out.endswith("Z")
+    assert "elided" in out
+    # Default cap keeps blobs well under the old multi-KB footprint.
+    assert len(_truncate_blob("X" * 50_000)) < _EVIDENCE_FIELD_CHAR_CAP + 100

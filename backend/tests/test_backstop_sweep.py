@@ -174,6 +174,105 @@ async def test_sweep_respects_limit(
 
 
 # ---------------------------------------------------------------------------
+# Connection-aware sweep (disconnect grace)
+# ---------------------------------------------------------------------------
+
+
+class FakeWS:
+    async def send_json(self, data) -> None:  # pragma: no cover - unused
+        pass
+
+
+def _clock():
+    state = {"t": 0.0}
+
+    def now() -> float:
+        return state["t"]
+
+    return state, now
+
+
+async def test_sweep_skips_currently_connected_session(repo: SqliteRepository) -> None:
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-a", n=3)
+
+    conns = ConnectionManager()
+    conns.register("office_hours-a", FakeWS())  # student still here
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    dispatched = await sweep_unsummarised_sessions(
+        repo=repo, chat_service=service, summarizer=summarizer, limit=10,
+        conn_manager=conns, disconnect_grace_seconds=30.0,
+    )
+    assert dispatched == 0
+    assert summarizer.calls == []
+
+
+async def test_sweep_skips_session_within_disconnect_grace(repo: SqliteRepository) -> None:
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-a", n=3)
+
+    state, now = _clock()
+    conns = ConnectionManager(now=now)
+    ws = FakeWS()
+    conns.register("office_hours-a", ws)
+    state["t"] = 100.0
+    conns.unregister("office_hours-a", ws)  # disconnected at t=100
+    state["t"] = 110.0  # only 10s elapsed < 30s grace
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    dispatched = await sweep_unsummarised_sessions(
+        repo=repo, chat_service=service, summarizer=summarizer, limit=10,
+        conn_manager=conns, disconnect_grace_seconds=30.0,
+    )
+    assert dispatched == 0
+    assert summarizer.calls == []
+
+
+async def test_sweep_runs_session_disconnected_past_grace(repo: SqliteRepository) -> None:
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-a", n=3)
+
+    state, now = _clock()
+    conns = ConnectionManager(now=now)
+    ws = FakeWS()
+    conns.register("office_hours-a", ws)
+    state["t"] = 100.0
+    conns.unregister("office_hours-a", ws)  # disconnected at t=100
+    state["t"] = 145.0  # 45s elapsed > 30s grace
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    dispatched = await sweep_unsummarised_sessions(
+        repo=repo, chat_service=service, summarizer=summarizer, limit=10,
+        conn_manager=conns, disconnect_grace_seconds=30.0,
+    )
+    assert dispatched == 1
+    assert {c["conv_id"] for c in summarizer.calls} == {"office_hours-a"}
+
+
+async def test_sweep_runs_session_with_no_connection_record_after_restart(
+    repo: SqliteRepository,
+) -> None:
+    """A session that predates this process (no live socket, no disconnect
+    record) is summarised immediately — the restart safety net."""
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-a", n=3)
+
+    conns = ConnectionManager()  # fresh manager, knows nothing about the conv
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    dispatched = await sweep_unsummarised_sessions(
+        repo=repo, chat_service=service, summarizer=summarizer, limit=10,
+        conn_manager=conns, disconnect_grace_seconds=30.0,
+    )
+    assert dispatched == 1
+
+
+# ---------------------------------------------------------------------------
 # run_retention_purge (config-driven)
 # ---------------------------------------------------------------------------
 

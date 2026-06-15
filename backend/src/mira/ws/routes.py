@@ -11,7 +11,6 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from ..auth.models import UserRef
 from ..auth.ws_tickets import consume_ticket
 from ..config import get_settings
-from ..tasks import spawn
 from ..ws import rate_limiter
 from ..ws.protocol import RateLimitedMessage, SystemMessage
 
@@ -109,8 +108,9 @@ async def websocket_endpoint(ws: WebSocket, ticket: str | None = None) -> None:
                 # Last socket gone: drop the conversation's in-memory context
                 # (repopulated on the next join).
                 handler._chat.clear_session_state(conv_id)
-        summarizer = ws.app.state.summarizer
-        for conv_id in joined:
-            spawn(
-                handler._chat.maybe_run_pipeline(conv_id, user.id, summarizer)
-            )
+        # Summarisation is NOT fired here. A raw socket drop is often transient
+        # (HMR, network blip, tab backgrounding) and firing the pipeline on
+        # every disconnect summarises mid-session. The connection-aware backstop
+        # sweep handles real leaves: it waits out a disconnect grace and skips
+        # any conv that reconnects. Deliberate ends (EndSession / ArchiveSession
+        # / ChatCleared) still trigger immediately in the frame handler.

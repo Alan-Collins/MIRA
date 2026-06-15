@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from ..storage.base import ConversationRepository
     from ..storage.config_repository import ConfigRepository
     from ..summarization.summarizer import Summarizer
+    from ..ws.connection_manager import ConnectionManager
 
 logger = logging.getLogger(__name__)
 
@@ -42,14 +43,37 @@ async def sweep_unsummarised_sessions(
     chat_service: "ChatService",
     summarizer: "Summarizer",
     limit: int = 50,
+    conn_manager: "ConnectionManager | None" = None,
+    disconnect_grace_seconds: float = 30.0,
 ) -> int:
-    """Run one sweep pass. Returns the count of sessions dispatched."""
+    """Run one sweep pass. Returns the count of sessions dispatched.
+
+    The sweep is the single trigger for socket-drop summarisation (the live WS
+    path no longer fires the pipeline on disconnect). To avoid summarising a
+    session that is merely mid-conversation, it consults ``conn_manager``:
+
+    - currently connected → skip (the student is still here),
+    - disconnected for less than ``disconnect_grace_seconds`` → skip this pass
+      (a transient drop/HMR/tab-switch may reconnect; the next pass catches a
+      real leave),
+    - disconnected longer than the grace, or no live socket and no recent
+      disconnect record (e.g. a session predating a server restart) → dispatch.
+
+    With ``conn_manager=None`` every lagging session is dispatched (legacy
+    behaviour, used where connection state is irrelevant).
+    """
     rows = await repo.list_sessions_with_unsummarised_messages(limit=limit)
     dispatched = 0
     for conv_id, user_id in rows:
         if not user_id:
             # Sessions without a user_id can't be attributed; skip them.
             continue
+        if conn_manager is not None:
+            if conn_manager.is_connected(conv_id):
+                continue
+            age = conn_manager.disconnected_since(conv_id)
+            if age is not None and age < disconnect_grace_seconds:
+                continue
         try:
             await chat_service.maybe_run_pipeline(conv_id, user_id, summarizer)
             dispatched += 1
@@ -82,6 +106,8 @@ async def run_periodic_sweep(
     interval_seconds: float,
     limit: int = 50,
     config_repo: "ConfigRepository | None" = None,
+    conn_manager: "ConnectionManager | None" = None,
+    disconnect_grace_seconds: float = 30.0,
 ) -> None:
     """Long-running coroutine: sweep every ``interval_seconds``.
 
@@ -98,6 +124,8 @@ async def run_periodic_sweep(
                 chat_service=chat_service,
                 summarizer=summarizer,
                 limit=limit,
+                conn_manager=conn_manager,
+                disconnect_grace_seconds=disconnect_grace_seconds,
             )
             if dispatched:
                 logger.info("backstop sweep dispatched %d session(s)", dispatched)

@@ -37,6 +37,22 @@ _MANAGER_ANALYTICS_MAX_TOKENS = 2048
 _EVIDENCE_EXTRACTION_MAX_TOKENS = 4096
 LEARNING_EVIDENCE_PIPELINE_NAME = "learning_evidence_extraction"
 
+# Per-field char cap for free-form blobs fed into the extraction prompt (code
+# snapshots, hidden-test stdout/stderr). These can be arbitrarily large and add
+# no evidence value past the relevant lines, so we keep the head and tail and
+# elide the middle. ~2000 chars ≈ 500 tokens.
+_EVIDENCE_FIELD_CHAR_CAP = 2000
+
+
+def _truncate_blob(text: str | None, cap: int = _EVIDENCE_FIELD_CHAR_CAP) -> str | None:
+    """Trim a large free-form blob to ``cap`` chars, keeping head and tail."""
+    if text is None or len(text) <= cap:
+        return text
+    head = cap * 2 // 3
+    tail = cap - head
+    omitted = len(text) - head - tail
+    return f"{text[:head]}\n…[{omitted} chars elided]…\n{text[-tail:]}"
+
 # Sentinel passed as the user turn to the summarization LLM calls.
 _USER_TURN = "Generate the profile now."
 
@@ -770,17 +786,23 @@ class Summarizer:
             if exercise.module_id is not None:
                 module = await self._course_repo.get_module(exercise.module_id)
             materials = await self._course_repo.list_materials(exercise.course_run_id)
+            # Material bodies are intentionally omitted: the extraction maps
+            # evidence to objectives (which carry their own success criteria),
+            # not to raw material prose. Including every module material body
+            # added ~17K tokens per run for no evidence value.
             course_materials = [
                 {
                     "slug": material.slug,
                     "title": material.title,
                     "content_type": material.content_type,
-                    "body": material.body,
                 }
                 for material in materials
                 if exercise.module_id is None or material.module_id == exercise.module_id
             ]
         all_objectives = {**primary, **secondary}
+        prior_anchors, prior_freeform, prior_open_threads = (
+            await self._prior_summary_lists(conv_id)
+        )
         return {
             "conv_id": conv_id,
             "user_id": user_id,
@@ -797,7 +819,7 @@ class Summarizer:
             "completion_criteria": exercise.completion_criteria if exercise is not None else None,
             "code_snapshot": {
                 "language": snapshot[0],
-                "content": snapshot[1],
+                "content": _truncate_blob(snapshot[1]),
             } if snapshot is not None else None,
             "hidden_test_runs": [self._hidden_test_context(run) for run in hidden_runs],
             "course_context": {
@@ -806,8 +828,47 @@ class Summarizer:
                 "materials": course_materials,
             },
             "prior_events": list(prior_events or []),
+            "prior_anchors": prior_anchors,
+            "prior_freeform_observations": prior_freeform,
+            "prior_open_threads": prior_open_threads,
             "mentor_popup_evidence": mentor_popup_evidence,
         }
+
+    async def _prior_summary_lists(
+        self, conv_id: str
+    ) -> tuple[list[str], list[str], list[str]]:
+        """Union of anchors / freeform observations / open threads emitted by
+        earlier extraction passes for this conversation.
+
+        Sourced from the structured ``parsed_output_json`` already persisted in
+        ``pipeline_audit_logs`` — these three lists live only in the rendered
+        markdown otherwise, so without feeding them back a re-run has no memory
+        of them and re-emits duplicates. Accumulated across *all* prior passes
+        (each pass only emits net-new items), deduped by exact text.
+        """
+        anchors: list[str] = []
+        freeform: list[str] = []
+        threads: list[str] = []
+        if self._audit_repo is None:
+            return anchors, freeform, threads
+        logs = await self._audit_repo.list_logs(
+            pipeline_name=LEARNING_EVIDENCE_PIPELINE_NAME, conv_id=conv_id
+        )
+        seen: dict[str, set[str]] = {"a": set(), "f": set(), "t": set()}
+        for log in logs:
+            out = log.parsed_output_json
+            if not isinstance(out, dict):
+                continue
+            for key, dst, bucket in (
+                ("anchors", anchors, "a"),
+                ("freeform_observations", freeform, "f"),
+                ("open_threads", threads, "t"),
+            ):
+                for item in out.get(key) or []:
+                    if isinstance(item, str) and item not in seen[bucket]:
+                        seen[bucket].add(item)
+                        dst.append(item)
+        return anchors, freeform, threads
 
     async def _get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:
         return await self._profile_repo.get_session_code_snapshot(conv_id)
@@ -889,10 +950,10 @@ class Summarizer:
             "run_uid": run.run_uid,
             "status": run.status,
             "exit_code": run.exit_code,
-            "stdout": run.stdout,
-            "stderr": run.stderr,
+            "stdout": _truncate_blob(run.stdout),
+            "stderr": _truncate_blob(run.stderr),
             "created_at": run.created_at,
-            "code_snapshot": run.code_snapshot,
+            "code_snapshot": _truncate_blob(run.code_snapshot),
         }
 
     @staticmethod

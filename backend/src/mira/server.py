@@ -239,6 +239,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             interval_seconds=settings.summarisation_sweep_interval_seconds,
             limit=settings.summarisation_sweep_limit,
             config_repo=config_repo,
+            conn_manager=conn_manager,
+            disconnect_grace_seconds=settings.summarisation_disconnect_grace_seconds,
         )
     )
     app.state.summarisation_sweep_task = sweep_task

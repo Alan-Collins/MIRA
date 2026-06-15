@@ -366,3 +366,50 @@ class RecordingSummarizer2:
     async def run_pipeline(self, conv_id, user_id, persona_name, messages, *,
                            prior_events=None) -> None:
         self.calls.append({"conv_id": conv_id, "user_id": user_id})
+
+
+# ---------------------------------------------------------------------------
+# Daily-cap deferral (Issue 9)
+# ---------------------------------------------------------------------------
+
+
+class CapThenSucceedSummarizer:
+    """Raises DailyCapExceededError on the first run, then records normally."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def run_pipeline(self, conv_id, user_id, persona_name, messages, *,
+                           prior_events=None) -> None:
+        self.calls += 1
+        if self.calls == 1:
+            from mira.llm.anthropic_client import DailyCapExceededError
+            raise DailyCapExceededError()
+
+
+async def test_daily_cap_defers_without_advancing_watermark(
+    repo: SqliteRepository,
+) -> None:
+    conv_id = "office_hours-cap"
+    await repo.ensure_session(conv_id, kind="student", user_id=1)
+    await _seed_user_turns(repo, conv_id, 3)
+    service = _make_chat_service(repo)
+    summarizer = CapThenSucceedSummarizer()
+
+    # First pass: capped -> deferred, watermark stays at 0, status != failed.
+    await service.maybe_run_pipeline(conv_id, 1, summarizer)
+    assert await repo.get_last_summarized_message_id(conv_id) == 0
+    assert await _pipeline_status(repo, conv_id) == "deferred_cap"
+
+    # Second pass (cap reset): succeeds, watermark advances, status complete.
+    await service.maybe_run_pipeline(conv_id, 1, summarizer)
+    assert await repo.get_last_summarized_message_id(conv_id) > 0
+    assert await _pipeline_status(repo, conv_id) == "complete"
+
+
+async def _pipeline_status(repo: SqliteRepository, conv_id: str) -> str | None:
+    async with repo._conn.execute(
+        "SELECT pipeline_status FROM sessions WHERE conv_id = ?", (conv_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    return row[0] if row else None

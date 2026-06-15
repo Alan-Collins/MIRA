@@ -81,6 +81,22 @@ of the prior observation.
   not emit a fresh `mastered` event — that is review, not new evidence.
 - When `prior_events` is empty, treat the transcript as the full first pass.
 
+## Prior freeform notes (deduplication)
+
+The context payload also contains `prior_anchors`, `prior_freeform_observations`,
+and `prior_open_threads` — the anchors, observations, and open threads that earlier
+passes of this pipeline already recorded for this same conversation.
+
+- **Do not re-emit an anchor, observation, or open thread that is already present
+  in the corresponding prior_* list**, or that merely rephrases one without new
+  transcript support. These passes are cumulative; the reader sees the union of all
+  passes, so a repeat is a duplicate.
+- Only add a new anchor/observation/open thread when this pass surfaces genuinely
+  net-new signal not captured before.
+- An open thread that a prior pass listed and the HUMAN USER has now resolved should
+  not be re-listed as open.
+- When all three prior_* lists are empty, treat the transcript as the full first pass.
+
 ## Mentor popup evidence (parent sessions only)
 
 The context payload contains a `mentor_popup_evidence` list. For non-popup

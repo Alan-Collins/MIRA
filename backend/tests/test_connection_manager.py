@@ -95,3 +95,78 @@ async def test_close_conv_unregisters_even_when_close_raises() -> None:
     m.register("conv-1", bad)
     await m.close_conv("conv-1")
     assert m.connections("conv-1") == set()
+
+
+# ---------------------------------------------------------------------------
+# Disconnect tracking (connection-aware sweep grace)
+# ---------------------------------------------------------------------------
+
+
+def _clock():
+    """A controllable monotonic clock for disconnect-age tests."""
+    state = {"t": 0.0}
+
+    def now() -> float:
+        return state["t"]
+
+    return state, now
+
+
+async def test_is_connected_reflects_live_sockets() -> None:
+    m = ConnectionManager()
+    a = FakeWS()
+    assert m.is_connected("conv-1") is False
+    m.register("conv-1", a)
+    assert m.is_connected("conv-1") is True
+    m.unregister("conv-1", a)
+    assert m.is_connected("conv-1") is False
+
+
+async def test_disconnected_since_none_while_connected() -> None:
+    m = ConnectionManager()
+    m.register("conv-1", FakeWS())
+    assert m.disconnected_since("conv-1") is None
+
+
+async def test_disconnected_since_none_when_never_seen() -> None:
+    m = ConnectionManager()
+    # No record at all (e.g. a session predating a server restart).
+    assert m.disconnected_since("conv-unknown") is None
+
+
+async def test_disconnected_since_measures_age_after_last_socket_drops() -> None:
+    state, now = _clock()
+    m = ConnectionManager(now=now)
+    a = FakeWS()
+    m.register("conv-1", a)
+    state["t"] = 100.0
+    m.unregister("conv-1", a)  # stamped at t=100
+    state["t"] = 142.0
+    assert m.disconnected_since("conv-1") == 42.0
+
+
+async def test_reconnect_clears_disconnect_record() -> None:
+    state, now = _clock()
+    m = ConnectionManager(now=now)
+    a = FakeWS()
+    m.register("conv-1", a)
+    state["t"] = 10.0
+    m.unregister("conv-1", a)
+    assert m.disconnected_since("conv-1") == 0.0
+    # A new socket joins: the disconnect record is cleared.
+    m.register("conv-1", FakeWS())
+    assert m.disconnected_since("conv-1") is None
+
+
+async def test_disconnect_recorded_only_when_last_socket_drops() -> None:
+    state, now = _clock()
+    m = ConnectionManager(now=now)
+    a, b = FakeWS(), FakeWS()
+    m.register("conv-1", a)
+    m.register("conv-1", b)
+    state["t"] = 5.0
+    m.unregister("conv-1", a)  # b still connected → not disconnected yet
+    assert m.disconnected_since("conv-1") is None
+    state["t"] = 9.0
+    m.unregister("conv-1", b)  # now empty → stamped at t=9
+    assert m.disconnected_since("conv-1") == 0.0

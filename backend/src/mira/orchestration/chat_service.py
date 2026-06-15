@@ -557,6 +557,17 @@ class ChatService:
                 )
                 await self._repo.set_last_summarized_message_id(conv_id, max_message_id)
                 await self._repo.set_pipeline_status(conv_id, "complete")
+            except DailyCapExceededError:
+                # The student is over their daily cap, so the (uncached) pipeline
+                # call was rejected pre-flight — no cost, no output. This is a
+                # deferral, not a failure: leave the watermark unadvanced so the
+                # backstop sweep retries after the cap resets next UTC day. Mark
+                # it distinctly so it doesn't flap as 'failed' or alarm in logs.
+                logger.info(
+                    "summarisation pipeline deferred (daily cap) for %s; "
+                    "will retry after reset", conv_id,
+                )
+                await self._repo.set_pipeline_status(conv_id, "deferred_cap")
             except Exception:
                 logger.error("summarisation pipeline failed for %s", conv_id, exc_info=True)
                 await self._repo.set_pipeline_status(conv_id, "failed")

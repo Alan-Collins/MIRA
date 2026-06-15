@@ -57,10 +57,16 @@ class Settings(BaseSettings):
     log_file: str | None = Field(default=None, alias="MIRA_LOG_FILE")
     prompts_dir: Path = Field(default=Path("../docs/prompts"), alias="MIRA_PROMPTS_DIR")
     summarisation_sweep_interval_seconds: float = Field(
-        default=300.0, alias="MIRA_SUMMARISATION_SWEEP_INTERVAL_SECONDS"
+        default=30.0, alias="MIRA_SUMMARISATION_SWEEP_INTERVAL_SECONDS"
     )
     summarisation_sweep_limit: int = Field(
         default=50, alias="MIRA_SUMMARISATION_SWEEP_LIMIT"
+    )
+    # Grace period before the connection-aware sweep summarises a disconnected
+    # session, so transient drops (HMR, network blips, tab-switches) that
+    # reconnect quickly don't trigger the (expensive) pipeline mid-session.
+    summarisation_disconnect_grace_seconds: float = Field(
+        default=30.0, alias="MIRA_SUMMARISATION_DISCONNECT_GRACE_SECONDS"
     )
 
 
