@@ -219,7 +219,8 @@ export function PersonaSelectView({ exercise }: Props) {
                   </span>
                   <CardMenu items={menuItemsFor(topic, i)} ariaLabel={`Open menu for ${personaName}`} />
                 </div>
-                <p className="persona-card__description">{topic.question}</p>
+                {/* The AI's opening question is intentionally not shown on the card —
+                    revealing it pre-empts the office-hours interaction. */}
                 {exercise.description && <p className="persona-card__description">{exercise.description}</p>}
               </div>
             );

@@ -56,18 +56,23 @@ def test_mentor_standalone_persona_includes_repeat_fetches_guidance() -> None:
 
 
 def test_mentor_standalone_persona_describes_broken_code_kind() -> None:
+    # The prompt keeps a short summary of the kind; the detailed single-bug
+    # authoring contract moved to the on-demand authoring guide (Issue 4).
     rendered = _render_standalone()
     assert "broken_code" in rendered
-    # The three required fields and the single-bug rule must be spelled out.
-    assert "exactly one" in rendered
-    assert "answer key" in rendered
-    assert "diagnosis" in rendered
+    guide = (PROMPTS_DIR / "mentor_exercise_authoring_guide.md").read_text(encoding="utf-8")
+    assert "exactly one" in guide
+    assert "answer key" in guide
+    assert "diagnosis" in guide
 
 
 def test_mentor_standalone_persona_describes_inject_a_bug_variant() -> None:
+    # Summary mentions the inject-a-bug variant; the step-by-step flow is in the guide.
     rendered = _render_standalone()
-    assert "get_exercise_code" in rendered
     assert "inject" in rendered.lower()
+    guide = (PROMPTS_DIR / "mentor_exercise_authoring_guide.md").read_text(encoding="utf-8")
+    assert "get_exercise_code" in guide
+    assert "inject" in guide.lower()
 
 
 def test_mentor_persona_describes_tool_chain() -> None:

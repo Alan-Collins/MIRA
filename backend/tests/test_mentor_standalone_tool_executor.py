@@ -123,6 +123,18 @@ def test_create_exercise_tool_schema_offers_broken_code_kind() -> None:
     assert set(enum) == {"ta_office_hours", "pair_coding", "broken_code"}
 
 
+async def test_get_exercise_authoring_guide_returns_full_spec() -> None:
+    # Issue 4: the field-by-field authoring detail is served on demand, not from
+    # the always-on prompt.
+    executor, _ = _make_executor(SafeScreenerLLM(), FakeExerciseRepo())
+    guide = await executor.execute("get_exercise_authoring_guide", {})
+    assert "ta_office_hours" in guide
+    assert "pair_coding" in guide
+    assert "broken_code" in guide
+    assert "exactly one" in guide  # the single-bug contract
+    assert "navigator" in guide
+
+
 async def test_create_exercise_fails_closed_when_screener_unavailable() -> None:
     repo = FakeExerciseRepo()
     executor, broadcasts = _make_executor(ScreenerOutageLLM(), repo)

@@ -590,6 +590,10 @@ class SqliteRepository:
         await self._conn.execute("DELETE FROM messages WHERE conv_id = ?", (conv_id,))
         await self._conn.commit()
 
+    async def delete_message(self, message_id: int) -> None:
+        await self._conn.execute("DELETE FROM messages WHERE id = ?", (message_id,))
+        await self._conn.commit()
+
     async def save_code_snapshot(self, conv_id: str, language: str, content: str) -> None:
         await self._conn.execute(
             "UPDATE sessions SET code_snapshot_language = ?, code_snapshot_content = ? WHERE conv_id = ?",

@@ -159,6 +159,9 @@ export function BrokenCodeView({ routeState }: Props) {
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const lastSentCodeRef = useRef<string>('');
   const pendingTerminalRef = useRef<TerminalLineData[]>([]);
+  // Last content sent, for the daily-limit Retry button.
+  const lastSentRef = useRef<string | null>(null);
+  const [canRetry, setCanRetry] = useState(false);
 
   const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem } = history;
 
@@ -180,12 +183,14 @@ export function BrokenCodeView({ routeState }: Props) {
       case 'chat_message':
         if (msg.conv_id === convId) {
           appendPeer(msg.sender || 'Debugging Coach', msg.content, msg.timestamp);
+          setCanRetry(false);
         }
         break;
       case 'chat_chunk':
         if (msg.conv_id === convId) {
           if (msg.reset) resetPeerStream();
           else appendPeerDelta(msg.sender || 'Debugging Coach', msg.delta);
+          setCanRetry(false);
         }
         break;
       case 'chat_done':
@@ -225,6 +230,7 @@ export function BrokenCodeView({ routeState }: Props) {
             ? "You've reached your daily usage limit. Access resets at midnight UTC."
             : 'Please wait a moment before sending another message.'
         );
+        if (msg.reason === 'daily_cap') setCanRetry(true);
         break;
       case 'editor_unlocked':
         if (msg.conv_id === convId) {
@@ -233,7 +239,7 @@ export function BrokenCodeView({ routeState }: Props) {
         }
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, setCanRetry]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -273,8 +279,18 @@ export function BrokenCodeView({ routeState }: Props) {
       content = `${formatTerminalOutput(pendingTerminalRef.current)}\n\n${content}`;
       pendingTerminalRef.current = [];
     }
+    setCanRetry(false);
+    lastSentRef.current = content;
     history.appendUser(text);
     send({ type: 'chat_message', conv_id: convId, content });
+  };
+
+  // Resend the last message verbatim after a daily-limit rejection (bubble is
+  // already shown). Re-shows the notice if still capped, or sends once reset.
+  const handleRetry = () => {
+    if (lastSentRef.current === null) return;
+    setCanRetry(false);
+    send({ type: 'chat_message', conv_id: convId, content: lastSentRef.current });
   };
 
   const handleSubmitDiagnosis = (intent: string, bug: string, fix: string) => {
@@ -282,6 +298,8 @@ export function BrokenCodeView({ routeState }: Props) {
     // Show the answers without the [DIAGNOSIS] marker; send the marked form so
     // the coach still detects the diagnosis. Editor stays locked until the coach
     // unlocks it via the editor_unlocked message.
+    setCanRetry(false);
+    lastSentRef.current = content;
     history.appendUser(extractDiagnosisText(content));
     send({ type: 'chat_message', conv_id: convId, content });
   };
@@ -446,6 +464,7 @@ export function BrokenCodeView({ routeState }: Props) {
             convId={convId}
             entries={history.entries}
             onSend={handleSend}
+            onRetry={canRetry ? handleRetry : null}
           />
         </div>
       </div>

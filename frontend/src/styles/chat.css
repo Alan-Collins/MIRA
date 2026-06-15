@@ -151,6 +151,17 @@
   margin: 4px 0;
 }
 
+.chat-retry-bar {
+  display: flex;
+  justify-content: center;
+  padding: 8px 14px 0;
+  flex-shrink: 0;
+}
+
+.chat-retry-bar__button {
+  width: 100%;
+}
+
 .chat-input-row {
   display: flex;
   gap: 8px;

@@ -70,11 +70,9 @@ SET_STUDENT_NAME_TOOL: dict = {
 CREATE_EXERCISE_TOOL: dict = {
     "name": "create_exercise",
     "description": (
-        "Create a custom practice exercise tailored to this student's learning needs. "
-        "Use this when the student asks for a practice exercise, or when you identify a "
-        "clear gap that would benefit from hands-on practice. "
-        "Confirm the topic and type with the student before calling this tool if their "
-        "intent is ambiguous."
+        "Create a custom practice exercise. Call get_exercise_authoring_guide first for the "
+        "field-by-field rules; confirm topic and type with the student if their intent is "
+        "ambiguous."
     ),
     "input_schema": {
         "type": "object",
@@ -144,24 +142,17 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "string",
                 "maxLength": 32000,
                 "description": (
-                    "For pair_coding: optional starter code — only include it if necessary for "
-                    "exercise completion or valuable for teaching. "
-                    "For broken_code: REQUIRED. The complete program the student debugs. It must "
-                    "contain exactly one deliberate, realistic bug (e.g. off-by-one, wrong "
-                    "boundary, mutated default argument, swapped arguments) — never a syntax error "
-                    "and never more than one bug. The program must otherwise be correct and runnable."
+                    "Optional for pair_coding; REQUIRED for broken_code (the complete runnable "
+                    "program with exactly one planted bug). See get_exercise_authoring_guide."
                 ),
             },
             "manager_prompt": {
                 "type": "string",
                 "maxLength": 4000,
                 "description": (
-                    "For pair_coding/ta_office_hours: additional behavioural guidance for the "
-                    "persona. Do not put success or completion criteria here; use the explicit "
-                    "criteria fields instead. "
-                    "For broken_code: REQUIRED. This is the coach's private answer key — it must "
-                    "state, in terms that match the student's three-part diagnosis form, (1) the "
-                    "code's intended behavior, (2) the planted bug, and (3) the fix."
+                    "Private persona guidance (pair_coding/ta_office_hours); REQUIRED for "
+                    "broken_code as the answer key (intended behaviour, planted bug, fix). Not for "
+                    "success/completion criteria. See get_exercise_authoring_guide."
                 ),
             },
             "objective_references": {
@@ -193,23 +184,18 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "string",
                 "maxLength": 32000,
                 "description": (
-                    "Private functional checks. Optional for pair_coding; REQUIRED for broken_code. "
-                    "These are stored separately from starter_code and are not shown to students. The "
-                    "hidden tests are concatenated with the student's current code into a single "
-                    "script and run in the language given by starter_code_language. For broken_code "
-                    "they must FAIL when run against the buggy starter_code and PASS once the bug is "
-                    "fixed — they are how the exercise's resolution is detected."
+                    "Private functional checks (not shown to students). Optional for pair_coding; "
+                    "REQUIRED for broken_code, where they must fail on the buggy starter and pass "
+                    "once fixed. See get_exercise_authoring_guide."
                 ),
             },
             "before_script": {
                 "type": "string",
                 "maxLength": 32000,
                 "description": (
-                    "Optional sandbox setup script for pair_coding and broken_code exercises. Run "
-                    "with sh inside the sandbox before the student's code on every execution (and "
-                    "before hidden tests), to create files/directories or seed input data the "
-                    "exercise expects. Never shown to students; its output is discarded on success, "
-                    "and on failure the student's code does not run."
+                    "Optional sandbox setup script (sh) run before the student's code, to seed "
+                    "files/data the exercise needs. Never shown to students. See "
+                    "get_exercise_authoring_guide."
                 ),
             },
         },
@@ -413,12 +399,25 @@ GET_ASSIGNMENT_CONTEXT_TOOL: dict = {
     },
 }
 
+GET_EXERCISE_AUTHORING_GUIDE_TOOL: dict = {
+    "name": "get_exercise_authoring_guide",
+    "description": (
+        "Return the field-by-field guide for authoring exercises (how to fill create_exercise "
+        "for each kind: topics, manager_prompt, hidden_tests, starter_code, the "
+        "driver-vs-navigator focus levels, the broken_code single-bug contract, and the "
+        "inject-a-bug flow). Call this once you have decided to recommend or create an "
+        "exercise, before calling create_exercise — do not author from memory."
+    ),
+    "input_schema": {"type": "object", "properties": {}, "required": []},
+}
+
 # The mentor popup (inside an office-hours session) only reads course material.
 MENTOR_POPUP_TOOLS: list[dict] = [GET_MATERIAL_SECTION_TOOL]
 
 # The standalone mentor's full toolset.
 MENTOR_STANDALONE_TOOLS: list[dict] = [
     CREATE_EXERCISE_TOOL,
+    GET_EXERCISE_AUTHORING_GUIDE_TOOL,
     SET_STUDENT_NAME_TOOL,
     LIST_STUDENT_EXERCISES_TOOL,
     GET_EXERCISE_SUMMARY_TOOL,
@@ -433,6 +432,22 @@ MENTOR_STANDALONE_TOOLS: list[dict] = [
     GET_MATERIAL_SECTION_TOOL,
     GET_ASSIGNMENT_CONTEXT_TOOL,
 ]
+
+# Behavioural policy for an active assignment, returned with assignment context
+# rather than carried in the always-on system prompt (Issue 4). The short
+# never-leak-a-solution guardrail still lives in the prompt.
+_ASSIGNMENT_POLICY_GUIDANCE = (
+    "Office-hours policy for this assignment:\n"
+    "- Before the due date: ask questions, give hints, and point back to course "
+    "materials and concepts — never produce a runnable solution. You may identify the "
+    "specific line that breaks a program, but do not write the corrected version. If the "
+    "student asks for the answer directly, explain you will work through it together after "
+    "the due date.\n"
+    "- After the due date: discuss the solution freely, walk through implementations, and "
+    "review the student's submitted work.\n"
+    "- If a manager addendum is present, treat it as authoritative and let it override the "
+    "default policy where they conflict."
+)
 
 _EXERCISE_FIELD_LIMITS: dict[str, int] = {
     "title": 200,
@@ -612,6 +627,7 @@ class MentorStandaloneToolExecutor:
             "get_objective_material": self._get_objective_material,
             "get_material_section": self._get_material_section,
             "get_assignment_context": self._get_assignment_context,
+            "get_exercise_authoring_guide": self._get_exercise_authoring_guide,
         }
         handler = dispatch.get(tool_name)
         if handler is None:
@@ -971,12 +987,23 @@ class MentorStandaloneToolExecutor:
     async def _get_assignment_context(self, tool_input: dict) -> str:
         if self._course_repo is None:
             return "Error: tool not available."
-        return await self._json_or_error(
-            "Failed to get assignment context",
-            lambda: get_assignment_context(
+
+        async def _build() -> dict:
+            ctx = await get_assignment_context(
                 course_repo=self._course_repo,
                 course_run_slug=self._course_run_slug(tool_input),
                 assignment_slug=str(tool_input.get("assignment_slug", "")),
                 at=datetime.now(timezone.utc),
-            ),
-        )
+            )
+            if isinstance(ctx, dict):
+                ctx["policy_guidance"] = _ASSIGNMENT_POLICY_GUIDANCE
+            return ctx
+
+        return await self._json_or_error("Failed to get assignment context", _build)
+
+    async def _get_exercise_authoring_guide(self, tool_input: dict) -> str:
+        try:
+            return self._prompts.load("mentor_exercise_authoring_guide")
+        except Exception as exc:
+            logger.error("Failed to load exercise authoring guide: %s", exc)
+            return f"Error: {exc}"

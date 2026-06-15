@@ -11,6 +11,9 @@ interface ChatPanelProps {
   onMessageClick?: (ts: string) => void;
   selectedTs?: string;
   onEvidenceLinkClick?: (target: EvidenceLinkTarget) => void;
+  // When set, a "Retry last message" bar is shown above the input — used after a
+  // daily-limit rejection so the student can resend without retyping.
+  onRetry?: (() => void) | null;
 }
 
 export function ChatPanel({
@@ -21,6 +24,7 @@ export function ChatPanel({
   onMessageClick,
   selectedTs,
   onEvidenceLinkClick,
+  onRetry,
 }: ChatPanelProps) {
   return (
     <div className={`chat-panel ${solo ? 'solo' : ''}`}>
@@ -34,6 +38,13 @@ export function ChatPanel({
         selectedTs={selectedTs}
         onEvidenceLinkClick={onEvidenceLinkClick}
       />
+      {onRetry && (
+        <div className="chat-retry-bar">
+          <button type="button" className="btn btn--secondary chat-retry-bar__button" onClick={onRetry}>
+            Retry last message
+          </button>
+        </div>
+      )}
       <ChatInput onSend={onSend} />
     </div>
   );

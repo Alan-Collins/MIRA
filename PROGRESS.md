@@ -35,7 +35,21 @@ Completed:
   size-rotated file set, gated by `MIRA_LLM_TRACE_ENABLED` (+ dir/max_bytes/max_files);
   hooked in `AnthropicClient._record_usage`. No-op when off.
 
-In progress: Issue 4 (mentor prefix trim). Pending: 7, 8 (frontend).
+- ✅ **Issue 4 — mentor-standalone prefix shrunk.** Persona prompt 16.3KB→7.4KB: the
+  per-type authoring specs moved to a new `get_exercise_authoring_guide` tool (served from
+  [docs/prompts/mentor_exercise_authoring_guide.md]); the active-assignment pre/post-due
+  policy moved into the `get_assignment_context` result (`_ASSIGNMENT_POLICY_GUIDANCE`),
+  keeping a one-line never-leak-a-solution guardrail in the prompt; `create_exercise` field
+  descriptions condensed (detail lives in the guide).
+- ✅ **Issue 7 — office-hours cards no longer show the AI's opening question.** Removed the
+  `{topic.question}` line in [PersonaSelectView.tsx]; name/badge/description stay.
+- ✅ **Issue 8 — daily-limit retry.** Backend: a capped turn is rolled back
+  (`delete_message`) so a retry doesn't duplicate it. Frontend: `ChatPanel` gained an
+  optional `onRetry`; MainView/PairCoding/BrokenCode track the last-sent content, show a
+  "Retry last message" bar on `daily_cap`, resend verbatim (no duplicate bubble), and clear
+  it when a reply arrives. `too_fast` shows no retry.
+
+All ten issues complete. Backend: `uv run pytest`. Frontend: 787 passed, `tsc -b` clean.
 
 ## Student-facing help system (2026-06-15) ✅
 

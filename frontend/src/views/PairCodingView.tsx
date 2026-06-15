@@ -89,6 +89,9 @@ export function PairCodingView({ routeState }: Props) {
   const pendingCodeIndexRef = useRef<number | null>(null);
   const lastSentCodeRef = useRef<string>('');
   const pendingTerminalRef = useRef<TerminalLineData[]>([]);
+  // Last content sent, for the daily-limit Retry button.
+  const lastSentRef = useRef<string | null>(null);
+  const [canRetry, setCanRetry] = useState(false);
 
   const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem } = history;
 
@@ -111,6 +114,7 @@ export function PairCodingView({ routeState }: Props) {
       case 'chat_message':
         if (msg.conv_id === convId) {
           appendPeer(msg.sender || 'Pair Coder', msg.content, msg.timestamp);
+          setCanRetry(false);
           if (pendingCodeIndexRef.current !== null) {
             const idx = pendingCodeIndexRef.current;
             pendingCodeIndexRef.current = null;
@@ -125,6 +129,7 @@ export function PairCodingView({ routeState }: Props) {
         if (msg.conv_id === convId) {
           if (msg.reset) resetPeerStream();
           else appendPeerDelta(msg.sender || 'Pair Coder', msg.delta);
+          setCanRetry(false);
         }
         break;
       case 'chat_done':
@@ -173,9 +178,10 @@ export function PairCodingView({ routeState }: Props) {
             ? "You've reached your daily usage limit. Access resets at midnight UTC."
             : 'Please wait a moment before sending another message.'
         );
+        if (msg.reason === 'daily_cap') setCanRetry(true);
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, setCanRetry]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -217,8 +223,18 @@ export function PairCodingView({ routeState }: Props) {
       content = `${formatTerminalOutput(pendingTerminalRef.current)}\n\n${content}`;
       pendingTerminalRef.current = [];
     }
+    setCanRetry(false);
+    lastSentRef.current = content;
     history.appendUser(text);
     send({ type: 'chat_message', conv_id: convId, content });
+  };
+
+  // Resend the last message verbatim after a daily-limit rejection (the bubble
+  // is already shown). Re-shows the notice if still capped, or sends once reset.
+  const handleRetry = () => {
+    if (lastSentRef.current === null) return;
+    setCanRetry(false);
+    send({ type: 'chat_message', conv_id: convId, content: lastSentRef.current });
   };
 
   const handleRunCode = () => {
@@ -405,6 +421,7 @@ export function PairCodingView({ routeState }: Props) {
           convId={convId}
           entries={history.entries}
           onSend={handleSend}
+          onRetry={canRetry ? handleRetry : null}
           onMessageClick={isNavigator ? handleMessageClick : undefined}
           selectedTs={isNavigator ? selectedMsgTs ?? undefined : undefined}
         />

@@ -77,6 +77,10 @@ export function MainView({ routeState }: Props) {
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const pendingTerminalRef = useRef<TerminalLineData[]>([]);
+  // Last content actually sent (incl. any terminal-output prefix) so the daily-limit
+  // Retry button can resend it verbatim without re-appending the bubble.
+  const lastSentRef = useRef<string | null>(null);
+  const [canRetry, setCanRetry] = useState(false);
 
   const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem } = history;
 
@@ -91,12 +95,16 @@ export function MainView({ routeState }: Props) {
         }
         break;
       case 'chat_message':
-        if (msg.conv_id === convId) appendPeer(msg.sender || 'Student', msg.content, msg.timestamp);
+        if (msg.conv_id === convId) {
+          appendPeer(msg.sender || 'Student', msg.content, msg.timestamp);
+          setCanRetry(false);  // a reply arrived — the message went through
+        }
         break;
       case 'chat_chunk':
         if (msg.conv_id === convId) {
           if (msg.reset) resetPeerStream();
           else appendPeerDelta(msg.sender || 'Student', msg.delta);
+          setCanRetry(false);
         }
         break;
       case 'chat_done':
@@ -133,9 +141,12 @@ export function MainView({ routeState }: Props) {
             ? "You've reached your daily usage limit. Access resets at midnight UTC."
             : 'Please wait a moment before sending another message.'
         );
+        // The daily cap may reset later; offer a Retry that resends the same
+        // message (it re-shows this notice if still capped, or sends once reset).
+        if (msg.reason === 'daily_cap') setCanRetry(true);
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, setCanRetry]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -173,8 +184,19 @@ export function MainView({ routeState }: Props) {
       content = `[TERMINAL OUTPUT]\n\`\`\`\n${pendingTerminalRef.current.map(l => l.text).join('\n').slice(-1500)}\n\`\`\`\n\n${text}`;
       pendingTerminalRef.current = [];
     }
+    setCanRetry(false);
+    lastSentRef.current = content;
     history.appendUser(text);
     send({ type: 'chat_message', conv_id: convId, content });
+  };
+
+  // Resend the last message verbatim after a daily-limit rejection — the bubble
+  // is already shown, so do not append it again. If still capped, the server
+  // replies with another rate_limited (re-showing the notice + Retry).
+  const handleRetry = () => {
+    if (lastSentRef.current === null) return;
+    setCanRetry(false);
+    send({ type: 'chat_message', conv_id: convId, content: lastSentRef.current });
   };
 
   const handleClearChat = async () => {
@@ -303,7 +325,7 @@ export function MainView({ routeState }: Props) {
           onDragStart={() => { startLeftPctRef.current = leftPct; }}
           onResize={handleHorizontalResize}
         />
-        <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} />
+        <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} onRetry={canRetry ? handleRetry : null} />
       </div>
     </>
   );

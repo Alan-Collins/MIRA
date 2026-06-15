@@ -259,6 +259,55 @@ describe('MainView — handleSend', () => {
   });
 });
 
+describe('MainView — daily-limit retry', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  it('shows a retry button after a daily-cap notice and resends the same text once', async () => {
+    const user = userEvent.setup();
+    await renderMainView();
+    await user.type(screen.getByRole('textbox'), 'why is i undefined{Enter}');
+    expect(screen.getByText('why is i undefined')).toBeInTheDocument();
+
+    // Server rejects: over daily cap. Retry bar appears.
+    injectMessage({ type: 'rate_limited', reason: 'daily_cap', retry_after_seconds: null } as ServerMessage);
+    const retry = await screen.findByRole('button', { name: /retry last message/i });
+
+    mockSend.mockClear();
+    await user.click(retry);
+    // Resent verbatim, exactly once, with no duplicate user bubble.
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'chat_message', content: 'why is i undefined' })
+    );
+    expect(screen.getAllByText('why is i undefined')).toHaveLength(1);
+  });
+
+  it('hides the retry button once a reply arrives', async () => {
+    const user = userEvent.setup();
+    await renderMainView();
+    await user.type(screen.getByRole('textbox'), 'hello{Enter}');
+    injectMessage({ type: 'rate_limited', reason: 'daily_cap', retry_after_seconds: null } as ServerMessage);
+    expect(await screen.findByRole('button', { name: /retry last message/i })).toBeInTheDocument();
+
+    injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'Here is a hint.' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /retry last message/i })).not.toBeInTheDocument()
+    );
+  });
+
+  it('does not show a retry button for a too_fast notice', async () => {
+    const user = userEvent.setup();
+    await renderMainView();
+    await user.type(screen.getByRole('textbox'), 'hello{Enter}');
+    injectMessage({ type: 'rate_limited', reason: 'too_fast', retry_after_seconds: 2 } as ServerMessage);
+    expect(screen.queryByRole('button', { name: /retry last message/i })).not.toBeInTheDocument();
+  });
+});
+
 describe('MainView — handleClearChat', () => {
   beforeEach(() => {
     mockSend.mockClear();

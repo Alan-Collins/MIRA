@@ -380,7 +380,7 @@ class ChatService:
             return
         user_id = user.id if user is not None else None
         kind = kind_for_conv_id(conv_id)
-        await self._repo.append_message(conv_id, "user", content)
+        user_message = await self._repo.append_message(conv_id, "user", content)
         # A [CODE CHANGE] message rides the student's edited code along with the
         # chat turn. Persist it as the current snapshot so tools like
         # run_hidden_tests test what the student is editing — but do not re-run
@@ -405,6 +405,12 @@ class ChatService:
                 user_id=user_id,
             )
         except DailyCapExceededError:
+            # The turn was rejected pre-flight (over daily cap) with no AI reply.
+            # Roll back the just-persisted user message so a later retry of the
+            # same text doesn't leave a duplicate turn in the transcript once the
+            # cap resets. The client keeps the text and offers a Retry button.
+            if user_message is not None:
+                await self._repo.delete_message(user_message.id)
             await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
 
         # Summarisation is NOT fired here: running the pipeline every few turns is

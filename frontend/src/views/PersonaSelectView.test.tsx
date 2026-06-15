@@ -68,10 +68,10 @@ describe('PersonaSelectView — renders personas', () => {
     expect(descriptions).toHaveLength(3);
   });
 
-  it('shows topic questions without expected answer components', async () => {
+  it('does not reveal the AI opening question on the card', async () => {
     await renderView();
-    expect(screen.getByText('Can you explain lists?')).toBeInTheDocument();
-    expect(screen.getByText('Can you explain tuples?')).toBeInTheDocument();
+    expect(screen.queryByText('Can you explain lists?')).not.toBeInTheDocument();
+    expect(screen.queryByText('Can you explain tuples?')).not.toBeInTheDocument();
     expect(screen.queryByText(/expected/i)).not.toBeInTheDocument();
   });
 
