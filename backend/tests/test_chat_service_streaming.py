@@ -4,7 +4,7 @@ Covers the Stage-1 streaming contract (see ws/protocol.py):
 - streamed replies broadcast chat_chunk* then chat_done and skip the final
   chat_message; the full reply is persisted exactly as before
 - LLM fakes that never call on_delta keep the legacy chat_message behaviour
-- tool-iteration preamble is discarded via a reset chunk
+- tool-iteration preamble is finalized and persisted as its own message
 - mid-stream failure finalizes the bubble (chat_done) and persists nothing
 - MaxTokensExceededError after stream end finalizes then sends the notice
 """
@@ -20,7 +20,6 @@ import anthropic
 import httpx
 import pytest
 
-from mira.auth.models import UserRef
 from mira.execution.types import RunResult
 from mira.llm.anthropic_client import MaxTokensExceededError
 from mira.orchestration.chat_service import ChatService
@@ -97,8 +96,10 @@ class FakeRunner:
 class StreamingLLM:
     """Fake AnthropicClient that drives on_delta like the streaming path would.
 
-    ``script`` is a list of ("delta", text) / ("reset",) actions performed
-    before returning ``reply``. ``raise_after_script`` raises instead of
+    ``script`` is a list of ("delta", text) / ("preamble", raw_text) actions
+    performed before returning ``reply``. A ("preamble", raw_text) entry mimics
+    a tool iteration whose preamble text is handed back via on_preamble for the
+    caller to finalize and persist. ``raise_after_script`` raises instead of
     returning. Calls without on_delta (greetings) return ``reply`` directly.
     """
 
@@ -109,13 +110,13 @@ class StreamingLLM:
 
     async def _run(self, kwargs: dict) -> str:
         on_delta = kwargs.get("on_delta")
-        on_reset = kwargs.get("on_stream_reset")
+        on_preamble = kwargs.get("on_preamble")
         if on_delta is not None:
             for action in self.script:
                 if action[0] == "delta":
                     await on_delta(action[1])
-                elif action[0] == "reset" and on_reset is not None:
-                    await on_reset()
+                elif action[0] == "preamble" and on_preamble is not None:
+                    await on_preamble(action[1])
             if self.raise_after_script is not None:
                 raise self.raise_after_script
         return self.reply
@@ -238,44 +239,50 @@ async def test_mentor_standalone_streams_chunks_then_done():
     assert "chat_message" not in _types(ws)
 
 
-async def test_broken_code_streams_with_tool_reset():
-    """Tool-iteration preamble is discarded via a reset chunk."""
+async def test_broken_code_persists_tool_preamble_as_its_own_message():
+    """A tool-iteration preamble stays on screen (finalized) and is persisted as its
+    own assistant message; the post-tool reply is a separate bubble/message."""
     llm = StreamingLLM(
-        [("delta", "Let me check"), ("reset",), ("delta", "All"), ("delta", " good")],
+        [("delta", "Let me check"), ("preamble", "Let me check"), ("delta", "All"), ("delta", " good")],
         "All good",
     )
     ex = _pair_exercise(kind="broken_code", starter_code="x = 1/0", hidden_tests="assert True")
     # An evidence repo is required for the hidden-test tool (and thus the
-    # complete_with_tools path whose tool iterations can trigger a reset).
+    # complete_with_tools path whose tool iterations carry a preamble).
     service, repo, ws = _make_service(llm, ex, evidence_repo=AsyncMock())
     await _join_and_clear(service, ws, "broken-code-1", exercise_id=1)
 
     await service.on_chat_message(conv_id="broken-code-1", content="[DIAGNOSIS] ...")
 
     chunks = [m for m in ws.sent if m["type"] == "chat_chunk"]
+    # No reset chunk: the preamble bubble is kept, not discarded.
     assert [(c["delta"], c["reset"]) for c in chunks] == [
         ("Let me check", False),
-        ("", True),
         ("All", False),
         (" good", False),
     ]
     assert all(c["sender"] == "Debugging Coach" for c in chunks)
-    assert "chat_done" in _types(ws)
+    # The preamble bubble is finalized (chat_done) before the post-tool bubble.
+    assert _types(ws).count("chat_done") == 2
     assert "chat_message" not in _types(ws)
-    last = (await repo.list_messages("broken-code-1"))[-1]
-    assert (last.role, last.content) == ("assistant", "All good")
+    # Both the preamble and the final reply persist, in order.
+    assistant_msgs = [m for m in await repo.list_messages("broken-code-1") if m.role == "assistant"]
+    assert [m.content for m in assistant_msgs] == ["Let me check", "All good"]
 
 
-async def test_reset_without_prior_deltas_broadcasts_nothing():
-    """A tool iteration with no leaked preamble must not emit a reset chunk."""
-    llm = StreamingLLM([("reset",), ("delta", "Done")], "Done")
-    service, _, ws = _make_service(llm)
+async def test_blank_tool_preamble_persists_nothing():
+    """A tool iteration whose preamble is blank persists no extra message or bubble."""
+    llm = StreamingLLM([("preamble", "   "), ("delta", "Done")], "Done")
+    service, repo, ws = _make_service(llm)
     await _join_and_clear(service, ws, "manager-assistant-2")
 
     await service.on_chat_message(conv_id="manager-assistant-2", content="go")
 
     chunks = [m for m in ws.sent if m["type"] == "chat_chunk"]
     assert [(c["delta"], c["reset"]) for c in chunks] == [("Done", False)]
+    assert _types(ws).count("chat_done") == 1
+    assistant_msgs = [m for m in await repo.list_messages("manager-assistant-2") if m.role == "assistant"]
+    assert [m.content for m in assistant_msgs] == ["Done"]
 
 
 # ---------------------------------------------------------------------------
@@ -394,12 +401,13 @@ async def test_navigator_streams_response_message_only():
     assert (last.role, last.content) == ("assistant", raw)
 
 
-async def test_navigator_reset_restarts_json_extraction():
-    """A tool-iteration reset discards extracted preamble and the extractor state."""
+async def test_navigator_persists_tool_preamble_response_message_only():
+    """A navigator tool-iteration preamble (structured JSON) restarts the extractor
+    and persists only its response_message — not the JSON, and never its code."""
+    preamble = _json_reply("Running the tests now", "python", "leftover = 1")
     final = _json_reply("All tests pass", "python", "x = 1")
     llm = StreamingLLM(
-        [("delta", '{"response_message": "running the tests'), ("reset",)]
-        + _delta_script(final),
+        _delta_script(preamble) + [("preamble", preamble)] + _delta_script(final),
         final,
     )
     ex = _pair_exercise(mode="navigator", hidden_tests="assert True")
@@ -409,12 +417,19 @@ async def test_navigator_reset_restarts_json_extraction():
     await service.on_chat_message(conv_id="pair-nav-reset", content="go")
 
     chunks = [m for m in ws.sent if m["type"] == "chat_chunk"]
-    resets = [c for c in chunks if c["reset"]]
-    assert len(resets) == 1
-    after_reset = chunks[chunks.index(resets[0]) + 1:]
-    assert "".join(c["delta"] for c in after_reset) == "All tests pass"
-    assert "chat_done" in _types(ws)
+    # No reset chunk; the preamble's response_message streamed, then the final one.
+    assert not any(c["reset"] for c in chunks)
+    # Extractor restarted between segments: the two response_messages stream cleanly.
+    assert "".join(c["delta"] for c in chunks) == "Running the tests nowAll tests pass"
+    assert _types(ws).count("chat_done") == 2
     assert "chat_message" not in _types(ws)
+    assistant_msgs = [m for m in await repo.list_messages("pair-nav-reset") if m.role == "assistant"]
+    # Preamble persisted as plain response_message; final persisted as raw JSON.
+    assert assistant_msgs[0].content == "Running the tests now"
+    assert assistant_msgs[-1].content == final
+    # The preamble's code was not applied — only the final reply's code update.
+    code_updates = [m for m in ws.sent if m["type"] == "code_update"]
+    assert [c["content"] for c in code_updates] == ["x = 1"]
 
 
 async def test_mid_stream_failure_without_chunks_sends_no_chat_done():

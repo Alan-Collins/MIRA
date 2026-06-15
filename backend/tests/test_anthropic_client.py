@@ -81,14 +81,23 @@ async def test_complete_does_not_accept_prefill():
 # ---------------------------------------------------------------------------
 
 
-def _make_tool_use_response(tool_use_id: str, tool_name: str, tool_input: dict) -> MagicMock:
+def _make_tool_use_response(
+    tool_use_id: str, tool_name: str, tool_input: dict, text: str = ""
+) -> MagicMock:
     tool_block = MagicMock()
     tool_block.type = "tool_use"
     tool_block.id = tool_use_id
     tool_block.name = tool_name
     tool_block.input = tool_input
+    content = []
+    if text:
+        text_block = MagicMock()
+        text_block.type = "text"
+        text_block.text = text
+        content.append(text_block)
+    content.append(tool_block)
     response = MagicMock()
-    response.content = [tool_block]
+    response.content = content
     return response
 
 
@@ -342,13 +351,13 @@ class _FakeStreamManager:
 class _DeltaRecorder:
     def __init__(self) -> None:
         self.deltas: list[str] = []
-        self.resets = 0
+        self.preambles: list[str] = []
 
     async def on_delta(self, text: str) -> None:
         self.deltas.append(text)
 
-    async def on_reset(self) -> None:
-        self.resets += 1
+    async def on_preamble(self, text: str) -> None:
+        self.preambles.append(text)
 
 
 async def test_complete_streams_deltas_in_order(client):
@@ -426,10 +435,11 @@ async def test_complete_streaming_logs_and_reraises_mid_stream_api_error(client,
     assert any("Anthropic API request failed" in r.message for r in caplog.records)
 
 
-async def test_complete_with_tools_streams_only_final_iteration(client):
-    """Tool-iteration preamble is forwarded then reset; only the final reply survives."""
+async def test_complete_with_tools_hands_preamble_to_callback(client):
+    """A tool iteration's preamble is forwarded then handed to on_preamble; only the
+    final no-tool reply is returned (post-tool text in that iteration is suppressed)."""
     svc, mock_api = client
-    tool_final = _make_tool_use_response("tu-1", "run_hidden_tests", {})
+    tool_final = _make_tool_use_response("tu-1", "run_hidden_tests", {}, text="Let me check")
     tool_final.stop_reason = "tool_use"
     final = _make_mock_response("All done")
     final.stop_reason = "end_turn"
@@ -457,18 +467,19 @@ async def test_complete_with_tools_streams_only_final_iteration(client):
         tools=[{"name": "run_hidden_tests", "description": "runs", "input_schema": {}}],
         tool_executor=tool_executor,
         on_delta=rec.on_delta,
-        on_stream_reset=rec.on_reset,
+        on_preamble=rec.on_preamble,
     )
 
     assert result == "All done"
-    # Preamble forwarded, then reset once; text after the tool block never forwarded.
+    # Preamble forwarded; text after the tool block never forwarded.
     assert rec.deltas == ["Let me check", "All", " done"]
-    assert rec.resets == 1
+    # The preamble is handed to on_preamble for the caller to persist.
+    assert rec.preambles == ["Let me check"]
     tool_executor.assert_called_once()
     mock_api.messages.create.assert_not_called()
 
 
-async def test_complete_with_tools_no_reset_when_tool_iteration_has_no_text(client):
+async def test_complete_with_tools_no_preamble_when_tool_iteration_has_no_text(client):
     svc, mock_api = client
     tool_final = _make_tool_use_response("tu-1", "run_hidden_tests", {})
     tool_final.stop_reason = "tool_use"
@@ -488,12 +499,12 @@ async def test_complete_with_tools_no_reset_when_tool_iteration_has_no_text(clie
         tools=[{"name": "run_hidden_tests", "description": "runs", "input_schema": {}}],
         tool_executor=AsyncMock(return_value="ok"),
         on_delta=rec.on_delta,
-        on_stream_reset=rec.on_reset,
+        on_preamble=rec.on_preamble,
     )
 
     assert result == "Done"
     assert rec.deltas == ["Done"]
-    assert rec.resets == 0
+    assert rec.preambles == []
 
 
 async def test_complete_with_tools_streaming_raises_max_tokens_on_final(client):

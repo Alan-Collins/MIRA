@@ -41,6 +41,22 @@ async def notify_too_long(svc: "ChatService", conv_id: str, stream: ReplyStream)
     await svc._broadcast(conv_id, SystemMessage(content=_TOO_LONG_NOTICE))
 
 
+async def persist_preamble(
+    svc: "ChatService", conv_id: str, stream: ReplyStream, text: str
+) -> None:
+    """Finalize and persist a tool-use preamble as its own assistant message.
+
+    Called when a tool-using persona streamed text ("Let me run the tests…")
+    before making a tool call: keep that bubble on screen (``commit_segment``)
+    and persist it so the user sees what the AI said. Blank preambles are
+    ignored. The post-tool reply streams into a fresh bubble afterwards.
+    """
+    if not text.strip():
+        return
+    await stream.commit_segment()
+    await svc._repo.append_message(conv_id, "assistant", text)
+
+
 async def finalize_reply(
     svc: "ChatService", conv_id: str, stream: ReplyStream, reply: str, sender: str
 ) -> Message:

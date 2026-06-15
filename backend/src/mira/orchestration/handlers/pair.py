@@ -3,6 +3,8 @@ navigator max-tokens truncation retry)."""
 
 from __future__ import annotations
 
+import json
+
 from ...llm.anthropic_client import MaxTokensExceededError
 from ...personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
 from ...personas.pair_coder import build_pair_coder_persona
@@ -10,7 +12,7 @@ from ...ws.protocol import SystemMessage
 from ..prompt_context import criteria_block, manager_prompt_block
 from ..streaming import JsonReplyStream, ReplyStream
 from ..tools.pair import RUN_HIDDEN_TESTS_TOOL
-from .base import DispatchContext, PersonaHandler
+from .base import DispatchContext, PersonaHandler, persist_preamble
 
 
 class PairCoderHandler(PersonaHandler):
@@ -49,6 +51,24 @@ class PairCoderHandler(PersonaHandler):
         json_stream = JsonReplyStream(stream) if mode == "navigator" else None
         on_delta = json_stream.on_delta if json_stream else stream.on_delta
         on_reset = json_stream.on_reset if json_stream else stream.on_reset
+
+        async def on_preamble(raw_preamble: str) -> None:
+            # A tool-use preamble: finalize and persist it as its own message so
+            # the user sees what the coach said before running the tool. For
+            # navigator (JSON) mode persist only the response_message — never the
+            # code, which applies on the final reply via _handle_pair_reply.
+            if json_stream is not None:
+                try:
+                    parsed = json.loads(raw_preamble)
+                    text = str(parsed.get("response_message") or "").strip()
+                except (json.JSONDecodeError, TypeError):
+                    text = raw_preamble.strip()
+                await json_stream.commit_segment()
+                if text:
+                    await svc._repo.append_message(conv_id, "assistant", text)
+            else:
+                await persist_preamble(svc, conv_id, stream, raw_preamble)
+
         try:
             raw = await svc._call_pair_llm(
                 system=system,
@@ -58,7 +78,7 @@ class PairCoderHandler(PersonaHandler):
                 user_id=user_id,
                 output_config=pair_output_config,
                 on_delta=on_delta,
-                on_stream_reset=on_reset,
+                on_preamble=on_preamble,
             )
         except MaxTokensExceededError as exc:
             if mode != "navigator":
@@ -86,7 +106,7 @@ class PairCoderHandler(PersonaHandler):
                     user_id=user_id,
                     output_config=pair_output_config,
                     on_delta=on_delta,
-                    on_stream_reset=on_reset,
+                    on_preamble=on_preamble,
                 )
             except MaxTokensExceededError:
                 await stream.end()

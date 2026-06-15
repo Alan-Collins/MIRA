@@ -6,7 +6,13 @@ from __future__ import annotations
 from ...llm.anthropic_client import MaxTokensExceededError
 from ..streaming import ReplyStream
 from ..tools.pair import RUN_HIDDEN_TESTS_TOOL, UNLOCK_EDITOR_TOOL
-from .base import DispatchContext, PersonaHandler, finalize_reply, notify_too_long
+from .base import (
+    DispatchContext,
+    PersonaHandler,
+    finalize_reply,
+    notify_too_long,
+    persist_preamble,
+)
 
 BROKEN_CODE_TOOLS = [RUN_HIDDEN_TESTS_TOOL, UNLOCK_EDITOR_TOOL]
 
@@ -37,7 +43,7 @@ class BrokenCodeHandler(PersonaHandler):
                     user_id=user_id,
                     label="broken_code",
                     on_delta=stream.on_delta,
-                    on_stream_reset=stream.on_reset,
+                    on_preamble=lambda text: persist_preamble(svc, conv_id, stream, text),
                 )
             else:
                 reply = await svc._llm.complete(

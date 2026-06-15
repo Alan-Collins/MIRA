@@ -5,7 +5,13 @@ from __future__ import annotations
 from ...llm.anthropic_client import MaxTokensExceededError
 from ..streaming import ReplyStream
 from ..tools.manager import MANAGER_ASSISTANT_TOOLS, ManagerToolExecutor
-from .base import DispatchContext, PersonaHandler, finalize_reply, notify_too_long
+from .base import (
+    DispatchContext,
+    PersonaHandler,
+    finalize_reply,
+    notify_too_long,
+    persist_preamble,
+)
 
 
 class ManagerAssistantHandler(PersonaHandler):
@@ -38,7 +44,7 @@ class ManagerAssistantHandler(PersonaHandler):
                 user_id=user_id,
                 label="manager_assistant",
                 on_delta=stream.on_delta,
-                on_stream_reset=stream.on_reset,
+                on_preamble=lambda text: persist_preamble(svc, conv_id, stream, text),
             )
         except MaxTokensExceededError:
             await notify_too_long(svc, conv_id, stream)

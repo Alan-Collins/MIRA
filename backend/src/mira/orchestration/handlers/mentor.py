@@ -23,7 +23,13 @@ from ..tools.mentor import (
     MentorStandaloneToolExecutor,
     mentor_student_name_block,
 )
-from .base import DispatchContext, PersonaHandler, finalize_reply, notify_too_long
+from .base import (
+    DispatchContext,
+    PersonaHandler,
+    finalize_reply,
+    notify_too_long,
+    persist_preamble,
+)
 
 if TYPE_CHECKING:
     from ..chat_service import ChatService
@@ -110,7 +116,7 @@ class MentorPopupHandler(PersonaHandler):
                 user_id=user_id,
                 label="mentor",
                 on_delta=stream.on_delta,
-                on_stream_reset=stream.on_reset,
+                on_preamble=lambda text: persist_preamble(svc, conv_id, stream, text),
             )
         except MaxTokensExceededError:
             await notify_too_long(svc, conv_id, stream)
@@ -181,7 +187,7 @@ class MentorStandaloneHandler(PersonaHandler):
                 user_id=user_id,
                 label="mentor_standalone",
                 on_delta=stream.on_delta,
-                on_stream_reset=stream.on_reset,
+                on_preamble=lambda text: persist_preamble(svc, conv_id, stream, text),
             )
         except MaxTokensExceededError:
             await notify_too_long(svc, conv_id, stream)

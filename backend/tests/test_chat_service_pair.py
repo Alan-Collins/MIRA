@@ -504,6 +504,41 @@ async def test_hidden_test_tool_uses_current_code_snapshot_over_starter_code():
     assert "return 0" not in script
 
 
+async def test_code_change_message_persists_snapshot_for_hidden_tests():
+    """A [CODE CHANGE] chat message persists the edited code as the snapshot, so a
+    subsequent run_hidden_tests runs against it — without re-running the code."""
+    ex = _make_exercise(
+        mode="driver",
+        starter_code="def add(a, b):\n    return 0",
+        hidden_tests="assert add(1, 2) == 3",
+    )
+    service, ws, runner, _evidence_repo, _llm = _make_tool_service(
+        ex,
+        runner_result=RunResult(stdout="", stderr="", exit_code=0),
+    )
+    await service.on_join(conv_id="pair-codechange", is_popup=False, parent_conv_id=None, user=UserRef(id=1, username="alice"), ws=ws, exercise_id=1)
+    ws.sent.clear()
+    service._conns.register("pair-codechange", ws)
+
+    await service.on_chat_message(
+        conv_id="pair-codechange",
+        content="[CODE CHANGE]\nI fixed it\n\n```python\ndef add(a, b):\n    return a + b\n```",
+        user=UserRef(id=1, username="alice"),
+    )
+
+    # Snapshot now reflects the edited code.
+    assert await service._repo.get_code_snapshot("pair-codechange") == (
+        "python",
+        "def add(a, b):\n    return a + b",
+    )
+    # The hidden-test run used the edited code, not the stale starter code.
+    script = runner.calls[0][0]
+    assert "return a + b" in script
+    assert "return 0" not in script
+    # The chat-borne edit must not re-run the solution (no CodeUpdate broadcast).
+    assert [m for m in ws.sent if m.get("type") == "code_update"] == []
+
+
 async def test_hidden_test_tool_runs_privately_and_persists_failure():
     ex = _make_exercise(
         mode="driver",

@@ -202,16 +202,14 @@ class AnthropicClient:
         *,
         params: dict,
         on_delta: Callable[[str], Awaitable[None]],
-        on_stream_reset: Callable[[], Awaitable[None]] | None = None,
     ) -> object:
         """Stream one message, forwarding text deltas, and return the final message.
 
-        Deltas are forwarded optimistically. If a ``tool_use`` block starts,
-        the message is an internal tool iteration: ``on_stream_reset`` is
-        invoked (once) when preamble deltas were already forwarded, and no
-        further deltas are forwarded for this message.
+        Deltas are forwarded optimistically until a ``tool_use`` block starts —
+        from then on the message is an internal tool iteration and no further
+        deltas are forwarded. Any preamble forwarded before the tool block is
+        left intact for the caller to finalize via ``on_preamble``.
         """
-        forwarded = False
         tool_seen = False
         async with self._client.messages.stream(**params) as stream:
             async for event in stream:
@@ -219,15 +217,12 @@ class AnthropicClient:
                 if etype == "content_block_start" and getattr(
                     event.content_block, "type", None
                 ) == "tool_use":
-                    if not tool_seen and forwarded and on_stream_reset is not None:
-                        await on_stream_reset()
                     tool_seen = True
                 elif (
                     etype == "content_block_delta"
                     and getattr(event.delta, "type", None) == "text_delta"
                     and not tool_seen
                 ):
-                    forwarded = True
                     await on_delta(event.delta.text)
             return await stream.get_final_message()
 
@@ -309,14 +304,15 @@ class AnthropicClient:
         user_id: int | None = None,
         label: str = "",
         on_delta: Callable[[str], Awaitable[None]] | None = None,
-        on_stream_reset: Callable[[], Awaitable[None]] | None = None,
+        on_preamble: Callable[[str], Awaitable[None]] | None = None,
     ) -> str:
         """Complete with tool use support, executing tools until a final text response.
 
         With ``on_delta``, each iteration streams its text deltas through the
-        callback; when an iteration turns out to request tools, already-forwarded
-        preamble triggers ``on_stream_reset`` so the caller can discard it —
-        only the final no-tool-use iteration's text survives.
+        callback. When an iteration turns out to request tools, its already-
+        forwarded preamble text is handed to ``on_preamble`` so the caller can
+        finalize and persist it as its own message; the loop then continues and
+        returns only the final no-tool-use iteration's text.
         """
         max_iterations = await self._get_config_int(
             "tool_use_loop_cap", MAX_TOOL_ITERATIONS_DEFAULT
@@ -356,7 +352,6 @@ class AnthropicClient:
                     response = await self._stream_message(
                         params=params,
                         on_delta=on_delta,
-                        on_stream_reset=on_stream_reset,
                     )
             except APIError as exc:
                 self._log_api_error(
@@ -389,6 +384,8 @@ class AnthropicClient:
             last_text = "".join(
                 b.text for b in response.content if getattr(b, "type", None) == "text"
             )
+            if last_text and on_preamble is not None:
+                await on_preamble(last_text)
 
             tool_results = []
             for block in tool_use_blocks:

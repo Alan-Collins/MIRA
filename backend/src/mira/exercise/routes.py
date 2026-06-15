@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import asyncio
 from datetime import datetime, timezone
 from typing import Annotated, Literal
@@ -14,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
+from ..code_change import split_code_change
 from ..course.visibility import is_window_visible
 from ..learning.debrief_service import ExerciseDebrief, build_exercise_debrief
 from ..storage.course_repository import CourseRepository
@@ -1226,24 +1226,12 @@ async def create_issue_report(
     return _issue_report_payload(report)
 
 
-_TERMINAL_OUTPUT_RE = re.compile(r"\[TERMINAL OUTPUT\]\n```\n.*?```\n\n?", re.DOTALL)
-_CODE_FENCE_RE = re.compile(r"```([\w+-]+)\n(.*?)```", re.DOTALL)
-
-
 def _fenced(language: str, content: str) -> str:
     return f"```{language}\n{content.rstrip()}\n```"
 
 
 def _user_message_parts(content: str) -> tuple[str, tuple[str, str] | None]:
-    stripped = _TERMINAL_OUTPUT_RE.sub("", content).strip()
-    if not stripped.startswith("[CODE CHANGE]\n"):
-        return stripped, None
-    body = stripped[len("[CODE CHANGE]\n"):]
-    match = _CODE_FENCE_RE.search(body)
-    if match is None:
-        return body.strip(), None
-    text = body[:match.start()].strip()
-    return text, (match.group(1), match.group(2).strip("\n"))
+    return split_code_change(content)
 
 
 def _assistant_message_parts(content: str) -> tuple[str, tuple[str, str] | None]:

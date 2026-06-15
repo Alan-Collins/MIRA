@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 from pydantic import BaseModel
 
 from ..auth.models import UserRef
+from ..code_change import extract_code_change
 from ..execution.base import CodeRunner
 from ..execution.types import is_setup_failure, strip_setup_marker
 from ..tasks import spawn
@@ -367,6 +368,15 @@ class ChatService:
         user_id = user.id if user is not None else None
         kind = kind_for_conv_id(conv_id)
         await self._repo.append_message(conv_id, "user", content)
+        # A [CODE CHANGE] message rides the student's edited code along with the
+        # chat turn. Persist it as the current snapshot so tools like
+        # run_hidden_tests test what the student is editing — but do not re-run
+        # the code (the editor already holds it client-side).
+        edited = extract_code_change(content)
+        if edited is not None:
+            language, code = edited
+            self._code_state[conv_id] = (language, code)
+            await self._repo.save_code_snapshot(conv_id, language, code)
         await self._record_progress(conv_id, user_id, "in_progress")
         history = [
             {"role": m.role, "content": m.content}
@@ -401,7 +411,7 @@ class ChatService:
         user_id: int | None,
         output_config: dict | None,
         on_delta=None,
-        on_stream_reset=None,
+        on_preamble=None,
     ) -> str:
         """One pair-coder LLM call, with the hidden-test tool when the exercise has one."""
         model = await self._model_for("pair_coder_model")
@@ -419,7 +429,7 @@ class ChatService:
                 user_id=user_id,
                 label="pair_coder",
                 on_delta=on_delta,
-                on_stream_reset=on_stream_reset,
+                on_preamble=on_preamble,
             )
         return await self._llm.complete(
             system=system,

@@ -90,8 +90,10 @@ export interface ServerChatMessage {
  * (e.g. auto-greetings).
  *
  * `reset: true` means "discard the accumulated text and start over": the
- * text streamed so far belonged to an internal tool-use iteration and is not
- * part of the final reply.
+ * attempt streamed so far is being thrown away (e.g. a truncated navigator
+ * reply that will be retried). Tool-use preambles are NOT discarded — they are
+ * finalized with `chat_done` and kept as their own message; the post-tool
+ * reply then streams into a fresh bubble.
  */
 export interface ChatChunk {
   type: 'chat_chunk';

@@ -21,7 +21,8 @@ Broadcast = Callable[[str, BaseModel], Awaitable[None]]
 class ReplyStream:
     """Broadcast-side state for one streamed assistant reply.
 
-    Bridges AnthropicClient's on_delta/on_stream_reset callbacks to the
+    Bridges AnthropicClient's on_delta callback (plus ``commit_segment`` for
+    tool-use preambles and ``on_reset`` for discarded attempts) to the
     ChatChunk/ChatDone wire contract (see ws/protocol.py). ``end()`` reports
     whether chunks were actually broadcast so callers can fall back to the
     legacy ServerChatMessage when nothing streamed.
@@ -47,6 +48,25 @@ class ReplyStream:
         await self._broadcast(
             self._conv_id,
             ChatChunk(conv_id=self._conv_id, sender=self._sender, delta="", reset=True),
+        )
+
+    async def commit_segment(self, ts: str | None = None) -> None:
+        """Finalize the current bubble (ChatDone) so it stays visible.
+
+        Unlike :meth:`on_reset` (which discards the bubble), this keeps the
+        streamed preamble on screen; the next delta opens a fresh bubble. Used
+        when a tool-use iteration's preamble should be persisted as its own
+        message rather than thrown away.
+        """
+        if not self.open:
+            return
+        self.open = False
+        await self._broadcast(
+            self._conv_id,
+            ChatDone(
+                conv_id=self._conv_id,
+                ts=ts or datetime.now(timezone.utc).isoformat(),
+            ),
         )
 
     async def end(self, ts: str | None = None) -> bool:
@@ -85,3 +105,7 @@ class JsonReplyStream:
     async def on_reset(self) -> None:
         self._extractor = ResponseMessageExtractor()
         await self._stream.on_reset()
+
+    async def commit_segment(self, ts: str | None = None) -> None:
+        await self._stream.commit_segment(ts=ts)
+        self._extractor = ResponseMessageExtractor()

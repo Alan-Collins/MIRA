@@ -116,8 +116,10 @@ class ChatChunk(BaseModel):
     reconnects, and non-streamed replies (e.g. auto-greetings).
 
     ``reset=True`` means "discard the accumulated text and start over": the
-    reply turned out to be an internal tool-use iteration whose preamble text
-    must not surface as part of the final reply.
+    attempt streamed so far is being thrown away (e.g. a truncated navigator
+    reply that will be retried). Tool-use preambles are NOT discarded — they are
+    finalized with ``chat_done`` and kept as their own message; the post-tool
+    reply then streams into a fresh bubble.
     """
 
     type: Literal["chat_chunk"] = "chat_chunk"
