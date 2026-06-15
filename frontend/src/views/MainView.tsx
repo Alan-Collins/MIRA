@@ -7,6 +7,7 @@ import { freshConvId, getOrCreateMentorConvIdForParent } from '../lib/convId';
 import { getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
+import { HelpButton } from '../components/HelpButton';
 import { NavigatorCodePanel } from '../components/code/NavigatorCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
@@ -279,6 +280,7 @@ export function MainView({ routeState }: Props) {
           >Start Again</button>
         </Tooltip>
         <div style={{ flex: 1 }} />
+        <HelpButton topicId="ta-office-hours" />
       </TopBar>
       <div className="main" ref={containerRef}>
         <div className="left-col" style={{ width: `${leftPct}%` }}>

@@ -3,6 +3,7 @@ import { CardMenu, type CardMenuItem } from '../components/CardMenu';
 import { getToken } from '../lib/auth';
 import { freshConvIdForPersona, getOrCreateConvIdForPersona, peekConvIdForPersona } from '../lib/convId';
 import { navigate } from '../lib/navigate';
+import { HelpButton } from '../components/HelpButton';
 import '../styles/persona-select.css';
 
 type TopicState = { topic_uid: string; status: 'not_started' | 'in_progress' | 'finished' };
@@ -193,6 +194,8 @@ export function PersonaSelectView({ exercise }: Props) {
           Back
         </button>
         <h2>{exercise.title}</h2>
+        <div style={{ flex: 1 }} />
+        <HelpButton topicId="exercise-library" />
       </header>
       <main className="persona-select-view__main">
         {shareNotice && (

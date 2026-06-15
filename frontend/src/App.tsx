@@ -19,6 +19,7 @@ import { SystemConfigView } from './views/SystemConfigView';
 import { ExerciseListView } from './views/ExerciseListView';
 import { PersonaSelectView } from './views/PersonaSelectView';
 import { IssueReportsView } from './views/IssueReportsView';
+import { HelpView } from './views/HelpView';
 
 // ReportingView pulls in Recharts (~140 KB gzipped). It's a manager-only page,
 // so we lazy-load it to keep the student / login bundle small.
@@ -84,6 +85,10 @@ export default function App() {
     case 'mentor-standalone': {
       const s = routeState as { convId?: string } | undefined;
       return <MentorStandaloneView initialConvId={s?.convId} />;
+    }
+    case 'help': {
+      const s = routeState as { section?: string } | undefined;
+      return <HelpView section={s?.section} />;
     }
     case 'instructor-assistant': return <InstructorAssistantView />;
     case 'system-config': return <SystemConfigView />;

@@ -7,6 +7,7 @@ import { freshConvId, getOrCreateMentorConvIdForParent } from '../lib/convId';
 import { getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
+import { HelpButton } from '../components/HelpButton';
 import { EditableCodePanel } from '../components/code/EditableCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
@@ -412,6 +413,7 @@ export function BrokenCodeView({ routeState }: Props) {
           <button className="btn-primary" onClick={handleRunCode}>Run</button>
         )}
         <div style={{ flex: 1 }} />
+        <HelpButton topicId="broken-code" />
       </TopBar>
       <div className="main" ref={containerRef}>
         <div className="left-col" style={{ width: `${leftPct}%` }}>

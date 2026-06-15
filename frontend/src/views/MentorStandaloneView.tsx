@@ -8,6 +8,7 @@ import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { Tooltip } from '../components/Tooltip';
+import { HelpButton } from '../components/HelpButton';
 import { ConversationSidebar } from '../components/mentor/ConversationSidebar';
 import type { ConversationMeta } from '../components/mentor/ConversationSidebar';
 
@@ -263,6 +264,8 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
     <div className="mentor-standalone-view">
       <TopBar logoLabel="MIRA Mentor" status={status}>
         <button className="btn-secondary" onClick={handleHome}>Home</button>
+        <div style={{ flex: 1 }} />
+        <HelpButton topicId="mentor-chat" />
       </TopBar>
       {deleteTarget && (
         <div className="modal-overlay">

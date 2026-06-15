@@ -44,6 +44,29 @@ describe('UserHomeView — Settings card', () => {
   });
 });
 
+describe('UserHomeView — Help card', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('renders a Help & Guides card', async () => {
+    mockFetch.mockReturnValue(new Promise(() => {}));
+    await renderView();
+    expect(screen.getByText(/help & guides/i)).toBeInTheDocument();
+  });
+
+  it('navigates to the help route when the Help card is clicked', async () => {
+    mockFetch.mockReturnValue(new Promise(() => {}));
+    await renderView();
+
+    const helpCard = screen.getByText(/help & guides/i).closest('[role="button"]');
+    await userEvent.click(helpCard!);
+
+    expect(mockNavigate).toHaveBeenCalledWith('help');
+  });
+});
+
 describe('UserHomeView — card navigation', () => {
   beforeEach(() => {
     mockFetch.mockReset();

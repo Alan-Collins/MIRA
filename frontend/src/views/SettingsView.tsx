@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { getToken, getUserRole, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { THEMES, type ThemeId, getSavedTheme, applyTheme } from '../lib/theme';
+import { HelpButton } from '../components/HelpButton';
 
 type Category = 'account' | 'appearance' | 'data';
 
@@ -391,6 +392,8 @@ export function SettingsView() {
       <header>
         <button className="btn-secondary" onClick={handleBack}>← Back</button>
         <h1>Settings</h1>
+        <div style={{ flex: 1 }} />
+        <HelpButton topicId="settings-and-data" />
       </header>
       <div className="settings-layout">
         <nav className="settings-sidebar">

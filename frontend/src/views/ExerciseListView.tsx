@@ -3,6 +3,7 @@ import { CardMenu, type CardMenuItem } from '../components/CardMenu';
 import { getToken } from '../lib/auth';
 import { freshConvIdForPair, getOrCreateConvId, getOrCreateConvIdForPair, peekConvIdForPair } from '../lib/convId';
 import { navigate } from '../lib/navigate';
+import { HelpButton } from '../components/HelpButton';
 import '../styles/exercise-list.css';
 
 type Exercise = {
@@ -504,6 +505,8 @@ export function ExerciseListView({ kind }: Props) {
           Back
         </button>
         <h2>{label}</h2>
+        <div style={{ flex: 1 }} />
+        <HelpButton topicId="exercise-library" />
       </header>
       <main className="exercise-list-view__main">
         {shareNotice && (

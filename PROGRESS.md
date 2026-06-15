@@ -1,5 +1,32 @@
 # Progress
 
+## Student-facing help system (2026-06-15) ✅
+
+Added an in-app help system for students. Two access points, one shared content source.
+
+- **Content registry** — [frontend/src/help/registry.ts](frontend/src/help/registry.ts) plus
+  12 Markdown topics in `frontend/src/help/content/*.md`, imported via Vite `?raw`. Grouped into
+  *Getting Started*, *Using Exercises*, *The Learning Tools*, and *Reference*. Covers: what MIRA
+  is and how to approach it; how transcripts build the learning profile (and how to interact to
+  improve it — articulate reasoning, demonstrate independently, popup help caps at *partial*);
+  per-tool guides with role/side-effect clarifications (Run does not send to the partner; the
+  Broken Code diagnosis gate; Report notifies the instructor); a persona/tool reference; settings
+  & data; best practices; and an anticipatory FAQ.
+- **Dedicated page** — [HelpView.tsx](frontend/src/views/HelpView.tsx) on a new `'help'` route
+  (settings-style left nav grouped by topic group; renders Markdown via existing `renderMarkdown`).
+  Reached from a new "Help & Guides" card on [UserHomeView](frontend/src/views/UserHomeView.tsx).
+- **Per-interface modal** — [HelpButton.tsx](frontend/src/components/HelpButton.tsx) ("?" button)
+  opens [HelpModal.tsx](frontend/src/components/HelpModal.tsx) showing that interface's topic, with
+  an "Open full help" deep-link. Wired into MainView (ta-office-hours), PairCodingView (pair-coding),
+  BrokenCodeView (broken-code), ExerciseListView + PersonaSelectView (exercise-library),
+  MentorStandaloneView (mentor-chat), and SettingsView (settings-and-data).
+- **Styles** — [styles/help.css](frontend/src/styles/help.css), imported in `index.css`.
+
+**Tests:** registry guard (wired topic ids exist, bodies non-empty, group order), HelpModal,
+HelpButton, HelpView (deep-link + nav switching), and a UserHomeView Help-card test.
+`cd frontend && npm test` → 781 passed (51 files). `tsc -b` clean.
+**Manual UI:** not run in this session.
+
 ## Mentor-standalone: three testing-feedback fixes (2026-06-15) ✅
 
 Three issues found while testing the standalone mentor, fixed in the backend:

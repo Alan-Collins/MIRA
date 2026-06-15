@@ -104,6 +104,15 @@ export function UserHomeView() {
             <h3>Settings</h3>
             <p>Manage your account and preferences.</p>
           </div>
+
+          <div
+            className="card card--active"
+            role="button"
+            onClick={() => navigate('help')}
+          >
+            <h3>Help &amp; Guides</h3>
+            <p>Learn what MIRA is, how each tool works, and how to get the most out of it.</p>
+          </div>
         </div>
       </main>
     </div>
