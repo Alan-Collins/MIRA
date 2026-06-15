@@ -29,6 +29,7 @@ from .base import (
     finalize_reply,
     notify_too_long,
     persist_preamble,
+    persist_tool_cycle,
 )
 
 if TYPE_CHECKING:
@@ -75,6 +76,43 @@ async def build_mentor_context_parts(
     return parts
 
 
+async def _resolve_course_run_slugs(svc: "ChatService", user_id: int | None) -> list[str]:
+    """The student's course-run slug(s), derived from their learning evidence.
+
+    Empty when no learning-state service is wired or the student has no evidence
+    yet. Errors are swallowed so a lookup hiccup never blocks the turn.
+    """
+    if not user_id or svc._learning_state_service is None:
+        return []
+    try:
+        return await svc._learning_state_service.student_course_run_slugs(
+            user_id=str(user_id)
+        )
+    except Exception as exc:
+        logger.error("Failed to resolve course-run slugs: %s", exc)
+        return []
+
+
+def _course_context_block(slugs: list[str]) -> str:
+    """The <course_context> part naming the slug(s) the course tools expect."""
+    if not slugs:
+        return ""
+    if len(slugs) == 1:
+        body = (
+            f"The student's course run slug is `{slugs[0]}`. Pass it as "
+            "`course_run_slug` to the course-lookup tools — do not ask the student "
+            "for it."
+        )
+    else:
+        listed = ", ".join(f"`{s}`" for s in slugs)
+        body = (
+            f"The student is enrolled in these course runs (by slug): {listed}. "
+            "Pass the relevant one as `course_run_slug` to the course-lookup tools "
+            "— do not ask the student for it."
+        )
+    return "<course_context>\n" + body + "\n</course_context>"
+
+
 class MentorPopupHandler(PersonaHandler):
     def tool_schemas(self) -> list[dict]:
         return MENTOR_POPUP_TOOLS
@@ -117,6 +155,7 @@ class MentorPopupHandler(PersonaHandler):
                 label="mentor",
                 on_delta=stream.on_delta,
                 on_preamble=lambda text: persist_preamble(svc, conv_id, stream, text),
+                on_tool_cycle=lambda tu, tr: persist_tool_cycle(svc, conv_id, tu, tr),
             )
         except MaxTokensExceededError:
             await notify_too_long(svc, conv_id, stream)
@@ -154,6 +193,14 @@ class MentorStandaloneHandler(PersonaHandler):
         context_parts = await build_mentor_context_parts(
             svc, user_id, brief_error_label="Failed to build mentor learning brief"
         )
+        # The standalone session has no exercise binding, so resolve the student's
+        # course run(s) from their learning evidence and surface the slug. Without
+        # this the mentor has to guess the slug its course tools require (and fails).
+        course_slugs = await _resolve_course_run_slugs(svc, user_id)
+        default_course_run_slug = course_slugs[0] if len(course_slugs) == 1 else None
+        course_block = _course_context_block(course_slugs)
+        if course_block:
+            context_parts.append(course_block)
         history = with_session_context(history, context_parts)
 
         standalone_tools = MentorStandaloneToolExecutor(
@@ -174,6 +221,7 @@ class MentorStandaloneHandler(PersonaHandler):
                 {conv_id: name}
             ),
             runner=svc._runner,
+            default_course_run_slug=default_course_run_slug,
         )
 
         stream = ReplyStream(svc._broadcast, conv_id, "Mentor")
@@ -188,6 +236,7 @@ class MentorStandaloneHandler(PersonaHandler):
                 label="mentor_standalone",
                 on_delta=stream.on_delta,
                 on_preamble=lambda text: persist_preamble(svc, conv_id, stream, text),
+                on_tool_cycle=lambda tu, tr: persist_tool_cycle(svc, conv_id, tu, tr),
             )
         except MaxTokensExceededError:
             await notify_too_long(svc, conv_id, stream)
@@ -196,9 +245,15 @@ class MentorStandaloneHandler(PersonaHandler):
             await stream.end()
             raise
         await finalize_reply(svc, conv_id, stream, reply, "Mentor")
-        # Fire auto-title after the very first exchange (1 user + 1 assistant message).
+        # Fire auto-title after the very first exchange. Count visible, non-tool
+        # user turns so tool_use/tool_result plumbing rows (hidden, content_json)
+        # and preamble messages from this turn don't throw off the gate.
         all_messages = await svc._repo.list_messages(conv_id)
-        if len(all_messages) == 2:
+        visible_user_turns = [
+            m for m in all_messages
+            if m.role == "user" and not m.hidden and m.content_json is None
+        ]
+        if len(visible_user_turns) == 1:
             spawn(
                 svc._generate_auto_title(
                     conv_id, all_messages, user_id=user_id

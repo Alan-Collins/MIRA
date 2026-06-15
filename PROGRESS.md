@@ -1,5 +1,39 @@
 # Progress
 
+## Mentor-standalone: three testing-feedback fixes (2026-06-15) ✅
+
+Three issues found while testing the standalone mentor, fixed in the backend:
+
+1. **Pipelines now run only on session end (Issue 1).** Removed the per-turn
+   `maybe_run_pipeline` spawn in `ChatService.on_chat_message`
+   ([chat_service.py](backend/src/mira/orchestration/chat_service.py)). The three pipelines
+   (`learning_evidence_extraction`, `manager_analytics`, `manager_profile`) were re-firing every
+   ~2 turns; they now run only on `end_session` / last-socket disconnect / `archive_session` /
+   `chat_cleared` (all pre-existing triggers, watermark + in-flight lock unchanged). Safe for all
+   kinds: the popup mentor reads the live transcript directly, not the pipeline's cross-session
+   learning brief.
+
+2. **Full-conversation prompt caching, incl. tool turns (Issue 2).** Tool turns used to be
+   discarded after each turn and the lone top-level `cache_control` anchored on the volatile final
+   turn, so every tool use rebuilt the whole prompt. Now: tool exchanges persist as hidden
+   `content_json` rows (new column + migration; `on_tool_cycle` → `persist_tool_cycle`) and replay
+   via `_history_entry`; `cache=True` places explicit breakpoints on the `system` prefix and the
+   second-to-last message (`_system_with_cache` / `_messages_with_cache`). Tool-plumbing rows are
+   excluded from `min_turns`, the mentor auto-title gate, and the auto-title transcript (the
+   summary/transcript builders already filter `hidden`).
+
+3. **Standalone mentor resolves the course slug (Issue 3).** The session has no course binding and
+   the prompt never stated the `course_run_slug` the course tools require, so the mentor guessed
+   and failed. Added `LearningStateService.student_course_run_slugs` (derived from evidence), an
+   injected `<course_context>` block, a `default_course_run_slug` on
+   `MentorStandaloneToolExecutor` (used when the model omits the slug), and prompt guidance to use
+   the injected slug and never ask the student.
+
+**Tests:** backend `uv run pytest` — 1233 passed. Added/updated coverage for the cache helpers +
+`on_tool_cycle`, structured tool-turn persist/replay round-trip, the slug resolver + injection +
+tool default, and the end-only pipeline trigger. Migration verified non-destructive against the
+existing `backend/mira.sqlite`.
+
 ## Broken-code exercise: four testing-feedback fixes (2026-06-14) ✅
 
 Four issues found while testing the new `broken_code` exercise type, fixed across both

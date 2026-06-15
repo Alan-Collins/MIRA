@@ -235,12 +235,12 @@ async def test_in_flight_lock_prevents_concurrent_runs(
 # ---------------------------------------------------------------------------
 
 
-async def test_on_chat_message_schedules_summarisation_when_summarizer_present(
+async def test_on_chat_message_does_not_schedule_summarisation_mid_session(
     repo: SqliteRepository,
 ) -> None:
-    """After a user turn, on_chat_message should fire maybe_run_pipeline as a
-    background task so periodic summarisation tracks the live conversation
-    (subject to the watermark + threshold gate inside maybe_run_pipeline)."""
+    """A live chat turn must NOT fire the pipeline: summarisation now runs only on
+    session end (end_session / disconnect / archive), so mid-session turns leave
+    maybe_run_pipeline untouched no matter how many messages have accumulated."""
     import asyncio
 
     await repo.ensure_session("office_hours-a", kind="student", user_id=1)
@@ -252,32 +252,23 @@ async def test_on_chat_message_schedules_summarisation_when_summarizer_present(
 
     fire_calls: list[dict[str, Any]] = []
 
-    real_maybe_run_pipeline = service.maybe_run_pipeline
-
     async def recording_maybe_run_pipeline(
         conv_id: str,
         user_id: int | None,
         s: Any,
     ) -> None:
-        fire_calls.append({
-            "conv_id": conv_id,
-            "user_id": user_id,
-            "summarizer_is_service_summarizer": s is service._summarizer,
-        })
-        await real_maybe_run_pipeline(conv_id, user_id, s)
+        fire_calls.append({"conv_id": conv_id, "user_id": user_id})
 
     service.maybe_run_pipeline = recording_maybe_run_pipeline  # type: ignore[assignment]
 
-    await service.on_chat_message(
-        conv_id="office_hours-a", content="hi", user=UserRef(id=1, username="alice")
-    )
-    # Yield so the background task can run.
+    for _ in range(4):
+        await service.on_chat_message(
+            conv_id="office_hours-a", content="hi", user=UserRef(id=1, username="alice")
+        )
+    # Yield in case a stray background task was scheduled.
     await asyncio.sleep(0.05)
 
-    assert len(fire_calls) == 1
-    assert fire_calls[0]["conv_id"] == "office_hours-a"
-    assert fire_calls[0]["user_id"] == 1
-    assert fire_calls[0]["summarizer_is_service_summarizer"] is True
+    assert fire_calls == []
 
 
 async def test_on_chat_message_does_not_fire_when_summarizer_unset(

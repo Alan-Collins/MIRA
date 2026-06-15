@@ -12,6 +12,7 @@ from .base import (
     finalize_reply,
     notify_too_long,
     persist_preamble,
+    persist_tool_cycle,
 )
 
 BROKEN_CODE_TOOLS = [RUN_HIDDEN_TESTS_TOOL, UNLOCK_EDITOR_TOOL]
@@ -44,6 +45,7 @@ class BrokenCodeHandler(PersonaHandler):
                     label="broken_code",
                     on_delta=stream.on_delta,
                     on_preamble=lambda text: persist_preamble(svc, conv_id, stream, text),
+                on_tool_cycle=lambda tu, tr: persist_tool_cycle(svc, conv_id, tu, tr),
                 )
             else:
                 reply = await svc._llm.complete(

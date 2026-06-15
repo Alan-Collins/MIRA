@@ -11,6 +11,7 @@ from .base import (
     finalize_reply,
     notify_too_long,
     persist_preamble,
+    persist_tool_cycle,
 )
 
 
@@ -45,6 +46,7 @@ class ManagerAssistantHandler(PersonaHandler):
                 label="manager_assistant",
                 on_delta=stream.on_delta,
                 on_preamble=lambda text: persist_preamble(svc, conv_id, stream, text),
+                on_tool_cycle=lambda tu, tr: persist_tool_cycle(svc, conv_id, tu, tr),
             )
         except MaxTokensExceededError:
             await notify_too_long(svc, conv_id, stream)

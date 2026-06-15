@@ -71,6 +71,18 @@ logger = logging.getLogger(__name__)
 _EMPTY_TRANSCRIPT = "_no student conversation yet_"
 
 
+def _history_entry(m: Message) -> dict:
+    """One LLM-history message from a stored row.
+
+    Structured tool turns (``content_json`` set) replay their content-block list
+    verbatim so the assistant ``tool_use`` / user ``tool_result`` exchange is part
+    of the cached prefix; ordinary rows pass their text through.
+    """
+    if m.content_json is not None:
+        return {"role": m.role, "content": json.loads(m.content_json)}
+    return {"role": m.role, "content": m.content}
+
+
 def _xml_escape(value: Any) -> str:
     text = "" if value is None else str(value)
     return (
@@ -379,7 +391,7 @@ class ChatService:
             await self._repo.save_code_snapshot(conv_id, language, code)
         await self._record_progress(conv_id, user_id, "in_progress")
         history = [
-            {"role": m.role, "content": m.content}
+            _history_entry(m)
             for m in await self._repo.list_messages(conv_id)
             if m.content != EDITOR_UNLOCKED_MARKER
         ]
@@ -394,12 +406,12 @@ class ChatService:
         except DailyCapExceededError:
             await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
 
-        # Periodic incremental summarisation: maybe_run_pipeline's own
-        # watermark + threshold check decides whether to actually fire.
-        if self._summarizer is not None and user_id is not None:
-            spawn(
-                self.maybe_run_pipeline(conv_id, user_id, self._summarizer)
-            )
+        # Summarisation is NOT fired here: running the pipeline every few turns is
+        # expensive (the manager-profile rebuild re-synthesises the whole profile
+        # each time) and provides no in-session value — the popup mentor reads the
+        # live transcript directly, not the pipeline's cross-session learning brief.
+        # It now runs only on session end: end_session / last-socket disconnect /
+        # archive_session / chat_cleared.
 
     async def _call_pair_llm(
         self,
@@ -500,8 +512,11 @@ class ChatService:
                     conv_id, watermark, max_message_id,
                 )
                 return
+            # content_json rows are tool_result plumbing (role="user"); exclude
+            # them so they don't inflate the turn count or skew the threshold.
             new_user_messages = [
-                m for m in messages if m.role == "user" and m.id > watermark
+                m for m in messages
+                if m.role == "user" and m.id > watermark and m.content_json is None
             ]
             if kind == "mentor":
                 min_turns = 1
@@ -777,7 +792,11 @@ class ChatService:
         user_id: int | None = None,
     ) -> None:
         try:
-            convo = "\n".join(f"{m.role.upper()}: {m.content}" for m in messages)
+            convo = "\n".join(
+                f"{m.role.upper()}: {m.content}"
+                for m in messages
+                if not m.hidden and m.content_json is None
+            )
             history = [
                 {
                     "role": "user",

@@ -19,7 +19,7 @@ See the root `CLAUDE.md` for the TDD workflow, commit conventions, and architect
 - `manager/` — `config_routes.py` (system config key-value store), `stats_routes.py` (usage summary + per-user detail), `user_routes.py` (role + preferred_name updates), `analytics_routes.py` (manager analytics surface), `profile_service.py` (rebuilds the per-student manager profile)
 - `summarization/summarizer.py` — Post-session pipeline worker: extracts structured learning evidence into `learning_evidence_events`, writes a Markdown debug summary into `session_summaries`, then optionally runs the manager-analytics branch (`manager_session_insights`, concerns, manager student profile)
 - `storage/` — `sqlite.py` (async SQLite repo), `schema.sql` (auto-created on first connect), `exercise_repository.py`, `config_repository.py`, `profile_repository.py` (session summaries), `evidence_repository.py` (learning evidence events + objective states), `usage_repository.py` (daily per-user token tracking)
-- `llm/anthropic_client.py` — Thin `AsyncAnthropic` wrapper; per-call model/max_tokens overrides driven by system config; daily spend cap enforcement and per-user usage tracking; tool-use loop cap; `complete_with_tools()` implements the Claude tool-use loop (call → execute tools → repeat until text response); both methods accept `cache=True` (sets ephemeral `cache_control`) and `user_id` for cap checking
+- `llm/anthropic_client.py` — Thin `AsyncAnthropic` wrapper; per-call model/max_tokens overrides driven by system config; daily spend cap enforcement and per-user usage tracking; tool-use loop cap; `complete_with_tools()` implements the Claude tool-use loop (call → execute tools → repeat until text response); both methods accept `cache=True` (places explicit ephemeral `cache_control` breakpoints on the system prefix and the second-to-last message) and `user_id` for cap checking
 - `execution/docker_runner.py` — Docker-based Python/Bash code runner with pre-warmed container pool; network-disabled, memory/CPU/PID limited, runs as nobody; 12 s timeout
 - `export/` — ZIP builder; `GET /export/me` (own data), `GET /export/all` (manager, all users)
 
@@ -76,9 +76,15 @@ message lists grow with each turn, making them the primary beneficiaries of cach
 screener) **must not** use `cache=True` — the 5-minute TTL is unlikely to yield savings at
 current usage levels.
 
-If `complete()`/`complete_with_tools()` signatures change, the underlying mechanism
-(`cache_control={"type": "ephemeral"}` as a top-level argument to `messages.create`) must still
-be applied for conversation persona calls.
+`cache=True` does **not** use a top-level `cache_control` (that auto-anchors the one breakpoint on
+the volatile final turn, so tool turns blow it away). Instead it places two explicit breakpoints —
+on the last `system` block (caches the static `tools + system` prefix) and on the second-to-last
+message (incremental conversation caching that skips the volatile last user turn carrying
+`<session_context>`); see `_system_with_cache` / `_messages_with_cache` in `anthropic_client.py`.
+For this to pay off across turns, tool exchanges must replay identically: `complete_with_tools`
+surfaces each cycle via `on_tool_cycle`, and the handlers persist it as hidden `content_json` rows
+(`persist_tool_cycle`) that `_history_entry` replays. If the signatures change, keep both the
+explicit breakpoints and the structured tool-turn persistence.
 
 ### Structured output
 

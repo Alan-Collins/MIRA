@@ -39,6 +39,53 @@ def _messages_char_count(messages: list[dict]) -> int:
     return sum(_content_char_count(message.get("content")) for message in messages)
 
 
+_EPHEMERAL = {"type": "ephemeral"}
+
+
+def _system_with_cache(system: str | list[dict] | None) -> str | list[dict] | None:
+    """Return ``system`` as a block list with a cache breakpoint on its last block.
+
+    Marking the end of the system prompt caches the stable ``tools + system``
+    prefix (render order is tools → system → messages), so it is reused every
+    turn regardless of tool use. A plain string is wrapped into one text block.
+    """
+    if system is None:
+        return None
+    if isinstance(system, str):
+        return [{"type": "text", "text": system, "cache_control": _EPHEMERAL}]
+    blocks = [dict(b) for b in system]
+    if blocks:
+        blocks[-1] = {**blocks[-1], "cache_control": _EPHEMERAL}
+    return blocks
+
+
+def _messages_with_cache(messages: list[dict]) -> list[dict]:
+    """Copy ``messages`` with a cache breakpoint on the last block of the
+    second-to-last message.
+
+    Anchoring on ``messages[-2]`` (not the final turn) keeps the volatile last
+    user turn — which carries the per-request ``<session_context>`` — out of the
+    cached prefix, so the conversation history caches incrementally across turns.
+    Skips messages whose content is neither a string nor a list of dict blocks
+    (e.g. raw SDK ``tool_use`` objects mid-loop); the system breakpoint still
+    covers the bulk in that case.
+    """
+    if len(messages) < 2:
+        return messages
+    out = [dict(m) for m in messages]
+    target = out[-2]
+    content = target.get("content")
+    if isinstance(content, str):
+        target["content"] = [
+            {"type": "text", "text": content, "cache_control": _EPHEMERAL}
+        ]
+    elif isinstance(content, list) and content and isinstance(content[-1], dict):
+        new_content = list(content)
+        new_content[-1] = {**content[-1], "cache_control": _EPHEMERAL}
+        target["content"] = new_content
+    return out
+
+
 def _system_char_count(system: str | list[dict] | None) -> int:
     return _content_char_count(system)
 
@@ -247,18 +294,21 @@ class AnthropicClient:
         kwargs: dict = {}
         if output_config is not None:
             kwargs["output_config"] = output_config
-        if cache:
-            kwargs["cache_control"] = {"type": "ephemeral"}
+        # Prompt caching: an explicit breakpoint on the system prefix and on the
+        # second-to-last message — never a top-level auto-breakpoint, which would
+        # anchor on the volatile final turn (see _system_with_cache / _messages_with_cache).
+        system_param = _system_with_cache(system) if cache else system
+        messages_param = _messages_with_cache(messages) if cache else messages
         # The API rejects an explicit null system; omit the field instead.
-        if system is not None:
-            kwargs["system"] = system
+        if system_param is not None:
+            kwargs["system"] = system_param
 
         resolved_model = model or self._model
         resolved_max_tokens = max_tokens or self._max_tokens
         params: dict = {
             "model": resolved_model,
             "max_tokens": resolved_max_tokens,
-            "messages": messages,
+            "messages": messages_param,
             **kwargs,
         }
         try:
@@ -305,6 +355,7 @@ class AnthropicClient:
         label: str = "",
         on_delta: Callable[[str], Awaitable[None]] | None = None,
         on_preamble: Callable[[str], Awaitable[None]] | None = None,
+        on_tool_cycle: Callable[[list, list], Awaitable[None]] | None = None,
     ) -> str:
         """Complete with tool use support, executing tools until a final text response.
 
@@ -313,6 +364,11 @@ class AnthropicClient:
         forwarded preamble text is handed to ``on_preamble`` so the caller can
         finalize and persist it as its own message; the loop then continues and
         returns only the final no-tool-use iteration's text.
+
+        ``on_tool_cycle(tool_use_blocks, tool_results)`` is invoked once per
+        tool-requesting iteration with both sides serialized as plain dicts, so
+        the caller can persist the structured turn. Replaying it on the next turn
+        keeps the whole tool exchange in the cached prefix.
         """
         max_iterations = await self._get_config_int(
             "tool_use_loop_cap", MAX_TOOL_ITERATIONS_DEFAULT
@@ -320,8 +376,10 @@ class AnthropicClient:
         kwargs: dict = {}
         if output_config is not None:
             kwargs["output_config"] = output_config
-        if cache:
-            kwargs["cache_control"] = {"type": "ephemeral"}
+        # Prompt caching: explicit breakpoint on the static system+tools prefix
+        # (computed once) plus a per-iteration breakpoint on the growing message
+        # list — never a top-level auto-breakpoint.
+        system_param = _system_with_cache(system) if cache else system
         msgs = list(messages)
         iterations = 0
         last_text = ""
@@ -337,11 +395,12 @@ class AnthropicClient:
 
             resolved_model = model or self._model
             resolved_max_tokens = max_tokens or self._max_tokens
+            messages_param = _messages_with_cache(msgs) if cache else msgs
             params: dict = {
                 "model": resolved_model,
                 "max_tokens": resolved_max_tokens,
-                "system": system,
-                "messages": msgs,
+                "system": system_param,
+                "messages": messages_param,
                 "tools": tools,
                 **kwargs,
             }
@@ -395,6 +454,12 @@ class AnthropicClient:
                     "tool_use_id": block.id,
                     "content": result,
                 })
+
+            if on_tool_cycle is not None:
+                serialized_tool_use = [
+                    b.model_dump(mode="json") for b in tool_use_blocks
+                ]
+                await on_tool_cycle(serialized_tool_use, tool_results)
 
             msgs.append({"role": "assistant", "content": response.content})
             msgs.append({"role": "user", "content": tool_results})

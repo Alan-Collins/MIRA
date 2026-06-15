@@ -110,6 +110,32 @@ def _learning_event(
     )
 
 
+async def test_student_course_run_slugs_resolves_distinct_runs(
+    service: LearningStateService,
+    course_repo: CourseRepository,
+    evidence_repo: EvidenceRepository,
+) -> None:
+    """The student's course-run slugs are derived from their evidence events,
+    deduplicated and ordered, so the standalone mentor never has to guess a slug."""
+    run_a, obj_a = await _seed_objective(course_repo, slug="tuples")
+    run_b, obj_b = await _seed_objective(course_repo, slug="loops")
+    await _event(evidence_repo, uid="e1", user_id="2", run_id=run_a.id, objective_id=obj_a.id, status="partial")
+    await _event(evidence_repo, uid="e2", user_id="2", run_id=run_a.id, objective_id=obj_a.id, status="mastered")
+    await _event(evidence_repo, uid="e3", user_id="2", run_id=run_b.id, objective_id=obj_b.id, status="partial")
+    # A different student's run must not leak into bob's result.
+    await _event(evidence_repo, uid="e4", user_id="1", run_id=run_a.id, objective_id=obj_a.id, status="partial")
+
+    slugs = await service.student_course_run_slugs(user_id="2")
+
+    assert slugs == ["cs1-tuples", "cs1-loops"]
+
+
+async def test_student_course_run_slugs_empty_when_no_evidence(
+    service: LearningStateService,
+) -> None:
+    assert await service.student_course_run_slugs(user_id="2") == []
+
+
 async def test_popup_mastered_caps_at_partial(service: LearningStateService) -> None:
     """A single mastered event tagged mentor_popup yields current_status='partial'."""
     events = [

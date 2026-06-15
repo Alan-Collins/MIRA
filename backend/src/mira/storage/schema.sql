@@ -267,12 +267,17 @@ CREATE TABLE IF NOT EXISTS hidden_test_runs (
 );
 
 CREATE TABLE IF NOT EXISTS messages (
-    id       INTEGER PRIMARY KEY AUTOINCREMENT,
-    conv_id  TEXT NOT NULL,
-    role     TEXT NOT NULL,
-    content  TEXT NOT NULL,
-    ts       TEXT NOT NULL,
-    hidden   INTEGER NOT NULL DEFAULT 0,
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    conv_id      TEXT NOT NULL,
+    role         TEXT NOT NULL,
+    content      TEXT NOT NULL,
+    ts           TEXT NOT NULL,
+    hidden       INTEGER NOT NULL DEFAULT 0,
+    -- JSON content-block list for structured turns (assistant tool_use /
+    -- user tool_result). NULL for ordinary text turns, whose text lives in
+    -- `content`. Lets the full tool exchange replay each turn so prompt
+    -- caching covers it.
+    content_json TEXT,
     FOREIGN KEY (conv_id) REFERENCES sessions(conv_id)
 );
 

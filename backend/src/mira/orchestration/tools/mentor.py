@@ -544,8 +544,10 @@ class MentorStandaloneToolExecutor:
         broadcast: Callable[[str, BaseModel], Awaitable[None]],
         set_preferred_name: Callable[[str], None],
         runner: CodeRunner | None = None,
+        default_course_run_slug: str | None = None,
     ) -> None:
         self._conv_id = conv_id
+        self._default_course_run_slug = default_course_run_slug
         self._user_id = user_id
         self._owner_uid = owner_uid
         self._exercise_repo = exercise_repo
@@ -615,6 +617,16 @@ class MentorStandaloneToolExecutor:
         if handler is None:
             return "Error: unknown tool."
         return await handler(tool_input)
+
+    def _course_run_slug(self, tool_input: dict) -> str:
+        """The slug the model supplied, or the student's resolved run as a default.
+
+        The standalone session has no exercise binding, so a course run is
+        resolved from the student's learning evidence and injected both into the
+        prompt context and here — letting the course tools work even when the
+        model omits ``course_run_slug``.
+        """
+        return str(tool_input.get("course_run_slug") or self._default_course_run_slug or "")
 
     async def _json_or_error(
         self, label: str, make_coro: Callable[[], Awaitable[Any]]
@@ -892,7 +904,7 @@ class MentorStandaloneToolExecutor:
                 evidence_repo=self._evidence_repo,
                 profile_repo=self._profile_repo,
                 user_id=user_id,
-                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                course_run_slug=self._course_run_slug(tool_input),
                 # Always server time: model-supplied clocks would let a
                 # student prompt their way past module time-gating.
                 at=datetime.now(timezone.utc),
@@ -906,7 +918,7 @@ class MentorStandaloneToolExecutor:
             "Failed to get course context",
             lambda: get_current_course_context(
                 course_repo=self._course_repo,
-                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                course_run_slug=self._course_run_slug(tool_input),
                 # Always server time: model-supplied clocks would let a
                 # student prompt their way past visibility gates.
                 at=datetime.now(timezone.utc),
@@ -920,7 +932,7 @@ class MentorStandaloneToolExecutor:
             "Failed to get objective summary",
             lambda: get_objective_summary(
                 course_repo=self._course_repo,
-                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                course_run_slug=self._course_run_slug(tool_input),
                 objective_slug=str(tool_input.get("objective_slug", "")),
             ),
         )
@@ -933,7 +945,7 @@ class MentorStandaloneToolExecutor:
             "Failed to get objective material",
             lambda: get_objective_material(
                 course_repo=self._course_repo,
-                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                course_run_slug=self._course_run_slug(tool_input),
                 objective_slug=str(tool_input.get("objective_slug", "")),
                 criterion_index=(
                     int(criterion_index)
@@ -950,7 +962,7 @@ class MentorStandaloneToolExecutor:
             "Failed to get material section",
             lambda: get_material_section(
                 course_repo=self._course_repo,
-                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                course_run_slug=self._course_run_slug(tool_input),
                 material_slug=str(tool_input.get("material_slug", "")),
                 anchor=str(tool_input.get("anchor", "")),
             ),
@@ -963,7 +975,7 @@ class MentorStandaloneToolExecutor:
             "Failed to get assignment context",
             lambda: get_assignment_context(
                 course_repo=self._course_repo,
-                course_run_slug=str(tool_input.get("course_run_slug", "")),
+                course_run_slug=self._course_run_slug(tool_input),
                 assignment_slug=str(tool_input.get("assignment_slug", "")),
                 at=datetime.now(timezone.utc),
             ),

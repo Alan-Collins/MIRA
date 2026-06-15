@@ -432,6 +432,106 @@ async def test_set_student_name_updates_session_cache() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Course-run slug resolution for the standalone mentor
+# ---------------------------------------------------------------------------
+
+
+def _make_standalone_executor(default_course_run_slug: str | None):
+    from mira.orchestration.tools.mentor import MentorStandaloneToolExecutor
+
+    return MentorStandaloneToolExecutor(
+        conv_id="mentor-standalone-x",
+        user_id=2,
+        owner_uid=2,
+        exercise_repo=None,
+        profile_repo=None,
+        conv_repo=FakeRepo(),
+        user_repo=None,
+        evidence_repo=None,
+        course_repo=None,
+        learning_state_service=None,
+        llm=AsyncMock(),
+        prompts=PromptLoader(PROMPTS_DIR),
+        broadcast=AsyncMock(),
+        set_preferred_name=lambda name: None,
+        default_course_run_slug=default_course_run_slug,
+    )
+
+
+def test_course_run_slug_falls_back_to_resolved_default() -> None:
+    """When the model omits course_run_slug, the resolved student run is used."""
+    ex = _make_standalone_executor("test-imported")
+    assert ex._course_run_slug({}) == "test-imported"
+    assert ex._course_run_slug({"course_run_slug": ""}) == "test-imported"
+
+
+def test_course_run_slug_prefers_model_supplied_value() -> None:
+    """An explicit slug from the model overrides the resolved default."""
+    ex = _make_standalone_executor("test-imported")
+    assert ex._course_run_slug({"course_run_slug": "other-run"}) == "other-run"
+
+
+def test_course_run_slug_empty_when_unresolved() -> None:
+    ex = _make_standalone_executor(None)
+    assert ex._course_run_slug({}) == ""
+
+
+class _StubLearningState:
+    def __init__(self, slugs: list[str]) -> None:
+        self._slugs = slugs
+
+    async def student_course_run_slugs(self, *, user_id: str) -> list[str]:
+        return list(self._slugs)
+
+    async def format_learning_brief(self, *, user_id, course_run_id=None) -> str:
+        return ""
+
+
+class _CapturingLLM:
+    def __init__(self) -> None:
+        self.captured_messages = None
+        self.complete = AsyncMock(return_value="ok")
+
+    async def complete_with_tools(self, *, system, messages, tools, tool_executor,
+                                   model=None, max_tokens=None, cache=False, **kwargs):
+        self.captured_messages = messages
+        return "Here is your plan."
+
+
+async def test_mentor_standalone_injects_resolved_course_slug_into_context() -> None:
+    """The standalone mentor's turn carries the student's resolved course_run_slug
+    in <course_context> so it never has to ask the student for it."""
+    repo = FakeRepo()
+    llm = _CapturingLLM()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+        learning_state_service=_StubLearningState(["test-imported"]),
+    )
+    ws = FakeWS()
+    service._conns.register("mentor-standalone-course", ws)
+    await service.on_join(
+        conv_id="mentor-standalone-course",
+        is_popup=False,
+        parent_conv_id=None,
+        user=UserRef(id=2, username="bob"),
+        ws=ws,
+    )
+
+    await service.on_chat_message(
+        conv_id="mentor-standalone-course", content="what should I work on?"
+    )
+
+    blob = "\n".join(str(m.get("content", "")) for m in llm.captured_messages)
+    assert "course_context" in blob
+    assert "test-imported" in blob
+
+
+# ---------------------------------------------------------------------------
 # Personality loading
 # ---------------------------------------------------------------------------
 

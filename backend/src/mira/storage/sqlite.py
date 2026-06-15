@@ -90,6 +90,12 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
         )
         await conn.commit()
 
+    async with conn.execute("PRAGMA table_info(messages)") as cur:
+        message_cols = {row[1] for row in await cur.fetchall()}
+    if message_cols and "content_json" not in message_cols:
+        await conn.execute("ALTER TABLE messages ADD COLUMN content_json TEXT")
+        await conn.commit()
+
     async with conn.execute("PRAGMA table_info(exercises)") as cur:
         exercise_cols = {row[1] for row in await cur.fetchall()}
     if exercise_cols and "before_script" not in exercise_cols:
@@ -526,23 +532,38 @@ class SqliteRepository:
 
     async def list_messages(self, conv_id: str) -> list[Message]:
         async with self._conn.execute(
-            "SELECT id, role, content, ts, hidden FROM messages WHERE conv_id = ? ORDER BY id",
+            "SELECT id, role, content, ts, hidden, content_json"
+            " FROM messages WHERE conv_id = ? ORDER BY id",
             (conv_id,),
         ) as cur:
             rows = await cur.fetchall()
         return [
-            Message(id=r[0], role=r[1], content=r[2], ts=r[3], hidden=bool(r[4]))
+            Message(
+                id=r[0], role=r[1], content=r[2], ts=r[3],
+                hidden=bool(r[4]), content_json=r[5],
+            )
             for r in rows
         ]
 
-    async def append_message(self, conv_id: str, role: str, content: str, hidden: bool = False) -> Message:
+    async def append_message(
+        self,
+        conv_id: str,
+        role: str,
+        content: str,
+        hidden: bool = False,
+        content_json: str | None = None,
+    ) -> Message:
         ts = _now_iso()
         cur = await self._conn.execute(
-            "INSERT INTO messages (conv_id, role, content, ts, hidden) VALUES (?, ?, ?, ?, ?)",
-            (conv_id, role, content, ts, int(hidden)),
+            "INSERT INTO messages (conv_id, role, content, ts, hidden, content_json)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (conv_id, role, content, ts, int(hidden), content_json),
         )
         await self._conn.commit()
-        return Message(id=cur.lastrowid or 0, role=role, content=content, ts=ts, hidden=hidden)
+        return Message(
+            id=cur.lastrowid or 0, role=role, content=content, ts=ts,
+            hidden=hidden, content_json=content_json,
+        )
 
     async def append_message_if_absent(
         self, conv_id: str, role: str, content: str, hidden: bool = False

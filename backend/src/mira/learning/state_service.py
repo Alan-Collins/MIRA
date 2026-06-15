@@ -90,6 +90,28 @@ class LearningStateService:
         self._evidence_repo = evidence_repo
         self._course_repo = course_repo
 
+    async def student_course_run_slugs(self, *, user_id: str) -> list[str]:
+        """Distinct course-run slugs the student has learning evidence in.
+
+        Derived from the student's evidence events (the same source the learning
+        brief uses), deduplicated in first-seen order. The standalone mentor uses
+        this to fill the ``course_run_slug`` its course tools require, instead of
+        guessing — see ``MentorStandaloneToolExecutor``.
+        """
+        events = await self._evidence_repo.list_events(user_id=user_id)
+        run_ids: list[int] = []
+        seen: set[int] = set()
+        for event in events:
+            if event.course_run_id is not None and event.course_run_id not in seen:
+                seen.add(event.course_run_id)
+                run_ids.append(event.course_run_id)
+        slugs: list[str] = []
+        for run_id in run_ids:
+            run = await self._course_repo.get_run(run_id)
+            if run is not None:
+                slugs.append(run.slug)
+        return slugs
+
     async def derive_for_student(
         self,
         *,

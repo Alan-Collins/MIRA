@@ -9,7 +9,12 @@ import anthropic
 import httpx
 import pytest
 
-from mira.llm.anthropic_client import AnthropicClient, MaxTokensExceededError
+from mira.llm.anthropic_client import (
+    AnthropicClient,
+    MaxTokensExceededError,
+    _messages_with_cache,
+    _system_with_cache,
+)
 
 
 def _make_mock_response(text: str) -> MagicMock:
@@ -555,3 +560,130 @@ async def test_complete_omits_system_when_none(client):
 
     call_kwargs = mock_api.messages.create.call_args.kwargs
     assert "system" not in call_kwargs
+
+
+# ---------------------------------------------------------------------------
+# Prompt-caching breakpoints (explicit, not top-level auto)
+# ---------------------------------------------------------------------------
+
+
+def test_system_with_cache_wraps_string_and_marks_last_block():
+    out = _system_with_cache("persona text")
+    assert out == [
+        {"type": "text", "text": "persona text", "cache_control": {"type": "ephemeral"}}
+    ]
+
+
+def test_system_with_cache_marks_last_block_of_list():
+    out = _system_with_cache([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}])
+    assert out[0] == {"type": "text", "text": "a"}
+    assert out[-1]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_messages_with_cache_anchors_on_second_to_last_message():
+    msgs = [
+        {"role": "user", "content": "u1"},
+        {"role": "assistant", "content": "a1"},
+        {"role": "user", "content": "<ctx>u2"},
+    ]
+    out = _messages_with_cache(msgs)
+    # The volatile final turn is untouched...
+    assert out[-1] == {"role": "user", "content": "<ctx>u2"}
+    # ...and the breakpoint lands on the prior (stable) assistant turn.
+    assert out[-2]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_messages_with_cache_marks_last_block_of_list_content():
+    msgs = [
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "t1"}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1"}]},
+        {"role": "user", "content": "fresh"},
+    ]
+    out = _messages_with_cache(msgs)
+    assert out[-2]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_messages_with_cache_noop_for_single_message():
+    msgs = [{"role": "user", "content": "only"}]
+    assert _messages_with_cache(msgs) == msgs
+
+
+async def test_complete_with_cache_sends_cached_system_not_top_level(client):
+    svc, mock_api = client
+    mock_api.messages.create.return_value = _make_mock_response("ok")
+
+    await svc.complete(
+        system="big static persona",
+        messages=[
+            {"role": "user", "content": "u1"},
+            {"role": "assistant", "content": "a1"},
+            {"role": "user", "content": "u2"},
+        ],
+        cache=True,
+    )
+
+    kwargs = mock_api.messages.create.call_args.kwargs
+    # No top-level cache_control — caching is via explicit block breakpoints.
+    assert "cache_control" not in kwargs
+    assert kwargs["system"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert kwargs["messages"][-2]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+
+
+async def test_complete_with_tools_caches_static_system_each_iteration(client):
+    svc, mock_api = client
+    tool_response = _make_tool_use_response("tu-1", "do_thing", {})
+    text_response = _make_mock_response("done")
+    mock_api.messages.create.side_effect = [tool_response, text_response]
+
+    await svc.complete_with_tools(
+        system="big static persona",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[{"name": "do_thing", "description": "x", "input_schema": {}}],
+        tool_executor=AsyncMock(return_value="result"),
+        cache=True,
+    )
+
+    for call in mock_api.messages.create.call_args_list:
+        assert "cache_control" not in call.kwargs
+        assert call.kwargs["system"][-1]["cache_control"] == {"type": "ephemeral"}
+
+
+class _FakeToolBlock:
+    type = "tool_use"
+
+    def __init__(self, id_: str, name: str, input_: dict) -> None:
+        self.id = id_
+        self.name = name
+        self.input = input_
+
+    def model_dump(self, mode="python"):
+        return {"type": "tool_use", "id": self.id, "name": self.name, "input": self.input}
+
+
+async def test_complete_with_tools_invokes_on_tool_cycle(client):
+    svc, mock_api = client
+    tool_block = _FakeToolBlock("tu-9", "do_thing", {"x": 1})
+    tool_response = MagicMock()
+    tool_response.content = [tool_block]
+    text_response = _make_mock_response("finished")
+    mock_api.messages.create.side_effect = [tool_response, text_response]
+
+    cycles: list[tuple] = []
+
+    async def on_tool_cycle(tool_use, tool_results):
+        cycles.append((tool_use, tool_results))
+
+    await svc.complete_with_tools(
+        system="sys",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[],
+        tool_executor=AsyncMock(return_value="the result"),
+        on_tool_cycle=on_tool_cycle,
+    )
+
+    assert len(cycles) == 1
+    tool_use, tool_results = cycles[0]
+    assert tool_use == [{"type": "tool_use", "id": "tu-9", "name": "do_thing", "input": {"x": 1}}]
+    assert tool_results == [
+        {"type": "tool_result", "tool_use_id": "tu-9", "content": "the result"}
+    ]

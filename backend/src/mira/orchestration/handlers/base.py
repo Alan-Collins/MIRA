@@ -9,6 +9,7 @@ LLM client, connection broadcast, and shared helpers.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -55,6 +56,30 @@ async def persist_preamble(
         return
     await stream.commit_segment()
     await svc._repo.append_message(conv_id, "assistant", text)
+
+
+async def persist_tool_cycle(
+    svc: "ChatService",
+    conv_id: str,
+    tool_use_blocks: list,
+    tool_results: list,
+) -> None:
+    """Persist one tool round-trip as structured, hidden rows.
+
+    The assistant ``tool_use`` blocks and the ``tool_result`` blocks are stored
+    in ``content_json`` (text stays empty — any visible preamble is its own row
+    via :func:`persist_preamble`). They are hidden from the UI/transcripts but
+    replayed into the LLM history each turn, so the whole tool exchange stays in
+    the cached prompt prefix instead of being rebuilt from scratch.
+    """
+    await svc._repo.append_message(
+        conv_id, "assistant", "", hidden=True,
+        content_json=json.dumps(tool_use_blocks),
+    )
+    await svc._repo.append_message(
+        conv_id, "user", "", hidden=True,
+        content_json=json.dumps(tool_results),
+    )
 
 
 async def finalize_reply(
