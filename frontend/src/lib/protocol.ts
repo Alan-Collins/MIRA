@@ -167,6 +167,13 @@ export interface RateLimitedMessage {
   retry_after_seconds: number | null;
 }
 
+/** A background pipeline (auto-title) renamed a conversation. */
+export interface ConversationTitleUpdated {
+  type: 'conversation_title';
+  conv_id: string;
+  title: string;
+}
+
 /** Broken-code only: the coach judged the diagnosis sound and granted edit/run access. */
 export interface EditorUnlocked {
   type: 'editor_unlocked';
@@ -187,4 +194,5 @@ export type ServerMessage =
   | ExerciseReset
   | ExerciseCreated
   | RateLimitedMessage
+  | ConversationTitleUpdated
   | EditorUnlocked;

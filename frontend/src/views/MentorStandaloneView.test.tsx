@@ -124,6 +124,19 @@ describe('MentorStandaloneView — conversation list', () => {
     );
   });
 
+  it('updates a sidebar title in place when conversation_title arrives (no refetch)', async () => {
+    await renderView();
+    expect(screen.getByText('Existing Chat')).toBeInTheDocument();
+    const fetchCallsBefore = mockFetch.mock.calls.length;
+
+    injectMessage({ type: 'conversation_title', conv_id: 'mentor-standalone-aaa', title: 'Recursion Basics' });
+
+    await waitFor(() => expect(screen.getByText('Recursion Basics')).toBeInTheDocument());
+    expect(screen.queryByText('Existing Chat')).not.toBeInTheDocument();
+    // No conversation-list refetch was triggered by the title update.
+    expect(mockFetch.mock.calls.length).toBe(fetchCallsBefore);
+  });
+
   it('clicking an existing conversation replays history via history_snapshot', async () => {
     const user = userEvent.setup();
     await renderView();

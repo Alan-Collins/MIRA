@@ -113,6 +113,13 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
         history.appendSystem(`✦ Exercise created: "${msg.title}". Find it in your Exercise Library on the home screen.`);
         break;
       }
+      case 'conversation_title':
+        // Auto-title arrived from a background pipeline — patch the sidebar entry
+        // in place (no refetch). Applies regardless of the active conversation.
+        setConversations((prev) =>
+          prev.map((c) => (c.conv_id === msg.conv_id ? { ...c, title: msg.title } : c))
+        );
+        break;
       default:
         break;
     }

@@ -243,18 +243,19 @@ describe('CourseConfigView', () => {
     expect(screen.getByText('List mutability')).toBeInTheDocument();
   });
 
-  it('renders publish readiness, disables Publish until ready, and excludes an objective', async () => {
+  it('shows module-scoped publish readiness in its own tab, disables Publish until ready, and excludes an objective', async () => {
+    // Both objectives belong to module 2 (Week 2).
     const coverage = {
       objectives: [
         {
-          objective: { ...OBJECTIVE, id: 31, slug: 'covered', label: 'Covered' },
+          objective: { ...OBJECTIVE, id: 31, slug: 'covered', label: 'Covered', module_id: 2 },
           covered: true,
           practice_excluded: false,
           status: 'covered' as const,
           targeting_exercises: [{ id: 5, title: 'Lists Drill', kind: 'pair_coding' }],
         },
         {
-          objective: { ...OBJECTIVE, id: 32, slug: 'gap', label: 'Gap' },
+          objective: { ...OBJECTIVE, id: 32, slug: 'gap', label: 'Gap', module_id: 2 },
           covered: false,
           practice_excluded: false,
           status: 'needs_attention' as const,
@@ -272,15 +273,24 @@ describe('CourseConfigView', () => {
     mockFetch.mockReturnValueOnce(makeResponse([]));
 
     await renderView();
-    await waitFor(() => screen.getByTestId('publish-readiness'));
+    await waitFor(() => screen.getByText('Week 2'));
 
-    // Status chips per objective.
-    const panel = screen.getByTestId('publish-readiness');
+    // The readiness pane is no longer always visible — it lives behind a tab.
+    expect(screen.queryByTestId('publish-readiness')).not.toBeInTheDocument();
+
+    // Publish button (top-left, next to More…) is disabled with a tooltip wrapper.
+    const publishBtn = screen.getByRole('button', { name: /^publish$/i });
+    expect(publishBtn).toBeDisabled();
+    expect(publishBtn.closest('.tooltip-wrapper')).not.toBeNull();
+
+    // Select the module that owns the objectives (module_id 2 = Week 1), then open
+    // the readiness tab.
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /publish readiness/i }));
+
+    // Status chips per objective, scoped to the selected module.
     expect(within(screen.getByTestId('coverage-covered')).getByText(/Covered — Lists Drill/)).toBeInTheDocument();
     expect(within(screen.getByTestId('coverage-gap')).getByText(/Needs attention/)).toBeInTheDocument();
-
-    // Publish blocked while an objective needs attention.
-    expect(within(panel).getByRole('button', { name: /publish course/i })).toBeDisabled();
 
     // Exclude the gap objective; reload returns a ready, all-resolved coverage.
     const readyDetail = {
@@ -306,7 +316,65 @@ describe('CourseConfigView', () => {
     await waitFor(() =>
       expect(within(screen.getByTestId('coverage-gap')).getByText(/Excluded from practice/)).toBeInTheDocument(),
     );
-    expect(within(screen.getByTestId('publish-readiness')).getByRole('button', { name: /publish course/i })).toBeEnabled();
+    // Once all objectives are resolved the top-left Publish button is enabled.
+    expect(screen.getByRole('button', { name: /^publish$/i })).toBeEnabled();
+  });
+
+  it('flags a module with unresolved objectives with a readiness indicator in the sidebar', async () => {
+    const coverage = {
+      objectives: [
+        {
+          objective: { ...OBJECTIVE, id: 32, slug: 'gap', label: 'Gap', module_id: 2 },
+          covered: false,
+          practice_excluded: false,
+          status: 'needs_attention' as const,
+          targeting_exercises: [],
+        },
+      ],
+      ready: false,
+      published: false,
+      published_at: null,
+    };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, coverage }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+
+    // Week 1 (module_id 2) owns the needy objective → its row carries the dot;
+    // Week 2 (module_id 3) does not.
+    const week1Btn = screen.getByRole('button', { name: /^Week 1/ });
+    const week2Btn = screen.getByRole('button', { name: /^Week 2/ });
+    expect(within(week1Btn).getByLabelText(/needing attention/i)).toBeInTheDocument();
+    expect(within(week2Btn).queryByLabelText(/needing attention/i)).not.toBeInTheDocument();
+  });
+
+  it('surfaces module-less objectives under a synthetic Unassigned group', async () => {
+    const coverage = {
+      objectives: [
+        {
+          objective: { ...OBJECTIVE, id: 41, slug: 'orphan', label: 'Orphan', module_id: null },
+          covered: false,
+          practice_excluded: false,
+          status: 'needs_attention' as const,
+          targeting_exercises: [],
+        },
+      ],
+      ready: false,
+      published: false,
+      published_at: null,
+    };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, coverage }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 2'));
+
+    // The Unassigned group appears in the Modules pane; selecting it lists the orphan.
+    await userEvent.click(screen.getByRole('button', { name: /unassigned objectives/i }));
+    expect(within(screen.getByTestId('coverage-orphan')).getByText(/Needs attention/)).toBeInTheDocument();
   });
 
   it('opens the Add Module modal, derives slug from title, submits, and selects the created module', async () => {

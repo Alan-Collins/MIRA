@@ -261,6 +261,57 @@ async def test_auto_title_messages_end_with_user_role():
 
 
 @pytest.mark.asyncio
+async def test_auto_title_broadcasts_to_clients():
+    """After a title is stored, a conversation_title message is broadcast so the
+    client sidebar updates without a refetch."""
+    repo = FakeRepo()
+    conn = FakeConnManager()
+    conv_id = "mentor-standalone-broadcast"
+    await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None)
+
+    llm = AsyncMock()
+    llm.complete_with_tools = AsyncMock(return_value="Hello!")
+    llm.complete.side_effect = ["Recursion Basics"]
+    service = _make_service(repo, llm, conn_manager=conn)
+
+    await service.on_chat_message(conv_id=conv_id, content="Hi")
+    await asyncio.sleep(0.05)
+
+    title_msgs = [
+        payload for (cid, payload) in conn.sent
+        if isinstance(payload, dict)
+        and payload.get("type") == "conversation_title"
+        and cid == conv_id
+    ]
+    assert len(title_msgs) == 1
+    assert title_msgs[0]["title"] == "Recursion Basics"
+    assert title_msgs[0]["conv_id"] == conv_id
+
+
+@pytest.mark.asyncio
+async def test_auto_title_does_not_broadcast_on_empty_title():
+    """When the LLM returns an empty title, no conversation_title message is sent."""
+    repo = FakeRepo()
+    conn = FakeConnManager()
+    conv_id = "mentor-standalone-no-broadcast"
+    await repo.ensure_session(conv_id, kind="mentor_standalone", parent_conv_id=None)
+
+    llm = AsyncMock()
+    llm.complete_with_tools = AsyncMock(return_value="Hello!")
+    llm.complete.side_effect = ["   "]
+    service = _make_service(repo, llm, conn_manager=conn)
+
+    await service.on_chat_message(conv_id=conv_id, content="Hi")
+    await asyncio.sleep(0.05)
+
+    title_msgs = [
+        payload for (_cid, payload) in conn.sent
+        if isinstance(payload, dict) and payload.get("type") == "conversation_title"
+    ]
+    assert title_msgs == []
+
+
+@pytest.mark.asyncio
 async def test_auto_title_uses_short_summarize_prompt():
     """The auto-title LLM call uses a short summarize prompt, not the full persona prompt."""
     repo = FakeRepo()

@@ -689,6 +689,16 @@
   font-weight: 600;
 }
 
+/* Warning dot flagging a module / tab whose objectives are neither covered nor
+   excluded (blocks publishing). */
+.readiness-indicator {
+  margin-left: 6px;
+  color: var(--danger, #d44);
+  font-size: 10px;
+  line-height: 1;
+  vertical-align: middle;
+}
+
 @media (max-width: 980px) {
   .course-config-layout,
   .course-grid {

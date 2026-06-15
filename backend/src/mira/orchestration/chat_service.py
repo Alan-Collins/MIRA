@@ -52,6 +52,7 @@ from ..ws.protocol import (
     CodeClear,
     CodeSnapshot,
     CodeUpdate,
+    ConversationTitleUpdated,
     DiffUpdate,
     HistoryMessage,
     HistorySnapshot,
@@ -814,6 +815,10 @@ class ChatService:
             stripped = title.strip()
             if stripped:
                 await self._repo.set_conversation_title(conv_id, stripped)
+                await self._broadcast(
+                    conv_id,
+                    ConversationTitleUpdated(conv_id=conv_id, title=stripped),
+                )
             else:
                 logger.warning("auto-title returned empty string for %s", conv_id)
         except Exception:

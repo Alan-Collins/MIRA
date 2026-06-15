@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, FormEvent } from 'react';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
+import { Tooltip } from '../components/Tooltip';
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { NotebookParseError, ipynbToMarkdown } from '../lib/notebook';
@@ -260,7 +261,7 @@ type MentorToolPreview = {
   };
 };
 
-type TabKey = 'materials' | 'assignments' | 'objectives' | 'candidates' | 'summaries';
+type TabKey = 'materials' | 'assignments' | 'objectives' | 'candidates' | 'summaries' | 'readiness';
 
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'materials', label: 'Materials' },
@@ -268,6 +269,7 @@ const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'objectives', label: 'Approved objectives' },
   { key: 'candidates', label: 'Candidate objectives' },
   { key: 'summaries', label: 'Summary browser' },
+  { key: 'readiness', label: 'Publish readiness' },
 ];
 
 function detectLocalTimezone(): string {
@@ -482,6 +484,9 @@ export function CourseConfigView() {
   const [publishError, setPublishError] = useState<string | null>(null);
 
   const [selectedModuleId, setSelectedModuleId] = useState<number | null>(null);
+  // Distinct from "no selection" (selectedModuleId === null): true means the
+  // synthetic "Unassigned objectives" group is selected in the Modules pane.
+  const [unassignedSelected, setUnassignedSelected] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('materials');
 
   const [showAddCourseModal, setShowAddCourseModal] = useState(false);
@@ -561,6 +566,7 @@ export function CourseConfigView() {
     if (!selectedSlug) {
       setDetail(null);
       setSelectedModuleId(null);
+      setUnassignedSelected(false);
       return;
     }
     loadDetail(selectedSlug);
@@ -730,6 +736,7 @@ export function CourseConfigView() {
     setShowAddModuleModal(false);
     await loadDetail(selectedSlug);
     setSelectedModuleId(created.id);
+    setUnassignedSelected(false);
   }
 
   async function swapModulePositions(a: CourseModule, b: CourseModule) {
@@ -1427,6 +1434,37 @@ export function CourseConfigView() {
     [detail, selectedModuleId],
   );
 
+  // Per-module publish-readiness, derived from course-wide coverage. A module (or
+  // the synthetic "Unassigned" group) "needs attention" when any of its approved
+  // objectives is neither covered by an exercise nor excluded from practice.
+  const coverageByModule = useMemo(() => {
+    const map = new Map<number | null, CoverageEntry[]>();
+    for (const entry of coverage?.objectives ?? []) {
+      const key = entry.objective.module_id;
+      const bucket = map.get(key);
+      if (bucket) bucket.push(entry);
+      else map.set(key, [entry]);
+    }
+    return map;
+  }, [coverage]);
+
+  const moduleNeedsAttention = useCallback(
+    (moduleId: number | null) =>
+      (coverageByModule.get(moduleId) ?? []).some((e) => e.status === 'needs_attention'),
+    [coverageByModule],
+  );
+
+  const unassignedCoverage = coverageByModule.get(null) ?? [];
+  const unassignedHasUnresolved = unassignedCoverage.some((e) => e.status === 'needs_attention');
+
+  // Objectives shown in the Publish readiness tab follow the current sidebar selection.
+  const readinessEntries = unassignedSelected
+    ? unassignedCoverage
+    : coverageByModule.get(selectedModuleId) ?? [];
+  const readinessHasUnresolved = unassignedSelected
+    ? unassignedHasUnresolved
+    : moduleNeedsAttention(selectedModuleId);
+
   function renderCandidateField(candidate: ObjectiveCandidate, field: CandidateEditableField) {
     const label = CANDIDATE_FIELD_LABELS[field];
     const value = candidateFieldValue(candidate, field);
@@ -1665,6 +1703,21 @@ export function CourseConfigView() {
               <span>{detail.materials.length} materials</span>
               <span>{detail.assignments.length} assignments</span>
               <span>{detail.objectives.length} objectives</span>
+              {coverage && (!coverage.ready ? (
+                <Tooltip text="Learning objectives must be covered or excluded before a course can be published.">
+                  <button type="button" className="btn-primary btn-sm" disabled>
+                    {coverage.published ? 'Re-publish' : 'Publish'}
+                  </button>
+                </Tooltip>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  onClick={publishCourse}
+                >
+                  {coverage.published ? 'Re-publish' : 'Publish'}
+                </button>
+              ))}
               <button
                 type="button"
                 className="btn-secondary btn-sm"
@@ -1674,6 +1727,7 @@ export function CourseConfigView() {
                 {showDebugPanel ? 'Hide debug' : 'More…'}
               </button>
             </div>
+            {publishError && <p className="error-message" role="alert">{publishError}</p>}
           </section>
         )}
 
@@ -1777,7 +1831,7 @@ export function CourseConfigView() {
                   <div
                     key={module.id}
                     className={
-                      module.id === selectedModuleId
+                      module.id === selectedModuleId && !unassignedSelected
                         ? 'module-row module-row--active'
                         : 'module-row'
                     }
@@ -1785,10 +1839,19 @@ export function CourseConfigView() {
                     <button
                       type="button"
                       className="module-row__select"
-                      onClick={() => setSelectedModuleId(module.id)}
+                      onClick={() => { setSelectedModuleId(module.id); setUnassignedSelected(false); }}
                     >
                       <strong>{module.title}</strong>
                       <FieldId label="slug" value={module.slug} />
+                      {moduleNeedsAttention(module.id) && (
+                        <span
+                          className="readiness-indicator"
+                          aria-label="Has objectives needing attention"
+                          title="This module has objectives that are neither covered nor excluded"
+                        >
+                          ●
+                        </span>
+                      )}
                     </button>
                     <div className="module-row__actions">
                       <button
@@ -1820,6 +1883,34 @@ export function CourseConfigView() {
                     </div>
                   </div>
                 ))}
+                {unassignedCoverage.length > 0 && (
+                  <div
+                    className={
+                      unassignedSelected ? 'module-row module-row--active' : 'module-row'
+                    }
+                  >
+                    <button
+                      type="button"
+                      className="module-row__select"
+                      onClick={() => {
+                        setUnassignedSelected(true);
+                        setSelectedModuleId(null);
+                        setActiveTab('readiness');
+                      }}
+                    >
+                      <strong>Unassigned objectives</strong>
+                      {unassignedHasUnresolved && (
+                        <span
+                          className="readiness-indicator"
+                          aria-label="Has objectives needing attention"
+                          title="Objectives with no module that are neither covered nor excluded"
+                        >
+                          ●
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                )}
               </div>
               <button
                 type="button"
@@ -1849,85 +1940,92 @@ export function CourseConfigView() {
                     onClick={() => setActiveTab(tab.key)}
                   >
                     {tab.label}
+                    {tab.key === 'readiness' && readinessHasUnresolved && (
+                      <span
+                        className="readiness-indicator"
+                        aria-label="Selected module has objectives needing attention"
+                        title="The selected module has objectives that are neither covered nor excluded"
+                      >
+                        ●
+                      </span>
+                    )}
                   </button>
                 ))}
               </nav>
 
-              {coverage && (
+
+              {activeTab === 'readiness' ? (
                 <section className="course-panel publish-readiness" data-testid="publish-readiness">
                   <div className="course-tab-toolbar">
                     <h2>
-                      Publish readiness{' '}
-                      {coverage.published ? (
+                      Publish readiness —{' '}
+                      {unassignedSelected
+                        ? 'Unassigned objectives'
+                        : selectedModule
+                          ? selectedModule.title
+                          : 'select a module'}{' '}
+                      {coverage?.published ? (
                         <span className="coverage-status coverage-status--covered">Published</span>
-                      ) : coverage.ready ? (
+                      ) : coverage?.ready ? (
                         <span className="coverage-status coverage-status--covered">Ready to publish</span>
                       ) : (
                         <span className="coverage-status coverage-status--needs_attention">Not ready</span>
                       )}
                     </h2>
-                    <div className="course-tab-toolbar__actions">
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        disabled={!coverage.ready}
-                        onClick={publishCourse}
-                      >
-                        {coverage.published ? 'Re-publish' : 'Publish course'}
-                      </button>
-                    </div>
                   </div>
-                  {publishError && <p className="error-message" role="alert">{publishError}</p>}
                   <p className="course-help">
                     Every approved objective must be targeted by an exercise or marked excluded
-                    from practice before the course can be published.
+                    from practice before the course can be published. Select a module (or the
+                    Unassigned group) to review its objectives.
                   </p>
-                  <div className="record-list">
-                    {coverage.objectives.length === 0 && (
-                      <p className="empty-state">No approved objectives yet.</p>
-                    )}
-                    {coverage.objectives.map((entry) => (
-                      <div
-                        key={entry.objective.id}
-                        className="record-row"
-                        data-testid={`coverage-${entry.objective.slug}`}
-                      >
-                        <strong>{entry.objective.label}</strong>
-                        <FieldId label="slug" value={entry.objective.slug} />
-                        <span
-                          className={`coverage-status coverage-status--${entry.status}`}
-                          data-testid="coverage-status"
+                  {!selectedModule && !unassignedSelected ? (
+                    <p className="empty-state">Select a module to review its publish readiness.</p>
+                  ) : (
+                    <div className="record-list">
+                      {readinessEntries.length === 0 && (
+                        <p className="empty-state">No approved objectives in this group.</p>
+                      )}
+                      {readinessEntries.map((entry) => (
+                        <div
+                          key={entry.objective.id}
+                          className="record-row"
+                          data-testid={`coverage-${entry.objective.slug}`}
                         >
-                          {entry.status === 'covered'
-                            ? `Covered — ${entry.targeting_exercises.map((e) => e.title).join(', ')}`
-                            : entry.status === 'excluded'
-                              ? 'Excluded from practice'
-                              : 'Needs attention'}
-                        </span>
-                        {entry.status === 'excluded' ? (
-                          <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            onClick={() => setObjectiveExcluded(entry.objective, false)}
+                          <strong>{entry.objective.label}</strong>
+                          <FieldId label="slug" value={entry.objective.slug} />
+                          <span
+                            className={`coverage-status coverage-status--${entry.status}`}
+                            data-testid="coverage-status"
                           >
-                            Un-exclude
-                          </button>
-                        ) : !entry.covered ? (
-                          <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            onClick={() => setObjectiveExcluded(entry.objective, true)}
-                          >
-                            Exclude from practice
-                          </button>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
+                            {entry.status === 'covered'
+                              ? `Covered — ${entry.targeting_exercises.map((e) => e.title).join(', ')}`
+                              : entry.status === 'excluded'
+                                ? 'Excluded from practice'
+                                : 'Needs attention'}
+                          </span>
+                          {entry.status === 'excluded' ? (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => setObjectiveExcluded(entry.objective, false)}
+                            >
+                              Un-exclude
+                            </button>
+                          ) : !entry.covered ? (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => setObjectiveExcluded(entry.objective, true)}
+                            >
+                              Exclude from practice
+                            </button>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </section>
-              )}
-
-              {!selectedModule ? (
+              ) : !selectedModule ? (
                 <section className="course-panel">
                   <p className="empty-state">Select or create a module to manage its materials, assignments, and objectives.</p>
                 </section>

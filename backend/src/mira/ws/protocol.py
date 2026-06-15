@@ -188,6 +188,15 @@ class ExerciseCreated(BaseModel):
     kind: str
 
 
+class ConversationTitleUpdated(BaseModel):
+    """A background pipeline (auto-title) renamed a conversation. The client patches
+    the matching entry in its conversation sidebar without refetching the list."""
+
+    type: Literal["conversation_title"] = "conversation_title"
+    conv_id: str
+    title: str
+
+
 class RateLimitedMessage(BaseModel):
     type: Literal["rate_limited"] = "rate_limited"
     reason: Literal["too_fast", "daily_cap"] = "too_fast"
@@ -216,6 +225,7 @@ ServerMessage = Annotated[
         SystemMessage,
         ExerciseReset,
         ExerciseCreated,
+        ConversationTitleUpdated,
         RateLimitedMessage,
         EditorUnlocked,
     ],
