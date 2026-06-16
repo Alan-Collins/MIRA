@@ -128,3 +128,129 @@ describe('logout', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('validateToken', () => {
+  it('returns false without calling fetch when no token is stored', async () => {
+    const { validateToken } = await import('./auth');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await validateToken()).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    vi.unstubAllGlobals();
+  });
+
+  it('returns true and keeps the token when /auth/me succeeds', async () => {
+    const { setToken, validateToken, getToken } = await import('./auth');
+    setToken('good-token');
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await validateToken()).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith('/auth/me', {
+      headers: { Authorization: 'Bearer good-token' },
+    });
+    expect(getToken()).toBe('good-token');
+
+    vi.unstubAllGlobals();
+  });
+
+  it('returns false and clears the token when /auth/me returns 401', async () => {
+    const { setToken, setUserRole, validateToken, getToken } = await import('./auth');
+    setToken('stale-token');
+    setUserRole('user');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401 }));
+
+    expect(await validateToken()).toBe(false);
+    expect(getToken()).toBeNull();
+
+    vi.unstubAllGlobals();
+  });
+
+  it('returns true and keeps the token on network error (backend unreachable)', async () => {
+    const { setToken, validateToken, getToken } = await import('./auth');
+    setToken('maybe-good');
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network error')));
+
+    expect(await validateToken()).toBe(true);
+    expect(getToken()).toBe('maybe-good');
+
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('authedFetch', () => {
+  it('attaches the Authorization header from the stored token', async () => {
+    const { setToken, authedFetch } = await import('./auth');
+    setToken('tok');
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await authedFetch('/exercises/counts');
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer tok');
+
+    vi.unstubAllGlobals();
+  });
+
+  it('preserves caller-supplied headers and init options', async () => {
+    const { setToken, authedFetch } = await import('./auth');
+    setToken('tok');
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await authedFetch('/conversations/abc', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.method).toBe('PATCH');
+    expect(init.body).toBe('{}');
+    const headers = new Headers(init.headers);
+    expect(headers.get('Content-Type')).toBe('application/json');
+    expect(headers.get('Authorization')).toBe('Bearer tok');
+
+    vi.unstubAllGlobals();
+  });
+
+  it('returns the response and does not redirect on success', async () => {
+    const { setToken, authedFetch } = await import('./auth');
+    setToken('tok');
+    const resp = { ok: true, status: 200 };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(resp));
+    const onNavigate = vi.fn();
+    window.addEventListener('mira:navigate', onNavigate);
+
+    const result = await authedFetch('/exercises/counts');
+
+    expect(result).toBe(resp);
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    window.removeEventListener('mira:navigate', onNavigate);
+    vi.unstubAllGlobals();
+  });
+
+  it('clears the token and redirects to login on a 401 response', async () => {
+    const { setToken, authedFetch, getToken } = await import('./auth');
+    setToken('stale');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401 }));
+    const onNavigate = vi.fn();
+    window.addEventListener('mira:navigate', onNavigate);
+
+    await authedFetch('/exercises/counts');
+
+    expect(getToken()).toBeNull();
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect((onNavigate.mock.calls[0][0] as CustomEvent).detail).toEqual({
+      route: 'login',
+      state: undefined,
+    });
+
+    window.removeEventListener('mira:navigate', onNavigate);
+    vi.unstubAllGlobals();
+  });
+});

@@ -10,6 +10,9 @@ vi.mock('../lib/auth', () => ({
   getToken: () => mockGetToken(),
   clearToken: vi.fn(),
   getUserRole: () => 'user',
+  logout: vi.fn(),
+  authedFetch: (input: RequestInfo | URL, init: RequestInit = {}) =>
+    fetch(input, { ...init, headers: { Authorization: `Bearer ${mockGetToken()}` } }),
 }));
 
 const mockFetch = vi.fn();

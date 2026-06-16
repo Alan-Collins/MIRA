@@ -1,5 +1,27 @@
 # Progress
 
+## Redirect unauthenticated users to login on app load (2026-06-16) ✅
+
+Root cause: `App.tsx` `getInitialRoute()` gated the route on token *presence* in
+localStorage, never validity. A stale/expired JWT (2 h TTL) left the user on a home
+page where every REST call 401s. WebSocket flows already handled 401 (`openWebSocket`),
+but the initial route and plain HTTP pages did not.
+
+Completed:
+- ✅ **Startup token validation.** `App.tsx` blocks initial render (shows "Loading…")
+  while `validateToken()` checks `/auth/me`; a 401 clears the token and routes to
+  `login`. Popup flow unchanged (its WebSocket handles rejection).
+- ✅ **`validateToken()` in `lib/auth.ts`** — false (clears token) on 401, true on
+  ok, true on network error (don't force logout when backend is briefly unreachable).
+- ✅ **`authedFetch()` in `lib/auth.ts`** — bearer-attaching `fetch` wrapper that
+  centralizes 401 → clearToken + `navigate('login')`, mirroring `openWebSocket`.
+  Adopted in `UserHomeView` (landing fetch); available for incremental adoption
+  across the other ~16 REST call sites.
+- TDD: new `App.test.tsx` (3) + `auth.test.ts` additions (validateToken, authedFetch).
+
+**Tests:** `cd frontend && npm test` → 807 passed. `tsc --noEmit` clean. No new lint.
+**Manual UI:** not run in this session.
+
 ## Share-with-mentor on broken code + per-persona session debrief (2026-06-16) ✅
 
 Plan: `~/.claude/plans/buzzing-baking-pnueli.md`. Frontend-only; no backend change.

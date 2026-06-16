@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getToken, logout } from '../lib/auth';
+import { authedFetch, logout } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { ManagerBanner } from '../components/ManagerBanner';
 
@@ -11,9 +11,7 @@ export function UserHomeView() {
   const [counts, setCounts] = useState<Record<string, number>>({ ta_office_hours: 1, pair_coding: 1, broken_code: 1 });
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) return;
-    fetch('/exercises/counts', { headers: { Authorization: `Bearer ${token}` } })
+    authedFetch('/exercises/counts')
       .then((r) => r.json())
       .then((data: { counts: Record<string, number> }) => setCounts(data.counts ?? {}))
       .catch(() => {

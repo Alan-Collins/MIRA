@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { getToken, getUserRole } from './lib/auth';
+import { getToken, getUserRole, validateToken } from './lib/auth';
 import type { AppRoute } from './lib/navigate';
 import { LoginView } from './views/LoginView';
 import { UserHomeView } from './views/UserHomeView';
@@ -40,6 +40,11 @@ export default function App() {
   const [route, setRoute] = useState<AppRoute>(getInitialRoute);
   const [routeState, setRouteState] = useState<unknown>(undefined);
   const isPopup = new URLSearchParams(window.location.search).get('popup') === '1';
+  // A token in localStorage proves nothing about its validity, so when one is
+  // present we block the initial render on a backend check (`/auth/me`) rather
+  // than dropping the user into a page where every request 401s. The popup
+  // flow opens its own WebSocket, which already handles a rejected token.
+  const [validating, setValidating] = useState(() => !isPopup && getToken() !== null);
 
   useEffect(() => {
     function handleNavigate(e: Event) {
@@ -51,7 +56,26 @@ export default function App() {
     return () => window.removeEventListener('mira:navigate', handleNavigate);
   }, []);
 
+  useEffect(() => {
+    if (!validating) return;
+    let cancelled = false;
+    validateToken().then((valid) => {
+      if (cancelled) return;
+      if (!valid) {
+        setRoute('login');
+        setRouteState(undefined);
+      }
+      setValidating(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Runs once on mount; `validating` only ever transitions true -> false.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   if (isPopup) return <MentorView />;
+  if (validating) return <div className="route-loading">Loading…</div>;
 
   switch (route) {
     case 'login': return <LoginView />;

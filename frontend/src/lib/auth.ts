@@ -1,3 +1,5 @@
+import { navigate } from './navigate';
+
 const TOKEN_KEY = 'mira:token';
 const ROLE_KEY = 'mira:role';
 const USERNAME_KEY = 'mira:username';
@@ -45,4 +47,50 @@ export async function logout(): Promise<void> {
     }
   }
   clearToken();
+}
+
+/**
+ * Verify the stored token is still accepted by the backend. Called on app
+ * startup so a stale/expired token (e.g. after the 2 h JWT TTL elapses) routes
+ * the user to login instead of dropping them into a page where every request
+ * 401s. A 401 clears the token; a network error keeps it (the backend may just
+ * be briefly unreachable — don't force a logout on transient failures).
+ */
+export async function validateToken(): Promise<boolean> {
+  const token = getToken();
+  if (!token) return false;
+  try {
+    const resp = await fetch('/auth/me', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (resp.status === 401) {
+      clearToken();
+      return false;
+    }
+    return resp.ok;
+  } catch {
+    // Backend unreachable — assume the token may still be valid.
+    return true;
+  }
+}
+
+/**
+ * `fetch` wrapper for authenticated REST calls. Attaches the bearer token and
+ * centralizes 401 handling: a rejected token clears local auth state and routes
+ * to login (mirroring `openWebSocket` in `hooks/useWebSocket.ts`). The response
+ * is still returned so callers can branch on other statuses.
+ */
+export async function authedFetch(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+): Promise<Response> {
+  const token = getToken();
+  const headers = new Headers(init.headers);
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const resp = await fetch(input, { ...init, headers });
+  if (resp.status === 401) {
+    clearToken();
+    navigate('login');
+  }
+  return resp;
 }
