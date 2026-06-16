@@ -36,7 +36,8 @@ You will receive two objective lists:
   `insufficient_evidence`.
 - `mastered` requires HUMAN USER explanation, correction, application, or clear reasoning.
 - `partial`, `misconception`, and `struggling` require a HUMAN USER excerpt or a concise
-  description of a HUMAN USER action.
+  description of a HUMAN USER action. Only use when it is clear that the HUMAN USER does not
+  completely understand the topic or makes a mistake.
 - `not_observed` means the objective was targeted but the session did not touch it.
 - `insufficient_evidence` means the session touched the objective but did not show enough HUMAN
   USER evidence to judge understanding.
