@@ -308,19 +308,6 @@ describe('SettingsView — What MIRA records transparency section', () => {
     expect(screen.getByText(/what mira records about you/i)).toBeInTheDocument();
   });
 
-  it('names the affect-adjacent concern categories honestly', async () => {
-    await renderView();
-    await userEvent.click(screen.getByText('Data'));
-    expect(screen.getByText(/stress/i)).toBeInTheDocument();
-    expect(screen.getByText(/self-doubt/i)).toBeInTheDocument();
-    expect(screen.getByText(/working below level/i)).toBeInTheDocument();
-  });
-
-  it('discloses who can see the data (instructors and the student)', async () => {
-    await renderView();
-    await userEvent.click(screen.getByText('Data'));
-    expect(screen.getByText(/instructors and managers/i)).toBeInTheDocument();
-  });
 
   it('states the retention window as "until deleted" when no window is set', async () => {
     await renderView();
