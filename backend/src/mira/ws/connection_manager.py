@@ -56,6 +56,17 @@ class ConnectionManager:
         """True if at least one live socket is registered for ``conv_id``."""
         return bool(self._conns.get(conv_id))
 
+    def active_conv_ids(self) -> list[str]:
+        """conv_ids with at least one live socket. For ops monitoring."""
+        return [conv_id for conv_id, socks in self._conns.items() if socks]
+
+    def total_sockets(self) -> int:
+        """Total number of live sockets across all conversations.
+
+        A single user with two browser tabs on one conversation counts as two.
+        """
+        return sum(len(socks) for socks in self._conns.values())
+
     def disconnected_since(self, conv_id: str) -> float | None:
         """Seconds elapsed since the conv's last socket dropped.
 

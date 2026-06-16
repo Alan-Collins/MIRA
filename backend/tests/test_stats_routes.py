@@ -706,3 +706,49 @@ def test_response_delays_csv_computes_gap_and_excludes_tool_rows(client: TestCli
     conv_id, kind, gap = delay_rows[0].split(",")
     assert kind == "student"
     assert abs(float(gap) - 90.0) < 0.001
+
+
+# ---------------------------------------------------------------------------
+# GET /manager/stats/live
+# ---------------------------------------------------------------------------
+
+class _FakeWS:
+    async def send_json(self, data):  # pragma: no cover - never called here
+        pass
+
+
+def test_live_requires_auth(client: TestClient):
+    resp = client.get("/manager/stats/live")
+    assert resp.status_code == 401
+
+
+def test_live_requires_manager(client: TestClient):
+    token = _user_token(client)
+    resp = client.get("/manager/stats/live", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 403
+
+
+def test_live_empty_when_no_connections(client: TestClient):
+    token = _manager_token(client)
+    resp = client.get("/manager/stats/live", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["active_conversations"] == 0
+    assert body["active_sockets"] == 0
+    assert body["by_kind"] == {}
+
+
+def test_live_counts_connections_and_breaks_down_by_kind(client: TestClient):
+    token = _manager_token(client)
+    cm = client.app.state.conn_manager
+    cm.register("office_hours-1", _FakeWS())
+    cm.register("office_hours-1", _FakeWS())  # second tab, same conversation
+    cm.register("office_hours-2", _FakeWS())
+    cm.register("pair-1", _FakeWS())
+
+    resp = client.get("/manager/stats/live", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["active_conversations"] == 3
+    assert body["active_sockets"] == 4
+    assert body["by_kind"] == {"student": 2, "pair_coder": 1}

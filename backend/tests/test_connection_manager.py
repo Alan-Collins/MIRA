@@ -170,3 +170,28 @@ async def test_disconnect_recorded_only_when_last_socket_drops() -> None:
     state["t"] = 9.0
     m.unregister("conv-1", b)  # now empty → stamped at t=9
     assert m.disconnected_since("conv-1") == 0.0
+
+
+async def test_active_conv_ids_lists_only_connected() -> None:
+    m = ConnectionManager()
+    a, b = FakeWS(), FakeWS()
+    m.register("conv-1", a)
+    m.register("conv-2", b)
+    m.unregister("conv-2", b)  # conv-2 now empty
+    assert m.active_conv_ids() == ["conv-1"]
+
+
+async def test_total_sockets_counts_every_socket() -> None:
+    m = ConnectionManager()
+    a, b, c = FakeWS(), FakeWS(), FakeWS()
+    m.register("conv-1", a)
+    m.register("conv-1", b)  # two tabs on one conversation
+    m.register("conv-2", c)
+    assert m.total_sockets() == 3
+    assert sorted(m.active_conv_ids()) == ["conv-1", "conv-2"]
+
+
+async def test_total_sockets_zero_when_empty() -> None:
+    m = ConnectionManager()
+    assert m.total_sockets() == 0
+    assert m.active_conv_ids() == []

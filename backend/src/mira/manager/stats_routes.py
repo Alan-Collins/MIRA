@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from ..auth.middleware import require_role
 from ..auth.models import User
 from ..llm import pricing
+from ..personas.registry import kind_for_conv_id
 from .identity import resolve_student_key
 from .spend_breakdown import (
     BreakdownRow,
@@ -78,6 +79,12 @@ class SummaryResponse(BaseModel):
 class HourlyStat(BaseModel):
     hour: int
     unique_users: int
+
+
+class LiveResponse(BaseModel):
+    active_conversations: int
+    active_sockets: int
+    by_kind: dict[str, int]
 
 
 class SessionDetail(BaseModel):
@@ -406,6 +413,32 @@ async def get_hourly_active(
         rows = await cur.fetchall()
     by_hour = {r[0]: r[1] for r in rows}
     return [HourlyStat(hour=h, unique_users=by_hour.get(h, 0)) for h in range(24)]
+
+
+@router.get("/live", response_model=LiveResponse)
+async def get_live(
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> LiveResponse:
+    """Currently-connected WebSocket clients, right now.
+
+    Sourced from the in-memory connection manager, so the count is per-process:
+    if MIRA is ever run with multiple uvicorn workers, each has its own manager
+    and these numbers reflect only the worker that served the request.
+    """
+    cm = request.app.state.conn_manager
+    by_kind: dict[str, int] = {}
+    for conv_id in cm.active_conv_ids():
+        try:
+            kind = kind_for_conv_id(conv_id)
+        except ValueError:
+            kind = "unknown"
+        by_kind[kind] = by_kind.get(kind, 0) + 1
+    return LiveResponse(
+        active_conversations=len(cm.active_conv_ids()),
+        active_sockets=cm.total_sockets(),
+        by_kind=by_kind,
+    )
 
 
 @router.get("/response-delays.csv")
