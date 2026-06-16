@@ -89,6 +89,11 @@ export async function freshConvId(kind: Kind, exercise: ExerciseRef): Promise<st
   return id;
 }
 
+/** Read-only lookup of the stored conv_id for an exercise; never creates one. */
+export function peekConvId(kind: Kind, exercise: ExerciseRef): string | null {
+  return loadMap(kind)[exerciseKey(exercise)] ?? null;
+}
+
 export function exerciseWasUpdatedSinceLastSession(kind: Kind, exercise: ExerciseRef): boolean {
   const map = loadMap(kind);
   const currentKey = exerciseKey(exercise);

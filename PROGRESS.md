@@ -1,5 +1,26 @@
 # Progress
 
+## Share-with-mentor on broken code + per-persona session debrief (2026-06-16) ✅
+
+Plan: `~/.claude/plans/buzzing-baking-pnueli.md`. Frontend-only; no backend change.
+
+Completed:
+- ✅ **Share with my mentor on broken-code cards.** Added the menu item + a `broken_code`
+  branch in `shareWithMentor` ([ExerciseListView.tsx]); new read-only `peekConvId`
+  helper ([lib/convId.ts]) attaches the related conv_id without creating one.
+- ✅ **Session Debrief stays TA-only.** Confirmed pair/broken produce objective flags but
+  no per-component coverage counts (those are TA `completion_signal` only); per user
+  decision, debrief is NOT added to pair/broken.
+- ✅ **Debrief modal extracted + reused.** New presentational `DebriefModal`
+  ([components/DebriefModal.tsx]) + `lib/debrief.ts` (`loadDebrief`,
+  `shareAndStartDiscussion`, shared types). ExerciseListView refactored onto them.
+- ✅ **Per-persona debrief.** Each TA persona card ([PersonaSelectView.tsx]) now has a
+  "Session Debrief" scoped to its own topic, with a topic-scoped "Discuss with my mentor".
+- ✅ **Parent debrief modal is read-only.** Removed its bundled "Discuss with my mentor"
+  button (the ambiguous all-flagged-children share); sharing now happens per-session.
+- ✅ Tests updated/added across the three views + convId; full suite green (794), no
+  net-new lint, tsc clean.
+
 ## Pipeline cost + triggering + summary/export/UI fixes (2026-06-15) 🔄
 
 Plan: `~/.claude/plans/issues-questions-i-have-shimmering-dragon.md`. Ten issues.

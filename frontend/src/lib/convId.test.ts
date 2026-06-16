@@ -88,6 +88,33 @@ describe('getOrCreateConvId — ta_office_hours', () => {
   });
 });
 
+describe('peekConvId', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    localStorage.clear();
+    mockFetch();
+  });
+
+  it('returns null when no conversation has been created yet', async () => {
+    const { peekConvId } = await import('./convId');
+    expect(peekConvId('broken_code', EX_V1)).toBeNull();
+  });
+
+  it('returns the stored conv_id without making a network request', async () => {
+    const { getOrCreateConvId, peekConvId } = await import('./convId');
+    const created = await getOrCreateConvId('broken_code', EX_V1);
+    (fetch as ReturnType<typeof vi.fn>).mockClear();
+    expect(peekConvId('broken_code', EX_V1)).toBe(created);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('returns null for a different exercise version than the stored one', async () => {
+    const { getOrCreateConvId, peekConvId } = await import('./convId');
+    await getOrCreateConvId('broken_code', EX_V1);
+    expect(peekConvId('broken_code', EX_V2)).toBeNull();
+  });
+});
+
 describe('getOrCreateConvId — pair_coding', () => {
   beforeEach(() => {
     vi.resetModules();

@@ -4,6 +4,8 @@ import { getToken } from '../lib/auth';
 import { freshConvIdForPersona, getOrCreateConvIdForPersona, peekConvIdForPersona } from '../lib/convId';
 import { navigate } from '../lib/navigate';
 import { HelpButton } from '../components/HelpButton';
+import { DebriefModal } from '../components/DebriefModal';
+import { loadDebrief, shareAndStartDiscussion, type Debrief } from '../lib/debrief';
 import '../styles/persona-select.css';
 
 type TopicState = { topic_uid: string; status: 'not_started' | 'in_progress' | 'finished' };
@@ -44,6 +46,9 @@ export function PersonaSelectView({ exercise }: Props) {
   const [reportError, setReportError] = useState<string | null>(null);
   const [restartTopic, setRestartTopic] = useState<{ topic: TaTopic; topicIndex: number } | null>(null);
   const [shareNotice, setShareNotice] = useState<ShareNotice | null>(null);
+  const [debriefTopic, setDebriefTopic] = useState<TaTopic | null>(null);
+  const [debriefData, setDebriefData] = useState<Debrief | null>(null);
+  const [debriefMessage, setDebriefMessage] = useState<string | null>(null);
   const names = exercise.persona_names
     ? exercise.persona_names.split('\n').map((n) => n.trim()).filter(Boolean)
     : [];
@@ -165,6 +170,32 @@ export function PersonaSelectView({ exercise }: Props) {
     await freshConvIdForPersona(exercise.id, target.topicIndex, exercise.updated_at);
   }
 
+  async function openDebrief(topic: TaTopic) {
+    setDebriefTopic(topic);
+    setDebriefData(null);
+    setDebriefMessage(null);
+    const { data, message } = await loadDebrief(exercise.id);
+    setDebriefData(data);
+    setDebriefMessage(message);
+  }
+
+  async function discussTopicWithMentor(topic: TaTopic) {
+    if (!debriefData) return;
+    const topicData = debriefData.topics.find((t) => t.topic_uid === topic.uid);
+    if (!topicData) {
+      setDebriefTopic(null);
+      return;
+    }
+    try {
+      const convId = await shareAndStartDiscussion(exercise.id, [topicData]);
+      setDebriefTopic(null);
+      navigate('mentor-standalone', { convId });
+    } catch {
+      setDebriefTopic(null);
+      showShareNotice({ kind: 'error', text: 'Could not share with your mentor.' });
+    }
+  }
+
   function menuItemsFor(topic: TaTopic, topicIndex: number): CardMenuItem[] {
     const items: CardMenuItem[] = [
       {
@@ -176,6 +207,7 @@ export function PersonaSelectView({ exercise }: Props) {
         ],
       },
     ];
+    items.push({ label: 'Session Debrief', onClick: () => { void openDebrief(topic); } });
     if (exercise.allow_student_reset !== false) {
       items.push({ label: 'Restart Conversation', onClick: () => requestRestart(topic, topicIndex) });
     }
@@ -288,6 +320,17 @@ export function PersonaSelectView({ exercise }: Props) {
             </div>
           </div>
         </div>
+      )}
+
+      {debriefTopic && (
+        <DebriefModal
+          debrief={debriefData
+            ? { ...debriefData, topics: debriefData.topics.filter((t) => t.topic_uid === debriefTopic.uid) }
+            : null}
+          message={debriefMessage}
+          onClose={() => setDebriefTopic(null)}
+          onDiscuss={() => { void discussTopicWithMentor(debriefTopic); }}
+        />
       )}
     </div>
   );

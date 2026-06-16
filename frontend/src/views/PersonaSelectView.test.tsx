@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const mockNavigate = vi.fn();
@@ -298,6 +298,105 @@ describe('PersonaSelectView — topic actions', () => {
     expect(call).toBeDefined();
     expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
       topic_uid: 'lists',
+    });
+  });
+});
+
+describe('PersonaSelectView — session debrief', () => {
+  const DEBRIEF = {
+    exercise_id: 1,
+    needs_review: true,
+    latest_event_id: 7,
+    topics: [
+      {
+        topic_uid: 'lists',
+        topic_question: 'Can you explain lists?',
+        assessed: true,
+        conv_id: 'office_hours_1_0-conv',
+        assessed_at: '2026-06-10T00:00:00Z',
+        covered_components: 1,
+        total_components: 2,
+        flagged: [
+          {
+            objective_slug: 'lists-obj',
+            objective_label: 'Lists',
+            status: 'misconception',
+            note: 'append and extend were mixed up',
+            material_pointers: [],
+          },
+        ],
+      },
+      {
+        topic_uid: 'tuples',
+        topic_question: 'Can you explain tuples?',
+        assessed: true,
+        conv_id: 'office_hours_1_1-conv',
+        assessed_at: null,
+        covered_components: 2,
+        total_components: 2,
+        flagged: [],
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    mockNavigate.mockReset();
+    mockGetOrCreate.mockReset();
+    mockFetch.mockReset();
+    localStorage.clear();
+  });
+
+  it('offers Session Debrief in the persona card menu', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    await user.click(screen.getByRole('button', { name: /open menu for kai/i }));
+    expect(screen.getByRole('menuitem', { name: /^session debrief$/i })).toBeInTheDocument();
+  });
+
+  it('opens a debrief scoped to that persona topic only', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    await user.click(screen.getByRole('button', { name: /open menu for kai/i }));
+    mockFetch.mockReturnValueOnce(makeResponse(DEBRIEF));
+    await user.click(screen.getByRole('menuitem', { name: /^session debrief$/i }));
+
+    await waitFor(() => screen.getByRole('dialog'));
+    expect(screen.getByText('Can you explain lists?')).toBeInTheDocument();
+    expect(screen.getByText(/1 of 2 key ideas covered/i)).toBeInTheDocument();
+    expect(screen.getByText(/append and extend were mixed up/i)).toBeInTheDocument();
+    // Scoped to this persona — the other topic must not appear.
+    expect(screen.queryByText('Can you explain tuples?')).not.toBeInTheDocument();
+  });
+
+  it('Discuss with my mentor shares only this topic, starts a discussion, and navigates', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    await user.click(screen.getByRole('button', { name: /open menu for kai/i }));
+    mockFetch.mockReturnValueOnce(makeResponse(DEBRIEF));
+    await user.click(screen.getByRole('menuitem', { name: /^session debrief$/i }));
+    await waitFor(() => screen.getByRole('dialog'));
+
+    mockFetch.mockReset();
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true })); // share-with-mentor
+    mockFetch.mockReturnValueOnce(makeResponse({ conv_id: 'mentor-standalone-abc' })); // start
+    await user.click(screen.getByRole('button', { name: /discuss with my mentor/i }));
+
+    await waitFor(() => {
+      const share = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/exercises/1/share-with-mentor'),
+      );
+      expect(share).toBeDefined();
+      expect(JSON.parse((share![1] as RequestInit).body as string)).toEqual({
+        topic_uid: 'lists',
+        conv_id: 'office_hours_1_0-conv',
+      });
+      const start = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/mentor/start-shared-discussion'),
+      );
+      expect(start).toBeDefined();
+    });
+    expect(mockNavigate).toHaveBeenCalledWith('mentor-standalone', {
+      convId: 'mentor-standalone-abc',
     });
   });
 });

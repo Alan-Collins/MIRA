@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CardMenu, type CardMenuItem } from '../components/CardMenu';
 import { getToken } from '../lib/auth';
-import { freshConvIdForPair, getOrCreateConvId, getOrCreateConvIdForPair, peekConvIdForPair } from '../lib/convId';
+import { freshConvIdForPair, getOrCreateConvId, getOrCreateConvIdForPair, peekConvId, peekConvIdForPair } from '../lib/convId';
 import { navigate } from '../lib/navigate';
 import { HelpButton } from '../components/HelpButton';
+import { DebriefModal } from '../components/DebriefModal';
+import { loadDebrief, type Debrief } from '../lib/debrief';
 import '../styles/exercise-list.css';
 
 type Exercise = {
@@ -31,38 +33,6 @@ type DebriefSummary = {
   needs_review: boolean;
   flagged_count: number;
   latest_event_id: number;
-};
-
-type DebriefMaterialPointer = {
-  material_slug: string;
-  material_title: string;
-  anchor: string | null;
-};
-
-type DebriefFlaggedItem = {
-  objective_slug: string;
-  objective_label: string;
-  status: 'misconception' | 'not_known' | 'unresolved';
-  note: string | null;
-  material_pointers: DebriefMaterialPointer[];
-};
-
-type DebriefTopic = {
-  topic_uid: string;
-  topic_question: string;
-  assessed: boolean;
-  conv_id: string | null;
-  assessed_at: string | null;
-  covered_components: number;
-  total_components: number;
-  flagged: DebriefFlaggedItem[];
-};
-
-type Debrief = {
-  exercise_id: number;
-  needs_review: boolean;
-  latest_event_id: number;
-  topics: DebriefTopic[];
 };
 
 type ListItem = {
@@ -257,6 +227,12 @@ export function ExerciseListView({ kind }: Props) {
       const mode = (item.exercise.mode as string | null) ?? 'driver';
       const convId = peekConvIdForPair(item.exercise.id, mode, item.exercise.updated_at);
       if (convId) body.conv_id = convId;
+    } else if (kind === 'broken_code') {
+      const convId = peekConvId('broken_code', {
+        id: item.exercise.id,
+        updated_at: item.exercise.updated_at,
+      });
+      if (convId) body.conv_id = convId;
     }
     try {
       const resp = await fetch(`/exercises/${item.exercise.id}/share-with-mentor`, {
@@ -281,76 +257,9 @@ export function ExerciseListView({ kind }: Props) {
     setDebriefTarget(item);
     setDebriefData(null);
     setDebriefMessage(null);
-    const token = getToken();
-    if (!token) return;
-    try {
-      const resp = await fetch(`/exercises/${item.exercise.id}/debrief`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (resp.status === 204) {
-        let running = false;
-        try {
-          const ps = await fetch('/auth/me/pipeline-status', {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          running = ((await ps.json()) as { is_running?: boolean }).is_running ?? false;
-        } catch {
-          // Default to the no-debrief message when the status check fails.
-        }
-        setDebriefMessage(running
-          ? 'Your latest session is still being analyzed — check back shortly.'
-          : 'No debrief yet — finish a session with the AI student first.');
-        return;
-      }
-      if (!resp.ok) {
-        setDebriefMessage('Could not load the debrief.');
-        return;
-      }
-      const data = (await resp.json()) as Debrief;
-      localStorage.setItem(debriefSeenKey(item.exercise.id), String(data.latest_event_id));
-      setDebriefData(data);
-    } catch {
-      setDebriefMessage('Could not load the debrief.');
-    }
-  }
-
-  async function discussDebriefWithMentor() {
-    if (!debriefTarget || !debriefData) return;
-    const token = getToken();
-    if (!token) return;
-    const flaggedTopics = debriefData.topics.filter((topic) => topic.flagged.length > 0);
-    try {
-      // Share each flagged topic (or the exercise itself when nothing is
-      // flagged); start-shared-discussion bundles all pending shares.
-      const shares: Array<DebriefTopic | null> = flaggedTopics.length > 0 ? flaggedTopics : [null];
-      for (const topic of shares) {
-        const body: Record<string, string> = {};
-        if (topic) {
-          body.topic_uid = topic.topic_uid;
-          if (topic.conv_id) body.conv_id = topic.conv_id;
-        }
-        const resp = await fetch(`/exercises/${debriefTarget.exercise.id}/share-with-mentor`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(body),
-        });
-        if (!resp.ok) throw new Error('share failed');
-      }
-      const start = await fetch('/mentor/start-shared-discussion', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!start.ok) throw new Error('start failed');
-      const data = (await start.json()) as { conv_id: string };
-      setDebriefTarget(null);
-      navigate('mentor-standalone', { convId: data.conv_id });
-    } catch {
-      setDebriefTarget(null);
-      showShareNotice({ kind: 'error', text: 'Could not share with your mentor.' });
-    }
+    const { data, message } = await loadDebrief(item.exercise.id);
+    setDebriefData(data);
+    setDebriefMessage(message);
   }
 
   async function downloadTranscript(item: ListItem) {
@@ -460,6 +369,9 @@ export function ExerciseListView({ kind }: Props) {
         activeItems.unshift({ label: 'Restart Conversation', onClick: () => requestRestart(item) });
       }
       items.splice(4, 0, ...activeItems);
+    }
+    if (!archived && kind === 'broken_code') {
+      items.splice(4, 0, { label: 'Share with my mentor', onClick: () => { void shareWithMentor(item); } });
     }
     return items;
   }
@@ -671,73 +583,11 @@ export function ExerciseListView({ kind }: Props) {
       )}
 
       {debriefTarget && (
-        <div className="modal-overlay" onClick={() => setDebriefTarget(null)}>
-          <div className="modal modal--debrief" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Session Debrief</h3>
-            </div>
-            {debriefData === null && debriefMessage === null && (
-              <p className="text-muted">Loading…</p>
-            )}
-            {debriefMessage && <p className="text-muted">{debriefMessage}</p>}
-            {debriefData && debriefData.topics.map((topic) => (
-              <section key={topic.topic_uid} className="debrief-topic">
-                <h4>{topic.topic_question}</h4>
-                {!topic.assessed && <p className="text-muted">Not analyzed yet.</p>}
-                {topic.assessed && topic.total_components > 0 && (
-                  <p className="debrief-topic__coverage">
-                    {topic.covered_components} of {topic.total_components} key ideas covered
-                  </p>
-                )}
-                {topic.assessed && topic.flagged.length === 0 && (
-                  <p className="debrief-topic__clear">Nothing flagged — nice work.</p>
-                )}
-                {topic.flagged.length > 0 && (
-                  <ul className="debrief-topic__flags">
-                    {topic.flagged.map((flag) => (
-                      <li
-                        key={`${flag.objective_slug}-${flag.status}`}
-                        className={`debrief-flag debrief-flag--${flag.status}`}
-                      >
-                        {flag.status === 'misconception' ? (
-                          <p>
-                            <strong>Worth double-checking — {flag.objective_label}:</strong>{' '}
-                            {flag.note}
-                          </p>
-                        ) : (
-                          <p>
-                            Part of this topic didn't get fully resolved — worth
-                            reviewing {flag.objective_label}.
-                          </p>
-                        )}
-                        {flag.material_pointers.length > 0 && (
-                          <ul className="debrief-flag__materials">
-                            {flag.material_pointers.map((pointer) => (
-                              <li key={`${pointer.material_slug}-${pointer.anchor ?? ''}`}>
-                                Review: {pointer.anchor ? `§${pointer.anchor} — ` : ''}
-                                {pointer.material_title}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            ))}
-            <div className="modal-actions">
-              <button className="btn-secondary" onClick={() => setDebriefTarget(null)}>
-                Close
-              </button>
-              {debriefData && (
-                <button className="btn-primary" onClick={() => { void discussDebriefWithMentor(); }}>
-                  Discuss with my mentor
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+        <DebriefModal
+          debrief={debriefData}
+          message={debriefMessage}
+          onClose={() => setDebriefTarget(null)}
+        />
       )}
 
       {reportTarget && (

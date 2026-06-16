@@ -10,11 +10,13 @@ const mockGetOrCreateForPair = vi.fn(() => 'pair_1_driver-testid');
 const mockFreshForPair = vi.fn(() => Promise.resolve('pair_1_driver-fresh'));
 const mockPeekForPair = vi.fn((): string | null => 'pair_1_driver-current');
 const mockGetOrCreateConvId = vi.fn(() => Promise.resolve('broken-code-testid'));
+const mockPeekConvId = vi.fn((): string | null => 'broken-code-current');
 vi.mock('../lib/convId', () => ({
   getOrCreateConvIdForPair: mockGetOrCreateForPair,
   freshConvIdForPair: mockFreshForPair,
   peekConvIdForPair: mockPeekForPair,
   getOrCreateConvId: mockGetOrCreateConvId,
+  peekConvId: mockPeekConvId,
 }));
 
 const mockFetch = vi.fn();
@@ -976,7 +978,7 @@ describe('ExerciseListView — Session debrief', () => {
     expect(await screen.findByText(/no debrief yet/i)).toBeInTheDocument();
   });
 
-  it('Discuss with my mentor shares flagged topics, starts the discussion, and navigates', async () => {
+  it('parent debrief modal is read-only — no Discuss with my mentor button', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem()], archived: [] }));
     await renderView('ta_office_hours');
@@ -986,28 +988,7 @@ describe('ExerciseListView — Session debrief', () => {
     await user.click(screen.getByRole('button', { name: /^review suggested$/i }));
     await waitFor(() => screen.getByRole('dialog'));
 
-    mockFetch.mockClear();
-    mockFetch.mockReturnValueOnce(statusResponse(204)); // share-with-mentor
-    mockFetch.mockReturnValueOnce(makeResponse({ conv_id: 'mentor-standalone-xyz' }));
-    await user.click(screen.getByRole('button', { name: /discuss with my mentor/i }));
-
-    await waitFor(() => {
-      const share = mockFetch.mock.calls.find(
-        (args) => (args[0] as string).includes('/exercises/1/share-with-mentor'),
-      );
-      expect(share).toBeDefined();
-      expect(JSON.parse((share![1] as RequestInit).body as string)).toEqual({
-        topic_uid: 'lists',
-        conv_id: 'office_hours-conv-1',
-      });
-      const start = mockFetch.mock.calls.find(
-        (args) => (args[0] as string).includes('/mentor/start-shared-discussion'),
-      );
-      expect(start).toBeDefined();
-    });
-    expect(mockNavigate).toHaveBeenCalledWith('mentor-standalone', {
-      convId: 'mentor-standalone-xyz',
-    });
+    expect(screen.queryByRole('button', { name: /discuss with my mentor/i })).not.toBeInTheDocument();
   });
 });
 
@@ -1017,6 +998,8 @@ describe('ExerciseListView — broken code', () => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
     mockGetOrCreateConvId.mockClear();
+    mockPeekConvId.mockReset();
+    mockPeekConvId.mockReturnValue('broken-code-current');
   });
 
   const BROKEN_EX = {
@@ -1041,5 +1024,30 @@ describe('ExerciseListView — broken code', () => {
         convId: 'broken-code-testid',
       }));
     });
+  });
+
+  it('offers Share with my mentor and POSTs with the peeked conv_id', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(BROKEN_EX as unknown as typeof EX_1)], archived: [] }));
+    await renderView('broken_code');
+    await waitFor(() => screen.getByText('Off By One'));
+
+    await user.click(screen.getByRole('button', { name: /open menu for off by one/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
+    await user.click(screen.getByRole('menuitem', { name: /^share with my mentor$/i }));
+
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/exercises/9/share-with-mentor'),
+      );
+      expect(call).toBeDefined();
+      expect((call![1] as RequestInit).method).toBe('POST');
+      expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
+        conv_id: 'broken-code-current',
+      });
+    });
+    expect(mockPeekConvId).toHaveBeenCalledWith('broken_code', { id: 9, updated_at: '2026-01-02T00:00:00Z' });
+    expect(screen.getByText(/shared.*open mentor chat/i)).toBeInTheDocument();
   });
 });
