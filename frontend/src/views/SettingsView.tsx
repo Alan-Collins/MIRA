@@ -224,6 +224,11 @@ function ExportSection() {
     triggerDownload('/export/all', `mira_export_all_${today}.zip`);
   }
 
+  function handleDownloadResponseDelays() {
+    const today = new Date().toISOString().slice(0, 10);
+    triggerDownload('/manager/stats/response-delays.csv', `mira_response_delays_${today}.csv`);
+  }
+
   return (
     <div className="export-section">
       <h2 className="settings-section-title">Export Data</h2>
@@ -255,6 +260,21 @@ function ExportSection() {
             </button>
             <p className="export-action-description">
               Data for all users in a single ZIP archive.
+            </p>
+          </div>
+        )}
+        {role === 'manager' && (
+          <div className="export-action">
+            <button
+              className="btn-secondary"
+              onClick={handleDownloadResponseDelays}
+              disabled={downloading !== null}
+            >
+              {downloading ? 'Downloading…' : 'Response Delays (CSV)'}
+            </button>
+            <p className="export-action-description">
+              Seconds between each AI turn and the student's reply, one row per turn — for
+              judging reply latency (e.g. prompt-cache tuning).
             </p>
           </div>
         )}

@@ -268,6 +268,29 @@ describe('SettingsView — Data category', () => {
     await userEvent.click(screen.getByText('Data'));
     expect(screen.getByRole('button', { name: /export all users/i })).toBeInTheDocument();
   });
+
+  it('does not show the Response Delays button for regular users', async () => {
+    mockGetUserRole.mockReturnValue('user');
+    await renderView();
+    await userEvent.click(screen.getByText('Data'));
+    expect(screen.queryByRole('button', { name: /response delays/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the Response Delays (CSV) button for managers and downloads from the stats endpoint', async () => {
+    mockGetUserRole.mockReturnValue('manager');
+    await renderView();
+    await userEvent.click(screen.getByText('Data'));
+    const btn = screen.getByRole('button', { name: /response delays \(csv\)/i });
+    expect(btn).toBeInTheDocument();
+
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:fake'), revokeObjectURL: vi.fn() });
+    mockFetch.mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(['conv_id,kind,gap_seconds\n'])) });
+    await userEvent.click(btn);
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/manager/stats/response-delays.csv',
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: expect.stringContaining('Bearer') }) }),
+    );
+  });
 });
 
 describe('SettingsView — What MIRA records transparency section', () => {
