@@ -1,12 +1,12 @@
 # What the AI can (and can't) do
 
-Each AI persona has a specific set of **tools** — actions it can take beyond just talking.
-Knowing them tells you what kind of help to expect from each one.
+Each AI persona has a specific set of tools it can use to interact with the MIRA application.
+Knowing the capabilities of each persona will help you to get the most out of them.
 
 ## TA Office Hours — the "student"
 
-**No tools.** It's purely conversational: it role-plays a learner and responds to your
-explanations. It can't run code or look things up — its job is to be taught.
+**No tools.** It's purely conversational. It can't run code or look things up — its job is to
+be confused until you explain things to it.
 
 ## Pair Coding — your coding partner
 
@@ -19,7 +19,7 @@ explanations. It can't run code or look things up — its job is to be taught.
 | Tool | What it does |
 | --- | --- |
 | Run hidden tests | Runs hidden tests against your code to see whether the bug is fixed |
-| Unlock editor | Unlocks the editor once it's satisfied your diagnosis is sound (one-way) |
+| Unlock editor | Unlocks the editor once it's satisfied your diagnosis is sound (irreversible) |
 
 ## In-exercise mentor (Ask Mentor popup)
 
@@ -37,7 +37,7 @@ The standalone mentor has the widest toolkit:
   materials and assignments cover them (it can't reveal assignment solutions before their
   release date).
 - **Look up your work** — list your past exercises, pull a session summary, or retrieve your
-  code from a previous pair-coding exercise.
+  transcripts and code from a previous exercise.
 - **Create exercises** — author a new TA Office Hours, Pair Coding, or Broken Code exercise
   tailored to you.
 - **Remember your name** — store your preferred name for future sessions.
@@ -45,5 +45,5 @@ The standalone mentor has the widest toolkit:
 ## What no persona can do
 
 None of them can see other students' data, change your grades, or act outside the app. When
-something's wrong with an exercise itself, that's what **Report a Problem** is for — not the
-chat.
+something's wrong with an exercise itself, use the **Report a Problem** button to flag it
+to your instructor. The AI personas can't help you with issues with MIRA.

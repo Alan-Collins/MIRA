@@ -16,9 +16,8 @@ The Settings screen is where you adjust your account and see exactly what MIRA r
 MIRA is upfront about what it keeps. Under **Data**, you'll find:
 
 - **What MIRA records** — your full transcripts and code, the per-topic learning judgments it
-  makes, session summaries and concern flags, hidden-test results, and your AI usage.
-- **Who can see it** — your instructors/managers (through their dashboards) and **you**
-  (through session debriefs and export).
+  makes, session summaries, and your AI usage.
+- **Who can see it** — your instructor (through their dashboards) and you.
 - **Export My Data** — download a ZIP of your transcripts and learning profiles as Markdown at
   any time.
 
