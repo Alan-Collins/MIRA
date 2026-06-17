@@ -603,7 +603,14 @@ async def update_module(
     module = await repo.get_module(module_id)
     if module is None or module.course_run_id != run.id:
         raise HTTPException(status_code=404, detail="Module not found")
-    return _dump(await repo.update_module(module_id, **body.model_dump(exclude_unset=True)))
+    try:
+        updated = await repo.update_module(module_id, **body.model_dump(exclude_unset=True))
+    except aiosqlite.IntegrityError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Module slug already exists. Rename to a unique slug.",
+        ) from exc
+    return _dump(updated)
 
 
 @router.delete("/{run_slug}/modules/{module_id}", status_code=204)
@@ -1107,7 +1114,10 @@ async def approve_objective_candidate(
             status="approved",
         )
     except aiosqlite.IntegrityError as exc:
-        raise HTTPException(status_code=409, detail="Objective slug already exists") from exc
+        raise HTTPException(
+            status_code=409,
+            detail="Objective slug already exists. Rename to a unique slug.",
+        ) from exc
     for position, criterion in enumerate(candidate.criteria):
         label = criterion.get("label") if isinstance(criterion, dict) else None
         if not label:

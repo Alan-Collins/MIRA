@@ -343,6 +343,16 @@ function jsonBody<T extends Record<string, unknown>>(value: T): string {
   return JSON.stringify(cleaned);
 }
 
+async function errorDetail(resp: Response): Promise<string | null> {
+  try {
+    const body = await resp.json();
+    const detail = (body as { detail?: unknown })?.detail;
+    return typeof detail === 'string' ? detail : null;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchCourses(): Promise<CourseRun[]> {
   const resp = await fetch('/courses', { headers: authHeaders() });
   if (!resp.ok) throw new Error(`Failed to load courses (${resp.status})`);
@@ -494,6 +504,8 @@ export function CourseConfigView() {
 
   const [showAddModuleModal, setShowAddModuleModal] = useState(false);
   const [moduleForm, setModuleForm] = useState(EMPTY_MODULE_MODAL);
+  const [editingModule, setEditingModule] = useState<CourseModule | null>(null);
+  const [editModuleForm, setEditModuleForm] = useState({ title: '', slug: '' });
 
   const [showDebugPanel, setShowDebugPanel] = useState(false);
 
@@ -737,6 +749,33 @@ export function CourseConfigView() {
     await loadDetail(selectedSlug);
     setSelectedModuleId(created.id);
     setUnassignedSelected(false);
+  }
+
+  function openEditModule(module: CourseModule) {
+    setEditingModule(module);
+    setEditModuleForm({ title: module.title, slug: module.slug });
+  }
+
+  async function submitEditModule(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedSlug || !editingModule) return;
+    const slug = slugify(editModuleForm.slug);
+    if (!slug) {
+      setError('Module slug must contain at least one letter or number.');
+      return;
+    }
+    const resp = await fetch(`/courses/${selectedSlug}/modules/${editingModule.id}`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: jsonBody({ title: editModuleForm.title, slug }),
+    });
+    if (!resp.ok) {
+      const detail = await errorDetail(resp);
+      setError(detail ?? `Edit module failed (${resp.status})`);
+      return;
+    }
+    setEditingModule(null);
+    await loadDetail(selectedSlug);
   }
 
   async function swapModulePositions(a: CourseModule, b: CourseModule) {
@@ -1252,7 +1291,8 @@ export function CourseConfigView() {
       headers: authHeaders(),
     });
     if (!resp.ok) {
-      setError(`${action} candidate failed (${resp.status})`);
+      const detail = await errorDetail(resp);
+      setError(detail ?? `${action} candidate failed (${resp.status})`);
       return;
     }
     await loadDetail(selectedSlug);
@@ -1871,6 +1911,14 @@ export function CourseConfigView() {
                         onClick={() => moveModule(module, 'down')}
                       >
                         ▼
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        aria-label={`Edit module ${module.title}`}
+                        onClick={() => openEditModule(module)}
+                      >
+                        ✎
                       </button>
                       <button
                         type="button"
@@ -2703,6 +2751,42 @@ export function CourseConfigView() {
               <div className="modal-actions">
                 <button type="button" className="btn-secondary" onClick={() => setShowAddModuleModal(false)}>Cancel</button>
                 <button type="submit" className="btn-primary">Create module</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editingModule && (
+        <div className="modal-overlay" role="dialog" aria-label="Edit module">
+          <div className="modal">
+            <h2>Edit module</h2>
+            <form onSubmit={submitEditModule}>
+              <label>
+                Module title
+                <input
+                  value={editModuleForm.title}
+                  onChange={(e) => setEditModuleForm((f) => ({ ...f, title: e.target.value }))}
+                  required
+                  autoFocus
+                />
+              </label>
+              <label>
+                URL slug
+                <input
+                  value={editModuleForm.slug}
+                  onChange={(e) => setEditModuleForm((f) => ({ ...f, slug: e.target.value }))}
+                  required
+                />
+              </label>
+              {editModuleForm.slug && slugify(editModuleForm.slug) !== editModuleForm.slug && (
+                <p className="slug-preview">
+                  Will be saved as: <code>{slugify(editModuleForm.slug) || '(invalid slug)'}</code>
+                </p>
+              )}
+              <div className="modal-actions">
+                <button type="button" className="btn-secondary" onClick={() => setEditingModule(null)}>Cancel</button>
+                <button type="submit" className="btn-primary">Save changes</button>
               </div>
             </form>
           </div>

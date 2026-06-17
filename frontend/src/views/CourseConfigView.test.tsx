@@ -445,6 +445,67 @@ describe('CourseConfigView', () => {
     });
   });
 
+  it('edits a module title and slug via the ✎ button, issuing a PUT', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    // Edit module PUT
+    mockFetch.mockReturnValueOnce(makeResponse({ ...MODULE_1, slug: 'intro-tuples', title: 'Intro to Tuples' }));
+    // Reload detail
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+
+    await userEvent.click(screen.getByRole('button', { name: /edit module week 1/i }));
+    const dialog = screen.getByRole('dialog', { name: /edit module/i });
+    const slugInput = within(dialog).getByLabelText(/url slug/i);
+    await userEvent.clear(slugInput);
+    await userEvent.type(slugInput, 'intro-tuples');
+    await userEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => {
+      const putCall = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u).endsWith('/courses/cs1-spring/modules/2') && (opts as RequestInit)?.method === 'PUT',
+      );
+      expect(putCall, 'expected PUT /courses/cs1-spring/modules/2').toBeTruthy();
+      expect(JSON.parse(String((putCall![1] as RequestInit).body))).toMatchObject({
+        slug: 'intro-tuples',
+        title: 'Week 1',
+      });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /edit module/i })).not.toBeInTheDocument();
+    });
+  });
+
+  it('surfaces the server detail message when editing a module to a duplicate slug', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ detail: 'Module slug already exists. Rename to a unique slug.' }, false, 409),
+    );
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+
+    await userEvent.click(screen.getByRole('button', { name: /edit module week 1/i }));
+    const dialog = screen.getByRole('dialog', { name: /edit module/i });
+    const slugInput = within(dialog).getByLabelText(/url slug/i);
+    await userEvent.clear(slugInput);
+    await userEvent.type(slugInput, 'week-02');
+    await userEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Module slug already exists. Rename to a unique slug.',
+      ),
+    );
+  });
+
   it('Materials tab Extract objectives button posts to the module endpoint', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, objective_candidates: [] }));
@@ -745,6 +806,28 @@ describe('CourseConfigView', () => {
     await userEvent.click(screen.getByRole('button', { name: /approve candidate/i }));
 
     expectFetch('/courses/cs1-spring/objective-candidates/41/approve', { method: 'POST' });
+  });
+
+  it('surfaces the server detail message when approve returns 409', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    // candidateAction → approve fails with a 409 carrying guidance
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ detail: 'Objective slug already exists. Rename to a unique slug.' }, false, 409),
+    );
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+    await userEvent.click(screen.getByRole('button', { name: /approve candidate/i }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Objective slug already exists. Rename to a unique slug.',
+      ),
+    );
   });
 
   it('filters out non-pending candidates from the Candidate Objectives view', async () => {

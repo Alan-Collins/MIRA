@@ -820,27 +820,33 @@ class CourseRepository:
         status: str = "approved",
     ) -> CourseObjective:
         now = _now_iso()
-        async with self._conn.execute(
-            "INSERT INTO course_objectives"
-            " (objective_uid, course_run_id, module_id, slug, label, description,"
-            " success_criteria, source, status, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                objective_uid,
-                course_run_id,
-                module_id,
-                slug,
-                label,
-                description,
-                success_criteria,
-                source,
-                status,
-                now,
-                now,
-            ),
-        ) as cur:
-            row_id = cur.lastrowid
-        await self._conn.commit()
+        try:
+            async with self._conn.execute(
+                "INSERT INTO course_objectives"
+                " (objective_uid, course_run_id, module_id, slug, label, description,"
+                " success_criteria, source, status, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    objective_uid,
+                    course_run_id,
+                    module_id,
+                    slug,
+                    label,
+                    description,
+                    success_criteria,
+                    source,
+                    status,
+                    now,
+                    now,
+                ),
+            ) as cur:
+                row_id = cur.lastrowid
+            await self._conn.commit()
+        except aiosqlite.IntegrityError:
+            # Roll back the failed write so the shared connection does not keep an
+            # open transaction holding a lock after the caller handles the error.
+            await self._conn.rollback()
+            raise
         result = await self.get_objective(row_id)
         assert result is not None
         return result
@@ -1048,8 +1054,14 @@ class CourseRepository:
         updates["updated_at"] = _now_iso()
         set_clause = ", ".join(f"{key} = ?" for key in updates)
         values = list(updates.values()) + [row_id]
-        await self._conn.execute(f"UPDATE {table} SET {set_clause} WHERE id = ?", values)
-        await self._conn.commit()
+        try:
+            await self._conn.execute(f"UPDATE {table} SET {set_clause} WHERE id = ?", values)
+            await self._conn.commit()
+        except aiosqlite.IntegrityError:
+            # Roll back the failed write so the shared connection does not keep an
+            # open transaction holding a lock after the caller handles the error.
+            await self._conn.rollback()
+            raise
         result = await getter(row_id)
         assert result is not None
         return result

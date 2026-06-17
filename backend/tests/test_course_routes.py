@@ -460,6 +460,40 @@ def test_delete_module_returns_204_and_leaves_sibling_module(client: TestClient)
     assert [m["slug"] for m in detail.json()["materials"]] == ["notes-b"]
 
 
+def test_update_module_renames_title_and_slug(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="week-a", title="Week A")
+
+    resp = client.put(
+        f"/courses/{course['slug']}/modules/{module['id']}",
+        json={"slug": "intro-to-tuples", "title": "Intro to Tuples"},
+        headers=headers,
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["slug"] == "intro-to-tuples"
+    assert resp.json()["title"] == "Intro to Tuples"
+
+
+def test_update_module_duplicate_slug_returns_409_with_guidance(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    _create_module(client, headers, course, slug="week-a", title="Week A")
+    module_b = _create_module(client, headers, course, slug="week-b", title="Week B", position=2)
+
+    resp = client.put(
+        f"/courses/{course['slug']}/modules/{module_b['id']}",
+        json={"slug": "week-a"},
+        headers=headers,
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == (
+        "Module slug already exists. Rename to a unique slug."
+    )
+
+
 def test_delete_impact_returns_child_counts(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)
@@ -1142,6 +1176,23 @@ def test_approve_candidate_with_no_criteria_succeeds(client: TestClient) -> None
     )
     assert rows.status_code == 200
     assert rows.json() == []
+
+
+def test_approve_candidate_duplicate_slug_returns_409_with_guidance(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, module, candidate = _seed_candidate_with_criteria(client, headers, [])
+    # An approved objective already occupies the candidate's slug.
+    _create_objective(client, headers, course, module_id=module["id"], slug=candidate["slug"])
+
+    approved = client.post(
+        f"/courses/{course['slug']}/objective-candidates/{candidate['id']}/approve",
+        headers=headers,
+    )
+
+    assert approved.status_code == 409
+    assert approved.json()["detail"] == (
+        "Objective slug already exists. Rename to a unique slug."
+    )
 
 
 def test_merge_candidate_does_not_auto_merge_criteria(client: TestClient) -> None:
