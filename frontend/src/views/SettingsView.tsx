@@ -12,20 +12,18 @@ const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'data', label: 'Data' },
 ];
 
-function PreferredNameForm() {
-  const [name, setName] = useState('');
-  const [loaded, setLoaded] = useState(false);
+const PERSONALITY_OPTIONS = [
+  { value: 'socratic', label: 'Socratic — Dr. Mercer (challenging, question-led)' },
+  { value: 'warm', label: 'Warm — Dr. Avery (collegial, encouraging)' },
+  { value: 'formal', label: 'Formal — Professor Whitfield (precise, professional)' },
+  { value: 'mentor', label: 'Mentor — Dr. Solis (rigorous, personally invested)' },
+];
+
+function PreferredNameForm({ initialName }: { initialName: string }) {
+  const [name, setName] = useState(initialName);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
-
-  useEffect(() => {
-    const token = getToken();
-    fetch('/auth/me', { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.json())
-      .then((data) => { setName(data.preferred_name ?? ''); setLoaded(true); })
-      .catch(() => setLoaded(true));
-  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -50,8 +48,6 @@ function PreferredNameForm() {
       setSaving(false);
     }
   }
-
-  if (!loaded) return null;
 
   return (
     <form className="change-password-form" onSubmit={handleSubmit}>
@@ -78,6 +74,91 @@ function PreferredNameForm() {
         </button>
       </div>
     </form>
+  );
+}
+
+function MentorPersonalityForm({ initialPersonality }: { initialPersonality: string }) {
+  const [personality, setPersonality] = useState(initialPersonality || 'socratic');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSuccess(false);
+    setSaving(true);
+    try {
+      const token = getToken();
+      const resp = await fetch('/auth/me', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ mentor_personality: personality }),
+      });
+      if (resp.ok) {
+        setSuccess(true);
+      } else {
+        setError('Failed to save. Please try again.');
+      }
+    } catch {
+      setError('Failed to save. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="change-password-form" onSubmit={handleSubmit}>
+      <h2 className="settings-section-title">Mentor Personality</h2>
+      <p className="export-description">
+        Choose the tone and teaching style your AI mentor uses with you.
+      </p>
+      <div className="form-field">
+        <label htmlFor="mentor-personality">Mentor personality</label>
+        <select
+          id="mentor-personality"
+          value={personality}
+          onChange={(e) => { setPersonality(e.target.value); setSuccess(false); }}
+        >
+          {PERSONALITY_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>{opt.label}</option>
+          ))}
+        </select>
+      </div>
+      {error && <div className="alert alert--error">{error}</div>}
+      {success && <div className="alert alert--success">Saved.</div>}
+      <div className="form-actions">
+        <button className="btn-primary" type="submit" disabled={saving}>
+          {saving ? 'Saving…' : 'Save personality'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function AccountSection() {
+  const [initialName, setInitialName] = useState('');
+  const [initialPersonality, setInitialPersonality] = useState('');
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    const token = getToken();
+    fetch('/auth/me', { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.json())
+      .then((data) => {
+        setInitialName(data.preferred_name ?? '');
+        setInitialPersonality(data.mentor_personality ?? '');
+        setLoaded(true);
+      })
+      .catch(() => setLoaded(true));
+  }, []);
+
+  return (
+    <>
+      {loaded && <PreferredNameForm initialName={initialName} />}
+      {loaded && <MentorPersonalityForm initialPersonality={initialPersonality} />}
+      <ChangePasswordForm />
+    </>
   );
 }
 
@@ -419,12 +500,7 @@ export function SettingsView() {
           </ul>
         </nav>
         <main className="settings-main">
-          {activeCategory === 'account' && (
-            <>
-              <PreferredNameForm />
-              <ChangePasswordForm />
-            </>
-          )}
+          {activeCategory === 'account' && <AccountSection />}
           {activeCategory === 'appearance' && <AppearanceSection />}
           {activeCategory === 'data' && (
             <>

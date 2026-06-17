@@ -176,7 +176,7 @@ class MentorStandaloneHandler(PersonaHandler):
         user_id = ctx.user_id
         history = ctx.history
         persona = svc._personas.resolve(conv_id)
-        personality_block = await svc._load_personality_block()
+        personality_block = await svc._load_personality_block(conv_id)
         name_block = mentor_student_name_block(
             svc._session_preferred_name.get(conv_id)
         )

@@ -11,6 +11,15 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# Valid AI-mentor personality keys; each maps to a prompt file under
+# docs/prompts/personalities/<key>.md. Used both as the course-wide default
+# (mentor_personality config key) and the per-student override.
+MENTOR_PERSONALITIES: frozenset[str] = frozenset(
+    {"warm", "formal", "socratic", "mentor"}
+)
+DEFAULT_MENTOR_PERSONALITY = "socratic"
+
+
 CONFIG_DEFAULTS: dict[str, str] = {
     "mentor_model": "claude-sonnet-4-6",
     "student_model": "claude-sonnet-4-6",
@@ -20,7 +29,7 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "objective_extraction_model": "claude-sonnet-4-6",
     "material_indexing_model": "claude-sonnet-4-6",
     "max_tokens": "8096",
-    "mentor_personality": "warm",
+    "mentor_personality": DEFAULT_MENTOR_PERSONALITY,
     "ws_min_message_interval": "3.0",
     "daily_input_token_cap": "200000",
     "daily_output_token_cap": "50000",

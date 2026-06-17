@@ -1,5 +1,28 @@
 # Progress
 
+## Per-student mentor personality + socratic default (2026-06-17) ✅
+
+The 4 mentor personalities were a single course-wide manager setting. Now the
+default is **socratic** and each student can choose their own from user settings;
+the per-student choice overrides the course-wide default.
+
+Done:
+- ✅ Default `mentor_personality` config → `socratic`; added shared
+  `MENTOR_PERSONALITIES` set + `DEFAULT_MENTOR_PERSONALITY` in
+  `storage/config_repository.py`.
+- ✅ Per-user storage: `users.mentor_personality` column (schema.sql + idempotent
+  ALTER migration in sqlite.py); `UserRepository.get/update_mentor_personality`.
+- ✅ `/auth/me` GET returns `mentor_personality`; PATCH accepts + validates it
+  (422 on unknown value).
+- ✅ `ChatService._load_personality_block(conv_id)` resolution order: student's own
+  value → course-wide config → socratic. Both call sites (chat_service auto-greeting,
+  mentor standalone handler) pass conv_id.
+- ✅ Frontend: `SettingsView` Account tab now has a Mentor Personality selector;
+  shared `/auth/me` fetch lifted into `AccountSection` (one GET, passed to both
+  data-driven forms). New + updated tests.
+- Backend personality/auth tests green; frontend 845 tests pass. (Pre-existing
+  Docker container-teardown 404 flake in test_stats_routes is unrelated.)
+
 ## Module date editing + hidden-tests on create (2026-06-17) ✅
 
 Two issues, both done. Frontend 841 tests pass, backend 1290 tests pass.

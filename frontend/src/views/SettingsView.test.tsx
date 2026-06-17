@@ -23,8 +23,12 @@ function makeResponse(body: unknown, ok = true, status = 200): Promise<FetchResp
   return Promise.resolve({ ok, status, json: () => Promise.resolve(body) });
 }
 
-function makeMeResponse(preferred_name: string | null = null, role: 'user' | 'manager' = 'user') {
-  return makeResponse({ username: 'testuser', role, preferred_name });
+function makeMeResponse(
+  preferred_name: string | null = null,
+  role: 'user' | 'manager' = 'user',
+  mentor_personality: string | null = null,
+) {
+  return makeResponse({ username: 'testuser', role, preferred_name, mentor_personality });
 }
 
 async function renderView() {
@@ -95,7 +99,7 @@ describe('SettingsView — Account category / Preferred Name form', () => {
     await waitFor(() => expect(screen.getByLabelText(/preferred name/i)).toBeInTheDocument());
     await userEvent.clear(screen.getByLabelText(/preferred name/i));
     await userEvent.type(screen.getByLabelText(/preferred name/i), 'Jordan');
-    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
     const [url, opts] = mockFetch.mock.calls[1] as [string, RequestInit];
     expect(url).toBe('/auth/me');
@@ -110,7 +114,7 @@ describe('SettingsView — Account category / Preferred Name form', () => {
     await renderView();
     await waitFor(() => expect(screen.getByLabelText(/preferred name/i)).toBeInTheDocument());
     await userEvent.type(screen.getByLabelText(/preferred name/i), 'Jordan');
-    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(screen.getByText(/saved/i)).toBeInTheDocument());
   });
 
@@ -120,8 +124,55 @@ describe('SettingsView — Account category / Preferred Name form', () => {
     await renderView();
     await waitFor(() => expect(screen.getByLabelText(/preferred name/i)).toBeInTheDocument());
     await userEvent.type(screen.getByLabelText(/preferred name/i), 'Jordan');
-    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(screen.getByText(/failed to save/i)).toBeInTheDocument());
+  });
+});
+
+describe('SettingsView — Account category / Mentor Personality form', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockGetUserRole.mockReturnValue('user');
+  });
+
+  it('renders the mentor personality selector in the Account section', async () => {
+    mockFetch.mockReturnValueOnce(makeMeResponse(null, 'user', 'socratic'));
+    await renderView();
+    await waitFor(() =>
+      expect(screen.getByLabelText(/mentor personality/i)).toBeInTheDocument(),
+    );
+  });
+
+  it('pre-populates the selector with the current mentor_personality', async () => {
+    mockFetch.mockReturnValueOnce(makeMeResponse(null, 'user', 'formal'));
+    await renderView();
+    await waitFor(() =>
+      expect((screen.getByLabelText(/mentor personality/i) as HTMLSelectElement).value).toBe('formal'),
+    );
+  });
+
+  it('defaults the selector to socratic when the user has no personality set', async () => {
+    mockFetch.mockReturnValueOnce(makeMeResponse(null, 'user', null));
+    await renderView();
+    await waitFor(() =>
+      expect((screen.getByLabelText(/mentor personality/i) as HTMLSelectElement).value).toBe('socratic'),
+    );
+  });
+
+  it('calls PATCH /auth/me with the chosen mentor_personality on save', async () => {
+    mockFetch.mockReturnValueOnce(makeMeResponse(null, 'user', 'socratic'));
+    mockFetch.mockReturnValueOnce(makeMeResponse(null, 'user', 'warm'));
+    await renderView();
+    await waitFor(() => expect(screen.getByLabelText(/mentor personality/i)).toBeInTheDocument());
+    await userEvent.selectOptions(screen.getByLabelText(/mentor personality/i), 'warm');
+    await userEvent.click(screen.getByRole('button', { name: /save personality/i }));
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
+    const [url, opts] = mockFetch.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe('/auth/me');
+    expect(opts.method).toBe('PATCH');
+    const body = JSON.parse(opts.body as string);
+    expect(body.mentor_personality).toBe('warm');
   });
 });
 

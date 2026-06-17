@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS users (
     hashed_password TEXT NOT NULL,
     role            TEXT NOT NULL CHECK (role IN ('user', 'manager')),
     preferred_name  TEXT,
+    mentor_personality TEXT,
     token_version   INTEGER NOT NULL DEFAULT 0,
     created_at      TEXT NOT NULL
 );

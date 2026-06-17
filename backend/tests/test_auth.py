@@ -184,6 +184,24 @@ async def test_user_repo_update_preferred_name_to_none_clears_it(user_repo: User
     assert await user_repo.get_preferred_name(user.id) is None
 
 
+async def test_user_repo_mentor_personality_defaults_none(user_repo: UserRepository):
+    user = await user_repo.create_user("frank", "securepass12345", "user")
+    assert await user_repo.get_mentor_personality(user.id) is None
+
+
+async def test_user_repo_update_mentor_personality(user_repo: UserRepository):
+    user = await user_repo.create_user("grace", "securepass12345", "user")
+    await user_repo.update_mentor_personality(user.id, "formal")
+    assert await user_repo.get_mentor_personality(user.id) == "formal"
+
+
+async def test_user_repo_update_mentor_personality_to_none_clears_it(user_repo: UserRepository):
+    user = await user_repo.create_user("heidi", "securepass12345", "user")
+    await user_repo.update_mentor_personality(user.id, "formal")
+    await user_repo.update_mentor_personality(user.id, None)
+    assert await user_repo.get_mentor_personality(user.id) is None
+
+
 # ---------------------------------------------------------------------------
 # HTTP endpoints
 # ---------------------------------------------------------------------------
@@ -247,6 +265,37 @@ def test_get_me_reflects_updated_preferred_name(client: TestClient):
     client.patch("/auth/me", json={"preferred_name": "Al"}, headers={"Authorization": f"Bearer {token}"})
     resp = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert resp.json()["preferred_name"] == "Al"
+
+
+def test_auth_me_includes_mentor_personality(client: TestClient):
+    login = client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
+    token = login.json()["token"]
+    resp = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    assert "mentor_personality" in resp.json()
+
+
+def test_patch_me_sets_mentor_personality(client: TestClient):
+    login = client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
+    token = login.json()["token"]
+    resp = client.patch(
+        "/auth/me",
+        json={"mentor_personality": "formal"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["mentor_personality"] == "formal"
+
+
+def test_patch_me_rejects_unknown_mentor_personality(client: TestClient):
+    login = client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
+    token = login.json()["token"]
+    resp = client.patch(
+        "/auth/me",
+        json={"mentor_personality": "nonsense"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422
 
 
 def test_auth_me_missing_token(client: TestClient):

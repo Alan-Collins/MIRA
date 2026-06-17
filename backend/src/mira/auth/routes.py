@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator
 
 from ..rate_limit import limiter
+from ..storage.config_repository import MENTOR_PERSONALITIES
 from .backoff import get_retry_after, record_failure, record_success
 from .middleware import require_auth
 from .models import User
@@ -47,12 +48,21 @@ class ChangePasswordRequest(BaseModel):
 
 class UpdateProfileRequest(BaseModel):
     preferred_name: str | None = None
+    mentor_personality: str | None = None
+
+    @field_validator("mentor_personality")
+    @classmethod
+    def known_personality(cls, v: str | None) -> str | None:
+        if v is not None and v not in MENTOR_PERSONALITIES:
+            raise ValueError(f"Unknown mentor personality: {v}")
+        return v
 
 
 class MeDetailResponse(BaseModel):
     username: str
     role: str
     preferred_name: str | None = None
+    mentor_personality: str | None = None
 
 
 @router.post("/login", response_model=LoginResponse)
@@ -87,6 +97,7 @@ async def me(request: Request, current_user: User = Depends(require_auth)) -> Me
         username=fresh.username,
         role=fresh.role,
         preferred_name=fresh.preferred_name,
+        mentor_personality=await user_repo.get_mentor_personality(fresh.id),
     )
 
 
@@ -100,11 +111,16 @@ async def update_me(
     if body.preferred_name is not None:
         name = body.preferred_name.strip() or None
         await user_repo.update_preferred_name(current_user.id, name)
+    if body.mentor_personality is not None:
+        await user_repo.update_mentor_personality(
+            current_user.id, body.mentor_personality
+        )
     updated = await user_repo.get_by_username(current_user.username)
     return MeDetailResponse(
         username=updated.username,
         role=updated.role,
         preferred_name=updated.preferred_name,
+        mentor_personality=await user_repo.get_mentor_personality(updated.id),
     )
 
 

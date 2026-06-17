@@ -87,6 +87,19 @@ class UserRepository:
         )
         await self._conn.commit()
 
+    async def get_mentor_personality(self, user_id: int) -> str | None:
+        async with self._conn.execute(
+            "SELECT mentor_personality FROM users WHERE id = ?", (user_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row is not None else None
+
+    async def update_mentor_personality(self, user_id: int, value: str | None) -> None:
+        await self._conn.execute(
+            "UPDATE users SET mentor_personality = ? WHERE id = ?", (value, user_id)
+        )
+        await self._conn.commit()
+
     async def create_user(self, username: str, password: str, role: str) -> User:
         if len(password) < 12:
             raise ValueError("Password must be at least 12 characters")

@@ -90,6 +90,12 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
         )
         await conn.commit()
 
+    async with conn.execute("PRAGMA table_info(users)") as cur:
+        user_cols = {row[1] for row in await cur.fetchall()}
+    if user_cols and "mentor_personality" not in user_cols:
+        await conn.execute("ALTER TABLE users ADD COLUMN mentor_personality TEXT")
+        await conn.commit()
+
     async with conn.execute("PRAGMA table_info(messages)") as cur:
         message_cols = {row[1] for row in await cur.fetchall()}
     if message_cols and "content_json" not in message_cols:

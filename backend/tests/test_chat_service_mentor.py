@@ -351,12 +351,19 @@ async def test_mentor_standalone_tool_error_returns_gracefully() -> None:
 class FakeUserRepo:
     def __init__(self) -> None:
         self._names: dict[int, str | None] = {}
+        self._personalities: dict[int, str | None] = {}
 
     async def get_preferred_name(self, user_id: int) -> str | None:
         return self._names.get(user_id)
 
     async def update_preferred_name(self, user_id: int, name: str | None) -> None:
         self._names[user_id] = name
+
+    async def get_mentor_personality(self, user_id: int) -> str | None:
+        return self._personalities.get(user_id)
+
+    async def update_mentor_personality(self, user_id: int, value: str | None) -> None:
+        self._personalities[user_id] = value
 
 
 class FakeLLMCallingSetStudentName:
@@ -603,8 +610,8 @@ async def test_personality_formal_injects_professor_whitfield_name() -> None:
     assert "Professor Whitfield" in system
 
 
-async def test_personality_unknown_value_falls_back_to_warm() -> None:
-    """An unrecognised personality value defaults to warm (Dr. Avery)."""
+async def test_personality_unknown_value_falls_back_to_socratic() -> None:
+    """An unrecognised personality value defaults to socratic (Dr. Mercer)."""
     config_repo = FakeConfigRepo("nonexistent")
     service, ws = _make_service_with_config_repo(config_repo)
     service._conns.register("mentor-standalone-fallback", ws)
@@ -619,7 +626,78 @@ async def test_personality_unknown_value_falls_back_to_warm() -> None:
     await service.on_chat_message(conv_id="mentor-standalone-fallback", content="hello")
 
     system = service._llm.complete_with_tools.call_args.kwargs["system"]
-    assert "Dr. Avery" in system
+    assert "Dr. Mercer" in system
+
+
+async def test_per_user_personality_overrides_course_default() -> None:
+    """A student's own mentor_personality wins over the course-wide config value."""
+    user_repo = FakeUserRepo()
+    user_repo._personalities[8] = "formal"
+    config_repo = FakeConfigRepo("warm")
+
+    repo = FakeRepo()
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value="auto title")
+    llm.complete_with_tools = AsyncMock(return_value="Hello!")
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+        user_repo=user_repo,
+        config_repo=config_repo,
+    )
+    ws = FakeWS()
+    service._conns.register("mentor-standalone-override", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-override",
+        is_popup=False,
+        parent_conv_id=None,
+        user=UserRef(id=8, username="8"),
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="mentor-standalone-override", content="hello")
+
+    system = service._llm.complete_with_tools.call_args.kwargs["system"]
+    assert "Professor Whitfield" in system
+
+
+async def test_falls_back_to_course_default_when_user_has_no_personality() -> None:
+    """With no per-user override, the course-wide config value is used."""
+    user_repo = FakeUserRepo()  # no personality set
+    config_repo = FakeConfigRepo("formal")
+
+    repo = FakeRepo()
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value="auto title")
+    llm.complete_with_tools = AsyncMock(return_value="Hello!")
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+        user_repo=user_repo,
+        config_repo=config_repo,
+    )
+    ws = FakeWS()
+    service._conns.register("mentor-standalone-noover", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-noover",
+        is_popup=False,
+        parent_conv_id=None,
+        user=UserRef(id=9, username="9"),
+        ws=ws,
+    )
+    await service.on_chat_message(conv_id="mentor-standalone-noover", content="hello")
+
+    system = service._llm.complete_with_tools.call_args.kwargs["system"]
+    assert "Professor Whitfield" in system
 
 
 async def test_known_preferred_name_injected_into_system_prompt() -> None:

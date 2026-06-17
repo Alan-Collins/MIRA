@@ -41,7 +41,11 @@ from ..personas.registry import PersonaRegistry, kind_for_conv_id
 from ..personas.student import RESPONSE_OUTPUT_CONFIG as STUDENT_OUTPUT_CONFIG
 from ..personas.student import format_topics
 from ..storage.base import ConversationRepository, Message
-from ..storage.config_repository import ConfigRepository
+from ..storage.config_repository import (
+    DEFAULT_MENTOR_PERSONALITY,
+    MENTOR_PERSONALITIES,
+    ConfigRepository,
+)
 from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise, ExerciseRepository
 from ..storage.evidence_repository import EvidenceRepository
@@ -993,7 +997,7 @@ class ChatService:
         if not await self._claim_auto_greeting(conv_id, greeting):
             return
         persona = self._personas.resolve(conv_id)
-        personality_block = await self._load_personality_block()
+        personality_block = await self._load_personality_block(conv_id)
         name_block = mentor_student_name_block(preferred_name)
         system = self._prompts.render(
             persona.prompt_template,
@@ -1198,19 +1202,31 @@ class ChatService:
         released.sort(key=lambda x: (x[0].due_at is None, x[0].due_at or ""))
         return released[0]
 
-    async def _load_personality_block(self) -> str:
-        personality = "warm"
-        if self._config_repo is not None:
-            personality = await self._config_repo.get("mentor_personality") or "warm"
-        if personality not in {"warm", "formal", "socratic", "mentor"}:
-            personality = "warm"
+    async def _load_personality_block(self, conv_id: str) -> str:
+        # A student's own setting wins; otherwise the course-wide config value;
+        # otherwise the system default (socratic).
+        personality: str | None = None
+        uid = self._session_uid(conv_id)
+        getter = getattr(self._user_repo, "get_mentor_personality", None)
+        if getter is not None and uid is not None:
+            personality = await getter(uid)
+        if not personality and self._config_repo is not None:
+            personality = await self._config_repo.get("mentor_personality")
+        if personality not in MENTOR_PERSONALITIES:
+            personality = DEFAULT_MENTOR_PERSONALITY
         personalities_dir = self._prompts.prompts_dir / "personalities"
         path = personalities_dir / f"{personality}.md"
         try:
             return path.read_text(encoding="utf-8")
         except FileNotFoundError:
-            logger.warning("personality file not found for %r, falling back to warm", personality)
-            return (personalities_dir / "warm.md").read_text(encoding="utf-8")
+            logger.warning(
+                "personality file not found for %r, falling back to %s",
+                personality,
+                DEFAULT_MENTOR_PERSONALITY,
+            )
+            return (personalities_dir / f"{DEFAULT_MENTOR_PERSONALITY}.md").read_text(
+                encoding="utf-8"
+            )
 
     async def _broadcast(self, conv_id: str, msg: BaseModel) -> None:
         await self._conns.broadcast(conv_id, msg.model_dump())
