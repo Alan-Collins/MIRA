@@ -3,6 +3,7 @@ import type { DragEvent, FormEvent } from 'react';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { Tooltip } from '../components/Tooltip';
 import { getToken } from '../lib/auth';
+import { formatDateTime, isoToLocalInput, localInputToIso } from '../lib/datetime';
 import { navigate } from '../lib/navigate';
 import { NotebookParseError, ipynbToMarkdown } from '../lib/notebook';
 import { slugify } from '../lib/slugify';
@@ -505,7 +506,7 @@ export function CourseConfigView() {
   const [showAddModuleModal, setShowAddModuleModal] = useState(false);
   const [moduleForm, setModuleForm] = useState(EMPTY_MODULE_MODAL);
   const [editingModule, setEditingModule] = useState<CourseModule | null>(null);
-  const [editModuleForm, setEditModuleForm] = useState({ title: '', slug: '' });
+  const [editModuleForm, setEditModuleForm] = useState({ title: '', slug: '', starts_at: '', ends_at: '' });
 
   const [showDebugPanel, setShowDebugPanel] = useState(false);
 
@@ -734,10 +735,17 @@ export function CourseConfigView() {
       setError('Module title must contain at least one letter or number.');
       return;
     }
+    const tz = detail?.run.timezone ?? DEFAULT_TIMEZONE;
     const resp = await fetch(`/courses/${selectedSlug}/modules`, {
       method: 'POST',
       headers: authHeaders(),
-      body: jsonBody({ ...moduleForm, slug }),
+      body: JSON.stringify({
+        slug,
+        title: moduleForm.title,
+        position: moduleForm.position,
+        starts_at: localInputToIso(moduleForm.starts_at, tz),
+        ends_at: localInputToIso(moduleForm.ends_at, tz),
+      }),
     });
     if (!resp.ok) {
       setError(`Add module failed (${resp.status}) — title may collide with an existing module.`);
@@ -752,8 +760,14 @@ export function CourseConfigView() {
   }
 
   function openEditModule(module: CourseModule) {
+    const tz = detail?.run.timezone ?? DEFAULT_TIMEZONE;
     setEditingModule(module);
-    setEditModuleForm({ title: module.title, slug: module.slug });
+    setEditModuleForm({
+      title: module.title,
+      slug: module.slug,
+      starts_at: isoToLocalInput(module.starts_at, tz),
+      ends_at: isoToLocalInput(module.ends_at, tz),
+    });
   }
 
   async function submitEditModule(e: FormEvent) {
@@ -764,10 +778,16 @@ export function CourseConfigView() {
       setError('Module slug must contain at least one letter or number.');
       return;
     }
+    const tz = detail?.run.timezone ?? DEFAULT_TIMEZONE;
     const resp = await fetch(`/courses/${selectedSlug}/modules/${editingModule.id}`, {
       method: 'PUT',
       headers: authHeaders(),
-      body: jsonBody({ title: editModuleForm.title, slug }),
+      body: JSON.stringify({
+        title: editModuleForm.title,
+        slug,
+        starts_at: localInputToIso(editModuleForm.starts_at, tz),
+        ends_at: localInputToIso(editModuleForm.ends_at, tz),
+      }),
     });
     if (!resp.ok) {
       const detail = await errorDetail(resp);
@@ -1883,6 +1903,20 @@ export function CourseConfigView() {
                     >
                       <strong>{module.title}</strong>
                       <FieldId label="slug" value={module.slug} />
+                      <span className="module-row__dates">
+                        {module.starts_at || module.ends_at ? (
+                          <>
+                            <span>
+                              Starts: {formatDateTime(module.starts_at, detail.run.timezone) ?? 'not set'}
+                            </span>
+                            <span>
+                              Ends: {formatDateTime(module.ends_at, detail.run.timezone) ?? 'not set'}
+                            </span>
+                          </>
+                        ) : (
+                          <span>No start/end dates</span>
+                        )}
+                      </span>
                       {moduleNeedsAttention(module.id) && (
                         <span
                           className="readiness-indicator"
@@ -2735,19 +2769,22 @@ export function CourseConfigView() {
               <label>
                 Starts at
                 <input
+                  type="datetime-local"
                   value={moduleForm.starts_at}
                   onChange={(e) => setModuleForm((f) => ({ ...f, starts_at: e.target.value }))}
-                  placeholder="ISO 8601"
                 />
               </label>
               <label>
                 Ends at
                 <input
+                  type="datetime-local"
                   value={moduleForm.ends_at}
                   onChange={(e) => setModuleForm((f) => ({ ...f, ends_at: e.target.value }))}
-                  placeholder="ISO 8601"
                 />
               </label>
+              <p className="slug-preview">
+                Times are in the course timezone ({detail?.run.timezone ?? DEFAULT_TIMEZONE}).
+              </p>
               <p className="slug-preview">
                 These dates apply to every exercise in this module: exercises become available
                 after the start date and are archived after the end date. An exercise that sets
@@ -2790,6 +2827,28 @@ export function CourseConfigView() {
                   Will be saved as: <code>{slugify(editModuleForm.slug) || '(invalid slug)'}</code>
                 </p>
               )}
+              <label>
+                Starts at
+                <input
+                  type="datetime-local"
+                  value={editModuleForm.starts_at}
+                  onChange={(e) => setEditModuleForm((f) => ({ ...f, starts_at: e.target.value }))}
+                />
+              </label>
+              <label>
+                Ends at
+                <input
+                  type="datetime-local"
+                  value={editModuleForm.ends_at}
+                  onChange={(e) => setEditModuleForm((f) => ({ ...f, ends_at: e.target.value }))}
+                />
+              </label>
+              <p className="slug-preview">
+                Times are in the course timezone ({detail?.run.timezone ?? DEFAULT_TIMEZONE}). These
+                dates apply to every exercise in this module: exercises become available after the
+                start date and are archived after the end date. An exercise that sets its own
+                availability dates overrides the module window. Clear a field to remove that bound.
+              </p>
               <div className="modal-actions">
                 <button type="button" className="btn-secondary" onClick={() => setEditingModule(null)}>Cancel</button>
                 <button type="submit" className="btn-primary">Save changes</button>

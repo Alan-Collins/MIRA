@@ -1,0 +1,113 @@
+/**
+ * Helpers for moving between `<input type="datetime-local">` values (a naive
+ * wall-clock string `YYYY-MM-DDTHH:mm`) and ISO 8601 timestamps anchored to a
+ * specific IANA timezone.
+ *
+ * Module/exercise scheduling stores timestamps as offset-bearing ISO strings so
+ * the backend's visibility gating (`is_window_visible`) is unambiguous. The
+ * picker, however, only deals in wall-clock time, so a wall-clock value is
+ * interpreted in — and displayed back from — the course run's timezone.
+ */
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+/** Minutes that `timeZone` is ahead of UTC at the given absolute instant. */
+function tzOffsetMinutes(timeZone: string, instant: Date): number {
+  const dtf = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hour12: false,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  const map: Record<string, number> = {};
+  for (const part of dtf.formatToParts(instant)) {
+    if (part.type !== 'literal') map[part.type] = Number(part.value);
+  }
+  let hour = map.hour;
+  if (hour === 24) hour = 0; // some engines emit hour 24 for midnight
+  const asUTC = Date.UTC(map.year, map.month - 1, map.day, hour, map.minute, map.second);
+  return Math.round((asUTC - instant.getTime()) / 60000);
+}
+
+function offsetString(minutes: number): string {
+  const sign = minutes >= 0 ? '+' : '-';
+  const abs = Math.abs(minutes);
+  return `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
+/** True when an ISO string already carries a `Z` or numeric UTC offset. */
+function hasOffset(iso: string): boolean {
+  return /(Z|[+-]\d{2}:?\d{2})$/.test(iso.trim());
+}
+
+/**
+ * Interpret a `datetime-local` value as wall-clock time in `timeZone` and return
+ * an offset-bearing ISO 8601 string. Returns `null` for blank/invalid input.
+ */
+export function localInputToIso(local: string, timeZone: string): string | null {
+  const trimmed = local.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(trimmed);
+  if (!match) return null;
+  const [, y, mo, d, h, mi] = match.map(Number) as unknown as number[];
+  const provisional = Date.UTC(y, mo - 1, d, h, mi);
+  // Two passes: the offset can differ across a DST boundary once the provisional
+  // instant is corrected, so recompute at the corrected instant for stability.
+  let offset = tzOffsetMinutes(timeZone, new Date(provisional));
+  offset = tzOffsetMinutes(timeZone, new Date(provisional - offset * 60000));
+  return `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:00${offsetString(offset)}`;
+}
+
+/**
+ * Render an ISO 8601 timestamp as a `datetime-local` value (wall-clock time in
+ * `timeZone`). Offset-less strings are treated as UTC. Returns `''` for null.
+ */
+export function isoToLocalInput(iso: string | null | undefined, timeZone: string): string {
+  if (!iso) return '';
+  const normalized = hasOffset(iso) ? iso : `${iso}Z`;
+  const instant = new Date(normalized);
+  if (Number.isNaN(instant.getTime())) return '';
+  const dtf = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hour12: false,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const map: Record<string, string> = {};
+  for (const part of dtf.formatToParts(instant)) {
+    if (part.type !== 'literal') map[part.type] = part.value;
+  }
+  const hour = map.hour === '24' ? '00' : map.hour;
+  return `${map.year}-${map.month}-${map.day}T${hour}:${map.minute}`;
+}
+
+/**
+ * Human-readable rendering of an ISO timestamp in `timeZone`, including the
+ * timezone abbreviation. Offset-less strings are treated as UTC. Null for empty.
+ */
+export function formatDateTime(
+  iso: string | null | undefined,
+  timeZone: string,
+): string | null {
+  if (!iso) return null;
+  const normalized = hasOffset(iso) ? iso : `${iso}Z`;
+  const instant = new Date(normalized);
+  if (Number.isNaN(instant.getTime())) return null;
+  return new Intl.DateTimeFormat(undefined, {
+    timeZone,
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  }).format(instant);
+}

@@ -610,15 +610,20 @@ export function ExerciseConfigView() {
   }
 
   async function runHiddenTestsDebug() {
-    if (editingId === null) return;
     setHiddenTestsRunning(true);
     setHiddenTestsError(null);
     setHiddenTestsResult(null);
     try {
-      const resp = await fetch(`/exercises/${editingId}/debug/hidden-tests`, {
+      // Ad-hoc endpoint: needs no saved exercise and runs the editor's current
+      // (unsaved) hidden-test text, so it works while creating or editing.
+      const resp = await fetch('/exercises/debug/hidden-tests', {
         method: 'POST',
         headers: authHeaders(),
-        body: JSON.stringify({ candidate_solution: hiddenTestsCandidate }),
+        body: JSON.stringify({
+          hidden_tests: metaForm.hidden_tests,
+          candidate_solution: hiddenTestsCandidate,
+          language: pairForm.starter_code_language,
+        }),
       });
       if (!resp.ok) {
         let detail = `Run failed (${resp.status})`;
@@ -939,11 +944,11 @@ export function ExerciseConfigView() {
                   <span className="label-header">Hidden tests <HelpIcon text="Private functional checks for pair coding. Concatenated with the student's current code into a single script and run in the same language as the starter code (no separate test file). Reference student-defined names directly (e.g. `assert solve(5) == 25`). Plain `assert` statements are the simplest form; unittest works only if you call unittest.main() yourself. Students never see these." /></span>
                   <textarea value={metaForm.hidden_tests} onChange={(e) => setMetaForm((f) => ({ ...f, hidden_tests: e.target.value }))} placeholder="Private tests, not starter code" />
                 </label>
-                {editingId !== null && metaForm.hidden_tests && (
+                {metaForm.hidden_tests && (
                   <div className="hidden-tests-debug">
                     <span className="label-header">
                       Try hidden tests against a candidate solution
-                      <HelpIcon text="Manager-only. Runs the saved hidden tests against the solution you paste below, exactly as a session would. Stdout/stderr are returned raw so you can iterate on tests. Save changes to the Hidden tests field before running so the latest text is used." />
+                      <HelpIcon text="Manager-only. Runs the hidden tests currently in the field above against the solution you paste below, exactly as a session would, using the selected language. Stdout/stderr are returned raw so you can iterate on tests — no need to save first." />
                     </span>
                     <textarea
                       aria-label="Candidate solution"

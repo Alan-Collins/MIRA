@@ -815,7 +815,7 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
     mockNavigate.mockReset();
   });
 
-  it('does not show the debug panel on the create form', async () => {
+  it('does not show the debug panel on the create form before hidden tests are entered', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string) => {
       if (url === '/exercises?kind=pair_coding') return makeResponse([]);
@@ -830,6 +830,55 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     expect(screen.queryByRole('button', { name: /^run hidden tests$/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the debug panel on the create form once hidden tests are entered and posts the ad-hoc endpoint', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=pair_coding') return makeResponse([]);
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === '/exercises/debug/hidden-tests' && opts?.method === 'POST') {
+        return makeResponse({
+          status: 'passed',
+          exit_code: 0,
+          stdout: 'ok\n',
+          stderr: '',
+          language: 'python',
+        });
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+
+    // No panel until hidden tests are present.
+    expect(screen.queryByRole('button', { name: /^run hidden tests$/i })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/hidden tests/i), { target: { value: 'assert solve() == 42' } });
+    expect(screen.getByRole('button', { name: /^run hidden tests$/i })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/candidate solution/i), {
+      target: { value: 'def solve():\n    return 42\n' },
+    });
+    await user.click(screen.getByRole('button', { name: /^run hidden tests$/i }));
+
+    await waitFor(() => {
+      const debugCall = mockFetch.mock.calls.find((args) =>
+        args[0] === '/exercises/debug/hidden-tests'
+        && (args[1] as RequestInit).method === 'POST',
+      );
+      expect(debugCall).toBeDefined();
+      const body = JSON.parse(debugCall![1].body as string);
+      expect(body.hidden_tests).toBe('assert solve() == 42');
+      expect(body.candidate_solution).toBe('def solve():\n    return 42\n');
+      expect(body.language).toBe('python');
+    });
+    const result = await screen.findByLabelText(/hidden tests result/i);
+    expect(within(result).getByText('passed')).toBeInTheDocument();
   });
 
   it('shows the debug panel when editing a pair-coding exercise with hidden tests', async () => {
@@ -856,7 +905,7 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
       if (url === '/exercises?kind=pair_coding') return makeResponse([PAIR_WITH_TESTS]);
       if (url === '/courses') return makeResponse([COURSE_RUN]);
       if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
-      if (url === `/exercises/${PAIR_WITH_TESTS.id}/debug/hidden-tests`
+      if (url === '/exercises/debug/hidden-tests'
           && opts?.method === 'POST') {
         return makeResponse({
           status: 'passed',
@@ -879,12 +928,13 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
 
     await waitFor(() => {
       const debugCall = mockFetch.mock.calls.find((args) =>
-        args[0] === `/exercises/${PAIR_WITH_TESTS.id}/debug/hidden-tests`
+        args[0] === '/exercises/debug/hidden-tests'
         && (args[1] as RequestInit).method === 'POST'
       );
       expect(debugCall).toBeDefined();
       const body = JSON.parse(debugCall![1].body as string);
       expect(body.candidate_solution).toBe('def solve():\n    return 42\n');
+      expect(body.hidden_tests).toBe('assert solve() == 42');
     });
     const result = await screen.findByLabelText(/hidden tests result/i);
     expect(within(result).getByText('passed')).toBeInTheDocument();
@@ -897,7 +947,7 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
       if (url === '/exercises?kind=pair_coding') return makeResponse([PAIR_WITH_TESTS]);
       if (url === '/courses') return makeResponse([COURSE_RUN]);
       if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
-      if (url === `/exercises/${PAIR_WITH_TESTS.id}/debug/hidden-tests`
+      if (url === '/exercises/debug/hidden-tests'
           && opts?.method === 'POST') {
         return makeResponse({ detail: 'Exercise has no hidden tests configured.' }, false, 400);
       }

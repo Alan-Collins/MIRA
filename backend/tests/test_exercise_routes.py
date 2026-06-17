@@ -725,6 +725,96 @@ def test_debug_hidden_tests_uses_starter_code_language(client: TestClient):
     assert stub.calls[0][1] == "bash"
 
 
+# ---------------------------------------------------------------------------
+# POST /exercises/debug/hidden-tests (ad-hoc; no saved exercise required)
+# ---------------------------------------------------------------------------
+
+
+def test_adhoc_debug_hidden_tests_runs_supplied_tests_and_reports_passed(client: TestClient):
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    stub, original = _install_runner(
+        client, RunResult(stdout="", stderr="", exit_code=0),
+    )
+    try:
+        resp = client.post(
+            "/exercises/debug/hidden-tests",
+            json={
+                "hidden_tests": "assert solve() == 42",
+                "candidate_solution": "def solve():\n    return 42\n",
+                "language": "python",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "passed"
+    assert body["language"] == "python"
+    script, language, _args = stub.calls[0]
+    assert language == "python"
+    assert "def solve():" in script
+    assert "assert solve() == 42" in script
+
+
+def test_adhoc_debug_hidden_tests_defaults_language_to_python(client: TestClient):
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    stub, original = _install_runner(
+        client, RunResult(stdout="", stderr="", exit_code=0),
+    )
+    try:
+        resp = client.post(
+            "/exercises/debug/hidden-tests",
+            json={
+                "hidden_tests": "assert solve() == 42",
+                "candidate_solution": "def solve():\n    return 42\n",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["language"] == "python"
+    assert stub.calls[0][1] == "python"
+
+
+def test_adhoc_debug_hidden_tests_rejects_blank_hidden_tests(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises/debug/hidden-tests",
+        json={"hidden_tests": "   ", "candidate_solution": "print('ok')"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_adhoc_debug_hidden_tests_rejects_unsupported_language(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises/debug/hidden-tests",
+        json={
+            "hidden_tests": "assert True",
+            "candidate_solution": "print('ok')",
+            "language": "ruby",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 400
+    assert "language" in resp.text.lower()
+
+
+def test_adhoc_debug_hidden_tests_requires_manager(client: TestClient):
+    user = _user_token(client)
+    resp = client.post(
+        "/exercises/debug/hidden-tests",
+        json={"hidden_tests": "assert True", "candidate_solution": "print('ok')"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 403
+
+
 def test_create_exercise_does_not_expose_hidden_test_language(client: TestClient):
     """Response payloads no longer carry hidden_test_language."""
     token = _manager_token(client)

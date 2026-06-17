@@ -506,6 +506,88 @@ describe('CourseConfigView', () => {
     );
   });
 
+  it('shows module start/end dates on the module card, formatted in the course timezone', async () => {
+    // 16:00 UTC == 12:00 EDT (America/New_York, May → DST).
+    const datedModule = { ...MODULE_1, starts_at: '2026-05-10T16:00:00+00:00', ends_at: null };
+    const detail = { ...FULL_DETAIL, modules: [datedModule, MODULE_2] };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(detail));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+
+    expect(screen.getByText(/Starts:/)).toHaveTextContent('May');
+    expect(screen.getByText(/Starts:/)).toHaveTextContent('2026');
+    // ends_at unset for this module is surfaced as "not set".
+    expect(screen.getByText(/Ends:/)).toHaveTextContent('not set');
+  });
+
+  it('pre-fills the edit modal date pickers and PUTs offset-bearing ISO dates', async () => {
+    const datedModule = { ...MODULE_1, starts_at: '2026-05-10T16:00:00+00:00', ends_at: null };
+    const detail = { ...FULL_DETAIL, modules: [datedModule, MODULE_2] };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(detail));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse(datedModule)); // PUT
+    mockFetch.mockReturnValueOnce(makeResponse(detail)); // reload detail
+    mockFetch.mockReturnValueOnce(makeResponse([])); // reload findings
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+
+    await userEvent.click(screen.getByRole('button', { name: /edit module week 1/i }));
+    const dialog = screen.getByRole('dialog', { name: /edit module/i });
+    // The stored UTC instant renders as the course-local wall clock in the picker.
+    expect(within(dialog).getByLabelText(/starts at/i)).toHaveValue('2026-05-10T12:00');
+    await userEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => {
+      const putCall = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u).endsWith('/courses/cs1-spring/modules/2') && (opts as RequestInit)?.method === 'PUT',
+      );
+      expect(putCall).toBeTruthy();
+      expect(fetchBody(putCall)).toMatchObject({
+        starts_at: '2026-05-10T12:00:00-04:00',
+        ends_at: null,
+      });
+    });
+  });
+
+  it('converts add-module date picker values to offset-bearing ISO on create', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...MODULE_1, id: 99 }, true, 201)); // POST
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL)); // reload detail
+    mockFetch.mockReturnValueOnce(makeResponse([])); // reload findings
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+
+    await userEvent.click(screen.getByRole('button', { name: /\+ add module/i }));
+    const dialog = screen.getByRole('dialog', { name: /add module/i });
+    await userEvent.type(within(dialog).getByLabelText(/module title/i), 'Week 3');
+    fireEvent.change(within(dialog).getByLabelText(/starts at/i), {
+      target: { value: '2026-05-10T12:00' },
+    });
+    await userEvent.click(within(dialog).getByRole('button', { name: /create module/i }));
+
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u).endsWith('/courses/cs1-spring/modules') && (opts as RequestInit)?.method === 'POST',
+      );
+      expect(postCall).toBeTruthy();
+      expect(fetchBody(postCall)).toMatchObject({
+        slug: 'week-3',
+        starts_at: '2026-05-10T12:00:00-04:00',
+        ends_at: null,
+      });
+    });
+  });
+
   it('Materials tab Extract objectives button posts to the module endpoint', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, objective_candidates: [] }));

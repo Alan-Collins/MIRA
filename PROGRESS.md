@@ -1,5 +1,31 @@
 # Progress
 
+## Module date editing + hidden-tests on create (2026-06-17) ✅
+
+Two issues, both done. Frontend 841 tests pass, backend 1290 tests pass.
+
+1. Module dates: show start/end on module cards; allow editing; replace free-text
+   ISO inputs with calendar+time (datetime-local) pickers interpreted in the course
+   run's timezone (user-confirmed). Store ISO 8601 with explicit offset so backend
+   visibility gating stays unambiguous.
+2. Hidden-tests "try against candidate solution" panel now appears on exercise
+   *create*, not only edit.
+
+Done:
+- ✅ `frontend/src/lib/datetime.ts` + tests — convert datetime-local ↔ offset ISO in
+  a given IANA timezone (two-pass DST-safe offset); `formatDateTime` display helper.
+- ✅ CourseConfigView: dates rendered on each module card (`module-row__dates`);
+  datetime-local inputs in add + edit module modals; edit modal pre-fills from stored
+  ISO and PUTs converted starts_at/ends_at; add modal converts on submit; timezone
+  note shown. 3 new tests.
+- ✅ Backend `POST /exercises/debug/hidden-tests` (no saved exercise) taking
+  hidden_tests + candidate_solution + language; shared `_run_hidden_tests_debug`
+  helper with the saved-exercise variant. 5 new tests.
+- ✅ ExerciseConfigView: panel shows whenever hidden_tests field is non-empty (create
+  or edit); `runHiddenTestsDebug` calls the ad-hoc endpoint with current form values
+  + selected language. Help text updated (no save-first needed). Existing 2 panel
+  tests repointed to new URL; 1 new create-form test.
+
 ## Retry button on connection-issue failures (2026-06-17) ✅
 
 Extended the existing daily-cap Retry button to cover transient Anthropic API

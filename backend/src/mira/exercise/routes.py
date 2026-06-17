@@ -905,6 +905,71 @@ class HiddenTestsDebugBody(BaseModel):
     candidate_solution: Annotated[str, Field(min_length=1, max_length=32000)]
 
 
+class AdhocHiddenTestsDebugBody(BaseModel):
+    hidden_tests: Annotated[str, Field(min_length=1, max_length=32000)]
+    candidate_solution: Annotated[str, Field(min_length=1, max_length=32000)]
+    language: str = "python"
+
+
+async def _run_hidden_tests_debug(
+    *, request: Request, hidden_tests: str, candidate: str, language: str
+) -> dict:
+    """Concatenate a candidate solution with hidden tests and run it sandboxed.
+
+    Shared by both the saved-exercise and ad-hoc debug endpoints. Mirrors the
+    pair-coder ``run_hidden_tests`` tool path (minus evidence persistence) and
+    returns raw stdout/stderr/exit code so a manager can iterate on tests.
+    """
+    from ..execution.hidden_tests import (
+        build_hidden_test_script,
+        generate_nonce,
+        hidden_test_status,
+        strip_sentinel,
+    )
+
+    if not candidate.strip():
+        raise HTTPException(status_code=422, detail="candidate_solution must not be blank.")
+    if not hidden_tests.strip():
+        raise HTTPException(status_code=422, detail="hidden_tests must not be blank.")
+    if language not in ("python", "bash"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported hidden test language: {language}",
+        )
+
+    nonce = generate_nonce()
+    script = build_hidden_test_script(candidate, hidden_tests, language, nonce=nonce)
+    runner = request.app.state.runner
+    result = await runner.run(script, language, "")
+    return {
+        "status": hidden_test_status(result, nonce=nonce),
+        "exit_code": result.exit_code,
+        "stdout": strip_sentinel(result.stdout, nonce),
+        "stderr": strip_sentinel(result.stderr, nonce),
+        "language": language,
+    }
+
+
+@router.post("/debug/hidden-tests")
+async def debug_hidden_tests_adhoc(
+    body: AdhocHiddenTestsDebugBody,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    """Run manager-supplied hidden tests against a candidate solution.
+
+    Unlike the saved-exercise variant, this needs no persisted exercise — it lets
+    the exercise editor offer the diagnostic while *creating* an exercise (and uses
+    the editor's current, unsaved hidden-test text rather than the stored value).
+    """
+    return await _run_hidden_tests_debug(
+        request=request,
+        hidden_tests=body.hidden_tests,
+        candidate=body.candidate_solution,
+        language=body.language or "python",
+    )
+
+
 @router.post("/{exercise_id}/debug/hidden-tests")
 async def debug_hidden_tests(
     exercise_id: int,
@@ -920,20 +985,6 @@ async def debug_hidden_tests(
     follows in a real session, minus the evidence-row persistence. Raw stdout,
     stderr, and exit code are returned so the manager can iterate on tests.
     """
-    from ..execution.hidden_tests import (
-        build_hidden_test_script,
-        generate_nonce,
-        hidden_test_status,
-        strip_sentinel,
-    )
-
-    candidate = body.candidate_solution
-    if not candidate.strip():
-        raise HTTPException(
-            status_code=422,
-            detail="candidate_solution must not be blank.",
-        )
-
     repo = _exercise_repo(request)
     exercise = await repo.get(exercise_id)
     if exercise is None:
@@ -944,24 +995,12 @@ async def debug_hidden_tests(
             detail="Exercise has no hidden tests configured.",
         )
 
-    language = exercise.starter_code_language or "python"
-    if language not in ("python", "bash"):
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported hidden test language: {language}",
-        )
-
-    nonce = generate_nonce()
-    script = build_hidden_test_script(candidate, exercise.hidden_tests, language, nonce=nonce)
-    runner = request.app.state.runner
-    result = await runner.run(script, language, "")
-    return {
-        "status": hidden_test_status(result, nonce=nonce),
-        "exit_code": result.exit_code,
-        "stdout": strip_sentinel(result.stdout, nonce),
-        "stderr": strip_sentinel(result.stderr, nonce),
-        "language": language,
-    }
+    return await _run_hidden_tests_debug(
+        request=request,
+        hidden_tests=exercise.hidden_tests,
+        candidate=body.candidate_solution,
+        language=exercise.starter_code_language or "python",
+    )
 
 
 @router.delete("/{exercise_id}", status_code=204)
