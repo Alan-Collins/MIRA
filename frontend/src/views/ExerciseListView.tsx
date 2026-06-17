@@ -20,6 +20,7 @@ type Exercise = {
   created_at: string;
   updated_at: string;
   mode: string | null;
+  module_id?: number | null;
   allow_student_reset?: boolean;
   created_by_user_id?: string | null;
   target_user_id?: string | null;
