@@ -22,6 +22,8 @@
 
 .exercise-list-view__main {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .card__title-row {
