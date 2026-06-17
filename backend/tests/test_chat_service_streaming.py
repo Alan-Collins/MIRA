@@ -5,7 +5,8 @@ Covers the Stage-1 streaming contract (see ws/protocol.py):
   chat_message; the full reply is persisted exactly as before
 - LLM fakes that never call on_delta keep the legacy chat_message behaviour
 - tool-iteration preamble is finalized and persisted as its own message
-- mid-stream failure finalizes the bubble (chat_done) and persists nothing
+- mid-stream connection failure finalizes the bubble (chat_done), is caught
+  (not propagated), and sends a retryable notice so the client can resend
 - MaxTokensExceededError after stream end finalizes then sends the notice
 """
 
@@ -18,7 +19,6 @@ from unittest.mock import AsyncMock
 
 import anthropic
 import httpx
-import pytest
 
 from mira.execution.types import RunResult
 from mira.llm.anthropic_client import MaxTokensExceededError
@@ -310,22 +310,24 @@ async def test_non_streaming_llm_falls_back_to_chat_message():
 # ---------------------------------------------------------------------------
 
 
-async def test_mid_stream_failure_finalizes_and_does_not_persist():
+async def test_mid_stream_failure_finalizes_then_offers_retry():
     llm = StreamingLLM([("delta", "par")], "unused", raise_after_script=_api_error())
     service, repo, ws = _make_service(llm, _pair_exercise(mode="driver"))
     await _join_and_clear(service, ws, "pair-err", exercise_id=1)
-    before = len(await repo.list_messages("pair-err"))
 
-    with pytest.raises(anthropic.APIStatusError):
-        await service.on_chat_message(conv_id="pair-err", content="hi")
+    # A mid-stream connection issue is caught (not propagated): the partial
+    # bubble is finalized (chat_done) and a retryable notice follows so the
+    # client can resend the message verbatim.
+    await service.on_chat_message(conv_id="pair-err", content="hi")
 
-    # The partial bubble is finalized so the socket-level error notice that
-    # follows (ws/routes.py) lands after a closed stream.
-    assert _types(ws)[-1] == "chat_done"
-    # The user message was persisted; the partial assistant text was not.
-    after = await repo.list_messages("pair-err")
-    assert len(after) == before + 1
-    assert after[-1].role == "user"
+    types = _types(ws)
+    assert "chat_done" in types
+    system = [m for m in ws.sent if m["type"] == "system"]
+    assert system and system[-1]["retryable"] is True
+    # The bubble is finalized before the notice lands.
+    assert types.index("chat_done") < types.index("system")
+    # The partial assistant text was not persisted.
+    assert not [m for m in await repo.list_messages("pair-err") if m.role == "assistant"]
 
 
 async def test_max_tokens_after_stream_finalizes_then_notifies():
@@ -437,7 +439,10 @@ async def test_mid_stream_failure_without_chunks_sends_no_chat_done():
     service, _, ws = _make_service(llm)
     await _join_and_clear(service, ws, "manager-assistant-4")
 
-    with pytest.raises(anthropic.APIStatusError):
-        await service.on_chat_message(conv_id="manager-assistant-4", content="hi")
+    # Caught (not propagated); no deltas streamed so no chat_done, but a
+    # retryable notice is still sent so the client can resend.
+    await service.on_chat_message(conv_id="manager-assistant-4", content="hi")
 
     assert "chat_done" not in _types(ws)
+    system = [m for m in ws.sent if m["type"] == "system"]
+    assert system and system[-1]["retryable"] is True

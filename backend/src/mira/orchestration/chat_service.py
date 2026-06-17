@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from ..manager.analytics_service import ManagerAnalyticsService
     from ..summarization.summarizer import Summarizer
 
+from anthropic import APIError
 from pydantic import BaseModel
 
 from ..auth.models import UserRef
@@ -70,6 +71,14 @@ _DRIVER_CODE_RE = re.compile(r'```(\w+)\n(.*?)```', re.DOTALL)
 logger = logging.getLogger(__name__)
 
 _EMPTY_TRANSCRIPT = "_no student conversation yet_"
+
+# Shown when a chat turn's LLM call fails with a transient API connection issue
+# (Anthropic outage/overload). The turn is rolled back and marked retryable so the
+# client offers a Retry button that resends the same text once the API recovers.
+_CONNECTION_ISSUE_NOTICE = (
+    "The assistant is temporarily unavailable due to a connection issue. "
+    "Use the Retry button below to resend your message."
+)
 
 
 def _history_entry(m: Message) -> dict:
@@ -412,6 +421,18 @@ class ChatService:
             if user_message is not None:
                 await self._repo.delete_message(user_message.id)
             await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
+        except APIError:
+            # Transient Anthropic API failure (outage/overload). The error is
+            # raised by the LLM call before any reply is persisted, so — exactly
+            # like the daily-cap path — roll back the just-persisted user message
+            # and tell the client the failure is retryable. The client keeps the
+            # text and offers a Retry button that resends it once the API recovers.
+            logger.exception("LLM call failed with a connection issue for %s", conv_id)
+            if user_message is not None:
+                await self._repo.delete_message(user_message.id)
+            await self._broadcast(
+                conv_id, SystemMessage(content=_CONNECTION_ISSUE_NOTICE, retryable=True)
+            )
 
         # Summarisation is NOT fired here: running the pipeline every few turns is
         # expensive (the manager-profile rebuild re-synthesises the whole profile

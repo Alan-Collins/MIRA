@@ -131,6 +131,9 @@ export function MainView({ routeState }: Props) {
         break;
       case 'system':
         appendSystem(msg.content);
+        // A retryable notice (e.g. a transient API connection issue) leaves the
+        // just-sent message un-answered — offer Retry to resend it verbatim.
+        if (msg.retryable) setCanRetry(true);
         break;
       case 'exercise_reset':
         setShowResetModal(true);

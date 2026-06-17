@@ -306,6 +306,35 @@ describe('MainView — daily-limit retry', () => {
     injectMessage({ type: 'rate_limited', reason: 'too_fast', retry_after_seconds: 2 } as ServerMessage);
     expect(screen.queryByRole('button', { name: /retry last message/i })).not.toBeInTheDocument();
   });
+
+  it('shows a retry button after a retryable connection-issue notice and resends once', async () => {
+    const user = userEvent.setup();
+    await renderMainView();
+    await user.type(screen.getByRole('textbox'), 'why is i undefined{Enter}');
+    expect(screen.getByText('why is i undefined')).toBeInTheDocument();
+
+    // The LLM call hit a transient connection issue; the backend rolls the turn
+    // back and sends a retryable system notice. Retry bar appears.
+    injectMessage({ type: 'system', content: 'Connection issue.', retryable: true } as ServerMessage);
+    const retry = await screen.findByRole('button', { name: /retry last message/i });
+
+    mockSend.mockClear();
+    await user.click(retry);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'chat_message', content: 'why is i undefined' })
+    );
+    // No duplicate user bubble was appended on retry.
+    expect(screen.getAllByText('why is i undefined')).toHaveLength(1);
+  });
+
+  it('does not show a retry button for a non-retryable system notice', async () => {
+    const user = userEvent.setup();
+    await renderMainView();
+    await user.type(screen.getByRole('textbox'), 'hello{Enter}');
+    injectMessage({ type: 'system', content: 'History cleared.' } as ServerMessage);
+    expect(screen.queryByRole('button', { name: /retry last message/i })).not.toBeInTheDocument();
+  });
 });
 
 describe('MainView — handleClearChat', () => {

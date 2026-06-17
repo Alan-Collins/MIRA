@@ -1,5 +1,32 @@
 # Progress
 
+## Retry button on connection-issue failures (2026-06-17) ✅
+
+Extended the existing daily-cap Retry button to cover transient Anthropic API
+connection issues (the other case where a sent message shows in chat but gets no
+reply, leaving the user unsure whether to resend).
+
+- ✅ **Backend.** `on_chat_message` now catches `APIError` alongside
+  `DailyCapExceededError`: it rolls back the just-persisted user message (the error
+  is raised by the LLM call before any reply is persisted, so rollback is safe) and
+  broadcasts a retryable `SystemMessage`. New `retryable: bool` field on
+  `SystemMessage` (`ws/protocol.py`). This also changes mid-stream connection
+  failures from "propagate to the ws/routes.py notice" to "finalize bubble + offer
+  retry" — two `test_chat_service_streaming` tests updated to the new contract.
+- ✅ **Frontend.** `SystemMessage.retryable` added to `protocol.ts`. All six chat
+  views now show the Retry bar on a retryable notice: `MainView`, `PairCodingView`,
+  `BrokenCodeView` already had the scaffolding (extended their `system` handler);
+  `MentorView`, `MentorStandaloneView`, `InstructorAssistantView` got the full
+  `lastSentRef`/`canRetry`/`handleRetry`/`onRetry` scaffolding plus a
+  `dropPendingRetry()` reset on conversation switch.
+- **Scope decision (user-confirmed):** connection issues only. `too_fast` retry stays
+  intentionally excluded (self-resolving floor; an immediate retry just re-trips it).
+  Generic catch-all errors stay non-retryable (indeterminate state — the failure can
+  occur after a reply is persisted, so a blind resend could duplicate the turn).
+
+**Tests:** backend `uv run pytest` → 1285 passed (+ new `test_connection_issue_retry.py`).
+frontend `npm test` → 825 passed (+ 2 new MainView retry tests). `tsc --noEmit` clean.
+
 ## Exercise form, organization & manager controls (2026-06-17) ✅
 
 Four feature groups from manual testing feedback. Plan:

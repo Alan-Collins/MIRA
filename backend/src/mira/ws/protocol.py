@@ -173,6 +173,10 @@ class CodeClear(BaseModel):
 class SystemMessage(BaseModel):
     type: Literal["system"] = "system"
     content: str
+    # When True, the notice represents a failed send the client can resend
+    # verbatim (e.g. a transient API connection issue). The client shows a
+    # "Retry last message" bar so the student need not retype.
+    retryable: bool = False
 
 
 class ExerciseReset(BaseModel):

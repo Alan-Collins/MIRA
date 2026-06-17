@@ -26,6 +26,10 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [pipelineRunning, setPipelineRunning] = useState(false);
   const [pendingShareCount, setPendingShareCount] = useState(0);
+  // Last text sent, so a retryable failure (daily cap / connection issue) can
+  // resend it verbatim without re-appending the already-shown bubble.
+  const lastSentRef = useRef<string | null>(null);
+  const [canRetry, setCanRetry] = useState(false);
 
   const history = useChatHistory({ peerLabel: 'Mentor' });
 
@@ -89,12 +93,16 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
         if (msg.conv_id === activeConvId) history.seedFromHistory(msg.messages);
         break;
       case 'chat_message':
-        if (msg.conv_id === activeConvId) history.appendPeer(msg.sender || 'Mentor', msg.content, msg.timestamp);
+        if (msg.conv_id === activeConvId) {
+          history.appendPeer(msg.sender || 'Mentor', msg.content, msg.timestamp);
+          setCanRetry(false);  // a reply arrived — the message went through
+        }
         break;
       case 'chat_chunk':
         if (msg.conv_id === activeConvId) {
           if (msg.reset) history.resetPeerStream();
           else history.appendPeerDelta(msg.sender || 'Mentor', msg.delta);
+          setCanRetry(false);
         }
         break;
       case 'chat_done':
@@ -102,6 +110,9 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
         break;
       case 'system':
         history.appendSystem(msg.content);
+        // A retryable notice (e.g. a transient API connection issue) leaves the
+        // just-sent message un-answered — offer Retry to resend it verbatim.
+        if (msg.retryable) setCanRetry(true);
         break;
       case 'rate_limited':
         history.appendSystem(
@@ -109,6 +120,9 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
             ? "You've reached your daily usage limit. Access resets at midnight UTC."
             : 'Please wait a moment before sending another message.'
         );
+        // The daily cap may reset later; offer a Retry that resends the same
+        // message (too_fast self-resolves, so no Retry there).
+        if (msg.reason === 'daily_cap') setCanRetry(true);
         break;
       case 'exercise_created': {
         history.appendSystem(`✦ Exercise created: "${msg.title}". Find it in your Exercise Library on the home screen.`);
@@ -154,8 +168,16 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
     prevStatus.current = status;
   }, [status, history]);
 
+  // Switching conversations clears the transcript, so a pending Retry from the
+  // previous conversation no longer applies.
+  const dropPendingRetry = () => {
+    setCanRetry(false);
+    lastSentRef.current = null;
+  };
+
   function handleSelect(convId: string) {
     if (convId === activeConvId) return;
+    dropPendingRetry();
     history.clear();
     setActiveConvId(convId);
   }
@@ -163,6 +185,7 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
   async function handleNew() {
     const newId = await freshMentorStandaloneConvId(nextIndex);
     setNextIndex((n) => n + 1);
+    dropPendingRetry();
     history.clear();
     setActiveConvId(newId);
     setConversations((prev) => [
@@ -181,6 +204,7 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
       });
       if (!resp.ok) return;
       const data: { conv_id: string } = await resp.json();
+      dropPendingRetry();
       history.clear();
       setActiveConvId(data.conv_id);
       setPendingShareCount(0);
@@ -225,6 +249,7 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
         const remaining = conversations.filter((c) => c.conv_id !== deleteTarget);
         setConversations(remaining);
         if (activeConvId === deleteTarget) {
+          dropPendingRetry();
           setActiveConvId(remaining.length > 0 ? remaining[0].conv_id : null);
           history.clear();
         }
@@ -237,8 +262,18 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
 
   const handleSend = (text: string) => {
     if (!activeConvId) return;
+    setCanRetry(false);
+    lastSentRef.current = text;
     history.appendUser(text);
     send({ type: 'chat_message', conv_id: activeConvId, content: text });
+  };
+
+  // Resend the last message verbatim after a retryable failure — the bubble is
+  // already shown, so do not append it again.
+  const handleRetry = () => {
+    if (!activeConvId || lastSentRef.current === null) return;
+    setCanRetry(false);
+    send({ type: 'chat_message', conv_id: activeConvId, content: lastSentRef.current });
   };
 
   async function handleHome() {
@@ -323,6 +358,7 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
               convId={activeConvId}
               entries={history.entries}
               onSend={handleSend}
+              onRetry={canRetry ? handleRetry : null}
               solo
             />
           </div>

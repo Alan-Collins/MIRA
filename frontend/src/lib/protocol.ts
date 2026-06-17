@@ -146,6 +146,10 @@ export interface CodeClear {
 export interface SystemMessage {
   type: 'system';
   content: string;
+  // When true, the notice represents a failed send the client can resend
+  // verbatim (e.g. a transient API connection issue) — the "Retry last message"
+  // bar is shown so the student need not retype.
+  retryable?: boolean;
 }
 
 export interface ExerciseReset {
