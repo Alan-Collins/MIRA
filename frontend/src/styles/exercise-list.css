@@ -167,6 +167,29 @@
   color: var(--text);
 }
 
+.exercise-list-view__module {
+  margin-bottom: 16px;
+}
+
+.exercise-list-view__module-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 4px;
+  margin-bottom: 8px;
+}
+
+.exercise-list-view__module-toggle:hover {
+  color: var(--accent, var(--text));
+}
+
 .card--archived {
   opacity: 0.75;
   background: var(--surface2);

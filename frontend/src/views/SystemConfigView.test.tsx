@@ -147,7 +147,7 @@ describe('SystemConfigView — save', () => {
     await renderView();
     await waitForMentorPersonalityField();
 
-    const saveBtn = screen.getByRole('button', { name: /save/i });
+    const saveBtn = screen.getByRole('button', { name: /^save$/i });
     await userEvent.click(saveBtn);
 
     const patchCall = mockFetch.mock.calls.find(

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { HelpIcon } from '../components/HelpIcon';
+import { ObjectivePicker, type PickableObjective } from '../components/ObjectivePicker';
 
 
 type Exercise = {
@@ -137,8 +138,22 @@ function makeTaTopic(): TaTopic {
   return {
     uid: `topic-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     question: '',
-    expected_components: [{ objective_slug: '', component: '' }],
+    expected_components: [],
   };
+}
+
+// Array index of the n-th component for a given objective slug (n is 0-based
+// among that slug's entries), or -1. Maps the picker's per-objective entry index
+// back to the flat expected_components array.
+function nthSlugIndex(components: TaExpectedComponent[], slug: string, n: number): number {
+  let count = 0;
+  for (let idx = 0; idx < components.length; idx++) {
+    if (components[idx].objective_slug === slug) {
+      if (count === n) return idx;
+      count += 1;
+    }
+  }
+  return -1;
 }
 
 function emptyTaForm(): TaFormState {
@@ -217,6 +232,20 @@ async function fetchCourseDetail(slug: string): Promise<CourseDetail> {
   return resp.json();
 }
 
+type CoverageEntry = {
+  objective: CourseObjective & { practice_excluded?: boolean };
+  covered: boolean;
+  practice_excluded: boolean;
+  status: string;
+};
+
+async function fetchCoverage(slug: string): Promise<CoverageEntry[]> {
+  const resp = await fetch(`/courses/${slug}/coverage`, { headers: authHeaders() });
+  if (!resp.ok) return [];
+  const data = await resp.json();
+  return Array.isArray(data?.objectives) ? data.objectives : [];
+}
+
 function toInputDateTime(value: string | null | undefined): string {
   if (!value) return '';
   return value.slice(0, 16);
@@ -234,6 +263,10 @@ export function ExerciseConfigView() {
   const [metaForm, setMetaForm] = useState<MetaFormState>(EMPTY_META_FORM);
   const [courseRuns, setCourseRuns] = useState<CourseRun[]>([]);
   const [courseDetail, setCourseDetail] = useState<CourseDetail | null>(null);
+  const [coverage, setCoverage] = useState<CoverageEntry[]>([]);
+  // When set, the un-exclude confirmation modal is shown for this objective; the
+  // pending callback applies the selection after the objective is un-excluded.
+  const [excludeConfirm, setExcludeConfirm] = useState<{ objective: PickableObjective; apply: () => void } | null>(null);
   const [availabilityDebug, setAvailabilityDebug] = useState<Record<string, unknown> | null>(null);
   const [debugExerciseId, setDebugExerciseId] = useState<string>('');
   const [debugAt, setDebugAt] = useState('');
@@ -245,7 +278,22 @@ export function ExerciseConfigView() {
   const [hiddenTestsError, setHiddenTestsError] = useState<string | null>(null);
   const safeCourseRuns = Array.isArray(courseRuns) ? courseRuns : [];
   const safeModules = Array.isArray(courseDetail?.modules) ? courseDetail.modules : [];
-  const safeObjectives = Array.isArray(courseDetail?.objectives) ? courseDetail.objectives : [];
+
+  // Objectives for the shared picker, sourced from coverage (approved objectives
+  // with exclusion + targeting flags). Modules drive grouping order.
+  const pickableObjectives = useMemo<PickableObjective[]>(
+    () => coverage.map((entry) => ({
+      id: entry.objective.id,
+      slug: entry.objective.slug,
+      label: entry.objective.label,
+      module_id: entry.objective.module_id,
+      success_criteria: entry.objective.success_criteria,
+      practice_excluded: entry.practice_excluded,
+      covered: entry.covered,
+    })),
+    [coverage],
+  );
+  const selectedModuleId = metaForm.module_id ? Number(metaForm.module_id) : null;
 
   useEffect(() => {
     setLoading(true);
@@ -266,6 +314,7 @@ export function ExerciseConfigView() {
       if (selected) {
         const detail = await fetchCourseDetail(selected.slug);
         setCourseDetail(detail);
+        setCoverage(await fetchCoverage(selected.slug));
         setMetaForm((f) => ({
           ...f,
           course_run_id: f.course_run_id || String(selected.id),
@@ -274,6 +323,7 @@ export function ExerciseConfigView() {
     } catch {
       setCourseRuns([]);
       setCourseDetail(null);
+      setCoverage([]);
     }
   }
 
@@ -282,13 +332,36 @@ export function ExerciseConfigView() {
     const selected = safeCourseRuns.find((run) => String(run.id) === runId);
     if (!selected) {
       setCourseDetail(null);
+      setCoverage([]);
       return;
     }
     try {
       setCourseDetail(await fetchCourseDetail(selected.slug));
+      setCoverage(await fetchCoverage(selected.slug));
     } catch (e: unknown) {
       setError((e as Error).message);
     }
+  }
+
+  function currentRunSlug(): string | null {
+    const run = safeCourseRuns.find((r) => String(r.id) === metaForm.course_run_id);
+    return run?.slug ?? null;
+  }
+
+  // Un-excludes an objective (manager confirmed), then applies the pending select.
+  async function confirmUnexclude() {
+    if (!excludeConfirm) return;
+    const slug = currentRunSlug();
+    if (slug) {
+      await fetch(`/courses/${slug}/objectives/${excludeConfirm.objective.id}`, {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify({ practice_excluded: false }),
+      });
+      setCoverage(await fetchCoverage(slug));
+    }
+    excludeConfirm.apply();
+    setExcludeConfirm(null);
   }
 
   function openCreate() {
@@ -451,7 +524,7 @@ export function ExerciseConfigView() {
     }
   }
 
-  function toggleObjective(objective: CourseObjective, checked: boolean) {
+  function toggleObjective(objective: { slug: string; success_criteria: string | null }, checked: boolean) {
     setMetaForm((f) => {
       if (!checked) {
         return {
@@ -480,6 +553,60 @@ export function ExerciseConfigView() {
           : ref
       )),
     }));
+  }
+
+  // ---- Single-mode (pair/broken) picker selection + handlers ----------------
+  const singleSelection = useMemo<Record<string, string[]>>(() => {
+    const sel: Record<string, string[]> = {};
+    for (const ref of metaForm.objective_references) sel[ref.objective_slug] = [ref.success_criteria];
+    return sel;
+  }, [metaForm.objective_references]);
+
+  // ---- Multi-mode (TA) per-topic picker selection + handlers ----------------
+  function taSelection(topic: TaTopic): Record<string, string[]> {
+    const sel: Record<string, string[]> = {};
+    for (const comp of topic.expected_components) {
+      if (!comp.objective_slug) continue;
+      (sel[comp.objective_slug] ??= []).push(comp.component);
+    }
+    return sel;
+  }
+
+  function mutateTopicComponents(i: number, fn: (components: TaExpectedComponent[]) => TaExpectedComponent[]) {
+    setTaForm((f) => {
+      const ta_topics = [...f.ta_topics];
+      ta_topics[i] = { ...ta_topics[i], expected_components: fn(ta_topics[i].expected_components) };
+      return { ...f, ta_topics };
+    });
+  }
+
+  function taToggleObjective(i: number, obj: PickableObjective, checked: boolean) {
+    mutateTopicComponents(i, (components) =>
+      checked
+        ? [...components, { objective_slug: obj.slug, component: '' }]
+        : components.filter((c) => c.objective_slug !== obj.slug),
+    );
+  }
+
+  function taAddEntry(i: number, slug: string) {
+    mutateTopicComponents(i, (components) => [...components, { objective_slug: slug, component: '' }]);
+  }
+
+  function taRemoveEntry(i: number, slug: string, index: number) {
+    mutateTopicComponents(i, (components) => {
+      const target = nthSlugIndex(components, slug, index);
+      return target < 0 ? components : components.filter((_, idx) => idx !== target);
+    });
+  }
+
+  function taChangeText(i: number, slug: string, index: number, text: string) {
+    mutateTopicComponents(i, (components) => {
+      const target = nthSlugIndex(components, slug, index);
+      if (target < 0) return components;
+      const next = [...components];
+      next[target] = { ...next[target], component: text };
+      return next;
+    });
   }
 
   async function runHiddenTestsDebug() {
@@ -565,6 +692,15 @@ export function ExerciseConfigView() {
           <form className="exercise-form" onSubmit={(e) => { e.preventDefault(); handleSave(); }}>
             <h2>{editingId === null ? 'New exercise' : 'Edit exercise'}</h2>
 
+            <label>
+              Title
+              {activeTab === 'ta_office_hours' ? (
+                <input value={taForm.title} onChange={(e) => setTaForm((f) => ({ ...f, title: e.target.value }))} required />
+              ) : (
+                <input value={pairForm.title} onChange={(e) => setPairForm((f) => ({ ...f, title: e.target.value }))} required />
+              )}
+            </label>
+
             <section className="form-section" aria-label="Schedule and objectives">
               <div className="form-grid">
                 <label>
@@ -623,30 +759,19 @@ export function ExerciseConfigView() {
                   )}
                   <div className="objectives-field">
                     <span className="topics-field__label">Approved objectives</span>
-                    {safeObjectives.length ? safeObjectives.map((objective) => {
-                      const ref = metaForm.objective_references.find((item) => item.objective_slug === objective.slug);
-                      return (
-                        <div key={objective.slug} className="objective-link-row">
-                          <label className="checkbox-label">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(ref)}
-                              onChange={(e) => toggleObjective(objective, e.target.checked)}
-                            />
-                            {objective.label}
-                          </label>
-                          {ref && (
-                            <label>
-                              Success criteria for {objective.label}
-                              <textarea
-                                value={ref.success_criteria}
-                                onChange={(e) => updateObjectiveCriteria(objective.slug, e.target.value)}
-                              />
-                            </label>
-                          )}
-                        </div>
-                      );
-                    }) : <p className="exercise-card__meta">No approved objectives loaded.</p>}
+                    <ObjectivePicker
+                      objectives={pickableObjectives}
+                      modules={safeModules}
+                      selectedModuleId={selectedModuleId}
+                      mode="single"
+                      textLabel="Success criteria"
+                      selection={singleSelection}
+                      onToggle={(obj, checked) => toggleObjective(obj, checked)}
+                      onChangeText={(slug, _index, text) => updateObjectiveCriteria(slug, text)}
+                      onSelectExcluded={(obj) =>
+                        setExcludeConfirm({ objective: obj, apply: () => toggleObjective(obj, true) })
+                      }
+                    />
                   </div>
                 </>
               )}
@@ -654,16 +779,12 @@ export function ExerciseConfigView() {
 
             {activeTab === 'ta_office_hours' ? (
               <>
-                <label>
-                  Title
-                  <input value={taForm.title} onChange={(e) => setTaForm((f) => ({ ...f, title: e.target.value }))} required />
-                </label>
                 <div className="topics-field">
                   <span className="topics-field__label">
                     Office-hours topics
                     <HelpIcon text="Each topic becomes a separate AI student. Expected answer components are hidden from students and must link to approved objectives." />
                   </span>
-                  {safeObjectives.length === 0 && (
+                  {pickableObjectives.length === 0 && (
                     <p className="exercise-card__meta">Select a course run with approved objectives before saving TA topics.</p>
                   )}
                   {taForm.ta_topics.map((topic, i) => (
@@ -682,76 +803,21 @@ export function ExerciseConfigView() {
                       </label>
                       <div className="objectives-field">
                         <span className="topics-field__label">Expected answer components</span>
-                        {topic.expected_components.map((component, componentIndex) => (
-                          <div key={`${topic.uid}-${componentIndex}`} className="objective-link-row">
-                            <label>
-                              Objective
-                              <select
-                                value={component.objective_slug}
-                                onChange={(e) => setTaForm((f) => {
-                                  const ta_topics = [...f.ta_topics];
-                                  const expected_components = [...ta_topics[i].expected_components];
-                                  expected_components[componentIndex] = {
-                                    ...expected_components[componentIndex],
-                                    objective_slug: e.target.value,
-                                  };
-                                  ta_topics[i] = { ...ta_topics[i], expected_components };
-                                  return { ...f, ta_topics };
-                                })}
-                              >
-                                <option value="">Select objective</option>
-                                {safeObjectives.map((objective) => (
-                                  <option key={objective.slug} value={objective.slug}>{objective.label}</option>
-                                ))}
-                              </select>
-                            </label>
-                            <label>
-                              Component
-                              <textarea
-                                value={component.component}
-                                placeholder="Required point the TA should address"
-                                onChange={(e) => setTaForm((f) => {
-                                  const ta_topics = [...f.ta_topics];
-                                  const expected_components = [...ta_topics[i].expected_components];
-                                  expected_components[componentIndex] = {
-                                    ...expected_components[componentIndex],
-                                    component: e.target.value,
-                                  };
-                                  ta_topics[i] = { ...ta_topics[i], expected_components };
-                                  return { ...f, ta_topics };
-                                })}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              className="btn-secondary btn-sm"
-                              disabled={topic.expected_components.length === 1}
-                              onClick={() => setTaForm((f) => {
-                                const ta_topics = [...f.ta_topics];
-                                ta_topics[i] = {
-                                  ...ta_topics[i],
-                                  expected_components: ta_topics[i].expected_components.filter((_, j) => j !== componentIndex),
-                                };
-                                return { ...f, ta_topics };
-                              })}
-                            >Remove component</button>
-                          </div>
-                        ))}
-                        <button
-                          type="button"
-                          className="btn-secondary btn-sm"
-                          onClick={() => setTaForm((f) => {
-                            const ta_topics = [...f.ta_topics];
-                            ta_topics[i] = {
-                              ...ta_topics[i],
-                              expected_components: [
-                                ...ta_topics[i].expected_components,
-                                { objective_slug: '', component: '' },
-                              ],
-                            };
-                            return { ...f, ta_topics };
-                          })}
-                        >Add component</button>
+                        <ObjectivePicker
+                          objectives={pickableObjectives}
+                          modules={safeModules}
+                          selectedModuleId={selectedModuleId}
+                          mode="multi"
+                          textLabel="Expected answer"
+                          selection={taSelection(topic)}
+                          onToggle={(obj, checked) => taToggleObjective(i, obj, checked)}
+                          onChangeText={(slug, index, text) => taChangeText(i, slug, index, text)}
+                          onAddEntry={(slug) => taAddEntry(i, slug)}
+                          onRemoveEntry={(slug, index) => taRemoveEntry(i, slug, index)}
+                          onSelectExcluded={(obj) =>
+                            setExcludeConfirm({ objective: obj, apply: () => taToggleObjective(i, obj, true) })
+                          }
+                        />
                       </div>
                       <div className="topics-field__row-controls">
                         <button
@@ -808,10 +874,6 @@ export function ExerciseConfigView() {
               </>
             ) : (
               <>
-                <label>
-                  Title
-                  <input value={pairForm.title} onChange={(e) => setPairForm((f) => ({ ...f, title: e.target.value }))} required />
-                </label>
                 <label>
                   Description
                   <textarea value={pairForm.description} onChange={(e) => setPairForm((f) => ({ ...f, description: e.target.value }))} />
@@ -949,6 +1011,23 @@ export function ExerciseConfigView() {
               <div className="modal-actions">
                 <button className="btn-danger" onClick={handleDeleteConfirm}>Delete</button>
                 <button className="btn-secondary" onClick={() => setDeleteTarget(null)}>Cancel</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {excludeConfirm && (
+          <div className="modal-overlay">
+            <div className="modal" role="dialog" aria-modal="true">
+              <p>
+                "<strong>{excludeConfirm.objective.label}</strong>" is currently excluded from
+                practice. Selecting it will un-exclude it from practice for this course.
+              </p>
+              <div className="modal-actions">
+                <button className="btn-primary" onClick={() => { void confirmUnexclude(); }}>
+                  Un-exclude &amp; select
+                </button>
+                <button className="btn-secondary" onClick={() => setExcludeConfirm(null)}>Cancel</button>
               </div>
             </div>
           </div>

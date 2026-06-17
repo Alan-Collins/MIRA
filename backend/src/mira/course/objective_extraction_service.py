@@ -161,6 +161,7 @@ class ObjectiveExtractionService:
         *,
         course_run_slug: str,
         module_slug: str,
+        triggered_by_user_id: int | None = None,
     ) -> list[ObjectiveExtractionCandidate]:
         started = perf_counter()
         run = await self._course_repo.get_run_by_slug(course_run_slug)
@@ -191,10 +192,9 @@ class ObjectiveExtractionService:
             raw_output: str | None = None
             parsed_output: dict[str, Any] | None = None
             try:
-                # TODO(multi-manager): attribute course-setup spend to the initiating
-                # manager by passing user_id=<manager numeric id> and/or appending the
-                # manager id to the label (e.g. f"{PIPELINE_NAME}:{manager_id}").
-                # Single-manager deployment treats this spend as system-wide for now.
+                # Attribute course-setup spend to the initiating manager so it counts
+                # as a manager cost rather than student usage. Single-manager
+                # deployments resolve this id at the call site (route / manager tool).
                 raw_output = await self._llm.complete(
                     system=rendered_prompt,
                     messages=[{"role": "user", "content": _USER_TURN}],
@@ -202,6 +202,7 @@ class ObjectiveExtractionService:
                     max_tokens=_MAX_TOKENS,
                     label=PIPELINE_NAME,
                     model=model,
+                    user_id=triggered_by_user_id,
                 )
                 parsed_output = json.loads(raw_output.strip())
                 extracted = ExtractedObjectives.model_validate(parsed_output)

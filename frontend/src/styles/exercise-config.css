@@ -329,3 +329,81 @@
   font-size: 12px;
   padding: 5px 14px;
 }
+
+/* ---- Shared ObjectivePicker (exercise form objective selection) ---- */
+.objective-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.objective-picker__module-toggle,
+.objective-picker__excluded-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 2px;
+}
+
+.objective-picker__excluded-toggle {
+  color: var(--text-muted);
+  font-weight: 500;
+  font-size: 13px;
+}
+
+.objective-picker__module-toggle:hover,
+.objective-picker__excluded-toggle:hover { color: var(--accent); }
+
+.objective-picker__module-body {
+  padding-left: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.objective-picker__excluded {
+  margin-top: 6px;
+  border-top: 1px dashed var(--border);
+  padding-top: 6px;
+}
+
+.objective-row {
+  border-left: 3px solid transparent;
+  padding-left: 8px;
+}
+
+/* Color-code by whether an existing exercise already targets the objective. */
+.objective-row--covered { border-left-color: var(--success, #3fb950); }
+.objective-row--uncovered { border-left-color: var(--danger, #d44); }
+
+.objective-row__badge {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--success, #3fb950);
+  border: 1px solid var(--success, #3fb950);
+  border-radius: 10px;
+  padding: 1px 6px;
+}
+
+.objective-row__entries {
+  padding-left: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+
+.objective-row__entry {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.objective-row__entry label { flex: 1; }

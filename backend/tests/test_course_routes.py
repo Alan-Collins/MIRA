@@ -841,7 +841,7 @@ def test_manager_can_trigger_and_review_objective_candidates(client: TestClient)
     module = _create_module_with_material(client, headers, course)
 
     class FakeExtractionService:
-        async def extract_for_module(self, *, course_run_slug: str, module_slug: str):
+        async def extract_for_module(self, *, course_run_slug: str, module_slug: str, triggered_by_user_id: int | None = None):
             assert course_run_slug == course["slug"]
             assert module_slug == module["slug"]
             repo = client.app.state.course_repo
@@ -913,7 +913,7 @@ def test_objective_extraction_route_returns_conflict_when_module_pipeline_runnin
     module = _create_module_with_material(client, headers, course)
 
     class FakeExtractionService:
-        async def extract_for_module(self, *, course_run_slug: str, module_slug: str):
+        async def extract_for_module(self, *, course_run_slug: str, module_slug: str, triggered_by_user_id: int | None = None):
             raise ObjectiveExtractionAlreadyRunning(
                 "Objective extraction is already running for this module."
             )
@@ -935,7 +935,7 @@ def test_manager_can_approve_reject_and_merge_objective_candidates(client: TestC
     module = _create_module_with_material(client, headers, course)
 
     class FakeExtractionService:
-        async def extract_for_module(self, *, course_run_slug: str, module_slug: str):
+        async def extract_for_module(self, *, course_run_slug: str, module_slug: str, triggered_by_user_id: int | None = None):
             repo = client.app.state.course_repo
             run = await repo.get_run_by_slug(course_run_slug)
             return [
@@ -1101,7 +1101,7 @@ def _seed_candidate_with_criteria(client: TestClient, headers: dict[str, str], c
     captured_criteria = list(criteria)
 
     class FakeExtractionService:
-        async def extract_for_module(self, *, course_run_slug: str, module_slug: str):
+        async def extract_for_module(self, *, course_run_slug: str, module_slug: str, triggered_by_user_id: int | None = None):
             repo = client.app.state.course_repo
             run = await repo.get_run_by_slug(course_run_slug)
             return [

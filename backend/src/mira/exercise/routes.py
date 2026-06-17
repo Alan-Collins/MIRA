@@ -520,6 +520,10 @@ class StudentExerciseListItem(BaseModel):
     manager_archived: bool = False
     student_archived: bool = False
     debrief: DebriefSummaryResponse | None = None
+    # Module the exercise belongs to, for grouping the student list. None for
+    # custom (mentor-created) exercises, which carry no module_id.
+    module_title: str | None = None
+    module_position: int | None = None
 
 
 class StudentListResponse(BaseModel):
@@ -560,16 +564,25 @@ async def get_student_list(
 ) -> StudentListResponse:
     exercise_repo = _exercise_repo(request)
     state_repo = _user_state_repo(request)
+    course_repo = _course_repo(request)
     # `at` is a manager-only preview; students must not see scheduled exercises early.
     now = _parse_at(at if user.role == "manager" else None)
     visibility_records = await exercise_repo.list_visibility_by_kind(
         kind, now=now, user_id=user.id
     )
 
+    # Resolve module title/position once per distinct module for list grouping.
+    module_meta: dict[int, tuple[str, int]] = {}
+    for module_id in {r.exercise.module_id for r in visibility_records if r.exercise.module_id}:
+        module = await course_repo.get_module(module_id)
+        if module is not None:
+            module_meta[module_id] = (module.title, module.position)
+
     active: list[StudentExerciseListItem] = []
     archived: list[StudentExerciseListItem] = []
     for record in visibility_records:
         ex = record.exercise
+        meta = module_meta.get(ex.module_id) if ex.module_id else None
         state_rows = await state_repo.list_states_for_exercise(user.id, ex.id)
         parent = next((r for r in state_rows if r.topic_uid == ""), None)
         student_archived = parent is not None and parent.archived_at is not None
@@ -604,6 +617,8 @@ async def get_student_list(
                 manager_archived=manager_archived,
                 student_archived=student_archived,
                 debrief=await _debrief_summary_for(request, ex, user.id),
+                module_title=meta[0] if meta else None,
+                module_position=meta[1] if meta else None,
             )
         )
 

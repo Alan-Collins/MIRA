@@ -648,7 +648,7 @@ async def trigger_objective_extraction(
     run_slug: str,
     module_id: int,
     request: Request,
-    _user: User = Depends(require_role("manager")),
+    user: User = Depends(require_role("manager")),
 ) -> list[dict[str, Any]]:
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
@@ -659,6 +659,7 @@ async def trigger_objective_extraction(
         candidates = await _objective_extraction_service(request).extract_for_module(
             course_run_slug=run.slug,
             module_slug=module.slug,
+            triggered_by_user_id=user.id,
         )
     except ObjectiveExtractionAlreadyRunning as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

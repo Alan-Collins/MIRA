@@ -2748,6 +2748,12 @@ export function CourseConfigView() {
                   placeholder="ISO 8601"
                 />
               </label>
+              <p className="slug-preview">
+                These dates apply to every exercise in this module: exercises become available
+                after the start date and are archived after the end date. An exercise that sets
+                its own availability dates overrides the module window. Module dates do not affect
+                assignment release or due dates.
+              </p>
               <div className="modal-actions">
                 <button type="button" className="btn-secondary" onClick={() => setShowAddModuleModal(false)}>Cancel</button>
                 <button type="submit" className="btn-primary">Create module</button>

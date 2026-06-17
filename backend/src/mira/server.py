@@ -39,6 +39,7 @@ from .manager.analytics_service import ManagerAnalyticsService
 from .manager.calibration_routes import router as manager_calibration_router
 from .learning.calibration_service import CalibrationService
 from .storage.calibration_repository import CalibrationLabelRepository
+from .manager.banner_routes import router as banner_router
 from .manager.config_routes import router as manager_config_router
 from .manager.issue_routes import router as manager_issue_router
 from .manager.profile_service import ManagerProfileService
@@ -110,6 +111,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         llm=llm,
         manager_analytics_repo=manager_analytics_repo,
         prompt_loader=PromptLoader(settings.prompts_dir),
+        user_repo=user_repo,
     )
     objective_extraction_service = ObjectiveExtractionService(
         llm=llm,
@@ -292,6 +294,7 @@ def create_app() -> FastAPI:
     app.include_router(export_router)
     app.include_router(ws_router)
     app.include_router(manager_config_router)
+    app.include_router(banner_router)
     app.include_router(manager_stats_router)
     app.include_router(manager_user_router)
     app.include_router(manager_analytics_router)

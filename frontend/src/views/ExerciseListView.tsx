@@ -6,6 +6,7 @@ import { navigate } from '../lib/navigate';
 import { HelpButton } from '../components/HelpButton';
 import { DebriefModal } from '../components/DebriefModal';
 import { loadDebrief, type Debrief } from '../lib/debrief';
+import { type ExerciseGroup, groupExercisesByModule } from '../lib/exerciseGrouping';
 import '../styles/exercise-list.css';
 
 type Exercise = {
@@ -47,6 +48,8 @@ type ListItem = {
   manager_archived: boolean;
   student_archived: boolean;
   debrief?: DebriefSummary | null;
+  module_title?: string | null;
+  module_position?: number | null;
 };
 
 type StudentListResponse = {
@@ -70,8 +73,16 @@ function StateBadge({ state }: { state: ProgressState }) {
   return <span className={`badge badge--${state.replace('_', '-')}`}>{STATE_LABELS[state]}</span>;
 }
 
-function archivedCollapsedKey(kind: string): string {
-  return `mira:archived-section-collapsed:${kind}`;
+function collapseStorageKey(kind: string): string {
+  return `mira:exlist-collapsed:${kind}`;
+}
+
+function loadCollapsed(kind: string): Record<string, boolean> {
+  try {
+    return JSON.parse(localStorage.getItem(collapseStorageKey(kind)) || '{}');
+  } catch {
+    return {};
+  }
 }
 
 function debriefSeenKey(exerciseId: number): string {
@@ -119,8 +130,27 @@ export function ExerciseListView({ kind }: Props) {
   const [debriefTarget, setDebriefTarget] = useState<ListItem | null>(null);
   const [debriefData, setDebriefData] = useState<Debrief | null>(null);
   const [debriefMessage, setDebriefMessage] = useState<string | null>(null);
-  const [archivedCollapsed, setArchivedCollapsed] = useState<boolean>(
-    () => localStorage.getItem(archivedCollapsedKey(kind)) !== 'false',
+  // Collapse state for the Active/Archived areas and their module rows, persisted
+  // as one JSON map per kind. Defaults: Active expanded, Archived collapsed,
+  // module rows expanded.
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => loadCollapsed(kind));
+
+  const isCollapsed = useCallback(
+    (subKey: string, defaultCollapsed: boolean): boolean =>
+      subKey in collapsed ? collapsed[subKey] : defaultCollapsed,
+    [collapsed],
+  );
+
+  const toggleCollapsed = useCallback(
+    (subKey: string, defaultCollapsed: boolean) => {
+      setCollapsed((prev) => {
+        const current = subKey in prev ? prev[subKey] : defaultCollapsed;
+        const next = { ...prev, [subKey]: !current };
+        localStorage.setItem(collapseStorageKey(kind), JSON.stringify(next));
+        return next;
+      });
+    },
+    [kind],
   );
 
   const refresh = useCallback(async () => {
@@ -395,20 +425,101 @@ export function ExerciseListView({ kind }: Props) {
     void postAction(`/exercises/${item.exercise.id}/student-unarchive`);
   }
 
-  function toggleArchivedCollapsed() {
-    setArchivedCollapsed((prev) => {
-      const next = !prev;
-      localStorage.setItem(archivedCollapsedKey(kind), String(next));
-      return next;
-    });
-  }
-
   const label = kind === 'ta_office_hours' ? 'TA Office Hours'
     : kind === 'broken_code' ? 'Broken Code'
     : 'Pair Coding';
   const activeItems = data?.active ?? [];
   const archivedItems = data?.archived ?? [];
   const reportTopics = reportTarget ? reportTopicsForExercise(reportTarget.exercise) : [];
+
+  function renderCard(item: ListItem, archived: boolean) {
+    const title = displayTitle(item);
+    const menuItems = menuItemsFor(item, archived);
+    return (
+      <div
+        key={item.exercise.id}
+        className={`card card--${archived ? 'archived' : 'active'}${item.pinned ? ' card--pinned' : ''}`}
+        role="button"
+        onClick={() => openItem(item)}
+      >
+        <div className="card__title-row">
+          <h3>{title}</h3>
+          <StateBadge state={item.state} />
+          {archived && <span className="badge badge--archived">Archived</span>}
+          {archived && item.manager_archived && (
+            <span className="exercise-badge--course-archived">Course archived</span>
+          )}
+          {!archived && hasUnseenDebrief(item) && (
+            <button
+              type="button"
+              className="exercise-badge--debrief"
+              onClick={(e) => {
+                e.stopPropagation();
+                void openDebrief(item);
+              }}
+            >
+              Review suggested
+            </button>
+          )}
+          {item.exercise.created_by_user_id && (
+            <span className="exercise-badge--custom">✦ Custom</span>
+          )}
+          {kind === 'pair_coding' && item.exercise.mode === 'driver' && (
+            <span className="exercise-badge--mode">you code</span>
+          )}
+          {kind === 'pair_coding' && item.exercise.mode === 'navigator' && (
+            <span className="exercise-badge--mode">you guide</span>
+          )}
+          <CardMenu items={menuItems} ariaLabel={`Open menu for ${title}`} />
+        </div>
+      </div>
+    );
+  }
+
+  function renderModuleGroup(area: 'active' | 'archived', group: ExerciseGroup<ListItem>) {
+    const subKey = `${area}:${group.key}`;
+    const groupCollapsed = isCollapsed(subKey, false);
+    return (
+      <div className="exercise-list-view__module" key={group.key}>
+        <button
+          type="button"
+          className="exercise-list-view__module-toggle"
+          onClick={() => toggleCollapsed(subKey, false)}
+          aria-expanded={!groupCollapsed}
+        >
+          <span aria-hidden="true">{groupCollapsed ? '▸' : '▾'}</span>
+          {group.title} ({group.items.length})
+        </button>
+        {!groupCollapsed && (
+          <div className="card-grid">
+            {group.items.map((item) => renderCard(item, area === 'archived'))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderArea(area: 'active' | 'archived', items: ListItem[], defaultCollapsed: boolean) {
+    if (items.length === 0) return null;
+    const areaCollapsed = isCollapsed(area, defaultCollapsed);
+    const groups = groupExercisesByModule(items);
+    return (
+      <section className="exercise-list-view__section" aria-label={`${area} exercises`}>
+        <div className="exercise-list-view__section-divider">
+          <button
+            type="button"
+            className="exercise-list-view__section-toggle"
+            onClick={() => toggleCollapsed(area, defaultCollapsed)}
+            aria-expanded={!areaCollapsed}
+          >
+            <span aria-hidden="true">{areaCollapsed ? '▸' : '▾'}</span>
+            {area === 'active' ? 'Active' : 'Archived'} ({items.length})
+          </button>
+        </div>
+        {!areaCollapsed && groups.map((group) => renderModuleGroup(area, group))}
+      </section>
+    );
+  }
 
   return (
     <div className="exercise-list-view">
@@ -428,92 +539,8 @@ export function ExerciseListView({ kind }: Props) {
         {data !== null && activeItems.length === 0 && archivedItems.length === 0 && (
           <p className="text-muted">No exercises are currently active.</p>
         )}
-        {activeItems.length > 0 && (
-          <div className="card-grid">
-            {activeItems.map((item) => {
-              const title = displayTitle(item);
-              const menuItems = menuItemsFor(item, false);
-              return (
-                <div
-                  key={item.exercise.id}
-                  className={`card card--active${item.pinned ? ' card--pinned' : ''}`}
-                  role="button"
-                  onClick={() => openItem(item)}
-                >
-                  <div className="card__title-row">
-                    <h3>{title}</h3>
-                    <StateBadge state={item.state} />
-                    {hasUnseenDebrief(item) && (
-                      <button
-                        type="button"
-                        className="exercise-badge--debrief"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void openDebrief(item);
-                        }}
-                      >
-                        Review suggested
-                      </button>
-                    )}
-                    {item.exercise.created_by_user_id && (
-                      <span className="exercise-badge--custom">✦ Custom</span>
-                    )}
-                    {kind === 'pair_coding' && item.exercise.mode === 'driver' && (
-                      <span className="exercise-badge--mode">you code</span>
-                    )}
-                    {kind === 'pair_coding' && item.exercise.mode === 'navigator' && (
-                      <span className="exercise-badge--mode">you guide</span>
-                    )}
-                    <CardMenu items={menuItems} ariaLabel={`Open menu for ${title}`} />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {archivedItems.length > 0 && (
-          <section className="exercise-list-view__section" aria-label="Archived exercises">
-            <div className="exercise-list-view__section-divider">
-              <button
-                type="button"
-                className="exercise-list-view__section-toggle"
-                onClick={toggleArchivedCollapsed}
-                aria-expanded={!archivedCollapsed}
-                aria-controls="archived-section-grid"
-              >
-                <span aria-hidden="true">{archivedCollapsed ? '▸' : '▾'}</span>
-                Archived ({archivedItems.length})
-              </button>
-            </div>
-            {!archivedCollapsed && (
-              <div className="card-grid" id="archived-section-grid">
-                {archivedItems.map((item) => {
-                  const title = displayTitle(item);
-                  const menuItems = menuItemsFor(item, true);
-                  return (
-                    <div
-                      key={item.exercise.id}
-                      className={`card card--archived${item.pinned ? ' card--pinned' : ''}`}
-                      role="button"
-                      onClick={() => openItem(item)}
-                    >
-                      <div className="card__title-row">
-                        <h3>{title}</h3>
-                        <StateBadge state={item.state} />
-                        <span className="badge badge--archived">Archived</span>
-                        {item.manager_archived && (
-                          <span className="exercise-badge--course-archived">Course archived</span>
-                        )}
-                        <CardMenu items={menuItems} ariaLabel={`Open menu for ${title}`} />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        )}
+        {renderArea('active', activeItems, false)}
+        {renderArea('archived', archivedItems, true)}
       </main>
 
       {archiveConfirm && (

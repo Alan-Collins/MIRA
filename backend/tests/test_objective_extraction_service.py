@@ -158,6 +158,29 @@ async def test_extraction_passes_output_config_writes_audit_and_candidates(
     assert candidates[0].audit_log_id == logs[0].id
 
 
+async def test_extraction_attributes_spend_to_triggering_manager(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    await _seed_module(course_repo)
+    llm = FakeLLM(_valid_response())
+    service = ObjectiveExtractionService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        model="claude-test",
+    )
+
+    await service.extract_for_module(
+        course_run_slug="cs1-spring",
+        module_slug="week-03",
+        triggered_by_user_id=7,
+    )
+
+    assert llm.calls[0]["kwargs"]["user_id"] == 7
+
+
 async def test_duplicate_module_extraction_is_rejected_while_running(
     course_repo: CourseRepository,
     audit_repo: PipelineAuditRepository,

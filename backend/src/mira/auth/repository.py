@@ -110,6 +110,19 @@ class UserRepository:
             return None
         return user
 
+    async def get_sole_manager_id(self) -> int | None:
+        """Return the lowest-id manager's numeric users.id, or None if none exist.
+
+        Single-manager assumption (see TODO(multi-manager) in manager/stats_routes.py):
+        background pipelines without a triggering manager attribute their LLM spend
+        to this account so it counts as manager cost, not student cost.
+        """
+        async with self._conn.execute(
+            "SELECT id FROM users WHERE role = 'manager' ORDER BY id LIMIT 1"
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row is not None else None
+
     async def list_users(self) -> list[User]:
         async with self._conn.execute(
             "SELECT id, username, role, preferred_name FROM users ORDER BY id"

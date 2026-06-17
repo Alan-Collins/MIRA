@@ -131,6 +131,45 @@ def test_student_list_requires_auth(client: TestClient):
     assert resp.status_code == 401
 
 
+def test_student_list_includes_module_metadata(client: TestClient):
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    ex_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Module Ex",
+            "status": "available",
+            "course_run_id": refs["course"]["id"],
+            "module_id": refs["module"]["id"],
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    user = _user_token(client)
+
+    data = client.get(
+        "/exercises/student-list?kind=pair_coding",
+        headers={"Authorization": f"Bearer {user}"},
+    ).json()
+    item = next(i for i in data["active"] if i["exercise"]["id"] == ex_id)
+    assert item["module_title"] == "Lists"
+    assert item["module_position"] == 1
+
+
+def test_student_list_custom_exercise_has_no_module(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _make_pair(client, mgr, title="Plain Pair")  # no module_id
+    user = _user_token(client)
+
+    data = client.get(
+        "/exercises/student-list?kind=pair_coding",
+        headers={"Authorization": f"Bearer {user}"},
+    ).json()
+    item = next(i for i in data["active"] if i["exercise"]["id"] == ex_id)
+    assert item["module_title"] is None
+    assert item["module_position"] is None
+
+
 def test_student_list_visible_exercise_appears_as_active_not_started(client: TestClient):
     mgr = _manager_token(client)
     ex_id = _make_pair(client, mgr, title="Ex1")

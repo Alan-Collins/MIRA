@@ -303,12 +303,12 @@ class ExerciseRepository:
     ) -> list[Exercise]:
         """Return exercises currently visible through scheduled availability."""
         exercises = await self._list_for_availability(kind, user_id=user_id)
+        module_dates = await self._module_date_map(exercises)
         return [
             exercise for exercise in exercises
             if is_window_visible(
                 status=exercise.status,
-                available_from=exercise.available_from,
-                available_until=exercise.available_until,
+                **self._effective_window(exercise, module_dates),
                 archived_at=exercise.archived_at,
                 now=now,
             )[0]
@@ -322,13 +322,13 @@ class ExerciseRepository:
         user_id: str | None = None,
     ) -> list[ExerciseVisibilityRecord]:
         exercises = await self._list_for_availability(kind, user_id=user_id)
+        module_dates = await self._module_date_map(exercises)
         return [
             ExerciseVisibilityRecord(
                 exercise=exercise,
                 visible=(visible := is_window_visible(
                     status=exercise.status,
-                    available_from=exercise.available_from,
-                    available_until=exercise.available_until,
+                    **self._effective_window(exercise, module_dates),
                     archived_at=exercise.archived_at,
                     now=now,
                 ))[0],
@@ -336,6 +336,37 @@ class ExerciseRepository:
             )
             for exercise in exercises
         ]
+
+    @staticmethod
+    def _effective_window(
+        exercise: Exercise, module_dates: dict[int, tuple[str | None, str | None]]
+    ) -> dict[str, str | None]:
+        """Availability window for an exercise, falling back to its module's dates.
+
+        Per-exercise ``available_from``/``available_until`` always win; the module
+        window applies only where the exercise leaves a bound unset. Assignment
+        dates are unrelated and untouched.
+        """
+        module_start, module_end = module_dates.get(exercise.module_id, (None, None))
+        return {
+            "available_from": exercise.available_from or module_start,
+            "available_until": exercise.available_until or module_end,
+        }
+
+    async def _module_date_map(
+        self, exercises: list[Exercise]
+    ) -> dict[int, tuple[str | None, str | None]]:
+        """Map module_id -> (starts_at, ends_at) for the exercises' modules."""
+        module_ids = {ex.module_id for ex in exercises if ex.module_id is not None}
+        if not module_ids:
+            return {}
+        placeholders = ", ".join("?" for _ in module_ids)
+        async with self._conn.execute(
+            f"SELECT id, starts_at, ends_at FROM course_modules WHERE id IN ({placeholders})",
+            tuple(module_ids),
+        ) as cur:
+            rows = await cur.fetchall()
+        return {row[0]: (row[1], row[2]) for row in rows}
 
     async def _list_for_availability(
         self,

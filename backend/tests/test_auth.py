@@ -106,6 +106,14 @@ async def test_user_repo_list_users(user_repo: UserRepository):
     assert "charlie" in usernames
 
 
+async def test_get_sole_manager_id_returns_lowest_manager(user_repo: UserRepository):
+    # The seeded admin (role manager) is the lowest-id manager.
+    admin = await user_repo.get_by_username("admin")
+    assert admin is not None
+    await user_repo.create_user("second_mgr", "securepass12345", "manager")
+    assert await user_repo.get_sole_manager_id() == admin.id
+
+
 async def test_user_repo_update_role(user_repo: UserRepository):
     user = await user_repo.create_user("dave", "securepass12345", "user")
     await user_repo.update_role(user.id, "manager")

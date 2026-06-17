@@ -21,6 +21,14 @@ type UserStat = {
   estimated_spend_usd: number;
   cache_hit_rate: number;
 };
+type ManagerActivityStat = {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+  effective_input_tokens: number;
+  estimated_spend_usd: number;
+};
 type ModelTokenStat = {
   model: string;
   input_tokens: number;
@@ -330,6 +338,7 @@ function renderEvidenceAnchor(label: string, href: string | null) {
 export function ReportingView() {
   const [byKind, setByKind] = useState<KindStat[]>([]);
   const [byUser, setByUser] = useState<UserStat[]>([]);
+  const [managerActivities, setManagerActivities] = useState<ManagerActivityStat | null>(null);
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -378,6 +387,7 @@ export function ReportingView() {
       .then(([summary, usersData, customData, hourlyData, overviewData, concernsData, breakdownData]) => {
         setByKind(summary.by_kind ?? []);
         setByUser(summary.by_user ?? []);
+        setManagerActivities(summary.manager_activities ?? null);
         setUsers(usersData);
         setCustomExercises(Array.isArray(customData) ? customData : []);
         setHourlyActive(Array.isArray(hourlyData) ? hourlyData : []);
@@ -1112,6 +1122,20 @@ function usernameFor(userId: string): string {
 
         <section className="reporting-section">
           <h2>Usage by User</h2>
+          {managerActivities && (
+            <p className="text-muted">
+              Manager activities (objective extraction, instructor assistant, analytics
+              pipeline, and viewing as a student) are excluded from the student rows below:{' '}
+              <strong>
+                {managerActivities.estimated_spend_usd.toLocaleString('en-US', {
+                  style: 'currency',
+                  currency: 'USD',
+                })}
+              </strong>{' '}
+              ({managerActivities.input_tokens.toLocaleString()} input /{' '}
+              {managerActivities.output_tokens.toLocaleString()} output tokens).
+            </p>
+          )}
           <div className="reporting-toolbar">
             <label htmlFor="top-n-select">Show</label>
             <select

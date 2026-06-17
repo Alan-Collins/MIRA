@@ -39,6 +39,9 @@ const HIDDEN_KEYS = new Set([
   'objective_extraction_model',
   'material_indexing_model',
   'mentor_tool_use_cap',
+  // Managed by the dedicated Student Banner section below.
+  'student_banner_text',
+  'student_banner_updated_at',
 ]);
 
 function authHeaders(): Record<string, string> {
@@ -55,6 +58,9 @@ export function SystemConfigView() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveOk, setSaveOk] = useState(false);
   const [roleError, setRoleError] = useState<string | null>(null);
+  const [bannerDraft, setBannerDraft] = useState('');
+  const [bannerSaving, setBannerSaving] = useState(false);
+  const [bannerStatus, setBannerStatus] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -64,6 +70,7 @@ export function SystemConfigView() {
       .then(([cfgResp, usersResp]) => {
         setConfig(cfgResp.config ?? {});
         setDraft(cfgResp.config ?? {});
+        setBannerDraft(cfgResp.config?.student_banner_text ?? '');
         setUsers(usersResp);
         setLoading(false);
       })
@@ -96,6 +103,25 @@ export function SystemConfigView() {
     setDraft(data.config ?? {});
     setSaveOk(true);
     setSaving(false);
+  }
+
+  async function handleBannerSave() {
+    setBannerSaving(true);
+    setBannerStatus(null);
+    const resp = await fetch('/manager/banner', {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ text: bannerDraft }),
+    });
+    if (!resp.ok) {
+      setBannerStatus(`Save failed (${resp.status})`);
+      setBannerSaving(false);
+      return;
+    }
+    const data = await resp.json();
+    setBannerDraft(data.text ?? '');
+    setBannerStatus(data.text ? 'Banner published to students.' : 'Banner cleared.');
+    setBannerSaving(false);
   }
 
   async function handleRoleChange(user: UserRecord, newRole: string) {
@@ -167,6 +193,31 @@ export function SystemConfigView() {
             {saveOk && <p className="alert alert--success">Saved.</p>}
             <button className="btn-primary" onClick={handleSave} disabled={saving}>
               {saving ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </section>
+
+        <section className="config-section">
+          <h2>Student Banner</h2>
+          <p className="text-muted">
+            Shown as a warning banner on every student's home page until they dismiss it.
+            Editing the text re-shows it for all students, even those who dismissed a previous
+            version. Leave blank and save to remove the banner.
+          </p>
+          <div className="config-field">
+            <label htmlFor="student-banner">Banner text</label>
+            <textarea
+              id="student-banner"
+              rows={3}
+              value={bannerDraft}
+              onChange={(e) => setBannerDraft(e.target.value)}
+              placeholder="e.g. Scheduled maintenance Friday 5–6pm ET."
+            />
+          </div>
+          <div className="config-actions">
+            {bannerStatus && <p className="alert alert--info">{bannerStatus}</p>}
+            <button className="btn-primary" onClick={handleBannerSave} disabled={bannerSaving}>
+              {bannerSaving ? 'Saving…' : 'Save banner'}
             </button>
           </div>
         </section>

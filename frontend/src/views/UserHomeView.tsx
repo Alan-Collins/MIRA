@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { authedFetch, logout } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { ManagerBanner } from '../components/ManagerBanner';
+import { StudentBanner } from '../components/StudentBanner';
 
 const IMPERSONATING_KEY = 'mira:impersonating';
 
@@ -37,6 +38,7 @@ export function UserHomeView() {
   return (
     <div className="user-home-view">
       <ManagerBanner />
+      <StudentBanner />
       {impersonating && (
         <div className="impersonation-banner">
           <span>Impersonation mode — you are viewing as a student user.</span>

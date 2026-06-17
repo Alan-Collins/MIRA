@@ -196,10 +196,12 @@ class ManagerProfileService:
         llm: AnthropicClient,
         manager_analytics_repo: ManagerAnalyticsRepository,
         prompt_loader: PromptLoader,
+        user_repo: Any | None = None,
     ) -> None:
         self._llm = llm
         self._manager_analytics_repo = manager_analytics_repo
         self._prompts = prompt_loader
+        self._user_repo = user_repo
 
     async def update_student_profile(
         self,
@@ -230,13 +232,21 @@ class ManagerProfileService:
                 new_insight=json.dumps(self._insight_payload(insight), indent=2),
                 concern_summary=json.dumps([self._concern_payload(item) for item in concerns], indent=2),
             )
+            # This is a manager-analytics pipeline: attribute its spend to the
+            # manager, not the student it describes. Falls back to None (unattributed)
+            # rather than charging the student when no manager is resolvable.
+            manager_user_id = (
+                await self._user_repo.get_sole_manager_id()
+                if self._user_repo is not None
+                else None
+            )
             raw = await self._llm.complete(
                 system=rendered,
                 messages=[{"role": "user", "content": _USER_TURN}],
                 output_config=MANAGER_STUDENT_PROFILE_OUTPUT_CONFIG,
                 max_tokens=_MAX_TOKENS,
                 label=f"manager_profile:{insight.session_kind}",
-                user_id=user_id,
+                user_id=manager_user_id,
             )
             profile = json.loads(raw.strip())
         except Exception:

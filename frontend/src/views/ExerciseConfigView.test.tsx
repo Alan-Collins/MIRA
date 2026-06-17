@@ -64,18 +64,28 @@ const EXERCISES = [
 ];
 
 const COURSE_RUN = { id: 10, slug: 'intro-python-spring-2027', title: 'Intro Python Spring 2027' };
+const TUPLE_OBJECTIVE = {
+  id: 30,
+  course_run_id: 10,
+  module_id: 20,
+  slug: 'tuple-mutability',
+  label: 'Tuple mutability',
+  description: null,
+  success_criteria: 'Student predicts TypeError.',
+};
 const COURSE_DETAIL = {
   run: COURSE_RUN,
   modules: [{ id: 20, course_run_id: 10, slug: 'tuples', title: 'Tuples' }],
+  objectives: [TUPLE_OBJECTIVE],
+};
+// The exercise form's objective picker is sourced from the coverage endpoint.
+const COVERAGE = {
   objectives: [
     {
-      id: 30,
-      course_run_id: 10,
-      module_id: 20,
-      slug: 'tuple-mutability',
-      label: 'Tuple mutability',
-      description: null,
-      success_criteria: 'Student predicts TypeError.',
+      objective: TUPLE_OBJECTIVE,
+      covered: false,
+      practice_excluded: false,
+      status: 'needs_attention',
     },
   ],
 };
@@ -143,14 +153,13 @@ describe('ExerciseConfigView — create form', () => {
     expect(screen.getByRole('button', { name: /add topic/i })).toBeInTheDocument();
   });
 
-  it('TA topics form starts with one question and expected component', async () => {
+  it('TA topics form starts with one question field and an Add Topic button', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse([]));
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     expect(screen.getAllByPlaceholderText(/ask the TA/i)).toHaveLength(1);
-    expect(screen.getAllByPlaceholderText(/required point/i)).toHaveLength(1);
     expect(screen.getByRole('button', { name: /add topic/i })).toBeInTheDocument();
   });
 
@@ -197,6 +206,7 @@ describe('ExerciseConfigView — create form', () => {
       if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
       if (url === '/courses') return makeResponse([COURSE_RUN]);
       if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
       if (url === '/exercises' && opts?.method === 'POST') {
         return makeResponse({ ...EXERCISES[0], id: 3, title: 'New One' }, true, 201);
       }
@@ -207,8 +217,10 @@ describe('ExerciseConfigView — create form', () => {
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.type(screen.getByLabelText(/title/i), 'New One');
     await user.type(screen.getByPlaceholderText(/ask the TA/i), 'Why are tuples immutable?');
-    await user.selectOptions(screen.getAllByLabelText(/^objective$/i)[0], 'tuple-mutability');
-    await user.type(screen.getByPlaceholderText(/required point/i), 'Tuple item assignment raises TypeError.');
+    // Expand the module group, then select the objective and fill its expected answer.
+    await user.click(await screen.findByRole('button', { name: /tuples \(1\)/i }));
+    await user.click(screen.getByRole('checkbox', { name: /tuple mutability/i }));
+    await user.type(screen.getByLabelText(/expected answer/i), 'Tuple item assignment raises TypeError.');
     await user.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
@@ -275,16 +287,18 @@ describe('ExerciseConfigView — create form', () => {
       if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
       if (url === '/courses') return makeResponse([COURSE_RUN]);
       if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
       return makeResponse([]);
     });
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
-    await waitFor(() => screen.getByText(/tuple mutability/i));
+    await waitFor(() => screen.getByRole('button', { name: /tuples \(1\)/i }));
     await user.type(screen.getByLabelText(/title/i), 'Tuple Drill');
     await user.type(screen.getByPlaceholderText(/ask the TA/i), 'Why are tuples immutable?');
-    await user.selectOptions(screen.getAllByLabelText(/^objective$/i)[0], 'tuple-mutability');
-    const component = screen.getByPlaceholderText(/required point/i);
+    await user.click(screen.getByRole('button', { name: /tuples \(1\)/i }));
+    await user.click(screen.getByRole('checkbox', { name: /tuple mutability/i }));
+    const component = screen.getByLabelText(/expected answer/i);
     fireEvent.change(component, {
       target: { value: 'Student predicts tuple item assignment raises TypeError.' },
     });
@@ -315,6 +329,7 @@ describe('ExerciseConfigView — create form', () => {
       if (url === '/exercises?kind=pair_coding') return makeResponse([]);
       if (url === '/courses') return makeResponse([COURSE_RUN]);
       if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
       return makeResponse([]);
     });
     await renderView();
@@ -322,10 +337,10 @@ describe('ExerciseConfigView — create form', () => {
     await user.click(screen.getByRole('button', { name: /pair coding/i }));
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
-    await waitFor(() => screen.getByText(/tuple mutability/i));
-    // Enable the objective so its success-criteria textarea appears.
+    // Expand the module group, then enable the objective so its textarea appears.
+    await user.click(await screen.findByRole('button', { name: /tuples \(1\)/i }));
     await user.click(screen.getByRole('checkbox', { name: /tuple mutability/i }));
-    const textarea = screen.getByLabelText(/success criteria for tuple mutability/i);
+    const textarea = screen.getByLabelText(/success criteria/i);
 
     // A trailing space must survive each keystroke (previously stripped on round-trip).
     await user.clear(textarea);
@@ -352,6 +367,7 @@ describe('ExerciseConfigView — create form', () => {
       if (url === '/exercises?kind=pair_coding') return makeResponse([]);
       if (url === '/courses') return makeResponse([COURSE_RUN]);
       if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
       return makeResponse([]);
     });
     await renderView();
@@ -359,9 +375,9 @@ describe('ExerciseConfigView — create form', () => {
     await user.click(screen.getByRole('button', { name: /pair coding/i }));
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
-    await waitFor(() => screen.getByText(/tuple mutability/i));
+    await user.click(await screen.findByRole('button', { name: /tuples \(1\)/i }));
     await user.click(screen.getByRole('checkbox', { name: /tuple mutability/i }));
-    const textarea = screen.getByLabelText(/success criteria for tuple mutability/i);
+    const textarea = screen.getByLabelText(/success criteria/i);
     fireEvent.change(textarea, { target: { value: '  Predicts TypeError  \n\n  Explains immutability ' } });
     await user.type(screen.getByLabelText(/title/i), 'Tuple Drill');
     await user.click(screen.getByRole('button', { name: /save/i }));

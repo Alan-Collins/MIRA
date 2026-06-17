@@ -71,9 +71,21 @@ class ModelTokenStat(BaseModel):
     cache_creation_tokens: int
 
 
+class ManagerActivityStat(BaseModel):
+    """Aggregated LLM spend attributed to manager accounts (objective extraction,
+    instructor assistant, manager-analytics pipeline, impersonated sessions)."""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
+    effective_input_tokens: int = 0
+    estimated_spend_usd: float = 0.0
+
+
 class SummaryResponse(BaseModel):
     by_kind: list[KindStat]
     by_user: list[UserStat]
+    manager_activities: ManagerActivityStat = ManagerActivityStat()
 
 
 class HourlyStat(BaseModel):
@@ -178,13 +190,17 @@ async def get_summary(
 
     # sessions.user_id is now the numeric users.id (A1), matching llm_usage; map
     # it back to the username for display (decision 1 keeps usernames in payloads).
-    async with conn.execute("SELECT id, username FROM users") as cur:
+    async with conn.execute("SELECT id, username, role FROM users") as cur:
         user_lookup_rows = await cur.fetchall()
-    username_by_id: dict[int, str] = {uid: username for uid, username in user_lookup_rows}
+    username_by_id: dict[int, str] = {uid: username for uid, username, _ in user_lookup_rows}
+    manager_ids: set[int] = {uid for uid, _, role in user_lookup_rows if role == "manager"}
 
     by_user: list[UserStat] = []
     for r in user_rows:
         session_key, total_sessions, total_messages, last_active = r
+        # Manager accounts are reported under manager_activities, never as students.
+        if session_key in manager_ids:
+            continue
         bucket = usage_by_user_id.get(session_key)
 
         input_tokens = bucket["input"] if bucket else 0
@@ -217,12 +233,37 @@ async def get_summary(
             )
         )
 
+    # Roll all manager-account usage (pipelines + impersonated sessions) into one
+    # bucket so it is visible but kept out of per-student totals.
+    mgr = {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0, "spend": 0.0}
+    for uid_int, agg in usage_by_user_id.items():
+        if uid_int not in manager_ids:
+            continue
+        mgr["input"] += agg["input"]
+        mgr["output"] += agg["output"]
+        mgr["cache_read"] += agg["cache_read"]
+        mgr["cache_creation"] += agg["cache_creation"]
+        mgr["spend"] += agg["spend"]
+    manager_effective_input = (
+        mgr["input"]
+        + int(round(mgr["cache_read"] * cache_read_w))
+        + int(round(mgr["cache_creation"] * cache_creation_w))
+    )
+
     return SummaryResponse(
         by_kind=[
             KindStat(kind=r[0], session_count=r[1], message_count=r[2])
             for r in kind_rows
         ],
         by_user=by_user,
+        manager_activities=ManagerActivityStat(
+            input_tokens=mgr["input"],
+            output_tokens=mgr["output"],
+            cache_read_tokens=mgr["cache_read"],
+            cache_creation_tokens=mgr["cache_creation"],
+            effective_input_tokens=manager_effective_input,
+            estimated_spend_usd=mgr["spend"],
+        ),
     )
 
 

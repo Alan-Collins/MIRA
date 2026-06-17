@@ -27,6 +27,12 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "cap_cache_read_weight": "0.10",
     "cap_cache_creation_weight": "1.25",
     "tool_use_loop_cap": "20",
+    # Free-form warning banner shown on student home pages. Empty = no banner.
+    # `student_banner_updated_at` is bumped whenever the text changes and acts as
+    # the dismissal version: students dismiss a specific version client-side, and a
+    # new version re-shows the banner for everyone. See banner_routes.py.
+    "student_banner_text": "",
+    "student_banner_updated_at": "",
     # Data retention window in days for conversation-level data (sessions,
     # messages, audit logs, hidden-test runs). Empty = retention disabled: no
     # data is ever auto-purged until a real value is set. Derived per-objective

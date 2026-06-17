@@ -92,6 +92,9 @@ class FakeUserRepo:
             User(id=8, username="bob", role="user", preferred_name="Bobby"),
         ]
 
+    async def get_sole_manager_id(self) -> int | None:
+        return 1
+
 
 class FakeManagerAnalyticsService:
     async def get_overview(self) -> dict[str, Any]:
@@ -419,7 +422,9 @@ class FakeObjectiveExtractionService:
         self.candidate = candidate
         self.calls: list[dict[str, str]] = []
 
-    async def extract_for_module(self, *, course_run_slug: str, module_slug: str):
+    async def extract_for_module(
+        self, *, course_run_slug: str, module_slug: str, triggered_by_user_id: int | None = None
+    ):
         self.calls.append({"course_run_slug": course_run_slug, "module_slug": module_slug})
         return [self.candidate]
 

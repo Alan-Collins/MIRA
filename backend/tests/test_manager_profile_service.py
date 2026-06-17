@@ -26,6 +26,14 @@ class FakeLLM:
         return json.dumps(self.response)
 
 
+class FakeUserRepo:
+    def __init__(self, manager_id: int | None) -> None:
+        self.manager_id = manager_id
+
+    async def get_sole_manager_id(self) -> int | None:
+        return self.manager_id
+
+
 class FakeRepo:
     def __init__(self, insight: ManagerSessionInsight) -> None:
         self.insight = insight
@@ -153,8 +161,9 @@ async def test_manager_profile_service_passes_output_config_to_llm() -> None:
     assert repo.saved["profile_json"]["topics"][0]["current_state"] == "partial"
 
 
-async def test_manager_profile_service_propagates_numeric_user_id_to_llm() -> None:
-    """When numeric_user_id is provided, the LLM call sees user_id for capping/tracking."""
+async def test_manager_profile_service_attributes_spend_to_manager_not_student() -> None:
+    """The merge LLM call is a manager pipeline: it must be charged to the manager,
+    not the student it describes."""
     response = {
         "profile_json": {
             "student": {"user_id": "alice", "username": "alice", "preferred_name": None},
@@ -173,12 +182,17 @@ async def test_manager_profile_service_propagates_numeric_user_id_to_llm() -> No
         llm=llm,
         manager_analytics_repo=repo,
         prompt_loader=PromptLoader(PROMPTS_DIR),
+        user_repo=FakeUserRepo(manager_id=3),
     )
 
     await service.update_student_profile(user_id=99, insight=insight)
 
     assert llm.kwargs is not None
-    assert llm.kwargs.get("user_id") == 99
+    # Manager id (3), not the student id (99).
+    assert llm.kwargs.get("user_id") == 3
+    # Student id is still used for fetching/saving the student's own profile row.
+    assert repo.saved is not None
+    assert repo.saved["user_id"] == 99
 
 
 async def test_manager_profile_service_emits_session_kind_in_label() -> None:
@@ -209,7 +223,9 @@ async def test_manager_profile_service_emits_session_kind_in_label() -> None:
     assert llm.kwargs.get("label") == "manager_profile:student"
 
 
-async def test_manager_profile_service_passes_numeric_user_id_to_llm() -> None:
+async def test_manager_profile_service_leaves_spend_unattributed_without_manager() -> None:
+    """With no resolvable manager, the call is unattributed (None) rather than
+    charged to the student."""
     response = {
         "profile_json": {
             "student": {"user_id": "alice", "username": "alice", "preferred_name": None},
@@ -228,9 +244,10 @@ async def test_manager_profile_service_passes_numeric_user_id_to_llm() -> None:
         llm=llm,
         manager_analytics_repo=repo,
         prompt_loader=PromptLoader(PROMPTS_DIR),
+        user_repo=FakeUserRepo(manager_id=None),
     )
 
     await service.update_student_profile(user_id=5, insight=insight)
 
     assert llm.kwargs is not None
-    assert llm.kwargs.get("user_id") == 5
+    assert llm.kwargs.get("user_id") is None

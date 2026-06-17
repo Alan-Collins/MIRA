@@ -1,5 +1,37 @@
 # Progress
 
+## Exercise form, organization & manager controls (2026-06-17) ✅
+
+Four feature groups from manual testing feedback. Plan:
+`~/.claude/plans/i-have-been-testing-sprightly-wren.md`.
+
+Completed:
+- ✅ **Module date cascade.** `is_window_visible` now falls back to the exercise's
+  module `starts_at`/`ends_at` when the exercise leaves a bound unset; per-exercise
+  dates win, assignment dates untouched. `exercise_repository._module_date_map` +
+  `_effective_window`. Helper text added to the module modal in `CourseConfigView`.
+- ✅ **Manager cost attribution.** New `UserRepository.get_sole_manager_id()`.
+  Objective extraction threads the triggering manager id; the manager-profile/insights
+  pipeline now bills the manager (was the student). `/manager/stats/summary` excludes
+  manager-role users from `by_user` and reports a `manager_activities` aggregate,
+  surfaced in `ReportingView`.
+- ✅ **Student banner.** `system_config` keys `student_banner_text` +
+  `student_banner_updated_at`; `GET /banner` (any user) + `PUT /manager/banner`
+  (manager, bumps version on change). `StudentBanner` on the home page dismisses
+  client-side per version (`lib/banner.ts`); managed in `SystemConfigView`.
+- ✅ **Student list grouping.** `/exercises/student-list` items carry
+  `module_title`/`module_position`; `ExerciseListView` renders collapsible Active and
+  Archived areas each containing collapsible module rows (`lib/exerciseGrouping.ts`),
+  with a trailing "Custom Exercises" group. Collapse state persisted per kind.
+- ✅ **Exercise form.** Title moved to the top; shared `ObjectivePicker` (module-grouped,
+  collapsible, color-coded by coverage, excluded sub-section with un-exclude
+  confirmation) used in single mode (pair/broken) and multi mode (TA, multiple
+  expected answers per objective). Objectives sourced from `/courses/{slug}/coverage`.
+- Investigation answers (no code): completion criteria are independent of hidden tests;
+  personas see only hidden-test output, never the test code.
+
+Verification: full backend `pytest` + frontend `npm test` (820) green; `tsc` clean.
+
 ## Redirect unauthenticated users to login on app load (2026-06-16) ✅
 
 Root cause: `App.tsx` `getInitialRoute()` gated the route on token *presence* in

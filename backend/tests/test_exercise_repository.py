@@ -407,6 +407,74 @@ async def test_create_persists_scheduled_exercise_fields(repo: ExerciseRepositor
     assert fetched.hidden_tests == "assert solve() == 42"
 
 
+async def _insert_module(
+    repo: ExerciseRepository,
+    *,
+    module_id: int,
+    course_run_id: int = 1,
+    starts_at: str | None = None,
+    ends_at: str | None = None,
+) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    await repo._conn.execute(
+        "INSERT OR IGNORE INTO course_runs (id, run_uid, slug, title, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (course_run_id, f"run-{course_run_id}", f"run-{course_run_id}", "Run", now, now),
+    )
+    await repo._conn.execute(
+        "INSERT INTO course_modules"
+        " (id, module_uid, course_run_id, slug, title, position, starts_at, ends_at,"
+        "  created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            module_id, f"mod-{module_id}", course_run_id, f"mod-{module_id}",
+            f"Module {module_id}", 0, starts_at, ends_at, now, now,
+        ),
+    )
+    await repo._conn.commit()
+
+
+async def test_module_dates_gate_exercises_without_own_dates(repo: ExerciseRepository):
+    now = datetime(2026, 5, 10, 12, 0, tzinfo=timezone.utc)
+    await _insert_module(
+        repo, module_id=10,
+        starts_at="2026-05-09T00:00:00+00:00",
+        ends_at="2026-05-11T00:00:00+00:00",
+    )
+    inside = await repo.create(kind="pair_coding", title="Inside", status="available", module_id=10)
+    await _insert_module(repo, module_id=11, starts_at="2026-05-20T00:00:00+00:00")
+    before = await repo.create(kind="pair_coding", title="Before", status="available", module_id=11)
+    await _insert_module(repo, module_id=12, ends_at="2026-05-01T00:00:00+00:00")
+    after = await repo.create(kind="pair_coding", title="After", status="available", module_id=12)
+
+    by_id = {item.exercise.id: item for item in await repo.list_visibility_by_kind("pair_coding", now=now)}
+    assert by_id[inside.id].visible is True
+    assert by_id[before.id].visible is False
+    assert by_id[before.id].reason == "before_available_from"
+    assert by_id[after.id].visible is False
+    assert by_id[after.id].reason == "after_available_until"
+
+
+async def test_exercise_dates_take_priority_over_module_dates(repo: ExerciseRepository):
+    now = datetime(2026, 5, 10, 12, 0, tzinfo=timezone.utc)
+    # Module would hide it (starts in the future), but the exercise overrides with its own
+    # window that is currently open.
+    await _insert_module(repo, module_id=20, starts_at="2026-05-20T00:00:00+00:00")
+    ex = await repo.create(
+        kind="pair_coding", title="Override", status="available", module_id=20,
+        available_from="2026-05-09T00:00:00+00:00",
+    )
+    by_id = {item.exercise.id: item for item in await repo.list_visibility_by_kind("pair_coding", now=now)}
+    assert by_id[ex.id].visible is True
+
+
+async def test_no_module_no_dates_stays_visible(repo: ExerciseRepository):
+    now = datetime(2026, 5, 10, 12, 0, tzinfo=timezone.utc)
+    ex = await repo.create(kind="pair_coding", title="Plain", status="available")
+    by_id = {item.exercise.id: item for item in await repo.list_visibility_by_kind("pair_coding", now=now)}
+    assert by_id[ex.id].visible is True
+
+
 async def test_exercise_visibility_preview_returns_hidden_reasons(repo: ExerciseRepository):
     now = datetime(2026, 5, 10, 12, 0, tzinfo=timezone.utc)
     visible = await repo.create(

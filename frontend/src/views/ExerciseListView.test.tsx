@@ -214,7 +214,9 @@ describe('ExerciseListView — Archived section', () => {
     await renderView();
     await waitFor(() => screen.getByText(/archived \(1\)/i));
     await user.click(screen.getByRole('button', { name: /archived \(1\)/i }));
-    expect(localStorage.getItem('mira:archived-section-collapsed:ta_office_hours')).toBe('false');
+    expect(
+      JSON.parse(localStorage.getItem('mira:exlist-collapsed:ta_office_hours')!).archived,
+    ).toBe(false);
   });
 
   it('shows a Course archived sub-label when manager_archived is true', async () => {
@@ -222,7 +224,7 @@ describe('ExerciseListView — Archived section', () => {
       active: [],
       archived: [archivedItem(EX_2, { manager_archived: true, student_archived: false })],
     }));
-    localStorage.setItem('mira:archived-section-collapsed:ta_office_hours', 'false');
+    localStorage.setItem('mira:exlist-collapsed:ta_office_hours', JSON.stringify({ archived: false }));
     await renderView();
     await waitFor(() => screen.getByText('Bash Basics'));
     expect(screen.getByText(/course archived/i)).toBeInTheDocument();
@@ -646,7 +648,7 @@ describe('ExerciseListView — Unarchive flow', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
-    localStorage.setItem('mira:archived-section-collapsed:ta_office_hours', 'false');
+    localStorage.setItem('mira:exlist-collapsed:ta_office_hours', JSON.stringify({ archived: false }));
   });
 
   it('archived items with student_archived=true show an Unarchive menu item', async () => {
@@ -766,14 +768,15 @@ describe('ExerciseListView — custom exercises', () => {
     mockFetch.mockReturnValueOnce(makeResponse({ active: [item(customEx)], archived: [] }));
     await renderView('ta_office_hours');
     await waitFor(() => screen.getByText('Intro Python'));
-    expect(screen.getByText(/custom/i)).toBeInTheDocument();
+    // The card badge, not the "Custom Exercises" group header.
+    expect(screen.getByText('✦ Custom')).toBeInTheDocument();
   });
 
   it('does not render a custom badge on manager-created exercises', async () => {
     mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
     await renderView('ta_office_hours');
     await waitFor(() => screen.getByText('Intro Python'));
-    expect(screen.queryByText(/custom/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('✦ Custom')).not.toBeInTheDocument();
   });
 });
 

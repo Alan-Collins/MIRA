@@ -185,6 +185,54 @@ def test_summary_includes_token_counts(client: TestClient):
     assert alice["cache_creation_tokens"] == 50
 
 
+def test_summary_separates_manager_activity_from_students(client: TestClient):
+    """Manager-role usage is bucketed into manager_activities, not the student list."""
+    token = _manager_token(client)
+    ids = _seed_data(client, token)
+    student_id = ids["user_id"]
+
+    repo = client.app.state.repo
+    user_repo = client.app.state.user_repo
+    import asyncio
+
+    async def _seed_usage():
+        manager_id = await user_repo.get_sole_manager_id()
+        # Student usage.
+        await repo._conn.execute(
+            "INSERT INTO llm_usage (user_id, date, model, label, input_tokens, output_tokens,"
+            " cache_read_tokens, cache_creation_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (student_id, "2025-01-01", "claude-test", "student", 1000, 400, 0, 0),
+        )
+        # Manager pipeline usage attributed to the manager account.
+        await repo._conn.execute(
+            "INSERT INTO llm_usage (user_id, date, model, label, input_tokens, output_tokens,"
+            " cache_read_tokens, cache_creation_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (manager_id, "2025-01-01", "claude-test", "course_objective_extraction", 800, 200, 0, 0),
+        )
+        await repo._conn.commit()
+        return manager_id
+
+    loop = asyncio.new_event_loop()
+    manager_id = loop.run_until_complete(_seed_usage())
+    loop.close()
+
+    resp = client.get("/manager/stats/summary", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    data = resp.json()
+
+    # Student list excludes managers.
+    by_user_ids = {row["user_id"] for row in data["by_user"]}
+    assert ids["username"] in by_user_ids
+    assert str(manager_id) not in by_user_ids
+    assert "admin" not in by_user_ids
+
+    # Manager activity is reported separately.
+    assert "manager_activities" in data
+    assert data["manager_activities"]["input_tokens"] == 800
+    assert data["manager_activities"]["output_tokens"] == 200
+    assert data["manager_activities"]["estimated_spend_usd"] >= 0.0
+
+
 # ---------------------------------------------------------------------------
 # GET /manager/stats/hourly-active
 # ---------------------------------------------------------------------------

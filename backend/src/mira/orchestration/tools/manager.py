@@ -450,9 +450,15 @@ class ManagerToolExecutor:
                 if self._objective_extraction_service is None:
                     return "Error: objective extraction service is not available."
                 try:
+                    manager_id = (
+                        await self._user_repo.get_sole_manager_id()
+                        if self._user_repo is not None
+                        else None
+                    )
                     candidates = await self._objective_extraction_service.extract_for_module(
                         course_run_slug=str(tool_input.get("course_run_slug", "")).strip(),
                         module_slug=str(tool_input.get("module_slug", "")).strip(),
+                        triggered_by_user_id=manager_id,
                     )
                 except ObjectiveExtractionAlreadyRunning:
                     return "Error: objective extraction is already running for this module."
