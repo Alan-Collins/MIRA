@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ServerMessage } from '../lib/protocol';
@@ -512,5 +512,42 @@ describe('MentorStandaloneView — streamed replies (chat_chunk / chat_done)', (
 
     injectMessage({ type: 'chat_chunk', conv_id: 'mentor-standalone-other', sender: 'Mentor', delta: 'not ours' });
     expect(screen.queryByText('not ours')).not.toBeInTheDocument();
+  });
+});
+
+describe('MentorStandaloneView — phone layout', () => {
+  const originalMatchMedia = window.matchMedia;
+  beforeEach(() => {
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true,
+      media: '(max-width: 700px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }) as unknown as typeof window.matchMedia;
+  });
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+  });
+
+  it('renders a History|Chat toggle and shows the chat panel by default', async () => {
+    const { container } = await renderView();
+    expect(screen.getByRole('button', { name: 'History' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chat' })).toBeInTheDocument();
+    expect(container.querySelector('.mentor-standalone-body')!.classList.contains('phone-show-chat')).toBe(true);
+  });
+
+  it('shows the history sidebar when the History toggle is tapped', async () => {
+    const user = userEvent.setup();
+    const { container } = await renderView();
+    await user.click(screen.getByRole('button', { name: 'History' }));
+    expect(container.querySelector('.mentor-standalone-body')!.classList.contains('phone-show-history')).toBe(true);
+  });
+
+  it('jumps back to the chat panel when a conversation is selected from history', async () => {
+    const user = userEvent.setup();
+    const { container } = await renderView();
+    await user.click(screen.getByRole('button', { name: 'History' }));
+    act(() => { fireEvent.click(screen.getByText('Existing Chat')); });
+    expect(container.querySelector('.mentor-standalone-body')!.classList.contains('phone-show-chat')).toBe(true);
   });
 });

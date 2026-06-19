@@ -323,3 +323,35 @@ describe('BrokenCodeView — message click to code snapshot', () => {
     await waitFor(() => expect(screen.getByText('1 / 2')).toBeInTheDocument());
   });
 });
+
+describe('BrokenCodeView — phone layout', () => {
+  const originalMatchMedia = window.matchMedia;
+  beforeEach(() => {
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true,
+      media: '(max-width: 700px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }) as unknown as typeof window.matchMedia;
+  });
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+  });
+
+  it('renders a Code|Chat toggle and shows only the code panel by default', () => {
+    const { container } = renderView();
+    expect(screen.getByRole('button', { name: 'Code' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chat' })).toBeInTheDocument();
+    expect(container.querySelector('.left-col')!.classList.contains('hidden')).toBe(false);
+    // The chat lives in .right-col, hidden via inline display on phone.
+    expect((container.querySelector('.right-col') as HTMLElement).style.display).toBe('none');
+  });
+
+  it('switches to the chat panel when the Chat toggle is tapped', async () => {
+    const user = userEvent.setup();
+    const { container } = renderView();
+    await user.click(screen.getByRole('button', { name: 'Chat' }));
+    expect(container.querySelector('.left-col')!.classList.contains('hidden')).toBe(true);
+    expect((container.querySelector('.right-col') as HTMLElement).style.display).toBe('flex');
+  });
+});

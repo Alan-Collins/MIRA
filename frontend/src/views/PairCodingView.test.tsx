@@ -1061,6 +1061,42 @@ describe('PairCodingView — terminal output prepend', () => {
   });
 });
 
+describe('PairCodingView — phone layout', () => {
+  const originalMatchMedia = window.matchMedia;
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+    // jsdom has no matchMedia; install a phone-matching stub so useIsPhone is true.
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true,
+      media: '(max-width: 700px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }) as unknown as typeof window.matchMedia;
+  });
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+  });
+
+  it('renders a Code|Chat toggle and shows only the code panel by default', async () => {
+    const { container } = await renderView();
+    expect(screen.getByRole('button', { name: 'Code' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chat' })).toBeInTheDocument();
+    // Code active by default: left-col visible, chat-panel hidden.
+    expect(container.querySelector('.left-col')!.classList.contains('hidden')).toBe(false);
+    expect(container.querySelector('.chat-panel')!.classList.contains('hidden')).toBe(true);
+  });
+
+  it('switches to the chat panel when the Chat toggle is tapped', async () => {
+    const user = userEvent.setup();
+    const { container } = await renderView();
+    await user.click(screen.getByRole('button', { name: 'Chat' }));
+    expect(container.querySelector('.left-col')!.classList.contains('hidden')).toBe(true);
+    expect(container.querySelector('.chat-panel')!.classList.contains('hidden')).toBe(false);
+  });
+});
+
 describe('PairCodingView — streamed replies (chat_chunk / chat_done)', () => {
   beforeEach(() => {
     mockSend.mockClear();
