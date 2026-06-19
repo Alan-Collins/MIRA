@@ -1,5 +1,37 @@
 # Progress
 
+## Phone support for student-facing views (2026-06-19) ✅
+
+MIRA had no deliberate phone support. Two problems: the chat input box was hidden
+behind mobile browser/nav chrome, and the desktop side-by-side layouts were unusable
+at phone widths. Scope (user-confirmed): student essentials only; top segmented toggle;
+input-box fix as its own first commit.
+
+Done:
+- ✅ **Input-box fix (standalone).** `100vh` → `100dvh` (with `100vh` fallback) on the
+  `body`/`#root`/`.reporting-view` full-height containers; `viewport-fit=cover` on the
+  viewport meta; `env(safe-area-inset-bottom)` padding on `.chat-input-row`. Root cause
+  was `100vh` resolving to the URL-bar-collapsed viewport, pushing the bottom of the flex
+  column below the visible fold under `overflow: hidden` — not a flexbox bug.
+- ✅ **Foundation.** New `hooks/useIsPhone.ts` (matchMedia `(max-width: 700px)`,
+  defensive when matchMedia is absent) + `components/PanelToggle.tsx` segmented control
+  + `styles/panel-toggle.css`. Both unit-tested.
+- ✅ **Exercise views** (`PairCodingView`, `MainView`, `BrokenCodeView`): on phone a
+  `Code | Chat` toggle below the TopBar collapses the side-by-side layout to one
+  full-width panel (reuses the existing `.left-col.hidden` + new `.chat-panel.hidden`;
+  BrokenCode's `.right-col` toggles via inline display). Resize handles hidden, terminal
+  height capped via media query.
+- ✅ **Mentor standalone**: `History | Chat` toggle; the 250px sidebar and chat switch via
+  a `phone-show-history`/`phone-show-chat` body modifier; selecting/creating a conversation
+  jumps to Chat.
+- ✅ **Polish**: TopBar wraps and drops the long logo suffix on phone; home card grid forced
+  to one column with tighter padding. Login already responsive (no change).
+
+**Tests:** `cd frontend && npm test` → 894 passed (+13: useIsPhone, PanelToggle, and a
+phone-layout block per exercise/mentor view). `tsc --noEmit` clean.
+**Manual UI:** not run in this session (recommended: DevTools device emulation + a real
+Android phone — confirm input reachable and toggles switch panels).
+
 ## Browser Back/Forward navigation within MIRA (2026-06-19) ✅
 
 The custom event router (`mira:navigate`) never touched the History API, so the
