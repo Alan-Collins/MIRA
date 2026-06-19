@@ -50,3 +50,19 @@
   color: var(--text-muted);
   margin-bottom: 16px;
 }
+
+/* Phone: tighten padding and force a single column of cards. */
+@media (max-width: 700px) {
+  .user-home-view > header,
+  .manager-home-view > header {
+    padding: 10px 14px;
+  }
+  .user-home-view > main,
+  .manager-home-view > main {
+    padding: 18px 14px;
+  }
+  .user-home-view .card-grid,
+  .manager-home-view .card-grid {
+    grid-template-columns: 1fr;
+  }
+}
