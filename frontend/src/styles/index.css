@@ -3,6 +3,7 @@
 @import './tokens.css';
 @import './global.css';
 @import './topbar.css';
+@import './panel-toggle.css';
 @import './code.css';
 @import './terminal.css';
 @import './chat.css';

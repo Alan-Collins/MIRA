@@ -1,0 +1,35 @@
+/* Segmented control for switching the visible panel on phones (PanelToggle). */
+
+.panel-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.panel-toggle__btn {
+  appearance: none;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font-family: var(--font-code);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 6px 14px;
+  border-radius: calc(var(--radius) - 3px);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.panel-toggle__btn:hover {
+  color: var(--text);
+}
+
+.panel-toggle__btn.active {
+  background: var(--accent);
+  color: #fff;
+}
