@@ -240,6 +240,7 @@ class ManagerAnalyticsService:
                 users=users,
                 at=at,
                 popup_usage=popup_usage,
+                module_id=module_id,
             ),
         }
 
@@ -976,6 +977,7 @@ class ManagerAnalyticsService:
         users: dict[str, _UserSummary],
         at: datetime | None,
         popup_usage: dict[int, dict[str, int]],
+        module_id: int | None = None,
     ) -> dict[str, Any]:
         if self._evidence_repo is None:
             return {
@@ -989,6 +991,17 @@ class ManagerAnalyticsService:
                 "students_needing_follow_up": [],
             }
         objectives = await self._objectives_by_id()
+
+        # Module filter: scope objectives + exercises (and therefore hidden tests,
+        # completion-vs-mastery, status, misconceptions, assignment gaps) to the module,
+        # matching the rest of the overview.
+        if module_id is not None:
+            objectives = {
+                oid: obj for oid, obj in objectives.items() if obj["module_id"] == module_id
+            }
+            exercises = {
+                eid: ex for eid, ex in exercises.items() if ex.module_id == module_id
+            }
         states = await self._all_objective_states()
         events = await self._evidence_events()
         events_by_id = {event.id: event for event in events}
