@@ -17,6 +17,8 @@ from .spend_breakdown import (
     TrendRow,
     aggregate_spend_breakdown,
     aggregate_spend_trend,
+    categorize_label,
+    parse_label,
 )
 
 router = APIRouter(prefix="/manager/stats")
@@ -156,26 +158,43 @@ async def get_summary(
     ) as cur:
         user_rows = await cur.fetchall()
 
-    # Per-(user, model) token sums let us apply model-aware pricing while still
-    # rolling totals up to one row per user.
+    # sessions.user_id is now the numeric users.id (A1), matching llm_usage; map
+    # it back to the username for display (decision 1 keeps usernames in payloads).
+    async with conn.execute("SELECT id, username, role FROM users") as cur:
+        user_lookup_rows = await cur.fetchall()
+    username_by_id: dict[int, str] = {uid: username for uid, username, _ in user_lookup_rows}
+    manager_ids: set[int] = {uid for uid, _, role in user_lookup_rows if role == "manager"}
+
+    # Per-(user, model, label) token sums let us apply model-aware pricing and route
+    # manager-driven work to its own bucket. Manager activity is excluded from student
+    # rows two ways: (1) any usage on a manager account, and (2) any usage whose label
+    # is a manager-activity label (e.g. manager_analytics/manager_profile) even when it
+    # was recorded under a student's user_id by the post-session pipeline.
     async with conn.execute(
         """
-        SELECT u.user_id, u.model,
+        SELECT u.user_id, u.model, u.label,
                SUM(u.input_tokens), SUM(u.output_tokens),
                SUM(u.cache_read_tokens), SUM(u.cache_creation_tokens)
         FROM llm_usage u
-        GROUP BY u.user_id, u.model
+        GROUP BY u.user_id, u.model, u.label
         """
     ) as cur:
         usage_rows = await cur.fetchall()
 
-    # numeric user id -> aggregated token / spend record
+    def _empty_bucket() -> dict:
+        return {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0, "spend": 0.0}
+
+    # numeric user id -> aggregated token / spend record (student-attributable only)
     usage_by_user_id: dict[int, dict] = {}
-    for uid_int, model, inp, out, cr, cc in usage_rows:
-        bucket = usage_by_user_id.setdefault(
-            uid_int,
-            {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0, "spend": 0.0},
+    # Roll all manager-driven usage (pipelines + impersonated sessions) into one bucket
+    # so it is visible but kept out of per-student totals.
+    mgr = _empty_bucket()
+    for uid_int, model, label, inp, out, cr, cc in usage_rows:
+        is_manager_activity = (
+            uid_int in manager_ids
+            or categorize_label(parse_label(label or "")[0]) == "manager_activities"
         )
+        bucket = mgr if is_manager_activity else usage_by_user_id.setdefault(uid_int, _empty_bucket())
         bucket["input"] += inp or 0
         bucket["output"] += out or 0
         bucket["cache_read"] += cr or 0
@@ -187,13 +206,6 @@ async def get_summary(
             cache_creation_tokens=cc or 0,
             cache_read_tokens=cr or 0,
         )
-
-    # sessions.user_id is now the numeric users.id (A1), matching llm_usage; map
-    # it back to the username for display (decision 1 keeps usernames in payloads).
-    async with conn.execute("SELECT id, username, role FROM users") as cur:
-        user_lookup_rows = await cur.fetchall()
-    username_by_id: dict[int, str] = {uid: username for uid, username, _ in user_lookup_rows}
-    manager_ids: set[int] = {uid for uid, _, role in user_lookup_rows if role == "manager"}
 
     by_user: list[UserStat] = []
     for r in user_rows:
@@ -233,17 +245,6 @@ async def get_summary(
             )
         )
 
-    # Roll all manager-account usage (pipelines + impersonated sessions) into one
-    # bucket so it is visible but kept out of per-student totals.
-    mgr = {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0, "spend": 0.0}
-    for uid_int, agg in usage_by_user_id.items():
-        if uid_int not in manager_ids:
-            continue
-        mgr["input"] += agg["input"]
-        mgr["output"] += agg["output"]
-        mgr["cache_read"] += agg["cache_read"]
-        mgr["cache_creation"] += agg["cache_creation"]
-        mgr["spend"] += agg["spend"]
     manager_effective_input = (
         mgr["input"]
         + int(round(mgr["cache_read"] * cache_read_w))

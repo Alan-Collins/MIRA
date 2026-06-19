@@ -181,10 +181,12 @@ def format_concerns(payload: dict[str, Any]) -> str:
         return "No evidence-backed concern flags were found."
     lines = ["Flagged concerns:"]
     for item in items[:20]:
+        reviewed = item.get("reviewed_at")
+        reviewed_note = f" reviewed (cleared by manager on {reviewed})." if reviewed else ""
         lines.append(
             f"- user_id {item.get('user_id')} ({item.get('username') or 'unknown'}), "
             f"status={item.get('status', 'active')}, category={item.get('category')}, "
-            f"topic={item.get('topic') or 'None'}, severity={item.get('severity')}. "
+            f"topic={item.get('topic') or 'None'}, severity={item.get('severity')}.{reviewed_note} "
             f"Evidence excerpt: {item.get('evidence_excerpt')}. "
             f"Cite: [Transcript]({item.get('evidence_link')})"
         )

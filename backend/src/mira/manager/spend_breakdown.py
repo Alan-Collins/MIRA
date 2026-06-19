@@ -19,19 +19,26 @@ from ..llm import pricing
 _LIVE_CONVERSATION_LABELS: frozenset[str] = frozenset({
     "student",
     "pair_coder",
+    "broken_code",
     "mentor",
     "mentor_standalone",
+})
+
+# Manager-driven work (instructor assistant + analytics/profile pipelines + course
+# objective extraction). Single source of truth: the "Usage by User" summary excludes
+# exactly these labels from student rows so its manager bucket matches this category.
+MANAGER_ACTIVITY_LABELS: frozenset[str] = frozenset({
     "manager_assistant",
+    "manager_analytics",
+    "manager_profile",
+    "course_objective_extraction",
 })
 
 _POST_SESSION_PIPELINE_LABELS: frozenset[str] = frozenset({
     "learning_evidence_extraction",
-    "manager_analytics",
-    "manager_profile",
 })
 
 _COURSE_SETUP_LABELS: frozenset[str] = frozenset({
-    "course_objective_extraction",
     "course_material_indexing",
 })
 
@@ -57,6 +64,8 @@ def categorize_label(label: str) -> str:
     """Map a top-level label to one of the four breakdown categories."""
     if label in _LIVE_CONVERSATION_LABELS:
         return "live_conversation"
+    if label in MANAGER_ACTIVITY_LABELS:
+        return "manager_activities"
     if label in _POST_SESSION_PIPELINE_LABELS:
         return "post_session_pipeline"
     if label in _COURSE_SETUP_LABELS:

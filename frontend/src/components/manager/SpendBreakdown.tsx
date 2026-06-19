@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Bar, BarChart, Tooltip, XAxis, YAxis } from 'recharts';
 
 export type SubLabelSpend = {
@@ -35,6 +35,7 @@ export type SpendBreakdownResponse = {
 // Stable category palette so colors don't shift as data changes between fetches.
 const CATEGORY_COLORS: Record<string, string> = {
   live_conversation: '#388bfd',       // accent (blue)
+  manager_activities: '#db61a2',      // manager (magenta)
   post_session_pipeline: '#3fb950',   // success (green)
   course_setup: '#d29922',            // warning (yellow)
   utility: '#58a6ff',                 // info (lighter blue)
@@ -43,6 +44,86 @@ const CATEGORY_COLORS: Record<string, string> = {
 
 function colorFor(category: string): string {
   return CATEGORY_COLORS[category] ?? CATEGORY_COLORS.other;
+}
+
+// Human-readable names. Internal labels like "student" are never shown raw — "student"
+// is the office-hours roleplay persona, displayed to managers as "TA office hours".
+const CATEGORY_DISPLAY: Record<string, string> = {
+  live_conversation: 'exercises/mentor sessions',
+  manager_activities: 'manager activities',
+  post_session_pipeline: 'post-session pipeline',
+  course_setup: 'course setup',
+  utility: 'utility',
+  other: 'other',
+};
+
+const LABEL_DISPLAY: Record<string, string> = {
+  student: 'TA office hours',
+  pair_coder: 'pair coding',
+  broken_code: 'broken code',
+  mentor: 'mentor (popup)',
+  mentor_standalone: 'mentor standalone',
+  manager_assistant: 'instructor assistant',
+  manager_analytics: 'analytics pipeline',
+  manager_profile: 'student-profile pipeline',
+  course_objective_extraction: 'objective extraction',
+  learning_evidence_extraction: 'learning evidence',
+  course_material_indexing: 'material indexing',
+  auto_title: 'auto-title',
+};
+
+function categoryDisplay(category: string): string {
+  return CATEGORY_DISPLAY[category] ?? category;
+}
+
+function labelDisplay(label: string): string {
+  return LABEL_DISPLAY[label] ?? label;
+}
+
+// Within "exercises/mentor sessions", roll the per-persona labels into two expandable
+// groups so the table stays scannable.
+const LIVE_GROUPS: { name: string; members: string[] }[] = [
+  { name: 'Exercises', members: ['student', 'pair_coder', 'broken_code'] },
+  { name: 'mentor sessions', members: ['mentor', 'mentor_standalone'] },
+];
+
+function groupLiveConversation(category: CategorySpend): CategorySpend {
+  const byLabel = new Map(category.labels.map((l) => [l.label, l]));
+  const grouped = new Set<string>();
+  const newLabels: LabelSpend[] = [];
+  for (const group of LIVE_GROUPS) {
+    const members = group.members
+      .map((m) => byLabel.get(m))
+      .filter((l): l is LabelSpend => Boolean(l));
+    if (members.length === 0) continue;
+    members.forEach((m) => grouped.add(m.label));
+    newLabels.push({
+      label: group.name,
+      spend_usd: members.reduce((s, m) => s + m.spend_usd, 0),
+      input_tokens: members.reduce((s, m) => s + m.input_tokens, 0),
+      output_tokens: members.reduce((s, m) => s + m.output_tokens, 0),
+      cache_read_tokens: members.reduce((s, m) => s + m.cache_read_tokens, 0),
+      cache_creation_tokens: members.reduce((s, m) => s + m.cache_creation_tokens, 0),
+      // Each component persona becomes a drill-down row under the group.
+      sub_labels: members.map((m) => ({
+        sub_label: m.label,
+        spend_usd: m.spend_usd,
+        input_tokens: m.input_tokens,
+        output_tokens: m.output_tokens,
+        cache_read_tokens: m.cache_read_tokens,
+        cache_creation_tokens: m.cache_creation_tokens,
+      })),
+    });
+  }
+  // Defensive: surface any label not covered by a group as its own row.
+  for (const label of category.labels) {
+    if (!grouped.has(label.label)) newLabels.push(label);
+  }
+  return { ...category, labels: newLabels };
+}
+
+function forDisplay(category: CategorySpend): CategorySpend {
+  return category.category === 'live_conversation' ? groupLiveConversation(category) : category;
 }
 
 function formatUsd(v: number): string {
@@ -146,7 +227,7 @@ export function SpendBreakdown({ breakdown }: { breakdown: SpendBreakdownRespons
           </tr>
         </thead>
         <tbody>
-          {breakdown.categories.map((c) => (
+          {breakdown.categories.map(forDisplay).map((c) => (
             <CategoryRows
               key={c.category}
               category={c}
@@ -187,7 +268,7 @@ function CategoryRows({
       <tr className="spend-breakdown-category-row">
         <td>
           <span className="spend-breakdown-swatch" style={{ background: colorFor(category.category) }} />
-          {category.category}
+          {categoryDisplay(category.category)}
         </td>
         <td className="num">{formatUsd(category.spend_usd)}</td>
         <td className="num">{formatPercent(category.spend_usd, total)}</td>
@@ -196,14 +277,14 @@ function CategoryRows({
         const expanded = isExpanded(category.category, label.label);
         const hasSubLabels = label.sub_labels.length > 0;
         return (
-          <>
-            <tr key={`${category.category}/${label.label}`} className="spend-breakdown-label-row">
+          <Fragment key={`${category.category}/${label.label}`}>
+            <tr className="spend-breakdown-label-row">
               <td className="spend-breakdown-label-cell">
                 {hasSubLabels ? (
                   <button
                     type="button"
                     className="spend-breakdown-expand"
-                    aria-label={`Expand ${label.label} breakdown`}
+                    aria-label={`Expand ${labelDisplay(label.label)} breakdown`}
                     aria-expanded={expanded}
                     onClick={() => onToggle(category.category, label.label)}
                   >
@@ -212,7 +293,7 @@ function CategoryRows({
                 ) : (
                   <span className="spend-breakdown-bullet">·</span>
                 )}{' '}
-                {label.label}
+                {labelDisplay(label.label)}
               </td>
               <td className="num">{formatUsd(label.spend_usd)}</td>
               <td className="num">{formatPercent(label.spend_usd, total)}</td>
@@ -225,13 +306,13 @@ function CategoryRows({
                 >
                   <td>
                     <span className="spend-breakdown-sub-indent" />
-                    from {sub.sub_label} sessions
+                    from {labelDisplay(sub.sub_label)} sessions
                   </td>
                   <td className="num">{formatUsd(sub.spend_usd)}</td>
                   <td className="num">{formatPercent(sub.spend_usd, total)}</td>
                 </tr>
               ))}
-          </>
+          </Fragment>
         );
       })}
     </>

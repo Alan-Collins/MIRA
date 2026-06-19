@@ -82,9 +82,10 @@ def _audit_payload(log) -> dict:
 async def get_overview(
     request: Request,
     at: str | None = None,
+    module_id: int | None = None,
     _user: User = Depends(require_role("manager")),
 ) -> dict:
-    return await _service(request).get_overview(at=_parse_datetime(at))
+    return await _service(request).get_overview(at=_parse_datetime(at), module_id=module_id)
 
 
 @router.get("/concerns")
@@ -94,6 +95,17 @@ async def get_concerns(
     _user: User = Depends(require_role("manager")),
 ) -> dict:
     return await _service(request).get_concerns(status)
+
+
+@router.patch("/concerns/{concern_id}/review")
+async def review_concern(
+    concern_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    """Clear a concern from the manager UI. It stays queryable by the manager assistant."""
+    await _service(request).mark_concern_reviewed(concern_id)
+    return {"ok": True}
 
 
 @router.get("/exercises/{exercise_id}")

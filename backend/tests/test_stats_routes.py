@@ -233,6 +233,52 @@ def test_summary_separates_manager_activity_from_students(client: TestClient):
     assert data["manager_activities"]["estimated_spend_usd"] >= 0.0
 
 
+def test_summary_excludes_manager_labels_recorded_under_student_account(client: TestClient):
+    """Pipeline costs (manager_analytics/manager_profile) are recorded under the student's
+    user_id, but must be bucketed into manager_activities rather than the student's row.
+    learning_evidence_extraction stays as a per-student cost."""
+    token = _manager_token(client)
+    ids = _seed_data(client, token)
+    student_id = ids["user_id"]
+
+    repo = client.app.state.repo
+    import asyncio
+
+    async def _seed_usage():
+        rows = [
+            # The student's own conversation cost — stays in the student row.
+            ("student", 1_000_000, 0),
+            # Per-student learning evidence — stays in the student row.
+            ("learning_evidence_extraction:student", 1_000_000, 0),
+            # Manager pipeline costs recorded under the student account — must move out.
+            ("manager_analytics:student", 1_000_000, 0),
+            ("manager_profile:student", 1_000_000, 0),
+        ]
+        for label, inp, out in rows:
+            await repo._conn.execute(
+                "INSERT INTO llm_usage (user_id, date, model, label, input_tokens,"
+                " output_tokens, cache_read_tokens, cache_creation_tokens)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (student_id, "2026-04-01", "claude-sonnet-4-6", label, inp, out, 0, 0),
+            )
+        await repo._conn.commit()
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_seed_usage())
+    loop.close()
+
+    resp = client.get("/manager/stats/summary", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    data = resp.json()
+
+    by_user = {row["user_id"]: row for row in data["by_user"]}
+    alice = by_user[ids["username"]]
+    # student (1M) + learning_evidence_extraction (1M) = 2M input kept in the student row.
+    assert alice["input_tokens"] == 2_000_000
+    # manager_analytics (1M) + manager_profile (1M) = 2M input moved to manager_activities.
+    assert data["manager_activities"]["input_tokens"] == 2_000_000
+
+
 # ---------------------------------------------------------------------------
 # GET /manager/stats/hourly-active
 # ---------------------------------------------------------------------------
@@ -604,7 +650,7 @@ def test_spend_breakdown_returns_categorized_rows(client: TestClient):
             ),
         )
         # 1M Sonnet input on course_objective_extraction
-        # => course_setup/course_objective_extraction $3.00
+        # => manager_activities/course_objective_extraction $3.00
         await repo._conn.execute(
             """INSERT INTO llm_usage
                (user_id, date, model, label, input_tokens, output_tokens,
@@ -631,7 +677,7 @@ def test_spend_breakdown_returns_categorized_rows(client: TestClient):
     assert data["by_model"]["claude-sonnet-4-6"] == pytest.approx(9.00)
 
     cats = {c["category"]: c for c in data["categories"]}
-    assert set(cats.keys()) == {"live_conversation", "post_session_pipeline", "course_setup"}
+    assert set(cats.keys()) == {"live_conversation", "post_session_pipeline", "manager_activities"}
     # Verify the sub_label drill-down for the post-session pipeline row
     pipe = cats["post_session_pipeline"]
     assert pipe["labels"][0]["label"] == "learning_evidence_extraction"

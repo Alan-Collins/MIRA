@@ -368,6 +368,31 @@ def test_overview_returns_aggregate_signals_from_persisted_analytics(client: Tes
     assert "profile_link" not in confusion
 
 
+def test_review_concern_hides_from_inbox_and_404s_when_missing(client: TestClient):
+    token = _manager_token(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    _seed_manager_analytics_fixture(client)
+
+    concern_id = client.get("/manager/analytics/concerns", headers=headers).json()["items"][0]["id"]
+
+    # Review it -> disappears from the manager inbox.
+    review = client.patch(f"/manager/analytics/concerns/{concern_id}/review", headers=headers)
+    assert review.status_code == 200
+    assert client.get("/manager/analytics/concerns", headers=headers).json()["items"] == []
+
+    # Reviewing a non-existent concern 404s.
+    assert client.patch("/manager/analytics/concerns/999999/review", headers=headers).status_code == 404
+
+
+def test_review_concern_requires_manager(client: TestClient):
+    user_token = _user_token(client)
+    resp = client.patch(
+        "/manager/analytics/concerns/1/review",
+        headers={"Authorization": f"Bearer {user_token}"},
+    )
+    assert resp.status_code == 403
+
+
 def test_concerns_returns_flagged_items_with_evidence_links(client: TestClient):
     token = _manager_token(client)
     ids = _seed_manager_analytics_fixture(client)
@@ -583,6 +608,49 @@ def test_exercise_effectiveness_counts_distinct_popup_users(client: TestClient):
     assert resp.status_code == 200
     rows = {item["exercise_id"]: item for item in resp.json()["exercise_effectiveness"]}
     assert rows[ids["recursion_id"]]["popup_user_count"] == 2
+
+
+def test_overview_module_filter_scopes_exercise_effectiveness(client: TestClient):
+    """?module_id=N restricts the overview to insights for exercises in that module."""
+    token = _manager_token(client)
+    repo = client.app.state.repo
+    user_repo = client.app.state.user_repo
+    exercise_repo = client.app.state.exercise_repo
+    manager_repo = client.app.state.manager_analytics_repo
+
+    async def _setup() -> dict[str, int]:
+        alice = await user_repo.create_user("alice", "securepass12345", "user")
+        ex_a = await exercise_repo.create(kind="python", title="Module A drill", topics="a", module_id=10)
+        ex_b = await exercise_repo.create(kind="python", title="Module B drill", topics="b", module_id=20)
+        for conv, ex in (("conv-a", ex_a), ("conv-b", ex_b)):
+            await repo.ensure_session(conv, kind="student", user_id=str(alice.id))
+            await repo.set_session_exercise(conv, ex.id)
+            await manager_repo.upsert_session_insight(
+                conv_id=conv,
+                user_id=str(alice.id),
+                session_kind="student",
+                exercise_id=ex.id,
+                summary_text="x",
+                exercise_outcome={"status": "completed"},
+                effectiveness={"rating": "effective"},
+                difficulty_topics=[],
+                concerns=[],
+                engagement_signals={},
+            )
+        return {"a": ex_a.id, "b": ex_b.id}
+
+    ids = asyncio.run(_setup())
+
+    all_resp = client.get("/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"})
+    all_ids = {row["exercise_id"] for row in all_resp.json()["exercise_effectiveness"]}
+    assert {ids["a"], ids["b"]} <= all_ids
+
+    filtered = client.get(
+        "/manager/analytics/overview?module_id=10",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    filtered_ids = {row["exercise_id"] for row in filtered.json()["exercise_effectiveness"]}
+    assert filtered_ids == {ids["a"]}
 
 
 def test_evidence_run_code_requires_manager(client: TestClient):

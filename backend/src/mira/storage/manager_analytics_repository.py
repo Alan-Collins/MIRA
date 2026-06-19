@@ -91,6 +91,7 @@ class ManagerConcern:
     latest_conv_id: str
     created_at: str
     updated_at: str
+    reviewed_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -163,7 +164,7 @@ _FLAG_SELECT = (
 
 _CONCERN_SELECT = (
     "id, user_id, category, topic, status, severity, description,"
-    " first_conv_id, latest_conv_id, created_at, updated_at"
+    " first_conv_id, latest_conv_id, created_at, updated_at, reviewed_at"
 )
 
 _CONCERN_EVENT_SELECT = (
@@ -192,6 +193,7 @@ def _row_to_concern(row: tuple) -> ManagerConcern:
         latest_conv_id=row[8],
         created_at=row[9],
         updated_at=row[10],
+        reviewed_at=row[11],
     )
 
 
@@ -435,19 +437,36 @@ class ManagerAnalyticsRepository:
         assert concern_id is not None
         return concern_id
 
-    async def list_concerns(self, status: str = "active") -> list[ManagerConcern]:
-        where = ""
-        params: tuple[Any, ...] = ()
+    async def list_concerns(
+        self, status: str = "active", *, include_reviewed: bool = False
+    ) -> list[ManagerConcern]:
+        clauses: list[str] = []
+        params: list[Any] = []
         if status != "all":
-            where = " WHERE status = ?"
-            params = (status,)
+            clauses.append("status = ?")
+            params.append(status)
+        if not include_reviewed:
+            clauses.append("reviewed_at IS NULL")
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         async with self._conn.execute(
             f"SELECT {_CONCERN_SELECT} FROM manager_concerns{where}"
             " ORDER BY updated_at DESC, id DESC",
-            params,
+            tuple(params),
         ) as cur:
             rows = await cur.fetchall()
         return [_row_to_concern(row) for row in rows]
+
+    async def mark_concern_reviewed(self, concern_id: int) -> bool:
+        """Flag a concern as reviewed (cleared from the manager UI). Returns False if
+        the concern does not exist."""
+        now = _now_iso()
+        async with self._conn.execute(
+            "UPDATE manager_concerns SET reviewed_at = ? WHERE id = ?",
+            (now, concern_id),
+        ) as cur:
+            updated = cur.rowcount
+        await self._conn.commit()
+        return updated > 0
 
     async def list_concerns_for_user(self, user_id: str, status: str = "all") -> list[ManagerConcern]:
         params: list[Any] = [user_id]

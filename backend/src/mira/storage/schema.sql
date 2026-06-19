@@ -360,7 +360,10 @@ CREATE TABLE IF NOT EXISTS manager_concerns (
     first_conv_id     TEXT NOT NULL,
     latest_conv_id    TEXT NOT NULL,
     created_at        TEXT NOT NULL,
-    updated_at        TEXT NOT NULL
+    updated_at        TEXT NOT NULL,
+    -- When set, the manager has reviewed/cleared this concern: it is hidden from the
+    -- manager UI but stays queryable by the manager assistant. Orthogonal to status.
+    reviewed_at       TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_manager_concerns_user_status

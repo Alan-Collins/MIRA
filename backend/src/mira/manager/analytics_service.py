@@ -188,13 +188,26 @@ class ManagerAnalyticsService:
         self._exercise_repo = exercise_repo
         self._course_repo = course_repo
 
-    async def get_overview(self, *, at: datetime | None = None) -> dict[str, Any]:
+    async def get_overview(
+        self, *, at: datetime | None = None, module_id: int | None = None
+    ) -> dict[str, Any]:
         insights = await self._manager_analytics_repo.list_session_insights()
         active_concerns = await self._manager_analytics_repo.list_concerns("active")
         all_concerns = await self._manager_analytics_repo.list_concerns("all")
         users = await self._load_users()
         exercises = await self._load_exercises()
         popup_usage = await self._popup_usage_by_exercise()
+
+        # Module filter: keep only insights whose exercise belongs to the selected module.
+        # Scopes both the analytics overview and exercise-effectiveness panes consistently.
+        if module_id is not None:
+            insights = [
+                insight
+                for insight in insights
+                if insight.exercise_id is not None
+                and insight.exercise_id in exercises
+                and exercises[insight.exercise_id].module_id == module_id
+            ]
 
         return {
             "totals": {
@@ -230,11 +243,20 @@ class ManagerAnalyticsService:
             ),
         }
 
-    async def get_concerns(self, status: str = "active") -> dict[str, Any]:
+    async def get_concerns(
+        self, status: str = "active", *, include_reviewed: bool = False
+    ) -> dict[str, Any]:
         if status not in {"active", "reduced", "all"}:
             raise HTTPException(status_code=422, detail="status must be active, reduced, or all")
-        concerns = await self._manager_analytics_repo.list_concerns(status)
+        concerns = await self._manager_analytics_repo.list_concerns(
+            status, include_reviewed=include_reviewed
+        )
         return {"items": [await self._concern_payload(item) for item in concerns]}
+
+    async def mark_concern_reviewed(self, concern_id: int) -> None:
+        reviewed = await self._manager_analytics_repo.mark_concern_reviewed(concern_id)
+        if not reviewed:
+            raise HTTPException(status_code=404, detail="concern not found")
 
     async def _concern_payload(self, concern: ManagerConcern) -> dict[str, Any]:
         users = await self._load_users()
@@ -252,6 +274,7 @@ class ManagerAnalyticsService:
             "category": concern.category,
             "topic": concern.topic,
             "status": concern.status,
+            "reviewed_at": concern.reviewed_at,
             "severity": concern.severity,
             "description": concern.description,
             "evidence_excerpt": latest_event.evidence_excerpt if latest_event else "",
@@ -888,7 +911,13 @@ class ManagerAnalyticsService:
                     "session_count": 0,
                     "completed_count": 0,
                     "abandoned_count": 0,
+                    # Improvement is a "room-to-improve" rate: of topic-entries the student
+                    # entered non-mastered with real evidence (struggling/partial), how many
+                    # improved. Mastery is the share of evidence-backed entries ending mastered.
+                    # Counting per topic-entry (not per session) keeps both bounded to <=100%.
+                    "improvable_count": 0,
                     "improved_count": 0,
+                    "evidenced_count": 0,
                     "mastered_count": 0,
                     "mixed_or_ineffective_count": 0,
                     "popup_session_count": usage.get("popup_session_count", 0),
@@ -906,22 +935,37 @@ class ManagerAnalyticsService:
             if rating in {"mixed", "ineffective"}:
                 bucket["mixed_or_ineffective_count"] += 1
             for entry in self._progress_of(insight):
-                if entry.get("improvement") in {"some", "mastered"}:
-                    bucket["improved_count"] += 1
-                if entry.get("improvement") == "mastered" or entry.get("end_state") == "mastered":
-                    bucket["mastered_count"] += 1
+                initial = entry.get("initial_state")
+                if initial in {"struggling", "partial"}:
+                    bucket["improvable_count"] += 1
+                    if entry.get("improvement") in {"some", "mastered"}:
+                        bucket["improved_count"] += 1
+                # Mastery is measured over topics with concrete entry evidence.
+                if initial not in {"not_observed", "insufficient_evidence", None}:
+                    bucket["evidenced_count"] += 1
+                    if entry.get("improvement") == "mastered" or entry.get("end_state") == "mastered":
+                        bucket["mastered_count"] += 1
         values = []
         for item in buckets.values():
             session_count = item["session_count"]
+            improvable = item["improvable_count"]
+            evidenced = item["evidenced_count"]
             values.append(
                 {
                     **item,
                     "completion_rate": item["completed_count"] / session_count if session_count else 0,
-                    "improvement_rate": item["improved_count"] / session_count if session_count else 0,
-                    "mastery_rate": item["mastered_count"] / session_count if session_count else 0,
+                    "improvement_rate": (item["improved_count"] / improvable) if improvable else None,
+                    "mastery_rate": (item["mastered_count"] / evidenced) if evidenced else None,
                 }
             )
-        values.sort(key=lambda item: (-item["improvement_rate"], -item["completion_rate"], item["exercise_id"]))
+        # None rates (no room to improve / no evidence) sort to the bottom.
+        values.sort(
+            key=lambda item: (
+                -(item["improvement_rate"] if item["improvement_rate"] is not None else -1),
+                -item["completion_rate"],
+                item["exercise_id"],
+            )
+        )
         return values[:limit]
 
     async def _build_objective_reports(

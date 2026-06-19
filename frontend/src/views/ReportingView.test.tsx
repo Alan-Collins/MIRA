@@ -610,7 +610,7 @@ describe('ReportingView', () => {
     const heading = await screen.findByRole('heading', { name: /Spend Breakdown/i });
     const section = heading.closest('section');
     if (!section) throw new Error('Spend Breakdown section not found');
-    expect(within(section).getByText('live_conversation')).toBeInTheDocument();
+    expect(within(section).getByText('exercises/mentor sessions')).toBeInTheDocument();
     expect(within(section).getByText('utility')).toBeInTheDocument();
     // Total appears in the header and the footer; both are valid.
     expect(within(section).getAllByText('$4.50').length).toBeGreaterThan(0);

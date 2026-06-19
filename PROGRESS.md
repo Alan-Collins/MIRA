@@ -1,5 +1,39 @@
 # Progress
 
+## Manager Reporting & Statistics — navigation + correctness improvements (2026-06-19) ✅
+
+Five independent improvements to the manager Reporting & Statistics view, plus a
+panel-extraction refactor of the 1,500-line `ReportingView.tsx`.
+
+Done:
+- ✅ **Module filter** (Item 1): `GET /manager/analytics/overview?module_id=` scopes
+  insights by exercise→module; frontend `ModuleFilter` dropdown above both the Manager
+  Analytics Overview and Exercise Effectiveness panes, defaulting to the active module
+  (`lib/activeModule.ts`, tie-break later start → later end → alphabetical).
+- ✅ **Clear concerns** (Item 2): `reviewed_at` column on `manager_concerns` (+ migration);
+  `list_concerns(..., include_reviewed=False)` hides reviewed from the UI;
+  `PATCH /manager/analytics/concerns/{id}/review`; the manager assistant still sees reviewed
+  concerns (`get_flagged_concerns` → `include_reviewed=True`, surfaced in `format_concerns`).
+- ✅ **Spend regroup** (Item 3): `live_conversation` → display "exercises/mentor sessions"
+  with two expandable groups (Exercises = TA office hours/pair coding/broken code; mentor
+  sessions = popup/standalone); `broken_code` now categorized; new shared
+  `MANAGER_ACTIVITY_LABELS` + `manager_activities` category. Display names everywhere
+  (no raw labels).
+- ✅ **Usage-by-User exclusion fix** (Item 4): `/manager/stats/summary` now excludes
+  manager-activity *labels* (analytics/profile/objective-extraction/assistant) from student
+  rows even when recorded under a student account; `learning_evidence_extraction` stays.
+- ✅ **Effectiveness metric fix** (Item 5): room-to-improve rate (per topic-entry): Improvement
+  = share of topics entered struggling/partial that improved; Mastery = share of evidenced
+  topics ending mastered; `null` → "—". Fixes the >100% bug; added in-table help text.
+- ✅ **Refactor**: extracted `ConcernInbox.tsx`, `ExerciseEffectiveness.tsx`, `ModuleFilter.tsx`,
+  and shared `views/reporting/{types.ts,shared.tsx}` from `ReportingView.tsx`.
+
+**Tests:** backend `uv run pytest` → 1313 passed; frontend `npm test` → 866 passed;
+`npm run build` clean. New tests: `test_exercise_effectiveness.py`, spend-breakdown +
+stats-routes + concern-repo + analytics-route additions, `activeModule.test.ts`,
+`ConcernInbox.test.tsx`, updated `SpendBreakdown`/`ReportingView` tests.
+**Manual UI:** not run in this session.
+
 ## Click-a-message → show code snapshot, across all coding views + manager (2026-06-19) ✅
 
 Previously only pair-coding navigator mode let you click a message to jump the code

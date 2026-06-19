@@ -366,7 +366,11 @@ class ManagerToolExecutor:
                 exercise = await service.get_exercise_detail(exercise_id)
                 return format_exercise_overview(exercise)
             if tool_name == "get_flagged_concerns":
-                concerns = await service.get_concerns(str(tool_input.get("status", "active")))
+                # Include reviewed concerns so the assistant can still surface ones the
+                # manager has cleared from the UI (and report that they were reviewed).
+                concerns = await service.get_concerns(
+                    str(tool_input.get("status", "active")), include_reviewed=True
+                )
                 return format_concerns(concerns)
             if tool_name == "get_topic_overview":
                 topic = await service.get_topic_detail(str(tool_input.get("topic", "")).strip())

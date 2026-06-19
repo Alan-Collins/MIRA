@@ -212,6 +212,42 @@ async def test_apply_concern_events_preserves_history_and_reduces_without_deleti
     assert events[0].evidence_excerpt == "I can't do recursion."
 
 
+async def test_mark_concern_reviewed_hides_from_default_list_but_keeps_queryable(
+    db, repo: ManagerAnalyticsRepository
+) -> None:
+    await _insert_session(db, conv_id="conv-open", exercise_id=1)
+    await repo.apply_concern_events(
+        user_id=1,
+        conv_id="conv-open",
+        exercise_id=1,
+        events=[
+            ManagerConcernEventInput(
+                event_type="opened",
+                category="stress",
+                topic="recursion",
+                severity="high",
+                description="Overwhelmed by recursion.",
+                evidence_excerpt="I give up.",
+            )
+        ],
+    )
+    concern_id = (await repo.list_concerns("all"))[0].id
+
+    # Before review: visible in the default (manager UI) list.
+    assert [c.id for c in await repo.list_concerns("active")] == [concern_id]
+
+    await repo.mark_concern_reviewed(concern_id)
+
+    # Default list (manager UI) hides reviewed concerns...
+    assert await repo.list_concerns("active") == []
+    # ...but the concern is still queryable (for the manager assistant) and flagged.
+    with_reviewed = await repo.list_concerns("active", include_reviewed=True)
+    assert [c.id for c in with_reviewed] == [concern_id]
+    assert with_reviewed[0].reviewed_at is not None
+    # Status is orthogonal: a reviewed concern can still be active.
+    assert with_reviewed[0].status == "active"
+
+
 async def test_replace_concern_flags_removes_stale_rows_and_preserves_new_values_exactly(
     db, repo: ManagerAnalyticsRepository
 ) -> None:

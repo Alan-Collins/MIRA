@@ -2,337 +2,61 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
 import { SpendBreakdown, type SpendBreakdownResponse } from '../components/manager/SpendBreakdown';
 import { SpendTrendChart, type SpendTrendPoint } from '../components/manager/SpendTrendChart';
-import { getToken } from '../lib/auth';
+import { ConcernInbox } from '../components/manager/ConcernInbox';
+import { ExerciseEffectiveness as ExerciseEffectivenessPanel } from '../components/manager/ExerciseEffectiveness';
+import { ModuleFilter } from '../components/manager/ModuleFilter';
 import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
 import { navigate } from '../lib/navigate';
+import { activeModuleId } from '../lib/activeModule';
 import { HourlyActiveBar } from '../components/charts/HourlyActiveBar';
+import type {
+  AnalyticsOverview,
+  ConcernItem,
+  CustomExerciseItem,
+  DetailTab,
+  ExerciseDetailResponse,
+  HourlyStat,
+  KindStat,
+  ManagerActivityStat,
+  ModelTokenStat,
+  ModuleOption,
+  ObjectiveDebugPayload,
+  ObjectiveStatusRow,
+  StudentAnalyticsResponse,
+  UserDetailResponse,
+  UserRecord,
+  UserStat,
+} from './reporting/types';
+import {
+  authHeaders,
+  displayUserName,
+  formatDate,
+  formatEffectiveness,
+  formatPercent,
+  renderEvidenceAnchor,
+  textValue,
+} from './reporting/shared';
 
-type KindStat = { kind: string; session_count: number; message_count: number };
-type UserStat = {
-  user_id: string;
-  total_sessions: number;
-  total_messages: number;
-  last_active: string | null;
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens: number;
-  cache_creation_tokens: number;
-  effective_input_tokens: number;
-  estimated_spend_usd: number;
-  cache_hit_rate: number;
-};
-type ManagerActivityStat = {
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens: number;
-  cache_creation_tokens: number;
-  effective_input_tokens: number;
-  estimated_spend_usd: number;
-};
-type ModelTokenStat = {
-  model: string;
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens: number;
-  cache_creation_tokens: number;
-};
-type SessionDetail = { conv_id: string; kind: string; created_at: string; message_count: number };
-type UserDetailResponse = {
-  user_id: string;
-  total_sessions: number;
-  total_messages: number;
-  first_active: string | null;
-  last_active: string | null;
-  sessions: SessionDetail[];
-};
-type HourlyStat = { hour: number; unique_users: number };
-type UserRecord = { id: number; username: string; role: string };
-type DetailTab = 'overview' | 'sessions' | 'tokens' | 'trend';
-type CustomExerciseItem = {
-  exercise_id: number;
-  created_at: string;
-  kind: string;
-  mode: string | null;
-  user_id: string;
-  interacted: boolean;
-  details: string | null;
-  title: string;
-  description: string | null;
-  manager_prompt: string | null;
-  topics: string | null;
-  focus: string | null;
-  starter_code: string | null;
-};
-type OverviewTopic = {
-  topic: string;
-  session_count: number;
-  user_count: number;
-  evidence_excerpt: string | null;
-  evidence_link: string | null;
-};
-type TopicProgress = {
-  topic: string;
-  session_count: number;
-  student_count: number;
-  improved_count: number;
-  mastered_count: number;
-  worsened_count: number;
-  improved_proportion: number;
-  mastered_proportion: number;
-  evidence_link: string | null;
-};
-type ExerciseEffectiveness = {
-  exercise_id: number;
-  title: string | null;
-  session_count: number;
-  completed_count: number;
-  abandoned_count: number;
-  improved_count: number;
-  mastered_count: number;
-  popup_session_count?: number;
-  popup_user_count?: number;
-  completion_rate: number;
-  improvement_rate: number;
-  mastery_rate: number;
-  evidence_link: string | null;
-};
-type RepeatMentorUser = {
-  user_id: string;
-  username: string | null;
-  preferred_name: string | null;
-  mentor_session_count: number;
-  evidence_link: string | null;
-};
-type HighAbandonmentExercise = {
-  exercise_id: number;
-  title: string | null;
-  abandoned_count: number;
-  completed_count: number;
-  insufficient_evidence_count: number;
-  evidence_link: string | null;
-};
-type PersistentConfusionCase = {
-  user_id: string;
-  username: string | null;
-  preferred_name: string | null;
-  exercise_id: number;
-  exercise_title: string | null;
-  topics: string[];
-  summary_link: string | null;
-};
-type ObjectiveStatusRow = {
-  objective_id: number;
-  objective_slug: string;
-  objective_label: string | null;
-  user_id: string;
-  username: string | null;
-  preferred_name: string | null;
-  current_status: string;
-  trend: string;
-  evidence_link: string | null;
-};
-type ObjectiveDistributionRow = {
-  objective_id: number;
-  objective_slug: string;
-  objective_label: string | null;
-  student_count: number;
-  mastered_count: number;
-  partial_count?: number;
-  misconception_count: number;
-  struggling_count?: number;
-  evidence_link: string | null;
-};
-type ObjectiveMisconceptionRow = {
-  objective_id: number;
-  objective_slug: string;
-  objective_label: string | null;
-  event_count: number;
-  student_count: number;
-  evidence_link: string | null;
-};
-type CompletionMasteryRow = {
-  exercise_id: number;
-  exercise_title: string | null;
-  completed_count: number;
-  mastered_student_count: number;
-  completed_without_mastery_count: number;
-  popup_session_count?: number;
-  popup_user_count?: number;
-  evidence_link: string | null;
-};
-type HiddenTestResultRow = {
-  exercise_id: number;
-  exercise_title: string | null;
-  run_count: number;
-  passed_count: number;
-  passed_without_mastery_count: number;
-};
-type AssignmentGapRow = {
-  objective_id: number;
-  objective_slug: string;
-  objective_label: string | null;
-  assignment_slug: string;
-  assignment_title: string | null;
-  gap_student_count: number;
-};
-type ObjectiveAnalytics = {
-  status_by_student: ObjectiveStatusRow[];
-  mastery_distribution: ObjectiveDistributionRow[];
-  misconception_frequency: ObjectiveMisconceptionRow[];
-  exercise_completion_vs_mastery: CompletionMasteryRow[];
-  hidden_test_results: HiddenTestResultRow[];
-  regression_cases: ObjectiveStatusRow[];
-  assignment_gaps: AssignmentGapRow[];
-  students_needing_follow_up: ObjectiveStatusRow[];
-};
-type AnalyticsOverview = {
-  totals: {
-    session_count: number;
-    student_count: number;
-    exercise_count: number;
-    concern_count: number;
-    active_concern_count?: number;
-    reduced_concern_count?: number;
-  };
-  most_missed_topics: OverviewTopic[];
-  topic_progress?: TopicProgress[];
-  exercise_effectiveness?: ExerciseEffectiveness[];
-  active_concerns_by_category?: Record<string, number>;
-  active_concerns_by_severity?: Record<string, number>;
-  high_repeat_mentor_users: RepeatMentorUser[];
-  high_abandonment_exercises: HighAbandonmentExercise[];
-  completed_followed_by_persistent_confusion: PersistentConfusionCase[];
-  objectives?: ObjectiveAnalytics;
-};
-type ConcernItem = {
-  id: number;
-  user_id: string;
-  username: string | null;
-  preferred_name: string | null;
-  conv_id: string;
-  exercise_id: number | null;
-  exercise_title: string | null;
-  category: string;
-  topic?: string | null;
-  status?: string;
-  severity: string;
-  description: string;
-  evidence_excerpt: string;
-  summary_text: string | null;
-  evidence_link: string | null;
-  events?: ConcernEvent[];
-};
-type ConcernEvent = {
-  id: number;
-  event_type: string;
-  severity: string;
-  description: string;
-  evidence_excerpt: string;
-  conv_id: string;
-  exercise_id: number | null;
-  created_at: string;
-  evidence_link: string | null;
-};
-type ExerciseStudentItem = {
-  user_id: string;
-  username: string | null;
-  preferred_name: string | null;
-  latest_status: string;
-  latest_effectiveness: string | null;
-  difficulty_topics: string[];
-  persistent_confusion: boolean;
-  evidence_link: string | null;
-};
-type ExerciseDetailResponse = {
-  exercise_id: number;
-  title: string;
-  description: string | null;
-  popup_session_count?: number;
-  popup_user_count?: number;
-  outcome_counts: Record<string, number>;
-  most_missed_topics: OverviewTopic[];
-  topic_progress?: TopicProgress[];
-  effectiveness_summary?: ExerciseEffectiveness | null;
-  students: ExerciseStudentItem[];
-};
-type StudentExerciseItem = {
-  exercise_id: number;
-  title: string | null;
-  latest_status: string;
-  latest_effectiveness: string | null;
-  difficulty_topics: string[];
-  persistent_confusion: boolean;
-  evidence_link: string | null;
-};
-type StudentAnalyticsResponse = {
-  user_id: string;
-  username: string;
-  preferred_name: string | null;
-  manager_profile: {
-    topics?: Array<Record<string, unknown>>;
-    support_recommendations?: Array<Record<string, unknown>>;
-    active_concern_count?: number;
-    reduced_concern_count?: number;
-  } | null;
-  manager_profile_summary: string | null;
-  active_concerns: ConcernItem[];
-  reduced_concerns: ConcernItem[];
-  recent_sessions: Array<{
-    conv_id: string;
-    session_kind: string;
-    exercise_id: number | null;
-    status: string;
-    effectiveness: string | null;
-    topics: string[];
-    evidence_link: string | null;
-  }>;
-  mentor_session_count: number;
-  high_repeat_mentor: boolean;
-  most_missed_topics: OverviewTopic[];
-  exercises: StudentExerciseItem[];
-  completed_followed_by_persistent_confusion: PersistentConfusionCase[];
-};
-type ObjectiveDebugPayload = {
-  objective?: Record<string, unknown>;
-  state?: Record<string, unknown> | null;
-  evidence_events?: Array<Record<string, unknown>>;
-  hidden_test_runs?: Array<Record<string, unknown>>;
-  assignment_gate_explanations?: Array<Record<string, unknown>>;
-};
+type CourseRunSummary = { slug: string; published: boolean; starts_at: string | null };
 
-function authHeaders(): Record<string, string> {
-  return { Authorization: `Bearer ${getToken()}` };
-}
-
-function formatDate(iso: string | null): string {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleDateString();
-}
-
-function formatEffectiveness(value: string | null): string {
-  if (!value) return '—';
-  return value.replaceAll('_', ' ');
-}
-
-function formatPercent(value: number | undefined): string {
-  if (typeof value !== 'number' || Number.isNaN(value)) return '—';
-  return `${Math.round(value * 100)}%`;
-}
-
-function textValue(value: unknown): string {
-  return typeof value === 'string' && value.trim() ? value : '—';
-}
-
-function displayUserName(
-  user: { username?: string | null; preferred_name?: string | null; user_id?: string | null } | null,
-): string {
-  if (!user) return 'Unknown student';
-  return user.preferred_name || user.username || (user.user_id ? `user ${user.user_id}` : 'Unknown student');
-}
-
-function renderEvidenceAnchor(label: string, href: string | null) {
-  if (!href) return '—';
-  return <a href={href}>{label}</a>;
+// Fetch the module list for the manager's current course run (the most recently started
+// published run, falling back to any run). Returns [] when no course/modules exist.
+async function fetchModules(): Promise<ModuleOption[]> {
+  try {
+    const runsResp = await fetch('/courses', { headers: authHeaders() });
+    if (!runsResp.ok) return [];
+    const runs: CourseRunSummary[] = await runsResp.json();
+    if (!Array.isArray(runs) || runs.length === 0) return [];
+    const published = runs.filter((r) => r.published);
+    const pool = published.length > 0 ? published : runs;
+    const run = [...pool].sort((a, b) => (b.starts_at ?? '').localeCompare(a.starts_at ?? ''))[0];
+    const modsResp = await fetch(`/courses/${run.slug}/modules`, { headers: authHeaders() });
+    if (!modsResp.ok) return [];
+    const mods = await modsResp.json();
+    return Array.isArray(mods) ? (mods as ModuleOption[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 export function ReportingView() {
@@ -367,6 +91,9 @@ export function ReportingView() {
   const [trendDays, setTrendDays] = useState<number>(30);
   const [studentSpendTrend, setStudentSpendTrend] = useState<SpendTrendPoint[] | null>(null);
   const [studentTrendLoading, setStudentTrendLoading] = useState(false);
+  const [modules, setModules] = useState<ModuleOption[]>([]);
+  // `undefined` = not yet initialized (waiting for modules); 'all' = no filter; number = a module.
+  const [selectedModuleId, setSelectedModuleId] = useState<number | 'all' | undefined>(undefined);
 
   const sortedByUser = useMemo(
     () => [...byUser].sort((a, b) => b.estimated_spend_usd - a.estimated_spend_usd),
@@ -375,32 +102,59 @@ export function ReportingView() {
   const visibleByUser = topN === 'all' ? sortedByUser : sortedByUser.slice(0, topN);
 
   useEffect(() => {
+    // The analytics overview is fetched separately (keyed on the module filter), so it is
+    // not part of this initial batch.
     Promise.all([
       fetch('/manager/stats/summary', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/manager/users', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/exercises/custom-report', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/manager/stats/hourly-active', { headers: authHeaders() }).then((r) => r.json()),
-      fetch('/manager/analytics/overview', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/manager/analytics/concerns', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/manager/stats/spend-breakdown', { headers: authHeaders() }).then((r) => r.json()),
+      fetchModules(),
     ])
-      .then(([summary, usersData, customData, hourlyData, overviewData, concernsData, breakdownData]) => {
+      .then(([summary, usersData, customData, hourlyData, concernsData, breakdownData, moduleData]) => {
         setByKind(summary.by_kind ?? []);
         setByUser(summary.by_user ?? []);
         setManagerActivities(summary.manager_activities ?? null);
         setUsers(usersData);
         setCustomExercises(Array.isArray(customData) ? customData : []);
         setHourlyActive(Array.isArray(hourlyData) ? hourlyData : []);
-        setAnalyticsOverview(overviewData);
         setConcerns(Array.isArray(concernsData.items) ? concernsData.items : []);
         setSpendBreakdown(breakdownData ?? null);
+        setModules(moduleData);
+        // Default to the currently active module if there is one; otherwise show all.
+        setSelectedModuleId(activeModuleId(moduleData) ?? 'all');
         setLoading(false);
       })
       .catch((e: Error) => {
         setError(e.message);
+        setSelectedModuleId('all');
         setLoading(false);
       });
   }, []);
+
+  // (Re)fetch the analytics overview whenever the module filter changes. This scopes both
+  // the "Manager Analytics Overview" and "Exercise Outcomes & Effectiveness" panes.
+  useEffect(() => {
+    if (selectedModuleId === undefined) return;
+    let cancelled = false;
+    const query = selectedModuleId === 'all' ? '' : `?module_id=${selectedModuleId}`;
+    // The selected exercise may not belong to the new module — reset the drill-down.
+    setSelectedAnalyticsExerciseId(null);
+    setSelectedAnalyticsExercise(null);
+    fetch(`/manager/analytics/overview${query}`, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data: AnalyticsOverview) => {
+        if (!cancelled) setAnalyticsOverview(data);
+      })
+      .catch(() => {
+        if (!cancelled) setError('Failed to load analytics overview');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedModuleId]);
 
   // Refetch the class-wide spend trend whenever the window selector changes.
   useEffect(() => {
@@ -430,6 +184,20 @@ export function ReportingView() {
       setSelectedAnalyticsExercise(null);
     } finally {
       setAnalyticsExerciseLoading(false);
+    }
+  }
+
+  async function handleClearConcern(concernId: number) {
+    // Optimistically remove it from the inbox; the concern remains queryable by the
+    // manager assistant.
+    setConcerns((prev) => prev.filter((c) => c.id !== concernId));
+    try {
+      await fetch(`/manager/analytics/concerns/${concernId}/review`, {
+        method: 'PATCH',
+        headers: authHeaders(),
+      });
+    } catch {
+      setError('Failed to clear concern');
     }
   }
 
@@ -552,7 +320,15 @@ function usernameFor(userId: string): string {
 
         {analyticsOverview && (
           <section className="reporting-section">
-            <h2>Manager Analytics Overview</h2>
+            <div className="reporting-section-head">
+              <h2>Manager Analytics Overview</h2>
+              <ModuleFilter
+                idPrefix="overview"
+                modules={modules}
+                value={selectedModuleId ?? 'all'}
+                onChange={setSelectedModuleId}
+              />
+            </div>
             <p>
               {analyticsOverview.totals.student_count} students across{' '}
               {analyticsOverview.totals.exercise_count} exercises and{' '}
@@ -791,196 +567,19 @@ function usernameFor(userId: string): string {
           </section>
         )}
 
-        <section className="reporting-section">
-          <h2>Concern Inbox</h2>
-          <table className="reporting-table">
-            <thead>
-              <tr>
-                <th>Student</th>
-                <th>Exercise</th>
-                <th>Category</th>
-                <th>Severity</th>
-                <th>Concern</th>
-                <th>Evidence</th>
-              </tr>
-            </thead>
-            <tbody>
-              {concerns.map((item) => (
-                <tr key={item.id}>
-                  <td>{displayUserName(item)}</td>
-                  <td>{item.exercise_title ?? '—'}</td>
-                  <td>{item.topic ? `${item.category}: ${item.topic}` : item.category}</td>
-                  <td>{item.severity}</td>
-                  <td>{item.description}</td>
-                  <td>{renderEvidenceAnchor('Transcript', item.evidence_link)}</td>
-                </tr>
-              ))}
-              {concerns.length === 0 && (
-                <tr>
-                  <td colSpan={6}>No evidence-backed concerns.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </section>
+        <ConcernInbox concerns={concerns} onClear={handleClearConcern} />
 
         {analyticsOverview && (
-          <section className="reporting-section">
-            <h2>Exercise Outcomes &amp; Effectiveness</h2>
-
-            {analyticsOverview.exercise_effectiveness && analyticsOverview.exercise_effectiveness.length > 0 && (
-              <>
-                <h3>Exercise Effectiveness</h3>
-                <table className="reporting-table">
-                  <thead>
-                    <tr>
-                      <th>Exercise</th>
-                      <th>Sessions</th>
-                      <th>Completion</th>
-                      <th>Improvement</th>
-                      <th>Mastery</th>
-                      <th>Popup uses</th>
-                      <th>Evidence</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {analyticsOverview.exercise_effectiveness.map((item) => (
-                      <tr
-                        key={item.exercise_id}
-                        className={`reporting-row reporting-row--clickable ${
-                          selectedAnalyticsExerciseId === item.exercise_id ? 'reporting-row--selected' : ''
-                        }`}
-                        onClick={() => void loadAnalyticsExercise(item.exercise_id)}
-                      >
-                        <td>{item.title ?? `Exercise ${item.exercise_id}`}</td>
-                        <td>{item.session_count}</td>
-                        <td>{formatPercent(item.completion_rate)}</td>
-                        <td>{formatPercent(item.improvement_rate)}</td>
-                        <td>{formatPercent(item.mastery_rate)}</td>
-                        <td>{item.popup_session_count ?? 0}</td>
-                        <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </>
-            )}
-
-            <h3>High Abandonment Exercises</h3>
-            <table className="reporting-table">
-              <thead>
-                <tr>
-                  <th>Exercise</th>
-                  <th>Abandoned</th>
-                  <th>Completed</th>
-                  <th>Insufficient Evidence</th>
-                  <th>Evidence</th>
-                </tr>
-              </thead>
-              <tbody>
-                {analyticsOverview.high_abandonment_exercises.map((item) => (
-                  <tr
-                    key={item.exercise_id}
-                    className={`reporting-row reporting-row--clickable ${
-                      selectedAnalyticsExerciseId === item.exercise_id ? 'reporting-row--selected' : ''
-                    }`}
-                    onClick={() => void loadAnalyticsExercise(item.exercise_id)}
-                  >
-                    <td>{item.title ?? `Exercise ${item.exercise_id}`}</td>
-                    <td>{item.abandoned_count}</td>
-                    <td>{item.completed_count}</td>
-                    <td>{item.insufficient_evidence_count}</td>
-                    <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
-                  </tr>
-                ))}
-                {analyticsOverview.high_abandonment_exercises.length === 0 && (
-                  <tr>
-                    <td colSpan={5}>No abandonment patterns detected.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-
-            <h3>Completed Then Still Confused</h3>
-            <table className="reporting-table">
-              <thead>
-                <tr>
-                  <th>Student</th>
-                  <th>Exercise</th>
-                  <th>Persistent Topics</th>
-                  <th>Evidence</th>
-                </tr>
-              </thead>
-              <tbody>
-                {analyticsOverview.completed_followed_by_persistent_confusion.map((item) => (
-                  <tr key={`${item.user_id}-${item.exercise_id}`}>
-                    <td>{displayUserName(item)}</td>
-                    <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
-                    <td>{item.topics.join(', ') || '—'}</td>
-                    <td>
-                      {renderEvidenceAnchor('Summary', item.summary_link)}
-                    </td>
-                  </tr>
-                ))}
-                {analyticsOverview.completed_followed_by_persistent_confusion.length === 0 && (
-                  <tr>
-                    <td colSpan={4}>No persistent-confusion cases found.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-
-            {selectedAnalyticsExerciseId && (
-              <div className="custom-exercise-detail">
-                <h3>Exercise Detail</h3>
-                {analyticsExerciseLoading ? (
-                  <p>Loading exercise analytics…</p>
-                ) : selectedAnalyticsExercise ? (
-                  <>
-                    <h4>{selectedAnalyticsExercise.title}</h4>
-                    {selectedAnalyticsExercise.description && <p>{selectedAnalyticsExercise.description}</p>}
-                    <p>
-                      Completed: {selectedAnalyticsExercise.outcome_counts.completed ?? 0}
-                      {' | '}
-                      Abandoned: {selectedAnalyticsExercise.outcome_counts.abandoned ?? 0}
-                      {' | '}
-                      Insufficient evidence: {selectedAnalyticsExercise.outcome_counts.insufficient_evidence ?? 0}
-                      {' | '}
-                      In progress: {selectedAnalyticsExercise.outcome_counts.in_progress ?? 0}
-                      {' | '}
-                      Popup uses: {selectedAnalyticsExercise.popup_session_count ?? 0}
-                    </p>
-                    <table className="reporting-table">
-                      <thead>
-                        <tr>
-                          <th>Student</th>
-                          <th>Status</th>
-                          <th>Effectiveness</th>
-                          <th>Difficulty Topics</th>
-                          <th>Persistent Confusion</th>
-                          <th>Evidence</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedAnalyticsExercise.students.map((item) => (
-                          <tr key={item.user_id}>
-                            <td>{displayUserName(item)}</td>
-                            <td>{item.latest_status}</td>
-                            <td>{formatEffectiveness(item.latest_effectiveness)}</td>
-                            <td>{item.difficulty_topics.join(', ') || '—'}</td>
-                            <td>{item.persistent_confusion ? 'Yes' : 'No'}</td>
-                            <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </>
-                ) : (
-                  <p>No exercise analytics available.</p>
-                )}
-              </div>
-            )}
-          </section>
+          <ExerciseEffectivenessPanel
+            overview={analyticsOverview}
+            modules={modules}
+            selectedModuleId={selectedModuleId ?? 'all'}
+            onModuleChange={setSelectedModuleId}
+            selectedExerciseId={selectedAnalyticsExerciseId}
+            selectedExercise={selectedAnalyticsExercise}
+            exerciseLoading={analyticsExerciseLoading}
+            onSelectExercise={(id) => void loadAnalyticsExercise(id)}
+          />
         )}
 
         {hourlyActive.some((item) => item.unique_users > 0) && (

@@ -102,38 +102,48 @@ describe('SpendBreakdown', () => {
     expect(screen.getByText(/semester total/i)).toBeInTheDocument();
   });
 
-  it('renders each top-level category with its spend', () => {
+  it('renders each top-level category with its display name', () => {
     render(<SpendBreakdown breakdown={FIXTURE} />);
-    expect(screen.getByText('live_conversation')).toBeInTheDocument();
-    expect(screen.getByText('post_session_pipeline')).toBeInTheDocument();
-    expect(screen.getByText('course_setup')).toBeInTheDocument();
+    expect(screen.getByText('exercises/mentor sessions')).toBeInTheDocument();
+    expect(screen.getByText('post-session pipeline')).toBeInTheDocument();
+    expect(screen.getByText('course setup')).toBeInTheDocument();
     expect(screen.getByText('utility')).toBeInTheDocument();
+    // Raw internal category names are never shown.
+    expect(screen.queryByText('live_conversation')).not.toBeInTheDocument();
   });
 
-  it('shows labels within each category by default', () => {
+  it('groups live-conversation personas into Exercises and mentor sessions rows', () => {
     render(<SpendBreakdown breakdown={FIXTURE} />);
-    expect(screen.getByText('student')).toBeInTheDocument();
-    expect(screen.getByText('pair_coder')).toBeInTheDocument();
-    expect(screen.getByText('learning_evidence_extraction')).toBeInTheDocument();
-    expect(screen.getByText('manager_analytics')).toBeInTheDocument();
-    expect(screen.getByText('auto_title')).toBeInTheDocument();
+    expect(screen.getByText('Exercises')).toBeInTheDocument();
+    // Component personas are hidden until the group is expanded; raw labels never show.
+    expect(screen.queryByText('student')).not.toBeInTheDocument();
+    expect(screen.queryByText('pair_coder')).not.toBeInTheDocument();
   });
 
-  it('hides sub_labels by default until the parent label is expanded', () => {
+  it('uses display names for pipeline labels and never shows raw labels', () => {
     render(<SpendBreakdown breakdown={FIXTURE} />);
-    // learning_evidence_extraction has sub_labels but they should not be visible yet
-    expect(screen.queryByText(/from student sessions/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/from pair_coder sessions/i)).not.toBeInTheDocument();
+    expect(screen.getByText('learning evidence')).toBeInTheDocument();
+    expect(screen.getByText('auto-title')).toBeInTheDocument();
+    expect(screen.queryByText('learning_evidence_extraction')).not.toBeInTheDocument();
+    expect(screen.queryByText('auto_title')).not.toBeInTheDocument();
+  });
+
+  it('reveals component personas (with display names) when the Exercises group is expanded', async () => {
+    const user = userEvent.setup();
+    render(<SpendBreakdown breakdown={FIXTURE} />);
+    await user.click(screen.getByRole('button', { name: /expand Exercises breakdown/i }));
+    expect(screen.getByText(/from TA office hours sessions/i)).toBeInTheDocument();
+    expect(screen.getByText(/from pair coding sessions/i)).toBeInTheDocument();
   });
 
   it('reveals sub_labels when the parent label row is clicked', async () => {
     const user = userEvent.setup();
     render(<SpendBreakdown breakdown={FIXTURE} />);
     await user.click(screen.getByRole('button', {
-      name: /expand learning_evidence_extraction breakdown/i,
+      name: /expand learning evidence breakdown/i,
     }));
-    expect(screen.getByText(/from student sessions/i)).toBeInTheDocument();
-    expect(screen.getByText(/from pair_coder sessions/i)).toBeInTheDocument();
+    expect(screen.getByText(/from TA office hours sessions/i)).toBeInTheDocument();
+    expect(screen.getByText(/from pair coding sessions/i)).toBeInTheDocument();
   });
 
   it('renders an empty state when breakdown is null', () => {
@@ -153,9 +163,9 @@ describe('SpendBreakdown', () => {
 
   it('does not render an expand button for labels without sub_labels', () => {
     render(<SpendBreakdown breakdown={FIXTURE} />);
-    // `student` (under live_conversation) has no sub_labels — no expand button
+    // `auto-title` (under utility) has no sub_labels — no expand button
     expect(screen.queryByRole('button', {
-      name: /expand student breakdown/i,
+      name: /expand auto-title breakdown/i,
     })).not.toBeInTheDocument();
   });
 
@@ -179,8 +189,8 @@ describe('SpendBreakdown', () => {
 
   it('formats spend values as USD', () => {
     render(<SpendBreakdown breakdown={FIXTURE} />);
-    const section = screen.getByText('live_conversation').closest('div, section, tr');
-    if (!section) throw new Error('live_conversation row not found');
+    const section = screen.getByText('exercises/mentor sessions').closest('div, section, tr');
+    if (!section) throw new Error('exercises/mentor sessions row not found');
     expect(within(section as HTMLElement).getByText('$12.00')).toBeInTheDocument();
   });
 });

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from mira.manager.spend_breakdown import (
+    MANAGER_ACTIVITY_LABELS,
     BreakdownRow,
     TrendRow,
     aggregate_spend_breakdown,
@@ -52,13 +53,14 @@ def test_parse_label_empty_string() -> None:
     [
         ("student", "live_conversation"),
         ("pair_coder", "live_conversation"),
+        ("broken_code", "live_conversation"),
         ("mentor", "live_conversation"),
         ("mentor_standalone", "live_conversation"),
-        ("manager_assistant", "live_conversation"),
+        ("manager_assistant", "manager_activities"),
         ("learning_evidence_extraction", "post_session_pipeline"),
-        ("manager_analytics", "post_session_pipeline"),
-        ("manager_profile", "post_session_pipeline"),
-        ("course_objective_extraction", "course_setup"),
+        ("manager_analytics", "manager_activities"),
+        ("manager_profile", "manager_activities"),
+        ("course_objective_extraction", "manager_activities"),
         ("course_material_indexing", "course_setup"),
         ("auto_title", "utility"),
         ("some_future_label", "other"),
@@ -176,7 +178,7 @@ def test_aggregate_groups_by_category() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
         BreakdownRow(
-            label="course_objective_extraction", model="claude-sonnet-4-6",
+            label="course_material_indexing", model="claude-sonnet-4-6",
             input_tokens=1_000_000, output_tokens=0,
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
@@ -193,6 +195,37 @@ def test_aggregate_groups_by_category() -> None:
     assert "utility" in categories
 
 
+def test_aggregate_broken_code_grouped_with_live_conversation() -> None:
+    """broken_code is a live-conversation persona, not 'other'."""
+    rows = [
+        BreakdownRow(
+            label="broken_code", model="claude-sonnet-4-6",
+            input_tokens=1_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+    ]
+    result = aggregate_spend_breakdown(rows)
+    assert [c.category for c in result.categories] == ["live_conversation"]
+    assert result.categories[0].labels[0].label == "broken_code"
+
+
+def test_aggregate_manager_activity_labels_share_one_category() -> None:
+    """All manager-activity labels roll up under a single manager_activities category."""
+    rows = [
+        BreakdownRow(
+            label=label, model="claude-sonnet-4-6",
+            input_tokens=1_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        )
+        for label in MANAGER_ACTIVITY_LABELS
+    ]
+    result = aggregate_spend_breakdown(rows)
+    categories = {c.category: c for c in result.categories}
+    assert "manager_activities" in categories
+    labels = {lb.label for lb in categories["manager_activities"].labels}
+    assert labels == set(MANAGER_ACTIVITY_LABELS)
+
+
 def test_aggregate_categories_sorted_by_spend_desc() -> None:
     """Categories appear in descending spend order so the top of the table is the biggest item."""
     rows = [
@@ -207,7 +240,7 @@ def test_aggregate_categories_sorted_by_spend_desc() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
         BreakdownRow(
-            label="course_objective_extraction", model="claude-sonnet-4-6",
+            label="course_material_indexing", model="claude-sonnet-4-6",
             input_tokens=1_000_000, output_tokens=0,
             cache_read_tokens=0, cache_creation_tokens=0,
         ),

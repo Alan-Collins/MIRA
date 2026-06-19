@@ -353,6 +353,32 @@
   border-top: 1px solid var(--border);
 }
 
+/* Section header that holds a title plus an inline control (e.g. the module filter). */
+.reporting-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.reporting-section-head .reporting-toolbar {
+  margin-bottom: 0;
+}
+
+/* Explanatory help text under a sub-heading (e.g. how a metric is computed). */
+.reporting-help {
+  font-size: 12px;
+  color: var(--text-muted);
+  max-width: 70ch;
+  margin: 4px 0 12px;
+}
+
+.reporting-clear-concern {
+  font-size: 12px;
+  padding: 2px 10px;
+}
+
 .profile-text {
   white-space: pre-wrap;
   font-family: var(--font-code);
