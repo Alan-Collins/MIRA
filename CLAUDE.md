@@ -14,6 +14,11 @@ both relevant files before starting.
   tool. Never ask questions in plain text output — they are easy to overlook and create
   confusion when mixed with other content.
 
+## Git Commit Rules
+
+**Committing is mandatory, not optional, and does not require the user to ask.** After completing each logical unit of work (a passing test cycle, a feature, a bugfix), immediately commit it with `--author="Claude_Bot <claude_bot@anthropic.com>"` Do not wait for the user to request a commit. Do not end a turn with uncommitted changes you authored.
+Write a concise subject line (≤72 chars) describing what changed and why. Add a body only when extra context is genuinely needed.
+
 ## Running the Application
 
 ```bash
@@ -82,6 +87,3 @@ When the bug involves a race condition, effect re-firing, or timing-sensitive as
 - **Assert intermediate behavior, not just final state.** Assert call counts or intermediate state transitions rather than only final rendered state.
 - **If a test passes before any implementation change**, it is not isolating the race — add explicit synchronization (flush promises, advance timers) or tighten the assertion.
 
-## Commit Conventions
-
-Always commit with `--author="Claude_Bot <claude_bot@anthropic.com>"`. Write a concise subject line (≤72 chars) describing what changed and why. Add a body only when extra context is genuinely needed. Commit explicitly during the session with proper messages — do not rely on the Stop hook to capture work.
