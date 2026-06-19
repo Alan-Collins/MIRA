@@ -106,6 +106,28 @@ describe('PairCodingView — join', () => {
   });
 });
 
+describe('PairCodingView — browser Back leaves in progress', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  it('sends end_session in_progress on popstate (no confirmation modal)', async () => {
+    await renderView();
+    mockSend.mockClear();
+    act(() => window.dispatchEvent(new PopStateEvent('popstate', { state: null })));
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'end_session',
+        conv_id: 'pair-test-id',
+        status: 'in_progress',
+      })
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
 describe('PairCodingView — openMentor', () => {
   beforeEach(() => {
     mockSend.mockClear();

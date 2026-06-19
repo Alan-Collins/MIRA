@@ -47,13 +47,30 @@ export default function App() {
   const [validating, setValidating] = useState(() => !isPopup && getToken() !== null);
 
   useEffect(() => {
+    // Seed the current history entry so Back/Forward restore MIRA routes
+    // instead of leaving the app on the first Back press. Uses the initial
+    // route/state captured on mount; the effect intentionally runs once.
+    window.history.replaceState({ miraRoute: route, miraState: routeState ?? null }, '');
+
     function handleNavigate(e: Event) {
       const detail = (e as CustomEvent).detail as { route: AppRoute; state?: unknown };
+      window.history.pushState({ miraRoute: detail.route, miraState: detail.state ?? null }, '');
       setRoute(detail.route);
       setRouteState(detail.state);
     }
+    function handlePopState(e: PopStateEvent) {
+      const st = e.state as { miraRoute?: AppRoute; miraState?: unknown } | null;
+      if (!st || !st.miraRoute) return;
+      setRoute(st.miraRoute);
+      setRouteState(st.miraState ?? undefined);
+    }
     window.addEventListener('mira:navigate', handleNavigate);
-    return () => window.removeEventListener('mira:navigate', handleNavigate);
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('mira:navigate', handleNavigate);
+      window.removeEventListener('popstate', handlePopState);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -64,6 +81,7 @@ export default function App() {
       if (!valid) {
         setRoute('login');
         setRouteState(undefined);
+        window.history.replaceState({ miraRoute: 'login', miraState: null }, '');
       }
       setValidating(false);
     });

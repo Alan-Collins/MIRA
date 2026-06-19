@@ -3,6 +3,7 @@ import { ResizeHandle } from '../components/ResizeHandle';
 import type { CodeSnapshot, Language, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
+import { useLeaveOnBack } from '../hooks/useLeaveOnBack';
 import { freshConvId, getOrCreateMentorConvIdForParent } from '../lib/convId';
 import { snapshotIndexForMessage } from '../lib/codeSnapshots';
 import { getUsername } from '../lib/auth';
@@ -315,6 +316,13 @@ export function PairCodingView({ routeState }: Props) {
     send({ type: 'end_session', conv_id: convId, status: 'finished' });
     navigateToExerciseList();
   };
+
+  // Browser Back/Forward leaves the exercise without a confirmation modal,
+  // treated as "Still in progress". The router (App.tsx) handles the route
+  // change on popstate; this only performs the in-progress session cleanup.
+  useLeaveOnBack(() => {
+    if (convId) send({ type: 'end_session', conv_id: convId, status: 'in_progress' });
+  });
 
   const openMentor = async () => {
     const supConvId = await getOrCreateMentorConvIdForParent(convId);

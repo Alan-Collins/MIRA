@@ -479,6 +479,29 @@ describe('MainView — Leave Session', () => {
   });
 });
 
+describe('MainView — browser Back leaves in progress', () => {
+  beforeEach(() => {
+    mockSend.mockClear();
+    mockFetch.mockClear();
+    vi.resetModules();
+  });
+
+  it('sends end_session in_progress on popstate (no confirmation modal)', async () => {
+    await renderMainView();
+    mockSend.mockClear();
+    act(() => window.dispatchEvent(new PopStateEvent('popstate', { state: null })));
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'end_session',
+        conv_id: 'office_hours-test-id',
+        status: 'in_progress',
+      })
+    );
+    // The leave-confirmation modal must not appear.
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
 describe('MainView — openMentor', () => {
   beforeEach(() => {
     mockSend.mockClear();

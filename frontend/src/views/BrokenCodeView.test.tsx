@@ -76,6 +76,22 @@ async function fillAndSubmitDiagnosis() {
   await user.click(screen.getByRole('button', { name: /submit diagnosis/i }));
 }
 
+describe('BrokenCodeView — browser Back leaves in progress', () => {
+  it('sends end_session in_progress on popstate (no confirmation modal)', () => {
+    renderView();
+    mockSend.mockClear();
+    act(() => window.dispatchEvent(new PopStateEvent('popstate', { state: null })));
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'end_session',
+        conv_id: 'broken-code-test-id',
+        status: 'in_progress',
+      })
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
 describe('BrokenCodeView — diagnosis gate', () => {
   it('shows the diagnosis form and locks the editor before submission', () => {
     renderView();

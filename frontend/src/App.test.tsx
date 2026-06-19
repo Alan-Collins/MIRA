@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, act } from '@testing-library/react';
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
@@ -68,5 +68,69 @@ describe('App startup auth gating', () => {
     });
     expect(screen.queryByText(/Choose a learning tool/i)).not.toBeInTheDocument();
     expect(localStorage.getItem('mira:token')).toBeNull();
+  });
+});
+
+describe('App browser history navigation', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    localStorage.clear();
+    window.history.replaceState(null, '');
+  });
+
+  function dispatchNavigate(route: string, state?: unknown) {
+    act(() => {
+      window.dispatchEvent(new CustomEvent('mira:navigate', { detail: { route, state } }));
+    });
+  }
+
+  async function renderLoggedIn() {
+    localStorage.setItem('mira:token', 'good-token');
+    localStorage.setItem('mira:role', 'user');
+    routeFetch(200);
+    await renderApp();
+    expect(await screen.findByText(/Choose a learning tool/i)).toBeInTheDocument();
+  }
+
+  it('seeds the current history entry with the initial route', async () => {
+    await renderLoggedIn();
+    expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('user-home');
+  });
+
+  it('pushes a new history entry when navigating to a new route', async () => {
+    await renderLoggedIn();
+    const lenBefore = window.history.length;
+    dispatchNavigate('help');
+    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+    expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('help');
+    expect(window.history.length).toBe(lenBefore + 1);
+  });
+
+  it('restores the previous route when the browser Back button is pressed', async () => {
+    await renderLoggedIn();
+    dispatchNavigate('help');
+    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+
+    act(() => {
+      window.history.back();
+    });
+
+    expect(await screen.findByText(/Choose a learning tool/i)).toBeInTheDocument();
+  });
+
+  it('restores forward route state when the browser Forward button is pressed', async () => {
+    await renderLoggedIn();
+    dispatchNavigate('help');
+    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+
+    act(() => {
+      window.history.back();
+    });
+    expect(await screen.findByText(/Choose a learning tool/i)).toBeInTheDocument();
+
+    act(() => {
+      window.history.forward();
+    });
+    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
   });
 });

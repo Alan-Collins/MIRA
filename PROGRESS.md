@@ -1,5 +1,27 @@
 # Progress
 
+## Browser Back/Forward navigation within MIRA (2026-06-19) ✅
+
+The custom event router (`mira:navigate`) never touched the History API, so the
+first browser Back press left MIRA entirely. Now Back/Forward navigate between
+MIRA pages like a normal web app.
+
+Done:
+- ✅ `App.tsx` integrates the History API: seeds the current entry with
+  `replaceState` on mount, `pushState`s on every `mira:navigate`, and restores
+  route + routeState from `history.state` on `popstate`. Login redirect on a
+  rejected token uses `replaceState` so Back can't return to a 401 route.
+- ✅ New `hooks/useLeaveOnBack.ts` runs a callback on `popstate` (latest-ref so
+  the inline closure can capture current `convId`/`send` without re-subscribing).
+- ✅ All three exercise views (`MainView`, `PairCodingView`, `BrokenCodeView`)
+  call `useLeaveOnBack` to send `end_session { status: 'in_progress' }` when the
+  user presses Back — same as choosing "Still in progress", with no confirmation
+  modal. The router handles the actual route change.
+
+**Tests:** `cd frontend && npm test` → 876 passed (+11 new: 3 hook, 4 App routing,
+1 per exercise view). `npx tsc --noEmit` clean. New lint findings are the
+codebase's existing tolerated `ref.current = x` during-render pattern.
+
 ## Manager Reporting & Statistics — navigation + correctness improvements (2026-06-19) ✅
 
 Five independent improvements to the manager Reporting & Statistics view, plus a
