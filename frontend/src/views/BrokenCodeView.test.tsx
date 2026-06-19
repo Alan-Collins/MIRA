@@ -338,20 +338,31 @@ describe('BrokenCodeView — phone layout', () => {
     window.matchMedia = originalMatchMedia;
   });
 
-  it('renders a Code|Chat toggle and shows only the code panel by default', () => {
+  it('renders a Chat|Code|Terminal toggle and shows the chat panel by default', () => {
     const { container } = renderView();
-    expect(screen.getByRole('button', { name: 'Code' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Chat' })).toBeInTheDocument();
-    expect(container.querySelector('.left-col')!.classList.contains('hidden')).toBe(false);
-    // The chat lives in .right-col, hidden via inline display on phone.
+    expect(screen.getByRole('button', { name: 'Code' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Terminal' })).toBeInTheDocument();
+    // Chat active by default: left-col hidden, chat (in .right-col) visible.
+    expect(container.querySelector('.left-col')!.classList.contains('hidden')).toBe(true);
+    expect((container.querySelector('.right-col') as HTMLElement).style.display).toBe('flex');
+  });
+
+  it('switches to the code panel when the Code toggle is tapped', async () => {
+    const user = userEvent.setup();
+    const { container } = renderView();
+    await user.click(screen.getByRole('button', { name: 'Code' }));
+    const leftCol = container.querySelector('.left-col')!;
+    expect(leftCol.classList.contains('hidden')).toBe(false);
+    expect(leftCol.classList.contains('phone-code')).toBe(true);
     expect((container.querySelector('.right-col') as HTMLElement).style.display).toBe('none');
   });
 
-  it('switches to the chat panel when the Chat toggle is tapped', async () => {
+  it('switches to the terminal panel when the Terminal toggle is tapped', async () => {
     const user = userEvent.setup();
     const { container } = renderView();
-    await user.click(screen.getByRole('button', { name: 'Chat' }));
-    expect(container.querySelector('.left-col')!.classList.contains('hidden')).toBe(true);
-    expect((container.querySelector('.right-col') as HTMLElement).style.display).toBe('flex');
+    await user.click(screen.getByRole('button', { name: 'Terminal' }));
+    expect(container.querySelector('.left-col')!.classList.contains('phone-terminal')).toBe(true);
+    expect((container.querySelector('.right-col') as HTMLElement).style.display).toBe('none');
   });
 });

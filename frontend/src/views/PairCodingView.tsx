@@ -71,7 +71,12 @@ export function PairCodingView({ routeState }: Props) {
 
   // On phones the panels stack into one view switched by a top toggle.
   const isPhone = useIsPhone();
-  const [activePanel, setActivePanel] = useState<'code' | 'chat'>('code');
+  const [activePanel, setActivePanel] = useState<'chat' | 'code' | 'terminal'>('chat');
+  const leftColPhoneClass = !isPhone
+    ? ''
+    : activePanel === 'chat' ? 'hidden'
+    : activePanel === 'terminal' ? 'phone-terminal'
+    : 'phone-code';
 
   const handleHorizontalResize = (delta: number) => {
     const containerWidth = containerRef.current?.clientWidth ?? 1;
@@ -402,7 +407,7 @@ export function PairCodingView({ routeState }: Props) {
       {isPhone && (
         <div className="phone-panel-bar">
           <PanelToggle
-            options={[{ key: 'code', label: 'Code' }, { key: 'chat', label: 'Chat' }]}
+            options={[{ key: 'chat', label: 'Chat' }, { key: 'code', label: 'Code' }, { key: 'terminal', label: 'Terminal' }]}
             value={activePanel}
             onChange={setActivePanel}
           />
@@ -410,7 +415,7 @@ export function PairCodingView({ routeState }: Props) {
       )}
       <div className="main" ref={containerRef}>
         <div
-          className={`left-col${isPhone && activePanel !== 'code' ? ' hidden' : ''}`}
+          className={`left-col${leftColPhoneClass ? ' ' + leftColPhoneClass : ''}`}
           style={{ width: `${leftPct}%` }}
         >
           {isNavigator ? (

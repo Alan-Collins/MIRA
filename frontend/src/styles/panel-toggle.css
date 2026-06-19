@@ -44,7 +44,8 @@
   flex-shrink: 0;
 }
 
-/* Phone layout: collapse the side-by-side panels into one full-width panel. */
+/* Phone layout: collapse the side-by-side panels into one full-width panel,
+   switched by the top toggle (Chat / Code / Terminal). */
 @media (max-width: 700px) {
   .main .left-col {
     width: 100% !important;
@@ -52,7 +53,17 @@
   .main .resize-handle {
     display: none;
   }
-  .terminal-panel {
-    height: 140px !important;
+  /* Code view: hide the terminal — it's reachable via the Terminal tab. */
+  .left-col.phone-code .terminal-panel {
+    display: none;
+  }
+  /* Terminal view: hide the editor and let the terminal fill the panel. */
+  .left-col.phone-terminal .code-panel,
+  .left-col.phone-terminal .navigator-code-panel {
+    display: none;
+  }
+  .left-col.phone-terminal .terminal-panel {
+    flex: 1;
+    height: auto !important;
   }
 }
