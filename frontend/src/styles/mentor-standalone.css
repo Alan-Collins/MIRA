@@ -20,6 +20,20 @@
   overflow: hidden;
 }
 
+/* Phone layout: show one panel at a time, switched by the top toggle. */
+@media (max-width: 700px) {
+  .mentor-standalone-body.phone-show-chat .conv-sidebar {
+    display: none;
+  }
+  .mentor-standalone-body.phone-show-history .mentor-standalone-chat,
+  .mentor-standalone-body.phone-show-history .mentor-standalone-splash {
+    display: none;
+  }
+  .mentor-standalone-body.phone-show-history .conv-sidebar {
+    width: 100%;
+  }
+}
+
 /* Conversation Sidebar */
 
 .conv-sidebar {

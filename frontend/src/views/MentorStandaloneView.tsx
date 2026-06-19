@@ -11,6 +11,8 @@ import { Tooltip } from '../components/Tooltip';
 import { HelpButton } from '../components/HelpButton';
 import { ConversationSidebar } from '../components/mentor/ConversationSidebar';
 import type { ConversationMeta } from '../components/mentor/ConversationSidebar';
+import { PanelToggle } from '../components/PanelToggle';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
@@ -32,6 +34,10 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
   const [canRetry, setCanRetry] = useState(false);
 
   const history = useChatHistory({ peerLabel: 'Mentor' });
+
+  // On phones the history sidebar and active chat are switched by a top toggle.
+  const isPhone = useIsPhone();
+  const [activePanel, setActivePanel] = useState<'history' | 'chat'>('chat');
 
   useEffect(() => {
     document.title = 'Mentor Chat';
@@ -176,6 +182,7 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
   };
 
   function handleSelect(convId: string) {
+    setActivePanel('chat');  // on phone, picking from History jumps to the chat
     if (convId === activeConvId) return;
     dropPendingRetry();
     history.clear();
@@ -185,6 +192,7 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
   async function handleNew() {
     const newId = await freshMentorStandaloneConvId(nextIndex);
     setNextIndex((n) => n + 1);
+    setActivePanel('chat');
     dropPendingRetry();
     history.clear();
     setActiveConvId(newId);
@@ -204,6 +212,7 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
       });
       if (!resp.ok) return;
       const data: { conv_id: string } = await resp.json();
+      setActivePanel('chat');
       dropPendingRetry();
       history.clear();
       setActiveConvId(data.conv_id);
@@ -302,6 +311,15 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
         <div style={{ flex: 1 }} />
         <HelpButton topicId="mentor-chat" />
       </TopBar>
+      {isPhone && (
+        <div className="phone-panel-bar">
+          <PanelToggle
+            options={[{ key: 'history', label: 'History' }, { key: 'chat', label: 'Chat' }]}
+            value={activePanel}
+            onChange={setActivePanel}
+          />
+        </div>
+      )}
       {deleteTarget && (
         <div className="modal-overlay">
           <div className="modal" role="dialog" aria-modal="true">
@@ -313,7 +331,7 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
           </div>
         </div>
       )}
-      <div className="mentor-standalone-body">
+      <div className={`mentor-standalone-body${isPhone ? (activePanel === 'history' ? ' phone-show-history' : ' phone-show-chat') : ''}`}>
         <ConversationSidebar
           conversations={conversations}
           activeConvId={activeConvId}
