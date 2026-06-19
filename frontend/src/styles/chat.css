@@ -7,6 +7,7 @@
 }
 
 .chat-panel.solo { flex: 1; }
+.chat-panel.hidden { display: none; }
 
 .conv-id-badge {
   font-family: var(--font-code);

@@ -15,6 +15,8 @@ import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ManagerBanner } from '../components/ManagerBanner';
 import { Tooltip } from '../components/Tooltip';
+import { PanelToggle } from '../components/PanelToggle';
+import { useIsPhone } from '../hooks/useIsPhone';
 import { MentorButton } from '../components/mentor/MentorButton';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
@@ -139,6 +141,10 @@ export function BrokenCodeView({ routeState }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const startLeftPctRef = useRef(leftPct);
   const startTermHeightRef = useRef(termHeight);
+
+  // On phones the panels stack into one view switched by a top toggle.
+  const isPhone = useIsPhone();
+  const [activePanel, setActivePanel] = useState<'code' | 'chat'>('code');
 
   const handleHorizontalResize = (delta: number) => {
     const containerWidth = containerRef.current?.clientWidth ?? 1;
@@ -476,8 +482,20 @@ export function BrokenCodeView({ routeState }: Props) {
         <div style={{ flex: 1 }} />
         <HelpButton topicId="broken-code" />
       </TopBar>
+      {isPhone && (
+        <div className="phone-panel-bar">
+          <PanelToggle
+            options={[{ key: 'code', label: 'Code' }, { key: 'chat', label: 'Chat' }]}
+            value={activePanel}
+            onChange={setActivePanel}
+          />
+        </div>
+      )}
       <div className="main" ref={containerRef}>
-        <div className="left-col" style={{ width: `${leftPct}%` }}>
+        <div
+          className={`left-col${isPhone && activePanel !== 'code' ? ' hidden' : ''}`}
+          style={{ width: `${leftPct}%` }}
+        >
           <EditableCodePanel
             language={codeLanguage}
             value={isAtCurrent ? codeValue : (historyState.snapshots[historyState.index]?.content ?? codeValue)}
@@ -501,7 +519,7 @@ export function BrokenCodeView({ routeState }: Props) {
           onDragStart={() => { startLeftPctRef.current = leftPct; }}
           onResize={handleHorizontalResize}
         />
-        <div className="right-col" style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
+        <div className="right-col" style={{ display: isPhone && activePanel !== 'chat' ? 'none' : 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
           {!editorUnlocked && <DiagnosisPanel onSubmit={handleSubmitDiagnosis} />}
           <ChatPanel
             convId={convId}

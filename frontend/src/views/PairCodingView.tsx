@@ -17,6 +17,8 @@ import { ChatPanel } from '../components/chat/ChatPanel';
 import { ManagerBanner } from '../components/ManagerBanner';
 import { Tooltip } from '../components/Tooltip';
 import { MentorButton } from '../components/mentor/MentorButton';
+import { PanelToggle } from '../components/PanelToggle';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
@@ -66,6 +68,10 @@ export function PairCodingView({ routeState }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const startLeftPctRef = useRef(leftPct);
   const startTermHeightRef = useRef(termHeight);
+
+  // On phones the panels stack into one view switched by a top toggle.
+  const isPhone = useIsPhone();
+  const [activePanel, setActivePanel] = useState<'code' | 'chat'>('code');
 
   const handleHorizontalResize = (delta: number) => {
     const containerWidth = containerRef.current?.clientWidth ?? 1;
@@ -393,8 +399,20 @@ export function PairCodingView({ routeState }: Props) {
         <div style={{ flex: 1 }} />
         <HelpButton topicId="pair-coding" />
       </TopBar>
+      {isPhone && (
+        <div className="phone-panel-bar">
+          <PanelToggle
+            options={[{ key: 'code', label: 'Code' }, { key: 'chat', label: 'Chat' }]}
+            value={activePanel}
+            onChange={setActivePanel}
+          />
+        </div>
+      )}
       <div className="main" ref={containerRef}>
-        <div className="left-col" style={{ width: `${leftPct}%` }}>
+        <div
+          className={`left-col${isPhone && activePanel !== 'code' ? ' hidden' : ''}`}
+          style={{ width: `${leftPct}%` }}
+        >
           {isNavigator ? (
             <NavigatorCodePanel
               history={historyState.snapshots}
@@ -434,6 +452,7 @@ export function PairCodingView({ routeState }: Props) {
           onRetry={canRetry ? handleRetry : null}
           onMessageClick={handleMessageClick}
           selectedTs={selectedMsgTs ?? undefined}
+          className={isPhone && activePanel !== 'chat' ? 'hidden' : ''}
         />
       </div>
     </>

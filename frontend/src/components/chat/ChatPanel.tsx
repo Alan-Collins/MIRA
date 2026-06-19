@@ -14,6 +14,8 @@ interface ChatPanelProps {
   // When set, a "Retry last message" bar is shown above the input — used after a
   // daily-limit rejection so the student can resend without retyping.
   onRetry?: (() => void) | null;
+  // Extra classes (e.g. `hidden` on phones when another panel is active).
+  className?: string;
 }
 
 export function ChatPanel({
@@ -25,9 +27,10 @@ export function ChatPanel({
   selectedTs,
   onEvidenceLinkClick,
   onRetry,
+  className = '',
 }: ChatPanelProps) {
   return (
-    <div className={`chat-panel ${solo ? 'solo' : ''}`}>
+    <div className={`chat-panel ${solo ? 'solo' : ''} ${className}`.trim()}>
       <div className="panel-header">
         <span className="panel-title">Chat</span>
         <span className="conv-id-badge">conv: {convId}</span>

@@ -33,3 +33,26 @@
   background: var(--accent);
   color: #fff;
 }
+
+/* Thin bar that hosts the toggle directly under the TopBar on phones. */
+.phone-panel-bar {
+  display: flex;
+  justify-content: center;
+  padding: 6px;
+  background: var(--surface2);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+/* Phone layout: collapse the side-by-side panels into one full-width panel. */
+@media (max-width: 700px) {
+  .main .left-col {
+    width: 100% !important;
+  }
+  .main .resize-handle {
+    display: none;
+  }
+  .terminal-panel {
+    height: 140px !important;
+  }
+}
