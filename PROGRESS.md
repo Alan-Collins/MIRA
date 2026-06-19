@@ -32,6 +32,19 @@ phone-layout block per exercise/mentor view). `tsc --noEmit` clean.
 **Manual UI:** not run in this session (recommended: DevTools device emulation + a real
 Android phone — confirm input reachable and toggles switch panels).
 
+Follow-up refinements (same day):
+- ✅ **Keyboard-safe layout.** Added `interactive-widget=resizes-content` to the viewport
+  meta so the on-screen keyboard shrinks the layout viewport (TopBar stays visible, the
+  chat message area compresses) instead of overlaying and pushing content up with blank
+  space left behind.
+- ✅ **Chat-first default.** Phone exercise views now default the active panel to **Chat**
+  (shown before Code) on start.
+- ✅ **Terminal as a third tab.** The phone toggle is now `Chat | Code | Terminal`. The
+  terminal is hidden in the Code view (freeing space) and fills the panel in the Terminal
+  view, driven by `.left-col.phone-code`/`.phone-terminal` modifier classes.
+- Tests: 897 passed (per-view phone blocks updated for the Chat default + a Terminal-tab
+  assertion). `tsc` clean.
+
 ## Browser Back/Forward navigation within MIRA (2026-06-19) ✅
 
 The custom event router (`mira:navigate`) never touched the History API, so the
