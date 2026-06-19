@@ -34,6 +34,43 @@ const pairPayload = {
   exercise: { id: 9, title: 'Split Words' },
 };
 
+const multiSnapshotPayload = {
+  conv_id: 'pair-2',
+  user_id: '7',
+  exercise_id: 9,
+  exercise: { id: 9, title: 'Split Words' },
+  session_kind: 'pair_coder',
+  transcript_messages: [
+    { role: 'user', content: 'first attempt', ts: '2024-06-15T10:00:00Z' },
+    { role: 'assistant', content: 'reply one', ts: '2024-06-15T10:01:00Z' },
+    { role: 'user', content: 'second attempt', ts: '2024-06-15T10:02:00Z' },
+    { role: 'assistant', content: 'reply two', ts: '2024-06-15T10:03:00Z' },
+  ],
+  code_history: [
+    { language: 'python', content: 'first_snapshot = 1', ts: '2024-06-15T10:00:00Z' },
+    { language: 'python', content: 'second_snapshot = 2', ts: '2024-06-15T10:02:00Z' },
+  ],
+  highlight_candidates: [],
+  summary_text: null,
+};
+
+const brokenCodePayload = {
+  conv_id: 'broken-1',
+  user_id: '7',
+  exercise_id: 9,
+  exercise: { id: 9, title: 'Fix the Bug' },
+  session_kind: 'broken_code',
+  transcript_messages: [
+    { role: 'user', content: 'here is my fix', ts: '2024-06-15T10:00:00Z' },
+    { role: 'assistant', content: 'Good thinking on the bug.', ts: '2024-06-15T10:01:00Z' },
+  ],
+  code_history: [
+    { language: 'python', content: 'def fixed(): return 42', ts: '2024-06-15T10:00:00Z' },
+  ],
+  highlight_candidates: [],
+  summary_text: null,
+};
+
 describe('EvidenceModal', () => {
   beforeEach(() => {
     mockFetch.mockReset();
@@ -135,6 +172,46 @@ describe('EvidenceModal', () => {
         body: JSON.stringify({ snapshot_index: 0 }),
       }),
     );
+  });
+
+  it('jumps the code panel to the snapshot as of a clicked message and selects it', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(multiSnapshotPayload),
+    });
+
+    const { container } = render(
+      <EvidenceModal convId="pair-2" userId="7" initialTab="transcript" onClose={vi.fn()} />,
+    );
+
+    // Defaults to the latest snapshot.
+    expect(await screen.findByText('Current')).toBeInTheDocument();
+
+    // Clicking the first (earlier) message resolves to the first snapshot.
+    await user.click(screen.getByText('first attempt'));
+    await waitFor(() => expect(screen.getByText('Step 1 of 2')).toBeInTheDocument());
+    const selected = container.querySelector('.msg-row.selected');
+    expect(selected?.textContent).toContain('first attempt');
+
+    // A later message with no exact snapshot still resolves to the latest at-or-before it.
+    await user.click(screen.getByText('reply two'));
+    await waitFor(() => expect(screen.getByText('Current')).toBeInTheDocument());
+  });
+
+  it('renders code replay for a broken-code session', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(brokenCodePayload),
+    });
+
+    render(
+      <EvidenceModal convId="broken-1" userId="7" initialTab="transcript" onClose={vi.fn()} />,
+    );
+
+    expect(await screen.findByRole('button', { name: 'Run' })).toBeInTheDocument();
+    expect(screen.getByText('fixed')).toBeInTheDocument();
+    expect(screen.getByText('Debugging Coach')).toBeInTheDocument();
   });
 
   it('highlights transcript messages that match a quote or evidence candidate', async () => {

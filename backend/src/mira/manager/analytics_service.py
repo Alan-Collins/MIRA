@@ -106,7 +106,7 @@ def _display_content(kind: str, msg: Message) -> str:
 
 
 def _code_history_from_messages(kind: str, messages: list[Message]) -> list[_EvidenceCodeSnapshot]:
-    if kind not in ("student", "pair_coder"):
+    if kind not in ("student", "pair_coder", "broken_code"):
         return []
 
     snapshots: list[_EvidenceCodeSnapshot] = []
@@ -133,7 +133,7 @@ def _code_history_from_messages(kind: str, messages: list[Message]) -> list[_Evi
                         args=args if isinstance(args, str) else "",
                     )
                 )
-        elif message.role == "user" and kind == "pair_coder":
+        elif message.role == "user" and kind in ("pair_coder", "broken_code"):
             match = _DRIVER_CODE_RE.search(message.content)
             if match and match.group(1) in ("python", "bash"):
                 snapshots.append(
@@ -144,7 +144,7 @@ def _code_history_from_messages(kind: str, messages: list[Message]) -> list[_Evi
                     )
                 )
 
-    if kind == "pair_coder":
+    if kind in ("pair_coder", "broken_code"):
         snapshots.sort(key=lambda item: item.ts)
     return snapshots
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ServerMessage } from '../lib/protocol';
 import { makeHistorySnapshot, makeHistoryMessage } from '../test/fixtures';
@@ -277,5 +277,33 @@ describe('BrokenCodeView — streamed replies (chat_chunk / chat_done)', () => {
       capturedOnMessage({ type: 'chat_chunk', conv_id: 'broken-code-other', sender: 'Debugging Coach', delta: 'not for us' });
     });
     expect(screen.queryByText('not for us')).not.toBeInTheDocument();
+  });
+});
+
+describe('BrokenCodeView — message click to code snapshot', () => {
+  it('clicking a message jumps the editor to the snapshot as of that message', async () => {
+    const user = userEvent.setup();
+    renderView();
+    act(() => {
+      capturedOnMessage({
+        ...makeHistorySnapshot(
+          'broken-code-test-id',
+          [
+            makeHistoryMessage({ role: 'assistant', content: 'first version', ts: '2024-01-01T00:00:01.000Z' }),
+            makeHistoryMessage({ role: 'assistant', content: 'second version', ts: '2024-01-01T00:00:02.000Z' }),
+          ],
+          [
+            { language: 'python', content: 'x = 1', ts: '2024-01-01T00:00:01.000Z' },
+            { language: 'python', content: 'x = 2', ts: '2024-01-01T00:00:02.000Z' },
+          ],
+        ),
+      });
+    });
+
+    // Editor defaults to the latest snapshot (2 of 2).
+    await waitFor(() => expect(screen.getByText('2 / 2')).toBeInTheDocument());
+
+    await user.click(screen.getByText('first version'));
+    await waitFor(() => expect(screen.getByText('1 / 2')).toBeInTheDocument());
   });
 });

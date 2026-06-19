@@ -4,6 +4,7 @@ import type { CodeSnapshot, Language, ServerMessage, TerminalLine as TerminalLin
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { freshConvId, getOrCreateMentorConvIdForParent } from '../lib/convId';
+import { snapshotIndexForMessage } from '../lib/codeSnapshots';
 import { getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
@@ -84,7 +85,6 @@ export function PairCodingView({ routeState }: Props) {
   const [historyState, setHistoryState] = useState<{ snapshots: CodeSnapshot[]; index: number }>({ snapshots: [], index: -1 });
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
-  const [msgCodeMap, setMsgCodeMap] = useState<Map<string, number>>(new Map());
   const [selectedMsgTs, setSelectedMsgTs] = useState<string | null>(null);
   const pendingCodeIndexRef = useRef<number | null>(null);
   const lastSentCodeRef = useRef<string>('');
@@ -94,6 +94,15 @@ export function PairCodingView({ routeState }: Props) {
   const [canRetry, setCanRetry] = useState(false);
 
   const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem } = history;
+
+  // Re-stamp a live snapshot with the server timestamp of the message it belongs
+  // to, so message→snapshot resolution stays consistent with reloaded sessions.
+  const stampSnapshotTs = useCallback((index: number, ts: string) => {
+    setHistoryState(prev => ({
+      ...prev,
+      snapshots: prev.snapshots.map((s, i) => (i === index ? { ...s, ts } : s)),
+    }));
+  }, []);
 
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
@@ -105,9 +114,6 @@ export function PairCodingView({ routeState }: Props) {
           seedFromHistory(displayable);
           if (msg.code_history.length > 0) {
             setHistoryState({ snapshots: msg.code_history, index: msg.code_history.length - 1 });
-            const map = new Map<string, number>();
-            msg.code_history.forEach((snap, i) => map.set(snap.ts, i));
-            setMsgCodeMap(map);
           }
         }
         break;
@@ -115,13 +121,9 @@ export function PairCodingView({ routeState }: Props) {
         if (msg.conv_id === convId) {
           appendPeer(msg.sender || 'Pair Coder', msg.content, msg.timestamp);
           setCanRetry(false);
-          if (pendingCodeIndexRef.current !== null) {
-            const idx = pendingCodeIndexRef.current;
+          if (pendingCodeIndexRef.current !== null && msg.timestamp) {
+            stampSnapshotTs(pendingCodeIndexRef.current, msg.timestamp);
             pendingCodeIndexRef.current = null;
-            if (msg.timestamp) {
-              const ts = msg.timestamp;
-              setMsgCodeMap(prev => new Map([...prev, [ts, idx]]));
-            }
           }
         }
         break;
@@ -135,10 +137,9 @@ export function PairCodingView({ routeState }: Props) {
       case 'chat_done':
         if (msg.conv_id === convId) {
           endPeerStream(msg.ts);
-          if (pendingCodeIndexRef.current !== null) {
-            const idx = pendingCodeIndexRef.current;
+          if (pendingCodeIndexRef.current !== null && msg.ts) {
+            stampSnapshotTs(pendingCodeIndexRef.current, msg.ts);
             pendingCodeIndexRef.current = null;
-            setMsgCodeMap(prev => new Map([...prev, [msg.ts, idx]]));
           }
         }
         break;
@@ -184,7 +185,7 @@ export function PairCodingView({ routeState }: Props) {
         if (msg.reason === 'daily_cap') setCanRetry(true);
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, setCanRetry]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, setCanRetry, stampSnapshotTs]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -259,7 +260,6 @@ export function PairCodingView({ routeState }: Props) {
     setCodeLanguage('python');
     setHistoryState({ snapshots: [], index: -1 });
     setTermLines([]);
-    setMsgCodeMap(new Map());
     setSelectedMsgTs(null);
     lastSentCodeRef.current = '';
     pendingTerminalRef.current = [];
@@ -277,7 +277,6 @@ export function PairCodingView({ routeState }: Props) {
     setCodeLanguage('python');
     setHistoryState({ snapshots: [], index: -1 });
     setTermLines([]);
-    setMsgCodeMap(new Map());
     setSelectedMsgTs(null);
     lastSentCodeRef.current = '';
     pendingTerminalRef.current = [];
@@ -299,11 +298,11 @@ export function PairCodingView({ routeState }: Props) {
     setSelectedMsgTs(null);
   };
   const handleMessageClick = useCallback((ts: string) => {
-    const idx = msgCodeMap.get(ts);
-    if (idx === undefined) return;
+    const idx = snapshotIndexForMessage(historyState.snapshots, ts);
+    if (idx < 0) return;
     setHistoryState(prev => ({ ...prev, index: idx }));
     setSelectedMsgTs(ts);
-  }, [msgCodeMap]);
+  }, [historyState.snapshots]);
 
   const navigateToExerciseList = () => navigate('exercise-list', { kind: 'pair_coding' });
 
@@ -425,8 +424,8 @@ export function PairCodingView({ routeState }: Props) {
           entries={history.entries}
           onSend={handleSend}
           onRetry={canRetry ? handleRetry : null}
-          onMessageClick={isNavigator ? handleMessageClick : undefined}
-          selectedTs={isNavigator ? selectedMsgTs ?? undefined : undefined}
+          onMessageClick={handleMessageClick}
+          selectedTs={selectedMsgTs ?? undefined}
         />
       </div>
     </>

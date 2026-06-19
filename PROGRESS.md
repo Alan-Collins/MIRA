@@ -1,5 +1,32 @@
 # Progress
 
+## Click-a-message → show code snapshot, across all coding views + manager (2026-06-19) ✅
+
+Previously only pair-coding navigator mode let you click a message to jump the code
+panel; the manager evidence modal had no such link, and broken-code sessions showed
+no code there at all. Now every coding surface resolves a clicked message to the code
+state **as of** that message (latest snapshot with `ts <= message.ts`).
+
+Done:
+- ✅ Shared helper `frontend/src/lib/codeSnapshots.ts` (`snapshotIndexForMessage`,
+  `<=` resolution, order-independent) + tests.
+- ✅ `MessageList` makes **all** messages clickable (was peer-only).
+- ✅ Wired click-to-snapshot in `PairCodingView` (both driver + navigator; dropped the
+  exact-match `msgCodeMap` in favour of the helper), `MainView`, `BrokenCodeView`, and
+  the manager `EvidenceModal`. Live snapshots are re-stamped with the server message
+  `ts` (reusing `pendingCodeIndexRef`) so live resolution matches reloaded sessions.
+- ✅ Manager modal: added `broken_code` to `canReplayCode` and a "Debugging Coach"
+  label; aligned backend `_code_history_from_messages` with the live extractor in
+  `chat_service._on_join` so broken-code sessions surface code (kinds + user
+  `[CODE CHANGE]` extraction + sort).
+- Mentor / mentor-standalone intentionally excluded (no code panel).
+
+**Tests:** `cd frontend && … npm test` → 856 passed; `cd backend && uv run pytest`
+→ 1300 passed; `npx tsc --noEmit` clean. New tests: `codeSnapshots.test.ts`,
+EvidenceModal click + broken-code replay, per-view click tests, backend
+`test_code_history_extraction.py`.
+**Manual UI:** not run in this session.
+
 ## Per-student mentor personality + socratic default (2026-06-17) ✅
 
 The 4 mentor personalities were a single course-wide manager setting. Now the

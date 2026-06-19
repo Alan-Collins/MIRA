@@ -4,6 +4,7 @@ import type { CodeSnapshot, Language, ServerMessage, TerminalLine as TerminalLin
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { freshConvId, getOrCreateMentorConvIdForParent } from '../lib/convId';
+import { snapshotIndexForMessage } from '../lib/codeSnapshots';
 import { getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
@@ -155,15 +156,26 @@ export function BrokenCodeView({ routeState }: Props) {
   const [codeValue, setCodeValue] = useState('');
   const [codeLanguage, setCodeLanguage] = useState<Language>('python');
   const [historyState, setHistoryState] = useState<{ snapshots: CodeSnapshot[]; index: number }>({ snapshots: [], index: -1 });
+  const [selectedMsgTs, setSelectedMsgTs] = useState<string | null>(null);
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const lastSentCodeRef = useRef<string>('');
+  const pendingCodeIndexRef = useRef<number | null>(null);
   const pendingTerminalRef = useRef<TerminalLineData[]>([]);
   // Last content sent, for the daily-limit Retry button.
   const lastSentRef = useRef<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
 
   const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem } = history;
+
+  // Re-stamp a live snapshot with the server timestamp of the message it belongs
+  // to, so message→snapshot resolution stays consistent with reloaded sessions.
+  const stampSnapshotTs = useCallback((index: number, ts: string) => {
+    setHistoryState(prev => ({
+      ...prev,
+      snapshots: prev.snapshots.map((s, i) => (i === index ? { ...s, ts } : s)),
+    }));
+  }, []);
 
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
@@ -184,6 +196,10 @@ export function BrokenCodeView({ routeState }: Props) {
         if (msg.conv_id === convId) {
           appendPeer(msg.sender || 'Debugging Coach', msg.content, msg.timestamp);
           setCanRetry(false);
+          if (pendingCodeIndexRef.current !== null && msg.timestamp) {
+            stampSnapshotTs(pendingCodeIndexRef.current, msg.timestamp);
+            pendingCodeIndexRef.current = null;
+          }
         }
         break;
       case 'chat_chunk':
@@ -194,15 +210,23 @@ export function BrokenCodeView({ routeState }: Props) {
         }
         break;
       case 'chat_done':
-        if (msg.conv_id === convId) endPeerStream(msg.ts);
+        if (msg.conv_id === convId) {
+          endPeerStream(msg.ts);
+          if (pendingCodeIndexRef.current !== null && msg.ts) {
+            stampSnapshotTs(pendingCodeIndexRef.current, msg.ts);
+            pendingCodeIndexRef.current = null;
+          }
+        }
         break;
       case 'code_update':
         setCodeValue(msg.content);
         setCodeLanguage(msg.language);
         setHistoryState(prev => {
           const next = [...prev.snapshots, { language: msg.language, content: msg.content, ts: new Date().toISOString() }];
+          pendingCodeIndexRef.current = next.length - 1;
           return { snapshots: next, index: next.length - 1 };
         });
+        setSelectedMsgTs(null);
         break;
       case 'terminal_output':
         setTermLines((prev) => [...prev, ...msg.lines]);
@@ -242,7 +266,7 @@ export function BrokenCodeView({ routeState }: Props) {
         }
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, setCanRetry]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, setCanRetry, stampSnapshotTs]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -283,6 +307,7 @@ export function BrokenCodeView({ routeState }: Props) {
       pendingTerminalRef.current = [];
     }
     setCanRetry(false);
+    setSelectedMsgTs(null);
     lastSentRef.current = content;
     history.appendUser(text);
     send({ type: 'chat_message', conv_id: convId, content });
@@ -320,6 +345,7 @@ export function BrokenCodeView({ routeState }: Props) {
     setCodeValue('');
     setCodeLanguage('python');
     setHistoryState({ snapshots: [], index: -1 });
+    setSelectedMsgTs(null);
     setTermLines([]);
     setEditorUnlocked(false);
     lastSentCodeRef.current = '';
@@ -354,6 +380,12 @@ export function BrokenCodeView({ routeState }: Props) {
   const handleHistoryForward = () => {
     setHistoryState(prev => ({ ...prev, index: Math.min(prev.snapshots.length - 1, prev.index + 1) }));
   };
+  const handleMessageClick = useCallback((ts: string) => {
+    const idx = snapshotIndexForMessage(historyState.snapshots, ts);
+    if (idx < 0) return;
+    setHistoryState(prev => ({ ...prev, index: idx }));
+    setSelectedMsgTs(ts);
+  }, [historyState.snapshots]);
 
   const navigateToExerciseList = () => navigate('exercise-list', { kind: 'broken_code' });
 
@@ -468,6 +500,8 @@ export function BrokenCodeView({ routeState }: Props) {
             entries={history.entries}
             onSend={handleSend}
             onRetry={canRetry ? handleRetry : null}
+            onMessageClick={handleMessageClick}
+            selectedTs={selectedMsgTs ?? undefined}
           />
         </div>
       </div>

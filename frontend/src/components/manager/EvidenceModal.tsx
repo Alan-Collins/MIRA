@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getToken } from '../../lib/auth';
+import { snapshotIndexForMessage } from '../../lib/codeSnapshots';
 import type { EvidenceTab } from '../../lib/evidenceLinks';
 import { renderMarkdown } from '../../lib/markdown';
 import type { CodeSnapshot, TerminalLine as TerminalLineData } from '../../lib/protocol';
@@ -86,6 +87,9 @@ function messageSender(role: string, sessionKind: string): { role: 'user' | 'pee
   if (sessionKind === 'pair_coder') {
     return { role: 'peer', senderName: 'Pair Coder' };
   }
+  if (sessionKind === 'broken_code') {
+    return { role: 'peer', senderName: 'Debugging Coach' };
+  }
   return { role: 'peer', senderName: 'Assistant' };
 }
 
@@ -129,9 +133,11 @@ function readableSessionKind(kind: string): string {
 function EvidenceChatTranscript({
   entries,
   highlightedTs,
+  onMessageClick,
 }: {
   entries: ChatEntry[];
   highlightedTs: string | null;
+  onMessageClick?: (ts: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -159,6 +165,7 @@ function EvidenceChatTranscript({
               senderName={entry.senderName}
               text={entry.text}
               ts={entry.ts}
+              onClick={onMessageClick ? () => onMessageClick(entry.ts) : undefined}
               selected={entry.ts === highlightedTs}
             />
           ) : null,
@@ -175,6 +182,7 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
   const [hiddenRuns, setHiddenRuns] = useState<HiddenTestRunPayload[] | null>(null);
   const [hiddenRunsError, setHiddenRunsError] = useState<string | null>(null);
   const [codeIndex, setCodeIndex] = useState(0);
+  const [selectedMsgTs, setSelectedMsgTs] = useState<string | null>(null);
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
@@ -191,6 +199,7 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
     setPayload(null);
     setError(null);
     setCodeIndex(0);
+    setSelectedMsgTs(null);
     setTermLines([]);
     setLastRunAt(null);
     setRunError(null);
@@ -266,8 +275,17 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
   }, [payload, quote]);
 
   const codeHistory = payload?.code_history ?? [];
-  const canReplayCode = payload?.session_kind === 'student' || payload?.session_kind === 'pair_coder';
+  const canReplayCode = payload?.session_kind === 'student'
+    || payload?.session_kind === 'pair_coder'
+    || payload?.session_kind === 'broken_code';
   const selectedSnapshot = codeHistory[codeIndex];
+
+  const handleMessageClick = useCallback((ts: string) => {
+    const idx = snapshotIndexForMessage(codeHistory, ts);
+    if (idx < 0) return;
+    setCodeIndex(idx);
+    setSelectedMsgTs(ts);
+  }, [codeHistory]);
   const tabs = useMemo<EvidenceModalTab[]>(
     () => (payload?.session_kind === 'pair_coder'
       ? ['transcript', 'summary', 'hidden-tests']
@@ -375,7 +393,11 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
                   {runError && <p className="alert alert--error">{runError}</p>}
                   <TerminalPanel lines={termLines} lastRunAt={lastRunAt} />
                 </section>
-                <EvidenceChatTranscript entries={entries} highlightedTs={highlightedTs} />
+                <EvidenceChatTranscript
+                  entries={entries}
+                  highlightedTs={selectedMsgTs ?? highlightedTs}
+                  onMessageClick={handleMessageClick}
+                />
               </div>
             ) : (
               <EvidenceChatTranscript entries={entries} highlightedTs={highlightedTs} />

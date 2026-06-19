@@ -803,3 +803,27 @@ describe('MainView — streamed replies (chat_chunk / chat_done)', () => {
     expect(screen.queryByText('preamble text')).not.toBeInTheDocument();
   });
 });
+
+describe('MainView — message click to code snapshot', () => {
+  it('clicking a message jumps the code panel to the snapshot as of that message', async () => {
+    const user = userEvent.setup();
+    await renderMainView();
+    injectMessage(
+      makeHistorySnapshot(
+        'office_hours-test-id',
+        [
+          makeHistoryMessage({ role: 'assistant', content: 'first version', ts: '2024-01-01T00:00:01.000Z' }),
+          makeHistoryMessage({ role: 'assistant', content: 'second version', ts: '2024-01-01T00:00:02.000Z' }),
+        ],
+        [
+          { language: 'python', content: 'x = 1', ts: '2024-01-01T00:00:01.000Z' },
+          { language: 'python', content: 'x = 2', ts: '2024-01-01T00:00:02.000Z' },
+        ],
+      ),
+    );
+
+    await waitFor(() => expect(screen.getByText('Current')).toBeInTheDocument());
+    await user.click(screen.getByText('first version'));
+    await waitFor(() => expect(screen.getByText('Step 1 of 2')).toBeInTheDocument());
+  });
+});

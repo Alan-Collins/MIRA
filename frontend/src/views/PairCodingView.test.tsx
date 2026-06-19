@@ -712,6 +712,28 @@ describe('PairCodingView — message click to revert code state', () => {
     await waitFor(() => expect(screen.getByText('Current')).toBeInTheDocument());
   });
 
+  it('clicking a message jumps the code state in driver mode too', async () => {
+    const user = userEvent.setup();
+    await renderView(); // driver mode (default)
+
+    injectMessage({
+      type: 'history_snapshot',
+      conv_id: 'pair-test-id',
+      messages: [
+        makeHistoryMessage({ role: 'assistant', content: 'First version', ts: '2024-01-01T00:00:01.000Z' }),
+        makeHistoryMessage({ role: 'assistant', content: 'Second version', ts: '2024-01-01T00:00:02.000Z' }),
+      ],
+      code_history: [
+        { language: 'python', content: 'x = 1', ts: '2024-01-01T00:00:01.000Z' },
+        { language: 'python', content: 'x = 2', ts: '2024-01-01T00:00:02.000Z' },
+      ],
+    } as any);
+
+    await waitFor(() => expect(screen.getByText('2 / 2')).toBeInTheDocument());
+    await user.click(screen.getByText(/First version/i));
+    await waitFor(() => expect(screen.getByText('1 / 2')).toBeInTheDocument());
+  });
+
   it('code_history in history_snapshot enables message click navigation', async () => {
     const user = userEvent.setup();
     await renderInNavigatorMode();

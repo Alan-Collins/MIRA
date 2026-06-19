@@ -4,6 +4,7 @@ import type { CodeSnapshot, ServerMessage, TerminalLine as TerminalLineData } fr
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { freshConvId, getOrCreateMentorConvIdForParent } from '../lib/convId';
+import { snapshotIndexForMessage } from '../lib/codeSnapshots';
 import { getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
@@ -74,8 +75,10 @@ export function MainView({ routeState }: Props) {
 
   const history = useChatHistory({ peerLabel: 'Student' });
   const [historyState, setHistoryState] = useState<{ snapshots: CodeSnapshot[]; index: number }>({ snapshots: [], index: -1 });
+  const [selectedMsgTs, setSelectedMsgTs] = useState<string | null>(null);
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
+  const pendingCodeIndexRef = useRef<number | null>(null);
   const pendingTerminalRef = useRef<TerminalLineData[]>([]);
   // Last content actually sent (incl. any terminal-output prefix) so the daily-limit
   // Retry button can resend it verbatim without re-appending the bubble.
@@ -83,6 +86,15 @@ export function MainView({ routeState }: Props) {
   const [canRetry, setCanRetry] = useState(false);
 
   const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem } = history;
+
+  // Re-stamp a live snapshot with the server timestamp of the message it belongs
+  // to, so message→snapshot resolution stays consistent with reloaded sessions.
+  const stampSnapshotTs = useCallback((index: number, ts: string) => {
+    setHistoryState(prev => ({
+      ...prev,
+      snapshots: prev.snapshots.map((s, i) => (i === index ? { ...s, ts } : s)),
+    }));
+  }, []);
 
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
@@ -98,6 +110,10 @@ export function MainView({ routeState }: Props) {
         if (msg.conv_id === convId) {
           appendPeer(msg.sender || 'Student', msg.content, msg.timestamp);
           setCanRetry(false);  // a reply arrived — the message went through
+          if (pendingCodeIndexRef.current !== null && msg.timestamp) {
+            stampSnapshotTs(pendingCodeIndexRef.current, msg.timestamp);
+            pendingCodeIndexRef.current = null;
+          }
         }
         break;
       case 'chat_chunk':
@@ -108,14 +124,22 @@ export function MainView({ routeState }: Props) {
         }
         break;
       case 'chat_done':
-        if (msg.conv_id === convId) endPeerStream(msg.ts);
+        if (msg.conv_id === convId) {
+          endPeerStream(msg.ts);
+          if (pendingCodeIndexRef.current !== null && msg.ts) {
+            stampSnapshotTs(pendingCodeIndexRef.current, msg.ts);
+            pendingCodeIndexRef.current = null;
+          }
+        }
         break;
       case 'code_update':
         setHistoryState(prev => {
           const snap: CodeSnapshot = { language: msg.language, content: msg.content, ts: new Date().toISOString() };
           const snapshots = [...prev.snapshots, snap];
+          pendingCodeIndexRef.current = snapshots.length - 1;
           return { snapshots, index: snapshots.length - 1 };
         });
+        setSelectedMsgTs(null);
         break;
       case 'terminal_output':
         setTermLines((prev) => [...prev, ...msg.lines]);
@@ -149,7 +173,7 @@ export function MainView({ routeState }: Props) {
         if (msg.reason === 'daily_cap') setCanRetry(true);
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, setCanRetry]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, setCanRetry, stampSnapshotTs]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -181,6 +205,13 @@ export function MainView({ routeState }: Props) {
   const handleHistoryForward = () =>
     setHistoryState(prev => ({ ...prev, index: Math.min(prev.snapshots.length - 1, prev.index + 1) }));
 
+  const handleMessageClick = useCallback((ts: string) => {
+    const idx = snapshotIndexForMessage(historyState.snapshots, ts);
+    if (idx < 0) return;
+    setHistoryState(prev => ({ ...prev, index: idx }));
+    setSelectedMsgTs(ts);
+  }, [historyState.snapshots]);
+
   const handleSend = (text: string) => {
     let content = text;
     if (pendingTerminalRef.current.length > 0) {
@@ -211,6 +242,7 @@ export function MainView({ routeState }: Props) {
     setConvId(newConvId);
     history.clear();
     setHistoryState({ snapshots: [], index: -1 });
+    setSelectedMsgTs(null);
     setTermLines([]);
     pendingTerminalRef.current = [];
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
@@ -226,6 +258,7 @@ export function MainView({ routeState }: Props) {
     setShowResetModal(false);
     history.clear();
     setHistoryState({ snapshots: [], index: -1 });
+    setSelectedMsgTs(null);
     setTermLines([]);
     pendingTerminalRef.current = [];
     send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
@@ -328,7 +361,7 @@ export function MainView({ routeState }: Props) {
           onDragStart={() => { startLeftPctRef.current = leftPct; }}
           onResize={handleHorizontalResize}
         />
-        <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} onRetry={canRetry ? handleRetry : null} />
+        <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} onRetry={canRetry ? handleRetry : null} onMessageClick={handleMessageClick} selectedTs={selectedMsgTs ?? undefined} />
       </div>
     </>
   );

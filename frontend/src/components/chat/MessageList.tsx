@@ -41,8 +41,8 @@ export function MessageList({
             senderName={e.senderName}
             text={e.text}
             ts={e.ts}
-            onClick={e.role === 'peer' && onMessageClick ? () => onMessageClick(e.ts) : undefined}
-            selected={e.role === 'peer' && e.ts === selectedTs}
+            onClick={onMessageClick ? () => onMessageClick(e.ts) : undefined}
+            selected={e.ts === selectedTs}
             onEvidenceLinkClick={e.role === 'peer' ? onEvidenceLinkClick : undefined}
           />
         ),
