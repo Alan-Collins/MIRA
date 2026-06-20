@@ -25,7 +25,7 @@ from ..llm.anthropic_client import AnthropicClient
 from ..learning.mentor_tools import truncate_summary_body
 from ..learning.state_service import LearningStateService
 from .handlers import DispatchContext
-from .prompt_context import criteria_block, manager_prompt_block
+from .prompt_context import criteria_block, hidden_tests_block, manager_prompt_block
 from .streaming import ReplyStream
 from .tools.mentor import SET_STUDENT_NAME_TOOL, mentor_student_name_block
 from .tools.pair import (
@@ -906,21 +906,34 @@ class ChatService:
         await self._repo.append_message(conv_id, "assistant", raw)
         await self._handle_student_reply(conv_id, raw)
 
+    def _render_pair_system(self, conv_id: str) -> str:
+        exercise = self._session_exercise.get(conv_id)
+        mode = (exercise.mode or "driver") if exercise else "driver"
+        focus = (exercise.focus or "medium") if exercise else "medium"
+        persona = build_pair_coder_persona(mode)
+        return self._prompts.render(
+            persona.prompt_template,
+            focus=focus,
+            exercise_description=(exercise.description or "") if exercise else "",
+            manager_prompt=manager_prompt_block(
+                "\n\n".join(
+                    part for part in [
+                        exercise.manager_prompt if exercise else "",
+                        criteria_block(exercise),
+                    ] if part
+                )
+            ) if exercise else "",
+            starter_code=(exercise.starter_code or "") if exercise else "",
+            hidden_tests=hidden_tests_block(exercise),
+        )
+
     async def _send_auto_pair_greeting(self, conv_id: str) -> None:
         greeting = "Hi."
         if not await self._claim_auto_greeting(conv_id, greeting):
             return
         exercise = self._session_exercise.get(conv_id)
         mode = (exercise.mode or "driver") if exercise else "driver"
-        focus = (exercise.focus or "medium") if exercise else "medium"
-        persona = build_pair_coder_persona(mode)
-        system = self._prompts.render(
-            persona.prompt_template,
-            focus=focus,
-            exercise_description=(exercise.description or "") if exercise else "",
-            manager_prompt=manager_prompt_block(exercise.manager_prompt or "") if exercise else "",
-            starter_code=(exercise.starter_code or "") if exercise else "",
-        )
+        system = self._render_pair_system(conv_id)
         try:
             raw = await self._llm.complete(
                 system=system,
@@ -954,6 +967,7 @@ class ChatService:
             starter_code=(exercise.starter_code or "") if exercise else "",
             language=(exercise.starter_code_language or "python") if exercise else "python",
             manager_prompt=manager_block,
+            hidden_tests=hidden_tests_block(exercise),
         )
 
     async def _send_auto_broken_code_greeting(self, conv_id: str) -> None:

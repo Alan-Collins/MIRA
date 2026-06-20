@@ -980,3 +980,56 @@ async def test_display_content_leaves_plain_user_message_unchanged():
     msg = Message(role="user", content=raw, ts="2024-01-01T00:00:00", hidden=False)
     result = _display_content("pair_coder", msg)
     assert result == raw
+
+
+# ---------------------------------------------------------------------------
+# Hidden test source in the system prompt
+# ---------------------------------------------------------------------------
+
+
+_HIDDEN_SRC = "assert add(1, 2) == 3, 'addition is wrong'"
+
+
+def test_pair_driver_system_includes_hidden_test_source():
+    ex = _make_exercise(mode="driver", hidden_tests=_HIDDEN_SRC)
+    service, _ws, _runner = _make_service(ex)
+    service._session_exercise["pair-abc"] = ex
+    system = service._render_pair_system("pair-abc")
+    assert "These are the exercise's private hidden tests" in system
+    assert _HIDDEN_SRC in system
+
+
+def test_pair_navigator_system_includes_hidden_test_source():
+    ex = _make_exercise(mode="navigator", hidden_tests=_HIDDEN_SRC)
+    service, _ws, _runner = _make_service(ex)
+    service._session_exercise["pair-abc"] = ex
+    system = service._render_pair_system("pair-abc")
+    assert "These are the exercise's private hidden tests" in system
+    assert _HIDDEN_SRC in system
+
+
+def test_pair_system_omits_block_when_no_hidden_tests():
+    ex = _make_exercise(mode="driver", hidden_tests=None)
+    service, _ws, _runner = _make_service(ex)
+    service._session_exercise["pair-abc"] = ex
+    system = service._render_pair_system("pair-abc")
+    assert "These are the exercise's private hidden tests" not in system
+
+
+def test_broken_code_system_includes_hidden_test_source():
+    ex = _make_exercise(mode="driver", hidden_tests=_HIDDEN_SRC)
+    object.__setattr__(ex, "kind", "broken_code")
+    service, _ws, _runner = _make_service(ex)
+    service._session_exercise["bc-abc"] = ex
+    system = service._render_broken_code_system("bc-abc")
+    assert "These are the exercise's private hidden tests" in system
+    assert _HIDDEN_SRC in system
+
+
+def test_broken_code_system_omits_block_when_no_hidden_tests():
+    ex = _make_exercise(mode="driver", hidden_tests=None)
+    object.__setattr__(ex, "kind", "broken_code")
+    service, _ws, _runner = _make_service(ex)
+    service._session_exercise["bc-abc"] = ex
+    system = service._render_broken_code_system("bc-abc")
+    assert "These are the exercise's private hidden tests" not in system

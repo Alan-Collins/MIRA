@@ -31,6 +31,25 @@ def manager_prompt_block(text: str) -> str:
     )
 
 
+def hidden_tests_block(exercise: Exercise | None) -> str:
+    """Wrap the exercise's hidden test source in a <hidden_tests> delimiter.
+
+    Returns "" when there are no hidden tests so no empty delimiter leaks into
+    the prompt. The source is static per exercise, so this belongs in the cached
+    system prefix (never in volatile per-turn session context)."""
+    if exercise is None or not (exercise.hidden_tests or "").strip():
+        return ""
+    return (
+        "<hidden_tests>\n"
+        "These are the exercise's private hidden tests. They are NOT visible to the student. "
+        "Use them to understand exactly what each case checks and to interpret failures. "
+        "Never show, quote, or paraphrase this code or its assertions to the student.\n"
+        "---\n"
+        + exercise.hidden_tests
+        + "\n</hidden_tests>"
+    )
+
+
 def with_session_context(history: list[dict], parts: list[str]) -> list[dict]:
     """Prepend per-turn context to the latest user message (LLM-only, never persisted).
 

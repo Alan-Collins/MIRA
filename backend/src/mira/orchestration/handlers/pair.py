@@ -7,9 +7,7 @@ import json
 
 from ...llm.anthropic_client import MaxTokensExceededError
 from ...personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
-from ...personas.pair_coder import build_pair_coder_persona
 from ...ws.protocol import SystemMessage
-from ..prompt_context import criteria_block, manager_prompt_block
 from ..streaming import JsonReplyStream, ReplyStream
 from ..tools.pair import RUN_HIDDEN_TESTS_TOOL
 from .base import DispatchContext, PersonaHandler, persist_preamble
@@ -26,22 +24,7 @@ class PairCoderHandler(PersonaHandler):
         history = ctx.history
         exercise = svc._session_exercise.get(conv_id)
         mode = (exercise.mode or "driver") if exercise else "driver"
-        focus = (exercise.focus or "medium") if exercise else "medium"
-        persona = build_pair_coder_persona(mode)
-        system = svc._prompts.render(
-            persona.prompt_template,
-            focus=focus,
-            exercise_description=(exercise.description or "") if exercise else "",
-            manager_prompt=manager_prompt_block(
-                "\n\n".join(
-                    part for part in [
-                        exercise.manager_prompt if exercise else "",
-                        criteria_block(exercise),
-                    ] if part
-                )
-            ) if exercise else "",
-            starter_code=(exercise.starter_code or "") if exercise else "",
-        )
+        system = svc._render_pair_system(conv_id)
         pair_output_config = PAIR_OUTPUT_CONFIG if mode == "navigator" else None
         # Driver replies are plain text and stream directly; navigator
         # replies are structured JSON — only the response_message value
