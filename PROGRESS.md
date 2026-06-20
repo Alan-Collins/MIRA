@@ -1,5 +1,32 @@
 # Progress
 
+## Focus-conditional pair prompts + "Sure!" greeting fix (2026-06-19) ✅
+
+The `pair_coder_driver`/`pair_coder_nav` prompts shipped all three interaction-focus
+variants (low/medium/high) permanently, in two places each ("Handling failures" depth +
+"Behaviour by interaction focus"). Only one level ever applies per exercise, so the model
+read two contradictory rulebooks it was told to ignore — a real bleed/confusion risk and a
+small (~300–400 token) per-turn cost on the cached prefix.
+
+Also investigated: pair coach always opened first turns with "Sure! The task is to…".
+Root cause (confirmed by tracing): not a prefill or code (`prefill=None`); the auto-greeting
+(`_send_auto_pair_greeting`) sends a bare `"Hi."` user turn, and the model treats the
+task-laden system prompt as the request + `"Hi."` as the go-signal, opening with agreeable
+filler. Neither persona had any first-turn opening instruction.
+
+Done:
+- ✅ Focus-conditional blocks: templates carry all three levels wrapped in
+  `<!--focus:LEVEL-->…<!--/focus:LEVEL-->` markers; `PromptLoader.render` strips the
+  non-matching blocks when a `focus` value is supplied (already passed by
+  `_render_pair_system`). All level text stays in markdown; only the selection regex is in
+  Python. No new files — kept levels adjacent for easy comparison/tuning.
+- ✅ Added first-turn opening instruction to both personas: greet, restate the task, do not
+  lead with "Sure!"/"Of course!".
+
+**Tests:** 4 new `test_prompt_loader.py` cases (focus filtering, multi-region, no-focus
+passthrough, real pair templates inject one level). Full backend suite: 1326 passed.
+**Manual:** not run — prompt edits need a backend restart to take effect.
+
 ## Hidden test source visible to pair-coding personas (2026-06-19) ✅
 
 During test runs the `pair_coder` / `broken_code` personas struggled to use hidden tests

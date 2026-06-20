@@ -13,6 +13,23 @@ from pathlib import Path
 
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
+# Focus-conditional blocks: ``<!--focus:LEVEL-->…<!--/focus:LEVEL-->``. When a
+# ``focus`` value is supplied to ``render``, only the block matching that level
+# is kept (unwrapped); the others are dropped. This lets a template carry all
+# interaction-focus variants side by side while the model only ever sees the
+# one configured for the exercise.
+_FOCUS_BLOCK_RE = re.compile(
+    r"[ \t]*<!--focus:(\w+)-->\n?(.*?)\n?[ \t]*<!--/focus:\1-->[ \t]*\n?",
+    re.DOTALL,
+)
+
+
+def _filter_focus_blocks(template: str, focus: str) -> str:
+    def _sub(m: re.Match[str]) -> str:
+        return m.group(2) if m.group(1) == focus else ""
+
+    return _FOCUS_BLOCK_RE.sub(_sub, template)
+
 
 class PromptLoader:
     def __init__(self, prompts_dir: str | Path) -> None:
@@ -30,6 +47,8 @@ class PromptLoader:
 
     def render(self, name: str, /, **ctx: str) -> str:
         template = self.load(name)
+        if "focus" in ctx:
+            template = _filter_focus_blocks(template, str(ctx["focus"]))
 
         def _sub(m: re.Match[str]) -> str:
             key = m.group(1)
