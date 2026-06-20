@@ -53,3 +53,25 @@
   align-self: flex-end;
   margin-top: 8px;
 }
+
+/* Diagnosis gate layout: chat on top, diagnosis form below, in one scrollable
+   column. On tall screens the chat grows to fill and the form sits beneath it;
+   on a short window or phone the column overflows and the user scrolls down from
+   the chat to the form (and back up). */
+.right-col--diagnosis {
+  overflow-y: auto;
+}
+
+.right-col--diagnosis .chat-panel {
+  /* Grow to fill spare height, but never collapse below a usable size so the
+     form below stays reachable by scrolling rather than crushing the chat. */
+  flex: 1 1 280px;
+  min-height: 280px;
+}
+
+.right-col--diagnosis .diagnosis-panel {
+  /* Natural height; the outer column owns the scroll, so no inner scrollbar. */
+  flex: 0 0 auto;
+  overflow: visible;
+  margin-bottom: 12px;
+}

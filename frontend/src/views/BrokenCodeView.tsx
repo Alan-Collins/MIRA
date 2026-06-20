@@ -532,8 +532,12 @@ export function BrokenCodeView({ routeState }: Props) {
           onDragStart={() => { startLeftPctRef.current = leftPct; }}
           onResize={handleHorizontalResize}
         />
-        <div className="right-col" style={{ display: isPhone && activePanel !== 'chat' ? 'none' : 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
-          {!editorUnlocked && <DiagnosisPanel onSubmit={handleSubmitDiagnosis} />}
+        <div
+          className={`right-col${!editorUnlocked ? ' right-col--diagnosis' : ''}`}
+          style={{ display: isPhone && activePanel !== 'chat' ? 'none' : 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}
+        >
+          {/* Chat sits above the diagnosis form; the column scrolls as one unit so a
+              short window or phone can scroll down from the chat to the form. */}
           <ChatPanel
             convId={convId}
             entries={history.entries}
@@ -542,6 +546,7 @@ export function BrokenCodeView({ routeState }: Props) {
             onMessageClick={handleMessageClick}
             selectedTs={selectedMsgTs ?? undefined}
           />
+          {!editorUnlocked && <DiagnosisPanel onSubmit={handleSubmitDiagnosis} />}
         </div>
       </div>
     </>

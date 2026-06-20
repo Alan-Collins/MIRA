@@ -49,13 +49,17 @@
 /* When CodeMirror owns the scroll, disable the container's own overflow */
 .code-scroll--cm {
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
+  position: relative;
 }
 
-/* Make the CodeMirror editor fill its flex container */
+/* Fill the container absolutely so the editor always has a definite height.
+   A flex height (flex: 1) can leave .cm-scroller without a fixed height, which
+   lets it grow to fit its content — there is then nothing to scroll, so the
+   mouse wheel does nothing even though drag-select still nudges the view.
+   Pinning to inset: 0 keeps the scroller bounded so the wheel scrolls. */
 .code-scroll--cm .cm-editor {
-  flex: 1;
+  position: absolute;
+  inset: 0;
   font-family: var(--font-code);
   font-size: 13px;
   line-height: 1.6;

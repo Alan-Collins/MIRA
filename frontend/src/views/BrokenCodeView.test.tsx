@@ -107,6 +107,27 @@ describe('BrokenCodeView — diagnosis gate', () => {
     expect(editor.getAttribute('aria-readonly')).toBe('true');
   });
 
+  it('stacks the chat above the diagnosis form in a scrollable column', () => {
+    const { container } = renderView();
+    const rightCol = container.querySelector('.right-col') as HTMLElement;
+    // The scroll-mode class drives the combined chat+form scroll container.
+    expect(rightCol.classList.contains('right-col--diagnosis')).toBe(true);
+    const chat = rightCol.querySelector('.chat-panel')!;
+    const form = rightCol.querySelector('.diagnosis-panel')!;
+    // Chat comes first (on top); the form follows it (below).
+    expect(chat.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('drops the diagnosis scroll mode once the editor unlocks', () => {
+    const { container } = renderView();
+    act(() => {
+      capturedOnMessage({ type: 'editor_unlocked', conv_id: 'broken-code-test-id' });
+    });
+    const rightCol = container.querySelector('.right-col') as HTMLElement;
+    expect(rightCol.classList.contains('right-col--diagnosis')).toBe(false);
+    expect(rightCol.querySelector('.diagnosis-panel')).toBeNull();
+  });
+
   it('requires all three answers before enabling submit', async () => {
     renderView();
     const user = userEvent.setup();

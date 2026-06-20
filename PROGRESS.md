@@ -1,5 +1,28 @@
 # Progress
 
+## Editor wheel-scroll + stacked chat/diagnosis layout (2026-06-20) 🔄
+
+Follow-ups after browser testing the read-only editor:
+
+1. **Mouse-wheel still didn't scroll the locked editor** (drag-select did). CodeMirror
+   only attaches a *passive* wheel listener — it never blocks native scroll — and drag
+   working proves `.cm-scroller` is scrollable, so the cause is subtle. Best-effort fix:
+   `.code-scroll--cm .cm-editor` now fills its container with `position: absolute; inset: 0`
+   instead of `flex: 1`, guaranteeing a definite height so the scroller is always bounded.
+   **Needs in-browser confirmation** — if wheel still fails, next diagnostic is whether it
+   also fails in the *unlocked* editor and in pair-coding driver mode (localizes
+   read-only-specific vs global).
+
+2. **Diagnosis form could fill the right panel with no way to reach the chat.** Restructured
+   the broken-code right column: chat now sits *above* the diagnosis form in a single
+   scrollable column (`.right-col--diagnosis` → `overflow-y: auto`; chat `flex: 1 1 280px`
+   with `min-height: 280px`; form natural height). Tall screens show both; short windows and
+   phones overflow so the user scrolls down from chat to form and back up. Same element is
+   the phone "Chat" tab, so the scroll behavior applies there too.
+
+**Tests:** new BrokenCodeView cases (chat precedes form in DOM; scroll mode drops on unlock).
+Frontend suite: 901 passed. CSS-only editor change can't be asserted in jsdom (no layout).
+
 ## Read-only editor scrolling + rewind-to-starter on resume (2026-06-20) ✅
 
 Two broken-code issues:
