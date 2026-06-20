@@ -1,17 +1,15 @@
 # Progress
 
-## Editor wheel-scroll + stacked chat/diagnosis layout (2026-06-20) 🔄
+## Editor wheel-scroll + stacked chat/diagnosis layout (2026-06-20) ✅
 
 Follow-ups after browser testing the read-only editor:
 
-1. **Mouse-wheel still didn't scroll the locked editor** (drag-select did). CodeMirror
-   only attaches a *passive* wheel listener — it never blocks native scroll — and drag
-   working proves `.cm-scroller` is scrollable, so the cause is subtle. Best-effort fix:
-   `.code-scroll--cm .cm-editor` now fills its container with `position: absolute; inset: 0`
-   instead of `flex: 1`, guaranteeing a definite height so the scroller is always bounded.
-   **Needs in-browser confirmation** — if wheel still fails, next diagnostic is whether it
-   also fails in the *unlocked* editor and in pair-coding driver mode (localizes
-   read-only-specific vs global).
+1. **Mouse-wheel still didn't scroll the locked editor** (drag-select did). Root cause
+   diagnosed via Playwright: CodeMirror's base theme sets `.cm-editor { position: relative
+   !important }`, which silently beat the `position: absolute` rule we added. That made
+   `.cm-scroller` clientHeight == scrollHeight (681 px each) — nothing to scroll. Fix: added
+   `!important` to our `position: absolute` override in `code.css` so it wins the race.
+   Playwright confirmed: scrollTop advances 200 px on wheel event. ✅
 
 2. **Diagnosis form could fill the right panel with no way to reach the chat.** Restructured
    the broken-code right column: chat now sits *above* the diagnosis form in a single
@@ -21,7 +19,7 @@ Follow-ups after browser testing the read-only editor:
    the phone "Chat" tab, so the scroll behavior applies there too.
 
 **Tests:** new BrokenCodeView cases (chat precedes form in DOM; scroll mode drops on unlock).
-Frontend suite: 901 passed. CSS-only editor change can't be asserted in jsdom (no layout).
+Frontend suite: 901 passed. Wheel-scroll fix verified end-to-end with Playwright.
 
 ## Read-only editor scrolling + rewind-to-starter on resume (2026-06-20) ✅
 
