@@ -1,5 +1,28 @@
 # Progress
 
+## "Start Again" persona forgot exercise topic (2026-06-20) ✅
+
+After clicking **Start Again** / **Start New Session**, the AI persona described the wrong
+topic (e.g. a "filter even numbers" task became "implement a BST"; a single-topic TA
+office-hours session turned into the student being confused about every topic at once).
+
+**Root cause:** the restart handlers in `MainView` and `PairCodingView` created a fresh
+`conv_id` and sent an explicit `join` WebSocket message that *omitted* the exercise context
+the mount-time join carries — `MainView` dropped `exercise_id` + `topic_index`, `PairCodingView`
+dropped `exercise_id` + `mode`. Backend `on_join` then set `_session_exercise[conv_id] = None`
+(and `_session_topic_index = None`), so the persona's opening prompt rendered an empty
+`{exercise_description}` (pair) or `format_topics(None)` returned *all* topics (TA) → the
+persona hallucinated a topic. `BrokenCodeView` already passed `exercise_id`, so it was the
+reference pattern.
+
+**Fix:** appended the same conditional ref spreads to all four explicit restart/new-session
+joins so the backend receives the exercise context for the fresh conversation. Frontend-only;
+no backend change.
+
+**Tests:** new MainView + PairCodingView cases asserting *every* join targeting the fresh
+conv_id carries the exercise context (guards against the effect-driven join masking the bug).
+Frontend suite: 903 passed; tsc clean.
+
 ## Editor wheel-scroll + stacked chat/diagnosis layout (2026-06-20) ✅
 
 Follow-ups after browser testing the read-only editor:

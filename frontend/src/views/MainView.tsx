@@ -257,7 +257,14 @@ export function MainView({ routeState }: Props) {
     setSelectedMsgTs(null);
     setTermLines([]);
     pendingTerminalRef.current = [];
-    send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
+    send({
+      type: 'join',
+      conv_id: newConvId,
+      is_popup: false,
+      user_id: getUsername(),
+      ...(exerciseIdRef.current !== null ? { exercise_id: exerciseIdRef.current } : {}),
+      ...(topicIndexRef.current !== null ? { topic_index: topicIndexRef.current } : {}),
+    });
   };
 
   const handleClearTerminal = () => setTermLines([]);
@@ -273,7 +280,14 @@ export function MainView({ routeState }: Props) {
     setSelectedMsgTs(null);
     setTermLines([]);
     pendingTerminalRef.current = [];
-    send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
+    send({
+      type: 'join',
+      conv_id: newConvId,
+      is_popup: false,
+      user_id: getUsername(),
+      ...(exerciseIdRef.current !== null ? { exercise_id: exerciseIdRef.current } : {}),
+      ...(topicIndexRef.current !== null ? { topic_index: topicIndexRef.current } : {}),
+    });
   };
 
   const handleLeaveInProgress = () => {

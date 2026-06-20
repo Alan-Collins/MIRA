@@ -275,7 +275,14 @@ export function PairCodingView({ routeState }: Props) {
     setSelectedMsgTs(null);
     lastSentCodeRef.current = '';
     pendingTerminalRef.current = [];
-    send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
+    send({
+      type: 'join',
+      conv_id: newConvId,
+      is_popup: false,
+      user_id: getUsername(),
+      ...(exerciseIdRef.current !== null ? { exercise_id: exerciseIdRef.current } : {}),
+      ...(modeRef.current !== null ? { mode: modeRef.current } : {}),
+    });
   };
 
   const handleStartNewSession = async () => {
@@ -292,7 +299,14 @@ export function PairCodingView({ routeState }: Props) {
     setSelectedMsgTs(null);
     lastSentCodeRef.current = '';
     pendingTerminalRef.current = [];
-    send({ type: 'join', conv_id: newConvId, is_popup: false, user_id: getUsername() });
+    send({
+      type: 'join',
+      conv_id: newConvId,
+      is_popup: false,
+      user_id: getUsername(),
+      ...(exerciseIdRef.current !== null ? { exercise_id: exerciseIdRef.current } : {}),
+      ...(modeRef.current !== null ? { mode: modeRef.current } : {}),
+    });
   };
 
   const isNavigator = modeRef.current === 'navigator';

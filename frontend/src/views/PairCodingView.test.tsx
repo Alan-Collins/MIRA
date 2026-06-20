@@ -438,6 +438,33 @@ describe('PairCodingView — Start Again', () => {
     vi.unstubAllGlobals();
   });
 
+  it('includes exercise_id and mode in every fresh join after Start Again', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('confirm', () => true);
+    mockFetch.mockReturnValueOnce(makeExerciseResponse());
+    await renderView({ exerciseId: 7, mode: 'driver' });
+    mockSend.mockClear();
+    await user.click(screen.getByRole('button', { name: /start again/i }));
+    // Both the explicit handler join and the effect-driven join target the fresh
+    // conv_id; assert every one carries the exercise context so neither path can
+    // leave the persona ungrounded (the bug: the explicit join omitted these).
+    await waitFor(() =>
+      expect(
+        mockSend.mock.calls
+          .map((c) => c[0])
+          .filter((m) => m.type === 'join' && m.conv_id === 'pair-test-id-fresh').length
+      ).toBeGreaterThan(0)
+    );
+    const freshJoins = mockSend.mock.calls
+      .map((c) => c[0])
+      .filter((m) => m.type === 'join' && m.conv_id === 'pair-test-id-fresh');
+    freshJoins.forEach((j) => {
+      expect(j.exercise_id).toBe(7);
+      expect(j.mode).toBe('driver');
+    });
+    vi.unstubAllGlobals();
+  });
+
   it('clears chat messages after confirming Start Again', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('confirm', () => true);

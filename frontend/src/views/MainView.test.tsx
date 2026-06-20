@@ -375,6 +375,33 @@ describe('MainView — handleClearChat', () => {
     vi.unstubAllGlobals();
   });
 
+  it('includes exercise_id and topic_index in every fresh join after Start Again', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('confirm', () => true);
+    await renderMainView({ exerciseId: 42, topicIndex: 2 });
+    mockFetch.mockReturnValueOnce(makeExerciseResponse());
+    mockSend.mockClear();
+    await user.click(screen.getByText('Start Again'));
+    // Both the explicit handler join and the effect-driven join target the fresh
+    // conv_id; assert every one carries the exercise context so neither path can
+    // leave the persona ungrounded (the bug: the explicit join omitted these).
+    await waitFor(() =>
+      expect(
+        mockSend.mock.calls
+          .map((c) => c[0])
+          .filter((m) => m.type === 'join' && m.conv_id === 'office_hours-test-id-fresh').length
+      ).toBeGreaterThan(0)
+    );
+    const freshJoins = mockSend.mock.calls
+      .map((c) => c[0])
+      .filter((m) => m.type === 'join' && m.conv_id === 'office_hours-test-id-fresh');
+    freshJoins.forEach((j) => {
+      expect(j.exercise_id).toBe(42);
+      expect(j.topic_index).toBe(2);
+    });
+    vi.unstubAllGlobals();
+  });
+
   it('clears chat panel after confirming Start Again', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('confirm', () => true);
