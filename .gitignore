@@ -9,3 +9,4 @@ dist/
 *.sqlite-shm
 .env
 .scratch/
+.e2e-scratch/
