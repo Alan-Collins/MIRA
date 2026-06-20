@@ -1,5 +1,30 @@
 # Progress
 
+## Hidden test source visible to pair-coding personas (2026-06-19) ✅
+
+During test runs the `pair_coder` / `broken_code` personas struggled to use hidden tests
+to guide students. Root cause (confirmed by tracing): the persona never saw the test
+*bodies* — only one failing assert line + message from the `run_hidden_tests` traceback,
+with no view of the setup behind each assertion or the unreached cases. The exercise
+description and descriptive assert messages were fine; the persona just lacked the spec.
+
+Done:
+- ✅ New `hidden_tests_block(exercise)` helper in `orchestration/prompt_context.py` — wraps
+  the static hidden test source in a `<hidden_tests>` delimiter (empty string when absent).
+- ✅ Injected into the **cached system prompt** (not tool output): static per exercise, so
+  it rides the cacheable prefix at zero marginal per-turn cost and is available from turn 1.
+- ✅ Extracted `ChatService._render_pair_system(conv_id)` so the pair handler and the
+  auto-greeting share one render path (they had drifted — greeting omitted `criteria_block`).
+  Wired `hidden_tests` into both pair sites and `_render_broken_code_system`.
+- ✅ Rewrote the "Private hidden tests" sections in all three prompts (driver, navigator,
+  broken_code) to use the block as a private spec / "map" while never revealing it.
+
+**Tests:** new `test_prompt_context.py` (helper) + 5 render assertions in
+`test_chat_service_pair.py`. Full backend suite: 1322 passed.
+**Manual:** not run — needs a backend restart (prompt edits aren't hot-reloaded) then a
+live pair session on the singleton exercise to confirm the coach references specific
+failing behaviour without quoting tests.
+
 ## Phone support for student-facing views (2026-06-19) ✅
 
 MIRA had no deliberate phone support. Two problems: the chat input box was hidden
