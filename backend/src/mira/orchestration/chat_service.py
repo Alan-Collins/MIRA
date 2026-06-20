@@ -256,6 +256,25 @@ class ChatService:
             if kind in ("pair_coder", "broken_code"):
                 code_history.sort(key=lambda s: s.ts)
 
+        # On a resumed broken-code session the buggy starter code is never a
+        # stored message, so prepend it as the first snapshot. This lets the
+        # student rewind history all the way back to the original code, and makes
+        # clicking the coach's opening message resolve to the starter: its ts sits
+        # at the first message, so every later edit sorts after it. Live sessions
+        # (no stored messages) instead receive the starter via the code_update
+        # emitted below, so this only applies on resume.
+        if kind == "broken_code" and stored:
+            exercise = self._session_exercise.get(conv_id)
+            starter = (exercise.starter_code or "") if exercise else ""
+            starter_lang = (
+                (exercise.starter_code_language or "python") if exercise else "python"
+            )
+            earliest_ts = min((m.ts for m in stored), default="")
+            code_history.insert(
+                0,
+                CodeSnapshot(language=starter_lang, content=starter, ts=earliest_ts),
+            )
+
         snapshot = HistorySnapshot(
             conv_id=conv_id,
             messages=[

@@ -102,8 +102,9 @@ describe('BrokenCodeView — diagnosis gate', () => {
     expect(screen.getByText(/diagnose before you edit/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/intended to do/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^run$/i })).not.toBeInTheDocument();
+    // Locked editor is read-only (no edits) but still focusable/scrollable.
     const editor = screen.getByLabelText('code editor');
-    expect(editor.getAttribute('contenteditable')).not.toBe('true');
+    expect(editor.getAttribute('aria-readonly')).toBe('true');
   });
 
   it('requires all three answers before enabling submit', async () => {
@@ -320,6 +321,38 @@ describe('BrokenCodeView — message click to code snapshot', () => {
     await waitFor(() => expect(screen.getByText('2 / 2')).toBeInTheDocument());
 
     await user.click(screen.getByText('first version'));
+    await waitFor(() => expect(screen.getByText('1 / 2')).toBeInTheDocument());
+  });
+
+  it('rewinds to the starter snapshot when the opening message is clicked (resumed session)', async () => {
+    const user = userEvent.setup();
+    renderView();
+    const starter = MOCK_EXERCISE.starter_code;
+    const edited = 'def sum_to(n):\n    return sum(range(n + 1))\n';
+    act(() => {
+      // Resume: the server replays history with the starter prepended as snapshot
+      // 0 (ts at the opening message), then re-sends the latest code.
+      capturedOnMessage(
+        makeHistorySnapshot(
+          'broken-code-test-id',
+          [
+            makeHistoryMessage({ role: 'assistant', content: 'Read the code first.', ts: '2024-01-01T00:00:00.000Z' }),
+            makeHistoryMessage({ role: 'user', content: 'fixed it', ts: '2024-01-01T00:00:01.000Z' }),
+          ],
+          [
+            { language: 'python', content: starter, ts: '2024-01-01T00:00:00.000Z' },
+            { language: 'python', content: edited, ts: '2024-01-01T00:00:01.000Z' },
+          ],
+        ),
+      );
+      capturedOnMessage({ type: 'code_update', filename: 'solution.py', language: 'python', content: edited });
+    });
+
+    // The replayed code_update repeats the latest edit — it must not duplicate it.
+    await waitFor(() => expect(screen.getByText('2 / 2')).toBeInTheDocument());
+
+    // Clicking the coach's opening message rewinds the editor to the starter code.
+    await user.click(screen.getByText('Read the code first.'));
     await waitFor(() => expect(screen.getByText('1 / 2')).toBeInTheDocument());
   });
 });

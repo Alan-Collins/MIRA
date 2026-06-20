@@ -1,5 +1,42 @@
 # Progress
 
+## Read-only editor scrolling + rewind-to-starter on resume (2026-06-20) ✅
+
+Two broken-code issues:
+
+1. **Locked editor couldn't scroll.** `EditableCodePanel` used `editable={!readOnly}`,
+   which sets CodeMirror's `EditorView.editable=false` — making the content non-focusable.
+   If the buggy code ran past the visible viewport the student couldn't reach it. Fixed by
+   switching to the library's `readOnly` prop (`EditorState.readOnly`): edits stay blocked
+   but the editor remains focusable, so keyboard scrolling, mouse scrolling, and text
+   selection all work.
+
+2. **Couldn't rewind to starter code in a resumed session.** Confirmed the playback
+   behavior: in the *original* session the starter arrives via `code_update` and becomes
+   snapshot 0 (it precedes the greeting), so rewinding to index 0 and clicking the opening
+   message both land on the starter. In a *resumed* session, `code_history` is rebuilt from
+   stored *messages* only — and the starter is never a message — so index 0 was the first
+   *edit*, and clicking the opening greeting resolved to `-1` (no-op).
+
+Done:
+- ✅ `EditableCodePanel` uses `EditorState.readOnly` instead of `EditorView.editable=false`.
+- ✅ Backend `on_join` prepends the starter (or blank) as `code_history[0]` on a resumed
+   broken-code session, timestamped at the earliest message so every edit sorts after it
+   and the opening message resolves to it.
+- ✅ Frontend `code_update` handler in `BrokenCodeView` de-dups: the resume's trailing
+   "latest code" replay no longer appends a duplicate of the last snapshot.
+
+**Tests:** EditableCodePanel read-only assertions updated to `EditorState.readOnly` /
+`aria-readonly` + a focusable-while-read-only case; new BrokenCodeView resume test (click
+opening message → rewinds to starter, no duplicate); 3 new backend `test_code_history.py`
+cases (prepend starter, prepend blank, fresh session doesn't prepend). Full suites:
+frontend 899 passed, backend 1306 passed.
+**Manual:** not run — UI scroll/rewind behavior best confirmed in-browser.
+
+**Note:** the starter-prepend and de-dup were scoped to `broken_code`; pair-coding resume
+has the same shape but the navigator persona authors code at the greeting's timestamp, so
+prepending there needs separate handling — left as a follow-up.
+
 ## Focus-conditional pair prompts + "Sure!" greeting fix (2026-06-19) ✅
 
 The `pair_coder_driver`/`pair_coder_nav` prompts shipped all three interaction-focus

@@ -94,7 +94,10 @@ export function EditableCodePanel({
           value={value}
           extensions={[langExtension(language), maxLengthExtension, ariaExtension]}
           onChange={onChange}
-          editable={!readOnly}
+          // Use EditorState.readOnly (not editable=false) so a locked editor stays
+          // focusable and scrollable — students can scroll/select past-view code
+          // while edits remain blocked.
+          readOnly={readOnly}
           theme={miraTheme}
           basicSetup={{
             tabSize: 4,

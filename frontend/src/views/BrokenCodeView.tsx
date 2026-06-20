@@ -234,6 +234,14 @@ export function BrokenCodeView({ routeState }: Props) {
         setCodeValue(msg.content);
         setCodeLanguage(msg.language);
         setHistoryState(prev => {
+          // On resume the server replays code_history and then re-sends the
+          // latest code as a code_update; skip appending when it merely repeats
+          // the last snapshot so the replayed history isn't duplicated.
+          const last = prev.snapshots[prev.snapshots.length - 1];
+          if (last && last.content === msg.content && last.language === msg.language) {
+            pendingCodeIndexRef.current = null;
+            return { ...prev, index: prev.snapshots.length - 1 };
+          }
           const next = [...prev.snapshots, { language: msg.language, content: msg.content, ts: new Date().toISOString() }];
           pendingCodeIndexRef.current = next.length - 1;
           return { snapshots: next, index: next.length - 1 };

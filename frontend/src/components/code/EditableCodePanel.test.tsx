@@ -60,9 +60,17 @@ describe('EditableCodePanel', () => {
     expect(getCMContent()).toHaveAttribute('contenteditable', 'true');
   });
 
-  it('is read-only when readOnly prop is true', () => {
+  it('is read-only via EditorState.readOnly when readOnly prop is true', () => {
     render(<EditableCodePanel language="python" value="code" onChange={() => {}} readOnly />);
-    expect(getCMContent()).toHaveAttribute('contenteditable', 'false');
+    expect(getCMView().state.readOnly).toBe(true);
+    expect(getCMContent()).toHaveAttribute('aria-readonly', 'true');
+  });
+
+  it('stays focusable (so it can be scrolled) while read-only', () => {
+    // EditorState.readOnly blocks edits but keeps the view editable, so the
+    // content remains focusable — enabling keyboard scrolling and selection.
+    render(<EditableCodePanel language="python" value="code" onChange={() => {}} readOnly />);
+    expect(getCMContent()).toHaveAttribute('contenteditable', 'true');
   });
 
   it('calls onChange when user types', () => {
@@ -79,7 +87,7 @@ describe('EditableCodePanel', () => {
     render(
       <EditableCodePanel language="python" value="x = 1" onChange={handleChange} readOnly />
     );
-    // contenteditable="false" prevents beforeinput events, so no CM transaction fires
+    // EditorState.readOnly rejects user input transactions, so no CM change fires
     getCMContent().focus();
     await user.keyboard('z');
     expect(handleChange).not.toHaveBeenCalled();

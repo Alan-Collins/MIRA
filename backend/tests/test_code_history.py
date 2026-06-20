@@ -42,6 +42,25 @@ def _make_exercise(mode: str = "navigator") -> Exercise:
     )
 
 
+def _make_broken_exercise(
+    starter_code: str | None = "def sum_to(n):\n    return sum(range(n))\n",
+) -> Exercise:
+    return Exercise(
+        id=2,
+        kind="broken_code",
+        title="Fix me",
+        description=None,
+        manager_prompt=None,
+        topics=None,
+        created_at="2024-01-01T00:00:00",
+        updated_at="2024-01-01T00:00:00",
+        mode="driver",
+        focus="medium",
+        starter_code=starter_code,
+        starter_code_language="python",
+    )
+
+
 class FakeRepo(ConversationRepository):
     def __init__(self) -> None:
         self._sessions: dict[str, Session] = {}
@@ -76,10 +95,16 @@ class FakeRepo(ConversationRepository):
     async def get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:
         return self._snapshots.get(conv_id)
 
+    async def set_session_exercise(self, conv_id: str, exercise_id: int) -> None:
+        pass
+
 
 class FakeExerciseRepo:
     def __init__(self, exercise: Exercise | None) -> None:
         self._exercise = exercise
+
+    async def get(self, exercise_id: int) -> Exercise | None:
+        return self._exercise
 
 
 class FakeWS:
@@ -298,6 +323,57 @@ async def test_driver_history_sorted_by_timestamp():
     assert snapshot["code_history"][1]["content"] == "x = 2\n"
     assert snapshot["code_history"][0]["ts"] == "2024-01-01T00:00:01"
     assert snapshot["code_history"][1]["ts"] == "2024-01-01T00:00:02"
+
+
+async def test_broken_code_resume_prepends_starter_snapshot():
+    """A resumed broken-code session gets the buggy starter prepended as snapshot 0
+    so the student can rewind history back to the original code."""
+    service, repo = _make_service(_make_broken_exercise())
+    await repo.ensure_session("broken-code-abc", kind="broken_code")
+    repo._messages.setdefault("broken-code-abc", []).append(
+        Message(role="assistant", content="Read the code first.", ts="2024-01-01T00:00:00", hidden=False)
+    )
+    repo._messages["broken-code-abc"].append(
+        Message(role="user", content="[CODE CHANGE]\nfixed it\n\n```python\nreturn sum(range(n + 1))\n```", ts="2024-01-01T00:00:01", hidden=False)
+    )
+
+    ws = FakeWS()
+    await service.on_join(conv_id="broken-code-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=2)
+    snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
+
+    assert len(snapshot["code_history"]) == 2
+    # Starter is first, with a ts at the earliest message so the opening message
+    # resolves to it and every edit sorts after it.
+    assert snapshot["code_history"][0]["content"] == "def sum_to(n):\n    return sum(range(n))\n"
+    assert snapshot["code_history"][0]["ts"] == "2024-01-01T00:00:00"
+    assert snapshot["code_history"][1]["content"] == "return sum(range(n + 1))\n"
+
+
+async def test_broken_code_resume_prepends_blank_when_no_starter():
+    """With no starter code, the prepended snapshot is blank — clicking the opening
+    message rewinds to an empty editor."""
+    service, repo = _make_service(_make_broken_exercise(starter_code=None))
+    await repo.ensure_session("broken-code-abc", kind="broken_code")
+    repo._messages.setdefault("broken-code-abc", []).append(
+        Message(role="assistant", content="Hi.", ts="2024-01-01T00:00:00", hidden=False)
+    )
+
+    ws = FakeWS()
+    await service.on_join(conv_id="broken-code-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=2)
+    snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
+
+    assert len(snapshot["code_history"]) == 1
+    assert snapshot["code_history"][0]["content"] == ""
+
+
+async def test_broken_code_fresh_session_does_not_prepend_starter():
+    """A fresh broken-code session (no stored messages) leaves code_history empty;
+    the starter arrives via the separate code_update instead."""
+    service, _ = _make_service(_make_broken_exercise())
+    ws = FakeWS()
+    await service.on_join(conv_id="broken-code-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=2)
+    snapshot = next(m for m in ws.sent if m["type"] == "history_snapshot")
+    assert snapshot["code_history"] == []
 
 
 async def test_navigator_user_messages_produce_no_spurious_entries():
