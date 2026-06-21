@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { HelpIcon } from '../components/HelpIcon';
+import { ExerciseDataFilesSection } from '../components/ExerciseDataFilesSection';
 import { ObjectivePicker, type PickableObjective } from '../components/ObjectivePicker';
 
 
@@ -32,6 +33,8 @@ type Exercise = {
   objective_references: ObjectiveReference[];
   completion_criteria: string | null;
   hidden_tests?: string | null;
+  run_mem_limit_mb?: number | null;
+  run_timeout_s?: number | null;
 };
 
 type CourseRun = {
@@ -123,6 +126,9 @@ type PairFormState = {
   starter_code: string;
   starter_code_language: string;
   before_script: string;
+  // Optional sandbox resource overrides, held as raw input strings ('' = default).
+  run_mem_limit_mb: string;
+  run_timeout_s: string;
   allow_student_reset: boolean;
 };
 
@@ -162,7 +168,8 @@ function emptyTaForm(): TaFormState {
 const EMPTY_PAIR_FORM: PairFormState = {
   title: '', description: '', manager_prompt: '',
   intended_behavior: '', the_bug: '', the_fix: '',
-  mode: 'driver', focus: 'medium', starter_code: '', starter_code_language: 'python', before_script: '', allow_student_reset: true,
+  mode: 'driver', focus: 'medium', starter_code: '', starter_code_language: 'python', before_script: '',
+  run_mem_limit_mb: '', run_timeout_s: '', allow_student_reset: true,
 };
 
 // Broken-code answer key is authored as three fields but stored in the single
@@ -399,6 +406,8 @@ export function ExerciseConfigView() {
         starter_code: ex.starter_code ?? '',
         starter_code_language: ex.starter_code_language ?? 'python',
         before_script: ex.before_script ?? '',
+        run_mem_limit_mb: ex.run_mem_limit_mb != null ? String(ex.run_mem_limit_mb) : '',
+        run_timeout_s: ex.run_timeout_s != null ? String(ex.run_timeout_s) : '',
         allow_student_reset: ex.allow_student_reset ?? true,
       });
     }
@@ -481,6 +490,8 @@ export function ExerciseConfigView() {
           starter_code: pairForm.starter_code || null,
           starter_code_language: pairForm.starter_code_language,
           before_script: pairForm.before_script || null,
+          run_mem_limit_mb: pairForm.run_mem_limit_mb ? Number(pairForm.run_mem_limit_mb) : null,
+          run_timeout_s: pairForm.run_timeout_s ? Number(pairForm.run_timeout_s) : null,
           allow_student_reset: pairForm.allow_student_reset,
           ...schedule,
           // Broken-code uses the three-field answer key, not completion criteria.
@@ -919,6 +930,27 @@ export function ExerciseConfigView() {
                   <span className="label-header">Sandbox setup script <HelpIcon text="Optional. Runs with sh inside the sandbox before the student's code on every execution (and before hidden tests) — use it to create files/directories or seed input data the exercise expects. Never shown to students; its output is hidden on success. If it fails, the student sees a generic 'setup failed' message and their code does not run." /></span>
                   <textarea value={pairForm.before_script} onChange={(e) => setPairForm((f) => ({ ...f, before_script: e.target.value }))} placeholder="e.g. mkdir -p data && echo seed > data/in.txt" />
                 </label>
+                {editingId !== null && <ExerciseDataFilesSection exerciseId={editingId} />}
+                <div className="resource-overrides">
+                  <label>
+                    <span className="label-header">Memory limit (MB) <HelpIcon text="Optional. Raises the sandbox memory cap for this exercise (default 64 MB). Needed when student code loads large data files into memory. Leave blank to use the default." /></span>
+                    <input
+                      type="number" min={64} max={4096}
+                      value={pairForm.run_mem_limit_mb}
+                      onChange={(e) => setPairForm((f) => ({ ...f, run_mem_limit_mb: e.target.value }))}
+                      placeholder="default (64)"
+                    />
+                  </label>
+                  <label>
+                    <span className="label-header">Timeout (s) <HelpIcon text="Optional. Raises the per-run execution timeout for this exercise (default 12 s). Leave blank to use the default." /></span>
+                    <input
+                      type="number" min={1} max={120}
+                      value={pairForm.run_timeout_s}
+                      onChange={(e) => setPairForm((f) => ({ ...f, run_timeout_s: e.target.value }))}
+                      placeholder="default (12)"
+                    />
+                  </label>
+                </div>
                 {activeTab === 'broken_code' ? (
                   <>
                     <label>
