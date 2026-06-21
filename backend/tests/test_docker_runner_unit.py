@@ -262,17 +262,29 @@ async def test_student_code_runs_from_data_dir(runner, fake_container) -> None:
     await runner.run('print("hi")', "python")
     _, data = fake_container.put_archive_calls[0]
     run_sh = _extract_tar(data)["sandbox/run.sh"].decode()
-    assert "cd /sandbox/data && exec python3 /sandbox/script.py" in run_sh
+    assert "cd /sandbox/data\n" in run_sh
+    # The cd happens before the student script is exec'd.
+    assert run_sh.index("cd /sandbox/data") < run_sh.index("python3 /sandbox/script.py")
 
 
-async def test_data_files_are_world_readable(runner, fake_container, tmp_path) -> None:
+async def test_before_script_shares_data_dir_cwd_with_student(runner, fake_container) -> None:
+    """before.sh must run in /sandbox/data so files it seeds are visible to the student."""
+    await runner.run('print("hi")', "python", before_script="echo seed > in.txt\n")
+    _, data = fake_container.put_archive_calls[0]
+    run_sh = _extract_tar(data)["sandbox/run.sh"].decode()
+    assert run_sh.index("cd /sandbox/data") < run_sh.index("/sandbox/before.sh")
+
+
+async def test_data_files_are_world_read_write(runner, fake_container, tmp_path) -> None:
     f = tmp_path / "data.csv"
     f.write_bytes(b"x")
     await runner.run('print("hi")', "python", data_files=[("data.csv", str(f))])
     _, data = fake_container.put_archive_calls[0]
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         member = tar.getmember("sandbox/data/data.csv")
-    assert member.mode & 0o004  # readable by other (the 'nobody' user)
+    # Readable and writable by 'other' (the nobody user gets a writable copy).
+    assert member.mode & 0o004
+    assert member.mode & 0o002
 
 
 async def test_data_files_coexist_with_before_script(runner, fake_container, tmp_path) -> None:

@@ -16,7 +16,10 @@ no-new-privileges, and running as nobody.
 Scripts are injected into /sandbox (root-owned, in the writable layer) rather
 than /tmp: /tmp and /var/tmp carry size-limited tmpfs mounts to bound disk
 writes, and a tmpfs mount obscures any files injected at the same path before
-start. WORKDIR is /tmp, so student scratch writes land on the capped tmpfs.
+start. run.sh cd's into /sandbox/data (world-writable) before running the
+before-script and the student script, so per-exercise data files are reachable
+by bare name and the before-script seeds files into the same working directory
+the student code reads from.
 """
 
 from __future__ import annotations
@@ -255,7 +258,11 @@ class DockerCodeRunner:
                     file_info = tar.gettarinfo(
                         name=host_path, arcname=f"sandbox/data/{arcname}"
                     )
-                    file_info.mode = 0o644
+                    # World read/write: the student (running as nobody) gets a
+                    # writable copy it may read, append to, or overwrite. All
+                    # changes are discarded when the container is removed after
+                    # the run, so the canonical file on disk is never affected.
+                    file_info.mode = 0o666
                     file_info.uid = file_info.gid = 0
                     file_info.uname = file_info.gname = ""
                     with open(host_path, "rb") as fh:
@@ -267,9 +274,15 @@ class DockerCodeRunner:
                 script_info.mode = 0o755
                 tar.addfile(script_info, io.BytesIO(script_data))
 
-                student_cmd = f"cd /sandbox/data && exec {interpreter} /sandbox/{script_name}"
+                student_cmd = f"exec {interpreter} /sandbox/{script_name}"
                 if args:
                     student_cmd += " " + " ".join(shlex.quote(a) for a in args)
+
+                # Both before.sh and the student script run with /sandbox/data as
+                # the working directory: data files land there (so open("foo.csv")
+                # works) and the before-script seeds files the student then reads
+                # from the same cwd.
+                cd_data = "cd /sandbox/data\n"
 
                 if before_script is not None:
                     before_data = before_script.encode()
@@ -285,6 +298,7 @@ class DockerCodeRunner:
                     # failed" and never run the student script.
                     run_sh = (
                         "#!/bin/sh\n"
+                        f"{cd_data}"
                         "sh /sandbox/before.sh >/dev/null 2>/tmp/.mira_setup_err\n"
                         "__mira_setup_status=$?\n"
                         'if [ "$__mira_setup_status" -ne 0 ]; then\n'
@@ -295,7 +309,7 @@ class DockerCodeRunner:
                         f"{student_cmd}\n"
                     )
                 else:
-                    run_sh = f"#!/bin/sh\n{student_cmd}\n"
+                    run_sh = f"#!/bin/sh\n{cd_data}{student_cmd}\n"
                 run_sh_data = run_sh.encode()
                 run_sh_info = tarfile.TarInfo(name="sandbox/run.sh")
                 run_sh_info.size = len(run_sh_data)

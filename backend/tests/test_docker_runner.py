@@ -142,7 +142,8 @@ async def test_docker_runner_container_removed_after_run() -> None:
 # ---------------------------------------------------------------------------
 
 async def test_before_script_seeds_file_visible_to_student_script() -> None:
-    # before.sh runs in the workdir (/tmp); the student script reads what it wrote.
+    # before.sh and the student script share /sandbox/data as cwd, so the
+    # student reads the file the setup script wrote there.
     result = await _runner().run(
         "print(open('in.txt').read().strip())\n",
         "python",
@@ -209,3 +210,65 @@ async def test_docker_runner_container_removed_after_timeout() -> None:
         all=True, filters={"label": "mira-runner=1"}
     )
     assert containers == [], f"Leaked containers after timeout: {containers}"
+
+
+# ---------------------------------------------------------------------------
+# Per-exercise data files
+# ---------------------------------------------------------------------------
+
+async def test_data_file_readable_from_student_cwd(tmp_path) -> None:
+    f = tmp_path / "data.csv"
+    f.write_text("a,b,c\n1,2,3\n")
+    result = await _runner().run(
+        "print(open('data.csv').read().strip())\n",
+        "python",
+        data_files=[("data.csv", str(f))],
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.strip() == "a,b,c\n1,2,3".strip()
+
+
+async def test_data_file_writes_do_not_persist_across_runs(tmp_path) -> None:
+    f = tmp_path / "seed.txt"
+    f.write_text("original\n")
+    runner = _runner()
+    # First run overwrites the mounted file and creates a sibling file.
+    first = await runner.run(
+        "open('seed.txt','w').write('mutated'); open('scratch.txt','w').write('x'); print('ok')\n",
+        "python",
+        data_files=[("seed.txt", str(f))],
+    )
+    assert first.exit_code == 0, first.stderr
+    # A fresh run gets a clean copy: the host file is untouched and the scratch
+    # file from the previous run is gone (the container was destroyed).
+    second = await runner.run(
+        "import os; print(open('seed.txt').read().strip(), os.path.exists('scratch.txt'))\n",
+        "python",
+        data_files=[("seed.txt", str(f))],
+    )
+    assert second.exit_code == 0, second.stderr
+    assert second.stdout.strip() == "original False"
+    assert f.read_text() == "original\n"  # host copy never mutated
+
+
+async def test_before_script_can_use_data_file(tmp_path) -> None:
+    f = tmp_path / "in.txt"
+    f.write_text("payload\n")
+    result = await _runner().run(
+        "print(open('out.txt').read().strip())\n",
+        "python",
+        before_script="tr a-z A-Z < in.txt > out.txt\n",
+        data_files=[("in.txt", str(f))],
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.strip() == "PAYLOAD"
+
+
+async def test_mem_limit_override_allows_larger_allocation() -> None:
+    # ~120 MB allocation would OOM the default 64 MB cap but fits under 256 MB.
+    code = "x = bytearray(120 * 1024 * 1024); print(len(x))\n"
+    default = await _runner().run(code, "python")
+    assert default.exit_code != 0  # killed under the default cap
+    raised = await _runner().run(code, "python", mem_limit_mb=256)
+    assert raised.exit_code == 0, raised.stderr
+    assert raised.stdout.strip() == str(120 * 1024 * 1024)
