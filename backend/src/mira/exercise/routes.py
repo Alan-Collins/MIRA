@@ -7,7 +7,7 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
@@ -22,6 +22,7 @@ from ..storage.user_exercise_state_repository import (
     UserExerciseState,
     UserExerciseStateRepository,
 )
+from .file_service import InvalidFilename, sanitize_filename
 from .service import screen_exercise_content
 from .utils import (
     assign_persona_names as _assign_persona_names,
@@ -232,6 +233,8 @@ class ExerciseResponse(BaseModel):
     completion_criteria: str | None = None
     hidden_tests: str | None = None
     before_script: str | None = None
+    run_mem_limit_mb: int | None = None
+    run_timeout_s: int | None = None
 
     @classmethod
     def from_exercise(cls, ex: Exercise) -> "ExerciseResponse":
@@ -265,6 +268,8 @@ class ExerciseResponse(BaseModel):
             completion_criteria=ex.completion_criteria,
             hidden_tests=ex.hidden_tests,
             before_script=ex.before_script,
+            run_mem_limit_mb=ex.run_mem_limit_mb,
+            run_timeout_s=ex.run_timeout_s,
         )
 
 
@@ -371,6 +376,8 @@ class CreateExerciseRequest(BaseModel):
     completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
     hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
     before_script: Annotated[str | None, Field(max_length=32000)] = None
+    run_mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
+    run_timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
 
 
 class UpdateExerciseRequest(BaseModel):
@@ -395,10 +402,16 @@ class UpdateExerciseRequest(BaseModel):
     completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
     hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
     before_script: Annotated[str | None, Field(max_length=32000)] = None
+    run_mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
+    run_timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
 
 
 def _exercise_repo(request: Request):
     return request.app.state.exercise_repo
+
+
+def _exercise_file_store(request: Request):
+    return request.app.state.exercise_file_store
 
 
 def _user_state_repo(request: Request) -> UserExerciseStateRepository:
@@ -764,6 +777,8 @@ async def create_exercise(
         completion_criteria=body.completion_criteria,
         hidden_tests=body.hidden_tests,
         before_script=body.before_script,
+        run_mem_limit_mb=body.run_mem_limit_mb,
+        run_timeout_s=body.run_timeout_s,
     )
     return ExerciseResponse.from_exercise(ex)
 
@@ -1013,6 +1028,9 @@ async def delete_exercise(
     existing = await repo.get(exercise_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
+    # DB rows in exercise_files cascade with the exercise; the on-disk bytes do
+    # not, so remove them explicitly before dropping the row.
+    _exercise_file_store(request).remove_exercise_dir(exercise_id)
     await repo.delete(exercise_id)
 
 
@@ -1029,6 +1047,109 @@ async def get_session_count(
     conv_repo = _conv_repo(request)
     sessions = await conv_repo.get_active_sessions_for_exercise(exercise_id)
     return {"active_count": len(sessions)}
+
+
+class ExerciseFileResponse(BaseModel):
+    id: int
+    filename: str
+    size_bytes: int
+
+
+async def _require_exercise_visible_to_user(
+    request: Request, ex: Exercise, user_id: str
+) -> None:
+    """Raise 404 unless the exercise is currently visible to this (non-manager) user."""
+    if ex.target_user_id is not None and ex.target_user_id != user_id:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    for record in await _exercise_repo(request).list_visibility_by_kind(
+        ex.kind, now=_now(), user_id=user_id
+    ):
+        if record.exercise.id == ex.id:
+            if record.visible:
+                return
+            break
+    raise HTTPException(status_code=404, detail="Exercise not found")
+
+
+@router.post(
+    "/{exercise_id}/files", status_code=201, response_model=ExerciseFileResponse
+)
+async def upload_exercise_file(
+    exercise_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    _user: User = Depends(require_role("manager")),
+) -> ExerciseFileResponse:
+    repo = _exercise_repo(request)
+    if await repo.get(exercise_id) is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    try:
+        filename = sanitize_filename(file.filename or "")
+    except InvalidFilename as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    settings = request.app.state.settings
+    store = _exercise_file_store(request)
+    existing = next(
+        (f for f in await store.list(exercise_id) if f.filename == filename), None
+    )
+    existing_size = existing.size_bytes if existing else 0
+    current_total = await store.total_bytes(exercise_id)
+
+    data = bytearray()
+    while chunk := await file.read(1024 * 1024):
+        data.extend(chunk)
+        if len(data) > settings.max_single_file_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    f"File exceeds the {settings.max_single_file_bytes} byte per-file limit."
+                ),
+            )
+        if current_total - existing_size + len(data) > settings.max_exercise_files_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    "Adding this file would exceed the exercise's total data-file"
+                    f" budget of {settings.max_exercise_files_bytes} bytes."
+                ),
+            )
+    rec = await store.add(exercise_id=exercise_id, filename=filename, data=bytes(data))
+    return ExerciseFileResponse(
+        id=rec.id, filename=rec.filename, size_bytes=rec.size_bytes
+    )
+
+
+@router.get("/{exercise_id}/files", response_model=list[ExerciseFileResponse])
+async def list_exercise_files(
+    exercise_id: int,
+    request: Request,
+    user: User = Depends(require_auth),
+) -> list[ExerciseFileResponse]:
+    ex = await _exercise_repo(request).get(exercise_id)
+    if ex is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    if user.role != "manager":
+        await _require_exercise_visible_to_user(request, ex, user.id)
+    files = await _exercise_file_store(request).list(exercise_id)
+    return [
+        ExerciseFileResponse(id=f.id, filename=f.filename, size_bytes=f.size_bytes)
+        for f in files
+    ]
+
+
+@router.delete("/{exercise_id}/files/{file_id}", status_code=204)
+async def delete_exercise_file(
+    exercise_id: int,
+    file_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> None:
+    store = _exercise_file_store(request)
+    rec = await store.get(file_id)
+    if rec is None or rec.exercise_id != exercise_id:
+        raise HTTPException(status_code=404, detail="File not found")
+    await store.remove_file(rec)
 
 
 async def _resolve_student_archive_target(

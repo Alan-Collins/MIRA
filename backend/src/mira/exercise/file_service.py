@@ -1,0 +1,97 @@
+"""On-disk store for per-exercise data files.
+
+Bytes live under ``<base_dir>/<exercise_id>/<filename>``; metadata (size, hash)
+lives in the ``exercise_files`` table via :class:`ExerciseFileRepository`. A copy
+of each file is injected into the sandbox container's ``/sandbox/data`` on every
+run for that exercise (see ``execution/docker_runner.py``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+from pathlib import Path
+
+from ..storage.exercise_file_repository import ExerciseFile, ExerciseFileRepository
+
+
+class InvalidFilename(ValueError):
+    """Raised when an uploaded filename is empty or contains path components."""
+
+
+def sanitize_filename(raw: str) -> str:
+    """Return a safe bare filename, rejecting traversal and path separators."""
+    name = (raw or "").strip()
+    if not name or name in (".", ".."):
+        raise InvalidFilename("Filename is empty or invalid.")
+    if "/" in name or "\\" in name or "\x00" in name:
+        raise InvalidFilename("Filename must not contain path separators.")
+    # Defense in depth: basename should equal the input after the checks above.
+    if os.path.basename(name) != name:
+        raise InvalidFilename("Filename must not contain path components.")
+    return name
+
+
+class ExerciseFileStore:
+    def __init__(self, repo: ExerciseFileRepository, base_dir: str | Path) -> None:
+        self._repo = repo
+        self._base = Path(base_dir)
+
+    def dir_for(self, exercise_id: int) -> Path:
+        return self._base / str(exercise_id)
+
+    def path_for(self, exercise_id: int, filename: str) -> Path:
+        return self.dir_for(exercise_id) / filename
+
+    async def add(
+        self, *, exercise_id: int, filename: str, data: bytes
+    ) -> ExerciseFile:
+        """Write ``data`` to disk and upsert its metadata. Caller validates size."""
+        filename = sanitize_filename(filename)
+        target_dir = self.dir_for(exercise_id)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        path = target_dir / filename
+        path.write_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        return await self._repo.create(
+            exercise_id=exercise_id,
+            filename=filename,
+            content_sha256=digest,
+            size_bytes=len(data),
+        )
+
+    async def get(self, file_id: int) -> ExerciseFile | None:
+        return await self._repo.get(file_id)
+
+    async def list(self, exercise_id: int) -> list[ExerciseFile]:
+        return await self._repo.list_for_exercise(exercise_id)
+
+    async def total_bytes(self, exercise_id: int) -> int:
+        return await self._repo.total_bytes_for_exercise(exercise_id)
+
+    async def remove_file(self, file: ExerciseFile) -> None:
+        """Delete one file's bytes from disk and its metadata row."""
+        path = self.path_for(file.exercise_id, file.filename)
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        await self._repo.delete(file.id)
+
+    def remove_exercise_dir(self, exercise_id: int) -> None:
+        """Delete all on-disk bytes for an exercise (rows cascade with the exercise)."""
+        shutil.rmtree(self.dir_for(exercise_id), ignore_errors=True)
+
+    async def files_for_run(self, exercise_id: int) -> list[tuple[str, str]]:
+        """Return (arcname, host_path) pairs for files that still exist on disk.
+
+        ``arcname`` is the bare filename as it should appear in the container's
+        data directory; ``host_path`` is the absolute path to read bytes from.
+        """
+        pairs: list[tuple[str, str]] = []
+        for rec in await self._repo.list_for_exercise(exercise_id):
+            path = self.path_for(exercise_id, rec.filename)
+            if path.is_file():
+                pairs.append((rec.filename, str(path)))
+        return pairs

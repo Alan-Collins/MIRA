@@ -52,6 +52,8 @@ from .personas.registry import build_default_registry
 from .storage.config_repository import ConfigRepository
 from .storage.course_repository import CourseRepository
 from .storage.exercise_repository import ExerciseRepository
+from .storage.exercise_file_repository import ExerciseFileRepository
+from .exercise.file_service import ExerciseFileStore
 from .storage.evidence_repository import EvidenceRepository
 from .storage.manager_analytics_repository import ManagerAnalyticsRepository
 from .storage.issue_report_repository import IssueReportRepository
@@ -85,6 +87,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await user_repo.initialize(admin_password=settings.admin_password)
 
     exercise_repo = ExerciseRepository(repo._conn)
+    exercise_file_repo = ExerciseFileRepository(repo._conn)
+    exercise_file_store = ExerciseFileStore(exercise_file_repo, settings.data_files_dir)
     user_exercise_state_repo = UserExerciseStateRepository(repo._conn)
     evidence_repo = EvidenceRepository(repo._conn)
     course_repo = CourseRepository(repo._conn)
@@ -202,6 +206,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.repo = repo
     app.state.user_repo = user_repo
     app.state.exercise_repo = exercise_repo
+    app.state.exercise_file_repo = exercise_file_repo
+    app.state.exercise_file_store = exercise_file_store
     app.state.user_exercise_state_repo = user_exercise_state_repo
     app.state.evidence_repo = evidence_repo
     app.state.course_repo = course_repo
