@@ -10,3 +10,6 @@ dist/
 .env
 .scratch/
 .e2e-scratch/
+# Per-exercise data-file bytes (metadata lives in SQLite; bytes are local state)
+exercise_data_files/
+backend/exercise_data_files/
