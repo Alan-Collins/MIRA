@@ -79,6 +79,20 @@ class Settings(BaseSettings):
     )
     llm_trace_max_files: int = Field(default=20, alias="MIRA_LLM_TRACE_MAX_FILES")
 
+    # Per-exercise data files: bytes stored on disk under
+    # <data_files_dir>/<exercise_id>/<filename>; the DB only holds metadata. A
+    # copy of each file is injected into the sandbox container's /sandbox/data on
+    # every run for that exercise.
+    data_files_dir: Path = Field(
+        default=Path("exercise_data_files"), alias="MIRA_DATA_FILES_DIR"
+    )
+    max_exercise_files_bytes: int = Field(
+        default=50 * 1024 * 1024, alias="MIRA_MAX_EXERCISE_FILES_BYTES"
+    )
+    max_single_file_bytes: int = Field(
+        default=50 * 1024 * 1024, alias="MIRA_MAX_SINGLE_FILE_BYTES"
+    )
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

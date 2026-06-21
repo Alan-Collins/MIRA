@@ -107,6 +107,12 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
     if exercise_cols and "before_script" not in exercise_cols:
         await conn.execute("ALTER TABLE exercises ADD COLUMN before_script TEXT")
         await conn.commit()
+    if exercise_cols and "run_mem_limit_mb" not in exercise_cols:
+        await conn.execute("ALTER TABLE exercises ADD COLUMN run_mem_limit_mb INTEGER")
+        await conn.commit()
+    if exercise_cols and "run_timeout_s" not in exercise_cols:
+        await conn.execute("ALTER TABLE exercises ADD COLUMN run_timeout_s INTEGER")
+        await conn.commit()
 
     async with conn.execute("PRAGMA table_info(manager_concerns)") as cur:
         concern_cols = {row[1] for row in await cur.fetchall()}

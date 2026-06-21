@@ -58,8 +58,28 @@ CREATE TABLE IF NOT EXISTS exercises (
     allow_student_reset INTEGER DEFAULT 1,
     persona_names  TEXT,
     created_by_user_id INTEGER REFERENCES users(id),
-    target_user_id INTEGER REFERENCES users(id)
+    target_user_id INTEGER REFERENCES users(id),
+    -- Optional per-exercise sandbox resource overrides for data-heavy exercises;
+    -- NULL means use the global runner defaults.
+    run_mem_limit_mb INTEGER,
+    run_timeout_s INTEGER
 );
+
+-- Data files attached to an exercise. Bytes live on disk at
+-- <data_files_dir>/<exercise_id>/<filename>; only metadata is stored here.
+CREATE TABLE IF NOT EXISTS exercise_files (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    exercise_id    INTEGER NOT NULL,
+    filename       TEXT NOT NULL,
+    size_bytes     INTEGER NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    UNIQUE (exercise_id, filename),
+    FOREIGN KEY (exercise_id) REFERENCES exercises(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_exercise_files_exercise
+    ON exercise_files(exercise_id);
 
 CREATE TABLE IF NOT EXISTS course_templates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

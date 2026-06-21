@@ -47,6 +47,8 @@ class Exercise:
     completion_criteria: str | None = None
     hidden_tests: str | None = None
     before_script: str | None = None
+    run_mem_limit_mb: int | None = None
+    run_timeout_s: int | None = None
 
 
 @dataclass(frozen=True)
@@ -69,7 +71,8 @@ _SELECT_COLS = (
     " objective_success_criteria_json, completion_criteria, hidden_tests,"
     " created_at, updated_at,"
     " mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
-    " created_by_user_id, target_user_id, before_script"
+    " created_by_user_id, target_user_id, before_script,"
+    " run_mem_limit_mb, run_timeout_s"
 )
 
 
@@ -105,6 +108,8 @@ def _row_to_exercise(row: tuple) -> Exercise:
         completion_criteria=row[17],
         hidden_tests=row[18],
         before_script=row[29] if len(row) > 29 else None,
+        run_mem_limit_mb=row[30] if len(row) > 30 else None,
+        run_timeout_s=row[31] if len(row) > 31 else None,
     )
 
 
@@ -140,6 +145,8 @@ class ExerciseRepository:
         completion_criteria: str | None = None,
         hidden_tests: str | None = None,
         before_script: str | None = None,
+        run_mem_limit_mb: int | None = None,
+        run_timeout_s: int | None = None,
     ) -> Exercise:
         now = _now_iso()
         async with self._conn.execute(
@@ -149,15 +156,15 @@ class ExerciseRepository:
             "  archived_at, objective_ids_json, objective_success_criteria_json,"
             "  completion_criteria, hidden_tests, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
-            "  before_script)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  before_script, run_mem_limit_mb, run_timeout_s)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 exercise_uid, slug, course_run_id, module_id, kind, title, description,
                 manager_prompt, topics, ta_topics_json, status, available_from, available_until,
                 archived_at, objective_ids_json, objective_success_criteria_json,
                 completion_criteria, hidden_tests, now, now, mode,
                 focus, starter_code, starter_code_language, int(allow_student_reset),
-                persona_names, before_script,
+                persona_names, before_script, run_mem_limit_mb, run_timeout_s,
             ),
         ) as cur:
             row_id = cur.lastrowid
@@ -280,6 +287,7 @@ class ExerciseRepository:
             "status", "available_from", "available_until", "archived_at",
             "objective_ids_json", "objective_success_criteria_json",
             "completion_criteria", "hidden_tests", "before_script",
+            "run_mem_limit_mb", "run_timeout_s",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
         updates["updated_at"] = _now_iso()
