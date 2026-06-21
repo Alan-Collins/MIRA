@@ -11,6 +11,7 @@ import zipfile
 from typing import Any
 from uuid import uuid4
 
+from mira.exercise.file_service import ExerciseFileStore
 from mira.storage.course_repository import CourseRepository
 from mira.storage.exercise_repository import ExerciseRepository
 
@@ -36,7 +37,7 @@ def _shift_dt(value: str | None, days: int) -> str | None:
     return (parsed + timedelta(days=days)).isoformat() if parsed else value
 
 
-def _read_text(zf: zipfile.ZipFile, path: str | None, errors: list[dict[str, str]]) -> str | None:
+def _read_bytes(zf: zipfile.ZipFile, path: str | None, errors: list[dict[str, str]]) -> bytes | None:
     if not path:
         return None
     normalized = posixpath.normpath(path)
@@ -44,9 +45,18 @@ def _read_text(zf: zipfile.ZipFile, path: str | None, errors: list[dict[str, str
         errors.append(_err(path, "Package paths must stay inside the ZIP"))
         return None
     try:
-        return zf.read(normalized).decode("utf-8")
+        return zf.read(normalized)
     except KeyError:
         errors.append(_err(path, "Referenced file is missing from the ZIP"))
+    return None
+
+
+def _read_text(zf: zipfile.ZipFile, path: str | None, errors: list[dict[str, str]]) -> str | None:
+    raw = _read_bytes(zf, path, errors)
+    if raw is None:
+        return None
+    try:
+        return raw.decode("utf-8")
     except UnicodeDecodeError:
         errors.append(_err(path, "Referenced file must be UTF-8 text"))
     return None
@@ -151,6 +161,9 @@ class CoursePackageValidator:
                 _read_text(zf, exercise.get("starter_code_path"), errors)
                 _read_text(zf, exercise.get("hidden_tests_path"), errors)
                 _read_text(zf, exercise.get("before_script_path"), errors)
+                for data_file in exercise.get("data_files") or []:
+                    if isinstance(data_file, dict):
+                        _read_bytes(zf, data_file.get("path"), errors)
         for obj_index, objective in enumerate(manifest.get("objectives") or []):
             if not isinstance(objective, dict):
                 continue
@@ -171,9 +184,11 @@ class CoursePackageImporter:
         *,
         course_repo: CourseRepository,
         exercise_repo: ExerciseRepository,
+        file_store: "ExerciseFileStore | None" = None,
     ) -> None:
         self._course_repo = course_repo
         self._exercise_repo = exercise_repo
+        self._file_store = file_store
         self._validator = CoursePackageValidator()
 
     async def preview(self, package_bytes: bytes, options: ImportOptions) -> dict[str, Any]:
@@ -454,7 +469,19 @@ class CoursePackageImporter:
                 completion_criteria=exercise.get("completion_criteria"),
                 hidden_tests=_read_text(zf, exercise.get("hidden_tests_path"), []),
                 before_script=_read_text(zf, exercise.get("before_script_path"), []),
+                run_mem_limit_mb=exercise.get("run_mem_limit_mb"),
+                run_timeout_s=exercise.get("run_timeout_s"),
             )
+            if self._file_store is not None:
+                for data_file in exercise.get("data_files") or []:
+                    filename = data_file.get("filename")
+                    raw = _read_bytes(zf, data_file.get("path"), [])
+                    if filename and raw is not None:
+                        await self._file_store.add(
+                            exercise_id=created_exercise.id,
+                            filename=filename,
+                            data=raw,
+                        )
             created.append({"kind": "exercise", "slug": created_exercise.slug or ""})
 
         return created

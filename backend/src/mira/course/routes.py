@@ -376,6 +376,7 @@ async def export_course_package(
     exporter = CoursePackageExporter(
         course_repo=_repo(request),
         exercise_repo=_exercise_repo(request),
+        file_store=request.app.state.exercise_file_store,
     )
     try:
         payload = await exporter.build_package(run_slug)
@@ -397,6 +398,7 @@ async def preview_course_package_import(
     importer = CoursePackageImporter(
         course_repo=_repo(request),
         exercise_repo=_exercise_repo(request),
+        file_store=request.app.state.exercise_file_store,
     )
     return await importer.preview(_package_bytes(body), _import_options(body))
 
@@ -410,6 +412,7 @@ async def execute_course_package_import(
     importer = CoursePackageImporter(
         course_repo=_repo(request),
         exercise_repo=_exercise_repo(request),
+        file_store=request.app.state.exercise_file_store,
     )
     result = await importer.execute(_package_bytes(body), _import_options(body))
     if result.get("errors"):

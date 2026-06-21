@@ -8,11 +8,16 @@ import json
 import posixpath
 import zipfile
 
+from mira.exercise.file_service import ExerciseFileStore
 from mira.storage.course_repository import CourseRepository
 from mira.storage.exercise_repository import ExerciseRepository
 
 
 FORMAT_VERSION = 1
+
+
+def _data_file_path(slug: str, filename: str) -> str:
+    return posixpath.join("data_files", slug, filename)
 
 
 def _json_bytes(payload: dict) -> bytes:
@@ -36,9 +41,11 @@ class CoursePackageExporter:
         *,
         course_repo: CourseRepository,
         exercise_repo: ExerciseRepository,
+        file_store: ExerciseFileStore | None = None,
     ) -> None:
         self._course_repo = course_repo
         self._exercise_repo = exercise_repo
+        self._file_store = file_store
 
     async def build_package(self, run_slug: str) -> bytes:
         run = await self._course_repo.get_run_by_slug(run_slug)
@@ -57,6 +64,15 @@ class CoursePackageExporter:
             serialized_objectives.append(
                 await self._serialize_objective(objective, module_slug_by_id)
             )
+
+        # exercise.id -> [(filename, host_path), ...] for files that exist on disk.
+        data_files_by_exercise: dict[int, list[tuple[str, str]]] = {}
+        if self._file_store is not None:
+            for exercise in exercises:
+                if exercise.slug:
+                    data_files_by_exercise[exercise.id] = (
+                        await self._file_store.files_for_run(exercise.id)
+                    )
 
         course_json = {
             "format_version": FORMAT_VERSION,
@@ -133,6 +149,8 @@ class CoursePackageExporter:
                     "objective_ids": json.loads(exercise.objective_ids_json or "[]"),
                     "objective_success_criteria": json.loads(exercise.objective_success_criteria_json or "{}"),
                     "completion_criteria": exercise.completion_criteria,
+                    "run_mem_limit_mb": exercise.run_mem_limit_mb,
+                    "run_timeout_s": exercise.run_timeout_s,
                     "hidden_tests_path": (
                         _file_path("tests", f"{exercise.slug}.hidden", exercise.starter_code_language or "txt")
                         if exercise.hidden_tests is not None and exercise.slug
@@ -143,6 +161,10 @@ class CoursePackageExporter:
                         if exercise.before_script is not None and exercise.slug
                         else None
                     ),
+                    "data_files": [
+                        {"filename": filename, "path": _data_file_path(exercise.slug, filename)}
+                        for filename, _ in data_files_by_exercise.get(exercise.id, [])
+                    ],
                 }
                 for exercise in exercises
                 if exercise.slug
@@ -177,6 +199,9 @@ class CoursePackageExporter:
                         _file_path("exercises", f"{exercise.slug}.before", "sh"),
                         exercise.before_script,
                     )
+                for filename, host_path in data_files_by_exercise.get(exercise.id, []):
+                    with open(host_path, "rb") as fh:
+                        zf.writestr(_data_file_path(exercise.slug, filename), fh.read())
         return buf.getvalue()
 
     async def _serialize_objective(self, objective, module_slug_by_id: dict) -> dict:

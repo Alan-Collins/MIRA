@@ -26,8 +26,18 @@ limit and timeout for data-heavy work.
   indicator; memory/timeout override inputs.
 - `ExerciseDataFileList` (read-only student list under the terminal in pair coding).
 
-**Tests:** backend 1335 passing (new file-repo, file-routes, runner data-file/override, and
-run-options forwarding tests); frontend 912 passing (two new component test files). `tsc` clean.
+**Course package export/import:** the course-config ZIP now carries each exercise's data-file
+bytes (under `data_files/<slug>/<filename>`) plus the `run_mem_limit_mb` / `run_timeout_s`
+overrides, so a re-import recreates the exercise completely. `format_version` stays 1
+(additive/backward-compatible); binary files handled via a new `_read_bytes` zip helper.
+
+**Sandbox cwd fix:** `run.sh` cd's into `/sandbox/data` before both `before.sh` and the
+student script, restoring the setup-script↔student shared-cwd contract (the initial
+cd-into-data change broke before_script-seeded files). Data files are mounted as writable
+`0666` copies (read/append/overwrite, discarded per run).
+
+**Tests:** backend 1364 passing incl. Docker e2e (data-file read, non-persistence, mem-limit
+override) and course-package data-file round-trip; frontend 912 passing. `tsc` clean.
 
 ## "Start Again" persona forgot exercise topic (2026-06-20) ✅
 

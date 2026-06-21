@@ -380,3 +380,73 @@ async def test_import_handles_missing_source_material_slug(
     assert result["valid"] is False
     assert any("does-not-exist" in e["message"] or "source_material_slug" in e["path"]
                for e in result["errors"])
+
+
+async def test_course_package_round_trips_exercise_data_files_and_overrides(
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+    tmp_path: Path,
+) -> None:
+    from mira.exercise.file_service import ExerciseFileStore
+    from mira.storage.exercise_file_repository import ExerciseFileRepository
+    from mira.storage.sqlite import SqliteRepository as FreshSqliteRepo
+
+    run = await _seed_course(course_repo, exercise_repo)
+    # Attach a binary data file + resource overrides to the seeded exercise.
+    ex = next(
+        e for e in await exercise_repo.list_by_course_run(run.id) if e.slug == "tuple-drill"
+    )
+    await exercise_repo.update(ex.id, run_mem_limit_mb=512, run_timeout_s=30)
+    src_store = ExerciseFileStore(
+        ExerciseFileRepository(course_repo._conn), tmp_path / "src_files"
+    )
+    blob = bytes(range(256))  # non-UTF-8 to prove binary handling
+    await src_store.add(exercise_id=ex.id, filename="data.bin", data=blob)
+
+    exporter = CoursePackageExporter(
+        course_repo=course_repo, exercise_repo=exercise_repo, file_store=src_store
+    )
+    package = await exporter.build_package(run.slug)
+
+    # The manifest references the data file and the ZIP carries its bytes.
+    with zipfile.ZipFile(io.BytesIO(package)) as zf:
+        manifest = json.loads(zf.read("course.json"))
+        assert "data_files/tuple-drill/data.bin" in zf.namelist()
+        assert zf.read("data_files/tuple-drill/data.bin") == blob
+    ex_manifest = next(e for e in manifest["exercises"] if e["slug"] == "tuple-drill")
+    assert ex_manifest["data_files"] == [
+        {"filename": "data.bin", "path": "data_files/tuple-drill/data.bin"}
+    ]
+    assert ex_manifest["run_mem_limit_mb"] == 512
+    assert ex_manifest["run_timeout_s"] == 30
+
+    # Import into a fresh DB + store and confirm the bytes and overrides survive.
+    fresh_sqlite = FreshSqliteRepo(tmp_path / "fresh.sqlite")
+    await fresh_sqlite.connect()
+    await seed_users(fresh_sqlite._conn, (1, "alice"))
+    try:
+        fresh_course_repo = CourseRepository(fresh_sqlite._conn)
+        fresh_exercise_repo = ExerciseRepository(fresh_sqlite._conn)
+        dst_store = ExerciseFileStore(
+            ExerciseFileRepository(fresh_sqlite._conn), tmp_path / "dst_files"
+        )
+        importer = CoursePackageImporter(
+            course_repo=fresh_course_repo,
+            exercise_repo=fresh_exercise_repo,
+            file_store=dst_store,
+        )
+        result = await importer.execute(package, ImportOptions(target_slug="df-imported"))
+        assert result["valid"] is True and result["errors"] == []
+
+        imported_run = await fresh_course_repo.get_run_by_slug("df-imported")
+        imported_ex = next(
+            e for e in await fresh_exercise_repo.list_by_course_run(imported_run.id)
+            if e.slug == "tuple-drill"
+        )
+        assert imported_ex.run_mem_limit_mb == 512
+        assert imported_ex.run_timeout_s == 30
+        files = await dst_store.list(imported_ex.id)
+        assert [f.filename for f in files] == ["data.bin"]
+        assert dst_store.path_for(imported_ex.id, "data.bin").read_bytes() == blob
+    finally:
+        await fresh_sqlite.close()
