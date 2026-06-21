@@ -29,6 +29,7 @@ class FakeContainer:
         self.started = False
         self.killed = False
         self.removed = False
+        self.wait_timeout = None
 
     def put_archive(self, path: str, data) -> None:
         raw = data.read() if hasattr(data, "read") else bytes(data)
@@ -38,6 +39,7 @@ class FakeContainer:
         self.started = True
 
     def wait(self, timeout=None):
+        self.wait_timeout = timeout
         if self.wait_raises:
             raise Exception("read timed out")
         return {"StatusCode": self.exit_code}
@@ -235,6 +237,77 @@ def test_strip_setup_marker_removes_marker_line() -> None:
 
     text = f"setup stderr line\n{SETUP_FAILED_MARKER}\n"
     assert strip_setup_marker(text) == "setup stderr line\n"
+
+
+# ---------------------------------------------------------------------------
+# Per-exercise data files
+# ---------------------------------------------------------------------------
+
+async def test_data_files_injected_into_sandbox_data(runner, fake_container, tmp_path) -> None:
+    f = tmp_path / "data.csv"
+    f.write_bytes(b"a,b\n1,2\n")
+    await runner.run('print("hi")', "python", data_files=[("data.csv", str(f))])
+    _, data = fake_container.put_archive_calls[0]
+    files = _extract_tar(data)
+    assert files["sandbox/data/data.csv"] == b"a,b\n1,2\n"
+
+
+async def test_data_dir_present_even_without_files(runner, fake_container) -> None:
+    await runner.run('print("hi")', "python")
+    _, data = fake_container.put_archive_calls[0]
+    assert "sandbox/data" in _extract_tar(data)
+
+
+async def test_student_code_runs_from_data_dir(runner, fake_container) -> None:
+    await runner.run('print("hi")', "python")
+    _, data = fake_container.put_archive_calls[0]
+    run_sh = _extract_tar(data)["sandbox/run.sh"].decode()
+    assert "cd /sandbox/data && exec python3 /sandbox/script.py" in run_sh
+
+
+async def test_data_files_are_world_readable(runner, fake_container, tmp_path) -> None:
+    f = tmp_path / "data.csv"
+    f.write_bytes(b"x")
+    await runner.run('print("hi")', "python", data_files=[("data.csv", str(f))])
+    _, data = fake_container.put_archive_calls[0]
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        member = tar.getmember("sandbox/data/data.csv")
+    assert member.mode & 0o004  # readable by other (the 'nobody' user)
+
+
+async def test_data_files_coexist_with_before_script(runner, fake_container, tmp_path) -> None:
+    f = tmp_path / "data.csv"
+    f.write_bytes(b"x")
+    await runner.run(
+        'print("hi")', "python",
+        before_script="echo setup\n", data_files=[("data.csv", str(f))],
+    )
+    _, data = fake_container.put_archive_calls[0]
+    files = _extract_tar(data)
+    assert "sandbox/data/data.csv" in files
+    assert "sandbox/before.sh" in files
+
+
+# ---------------------------------------------------------------------------
+# Per-exercise resource overrides
+# ---------------------------------------------------------------------------
+
+async def test_mem_limit_override_creates_dedicated_container(runner) -> None:
+    await runner.run('print("hi")', "python", mem_limit_mb=512)
+    kwargs = runner._client.containers.create_kwargs
+    assert kwargs["mem_limit"] == "512m"
+    assert kwargs["memswap_limit"] == "512m"
+
+
+async def test_timeout_override_passed_to_wait(runner, fake_container) -> None:
+    await runner.run('print("hi")', "python", timeout_s=45)
+    assert fake_container.wait_timeout == 45
+
+
+async def test_default_timeout_when_no_override(runner, fake_container) -> None:
+    from mira.execution.docker_runner import _TIMEOUT_S
+    await runner.run('print("hi")', "python")
+    assert fake_container.wait_timeout == _TIMEOUT_S
 
 
 # ---------------------------------------------------------------------------

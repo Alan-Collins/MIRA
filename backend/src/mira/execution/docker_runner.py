@@ -107,15 +107,20 @@ class DockerCodeRunner:
         except Exception as exc:
             logger.warning("orphan reap failed: %s", exc)
 
-    async def _create_idle_container(self):
-        """Create one idle (not yet started) container in the thread pool."""
+    async def _create_idle_container(self, mem_limit: str = "64m"):
+        """Create one idle (not yet started) container in the thread pool.
+
+        ``mem_limit`` defaults to the global cap; an exercise with a per-exercise
+        resource override creates a dedicated (non-pooled) container with a
+        larger limit so data-heavy code does not OOM.
+        """
         def _sync():
             return self._client.containers.create(
                 self._image,
                 command=["sh", "/sandbox/run.sh"],
                 network_disabled=True,
-                mem_limit="64m",
-                memswap_limit="64m",
+                mem_limit=mem_limit,
+                memswap_limit=mem_limit,
                 nano_cpus=500_000_000,
                 pids_limit=32,
                 labels={_MIRA_LABEL: "1"},
@@ -171,6 +176,9 @@ class DockerCodeRunner:
         language: str,
         args: str = "",
         before_script: str | None = None,
+        data_files: list[tuple[str, str]] | None = None,
+        mem_limit_mb: int | None = None,
+        timeout_s: int | None = None,
     ) -> RunResult:
         if language not in _INTERPRETER:
             return RunResult(stdout="", stderr=f"Unsupported language: {language}", exit_code=1)
@@ -180,23 +188,35 @@ class DockerCodeRunner:
         except ValueError as exc:
             return RunResult(stdout="", stderr=f"Invalid arguments: {exc}", exit_code=1)
 
-        try:
-            container = await self._acquire_container()
-        except RuntimeError as exc:
-            return RunResult(stdout="", stderr=str(exc), exit_code=1)
-
-        if self._started:
-            spawn(self._add_to_pool())
+        # An exercise with a memory override gets a dedicated container at that
+        # limit; pooled containers are fixed at the global cap at create time, so
+        # they cannot serve a larger limit. Exercises with only data files keep
+        # using the fast pool (overlay storage does not affect the mem limit).
+        if mem_limit_mb is not None:
+            try:
+                container = await self._create_idle_container(mem_limit=f"{mem_limit_mb}m")
+            except Exception as exc:
+                logger.error("docker runner error creating override container: %s", exc)
+                return RunResult(stdout="", stderr=f"Runner error: {exc}", exit_code=1)
+        else:
+            try:
+                container = await self._acquire_container()
+            except RuntimeError as exc:
+                return RunResult(stdout="", stderr=str(exc), exit_code=1)
+            if self._started:
+                spawn(self._add_to_pool())
 
         interpreter = _INTERPRETER[language]
         script_name = f"script{_SUFFIX[language]}"
+        effective_timeout = timeout_s if timeout_s is not None else _TIMEOUT_S
 
         try:
             loop = asyncio.get_event_loop()
             return await loop.run_in_executor(
                 _executor,
                 self._run_in_container,
-                container, script, script_name, interpreter, cmd_args, before_script,
+                container, script, script_name, interpreter, cmd_args,
+                before_script, data_files, effective_timeout,
             )
         except Exception as exc:
             logger.error("docker runner error: %s", exc)
@@ -210,6 +230,8 @@ class DockerCodeRunner:
         interpreter: str,
         args: list[str],
         before_script: str | None = None,
+        data_files: list[tuple[str, str]] | None = None,
+        timeout_s: int = _TIMEOUT_S,
     ) -> RunResult:
         """Inject script, start container, collect output. Always removes container."""
         try:
@@ -220,13 +242,32 @@ class DockerCodeRunner:
                 dir_info.mode = 0o755
                 tar.addfile(dir_info)
 
+                # Per-exercise data files live in /sandbox/data, which is also the
+                # student code's working directory (so open("foo.csv") just
+                # works). The dir is world-writable so code can also write scratch
+                # output beside the inputs; everything is discarded when the
+                # container is removed after the run.
+                data_dir_info = tarfile.TarInfo(name="sandbox/data")
+                data_dir_info.type = tarfile.DIRTYPE
+                data_dir_info.mode = 0o777
+                tar.addfile(data_dir_info)
+                for arcname, host_path in data_files or []:
+                    file_info = tar.gettarinfo(
+                        name=host_path, arcname=f"sandbox/data/{arcname}"
+                    )
+                    file_info.mode = 0o644
+                    file_info.uid = file_info.gid = 0
+                    file_info.uname = file_info.gname = ""
+                    with open(host_path, "rb") as fh:
+                        tar.addfile(file_info, fh)
+
                 script_data = code.encode()
                 script_info = tarfile.TarInfo(name=f"sandbox/{script_name}")
                 script_info.size = len(script_data)
                 script_info.mode = 0o755
                 tar.addfile(script_info, io.BytesIO(script_data))
 
-                student_cmd = f"exec {interpreter} /sandbox/{script_name}"
+                student_cmd = f"cd /sandbox/data && exec {interpreter} /sandbox/{script_name}"
                 if args:
                     student_cmd += " " + " ".join(shlex.quote(a) for a in args)
 
@@ -266,7 +307,7 @@ class DockerCodeRunner:
             container.start()
 
             try:
-                result = container.wait(timeout=_TIMEOUT_S)
+                result = container.wait(timeout=timeout_s)
             except Exception:
                 try:
                     container.kill()

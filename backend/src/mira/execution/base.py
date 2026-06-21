@@ -14,4 +14,7 @@ class CodeRunner(Protocol):
         language: str,
         args: str = "",
         before_script: str | None = None,
+        data_files: list[tuple[str, str]] | None = None,
+        mem_limit_mb: int | None = None,
+        timeout_s: int | None = None,
     ) -> RunResult: ...
