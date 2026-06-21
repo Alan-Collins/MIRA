@@ -1,5 +1,34 @@
 # Progress
 
+## Per-exercise data files + sandbox resource overrides (2026-06-21) ✅
+
+Managers can attach data files to an exercise; a copy of each is mounted into the sandbox
+on every run so student/exercise code can `open("filename")` directly. Files are configured
+during exercise authoring, stored on disk, and discarded automatically after each run
+(the runner destroys the container per run). Exercises can also override the sandbox memory
+limit and timeout for data-heavy work.
+
+**Backend:**
+- New `exercise_files` table (metadata) + on-disk bytes under `data_files_dir/<exercise_id>/`;
+  `run_mem_limit_mb` / `run_timeout_s` columns on `exercises`. Migration adds columns to
+  pre-existing DBs (table via `CREATE TABLE IF NOT EXISTS`).
+- `ExerciseFileRepository` (metadata) + `ExerciseFileStore` (disk I/O, run-kwargs builder,
+  cleanup). Config: `data_files_dir`, `max_exercise_files_bytes` (50 MB), `max_single_file_bytes`.
+- REST: `POST/GET/DELETE /exercises/{id}/files` (multipart upload streamed with size +
+  filename-traversal validation; manager-only except the student-gated list). Exercise delete
+  removes the on-disk dir (DB rows cascade).
+- Runner injects files into `/sandbox/data` (cwd) via the existing tar path; resource
+  overrides create a dedicated container off-pool. Files + overrides threaded through the
+  live run, hidden-tests tool, and debug endpoint.
+
+**Frontend:**
+- `ExerciseDataFilesSection` (manager editor, edit-mode): list/upload/delete + total-size
+  indicator; memory/timeout override inputs.
+- `ExerciseDataFileList` (read-only student list under the terminal in pair coding).
+
+**Tests:** backend 1335 passing (new file-repo, file-routes, runner data-file/override, and
+run-options forwarding tests); frontend 912 passing (two new component test files). `tsc` clean.
+
 ## "Start Again" persona forgot exercise topic (2026-06-20) ✅
 
 After clicking **Start Again** / **Start New Session**, the AI persona described the wrong

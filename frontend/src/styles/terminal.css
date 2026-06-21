@@ -105,3 +105,42 @@
 }
 
 .mentor-btn svg { flex-shrink: 0; }
+
+/* Read-only student-facing data file list (under the terminal) */
+.data-file-list {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-muted, #8b949e);
+}
+
+.data-file-list__label {
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.data-file-list ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.data-file-list li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.data-file-list code {
+  font-family: var(--font-mono, monospace);
+  color: var(--text, #c9d1d9);
+}
+
+.data-file-list__size { opacity: 0.7; }

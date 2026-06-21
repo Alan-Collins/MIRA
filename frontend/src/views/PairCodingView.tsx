@@ -13,6 +13,7 @@ import { HelpButton } from '../components/HelpButton';
 import { EditableCodePanel } from '../components/code/EditableCodePanel';
 import { NavigatorCodePanel } from '../components/code/NavigatorCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
+import { ExerciseDataFileList } from '../components/ExerciseDataFileList';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ManagerBanner } from '../components/ManagerBanner';
 import { Tooltip } from '../components/Tooltip';
@@ -457,6 +458,7 @@ export function PairCodingView({ routeState }: Props) {
             onResize={handleVerticalResize}
           />
           <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={handleClearTerminal} style={{ height: termHeight }} />
+          <ExerciseDataFileList exerciseId={routeState?.exerciseId} />
           <MentorButton onClick={openMentor} />
         </div>
         <ResizeHandle
