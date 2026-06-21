@@ -22,7 +22,7 @@ from ..storage.user_exercise_state_repository import (
     UserExerciseState,
     UserExerciseStateRepository,
 )
-from .file_service import InvalidFilename, sanitize_filename
+from .file_service import InvalidFilename, build_run_kwargs, sanitize_filename
 from .service import screen_exercise_content
 from .utils import (
     assign_persona_names as _assign_persona_names,
@@ -927,7 +927,12 @@ class AdhocHiddenTestsDebugBody(BaseModel):
 
 
 async def _run_hidden_tests_debug(
-    *, request: Request, hidden_tests: str, candidate: str, language: str
+    *,
+    request: Request,
+    hidden_tests: str,
+    candidate: str,
+    language: str,
+    exercise: Exercise | None = None,
 ) -> dict:
     """Concatenate a candidate solution with hidden tests and run it sandboxed.
 
@@ -955,7 +960,11 @@ async def _run_hidden_tests_debug(
     nonce = generate_nonce()
     script = build_hidden_test_script(candidate, hidden_tests, language, nonce=nonce)
     runner = request.app.state.runner
-    result = await runner.run(script, language, "")
+    run_kwargs = await build_run_kwargs(exercise, _exercise_file_store(request))
+    # The debug path supplies hidden_tests/candidate directly, so drop any
+    # before_script the exercise carries — keep only data files + resource limits.
+    run_kwargs.pop("before_script", None)
+    result = await runner.run(script, language, "", **run_kwargs)
     return {
         "status": hidden_test_status(result, nonce=nonce),
         "exit_code": result.exit_code,
@@ -1015,6 +1024,7 @@ async def debug_hidden_tests(
         hidden_tests=exercise.hidden_tests,
         candidate=body.candidate_solution,
         language=exercise.starter_code_language or "python",
+        exercise=exercise,
     )
 
 

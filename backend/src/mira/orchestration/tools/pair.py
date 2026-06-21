@@ -80,10 +80,12 @@ class PairToolExecutor:
         runner: CodeRunner,
         evidence_repo: EvidenceRepository | None,
         conv_repo: ConversationRepository,
+        file_store=None,
     ) -> None:
         self._runner = runner
         self._evidence_repo = evidence_repo
         self._repo = conv_repo
+        self._file_store = file_store
 
     async def execute(
         self,
@@ -118,6 +120,11 @@ class PairToolExecutor:
         if not code_snapshot.strip():
             return "Error: no code snapshot is available to test yet."
 
+        data_files = (
+            await self._file_store.files_for_run(exercise.id)
+            if self._file_store is not None
+            else None
+        )
         try:
             run = await HiddenTestExecutor(
                 runner=self._runner,
@@ -131,6 +138,9 @@ class PairToolExecutor:
                     test_code=exercise.hidden_tests or "",
                     language=language,
                     before_script=exercise.before_script,
+                    data_files=data_files or None,
+                    mem_limit_mb=exercise.run_mem_limit_mb,
+                    timeout_s=exercise.run_timeout_s,
                 )
             )
         except Exception as exc:

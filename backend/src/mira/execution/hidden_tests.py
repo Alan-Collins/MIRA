@@ -112,6 +112,9 @@ class HiddenTestRequest:
     test_code: str
     language: str
     before_script: str | None = None
+    data_files: list[tuple[str, str]] | None = None
+    mem_limit_mb: int | None = None
+    timeout_s: int | None = None
 
 
 class HiddenTestExecutor:
@@ -127,9 +130,15 @@ class HiddenTestExecutor:
             request.language,
             nonce=nonce,
         )
-        run_kwargs = (
-            {"before_script": request.before_script} if request.before_script else {}
-        )
+        run_kwargs: dict = {}
+        if request.before_script:
+            run_kwargs["before_script"] = request.before_script
+        if request.data_files:
+            run_kwargs["data_files"] = request.data_files
+        if request.mem_limit_mb is not None:
+            run_kwargs["mem_limit_mb"] = request.mem_limit_mb
+        if request.timeout_s is not None:
+            run_kwargs["timeout_s"] = request.timeout_s
         result = await self._runner.run(script, request.language, "", **run_kwargs)
         return await self._evidence_repo.create_hidden_test_run(
             run_uid=f"htr_{uuid4().hex}",

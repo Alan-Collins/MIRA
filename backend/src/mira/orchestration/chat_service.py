@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 if TYPE_CHECKING:
     from ..manager.analytics_service import ManagerAnalyticsService
     from ..summarization.summarizer import Summarizer
+    from ..exercise.file_service import ExerciseFileStore
 
 from anthropic import APIError
 from pydantic import BaseModel
@@ -34,6 +35,7 @@ from .tools.pair import (
     PairToolExecutor,
     has_hidden_test_tool,
 )
+from ..exercise.file_service import build_run_kwargs
 from ..personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
 from ..personas.pair_coder import build_pair_coder_persona
 from ..personas.prompt_loader import PromptLoader
@@ -118,6 +120,7 @@ class ChatService:
         personas: PersonaRegistry,
         conn_manager: ConnectionManager,
         exercise_repo: ExerciseRepository | None = None,
+        exercise_file_store: "ExerciseFileStore | None" = None,
         user_exercise_state_repo: UserExerciseStateRepository | None = None,
         config_repo: ConfigRepository | None = None,
         profile_repo: ProfileRepository | None = None,
@@ -136,6 +139,7 @@ class ChatService:
         self._personas = personas
         self._conns = conn_manager
         self._exercise_repo = exercise_repo
+        self._file_store = exercise_file_store
         self._user_state_repo = user_exercise_state_repo
         self._config_repo = config_repo
         self._profile_repo = profile_repo
@@ -674,6 +678,7 @@ class ChatService:
             runner=self._runner,
             evidence_repo=self._evidence_repo,
             conv_repo=self._repo,
+            file_store=self._file_store,
         )
 
         async def _run(tool_name: str, tool_input: dict) -> str:
@@ -806,8 +811,7 @@ class ChatService:
         )
 
         exercise = self._session_exercise.get(conv_id)
-        before_script = exercise.before_script if exercise is not None else None
-        run_kwargs = {"before_script": before_script} if before_script else {}
+        run_kwargs = await build_run_kwargs(exercise, self._file_store)
         result = await self._runner.run(content, language, args, **run_kwargs)
         if result.exit_code != 0 and "code runner busy" in result.stderr:
             await self._broadcast(

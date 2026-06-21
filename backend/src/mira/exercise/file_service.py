@@ -95,3 +95,26 @@ class ExerciseFileStore:
             if path.is_file():
                 pairs.append((rec.filename, str(path)))
         return pairs
+
+
+async def build_run_kwargs(exercise, file_store: "ExerciseFileStore | None") -> dict:
+    """Assemble ``CodeRunner.run`` kwargs for an exercise.
+
+    Bundles the exercise's ``before_script``, its mounted data files, and any
+    per-exercise resource overrides. Safe when ``exercise`` or ``file_store`` is
+    ``None`` (returns only what is available), so callers can use it uniformly.
+    """
+    kwargs: dict = {}
+    if exercise is None:
+        return kwargs
+    if getattr(exercise, "before_script", None):
+        kwargs["before_script"] = exercise.before_script
+    if file_store is not None:
+        files = await file_store.files_for_run(exercise.id)
+        if files:
+            kwargs["data_files"] = files
+    if getattr(exercise, "run_mem_limit_mb", None) is not None:
+        kwargs["mem_limit_mb"] = exercise.run_mem_limit_mb
+    if getattr(exercise, "run_timeout_s", None) is not None:
+        kwargs["timeout_s"] = exercise.run_timeout_s
+    return kwargs
