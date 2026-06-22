@@ -1,0 +1,98 @@
+"""Assessor (test-out) tools.
+
+The assessor conducts a strict assessment but never writes the learning profile.
+Its one tool, ``submit_for_assessment``, invokes the *independent* extraction
+pipeline over the session transcript and reports back the verdict the pipeline
+reached — the assessor only relays it."""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import TYPE_CHECKING
+
+from ...storage.base import ConversationRepository
+from ...storage.course_repository import CourseObjective
+from ...storage.evidence_repository import EvidenceRepository
+
+if TYPE_CHECKING:
+    from ...summarization.summarizer import Summarizer
+
+logger = logging.getLogger(__name__)
+
+
+SUBMIT_FOR_ASSESSMENT_TOOL: dict = {
+    "name": "submit_for_assessment",
+    "description": (
+        "Submit the completed assessment for independent grading and get the official "
+        "verdict. Call this only after you have probed every success criterion and given "
+        "the student a fair chance on each. You do not decide the outcome yourself — this "
+        "returns the verdict, which you then relay to the student."
+    ),
+    "input_schema": {"type": "object", "properties": {}},
+}
+
+ASSESSOR_TOOLS: list[dict] = [SUBMIT_FOR_ASSESSMENT_TOOL]
+
+
+class AssessorToolExecutor:
+    """Executes ``submit_for_assessment`` for one test-out session."""
+
+    def __init__(
+        self,
+        *,
+        conv_id: str,
+        user_id: int | None,
+        objective: CourseObjective | None,
+        summarizer: "Summarizer | None",
+        conv_repo: ConversationRepository,
+        evidence_repo: EvidenceRepository | None,
+    ) -> None:
+        self._conv_id = conv_id
+        self._user_id = user_id
+        self._objective = objective
+        self._summarizer = summarizer
+        self._repo = conv_repo
+        self._evidence_repo = evidence_repo
+
+    async def execute(self, tool_name: str, tool_input: dict) -> str:
+        if tool_name != "submit_for_assessment":
+            return "Error: unknown tool."
+        return await self._submit()
+
+    async def _submit(self) -> str:
+        if self._summarizer is None or self._evidence_repo is None or self._objective is None:
+            return json.dumps({"error": "assessment_unavailable"})
+        try:
+            messages = await self._repo.list_messages(self._conv_id)
+            # The independent test-out extraction (kind="testout") scores the
+            # transcript against the objective's hidden criteria and writes the
+            # evidence event; we only read the verdict back.
+            await self._summarizer.run_pipeline(
+                self._conv_id, self._user_id, "testout", messages
+            )
+            # Advance the watermark so the end-of-session pipeline doesn't
+            # re-extract the same turns.
+            if messages:
+                await self._repo.set_last_summarized_message_id(
+                    self._conv_id, max(m.id for m in messages)
+                )
+            events = await self._evidence_repo.list_events(conv_id=self._conv_id)
+            target = [e for e in events if e.objective_id == self._objective.id]
+            passed = any(e.status == "mastered" for e in target)
+            latest = target[-1] if target else None
+            return json.dumps(
+                {
+                    "objective": self._objective.slug,
+                    "verdict": "passed" if passed else "not_passed",
+                    "status": latest.status if latest is not None else "insufficient_evidence",
+                    "detail": (
+                        latest.interpretation
+                        if latest is not None
+                        else "No assessable evidence was extracted from the session."
+                    ),
+                }
+            )
+        except Exception as exc:
+            logger.error("submit_for_assessment failed for %s: %s", self._conv_id, exc)
+            return json.dumps({"error": "assessment_failed"})

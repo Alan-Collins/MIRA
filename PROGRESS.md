@@ -1,5 +1,41 @@
 # Progress
 
+## Test-out: demonstrate mastery outside exercises (2026-06-22) 🔄
+
+Students can test out of an objective they already know via a short, strict assessment, so the
+mentor stops recommending practice for it. Reuses MIRA's conduct/judge separation: a dedicated
+**assessor** persona conducts (read-only); the independent summarization pipeline judges and
+writes, keyed by `conv_id`. A passed test-out records a `mastered` event tagged
+`assessment_mode: "test_out"` — which already ranks below `untouched`, so no derivation/ranking
+change was needed.
+
+**Backend (done):**
+- `GET /me/objectives` — student "My Skills" view: objectives grouped into module sections
+  (newest-available first), each with state + targeting exercises + `can_test_out`. Shares
+  `build_objective_entries` with the mentor overview tool; withholds success/mastery criteria.
+- `sessions.testout_objective_id` (+ migration) records the single objective an assessor
+  session assesses.
+- Dedicated `assessor` persona (kind/prefix `testout`): `assessor_persona.md` (strict, no hints,
+  probes every criterion), Persona builder, `AssessorHandler`, and a `submit_for_assessment`
+  tool that runs the independent extraction and relays the verdict (never writes the profile).
+- Summarizer: `extract_testout_evidence.md` + objective-anchoring for `testout` sessions (real
+  `objective_id`/`course_run_id`, `test_out` provenance) + strict gate (a `mastered` below
+  `high` confidence is recorded as `partial`). Wired into the summarization eligibility + a
+  `testout` scenario description.
+- `POST /conversations` accepts `kind="testout"` + `testout_objective_id`.
+
+**Frontend (done):**
+- `ObjectivesView` ("My Skills") with collapsible module sections, targeting-exercise lists,
+  and a Test-out button; nav card on the home screen.
+- `AssessorView` single-conversation test-out chat; `createTestoutConvId` launch helper; routes.
+
+**Phase 2 (not started):** editable code panel + execution in the assessor session, with
+language derived from the objective's targeting exercises.
+
+**Tests:** new backend tests (student view, /me/objectives route, session target, test-out
+summarization anchoring + gate) green; frontend ObjectivesView test green; `tsc` clean. Full
+suites running.
+
 ## Per-exercise data files + sandbox resource overrides (2026-06-21) ✅
 
 Managers can attach data files to an exercise; a copy of each is mounted into the sandbox

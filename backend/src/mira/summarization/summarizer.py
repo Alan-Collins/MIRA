@@ -95,7 +95,19 @@ _SCENARIO_DESCRIPTIONS: dict[str, str] = {
         "with `mastered`; a student who needed help on a topic and then explained "
         "it back has at best `partial` mastery of that topic at this point in time."
     ),
+    "testout": (
+        "The HUMAN USER is a student attempting to TEST OUT of a single objective. "
+        "The AI PERSONA is a strict assessor that asks questions but never teaches, "
+        "hints, or supplies answers — persona statements are never USER evidence. "
+        "Only credit `mastered` when the HUMAN USER independently demonstrates every "
+        "success criterion with clear, unaided reasoning or working code. Anything "
+        "less is `partial`: a test-out requires unambiguous, complete demonstration."
+    ),
 }
+
+# Test-out (assessor) sessions use a stricter extraction prompt than the general one.
+TESTOUT_EVIDENCE_PROMPT = "extract_testout_evidence"
+GENERAL_EVIDENCE_PROMPT = "extract_learning_evidence"
 
 _DEFAULT_SCENARIO_DESCRIPTION = (
     "The HUMAN USER is the student whose learning we are tracking. "
@@ -409,8 +421,13 @@ class Summarizer:
             scenario_description=scenario_description,
             prior_events=prior_events,
         )
+        template = (
+            TESTOUT_EVIDENCE_PROMPT
+            if input_json.get("session_kind") == "testout"
+            else GENERAL_EVIDENCE_PROMPT
+        )
         rendered_prompt = self._loader.render(
-            "extract_learning_evidence",
+            template,
             input_json=json.dumps(input_json, indent=2, sort_keys=True),
         )
         model = await self._resolve_model()
@@ -489,12 +506,25 @@ class Summarizer:
         if session_kind == "mentor" and exercise_id is None:
             exercise_id = await self._resolve_exercise_via_parent(conv_id)
         exercise = await self._exercise_repo.get(exercise_id) if self._exercise_repo and exercise_id else None
-        course_run_id = exercise.course_run_id if exercise is not None else None
-        objective_by_slug = await self._objectives_for_exercise(exercise)
+        is_testout = session_kind == "testout"
+        testout_objective = (
+            await self._resolve_testout_objective(conv_id) if is_testout else None
+        )
+        if testout_objective is not None:
+            course_run_id = testout_objective.course_run_id
+            objective_by_slug = {testout_objective.slug: testout_objective}
+        else:
+            course_run_id = exercise.course_run_id if exercise is not None else None
+            objective_by_slug = await self._objectives_for_exercise(exercise)
         events = []
         is_popup = persona_name == "mentor"
         for item in extracted.objective_evidence:
             objective = objective_by_slug.get(item.objective_slug)
+            status = item.status
+            # Strict test-out gate: only high-confidence `mastered` grants the
+            # exemption; anything weaker is recorded as `partial` (no test-out).
+            if is_testout and status == "mastered" and item.confidence != "high":
+                status = "partial"
             events.append(
                 await self._evidence_repo.append_event(
                     event_uid=f"ev_{uuid4().hex}",
@@ -504,7 +534,7 @@ class Summarizer:
                     exercise_id=exercise_id,
                     conv_id=conv_id,
                     session_id=session_id,
-                    status=item.status,
+                    status=status,
                     evidence_kind=item.evidence_kind,
                     evidence_excerpt=item.evidence_excerpt,
                     interpretation=item.interpretation,
@@ -516,6 +546,7 @@ class Summarizer:
                         "session_kind": session_kind,
                         "exercise_outcome": extracted.exercise_outcome.model_dump(),
                         **({"assistance_context": "mentor_popup"} if is_popup else {}),
+                        **({"assessment_mode": "test_out"} if is_testout else {}),
                     },
                 )
             )
@@ -741,6 +772,19 @@ class Summarizer:
         """For popup mentor sessions, exercise_id lives on the parent row."""
         return await self._profile_repo.get_parent_exercise_id(conv_id)
 
+    async def _resolve_testout_objective(self, conv_id: str):
+        """The objective a test-out (assessor) session is assessing, or None.
+
+        Test-out sessions have no exercise, so evidence anchors to this single
+        objective (and its course run) instead of the exercise's objective set.
+        """
+        if self._course_repo is None:
+            return None
+        objective_id = await self._profile_repo.get_session_testout_objective_id(conv_id)
+        if objective_id is None:
+            return None
+        return await self._course_repo.get_objective(objective_id)
+
     async def _load_popup_evidence_for_parent(self, parent_conv_id: str) -> list[dict]:
         """Return popup-derived events emitted during child popup sessions of this parent."""
         return await self._profile_repo.list_popup_evidence_for_parent(parent_conv_id)
@@ -774,7 +818,16 @@ class Summarizer:
             if self._evidence_repo is not None
             else []
         )
-        primary, secondary = await self._tiered_objectives_for_exercise(exercise)
+        testout_objective = (
+            await self._resolve_testout_objective(conv_id)
+            if session_kind == "testout"
+            else None
+        )
+        if testout_objective is not None:
+            primary = {testout_objective.slug: testout_objective}
+            secondary: dict[str, object] = {}
+        else:
+            primary, secondary = await self._tiered_objectives_for_exercise(exercise)
         mentor_popup_evidence: list[dict] = []
         if session_kind != "mentor":
             mentor_popup_evidence = await self._load_popup_evidence_for_parent(conv_id)
@@ -800,6 +853,15 @@ class Summarizer:
                 if exercise.module_id is None or material.module_id == exercise.module_id
             ]
         all_objectives = {**primary, **secondary}
+        testout_criteria: list[dict] = []
+        if testout_objective is not None and self._course_repo is not None:
+            testout_criteria = [
+                {"label": c.label, "description": c.description}
+                for c in await self._course_repo.list_criteria_for_objective(
+                    testout_objective.id
+                )
+                if c.visible_to_persona
+            ]
         prior_anchors, prior_freeform, prior_open_threads = (
             await self._prior_summary_lists(conv_id)
         )
@@ -816,6 +878,7 @@ class Summarizer:
             "primary_objectives": [self._objective_context(o, exercise) for o in primary.values()],
             "secondary_objectives": [self._objective_context(o, exercise) for o in secondary.values()],
             "objectives": [self._objective_context(o, exercise) for o in all_objectives.values()],
+            "testout_criteria": testout_criteria,
             "completion_criteria": exercise.completion_criteria if exercise is not None else None,
             "code_snapshot": {
                 "language": snapshot[0],

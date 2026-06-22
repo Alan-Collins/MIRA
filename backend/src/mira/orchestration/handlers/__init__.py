@@ -7,6 +7,7 @@ the whole turn to it.
 
 from __future__ import annotations
 
+from .assessor import AssessorHandler
 from .base import DispatchContext, PersonaHandler
 from .broken_code import BrokenCodeHandler
 from .manager import ManagerAssistantHandler
@@ -29,4 +30,5 @@ def build_persona_handlers() -> dict[str, PersonaHandler]:
         "mentor": MentorPopupHandler(),
         "mentor_standalone": MentorStandaloneHandler(),
         "manager_assistant": ManagerAssistantHandler(),
+        "testout": AssessorHandler(),
     }

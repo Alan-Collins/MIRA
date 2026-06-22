@@ -1,0 +1,99 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+const mockNavigate = vi.fn();
+vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
+
+const mockCreateTestout = vi.fn();
+vi.mock('../lib/convId', () => ({ createTestoutConvId: (id: number) => mockCreateTestout(id) }));
+
+vi.mock('../lib/auth', () => ({ getToken: () => 'user-token' }));
+
+const mockFetch = vi.fn();
+vi.stubGlobal('fetch', mockFetch);
+
+const RESPONSE = {
+  course_run: { slug: 'cs1', title: 'CS1' },
+  modules: [
+    {
+      module: { slug: 'week-02', title: 'Week 2' },
+      objectives: [
+        {
+          objective: { slug: 'files-io', label: 'File IO', description: 'Read and write files' },
+          objective_id: 7,
+          student_state: 'untouched',
+          can_test_out: true,
+          targeting_exercises: [
+            { exercise_id: 1, title: 'File Drill', kind: 'pair_coding', student_completed: false },
+          ],
+        },
+      ],
+    },
+    {
+      module: { slug: 'week-01', title: 'Week 1' },
+      objectives: [
+        {
+          objective: { slug: 'lists', label: 'Lists', description: null },
+          objective_id: 3,
+          student_state: 'mastered',
+          can_test_out: false,
+          targeting_exercises: [],
+        },
+      ],
+    },
+  ],
+};
+
+async function renderView() {
+  vi.resetModules();
+  const { ObjectivesView } = await import('./ObjectivesView');
+  return render(<ObjectivesView />);
+}
+
+describe('ObjectivesView', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockCreateTestout.mockReset();
+  });
+
+  it('renders module sections with the newest expanded and a test-out button', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
+    await renderView();
+
+    await waitFor(() => expect(screen.getByText('Week 2')).toBeInTheDocument());
+    // Newest section (Week 2) is expanded, so its objective is visible.
+    expect(screen.getByText('File IO')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /test out/i })).toBeInTheDocument();
+  });
+
+  it('mastered objectives do not offer a test-out button', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
+    await renderView();
+
+    // Expand Week 1 (collapsed by default) to reveal the mastered objective.
+    await waitFor(() => expect(screen.getByText('Week 1')).toBeInTheDocument());
+    await userEvent.click(screen.getByText('Week 1'));
+    expect(screen.getByText('Lists')).toBeInTheDocument();
+    // Only the untouched objective's button exists.
+    expect(screen.getAllByRole('button', { name: /test out/i })).toHaveLength(1);
+  });
+
+  it('launches a test-out session and navigates to the assessor view', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
+    mockCreateTestout.mockResolvedValue('testout-abc');
+    await renderView();
+
+    await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: /test out/i }));
+
+    expect(mockCreateTestout).toHaveBeenCalledWith(7);
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('testout', {
+        convId: 'testout-abc',
+        objectiveLabel: 'File IO',
+      })
+    );
+  });
+});

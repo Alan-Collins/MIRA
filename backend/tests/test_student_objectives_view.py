@@ -115,6 +115,7 @@ async def test_student_objectives_view_grouping_ordering_and_test_out_flag(
     by_title = {(s["module"]["title"] if s["module"] else "General"): s for s in sections}
     fresh = by_title["Week 2"]["objectives"][0]
     assert fresh["objective"]["slug"] == "fresh"
+    assert fresh["objective_id"] > 0
     assert fresh["student_state"] == "untouched"
     assert fresh["can_test_out"] is True
     assert fresh["targeting_exercises"][0]["exercise_id"] == fresh_ex.id

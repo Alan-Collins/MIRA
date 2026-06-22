@@ -552,7 +552,7 @@ class ChatService:
         self._pipeline_started.add(conv_id)
         try:
             kind = kind_for_conv_id(conv_id)
-            if kind not in ("student", "pair_coder", "mentor_standalone", "mentor", "broken_code"):
+            if kind not in ("student", "pair_coder", "mentor_standalone", "mentor", "broken_code", "testout"):
                 logger.debug("summarisation pipeline skipped: unsupported kind=%s for %s", kind, conv_id)
                 return
 
@@ -575,7 +575,7 @@ class ChatService:
             ]
             if kind == "mentor":
                 min_turns = 1
-            elif kind == "mentor_standalone":
+            elif kind in ("mentor_standalone", "testout"):
                 min_turns = 2
             else:
                 min_turns = 3

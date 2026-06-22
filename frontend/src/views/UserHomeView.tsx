@@ -99,6 +99,15 @@ export function UserHomeView() {
           <div
             className="card card--active"
             role="button"
+            onClick={() => navigate('objectives')}
+          >
+            <h3>My Skills</h3>
+            <p>See what you've mastered, find practice, and test out of topics you already know.</p>
+          </div>
+
+          <div
+            className="card card--active"
+            role="button"
             onClick={() => navigate('settings')}
           >
             <h3>Settings</h3>

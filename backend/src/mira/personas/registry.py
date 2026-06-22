@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from .assessor import build_assessor_persona
 from .base import Persona
 from .broken_code import build_broken_code_persona
 from .manager_assistant import build_manager_assistant_persona
@@ -46,6 +47,8 @@ def kind_for_conv_id(conv_id: str) -> str:
         return "pair_coder"
     if conv_id.startswith("broken-code"):
         return "broken_code"
+    if conv_id.startswith("testout"):
+        return "testout"
     raise ValueError(f"no persona for conv_id {conv_id!r}")
 
 
@@ -62,6 +65,7 @@ def build_default_registry() -> PersonaRegistry:
             "manager_assistant": build_manager_assistant_persona(),
             "pair_coder": build_pair_coder_persona("driver"),
             "broken_code": build_broken_code_persona(),
+            "testout": build_assessor_persona(),
         },
         handlers=build_persona_handlers(),
     )

@@ -1,0 +1,93 @@
+.objectives-body {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+}
+
+.objectives-intro {
+  color: var(--text-muted);
+  margin-bottom: 1.5rem;
+}
+
+.objectives-module {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 0.75rem;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.objectives-module__header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.75rem 1rem;
+  background: var(--surface2);
+  border: none;
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.objectives-module__caret {
+  color: var(--text-muted);
+  width: 1ch;
+}
+
+.objectives-module__count {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-weight: 400;
+  font-size: 0.85rem;
+}
+
+.objectives-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.objective-card {
+  padding: 0.85rem 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.objective-card__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.objective-card__label {
+  font-weight: 600;
+}
+
+.objective-card__desc {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  margin-top: 0.15rem;
+}
+
+.objective-card__exercises {
+  list-style: none;
+  margin: 0.6rem 0;
+  padding: 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.objective-card__exercises li { padding: 0.1rem 0; }
+.ex-done { color: #3fb950; }
+.ex-todo { color: var(--text-muted); }
+
+.assessor-banner {
+  padding: 0.6rem 1rem;
+  background: var(--surface2);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.9rem;
+}

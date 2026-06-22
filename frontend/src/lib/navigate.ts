@@ -13,6 +13,8 @@ export type AppRoute =
   | 'user-management'
   | 'settings'
   | 'mentor-standalone'
+  | 'objectives'
+  | 'testout'
   | 'help'
   | 'instructor-assistant'
   | 'system-config'

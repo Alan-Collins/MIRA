@@ -21,6 +21,7 @@ _KIND_MAP: dict[str, tuple[str, str]] = {
     "mentor_standalone": ("mentor_standalone", "mentor-standalone"),
     "mentor": ("mentor", "mentor"),
     "manager_assistant": ("manager_assistant", "manager-assistant"),
+    "testout": ("testout", "testout"),
 }
 
 
@@ -32,8 +33,11 @@ class CreateConversationRequest(BaseModel):
         "mentor_standalone",
         "mentor",
         "manager_assistant",
+        "testout",
     ]
     parent_conv_id: str | None = None
+    # For ``testout`` sessions: the objective (course_objectives.id) being assessed.
+    testout_objective_id: int | None = None
 
 
 class CreateConversationResponse(BaseModel):
@@ -68,6 +72,8 @@ async def create_conversation(
         parent_conv_id=body.parent_conv_id,
         user_id=current_user.id,
     )
+    if body.kind == "testout" and body.testout_objective_id is not None:
+        await repo.set_session_testout_objective(conv_id, body.testout_objective_id)
     return CreateConversationResponse(conv_id=conv_id)
 
 

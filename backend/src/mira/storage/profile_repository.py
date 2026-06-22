@@ -84,6 +84,15 @@ class ProfileRepository:
             return None
         return row[0], row[1]
 
+    async def get_session_testout_objective_id(self, conv_id: str) -> int | None:
+        """The objective a test-out (assessor) session is assessing, or None."""
+        async with self._conn.execute(
+            "SELECT testout_objective_id FROM sessions WHERE conv_id = ?",
+            (conv_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row is not None else None
+
     async def get_parent_exercise_id(self, conv_id: str) -> int | None:
         """For a popup session, return the exercise_id recorded on its parent."""
         async with self._conn.execute(

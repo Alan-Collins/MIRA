@@ -66,6 +66,24 @@ async function createConversation(kind: ConvKind, parentConvId?: string): Promis
   return data.conv_id;
 }
 
+/** Create a fresh test-out (assessor) conversation bound to one objective. */
+export async function createTestoutConvId(objectiveId: number): Promise<string> {
+  const token = getToken();
+  const resp = await fetch('/conversations', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ kind: 'testout', testout_objective_id: objectiveId }),
+  });
+  if (!resp.ok) {
+    throw new Error(`Failed to create test-out conversation: ${resp.status}`);
+  }
+  const data = await resp.json() as { conv_id: string };
+  return data.conv_id;
+}
+
 // ---------------------------------------------------------------------------
 // getOrCreateConvId / freshConvId (exercise-level conversation keys)
 // ---------------------------------------------------------------------------

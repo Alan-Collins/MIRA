@@ -28,6 +28,9 @@ def _objective_sort_key(entry: ObjectiveEntry) -> tuple[int, int, str]:
 
 def _render_entry(entry: ObjectiveEntry) -> dict[str, Any]:
     payload = entry.render()
+    # The objective's DB id (needed to launch a test-out) is not the rubric, so
+    # it is safe to expose; the success/mastery criteria are still withheld.
+    payload["objective_id"] = entry.objective.id
     payload["can_test_out"] = entry.student_state not in _TEST_OUT_BLOCKED_STATES
     return payload
 
