@@ -3,6 +3,7 @@ import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { createTestoutConvId } from '../lib/convId';
 import { TopBar } from '../components/TopBar';
+import { HelpButton } from '../components/HelpButton';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
 
@@ -117,6 +118,8 @@ export function ObjectivesView() {
     <div className="objectives-view">
       <TopBar logoLabel="MIRA">
         <button className="btn-secondary" onClick={() => navigate('user-home')}>Home</button>
+        <div style={{ flex: 1 }} />
+        <HelpButton topicId="my-skills" />
       </TopBar>
       <div className="objectives-body">
         <h1>My Skills</h1>

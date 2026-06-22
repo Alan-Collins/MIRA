@@ -13,6 +13,7 @@ import taOfficeHours from './content/ta-office-hours.md?raw';
 import pairCoding from './content/pair-coding.md?raw';
 import brokenCode from './content/broken-code.md?raw';
 import mentorChat from './content/mentor-chat.md?raw';
+import mySkills from './content/my-skills.md?raw';
 import whatTheAiCanDo from './content/what-the-ai-can-do.md?raw';
 import settingsAndData from './content/settings-and-data.md?raw';
 import gettingTheMost from './content/getting-the-most-from-mira.md?raw';
@@ -27,6 +28,7 @@ export type HelpTopicId =
   | 'pair-coding'
   | 'broken-code'
   | 'mentor-chat'
+  | 'my-skills'
   | 'what-the-ai-can-do'
   | 'settings-and-data'
   | 'getting-the-most-from-mira'
@@ -59,6 +61,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   { id: 'pair-coding', title: 'Pair Coding', group: 'The Learning Tools', body: pairCoding },
   { id: 'broken-code', title: 'Broken Code', group: 'The Learning Tools', body: brokenCode },
   { id: 'mentor-chat', title: 'Mentor Chat', group: 'The Learning Tools', body: mentorChat },
+  { id: 'my-skills', title: 'My Skills', group: 'The Learning Tools', body: mySkills },
 
   { id: 'what-the-ai-can-do', title: 'What the AI can do', group: 'Reference', body: whatTheAiCanDo },
   { id: 'settings-and-data', title: 'Settings & your data', group: 'Reference', body: settingsAndData },
@@ -73,6 +76,7 @@ export const WIRED_HELP_TOPICS: HelpTopicId[] = [
   'pair-coding',
   'broken-code',
   'mentor-chat',
+  'my-skills',
   'settings-and-data',
 ];
 
