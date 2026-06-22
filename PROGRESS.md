@@ -33,8 +33,9 @@ change was needed.
 language derived from the objective's targeting exercises.
 
 **Tests:** new backend tests (student view, /me/objectives route, session target, test-out
-summarization anchoring + gate) green; frontend ObjectivesView test green; `tsc` clean. Full
-suites running.
+summarization anchoring + gate) green; frontend full suite 915 passing incl. new ObjectivesView
+test; `tsc` clean. Full backend suite passes apart from pre-existing Docker-runner flakiness
+that surfaces only under concurrent Docker load (the affected tests pass in isolation).
 
 ## Per-exercise data files + sandbox resource overrides (2026-06-21) ✅
 
