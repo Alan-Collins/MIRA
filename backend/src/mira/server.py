@@ -45,6 +45,7 @@ from .manager.issue_routes import router as manager_issue_router
 from .manager.profile_service import ManagerProfileService
 from .manager.stats_routes import router as manager_stats_router
 from .manager.user_routes import router as manager_user_router
+from .learning.routes import router as learning_router
 from .mentor.routes import router as mentor_router
 from .orchestration.chat_service import ChatService
 from .personas.prompt_loader import PromptLoader
@@ -307,6 +308,7 @@ def create_app() -> FastAPI:
     app.include_router(manager_analytics_router)
     app.include_router(manager_calibration_router)
     app.include_router(manager_issue_router)
+    app.include_router(learning_router)
     app.include_router(mentor_router)
 
     if FRONTEND_DIST.is_dir():

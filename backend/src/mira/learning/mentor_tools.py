@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
 
@@ -74,6 +74,87 @@ def _module_started(starts_at: str | None, now: datetime) -> bool:
     return now >= parsed
 
 
+@dataclass(frozen=True)
+class ObjectiveEntry:
+    """One started, non-excluded objective plus the student's state on it.
+
+    Shared between the mentor ``get_objectives_overview`` tool and the student-facing
+    objectives view. Carries ``module_id`` so the latter can group by module; the
+    rendered ``objective`` dict never includes mastery/success criteria.
+    """
+
+    objective: "Any"
+    student_state: str
+    targeting_exercises: list[dict[str, Any]]
+
+    @property
+    def module_id(self) -> int | None:
+        return self.objective.module_id
+
+    def render(self) -> dict[str, Any]:
+        return {
+            "objective": {
+                "slug": self.objective.slug,
+                "label": self.objective.label,
+                "description": self.objective.description,
+            },
+            "student_state": self.student_state,
+            "targeting_exercises": self.targeting_exercises,
+        }
+
+
+async def build_objective_entries(
+    *,
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+    evidence_repo: EvidenceRepository,
+    profile_repo: ProfileRepository,
+    user_id: str,
+    run: Any,
+    at: datetime,
+) -> list[ObjectiveEntry]:
+    """Approved, non-excluded objectives whose module has started, with student state.
+
+    The student's state is ``"untouched"`` when there is no evidence. Excluded and
+    not-yet-taught (future-module) objectives are omitted, so neither mentor
+    recommendations nor the student view surface future material.
+    """
+    coverage = await course_repo.objective_coverage(run.id, exercise_repo=exercise_repo)
+    module_starts = {m.id: m.starts_at for m in await course_repo.list_modules(run.id)}
+    states = await evidence_repo.list_objective_states(user_id=user_id, course_run_id=run.id)
+    status_by_objective = {s.objective_id: s.current_status for s in states}
+    completed_exercise_ids = {
+        ex["id"] for ex in await profile_repo.list_exercises_with_sessions(user_id)
+    }
+
+    entries: list[ObjectiveEntry] = []
+    for c in coverage:
+        obj = c.objective
+        if obj.practice_excluded:
+            continue
+        if obj.module_id is not None and not _module_started(
+            module_starts.get(obj.module_id), at
+        ):
+            continue
+        targeting = [
+            {
+                "exercise_id": ex.id,
+                "title": ex.title,
+                "kind": ex.kind,
+                "student_completed": ex.id in completed_exercise_ids,
+            }
+            for ex in c.targeting_exercises
+        ]
+        entries.append(
+            ObjectiveEntry(
+                objective=obj,
+                student_state=status_by_objective.get(obj.id, "untouched"),
+                targeting_exercises=targeting,
+            )
+        )
+    return entries
+
+
 async def get_objectives_overview(
     *,
     course_repo: CourseRepository,
@@ -95,46 +176,17 @@ async def get_objectives_overview(
     if run is None:
         return {"error": "course_run_not_found", "course_run_slug": course_run_slug}
 
-    coverage = await course_repo.objective_coverage(run.id, exercise_repo=exercise_repo)
-    module_starts = {m.id: m.starts_at for m in await course_repo.list_modules(run.id)}
-    states = await evidence_repo.list_objective_states(user_id=user_id, course_run_id=run.id)
-    status_by_objective = {s.objective_id: s.current_status for s in states}
-    completed_exercise_ids = {
-        ex["id"] for ex in await profile_repo.list_exercises_with_sessions(user_id)
-    }
-
-    entries: list[dict[str, Any]] = []
-    for c in coverage:
-        obj = c.objective
-        if obj.practice_excluded:
-            continue
-        if obj.module_id is not None and not _module_started(
-            module_starts.get(obj.module_id), at
-        ):
-            continue
-        student_state = status_by_objective.get(obj.id, "untouched")
-        targeting = [
-            {
-                "exercise_id": ex.id,
-                "title": ex.title,
-                "kind": ex.kind,
-                "student_completed": ex.id in completed_exercise_ids,
-            }
-            for ex in c.targeting_exercises
-        ]
-        entries.append(
-            {
-                "objective": {
-                    "slug": obj.slug,
-                    "label": obj.label,
-                    "description": obj.description,
-                },
-                "student_state": student_state,
-                "targeting_exercises": targeting,
-            }
-        )
-
-    entries.sort(
+    entries = await build_objective_entries(
+        course_repo=course_repo,
+        exercise_repo=exercise_repo,
+        evidence_repo=evidence_repo,
+        profile_repo=profile_repo,
+        user_id=user_id,
+        run=run,
+        at=at,
+    )
+    rendered = [entry.render() for entry in entries]
+    rendered.sort(
         key=lambda e: (
             _OVERVIEW_STATE_RANK.get(e["student_state"], 3),
             0 if any(not t["student_completed"] for t in e["targeting_exercises"]) else 1,
@@ -143,7 +195,7 @@ async def get_objectives_overview(
     )
     return {
         "course_run": {"slug": run.slug, "title": run.title},
-        "objectives": entries,
+        "objectives": rendered,
     }
 
 
