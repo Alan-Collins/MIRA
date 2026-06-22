@@ -5,7 +5,7 @@ import { WsStatus } from './WsStatus';
 interface TopBarProps {
   logoLabel: string;
   logoSuffix?: string;
-  status: WsStatusKind;
+  status?: WsStatusKind;
   onLeave?: () => void;
   onEnd?: () => void;
   children?: ReactNode;
@@ -35,7 +35,7 @@ export function TopBar({ logoLabel, logoSuffix, status, onLeave, onEnd, children
             Leave Session
           </button>
         )}
-        <WsStatus status={status} />
+        {status && <WsStatus status={status} />}
       </div>
       {showLeaveModal && (
         <div className="modal-overlay">
