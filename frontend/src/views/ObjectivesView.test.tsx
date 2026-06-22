@@ -24,6 +24,7 @@ const RESPONSE = {
           objective_id: 7,
           student_state: 'untouched',
           can_test_out: true,
+          language: 'python',
           targeting_exercises: [
             { exercise_id: 1, title: 'File Drill', kind: 'pair_coding', student_completed: false },
           ],
@@ -38,6 +39,7 @@ const RESPONSE = {
           objective_id: 3,
           student_state: 'mastered',
           can_test_out: false,
+          language: null,
           targeting_exercises: [],
         },
       ],
@@ -93,6 +95,7 @@ describe('ObjectivesView', () => {
       expect(mockNavigate).toHaveBeenCalledWith('testout', {
         convId: 'testout-abc',
         objectiveLabel: 'File IO',
+        language: 'python',
       })
     );
   });

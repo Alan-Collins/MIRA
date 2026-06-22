@@ -32,6 +32,9 @@ def _render_entry(entry: ObjectiveEntry) -> dict[str, Any]:
     # it is safe to expose; the success/mastery criteria are still withheld.
     payload["objective_id"] = entry.objective.id
     payload["can_test_out"] = entry.student_state not in _TEST_OUT_BLOCKED_STATES
+    # Code language for a coded test-out (None → the UI defaults and lets the
+    # student switch). Derived from the objective's targeting exercises.
+    payload["language"] = entry.language
     return payload
 
 

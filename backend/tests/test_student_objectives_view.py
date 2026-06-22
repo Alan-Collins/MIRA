@@ -93,7 +93,7 @@ async def test_student_objectives_view_grouping_ordering_and_test_out_flag(
 
     fresh_ex = await exercise_repo.create(
         kind="pair_coding", title="Fresh Drill", course_run_id=run.id,
-        objective_ids_json='["fresh"]',
+        objective_ids_json='["fresh"]', starter_code_language="python",
     )
 
     await evidence_repo.upsert_objective_state(
@@ -118,6 +118,8 @@ async def test_student_objectives_view_grouping_ordering_and_test_out_flag(
     assert fresh["objective_id"] > 0
     assert fresh["student_state"] == "untouched"
     assert fresh["can_test_out"] is True
+    # Language derived from the (single) targeting exercise.
+    assert fresh["language"] == "python"
     assert fresh["targeting_exercises"][0]["exercise_id"] == fresh_ex.id
     assert fresh["targeting_exercises"][0]["student_completed"] is False
     # Criteria are never exposed to students.

@@ -1,24 +1,52 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ServerMessage } from '../lib/protocol';
+import type { Language, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
 import { ChatPanel } from '../components/chat/ChatPanel';
+import { EditableCodePanel } from '../components/code/EditableCodePanel';
+import { TerminalPanel } from '../components/terminal/TerminalPanel';
+import { ResizeHandle } from '../components/ResizeHandle';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
 type Props = {
   convId?: string | null;
   objectiveLabel?: string | null;
+  language?: string | null;
 };
 
-/** A single test-out (assessor) chat: one objective, no sidebar. */
-export function AssessorView({ convId = null, objectiveLabel = null }: Props = {}) {
+const isCodeChangeMessage = (content: string) => content.startsWith('[CODE CHANGE]');
+
+function extractCodeChangeText(content: string): string {
+  const body = content.slice('[CODE CHANGE]\n'.length);
+  const codeStart = body.indexOf('\n\n```');
+  return codeStart === -1 ? body : body.slice(0, codeStart);
+}
+
+function formatTerminalOutput(lines: TerminalLineData[]): string {
+  const text = lines.map((l) => l.text).join('\n').slice(-1500);
+  return `[TERMINAL OUTPUT]\n\`\`\`\n${text}\n\`\`\``;
+}
+
+/** A single test-out (assessor) chat. Coding objectives (a derived language) also
+ *  get an editable code panel + terminal so mastery can be shown in code. */
+export function AssessorView({ convId = null, objectiveLabel = null, language = null }: Props = {}) {
   const history = useChatHistory({ peerLabel: 'Assessor' });
   const lastSentRef = useRef<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
+
+  const codeEnabled = language === 'python' || language === 'bash';
+  const [codeValue, setCodeValue] = useState('');
+  const [codeLanguage, setCodeLanguage] = useState<Language>(codeEnabled ? (language as Language) : 'python');
+  const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
+  const [lastRunAt, setLastRunAt] = useState<string | null>(null);
+  const lastSentCodeRef = useRef<string>('');
+  const pendingTerminalRef = useRef<TerminalLineData[]>([]);
+  const [termHeight, setTermHeight] = useState(180);
+  const startTermHeightRef = useRef(termHeight);
 
   useEffect(() => {
     document.title = 'Test Out';
@@ -27,7 +55,12 @@ export function AssessorView({ convId = null, objectiveLabel = null }: Props = {
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
       case 'history_snapshot':
-        if (msg.conv_id === convId) history.seedFromHistory(msg.messages);
+        if (msg.conv_id === convId) {
+          const displayable = msg.messages
+            .map((m) => (isCodeChangeMessage(m.content) ? { ...m, content: extractCodeChangeText(m.content) } : m))
+            .filter((m) => m.content.trim() !== '');
+          history.seedFromHistory(displayable);
+        }
         break;
       case 'chat_message':
         if (msg.conv_id === convId) {
@@ -44,6 +77,19 @@ export function AssessorView({ convId = null, objectiveLabel = null }: Props = {
         break;
       case 'chat_done':
         if (msg.conv_id === convId) history.endPeerStream(msg.ts);
+        break;
+      case 'code_update':
+        setCodeValue(msg.content);
+        setCodeLanguage(msg.language);
+        break;
+      case 'terminal_output':
+        setTermLines((prev) => [...prev, ...msg.lines]);
+        pendingTerminalRef.current = [...pendingTerminalRef.current, ...msg.lines];
+        setLastRunAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+        break;
+      case 'terminal_clear':
+        setTermLines([]);
+        setLastRunAt(null);
         break;
       case 'system':
         history.appendSystem(msg.content);
@@ -80,10 +126,19 @@ export function AssessorView({ convId = null, objectiveLabel = null }: Props = {
 
   const handleSend = (text: string) => {
     if (!convId) return;
+    let content = text;
+    if (codeEnabled && codeValue.trim() && codeValue !== lastSentCodeRef.current) {
+      content = `[CODE CHANGE]\n${text}\n\n\`\`\`${codeLanguage}\n${codeValue}\n\`\`\``;
+      lastSentCodeRef.current = codeValue;
+    }
+    if (pendingTerminalRef.current.length > 0) {
+      content = `${formatTerminalOutput(pendingTerminalRef.current)}\n\n${content}`;
+      pendingTerminalRef.current = [];
+    }
     setCanRetry(false);
-    lastSentRef.current = text;
+    lastSentRef.current = content;
     history.appendUser(text);
-    send({ type: 'chat_message', conv_id: convId, content: text });
+    send({ type: 'chat_message', conv_id: convId, content });
   };
 
   const handleRetry = () => {
@@ -92,35 +147,61 @@ export function AssessorView({ convId = null, objectiveLabel = null }: Props = {
     send({ type: 'chat_message', conv_id: convId, content: lastSentRef.current });
   };
 
+  const handleRunCode = () => {
+    if (!convId || !codeValue.trim()) return;
+    send({ type: 'run_code', conv_id: convId, code: { language: codeLanguage, content: codeValue, args: '' } });
+  };
+
+  const handleVerticalResize = (delta: number) => {
+    setTermHeight(Math.max(80, Math.min(window.innerHeight * 0.5, startTermHeightRef.current - delta)));
+  };
+
+  const banner = objectiveLabel && (
+    <div className="assessor-banner">
+      Test-out assessment: <strong>{objectiveLabel}</strong>
+    </div>
+  );
+
   return (
     <div className="mentor-standalone-view">
       <TopBar logoLabel="MIRA Test Out" status={status}>
         <button className="btn-secondary" onClick={() => navigate('objectives')}>
           Back to My Skills
         </button>
+        {codeEnabled && <button className="btn-primary" onClick={handleRunCode}>Run</button>}
       </TopBar>
-      <div className="mentor-standalone-body">
-        <div className="mentor-standalone-chat">
-          {objectiveLabel && (
-            <div className="assessor-banner">
-              Test-out assessment: <strong>{objectiveLabel}</strong>
-            </div>
-          )}
-          {convId ? (
-            <ChatPanel
-              convId={convId}
-              entries={history.entries}
-              onSend={handleSend}
-              onRetry={canRetry ? handleRetry : null}
-              solo
-            />
-          ) : (
-            <div className="mentor-standalone-splash">
-              <p>No assessment session. Return to My Skills to start one.</p>
-            </div>
-          )}
+
+      {!convId ? (
+        <div className="mentor-standalone-body">
+          <div className="mentor-standalone-splash">
+            <p>No assessment session. Return to My Skills to start one.</p>
+          </div>
         </div>
-      </div>
+      ) : codeEnabled ? (
+        <div className="main">
+          <div className="left-col" style={{ width: '52%' }}>
+            <EditableCodePanel language={codeLanguage} value={codeValue} onChange={setCodeValue} />
+            <ResizeHandle
+              direction="vertical"
+              onDragStart={() => { startTermHeightRef.current = termHeight; }}
+              onResize={handleVerticalResize}
+            />
+            <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={() => setTermLines([])} style={{ height: termHeight }} />
+          </div>
+          <ResizeHandle direction="horizontal" onDragStart={() => {}} onResize={() => {}} />
+          <div className="assessor-chat-col">
+            {banner}
+            <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} onRetry={canRetry ? handleRetry : null} solo />
+          </div>
+        </div>
+      ) : (
+        <div className="mentor-standalone-body">
+          <div className="mentor-standalone-chat">
+            {banner}
+            <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} onRetry={canRetry ? handleRetry : null} solo />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

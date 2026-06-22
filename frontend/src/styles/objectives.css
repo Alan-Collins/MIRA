@@ -91,3 +91,11 @@
   color: var(--text);
   font-size: 0.9rem;
 }
+
+/* Chat column beside the code/terminal panel in a coded test-out. */
+.assessor-chat-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}

@@ -132,8 +132,8 @@ export default function App() {
     }
     case 'objectives': return <ObjectivesView />;
     case 'testout': {
-      const s = routeState as { convId?: string; objectiveLabel?: string } | undefined;
-      return <AssessorView convId={s?.convId} objectiveLabel={s?.objectiveLabel} />;
+      const s = routeState as { convId?: string; objectiveLabel?: string; language?: string | null } | undefined;
+      return <AssessorView convId={s?.convId} objectiveLabel={s?.objectiveLabel} language={s?.language ?? null} />;
     }
     case 'help': {
       const s = routeState as { section?: string } | undefined;

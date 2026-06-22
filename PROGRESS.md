@@ -1,6 +1,6 @@
 # Progress
 
-## Test-out: demonstrate mastery outside exercises (2026-06-22) 🔄
+## Test-out: demonstrate mastery outside exercises (2026-06-22) ✅
 
 Students can test out of an objective they already know via a short, strict assessment, so the
 mentor stops recommending practice for it. Reuses MIRA's conduct/judge separation: a dedicated
@@ -29,13 +29,19 @@ change was needed.
   and a Test-out button; nav card on the home screen.
 - `AssessorView` single-conversation test-out chat; `createTestoutConvId` launch helper; routes.
 
-**Phase 2 (not started):** editable code panel + execution in the assessor session, with
-language derived from the objective's targeting exercises.
+**Phase 2 (done) — coded test-out:** coding objectives (a single distinct
+`starter_code_language` among their targeting exercises) get an editable code panel + terminal
+in the assessor session. Language is derived server-side (`_derive_language`) and surfaced on
+`/me/objectives`; the existing `run_code` WS path executes the code (no exercise needed — only
+broken-code is gated) and `save_code_snapshot` flows the student's code into the extractor's
+context. Conceptual objectives (no derived language) stay chat-only. `AssessorView` reuses
+`EditableCodePanel` + `TerminalPanel` and bundles code/terminal into chat like pair coding.
 
-**Tests:** new backend tests (student view, /me/objectives route, session target, test-out
-summarization anchoring + gate) green; frontend full suite 915 passing incl. new ObjectivesView
-test; `tsc` clean. Full backend suite passes apart from pre-existing Docker-runner flakiness
-that surfaces only under concurrent Docker load (the affected tests pass in isolation).
+**Tests:** new backend tests (student view + language derivation, /me/objectives route, session
+target, test-out summarization anchoring + gate) green; frontend full suite 918 passing incl.
+new ObjectivesView + AssessorView tests; `tsc` clean. Full backend suite passes apart from
+pre-existing Docker-runner flakiness that surfaces only under concurrent Docker load (the
+affected tests pass in isolation).
 
 ## Per-exercise data files + sandbox resource overrides (2026-06-21) ✅
 

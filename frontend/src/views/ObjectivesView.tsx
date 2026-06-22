@@ -18,6 +18,7 @@ type ObjectiveItem = {
   objective_id: number;
   student_state: string;
   can_test_out: boolean;
+  language: string | null;
   targeting_exercises: TargetingExercise[];
 };
 
@@ -74,7 +75,7 @@ export function ObjectivesView() {
     setLaunching(item.objective_id);
     try {
       const convId = await createTestoutConvId(item.objective_id);
-      navigate('testout', { convId, objectiveLabel: item.objective.label });
+      navigate('testout', { convId, objectiveLabel: item.objective.label, language: item.language });
     } catch {
       setError('Could not start the test-out session. Please try again.');
       setLaunching(null);

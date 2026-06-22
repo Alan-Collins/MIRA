@@ -74,18 +74,36 @@ def _module_started(starts_at: str | None, now: datetime) -> bool:
     return now >= parsed
 
 
+def _derive_language(targeting_exercises: list[Any]) -> str | None:
+    """The single distinct code language among targeting exercises, else None.
+
+    An objective like "reading and writing files" names no language; the language
+    is the one its exercises are written in. When the targeting exercises agree on
+    one non-null ``starter_code_language`` we use it; ambiguity or absence yields
+    None (the test-out UI then falls back to a default and the student can switch).
+    """
+    langs = {
+        ex.starter_code_language
+        for ex in targeting_exercises
+        if getattr(ex, "starter_code_language", None)
+    }
+    return next(iter(langs)) if len(langs) == 1 else None
+
+
 @dataclass(frozen=True)
 class ObjectiveEntry:
     """One started, non-excluded objective plus the student's state on it.
 
     Shared between the mentor ``get_objectives_overview`` tool and the student-facing
-    objectives view. Carries ``module_id`` so the latter can group by module; the
-    rendered ``objective`` dict never includes mastery/success criteria.
+    objectives view. Carries ``module_id`` so the latter can group by module, and a
+    derived code ``language`` for test-out; the rendered ``objective`` dict never
+    includes mastery/success criteria.
     """
 
     objective: "Any"
     student_state: str
     targeting_exercises: list[dict[str, Any]]
+    language: str | None = None
 
     @property
     def module_id(self) -> int | None:
@@ -150,6 +168,7 @@ async def build_objective_entries(
                 objective=obj,
                 student_state=status_by_objective.get(obj.id, "untouched"),
                 targeting_exercises=targeting,
+                language=_derive_language(c.targeting_exercises),
             )
         )
     return entries
