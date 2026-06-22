@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     archive_reason      TEXT,
     pipeline_status     TEXT,
     last_summarized_message_id INTEGER NOT NULL DEFAULT 0,
+    -- For test-out (assessor) sessions: the single objective under assessment
+    -- (course_objectives.id). The summarizer anchors extracted evidence to it;
+    -- NULL for all other kinds. Plain INTEGER, matching exercise_id's convention.
+    testout_objective_id INTEGER,
     FOREIGN KEY (parent_conv_id) REFERENCES sessions(conv_id)
 );
 

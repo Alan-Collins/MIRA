@@ -89,6 +89,11 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
             " INTEGER NOT NULL DEFAULT 0"
         )
         await conn.commit()
+    if session_cols and "testout_objective_id" not in session_cols:
+        await conn.execute(
+            "ALTER TABLE sessions ADD COLUMN testout_objective_id INTEGER"
+        )
+        await conn.commit()
 
     async with conn.execute("PRAGMA table_info(users)") as cur:
         user_cols = {row[1] for row in await cur.fetchall()}
@@ -464,7 +469,7 @@ class SqliteRepository:
     async def get_session(self, conv_id: str) -> Session | None:
         async with self._conn.execute(
             "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
-            " exercise_id, topic_uid, archived, archive_reason"
+            " exercise_id, topic_uid, archived, archive_reason, testout_objective_id"
             " FROM sessions WHERE conv_id = ?",
             (conv_id,),
         ) as cur:
@@ -474,13 +479,23 @@ class SqliteRepository:
         return Session(
             conv_id=row[0], kind=row[1], parent_conv_id=row[2], user_id=row[3],
             created_at=row[4], exercise_id=row[5], topic_uid=row[6],
-            archived=bool(row[7]), archive_reason=row[8],
+            archived=bool(row[7]), archive_reason=row[8], testout_objective_id=row[9],
         )
 
     async def set_session_exercise(self, conv_id: str, exercise_id: int) -> None:
         await self._conn.execute(
             "UPDATE sessions SET exercise_id = ? WHERE conv_id = ?",
             (exercise_id, conv_id),
+        )
+        await self._conn.commit()
+
+    async def set_session_testout_objective(
+        self, conv_id: str, objective_id: int | None
+    ) -> None:
+        """Record (or clear) the objective a test-out session is assessing."""
+        await self._conn.execute(
+            "UPDATE sessions SET testout_objective_id = ? WHERE conv_id = ?",
+            (objective_id, conv_id),
         )
         await self._conn.commit()
 

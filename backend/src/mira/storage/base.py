@@ -28,6 +28,7 @@ class Session:
     topic_uid: str | None = None
     archived: bool = False
     archive_reason: str | None = None
+    testout_objective_id: int | None = None
 
 
 @dataclass(frozen=True)
