@@ -560,6 +560,8 @@ class MentorStandaloneToolExecutor:
         set_preferred_name: Callable[[str], None],
         runner: CodeRunner | None = None,
         default_course_run_slug: str | None = None,
+        optout_repo: Any | None = None,
+        config_repo: Any | None = None,
     ) -> None:
         self._conv_id = conv_id
         self._default_course_run_slug = default_course_run_slug
@@ -570,6 +572,8 @@ class MentorStandaloneToolExecutor:
         self._repo = conv_repo
         self._user_repo = user_repo
         self._evidence_repo = evidence_repo
+        self._optout_repo = optout_repo
+        self._config_repo = config_repo
         self._course_repo = course_repo
         self._learning_state_service = learning_state_service
         self._llm = llm
@@ -924,6 +928,8 @@ class MentorStandaloneToolExecutor:
                 # Always server time: model-supplied clocks would let a
                 # student prompt their way past module time-gating.
                 at=datetime.now(timezone.utc),
+                optout_repo=self._optout_repo,
+                config_repo=self._config_repo,
             ),
         )
 

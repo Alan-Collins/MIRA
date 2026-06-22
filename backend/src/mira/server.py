@@ -57,6 +57,7 @@ from .storage.exercise_file_repository import ExerciseFileRepository
 from .exercise.file_service import ExerciseFileStore
 from .storage.evidence_repository import EvidenceRepository
 from .storage.manager_analytics_repository import ManagerAnalyticsRepository
+from .storage.optout_repository import StudentObjectiveOptoutRepository
 from .storage.issue_report_repository import IssueReportRepository
 from .storage.pipeline_audit_repository import PipelineAuditRepository
 from .storage.profile_repository import ProfileRepository
@@ -92,6 +93,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     exercise_file_store = ExerciseFileStore(exercise_file_repo, settings.data_files_dir)
     user_exercise_state_repo = UserExerciseStateRepository(repo._conn)
     evidence_repo = EvidenceRepository(repo._conn)
+    optout_repo = StudentObjectiveOptoutRepository(repo._conn)
     course_repo = CourseRepository(repo._conn)
     config_repo = ConfigRepository(repo._conn)
     profile_repo = ProfileRepository(repo._conn)
@@ -197,6 +199,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         user_repo=user_repo,
         manager_analytics_service=manager_analytics_service,
         evidence_repo=evidence_repo,
+        optout_repo=optout_repo,
         course_repo=course_repo,
         objective_extraction_service=objective_extraction_service,
         learning_state_service=learning_state_service,
@@ -212,6 +215,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.exercise_file_store = exercise_file_store
     app.state.user_exercise_state_repo = user_exercise_state_repo
     app.state.evidence_repo = evidence_repo
+    app.state.optout_repo = optout_repo
     app.state.course_repo = course_repo
     app.state.config_repo = config_repo
     app.state.conv_repo = repo

@@ -11,6 +11,7 @@ from typing import Any
 from ..storage.course_repository import CourseRepository
 from ..storage.evidence_repository import EvidenceRepository
 from ..storage.exercise_repository import ExerciseRepository
+from ..storage.optout_repository import student_optout_enabled
 from ..storage.profile_repository import ProfileRepository
 from .mentor_tools import ObjectiveEntry, _OVERVIEW_STATE_RANK, build_objective_entries
 
@@ -35,6 +36,7 @@ def _render_entry(entry: ObjectiveEntry) -> dict[str, Any]:
     # Code language for a coded test-out (None → the UI defaults and lets the
     # student switch). Derived from the objective's targeting exercises.
     payload["language"] = entry.language
+    payload["opted_out"] = entry.opted_out
     return payload
 
 
@@ -47,17 +49,25 @@ async def get_student_objectives_view(
     user_id: str,
     course_run_slug: str,
     at: datetime,
+    optout_repo: Any | None = None,
+    config_repo: Any | None = None,
 ) -> dict[str, Any]:
     """Objectives grouped into module sections for the student's "My Skills" view.
 
     Sections are ordered most-recently-available first (modules by ``starts_at``
     descending; undated modules after dated ones; the module-less "General" section
     last). Within a section, objectives keep the mentor recommendation order (active
-    gaps first, mastered last).
+    gaps first, mastered last). Opted-out objectives stay visible but marked (so the
+    student can reverse them); ``optout_enabled`` reflects the manager setting.
     """
     run = await course_repo.get_run_by_slug(course_run_slug)
     if run is None:
         return {"error": "course_run_not_found", "course_run_slug": course_run_slug}
+
+    optout_enabled = await student_optout_enabled(config_repo)
+    opted_out_ids: set[int] = set()
+    if optout_enabled and optout_repo is not None:
+        opted_out_ids = await optout_repo.list_optouts(user_id)
 
     entries = await build_objective_entries(
         course_repo=course_repo,
@@ -67,6 +77,7 @@ async def get_student_objectives_view(
         user_id=user_id,
         run=run,
         at=at,
+        opted_out_ids=opted_out_ids,
     )
     modules = {m.id: m for m in await course_repo.list_modules(run.id)}
 
@@ -103,6 +114,7 @@ async def get_student_objectives_view(
 
     return {
         "course_run": {"slug": run.slug, "title": run.title},
+        "optout_enabled": optout_enabled,
         "modules": sections,
     }
 

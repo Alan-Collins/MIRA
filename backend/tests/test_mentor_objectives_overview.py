@@ -121,6 +121,54 @@ async def test_objectives_overview_state_gating_completion_and_ordering(
     assert by_slug["mastered"]["targeting_exercises"] == []
 
 
+async def test_objectives_overview_excludes_opted_out_when_enabled(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    from mira.storage.config_repository import ConfigRepository
+    from mira.storage.optout_repository import (
+        OPTOUT_ENABLED_CONFIG_KEY,
+        StudentObjectiveOptoutRepository,
+    )
+
+    course_repo = CourseRepository(sqlite_repo._conn)
+    exercise_repo = ExerciseRepository(sqlite_repo._conn)
+    evidence_repo = EvidenceRepository(sqlite_repo._conn)
+    profile_repo = ProfileRepository(sqlite_repo._conn)
+    config_repo = ConfigRepository(sqlite_repo._conn)
+    optout_repo = StudentObjectiveOptoutRepository(sqlite_repo._conn)
+
+    run = await course_repo.create_run(
+        run_uid="run-oo", template_id=None, slug="oo-run", title="OO Run"
+    )
+    keep = await course_repo.create_objective(
+        objective_uid="obj-keep", course_run_id=run.id, module_id=None,
+        slug="keep", label="Keep",
+    )
+    drop = await course_repo.create_objective(
+        objective_uid="obj-drop", course_run_id=run.id, module_id=None,
+        slug="drop", label="Drop",
+    )
+    await optout_repo.set_optout(USER, drop.id)
+
+    async def _overview():
+        return await get_objectives_overview(
+            course_repo=course_repo, exercise_repo=exercise_repo,
+            evidence_repo=evidence_repo, profile_repo=profile_repo,
+            user_id=USER, course_run_slug="oo-run", at=NOW,
+            optout_repo=optout_repo, config_repo=config_repo,
+        )
+
+    # Disabled (default): both objectives present.
+    slugs = [o["objective"]["slug"] for o in (await _overview())["objectives"]]
+    assert set(slugs) == {"keep", "drop"}
+
+    # Enabled: the opted-out objective is filtered from recommendations.
+    await config_repo.set(OPTOUT_ENABLED_CONFIG_KEY, "true")
+    slugs = [o["objective"]["slug"] for o in (await _overview())["objectives"]]
+    assert slugs == ["keep"]
+    assert keep.id != drop.id
+
+
 async def test_objectives_overview_unknown_run_returns_error(
     sqlite_repo: SqliteRepository,
 ) -> None:

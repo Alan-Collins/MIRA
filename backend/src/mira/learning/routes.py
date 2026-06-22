@@ -1,13 +1,15 @@
-"""Student-facing learning routes: the "My Skills" objectives view."""
+"""Student-facing learning routes: the "My Skills" objectives view and per-student
+objective opt-outs."""
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..auth.middleware import require_auth
 from ..auth.models import User
+from ..storage.optout_repository import student_optout_enabled
 from .objectives_view import get_student_objectives_view
 
 router = APIRouter(prefix="/me")
@@ -41,7 +43,7 @@ async def my_objectives(
     user_id = str(current_user.id)
     slug = course_run_slug or await _resolve_course_run_slug(app_state, user_id)
     if slug is None:
-        return {"course_run": None, "modules": []}
+        return {"course_run": None, "optout_enabled": False, "modules": []}
     return await get_student_objectives_view(
         course_repo=app_state.course_repo,
         exercise_repo=app_state.exercise_repo,
@@ -50,4 +52,70 @@ async def my_objectives(
         user_id=user_id,
         course_run_slug=slug,
         at=datetime.now(timezone.utc),
+        optout_repo=app_state.optout_repo,
+        config_repo=app_state.config_repo,
     )
+
+
+async def _require_optout_enabled(app_state) -> None:
+    if not await student_optout_enabled(app_state.config_repo):
+        raise HTTPException(status_code=403, detail="Objective opt-out is disabled")
+
+
+@router.post("/objectives/{objective_id}/optout", status_code=204)
+async def opt_out_objective(
+    objective_id: int,
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> None:
+    app_state = request.app.state
+    await _require_optout_enabled(app_state)
+    await app_state.optout_repo.set_optout(str(current_user.id), objective_id)
+
+
+@router.delete("/objectives/{objective_id}/optout", status_code=204)
+async def undo_opt_out_objective(
+    objective_id: int,
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> None:
+    app_state = request.app.state
+    await _require_optout_enabled(app_state)
+    await app_state.optout_repo.clear_optout(str(current_user.id), objective_id)
+
+
+async def _module_objective_ids(app_state, module_id: int) -> list[int]:
+    """Approved objective ids in a module (the scope a per-module toggle affects)."""
+    course_repo = app_state.course_repo
+    module = await course_repo.get_module(module_id)
+    if module is None:
+        return []
+    objectives = await course_repo.list_objectives(module.course_run_id)
+    return [
+        o.id for o in objectives
+        if o.module_id == module_id and o.status == "approved"
+    ]
+
+
+@router.post("/modules/{module_id}/optout", status_code=204)
+async def opt_out_module(
+    module_id: int,
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> None:
+    app_state = request.app.state
+    await _require_optout_enabled(app_state)
+    ids = await _module_objective_ids(app_state, module_id)
+    await app_state.optout_repo.set_optouts(str(current_user.id), ids, opted_out=True)
+
+
+@router.delete("/modules/{module_id}/optout", status_code=204)
+async def undo_opt_out_module(
+    module_id: int,
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> None:
+    app_state = request.app.state
+    await _require_optout_enabled(app_state)
+    ids = await _module_objective_ids(app_state, module_id)
+    await app_state.optout_repo.set_optouts(str(current_user.id), ids, opted_out=False)

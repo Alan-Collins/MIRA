@@ -82,4 +82,83 @@ def test_my_objectives_no_resolvable_run_returns_empty(client: TestClient):
         "/me/objectives",
         headers={"Authorization": f"Bearer {user}"},
     ).json()
-    assert data == {"course_run": None, "modules": []}
+    assert data == {"course_run": None, "optout_enabled": False, "modules": []}
+
+
+def _enable_optout(client: TestClient, mgr: str) -> None:
+    client.patch(
+        "/manager/config",
+        json={"updates": {"student_objective_optout_enabled": "true"}},
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+
+
+def _first_objective(client: TestClient, user: str) -> dict:
+    data = client.get(
+        "/me/objectives?course_run_slug=intro-python",
+        headers={"Authorization": f"Bearer {user}"},
+    ).json()
+    return data["modules"][0]["objectives"][0]
+
+
+def test_optout_disabled_by_default_rejects_and_hides(client: TestClient):
+    mgr = _manager_token(client)
+    _seed_course(client, mgr)
+    user = _user_token(client)
+    obj = _first_objective(client, user)
+
+    # Default off: flag is false and the endpoint is forbidden.
+    data = client.get(
+        "/me/objectives?course_run_slug=intro-python",
+        headers={"Authorization": f"Bearer {user}"},
+    ).json()
+    assert data["optout_enabled"] is False
+    assert obj["opted_out"] is False
+
+    resp = client.post(
+        f"/me/objectives/{obj['objective_id']}/optout",
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 403
+
+
+def test_optout_set_and_clear_when_enabled(client: TestClient):
+    mgr = _manager_token(client)
+    _seed_course(client, mgr)
+    _enable_optout(client, mgr)
+    user = _user_token(client)
+    obj = _first_objective(client, user)
+    oid = obj["objective_id"]
+
+    assert client.post(
+        f"/me/objectives/{oid}/optout",
+        headers={"Authorization": f"Bearer {user}"},
+    ).status_code == 204
+
+    after = _first_objective(client, user)
+    assert after["opted_out"] is True
+
+    assert client.delete(
+        f"/me/objectives/{oid}/optout",
+        headers={"Authorization": f"Bearer {user}"},
+    ).status_code == 204
+    assert _first_objective(client, user)["opted_out"] is False
+
+
+def test_optout_ignored_when_manager_disables(client: TestClient):
+    mgr = _manager_token(client)
+    _seed_course(client, mgr)
+    _enable_optout(client, mgr)
+    user = _user_token(client)
+    oid = _first_objective(client, user)["objective_id"]
+    client.post(f"/me/objectives/{oid}/optout", headers={"Authorization": f"Bearer {user}"})
+    assert _first_objective(client, user)["opted_out"] is True
+
+    # Manager turns it off → stored opt-out is ignored, objective reappears.
+    client.patch(
+        "/manager/config",
+        json={"updates": {"student_objective_optout_enabled": "false"}},
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    after = _first_objective(client, user)
+    assert after["opted_out"] is False

@@ -275,6 +275,17 @@ CREATE TABLE IF NOT EXISTS student_objective_states (
     FOREIGN KEY (latest_evidence_event_id) REFERENCES learning_evidence_events(id)
 );
 
+-- Per-student opt-outs: a student dismisses an objective they don't want to
+-- review. Mirrors the manager-level course_objectives.practice_excluded flag but
+-- scoped to one student; reversible by deleting the row. Gated by the
+-- student_objective_optout_enabled system-config flag.
+CREATE TABLE IF NOT EXISTS student_objective_optouts (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    objective_id INTEGER NOT NULL REFERENCES course_objectives(id),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, objective_id)
+);
+
 CREATE TABLE IF NOT EXISTS hidden_test_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_uid TEXT NOT NULL UNIQUE,

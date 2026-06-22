@@ -222,6 +222,8 @@ class MentorStandaloneHandler(PersonaHandler):
             ),
             runner=svc._runner,
             default_course_run_slug=default_course_run_slug,
+            optout_repo=svc._optout_repo,
+            config_repo=svc._config_repo,
         )
 
         stream = ReplyStream(svc._broadcast, conv_id, "Mentor")

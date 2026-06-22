@@ -131,6 +131,7 @@ class ChatService:
         objective_extraction_service: ObjectiveExtractionService | None = None,
         learning_state_service: LearningStateService | None = None,
         summarizer: "Summarizer | None" = None,
+        optout_repo: Any | None = None,
     ) -> None:
         self._repo = repo
         self._llm = llm
@@ -146,6 +147,7 @@ class ChatService:
         self._user_repo = user_repo
         self._manager_analytics_service = manager_analytics_service
         self._evidence_repo = evidence_repo
+        self._optout_repo = optout_repo
         self._course_repo = course_repo
         self._objective_extraction_service = objective_extraction_service
         self._learning_state_service = learning_state_service

@@ -11,6 +11,7 @@ from ..course.visibility import assignment_solution_visible, is_window_visible
 from ..storage.course_repository import CourseAssignment, CourseRepository
 from ..storage.evidence_repository import EvidenceRepository
 from ..storage.exercise_repository import ExerciseRepository
+from ..storage.optout_repository import student_optout_enabled
 from ..storage.profile_repository import ProfileRepository
 from .state_service import LearningStateService
 
@@ -104,6 +105,7 @@ class ObjectiveEntry:
     student_state: str
     targeting_exercises: list[dict[str, Any]]
     language: str | None = None
+    opted_out: bool = False
 
     @property
     def module_id(self) -> int | None:
@@ -130,6 +132,7 @@ async def build_objective_entries(
     user_id: str,
     run: Any,
     at: datetime,
+    opted_out_ids: set[int] | None = None,
 ) -> list[ObjectiveEntry]:
     """Approved, non-excluded objectives whose module has started, with student state.
 
@@ -169,6 +172,7 @@ async def build_objective_entries(
                 student_state=status_by_objective.get(obj.id, "untouched"),
                 targeting_exercises=targeting,
                 language=_derive_language(c.targeting_exercises),
+                opted_out=obj.id in (opted_out_ids or set()),
             )
         )
     return entries
@@ -183,17 +187,24 @@ async def get_objectives_overview(
     user_id: str,
     course_run_slug: str,
     at: datetime,
+    optout_repo: Any | None = None,
+    config_repo: Any | None = None,
 ) -> dict[str, Any]:
     """The full objective map for a run, scoped to active-or-past modules.
 
     Per approved, non-excluded objective whose module has started: the student's current
     state (``"untouched"`` when there is no evidence), the manager exercises targeting it,
-    and whether the student has done each. Excluded and not-yet-taught objectives are
-    omitted, so recommendations never contradict manager intent or surface future material.
+    and whether the student has done each. Excluded, not-yet-taught, and student-opted-out
+    objectives are omitted, so recommendations never contradict manager intent, surface
+    future material, or nag about objectives the student has dismissed.
     """
     run = await course_repo.get_run_by_slug(course_run_slug)
     if run is None:
         return {"error": "course_run_not_found", "course_run_slug": course_run_slug}
+
+    opted_out_ids: set[int] = set()
+    if optout_repo is not None and await student_optout_enabled(config_repo):
+        opted_out_ids = await optout_repo.list_optouts(user_id)
 
     entries = await build_objective_entries(
         course_repo=course_repo,
@@ -203,8 +214,11 @@ async def get_objectives_overview(
         user_id=user_id,
         run=run,
         at=at,
+        opted_out_ids=opted_out_ids,
     )
-    rendered = [entry.render() for entry in entries]
+    # Opted-out objectives are dropped from the mentor's recommendations, exactly
+    # like manager-excluded ones; the student still sees them (marked) in My Skills.
+    rendered = [entry.render() for entry in entries if not entry.opted_out]
     rendered.sort(
         key=lambda e: (
             _OVERVIEW_STATE_RANK.get(e["student_state"], 3),
