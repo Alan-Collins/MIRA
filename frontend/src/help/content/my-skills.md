@@ -1,48 +1,57 @@
 # My Skills
 
-**My Skills** is your personal map of the course's learning objectives — the specific things the
-course wants you to be able to do. Open it from the home screen to see where you stand and decide
-what to work on next.
+MIRA is built around course-specific learning objectives. Learning objectives were defined by your
+course instructor and are used to structure the exercises and student learning tracking functions
+of MIRA. Each learning objective has a set of completion criteria that specify what you have to
+show that you know before you will be considered to have mastered the learning objective. Read 
+about how learning objectives are used by MIRA in 
+[How MIRA learns about you](#how-mira-learns-about-you)
 
-## What you see
+**My Skills** is where you can check your progress against course learning objectives to see what
+you have mastered and which areas you should consider working on next.
+
+## Page contents
 
 Objectives are grouped into collapsible **module** sections, with the most recently available
 module first. Each objective shows:
 
-- **A status badge** — *Not started*, *In progress*, *Needs work*, or *Mastered*. MIRA works this
-  out from your sessions; you never set it by hand (see
-  [How MIRA learns about you](#how-mira-learns-about-you)).
-- **The exercises that practise it** — with a ✓ next to ones you've already done, so you can jump
-  straight to practice for a topic you want to review.
+- **A status badge** — *Not started*, *In progress*, *Needs work*, or *Mastered*. MIRA infers this
+  from your exercise sessions (see [How MIRA learns about you](#how-mira-learns-about-you)).
+- **The exercises that practise it** — with a ✓ next to ones you've already done, so you can find
+  available exercises to work on topics you want to. If There are no exercises available that you
+  haven't already completed, you can ask the [Mentor](#mentor-chat) to make one for you.
 
-Only objectives from modules that have already started are shown — future material stays hidden
-until it's released.
+Only objectives from modules that have already started are shown. When new modules start, you will
+see their learning objectives appear on this page.
 
 ## Testing out
 
-If you already know an objective, you don't have to grind through exercises to prove it. Use
-**Test out** to start a short, focused assessment with an examiner. Explain and apply the concept
-in your own words (and, for coding objectives, write and run code). The session is graded
-independently:
+If you think you are already comfortable with a learning objective based on its name but you aren't
+certain, you can try to test out of that objective. Testing out of an objective involves starting
+a short assessment where you will be asked to demonstrate your mastery of the learning objective by
+either explaining the concepts or using them in a coding exercise. After the assessment is complete
+the transcript will be assessed to determine whether you have mastered all of the required
+components of that learning objective:
 
 - **Pass** → the objective is recorded as *Mastered* and the mentor stops recommending practice
   for it.
-- **Not yet** → nothing is held against you; the objective stays as-is and you can review the gaps
-  with your [mentor](#mentor-chat) and try again later.
-
-The examiner won't teach or hint during the assessment — it's checking what you can do unaided.
+- **Not yet** → the objective stays as-is and you can review the gaps with your
+  [mentor](#mentor-chat) and try again later.
 
 ## Opting out of objectives
 
-MIRA is here to help you review, not to force you through material you don't need. If there's an
-objective you simply don't want to review, you can **Opt out** of it — per objective, or a whole
-module at once. Opting out:
+If you know that you are already comfortable with a learning objective and you don't want to show
+MIRA by completing exercises or testing out or you just don't want to use MIRA to review certain
+topics, you can opt out of any learning objectives, or whole modules.
 
-- **Doesn't claim you've mastered it** — it just tells MIRA "I don't want to review this," so the
-  mentor stops suggesting it.
-- **Is always reversible** — opted-out objectives stay listed (marked *Opted out*); hit **Undo**
-  whenever you change your mind.
+Opting out of learning objectives does not indicate that you have mastered them to MIRA. It just
+ignores them so that the mentor won't recommend that you cover them. If you cover an opted-out
+learning objective in an exercise, your progress towards mastery will still be tracked, but the
+mentor won't use that information to inform review or exercise recommendations.
 
-> **Note:** opting out is **controlled by your course manager** and may be turned off. When it's
-> disabled, the opt-out controls don't appear and any objectives you'd opted out of come back —
-> you'd then practise or test out instead.
+Opting out of learning objectives is reversible.
+
+**N.B.:** opting out is controlled by your course manager and may be turned off. When it's
+disabled, the opt-out controls don't appear. If you don't see these controls then your course
+manager has disabled this setting and you must either complete exercises or test out of
+learning objectives.
