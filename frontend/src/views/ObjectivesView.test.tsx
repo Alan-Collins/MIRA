@@ -13,39 +13,46 @@ vi.mock('../lib/auth', () => ({ getToken: () => 'user-token' }));
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
 
-const RESPONSE = {
-  course_run: { slug: 'cs1', title: 'CS1' },
-  modules: [
-    {
-      module: { slug: 'week-02', title: 'Week 2' },
-      objectives: [
-        {
-          objective: { slug: 'files-io', label: 'File IO', description: 'Read and write files' },
-          objective_id: 7,
-          student_state: 'untouched',
-          can_test_out: true,
-          language: 'python',
-          targeting_exercises: [
-            { exercise_id: 1, title: 'File Drill', kind: 'pair_coding', student_completed: false },
-          ],
-        },
-      ],
-    },
-    {
-      module: { slug: 'week-01', title: 'Week 1' },
-      objectives: [
-        {
-          objective: { slug: 'lists', label: 'Lists', description: null },
-          objective_id: 3,
-          student_state: 'mastered',
-          can_test_out: false,
-          language: null,
-          targeting_exercises: [],
-        },
-      ],
-    },
-  ],
-};
+function makeResponse(optoutEnabled = false, filesOptedOut = false) {
+  return {
+    course_run: { slug: 'cs1', title: 'CS1' },
+    optout_enabled: optoutEnabled,
+    modules: [
+      {
+        module: { id: 2, slug: 'week-02', title: 'Week 2' },
+        objectives: [
+          {
+            objective: { slug: 'files-io', label: 'File IO', description: 'Read and write files' },
+            objective_id: 7,
+            student_state: 'untouched',
+            can_test_out: true,
+            opted_out: filesOptedOut,
+            language: 'python',
+            targeting_exercises: [
+              { exercise_id: 1, title: 'File Drill', kind: 'pair_coding', student_completed: false },
+            ],
+          },
+        ],
+      },
+      {
+        module: { id: 1, slug: 'week-01', title: 'Week 1' },
+        objectives: [
+          {
+            objective: { slug: 'lists', label: 'Lists', description: null },
+            objective_id: 3,
+            student_state: 'mastered',
+            can_test_out: false,
+            opted_out: false,
+            language: null,
+            targeting_exercises: [],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+const RESPONSE = makeResponse();
 
 async function renderView() {
   vi.resetModules();
@@ -97,6 +104,48 @@ describe('ObjectivesView', () => {
         objectiveLabel: 'File IO',
         language: 'python',
       })
+    );
+  });
+
+  it('shows no opt-out controls when the feature is disabled', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(makeResponse(false)) });
+    await renderView();
+    await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: /opt out/i })).not.toBeInTheDocument();
+  });
+
+  it('opts out of an objective and reloads when enabled', async () => {
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(makeResponse(true, false)) }) // initial load
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({}) })                          // POST optout
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(makeResponse(true, true)) });   // reload
+    await renderView();
+
+    await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+    const optOutBtn = screen.getByRole('button', { name: /^opt out$/i });
+    await userEvent.click(optOutBtn);
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/me/objectives/7/optout',
+      expect.objectContaining({ method: 'POST' })
+    );
+    await waitFor(() => expect(screen.getByText('Opted out')).toBeInTheDocument());
+  });
+
+  it('opts out of an entire module via the section control', async () => {
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(makeResponse(true, false)) })
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({}) })
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(makeResponse(true, true)) });
+    await renderView();
+
+    await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+    // Week 2 is the first (newest) section.
+    await userEvent.click(screen.getAllByRole('button', { name: /opt out of module/i })[0]);
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/me/modules/2/optout',
+      expect.objectContaining({ method: 'POST' })
     );
   });
 });

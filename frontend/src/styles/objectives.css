@@ -37,6 +37,21 @@
   width: 1ch;
 }
 
+.objectives-module__bar {
+  display: flex;
+  align-items: center;
+  background: var(--surface2);
+}
+
+.objectives-module__bar .objectives-module__header {
+  flex: 1;
+}
+
+.objectives-module__optout {
+  margin-right: 0.75rem;
+  flex-shrink: 0;
+}
+
 .objectives-module__count {
   margin-left: auto;
   color: var(--text-muted);
@@ -83,6 +98,20 @@
 .objective-card__exercises li { padding: 0.1rem 0; }
 .ex-done { color: #3fb950; }
 .ex-todo { color: var(--text-muted); }
+
+.objective-card__actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.objective-card--opted-out {
+  opacity: 0.55;
+}
+
+.objective-card--opted-out .objective-card__optout {
+  opacity: 1;
+}
 
 .assessor-banner {
   padding: 0.6rem 1rem;

@@ -1,5 +1,31 @@
 # Progress
 
+## Per-student objective opt-out (2026-06-22) ✅
+
+Students can dismiss objectives they don't want to review (MIRA isn't an assessment tool — review
+is optional). Opt-out is the lightweight counterpart to test-out: no demonstration needed, just
+"I don't want to review this." Mirrors the manager `practice_excluded` flag but per-student and
+reversible.
+
+- **Data:** `student_objective_optouts (user_id, objective_id)` table + `StudentObjectiveOptoutRepository`
+  (set/clear/list/bulk). Gated by the `student_objective_optout_enabled` system-config flag
+  (`student_optout_enabled` helper), **default OFF**.
+- **Effect:** opted-out objectives drop from the mentor's `get_objectives_overview` recommendations
+  (same filter point as `practice_excluded`) but stay visible-but-marked in My Skills so the
+  student can reverse them. The mentor's learning brief is intentionally untouched.
+- **Manager control:** while the flag is OFF, stored opt-outs are ignored (objectives reappear),
+  the opt-out endpoints 403, and the student UI hides all opt-out controls. A toggle in the
+  manager System Configuration view sets it.
+- **Endpoints:** `POST/DELETE /me/objectives/{id}/optout` (per objective) and
+  `POST/DELETE /me/modules/{id}/optout` (bulk per module); `/me/objectives` now returns
+  `optout_enabled` + per-objective `opted_out`.
+- **Frontend:** per-objective "Opt out / Undo" and per-module "Opt out of module / Undo" controls
+  in My Skills (shown only when enabled; a button is omitted entirely if opt-out would be its only
+  action); opted-out cards are dimmed and badged "Opted out".
+
+**Tests:** opt-out repo, route (default-off 403 + enable/set/clear + ignored-when-disabled),
+mentor-overview filter, and ObjectivesView opt-out UI — all green.
+
 ## Test-out: demonstrate mastery outside exercises (2026-06-22) ✅
 
 Students can test out of an objective they already know via a short, strict assessment, so the

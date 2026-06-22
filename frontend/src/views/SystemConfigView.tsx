@@ -23,6 +23,8 @@ function formatKey(key: string): string {
   return key.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase());
 }
 
+const OPTOUT_KEY = 'student_objective_optout_enabled';
+
 const FIELD_TOOLTIPS: Record<string, string> = {
   mentor_personality: 'Controls the tone and style of the AI mentor. Warm is collegial and encouraging; Formal is precise and professional; Socratic is challenging and question-led; Mentor is rigorous and personally invested.',
 };
@@ -42,6 +44,8 @@ const HIDDEN_KEYS = new Set([
   // Managed by the dedicated Student Banner section below.
   'student_banner_text',
   'student_banner_updated_at',
+  // Rendered as a dedicated toggle, not the generic number field.
+  OPTOUT_KEY,
 ]);
 
 function authHeaders(): Record<string, string> {
@@ -187,6 +191,19 @@ export function SystemConfigView() {
               )}
             </div>
           ))}
+
+          <div className="config-field config-field--toggle">
+            <label htmlFor={`cfg-${OPTOUT_KEY}`}>
+              Allow students to opt out of objectives
+              <HelpIcon text="When enabled, students can dismiss objectives they don't want to review in My Skills — per objective or per module — and the mentor stops recommending them. When disabled, those controls are hidden and any existing opt-outs are ignored (objectives reappear). Students must then practise or test out instead." />
+            </label>
+            <input
+              id={`cfg-${OPTOUT_KEY}`}
+              type="checkbox"
+              checked={(draft[OPTOUT_KEY] ?? 'false') === 'true'}
+              onChange={(e) => setDraftValue(OPTOUT_KEY, e.target.checked ? 'true' : 'false')}
+            />
+          </div>
 
           <div className="config-actions">
             {saveError && <p className="alert alert--error">{saveError}</p>}

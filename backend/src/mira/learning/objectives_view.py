@@ -104,7 +104,7 @@ async def get_student_objectives_view(
         sections.append(
             {
                 "module": (
-                    {"slug": module.slug, "title": module.title}
+                    {"id": module.id, "slug": module.slug, "title": module.title}
                     if module is not None
                     else None
                 ),

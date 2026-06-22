@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { createTestoutConvId } from '../lib/convId';
@@ -18,17 +18,19 @@ type ObjectiveItem = {
   objective_id: number;
   student_state: string;
   can_test_out: boolean;
+  opted_out: boolean;
   language: string | null;
   targeting_exercises: TargetingExercise[];
 };
 
 type ModuleSection = {
-  module: { slug: string; title: string } | null;
+  module: { id: number; slug: string; title: string } | null;
   objectives: ObjectiveItem[];
 };
 
 type ObjectivesResponse = {
   course_run: { slug: string; title: string } | null;
+  optout_enabled: boolean;
   modules: ModuleSection[];
 };
 
@@ -47,6 +49,11 @@ function stateClass(state: string): string {
   return 'badge--not-started';
 }
 
+function authHeaders(): Record<string, string> {
+  const token = getToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export function ObjectivesView() {
   const [data, setData] = useState<ObjectivesResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -54,22 +61,30 @@ export function ObjectivesView() {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [launching, setLaunching] = useState<number | null>(null);
 
+  const load = useCallback(async (initial: boolean) => {
+    try {
+      const r = await fetch(`${API_BASE}/me/objectives`, { headers: authHeaders() });
+      const d: ObjectivesResponse = await r.json();
+      setData(d);
+      if (initial) {
+        const openState: Record<string, boolean> = {};
+        d.modules?.forEach((s, i) => { openState[s.module?.slug ?? `__general_${i}`] = i === 0; });
+        setOpen(openState);
+      }
+    } catch {
+      setError('Could not load your objectives.');
+    } finally {
+      if (initial) setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     document.title = 'My Skills';
-    const token = getToken();
-    if (!token) { setLoading(false); return; }
-    fetch(`${API_BASE}/me/objectives`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.json())
-      .then((d: ObjectivesResponse) => {
-        setData(d);
-        // The newest (first) module section starts expanded.
-        const initial: Record<string, boolean> = {};
-        d.modules?.forEach((s, i) => { initial[s.module?.slug ?? `__general_${i}`] = i === 0; });
-        setOpen(initial);
-      })
-      .catch(() => setError('Could not load your objectives.'))
-      .finally(() => setLoading(false));
-  }, []);
+    if (!getToken()) { setLoading(false); return; }
+    void load(true);
+  }, [load]);
+
+  const optoutEnabled = data?.optout_enabled ?? false;
 
   async function handleTestOut(item: ObjectiveItem) {
     setLaunching(item.objective_id);
@@ -80,6 +95,18 @@ export function ObjectivesView() {
       setError('Could not start the test-out session. Please try again.');
       setLaunching(null);
     }
+  }
+
+  async function toggleObjectiveOptout(item: ObjectiveItem) {
+    const method = item.opted_out ? 'DELETE' : 'POST';
+    await fetch(`${API_BASE}/me/objectives/${item.objective_id}/optout`, { method, headers: authHeaders() });
+    await load(false);
+  }
+
+  async function toggleModuleOptout(moduleId: number, allOptedOut: boolean) {
+    const method = allOptedOut ? 'DELETE' : 'POST';
+    await fetch(`${API_BASE}/me/modules/${moduleId}/optout`, { method, headers: authHeaders() });
+    await load(false);
   }
 
   function sectionKey(s: ModuleSection, i: number): string {
@@ -95,7 +122,8 @@ export function ObjectivesView() {
         <h1>My Skills</h1>
         <p className="objectives-intro">
           Track what you've mastered and what's left to practise. If you already know a topic,
-          you can <strong>test out</strong> of it in a short assessment.
+          you can <strong>test out</strong> of it in a short assessment
+          {optoutEnabled && <> — or <strong>opt out</strong> of objectives you don't want to review</>}.
         </p>
 
         {loading && <p>Loading…</p>}
@@ -107,21 +135,33 @@ export function ObjectivesView() {
         {data?.modules?.map((section, i) => {
           const key = sectionKey(section, i);
           const isOpen = open[key] ?? false;
+          const moduleId = section.module?.id;
+          const allOptedOut = section.objectives.length > 0 && section.objectives.every((o) => o.opted_out);
           return (
             <section className="objectives-module" key={key}>
-              <button
-                className="objectives-module__header"
-                aria-expanded={isOpen}
-                onClick={() => setOpen((o) => ({ ...o, [key]: !o[key] }))}
-              >
-                <span className="objectives-module__caret">{isOpen ? '▾' : '▸'}</span>
-                {section.module?.title ?? 'General'}
-                <span className="objectives-module__count">{section.objectives.length}</span>
-              </button>
+              <div className="objectives-module__bar">
+                <button
+                  className="objectives-module__header"
+                  aria-expanded={isOpen}
+                  onClick={() => setOpen((o) => ({ ...o, [key]: !o[key] }))}
+                >
+                  <span className="objectives-module__caret">{isOpen ? '▾' : '▸'}</span>
+                  {section.module?.title ?? 'General'}
+                  <span className="objectives-module__count">{section.objectives.length}</span>
+                </button>
+                {optoutEnabled && moduleId !== undefined && (
+                  <button
+                    className="btn-secondary btn-sm objectives-module__optout"
+                    onClick={() => toggleModuleOptout(moduleId, allOptedOut)}
+                  >
+                    {allOptedOut ? 'Undo opt out' : 'Opt out of module'}
+                  </button>
+                )}
+              </div>
               {isOpen && (
                 <ul className="objectives-list">
                   {section.objectives.map((item) => (
-                    <li className="objective-card" key={item.objective.slug}>
+                    <li className={`objective-card${item.opted_out ? ' objective-card--opted-out' : ''}`} key={item.objective.slug}>
                       <div className="objective-card__head">
                         <div>
                           <div className="objective-card__label">{item.objective.label}</div>
@@ -129,8 +169,8 @@ export function ObjectivesView() {
                             <div className="objective-card__desc">{item.objective.description}</div>
                           )}
                         </div>
-                        <span className={`badge ${stateClass(item.student_state)}`}>
-                          {STATE_LABEL[item.student_state] ?? item.student_state}
+                        <span className={`badge ${item.opted_out ? 'badge--archived' : stateClass(item.student_state)}`}>
+                          {item.opted_out ? 'Opted out' : (STATE_LABEL[item.student_state] ?? item.student_state)}
                         </span>
                       </div>
                       {item.targeting_exercises.length > 0 && (
@@ -145,15 +185,22 @@ export function ObjectivesView() {
                           ))}
                         </ul>
                       )}
-                      {item.can_test_out && (
-                        <button
-                          className="btn-secondary btn-sm"
-                          disabled={launching === item.objective_id}
-                          onClick={() => handleTestOut(item)}
-                        >
-                          {launching === item.objective_id ? 'Starting…' : 'Test out'}
-                        </button>
-                      )}
+                      <div className="objective-card__actions">
+                        {!item.opted_out && item.can_test_out && (
+                          <button
+                            className="btn-secondary btn-sm"
+                            disabled={launching === item.objective_id}
+                            onClick={() => handleTestOut(item)}
+                          >
+                            {launching === item.objective_id ? 'Starting…' : 'Test out'}
+                          </button>
+                        )}
+                        {optoutEnabled && (
+                          <button className="btn-secondary btn-sm objective-card__optout" onClick={() => toggleObjectiveOptout(item)}>
+                            {item.opted_out ? 'Undo opt out' : 'Opt out'}
+                          </button>
+                        )}
+                      </div>
                     </li>
                   ))}
                 </ul>
