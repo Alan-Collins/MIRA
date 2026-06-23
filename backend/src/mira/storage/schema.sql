@@ -55,7 +55,15 @@ CREATE TABLE IF NOT EXISTS exercises (
     available_until TEXT,
     archived_at    TEXT,
     objective_ids_json TEXT NOT NULL DEFAULT '[]',
+    -- DEPRECATED free-text per-exercise success criteria ({slug: [text]}). No
+    -- longer drives mastery scoring (the objective's mastery_criteria rubric
+    -- does); retained for backward-compatible reads.
     objective_success_criteria_json TEXT NOT NULL DEFAULT '{}',
+    -- Selected subset of each linked objective's mastery criteria this exercise
+    -- targets ({slug: [criterion_uid]}). Empty list / absent slug ⇒ all of that
+    -- objective's criteria are in scope. Drives which criteria the summarizer
+    -- scores for this exercise.
+    objective_criteria_uids_json TEXT NOT NULL DEFAULT '{}',
     completion_criteria TEXT,
     hidden_tests   TEXT,
     created_at     TEXT NOT NULL,

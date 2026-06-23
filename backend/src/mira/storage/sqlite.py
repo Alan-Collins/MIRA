@@ -136,6 +136,12 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
             "ALTER TABLE exercises ADD COLUMN test_draft_source_id INTEGER"
         )
         await conn.commit()
+    if exercise_cols and "objective_criteria_uids_json" not in exercise_cols:
+        await conn.execute(
+            "ALTER TABLE exercises ADD COLUMN objective_criteria_uids_json"
+            " TEXT NOT NULL DEFAULT '{}'"
+        )
+        await conn.commit()
 
     async with conn.execute("PRAGMA table_info(learning_evidence_events)") as cur:
         evidence_cols = {row[1] for row in await cur.fetchall()}

@@ -973,12 +973,23 @@ class Summarizer:
                 )
                 if c.visible_to_persona
             ]
+        # Per-exercise criterion selection ({slug: [criterion_uid]}). When an
+        # exercise targets a subset of an objective's criteria, only those are fed
+        # to the extractor; an empty/absent selection means the whole rubric.
+        selected_uids_by_slug = (
+            self._decode_json_object(exercise.objective_criteria_uids_json)
+            if exercise is not None
+            else {}
+        )
         criteria_by_objective_id: dict[int, list] = {}
         if self._course_repo is not None:
             for objective in all_objectives.values():
-                criteria_by_objective_id[objective.id] = (
-                    await self._course_repo.list_criteria_for_objective(objective.id)
-                )
+                criteria = await self._course_repo.list_criteria_for_objective(objective.id)
+                selected = selected_uids_by_slug.get(objective.slug)
+                if selected:
+                    selected_set = set(selected)
+                    criteria = [c for c in criteria if c.criterion_uid in selected_set]
+                criteria_by_objective_id[objective.id] = criteria
 
         def _obj_ctx(objective) -> dict:
             return self._objective_context(

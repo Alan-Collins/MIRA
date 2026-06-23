@@ -96,6 +96,7 @@ def test_create_exercise_success(client: TestClient):
         {
             "objective_slug": "tuple-mutability",
             "success_criteria": ["Student predicts tuple assignment raises TypeError."],
+            "criterion_uids": [],
         }
     ]
 
@@ -186,6 +187,7 @@ def test_create_exercise_accepts_schedule_objectives_and_private_hidden_tests(cl
             "success_criteria": [
                 "Student predicts tuple item assignment raises TypeError.",
             ],
+            "criterion_uids": [],
         },
     ]
     assert data["completion_criteria"] == "Student completes the tuple mutation explanation."

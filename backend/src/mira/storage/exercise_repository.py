@@ -44,6 +44,7 @@ class Exercise:
     archived_at: str | None = None
     objective_ids_json: str = "[]"
     objective_success_criteria_json: str = "{}"
+    objective_criteria_uids_json: str = "{}"
     completion_criteria: str | None = None
     hidden_tests: str | None = None
     before_script: str | None = None
@@ -74,7 +75,8 @@ _SELECT_COLS = (
     " created_at, updated_at,"
     " mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
     " created_by_user_id, target_user_id, before_script,"
-    " run_mem_limit_mb, run_timeout_s, is_test_draft, test_draft_source_id"
+    " run_mem_limit_mb, run_timeout_s, is_test_draft, test_draft_source_id,"
+    " objective_criteria_uids_json"
 )
 
 
@@ -114,6 +116,9 @@ def _row_to_exercise(row: tuple) -> Exercise:
         run_timeout_s=row[31] if len(row) > 31 else None,
         is_test_draft=bool(row[32]) if len(row) > 32 and row[32] is not None else False,
         test_draft_source_id=row[33] if len(row) > 33 else None,
+        objective_criteria_uids_json=(
+            row[34] if len(row) > 34 and row[34] is not None else "{}"
+        ),
     )
 
 
@@ -146,6 +151,7 @@ class ExerciseRepository:
         archived_at: str | None = None,
         objective_ids_json: str = "[]",
         objective_success_criteria_json: str = "{}",
+        objective_criteria_uids_json: str = "{}",
         completion_criteria: str | None = None,
         hidden_tests: str | None = None,
         before_script: str | None = None,
@@ -160,14 +166,16 @@ class ExerciseRepository:
             " (exercise_uid, slug, course_run_id, module_id, kind, title, description,"
             "  manager_prompt, topics, ta_topics_json, status, available_from, available_until,"
             "  archived_at, objective_ids_json, objective_success_criteria_json,"
+            "  objective_criteria_uids_json,"
             "  completion_criteria, hidden_tests, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
             "  before_script, run_mem_limit_mb, run_timeout_s, is_test_draft, test_draft_source_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 exercise_uid, slug, course_run_id, module_id, kind, title, description,
                 manager_prompt, topics, ta_topics_json, status, available_from, available_until,
                 archived_at, objective_ids_json, objective_success_criteria_json,
+                objective_criteria_uids_json,
                 completion_criteria, hidden_tests, now, now, mode,
                 focus, starter_code, starter_code_language, int(allow_student_reset),
                 persona_names, before_script, run_mem_limit_mb, run_timeout_s,
@@ -294,6 +302,7 @@ class ExerciseRepository:
             "persona_names", "exercise_uid", "slug", "course_run_id", "module_id",
             "status", "available_from", "available_until", "archived_at",
             "objective_ids_json", "objective_success_criteria_json",
+            "objective_criteria_uids_json",
             "completion_criteria", "hidden_tests", "before_script",
             "run_mem_limit_mb", "run_timeout_s",
             "is_test_draft", "test_draft_source_id",

@@ -60,7 +60,11 @@ def _parse_at(at: str | None) -> datetime:
 
 class ObjectiveReference(BaseModel):
     objective_slug: str
+    # DEPRECATED free-text criteria; retained for backward-compatible reads/writes.
     success_criteria: list[str] = Field(default_factory=list)
+    # Selected subset of the objective's mastery criteria (by criterion_uid) this
+    # exercise targets. Empty ⇒ all of the objective's criteria are in scope.
+    criterion_uids: list[str] = Field(default_factory=list)
 
 
 class TaExpectedComponent(BaseModel):
@@ -79,18 +83,26 @@ class StudentTaTopic(BaseModel):
     question: str
 
 
-def _references_to_storage(refs: list[ObjectiveReference] | None) -> tuple[str, str]:
+def _references_to_storage(
+    refs: list[ObjectiveReference] | None,
+) -> tuple[str, str, str]:
     if refs is None:
-        return "[]", "{}"
+        return "[]", "{}", "{}"
     slugs = [ref.objective_slug for ref in refs if ref.objective_slug.strip()]
     criteria = {
         ref.objective_slug: ref.success_criteria
         for ref in refs
         if ref.objective_slug.strip()
     }
+    criterion_uids = {
+        ref.objective_slug: ref.criterion_uids
+        for ref in refs
+        if ref.objective_slug.strip() and ref.criterion_uids
+    }
     return (
         json.dumps(slugs, separators=(",", ":")),
         json.dumps(criteria, separators=(",", ":"), sort_keys=True),
+        json.dumps(criterion_uids, separators=(",", ":"), sort_keys=True),
     )
 
 
@@ -103,14 +115,21 @@ def _references_from_exercise(ex: Exercise) -> list[ObjectiveReference]:
         criteria = json.loads(ex.objective_success_criteria_json or "{}")
     except json.JSONDecodeError:
         criteria = {}
+    try:
+        criterion_uids = json.loads(ex.objective_criteria_uids_json or "{}")
+    except json.JSONDecodeError:
+        criterion_uids = {}
     if not isinstance(slugs, list):
         slugs = []
     if not isinstance(criteria, dict):
         criteria = {}
+    if not isinstance(criterion_uids, dict):
+        criterion_uids = {}
     return [
         ObjectiveReference(
             objective_slug=str(slug),
             success_criteria=list(criteria.get(str(slug), [])),
+            criterion_uids=list(criterion_uids.get(str(slug), [])),
         )
         for slug in slugs
     ]
@@ -759,12 +778,13 @@ async def create_exercise(
             course_run_id=body.course_run_id,
             topics=body.ta_topics,
         )
+        objective_criteria_uids_json = "{}"
         ta_topics_json = _ta_topics_to_storage(body.ta_topics)
         persona_names = _assign_persona_names_for_ta_topics(ta_topics_json)
         topics = None
     else:
-        objective_ids_json, objective_success_criteria_json = _references_to_storage(
-            body.objective_references
+        objective_ids_json, objective_success_criteria_json, objective_criteria_uids_json = (
+            _references_to_storage(body.objective_references)
         )
     ex = await repo.create(
         kind=body.kind,
@@ -788,6 +808,7 @@ async def create_exercise(
         archived_at=body.archived_at,
         objective_ids_json=objective_ids_json,
         objective_success_criteria_json=objective_success_criteria_json,
+        objective_criteria_uids_json=objective_criteria_uids_json,
         completion_criteria=body.completion_criteria,
         hidden_tests=body.hidden_tests,
         before_script=body.before_script,
@@ -874,6 +895,7 @@ async def update_exercise(
             )
             fields["objective_ids_json"] = objective_ids_json
             fields["objective_success_criteria_json"] = objective_success_criteria_json
+            fields["objective_criteria_uids_json"] = "{}"
         if "ta_topics" in fields:
             fields["ta_topics_json"] = _ta_topics_to_storage(ta_topics)
             fields["persona_names"] = _assign_persona_names_for_ta_topics(fields["ta_topics_json"])
@@ -882,9 +904,12 @@ async def update_exercise(
         fields.pop("objective_references", None)
     elif "objective_references" in fields:
         refs = body.objective_references
-        objective_ids_json, objective_success_criteria_json = _references_to_storage(refs)
+        objective_ids_json, objective_success_criteria_json, objective_criteria_uids_json = (
+            _references_to_storage(refs)
+        )
         fields["objective_ids_json"] = objective_ids_json
         fields["objective_success_criteria_json"] = objective_success_criteria_json
+        fields["objective_criteria_uids_json"] = objective_criteria_uids_json
         fields.pop("objective_references", None)
     if "topics" in fields and existing.kind != "ta_office_hours":
         fields["persona_names"] = _assign_persona_names(fields["topics"])
@@ -923,12 +948,13 @@ async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
             course_run_id=body.course_run_id,
             topics=body.ta_topics,
         )
+        objective_criteria_uids_json = "{}"
         ta_topics_json = _ta_topics_to_storage(body.ta_topics)
         persona_names = _assign_persona_names_for_ta_topics(ta_topics_json)
         topics = None
     else:
-        objective_ids_json, objective_success_criteria_json = _references_to_storage(
-            body.objective_references
+        objective_ids_json, objective_success_criteria_json, objective_criteria_uids_json = (
+            _references_to_storage(body.objective_references)
         )
     return dict(
         title=body.title or "Test draft",
@@ -950,6 +976,7 @@ async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
         archived_at=body.archived_at,
         objective_ids_json=objective_ids_json,
         objective_success_criteria_json=objective_success_criteria_json,
+        objective_criteria_uids_json=objective_criteria_uids_json,
         completion_criteria=body.completion_criteria,
         hidden_tests=body.hidden_tests,
         before_script=body.before_script,

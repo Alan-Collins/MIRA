@@ -393,6 +393,28 @@ async def test_run_pipeline_resolves_criterion_uid_on_evidence(
     assert by_crit == {crit_a.id: "mastered", crit_b.id: "partial"}
 
 
+async def test_exercise_criterion_selection_scopes_criteria_in_context(
+    make_summarizer, conn
+) -> None:
+    """When an exercise selects a subset of an objective's criteria, only those
+    criteria are fed to the extractor."""
+    objective, crit_a, crit_b = await _seed_exercise_with_criteria(conn)
+    # Select only crit_a for this exercise.
+    await conn.execute(
+        "UPDATE exercises SET objective_criteria_uids_json = ? WHERE id ="
+        " (SELECT exercise_id FROM sessions WHERE conv_id = 'conv-1')",
+        (json.dumps({"recursion-base-case": [crit_a.criterion_uid]}),),
+    )
+    await conn.commit()
+    summarizer, llm = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    system = llm.calls[0]["system"]
+    assert crit_a.criterion_uid in system
+    assert crit_b.criterion_uid not in system
+
+
 async def test_run_pipeline_offrubric_misconception_has_null_criterion_and_note(
     make_summarizer, conn
 ) -> None:
