@@ -1,5 +1,31 @@
 # Progress
 
+## Manager "Test exercise" sessions (2026-06-23) ✅
+
+Managers can now test an exercise from the config form without publishing it to students.
+
+- **Backend:** `is_test_run`/`test_seq` on `sessions`, `is_test_draft`/`test_draft_source_id` on
+  `exercises` (idempotent migrations). New manager endpoints in `exercise/routes.py`:
+  `POST /exercises/test-draft` (upserts one reusable draft row holding the in-progress config —
+  a clone for an already-saved exercise, source-linked), `POST/GET /exercises/{id}/test-sessions`
+  (sessions numbered `test_session_N` via `max(test_seq)+1`), and `DELETE
+  /exercises/test-sessions/{conv_id}` (hard delete). `delete_exercise` cascades test sessions +
+  clone; brand-new exercises adopt their pre-save draft on first save (`adopt_test_draft_id`).
+- **Pipelines/visibility:** `maybe_run_pipeline` early-returns for `is_test_run`; test sessions are
+  excluded from session-listing queries (active-for-exercise, per-user, backstop sweep) so they
+  stay invisible to summarization, analytics, and the manager assistant.
+- **Cost:** test turns are labelled `test_<persona>` and surface as a separate "exercise test runs"
+  spend category, still billed to the manager (who owns the session).
+- **Frontend:** "Test exercise" button + confirm modal in `ExerciseConfigView`; form state is
+  snapshotted to localStorage so it is restored exactly on return. TA tests route through the
+  persona picker (one topic per session); pair/broken launch directly into the live view. A test
+  session list (numbered, clickable → read-only `EvidenceModal` transcript, with an "x" delete)
+  shows when editing. New helper `lib/testExercise.ts`.
+
+**Tests:** backend +13 (`test_test_exercise_feature.py`, pipeline-skip, spend category). Frontend
++13 (`testExercise`, PersonaSelectView test-mode, ExerciseConfigView test flow). Full suites:
+backend green, frontend 940 passed.
+
 ## Manager insight pipeline kill-switch (2026-06-23) ✅
 
 The manager-focused post-session analytics pipeline is ~1/3 of MIRA's API cost and currently

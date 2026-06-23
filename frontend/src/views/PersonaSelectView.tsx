@@ -3,6 +3,7 @@ import { CardMenu, type CardMenuItem } from '../components/CardMenu';
 import { getToken } from '../lib/auth';
 import { freshConvIdForPersona, getOrCreateConvIdForPersona, peekConvIdForPersona } from '../lib/convId';
 import { navigate } from '../lib/navigate';
+import { createTestSession } from '../lib/testExercise';
 import { HelpButton } from '../components/HelpButton';
 import { DebriefModal } from '../components/DebriefModal';
 import { loadDebrief, shareAndStartDiscussion, type Debrief } from '../lib/debrief';
@@ -49,6 +50,9 @@ export function PersonaSelectView({ exercise }: Props) {
   const [debriefTopic, setDebriefTopic] = useState<TaTopic | null>(null);
   const [debriefData, setDebriefData] = useState<Debrief | null>(null);
   const [debriefMessage, setDebriefMessage] = useState<string | null>(null);
+  // Manager "test exercise" mode: the exercise is a private test-draft, topic
+  // clicks start numbered test sessions, and student-only card actions are hidden.
+  const testDraftId = typeof exercise.testDraftId === 'number' ? exercise.testDraftId : null;
   const names = exercise.persona_names
     ? exercise.persona_names.split('\n').map((n) => n.trim()).filter(Boolean)
     : [];
@@ -57,6 +61,16 @@ export function PersonaSelectView({ exercise }: Props) {
   );
 
   async function handlePersonaClick(topicIndex: number) {
+    if (testDraftId !== null) {
+      const session = await createTestSession(testDraftId, topicIndex);
+      navigate('ta-office-hours', {
+        exerciseId: testDraftId,
+        topicIndex,
+        convId: session.conv_id,
+        exercise,
+      });
+      return;
+    }
     const convId = await getOrCreateConvIdForPersona(exercise.id, topicIndex, exercise.updated_at);
     navigate('ta-office-hours', {
       exerciseId: exercise.id,
@@ -221,7 +235,11 @@ export function PersonaSelectView({ exercise }: Props) {
       <header className="persona-select-view__header">
         <button
           className="btn-secondary btn-sm"
-          onClick={() => navigate('exercise-list', { kind: 'ta_office_hours' })}
+          onClick={() =>
+            testDraftId !== null
+              ? navigate('exercise-config')
+              : navigate('exercise-list', { kind: 'ta_office_hours' })
+          }
         >
           Back
         </button>
@@ -249,7 +267,9 @@ export function PersonaSelectView({ exercise }: Props) {
                   <span className={`badge badge--${status.replace('_', '-')}`}>
                     {STATE_LABELS[status]}
                   </span>
-                  <CardMenu items={menuItemsFor(topic, i)} ariaLabel={`Open menu for ${personaName}`} />
+                  {testDraftId === null && (
+                    <CardMenu items={menuItemsFor(topic, i)} ariaLabel={`Open menu for ${personaName}`} />
+                  )}
                 </div>
                 {/* The AI's opening question is intentionally not shown on the card —
                     revealing it pre-empts the office-hours interaction. */}

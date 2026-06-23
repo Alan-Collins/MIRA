@@ -128,6 +128,41 @@ describe('PersonaSelectView — navigation', () => {
   });
 });
 
+describe('PersonaSelectView — manager test mode', () => {
+  const TEST_EXERCISE = { ...EXERCISE, id: 99, testDraftId: 99 };
+
+  beforeEach(() => {
+    mockNavigate.mockReset();
+    mockGetOrCreate.mockReset();
+    mockFetch.mockReset();
+  });
+
+  it('clicking a topic creates a numbered test session and opens it', async () => {
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ conv_id: 'office_hours-test1', seq: 1, name: 'test_session_1', created_at: 't' }),
+    );
+    await renderView(TEST_EXERCISE);
+    await userEvent.click(screen.getByText('Aisha').closest('[role="button"]')!);
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/exercises/99/test-sessions',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    // It must not fall back to the student convId path.
+    expect(mockGetOrCreate).not.toHaveBeenCalled();
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'ta-office-hours',
+      expect.objectContaining({ exerciseId: 99, topicIndex: 1, convId: 'office_hours-test1' }),
+    );
+  });
+
+  it('back button returns to exercise-config in test mode', async () => {
+    await renderView(TEST_EXERCISE);
+    await userEvent.click(screen.getByRole('button', { name: /back/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('exercise-config');
+  });
+});
+
 describe('PersonaSelectView — topic progress labels', () => {
   beforeEach(() => {
     mockNavigate.mockReset();

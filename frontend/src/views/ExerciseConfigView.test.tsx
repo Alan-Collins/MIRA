@@ -1079,3 +1079,54 @@ describe('ExerciseConfigView — broken-code answer-key fields', () => {
       .toBe('Use range(1, n + 1)');
   });
 });
+
+describe('ExerciseConfigView — test exercise', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    localStorage.clear();
+  });
+
+  it('confirming "Test exercise" creates a draft + session and opens the live view', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/exercises?kind=pair_coding') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
+      if (url === '/exercises/test-draft' && opts?.method === 'POST') {
+        return makeResponse({ draft_exercise_id: 99 });
+      }
+      if (url === '/exercises/99/test-sessions' && opts?.method === 'POST') {
+        return makeResponse({ conv_id: 'pair-xyz', seq: 1, name: 'test_session_1', created_at: 't' });
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.type(screen.getByLabelText(/title/i), 'My Pair');
+
+    await user.click(screen.getByRole('button', { name: /test exercise/i }));
+    await user.click(screen.getByRole('button', { name: /start test session/i }));
+
+    await waitFor(() => {
+      const draftCall = mockFetch.mock.calls.find(
+        (a) => a[0] === '/exercises/test-draft' && (a[1] as RequestInit)?.method === 'POST',
+      );
+      expect(draftCall).toBeDefined();
+      expect(JSON.parse((draftCall![1] as RequestInit).body as string)).toMatchObject({
+        kind: 'pair_coding', title: 'My Pair', source_exercise_id: null,
+      });
+    });
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'pair-coding',
+        expect.objectContaining({ exerciseId: 99, convId: 'pair-xyz' }),
+      ),
+    );
+  });
+});

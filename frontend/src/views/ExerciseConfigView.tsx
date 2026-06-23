@@ -1,9 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
-import { getToken } from '../lib/auth';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { getToken, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { HelpIcon } from '../components/HelpIcon';
 import { ExerciseDataFilesSection } from '../components/ExerciseDataFilesSection';
 import { ObjectivePicker, type PickableObjective } from '../components/ObjectivePicker';
+import { EvidenceModal } from '../components/manager/EvidenceModal';
+import {
+  createTestDraft,
+  createTestSession,
+  deleteTestSession,
+  listTestSessions,
+  type TestSessionItem,
+} from '../lib/testExercise';
 
 
 type Exercise = {
@@ -220,6 +228,41 @@ function authHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
 }
 
+// The open exercise-config form is snapshotted to localStorage so that launching
+// a test session (which navigates away to the live view) and returning later
+// restores the form in exactly the state it was left.
+const FORM_SNAPSHOT_KEY = 'mira:exercise-config-form:v1';
+
+type FormSnapshot = {
+  activeTab: TabKind;
+  editingId: number | null;
+  testDraftId: number | null;
+  taForm: TaFormState;
+  pairForm: PairFormState;
+  metaForm: MetaFormState;
+};
+
+function readFormSnapshot(): FormSnapshot | null {
+  try {
+    const raw = localStorage.getItem(FORM_SNAPSHOT_KEY);
+    return raw ? (JSON.parse(raw) as FormSnapshot) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeFormSnapshot(snapshot: FormSnapshot): void {
+  try {
+    localStorage.setItem(FORM_SNAPSHOT_KEY, JSON.stringify(snapshot));
+  } catch {
+    /* ignore quota / serialization errors */
+  }
+}
+
+function clearFormSnapshot(): void {
+  localStorage.removeItem(FORM_SNAPSHOT_KEY);
+}
+
 async function fetchExercises(kind: TabKind): Promise<Exercise[]> {
   const resp = await fetch(`/exercises?kind=${kind}`, { headers: authHeaders() });
   if (!resp.ok) throw new Error(`Failed to load exercises (${resp.status})`);
@@ -259,15 +302,23 @@ function toInputDateTime(value: string | null | undefined): string {
 }
 
 export function ExerciseConfigView() {
-  const [activeTab, setActiveTab] = useState<TabKind>('ta_office_hours');
+  const restored = useRef<FormSnapshot | null>(readFormSnapshot()).current;
+  const [activeTab, setActiveTab] = useState<TabKind>(restored?.activeTab ?? 'ta_office_hours');
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [taForm, setTaForm] = useState<TaFormState>(() => emptyTaForm());
-  const [pairForm, setPairForm] = useState<PairFormState>(EMPTY_PAIR_FORM);
-  const [metaForm, setMetaForm] = useState<MetaFormState>(EMPTY_META_FORM);
+  const [showForm, setShowForm] = useState(restored != null);
+  const [editingId, setEditingId] = useState<number | null>(restored?.editingId ?? null);
+  const [taForm, setTaForm] = useState<TaFormState>(() => restored?.taForm ?? emptyTaForm());
+  const [pairForm, setPairForm] = useState<PairFormState>(restored?.pairForm ?? EMPTY_PAIR_FORM);
+  const [metaForm, setMetaForm] = useState<MetaFormState>(restored?.metaForm ?? EMPTY_META_FORM);
+  // Manager "test exercise" state for the open form.
+  const [testDraftId, setTestDraftId] = useState<number | null>(restored?.testDraftId ?? null);
+  const [testSessions, setTestSessions] = useState<TestSessionItem[]>([]);
+  const [showTestConfirm, setShowTestConfirm] = useState(false);
+  const [testError, setTestError] = useState<string | null>(null);
+  const [transcriptConv, setTranscriptConv] = useState<string | null>(null);
+  const firstRun = useRef(true);
   const [courseRuns, setCourseRuns] = useState<CourseRun[]>([]);
   const [courseDetail, setCourseDetail] = useState<CourseDetail | null>(null);
   const [coverage, setCoverage] = useState<CoverageEntry[]>([]);
@@ -304,12 +355,37 @@ export function ExerciseConfigView() {
 
   useEffect(() => {
     setLoading(true);
-    setShowForm(false);
-    setError(null);
+    // Don't tear down a restored form on the initial mount; only a real tab
+    // switch closes the open form.
+    if (firstRun.current) {
+      firstRun.current = false;
+      if (restored != null) {
+        void loadCourseData(restored.metaForm.course_run_id ? Number(restored.metaForm.course_run_id) : null);
+        const listId = restored.editingId ?? restored.testDraftId;
+        if (listId != null) void loadTestSessions(listId);
+      }
+    } else {
+      setShowForm(false);
+      setError(null);
+      setTestDraftId(null);
+      setTestSessions([]);
+    }
     fetchExercises(activeTab)
       .then((data) => { setExercises(data); setLoading(false); })
       .catch((e: Error) => { setError(e.message); setLoading(false); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
+
+  // Keep the form snapshot in sync so navigating away (to a test session) and
+  // back restores the form exactly as left. Cleared on save/cancel/delete.
+  useEffect(() => {
+    if (!showForm) return;
+    writeFormSnapshot({ activeTab, editingId, testDraftId, taForm, pairForm, metaForm });
+  }, [showForm, activeTab, editingId, testDraftId, taForm, pairForm, metaForm]);
+
+  async function loadTestSessions(exerciseId: number) {
+    setTestSessions(await listTestSessions(exerciseId));
+  }
 
   async function loadCourseData(courseRunId?: number | null) {
     try {
@@ -379,6 +455,10 @@ export function ExerciseConfigView() {
     setHiddenTestsCandidate('');
     setHiddenTestsResult(null);
     setHiddenTestsError(null);
+    setTestDraftId(null);
+    setTestSessions([]);
+    setTestError(null);
+    clearFormSnapshot();
     setShowForm(true);
     void loadCourseData();
   }
@@ -388,6 +468,10 @@ export function ExerciseConfigView() {
     setHiddenTestsCandidate(ex.starter_code ?? '');
     setHiddenTestsResult(null);
     setHiddenTestsError(null);
+    setTestDraftId(null);
+    setTestError(null);
+    clearFormSnapshot();
+    void loadTestSessions(ex.id);
     if (activeTab === 'ta_office_hours') {
       setTaForm({
         title: ex.title,
@@ -445,7 +529,7 @@ export function ExerciseConfigView() {
     await doSave();
   }
 
-  async function doSave() {
+  function buildExercisePayload(): Record<string, unknown> {
     const schedule = {
       slug: metaForm.slug || null,
       course_run_id: metaForm.course_run_id ? Number(metaForm.course_run_id) : null,
@@ -460,7 +544,7 @@ export function ExerciseConfigView() {
       })),
       completion_criteria: metaForm.completion_criteria || null,
     };
-    const shared = activeTab === 'ta_office_hours'
+    return activeTab === 'ta_office_hours'
       ? {
           kind: activeTab,
           title: taForm.title,
@@ -498,7 +582,15 @@ export function ExerciseConfigView() {
           ...(activeTab === 'broken_code' ? { completion_criteria: null } : {}),
           hidden_tests: metaForm.hidden_tests || null,
         };
+  }
 
+  async function doSave() {
+    const shared = buildExercisePayload();
+    // A brand-new exercise that was test-driven before its first save links its
+    // pre-save test sessions to the new row, so they remain visible on re-edit.
+    if (editingId === null && testDraftId !== null) {
+      shared.adopt_test_draft_id = testDraftId;
+    }
     const url = editingId === null ? '/exercises' : `/exercises/${editingId}`;
     const method = editingId === null ? 'POST' : 'PUT';
     const resp = await fetch(url, { method, headers: authHeaders(), body: JSON.stringify(shared) });
@@ -510,13 +602,75 @@ export function ExerciseConfigView() {
       setError(`Save failed (${resp.status})`);
       return;
     }
-    setShowForm(false);
+    closeForm();
     setEditWarningCount(null);
     try {
       setExercises(await fetchExercises(activeTab));
     } catch (e: unknown) {
       setError((e as Error).message);
     }
+  }
+
+  // Reset all open-form state and drop the persisted snapshot.
+  function closeForm() {
+    setShowForm(false);
+    setTestDraftId(null);
+    setTestSessions([]);
+    setTestError(null);
+    clearFormSnapshot();
+  }
+
+  async function launchTest() {
+    setShowTestConfirm(false);
+    setTestError(null);
+    try {
+      const draftId = await createTestDraft(buildExercisePayload(), {
+        sourceExerciseId: editingId,
+        draftExerciseId: testDraftId,
+      });
+      setTestDraftId(draftId);
+      // Snapshot the form now so it is restored when the manager returns.
+      writeFormSnapshot({
+        activeTab, editingId, testDraftId: draftId, taForm, pairForm, metaForm,
+      });
+      if (activeTab === 'ta_office_hours') {
+        // One topic per test session: route through the persona picker.
+        navigate('persona-select', {
+          exercise: {
+            id: draftId,
+            kind: 'ta_office_hours',
+            title: taForm.title,
+            ta_topics: taForm.ta_topics,
+            persona_names: null,
+            updated_at: '',
+            testDraftId: draftId,
+          },
+        });
+        return;
+      }
+      const session = await createTestSession(draftId);
+      if (activeTab === 'broken_code') {
+        navigate('broken-code', {
+          exerciseId: draftId, convId: session.conv_id,
+          exercise: { id: draftId, kind: 'broken_code', title: pairForm.title, updated_at: '' },
+        });
+      } else {
+        navigate('pair-coding', {
+          exerciseId: draftId, mode: pairForm.mode, convId: session.conv_id,
+          exercise: { id: draftId, kind: 'pair_coding', title: pairForm.title, updated_at: '' },
+        });
+      }
+    } catch (e: unknown) {
+      setTestError((e as Error).message);
+    }
+  }
+
+  async function removeTestSession(convId: string) {
+    if (!(await deleteTestSession(convId))) {
+      setTestError('Could not delete test session.');
+      return;
+    }
+    setTestSessions((prev) => prev.filter((s) => s.conv_id !== convId));
   }
 
   async function handleDeleteConfirm() {
@@ -1020,9 +1174,74 @@ export function ExerciseConfigView() {
 
             <div className="form-actions">
               <button className="btn-primary" type="submit">Save</button>
-              <button className="btn-secondary" type="button" onClick={() => setShowForm(false)}>Cancel</button>
+              <button
+                className="btn-secondary"
+                type="button"
+                onClick={() => { setTestError(null); setShowTestConfirm(true); }}
+              >
+                Test exercise
+              </button>
+              <button className="btn-secondary" type="button" onClick={closeForm}>Cancel</button>
             </div>
+            {testError && <p className="alert alert--error">{testError}</p>}
+
+            <section className="test-sessions">
+              <h4>Test sessions</h4>
+              {testSessions.length === 0 ? (
+                <p className="test-sessions__empty">
+                  No test sessions yet. Use “Test exercise” to try this configuration without
+                  publishing it to students.
+                </p>
+              ) : (
+                <ul className="test-sessions__list">
+                  {testSessions.map((s) => (
+                    <li key={s.conv_id} className="test-sessions__item">
+                      <button
+                        type="button"
+                        className="test-sessions__name"
+                        onClick={() => setTranscriptConv(s.conv_id)}
+                      >
+                        {s.name}
+                      </button>
+                      <button
+                        type="button"
+                        className="test-sessions__delete"
+                        aria-label={`Delete ${s.name}`}
+                        onClick={() => { void removeTestSession(s.conv_id); }}
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           </form>
+        )}
+
+        {showTestConfirm && (
+          <div className="modal-overlay" onClick={() => setShowTestConfirm(false)}>
+            <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+              <p>
+                Launch a test session using the configuration currently in this form? Your form is
+                saved and will be exactly as you left it when you return. The session is private to
+                you and is not shown to students.
+              </p>
+              <div className="modal-actions">
+                <button className="btn-secondary" onClick={() => setShowTestConfirm(false)}>Cancel</button>
+                <button className="btn-primary" onClick={() => { void launchTest(); }}>Start test session</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {transcriptConv && (
+          <EvidenceModal
+            convId={transcriptConv}
+            userId={getUsername() ?? ''}
+            initialTab="transcript"
+            onClose={() => setTranscriptConv(null)}
+          />
         )}
 
         {editWarningCount !== null && (
