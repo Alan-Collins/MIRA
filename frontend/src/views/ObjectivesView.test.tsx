@@ -8,6 +8,11 @@ vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
 const mockCreateTestout = vi.fn();
 vi.mock('../lib/convId', () => ({ createTestoutConvId: (id: number) => mockCreateTestout(id) }));
 
+const mockLaunchById = vi.fn();
+vi.mock('../lib/launchExercise', () => ({
+  launchExerciseById: (id: number, kind: string) => mockLaunchById(id, kind),
+}));
+
 vi.mock('../lib/auth', () => ({ getToken: () => 'user-token' }));
 
 const mockFetch = vi.fn();
@@ -65,6 +70,7 @@ describe('ObjectivesView', () => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
     mockCreateTestout.mockReset();
+    mockLaunchById.mockReset();
   });
 
   it('renders module sections with the newest expanded and a test-out button', async () => {
@@ -105,6 +111,34 @@ describe('ObjectivesView', () => {
         language: 'python',
       })
     );
+  });
+
+  it('asks for confirmation before going to an exercise and launches on Yes', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
+    mockLaunchById.mockResolvedValue(true);
+    await renderView();
+
+    await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'File Drill' }));
+
+    // Confirmation modal appears; nothing launched yet.
+    expect(screen.getByText(/do you want to go to/i)).toBeInTheDocument();
+    expect(mockLaunchById).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: /^yes$/i }));
+    expect(mockLaunchById).toHaveBeenCalledWith(1, 'pair_coding');
+  });
+
+  it('does not launch an exercise when the confirmation is dismissed', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
+    await renderView();
+
+    await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'File Drill' }));
+    await userEvent.click(screen.getByRole('button', { name: /^no$/i }));
+
+    expect(mockLaunchById).not.toHaveBeenCalled();
+    expect(screen.queryByText(/do you want to go to/i)).not.toBeInTheDocument();
   });
 
   it('shows no opt-out controls when the feature is disabled', async () => {

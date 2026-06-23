@@ -1,4 +1,14 @@
+.objectives-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: hidden;
+}
+
 .objectives-body {
+  flex: 1;
+  overflow-y: auto;
+  width: 100%;
   max-width: 880px;
   margin: 0 auto;
   padding: 1.5rem 1rem 3rem;
@@ -98,6 +108,20 @@
 .objective-card__exercises li { padding: 0.1rem 0; }
 .ex-done { color: #3fb950; }
 .ex-todo { color: var(--text-muted); }
+
+.objective-card__exercise-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+  text-align: left;
+}
+
+.objective-card__exercise-link:hover {
+  text-decoration: underline;
+}
 
 .objective-card__actions {
   display: flex;

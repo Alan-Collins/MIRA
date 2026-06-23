@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { createTestoutConvId } from '../lib/convId';
+import { launchExerciseById } from '../lib/launchExercise';
 import { TopBar } from '../components/TopBar';
 import { HelpButton } from '../components/HelpButton';
 
@@ -61,6 +62,8 @@ export function ObjectivesView() {
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [launching, setLaunching] = useState<number | null>(null);
+  const [exercisePrompt, setExercisePrompt] = useState<TargetingExercise | null>(null);
+  const [goingToExercise, setGoingToExercise] = useState(false);
 
   const load = useCallback(async (initial: boolean) => {
     try {
@@ -95,6 +98,20 @@ export function ObjectivesView() {
     } catch {
       setError('Could not start the test-out session. Please try again.');
       setLaunching(null);
+    }
+  }
+
+  async function confirmGoToExercise() {
+    if (!exercisePrompt) return;
+    setGoingToExercise(true);
+    try {
+      const launched = await launchExerciseById(exercisePrompt.exercise_id, exercisePrompt.kind);
+      if (!launched) {
+        setError('Could not open that exercise. It may no longer be available to you.');
+      }
+    } finally {
+      setGoingToExercise(false);
+      setExercisePrompt(null);
     }
   }
 
@@ -183,7 +200,13 @@ export function ObjectivesView() {
                               <span className={ex.student_completed ? 'ex-done' : 'ex-todo'}>
                                 {ex.student_completed ? '✓' : '○'}
                               </span>{' '}
-                              {ex.title}
+                              <button
+                                type="button"
+                                className="objective-card__exercise-link"
+                                onClick={() => setExercisePrompt(ex)}
+                              >
+                                {ex.title}
+                              </button>
                             </li>
                           ))}
                         </ul>
@@ -212,6 +235,22 @@ export function ObjectivesView() {
           );
         })}
       </div>
+
+      {exercisePrompt && (
+        <div className="modal-overlay" onClick={() => setExercisePrompt(null)}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <p>Do you want to go to <strong>{exercisePrompt.title}</strong> now?</p>
+            <div className="modal-actions">
+              <button className="btn-secondary" onClick={() => setExercisePrompt(null)} disabled={goingToExercise}>
+                No
+              </button>
+              <button className="btn-primary" onClick={() => { void confirmGoToExercise(); }} disabled={goingToExercise}>
+                {goingToExercise ? 'Opening…' : 'Yes'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

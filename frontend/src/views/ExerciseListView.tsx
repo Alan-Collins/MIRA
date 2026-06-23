@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CardMenu, type CardMenuItem } from '../components/CardMenu';
 import { getToken } from '../lib/auth';
-import { freshConvIdForPair, getOrCreateConvId, getOrCreateConvIdForPair, peekConvId, peekConvIdForPair } from '../lib/convId';
+import { freshConvIdForPair, peekConvId, peekConvIdForPair } from '../lib/convId';
 import { navigate } from '../lib/navigate';
+import { launchExercise } from '../lib/launchExercise';
 import { HelpButton } from '../components/HelpButton';
 import { DebriefModal } from '../components/DebriefModal';
 import { loadDebrief, type Debrief } from '../lib/debrief';
@@ -174,16 +175,7 @@ export function ExerciseListView({ kind }: Props) {
 
   async function openItem(item: ListItem) {
     const exercise = { ...item.exercise, title: displayTitle(item), topic_states: item.topic_states };
-    if (kind === 'ta_office_hours') {
-      navigate('persona-select', { exercise });
-    } else if (kind === 'broken_code') {
-      const convId = await getOrCreateConvId('broken_code', { id: exercise.id, updated_at: exercise.updated_at as string });
-      navigate('broken-code', { exerciseId: exercise.id, convId, exercise });
-    } else {
-      const mode = (exercise.mode as string | null) ?? 'driver';
-      const convId = await getOrCreateConvIdForPair(exercise.id, mode, exercise.updated_at);
-      navigate('pair-coding', { exerciseId: exercise.id, mode, convId, exercise });
-    }
+    await launchExercise(exercise);
   }
 
   async function postAction(path: string) {
