@@ -42,6 +42,26 @@ You will receive two objective lists:
 - `insufficient_evidence` means the session touched the objective but did not show enough HUMAN
   USER evidence to judge understanding.
 
+### Score against the criterion rubric
+
+Each objective carries a `criteria` list — the instructor's mastery rubric, each entry a
+`criterion_uid`, `label`, and `description`. This rubric is the standard you score against; do
+not invent your own bar for what "mastery" means.
+
+- **Emit one evidence item per criterion the session speaks to**, setting `criterion_uid` to that
+  criterion's exact uid. Judge `status` against *that criterion alone* — `mastered` only when the
+  HUMAN USER independently demonstrated that specific criterion.
+- Do **not** emit a single whole-objective `mastered` item when the objective has criteria. The
+  objective verdict is rolled up downstream from the per-criterion evidence — a student is
+  `mastered` on the objective only when every criterion is demonstrated. Your job is the criteria.
+- A criterion the session did not touch needs no item (absence ⇒ not yet observed). Only emit
+  `not_observed`/`insufficient_evidence` items when an objective as a whole was targeted but unmet.
+- **Off-rubric signal:** when the HUMAN USER reveals a misconception or understanding that does not
+  map onto any listed criterion, emit an objective-level item with `criterion_uid: null`. Use this
+  sparingly — prefer a criterion when one fits.
+- If an objective has an empty `criteria` list, score it holistically as before with
+  `criterion_uid: null`.
+
 Exercise outcome:
 - Completion and mastery are separate. A student may complete the exercise while still showing a
   misconception, or demonstrate mastery without meeting completion criteria.
@@ -57,6 +77,17 @@ TA office-hours completion:
 - A TA topic is `complete` only when every expected component is either `addressed` or `not_known`.
   Any `unresolved` component makes the topic `incomplete`.
 - Do not treat AI PERSONA hints or statements as evidence that a component was addressed.
+
+## Anchors and open threads
+
+These are recorded as durable notes a mentor can teach from later, so keep them general and
+reusable, not exercise-trivia.
+
+- `anchors` — stable facts about the learner that help future teaching: other programming
+  languages or tools they already know, analogies that landed, recurring strengths or framings.
+  Course-run-level, rarely tied to one objective.
+- `open_threads` — questions left unresolved or topics the student wanted to return to.
+- `freeform_observations` — anything notable that is neither objective evidence nor the above.
 
 ## Prior events (incremental summarisation)
 

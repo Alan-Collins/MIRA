@@ -166,6 +166,7 @@ LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
                         "type": "object",
                         "properties": {
                             "objective_slug": {"type": "string", "minLength": 1},
+                            "criterion_uid": {"type": ["string", "null"]},
                             "status": {"type": "string", "enum": _OBJECTIVE_STATUS_ENUM},
                             "evidence_kind": {"type": "string", "enum": _EVIDENCE_KIND_ENUM},
                             "evidence_excerpt": {"type": "string", "minLength": 1},
@@ -174,6 +175,7 @@ LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
                         },
                         "required": [
                             "objective_slug",
+                            "criterion_uid",
                             "status",
                             "evidence_kind",
                             "evidence_excerpt",
@@ -241,6 +243,7 @@ LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
 
 class ExtractedObjectiveEvidence(BaseModel):
     objective_slug: str = Field(min_length=1)
+    criterion_uid: str | None = None
     status: Literal[
         "mastered",
         "partial",
@@ -536,19 +539,42 @@ class Summarizer:
             objective_by_slug = await self._objectives_for_exercise(exercise)
         events = []
         is_popup = persona_name == "mentor"
+        criterion_cache: dict[str, object] = {}
+
+        async def _resolve_criterion_id(uid: str | None, objective) -> int | None:
+            """Resolve an extracted criterion_uid to its id, scoped to its objective.
+
+            Unknown/hallucinated uids and uids belonging to a different objective
+            resolve to None (recorded as objective-level evidence) rather than
+            failing the batch.
+            """
+            if not uid or self._course_repo is None or objective is None:
+                return None
+            if uid not in criterion_cache:
+                criterion_cache[uid] = await self._course_repo.get_criterion_by_uid(uid)
+            crit = criterion_cache[uid]
+            return crit.id if crit is not None and crit.objective_id == objective.id else None
+
+        offrubric_misconceptions: list[tuple[object, ExtractedObjectiveEvidence]] = []
         for item in extracted.objective_evidence:
             objective = objective_by_slug.get(item.objective_slug)
+            criterion_id = await _resolve_criterion_id(item.criterion_uid, objective)
             status = item.status
             # Strict test-out gate: only high-confidence `mastered` grants the
             # exemption; anything weaker is recorded as `partial` (no test-out).
             if is_testout and status == "mastered" and item.confidence != "high":
                 status = "partial"
+            # An off-rubric misconception (no criterion) is also surfaced as a
+            # queryable learning note so the mentor can see gaps the rubric misses.
+            if status == "misconception" and criterion_id is None and objective is not None:
+                offrubric_misconceptions.append((objective, item))
             events.append(
                 await self._evidence_repo.append_event(
                     event_uid=f"ev_{uuid4().hex}",
                     user_id=user_id,
                     course_run_id=course_run_id,
                     objective_id=objective.id if objective is not None else None,
+                    criterion_id=criterion_id,
                     exercise_id=exercise_id,
                     conv_id=conv_id,
                     session_id=session_id,
@@ -561,6 +587,7 @@ class Summarizer:
                         "pipeline": LEARNING_EVIDENCE_PIPELINE_NAME,
                         "audit_log_id": audit_id,
                         "objective_slug": item.objective_slug,
+                        "criterion_uid": item.criterion_uid,
                         "session_kind": session_kind,
                         "exercise_outcome": extracted.exercise_outcome.model_dump(),
                         **({"assistance_context": "mentor_popup"} if is_popup else {}),
@@ -568,6 +595,16 @@ class Summarizer:
                     },
                 )
             )
+
+        await self._persist_learning_notes(
+            user_id=user_id,
+            conv_id=conv_id,
+            session_id=session_id,
+            course_run_id=course_run_id,
+            extracted=extracted,
+            offrubric_misconceptions=offrubric_misconceptions,
+            audit_id=audit_id,
+        )
         for topic in extracted.ta_topic_completion:
             for component in topic.components:
                 objective = objective_by_slug.get(component.objective_slug)
@@ -600,6 +637,60 @@ class Summarizer:
                     )
                 )
         return events
+
+    async def _persist_learning_notes(
+        self,
+        *,
+        user_id: str,
+        conv_id: str,
+        session_id: str,
+        course_run_id: int | None,
+        extracted: ExtractedLearningEvidence,
+        offrubric_misconceptions: list,
+        audit_id: int | None,
+    ) -> None:
+        """Promote off-rubric signal into queryable student_learning_notes.
+
+        Anchors (durable learner facts) and open threads are course-run scoped;
+        off-rubric misconceptions are tagged to their objective. Deduplicated by
+        body against existing active notes of the same kind so incremental
+        re-runs don't pile up repeats.
+        """
+        if self._evidence_repo is None:
+            return
+        existing = await self._evidence_repo.list_learning_notes(user_id=user_id)
+        seen = {(note.kind, note.body) for note in existing}
+
+        async def _add(kind: str, body: str, *, objective_id: int | None = None,
+                       evidence_excerpt: str | None = None) -> None:
+            body = body.strip()
+            if not body or (kind, body) in seen:
+                return
+            seen.add((kind, body))
+            await self._evidence_repo.create_learning_note(
+                note_uid=f"note_{uuid4().hex}",
+                user_id=user_id,
+                kind=kind,
+                body=body,
+                course_run_id=course_run_id,
+                objective_id=objective_id,
+                evidence_excerpt=evidence_excerpt,
+                conv_id=conv_id,
+                session_id=session_id,
+                source_json={"pipeline": LEARNING_EVIDENCE_PIPELINE_NAME, "audit_log_id": audit_id},
+            )
+
+        for anchor in extracted.anchors:
+            await _add("anchor", anchor)
+        for thread in extracted.open_threads:
+            await _add("open_thread", thread)
+        for objective, item in offrubric_misconceptions:
+            await _add(
+                "misconception",
+                item.interpretation,
+                objective_id=objective.id,
+                evidence_excerpt=item.evidence_excerpt,
+            )
 
     @staticmethod
     def render_markdown_debug_summary(
@@ -882,6 +973,18 @@ class Summarizer:
                 )
                 if c.visible_to_persona
             ]
+        criteria_by_objective_id: dict[int, list] = {}
+        if self._course_repo is not None:
+            for objective in all_objectives.values():
+                criteria_by_objective_id[objective.id] = (
+                    await self._course_repo.list_criteria_for_objective(objective.id)
+                )
+
+        def _obj_ctx(objective) -> dict:
+            return self._objective_context(
+                objective, exercise, criteria_by_objective_id.get(objective.id)
+            )
+
         prior_anchors, prior_freeform, prior_open_threads = (
             await self._prior_summary_lists(conv_id)
         )
@@ -895,9 +998,9 @@ class Summarizer:
             "transcript": self._format_transcript(messages),
             "exercise": self._exercise_context(exercise),
             "ta_topics": Summarizer._decode_json_array(exercise.ta_topics_json) if exercise is not None else [],
-            "primary_objectives": [self._objective_context(o, exercise) for o in primary.values()],
-            "secondary_objectives": [self._objective_context(o, exercise) for o in secondary.values()],
-            "objectives": [self._objective_context(o, exercise) for o in all_objectives.values()],
+            "primary_objectives": [_obj_ctx(o) for o in primary.values()],
+            "secondary_objectives": [_obj_ctx(o) for o in secondary.values()],
+            "objectives": [_obj_ctx(o) for o in all_objectives.values()],
             "testout_criteria": testout_criteria,
             "completion_criteria": exercise.completion_criteria if exercise is not None else None,
             "code_snapshot": {
@@ -1013,7 +1116,7 @@ class Summarizer:
         }
 
     @staticmethod
-    def _objective_context(objective, exercise) -> dict:
+    def _objective_context(objective, exercise, criteria: list | None = None) -> dict:
         success_by_slug = (
             Summarizer._decode_json_object(exercise.objective_success_criteria_json)
             if exercise is not None
@@ -1025,6 +1128,18 @@ class Summarizer:
             "description": objective.description,
             "approved_success_criteria": objective.success_criteria,
             "exercise_success_criteria": success_by_slug.get(objective.slug, []),
+            # The manager's structured mastery rubric. Tag each evidence item with
+            # the matching criterion_uid; off-rubric signal omits it. Hidden
+            # criteria are included for scoring (this is a pipeline worker, not a
+            # persona) — never surface them to students.
+            "criteria": [
+                {
+                    "criterion_uid": c.criterion_uid,
+                    "label": c.label,
+                    "description": c.description,
+                }
+                for c in (criteria or [])
+            ],
         }
 
     @staticmethod

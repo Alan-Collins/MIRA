@@ -315,6 +315,148 @@ async def test_run_pipeline_writes_structured_evidence_and_debug_summary(
     assert llm.calls[0]["kwargs"]["label"] == "learning_evidence_extraction:pair_coder"
 
 
+async def _seed_exercise_with_criteria(conn):
+    course_repo = CourseRepository(conn)
+    run = await course_repo.create_run(
+        run_uid="run_crit", template_id=None, slug="crit-course", title="Crit Course"
+    )
+    module = await course_repo.create_module(
+        module_uid="mod_crit", course_run_id=run.id, slug="rec", title="Recursion"
+    )
+    objective = await course_repo.create_objective(
+        objective_uid="obj_crit",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug="recursion-base-case",
+        label="Recursion base cases",
+        status="approved",
+    )
+    crit_a = await course_repo.create_criterion(
+        objective.id, position=0, label="Identifies the base case"
+    )
+    crit_b = await course_repo.create_criterion(
+        objective.id, position=1, label="Explains termination", visible_to_persona=False
+    )
+    exercise = await ExerciseRepository(conn).create(
+        kind="pair_coding",
+        title="Trace recursion",
+        course_run_id=run.id,
+        module_id=module.id,
+        objective_ids_json='["recursion-base-case"]',
+    )
+    await conn.execute(
+        "UPDATE sessions SET exercise_id = ? WHERE conv_id = 'conv-1'", (exercise.id,)
+    )
+    await conn.commit()
+    return objective, crit_a, crit_b
+
+
+async def test_run_pipeline_resolves_criterion_uid_on_evidence(
+    make_summarizer, conn
+) -> None:
+    objective, crit_a, crit_b = await _seed_exercise_with_criteria(conn)
+    response = json.dumps(
+        {
+            "exercise_outcome": {"status": "completed", "rationale": "done"},
+            "objective_evidence": [
+                {
+                    "objective_slug": "recursion-base-case",
+                    "criterion_uid": crit_a.criterion_uid,
+                    "status": "mastered",
+                    "evidence_kind": "student_statement",
+                    "evidence_excerpt": "The base case stops recursion.",
+                    "interpretation": "Named the base case.",
+                    "confidence": "high",
+                },
+                {
+                    "objective_slug": "recursion-base-case",
+                    "criterion_uid": crit_b.criterion_uid,
+                    "status": "partial",
+                    "evidence_kind": "student_statement",
+                    "evidence_excerpt": "It eventually ends.",
+                    "interpretation": "Vague on termination.",
+                    "confidence": "medium",
+                },
+            ],
+            "freeform_observations": [],
+            "anchors": [],
+            "open_threads": [],
+        }
+    )
+    summarizer, _ = make_summarizer([response], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    by_crit = {e.criterion_id: e.status for e in events}
+    # Both visible and hidden (visible_to_persona=False) criteria resolve.
+    assert by_crit == {crit_a.id: "mastered", crit_b.id: "partial"}
+
+
+async def test_run_pipeline_offrubric_misconception_has_null_criterion_and_note(
+    make_summarizer, conn
+) -> None:
+    objective, crit_a, _crit_b = await _seed_exercise_with_criteria(conn)
+    response = json.dumps(
+        {
+            "exercise_outcome": {"status": "in_progress", "rationale": "ongoing"},
+            "objective_evidence": [
+                {
+                    "objective_slug": "recursion-base-case",
+                    "criterion_uid": None,
+                    "status": "misconception",
+                    "evidence_kind": "student_statement",
+                    "evidence_excerpt": "Recursion always loops forever.",
+                    "interpretation": "Off-rubric misconception about termination.",
+                    "confidence": "medium",
+                }
+            ],
+            "freeform_observations": [],
+            "anchors": [],
+            "open_threads": [],
+        }
+    )
+    summarizer, _ = make_summarizer([response], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    assert len(events) == 1
+    assert events[0].criterion_id is None
+    assert events[0].status == "misconception"
+
+    notes = await EvidenceRepository(conn).list_learning_notes(user_id="alice", kind="misconception")
+    assert len(notes) == 1
+    assert notes[0].objective_id == objective.id
+    assert notes[0].criterion_id is None
+
+
+async def test_run_pipeline_persists_anchors_and_threads_as_notes(
+    make_summarizer, conn
+) -> None:
+    await _seed_exercise_with_criteria(conn)
+    response = json.dumps(
+        {
+            "exercise_outcome": {"status": "completed", "rationale": "done"},
+            "objective_evidence": [],
+            "freeform_observations": [],
+            "anchors": ["Knows Rust; responds well to ownership analogies."],
+            "open_threads": ["Wants to revisit tail recursion next session."],
+        }
+    )
+    summarizer, _ = make_summarizer([response], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    anchors = await EvidenceRepository(conn).list_learning_notes(user_id="alice", kind="anchor")
+    threads = await EvidenceRepository(conn).list_learning_notes(user_id="alice", kind="open_thread")
+    assert [n.body for n in anchors] == ["Knows Rust; responds well to ownership analogies."]
+    assert [n.body for n in threads] == ["Wants to revisit tail recursion next session."]
+    # Anchors are course-run scoped, not tied to an objective.
+    assert anchors[0].objective_id is None
+    assert anchors[0].course_run_id is not None
+
+
 async def test_popup_run_pipeline_uses_parent_exercise_and_tags_evidence(
     make_summarizer, conn
 ) -> None:

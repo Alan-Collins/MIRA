@@ -38,7 +38,8 @@ a mentor can later review a non-pass with the student. Quote the strongest HUMAN
 
 ## Output
 
-- Emit exactly one `objective_evidence` entry for the target objective.
+- Emit exactly one `objective_evidence` entry for the target objective. Set its `criterion_uid`
+  to `null` — a test-out is scored as one holistic verdict over all criteria, not per criterion.
 - Set `exercise_outcome.status` to `not_applicable` (a test-out is not an exercise); put a one
   line summary of the verdict in `exercise_outcome.rationale`.
 - Do not emit `ta_topic_completion` entries.
