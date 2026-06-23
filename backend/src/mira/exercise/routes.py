@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import asyncio
+import secrets
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
@@ -30,6 +31,15 @@ from .utils import (
 )
 
 router = APIRouter(prefix="/exercises")
+
+# Testable exercise kinds → (session kind, conv_id prefix). Mirrors the relevant
+# rows of conversations.routes._KIND_MAP; kept local to avoid importing a private
+# name across packages. The prefix must match personas/registry.kind_for_conv_id.
+_KIND_MAP: dict[str, tuple[str, str]] = {
+    "ta_office_hours": ("student", "office_hours"),
+    "pair_coding": ("pair_coder", "pair"),
+    "broken_code": ("broken_code", "broken-code"),
+}
 
 
 def _now() -> datetime:
@@ -378,6 +388,10 @@ class CreateExerciseRequest(BaseModel):
     before_script: Annotated[str | None, Field(max_length=32000)] = None
     run_mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
     run_timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
+    # When a brand-new exercise was test-driven before its first save, the test
+    # draft holding its pre-save test sessions is linked to the new row so those
+    # sessions remain visible when the exercise is edited later.
+    adopt_test_draft_id: int | None = None
 
 
 class UpdateExerciseRequest(BaseModel):
@@ -780,6 +794,10 @@ async def create_exercise(
         run_mem_limit_mb=body.run_mem_limit_mb,
         run_timeout_s=body.run_timeout_s,
     )
+    if body.adopt_test_draft_id is not None:
+        draft = await repo.get(body.adopt_test_draft_id)
+        if draft is not None and draft.is_test_draft:
+            await repo.update(draft.id, test_draft_source_id=ex.id)
     return ExerciseResponse.from_exercise(ex)
 
 
@@ -878,6 +896,199 @@ async def update_exercise(
     chat_service = _chat_service(request)
     await chat_service.notify_exercise_reset(exercise_id)
     return ExerciseResponse.from_exercise(ex)
+
+
+class TestDraftRequest(CreateExerciseRequest):
+    # The already-saved exercise being edited (None for a brand-new exercise).
+    source_exercise_id: int | None = None
+    # An existing test-draft row to overwrite in place (avoids creating a new
+    # draft on every test).
+    draft_exercise_id: int | None = None
+
+
+class TestDraftResponse(BaseModel):
+    draft_exercise_id: int
+
+
+async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
+    """Translate a test-draft payload into repository storage kwargs (mirrors the
+    create path, minus content screening and title-uniqueness — a draft is never
+    shown to students)."""
+    topics = body.topics
+    ta_topics_json = "[]"
+    persona_names = _assign_persona_names(body.topics)
+    if body.kind == "ta_office_hours":
+        objective_ids_json, objective_success_criteria_json = await _ta_topics_to_objective_storage(
+            course_repo=_course_repo(request),
+            course_run_id=body.course_run_id,
+            topics=body.ta_topics,
+        )
+        ta_topics_json = _ta_topics_to_storage(body.ta_topics)
+        persona_names = _assign_persona_names_for_ta_topics(ta_topics_json)
+        topics = None
+    else:
+        objective_ids_json, objective_success_criteria_json = _references_to_storage(
+            body.objective_references
+        )
+    return dict(
+        title=body.title or "Test draft",
+        description=body.description,
+        manager_prompt=body.manager_prompt,
+        topics=topics,
+        ta_topics_json=ta_topics_json,
+        mode=body.mode,
+        focus=body.focus,
+        starter_code=body.starter_code,
+        starter_code_language=body.starter_code_language,
+        allow_student_reset=body.allow_student_reset,
+        persona_names=persona_names,
+        slug=body.slug,
+        course_run_id=body.course_run_id,
+        module_id=body.module_id,
+        available_from=body.available_from,
+        available_until=body.available_until,
+        archived_at=body.archived_at,
+        objective_ids_json=objective_ids_json,
+        objective_success_criteria_json=objective_success_criteria_json,
+        completion_criteria=body.completion_criteria,
+        hidden_tests=body.hidden_tests,
+        before_script=body.before_script,
+        run_mem_limit_mb=body.run_mem_limit_mb,
+        run_timeout_s=body.run_timeout_s,
+    )
+
+
+@router.post("/test-draft", response_model=TestDraftResponse)
+async def upsert_test_draft(
+    body: TestDraftRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> TestDraftResponse:
+    """Persist the manager's in-progress exercise config as a reusable test-draft
+    row so a test session can run against it. Reuses a single draft per editing
+    context (overwritten in place) to avoid accumulating rows."""
+    repo = _exercise_repo(request)
+    storage = await _test_draft_storage(request, body)
+    draft = None
+    if body.draft_exercise_id is not None:
+        candidate = await repo.get(body.draft_exercise_id)
+        if candidate is not None and candidate.is_test_draft:
+            draft = candidate
+    if draft is None and body.source_exercise_id is not None:
+        draft = await repo.find_test_draft_for_source(body.source_exercise_id)
+    if draft is not None:
+        ex = await repo.update(
+            draft.id,
+            status="draft",
+            is_test_draft=True,
+            test_draft_source_id=body.source_exercise_id,
+            **storage,
+        )
+    else:
+        ex = await repo.create(
+            kind=body.kind,
+            status="draft",
+            is_test_draft=True,
+            test_draft_source_id=body.source_exercise_id,
+            **storage,
+        )
+    return TestDraftResponse(draft_exercise_id=ex.id)
+
+
+class CreateTestSessionRequest(BaseModel):
+    topic_index: int | None = None
+
+
+class TestSessionItem(BaseModel):
+    conv_id: str
+    seq: int
+    name: str
+    created_at: str
+
+
+def _test_session_name(seq: int | None) -> str:
+    return f"test_session_{seq}" if seq is not None else "test_session"
+
+
+@router.post("/{exercise_id}/test-sessions", response_model=TestSessionItem)
+async def create_test_session(
+    exercise_id: int,
+    body: CreateTestSessionRequest,
+    request: Request,
+    user: User = Depends(require_role("manager")),
+) -> TestSessionItem:
+    """Create a manager test session bound to a test-draft exercise. The session
+    is pre-flagged is_test_run with a sequential test_seq; the WebSocket join then
+    binds the exercise and starts the persona as usual."""
+    repo = _exercise_repo(request)
+    draft = await repo.get(exercise_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    if draft.kind not in _KIND_MAP:
+        raise HTTPException(status_code=422, detail="Exercise kind is not testable")
+    session_kind, prefix = _KIND_MAP[draft.kind]
+    conv_id = f"{prefix}-{secrets.token_urlsafe(16)}"
+    conv_repo = _conv_repo(request)
+    session = await conv_repo.create_test_session(
+        conv_id,
+        kind=session_kind,
+        user_id=user.id,
+        exercise_id=draft.id,
+    )
+    return TestSessionItem(
+        conv_id=conv_id,
+        seq=session.test_seq or 0,
+        name=_test_session_name(session.test_seq),
+        created_at=session.created_at,
+    )
+
+
+async def _test_session_exercise_ids(repo, exercise_id: int) -> list[int]:
+    """The exercise ids whose test sessions belong to this editing context: the
+    exercise itself plus any test-draft clone of it."""
+    ids = [exercise_id]
+    clone = await repo.find_test_draft_for_source(exercise_id)
+    if clone is not None:
+        ids.append(clone.id)
+    return ids
+
+
+@router.get("/{exercise_id}/test-sessions", response_model=list[TestSessionItem])
+async def list_test_sessions(
+    exercise_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[TestSessionItem]:
+    repo = _exercise_repo(request)
+    if await repo.get(exercise_id) is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    ids = await _test_session_exercise_ids(repo, exercise_id)
+    conv_repo = _conv_repo(request)
+    sessions = await conv_repo.list_test_sessions(ids)
+    return [
+        TestSessionItem(
+            conv_id=s.conv_id,
+            seq=s.test_seq or 0,
+            name=_test_session_name(s.test_seq),
+            created_at=s.created_at,
+        )
+        for s in sessions
+    ]
+
+
+@router.delete("/test-sessions/{conv_id}", status_code=204)
+async def delete_test_session(
+    conv_id: str,
+    request: Request,
+    user: User = Depends(require_role("manager")),
+) -> None:
+    conv_repo = _conv_repo(request)
+    session = await conv_repo.get_session(conv_id)
+    if session is None or not session.is_test_run:
+        raise HTTPException(status_code=404, detail="Test session not found")
+    if str(session.user_id) != str(user.id):
+        raise HTTPException(status_code=403, detail="Not the owner of this test session")
+    await conv_repo.delete_session_hard(conv_id)
 
 
 @router.get("/{exercise_id}/debug/availability")
@@ -1041,6 +1252,14 @@ async def delete_exercise(
     # DB rows in exercise_files cascade with the exercise; the on-disk bytes do
     # not, so remove them explicitly before dropping the row.
     _exercise_file_store(request).remove_exercise_dir(exercise_id)
+    # Cascade manager test sessions (and any test-draft clone) for this exercise.
+    conv_repo = _conv_repo(request)
+    clone = await repo.find_test_draft_for_source(exercise_id)
+    ids = [exercise_id] + ([clone.id] if clone is not None else [])
+    for session in await conv_repo.list_test_sessions(ids):
+        await conv_repo.delete_session_hard(session.conv_id)
+    if clone is not None:
+        await repo.delete(clone.id)
     await repo.delete(exercise_id)
 
 

@@ -28,6 +28,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- (course_objectives.id). The summarizer anchors extracted evidence to it;
     -- NULL for all other kinds. Plain INTEGER, matching exercise_id's convention.
     testout_objective_id INTEGER,
+    -- Manager "test exercise" sessions: is_test_run flags a session launched from
+    -- the exercise-config form to preview an exercise. Such sessions skip all
+    -- summarization/analytics pipelines and are hidden from other systems.
+    -- test_seq is the N in "test_session_N" (per exercise; NULL for non-test).
+    is_test_run INTEGER NOT NULL DEFAULT 0,
+    test_seq INTEGER,
     FOREIGN KEY (parent_conv_id) REFERENCES sessions(conv_id)
 );
 
@@ -66,7 +72,14 @@ CREATE TABLE IF NOT EXISTS exercises (
     -- Optional per-exercise sandbox resource overrides for data-heavy exercises;
     -- NULL means use the global runner defaults.
     run_mem_limit_mb INTEGER,
-    run_timeout_s INTEGER
+    run_timeout_s INTEGER,
+    -- "Test exercise" support: is_test_draft marks a scratch row that holds the
+    -- manager's in-progress config so a test session can run against it. For a
+    -- draft cloned from an already-saved exercise, test_draft_source_id points at
+    -- that parent exercise; NULL for a brand-new exercise's own draft. Test-draft
+    -- rows are excluded from the manager exercise list and all student-facing lists.
+    is_test_draft INTEGER NOT NULL DEFAULT 0,
+    test_draft_source_id INTEGER
 );
 
 -- Data files attached to an exercise. Bytes live on disk at

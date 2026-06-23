@@ -39,6 +39,7 @@ const CATEGORY_COLORS: Record<string, string> = {
   post_session_pipeline: '#3fb950',   // success (green)
   course_setup: '#d29922',            // warning (yellow)
   utility: '#58a6ff',                 // info (lighter blue)
+  test_runs: '#a371f7',               // manager test runs (purple)
   other: '#8b949e',                   // text-muted (grey)
 };
 
@@ -54,6 +55,7 @@ const CATEGORY_DISPLAY: Record<string, string> = {
   post_session_pipeline: 'post-session pipeline',
   course_setup: 'course setup',
   utility: 'utility',
+  test_runs: 'exercise test runs',
   other: 'other',
 };
 
@@ -70,6 +72,9 @@ const LABEL_DISPLAY: Record<string, string> = {
   learning_evidence_extraction: 'learning evidence',
   course_material_indexing: 'material indexing',
   auto_title: 'auto-title',
+  test_student: 'test: TA office hours',
+  test_pair_coder: 'test: pair coding',
+  test_broken_code: 'test: broken code',
 };
 
 function categoryDisplay(category: string): string {

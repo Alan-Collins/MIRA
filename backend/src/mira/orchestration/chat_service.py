@@ -170,6 +170,10 @@ class ChatService:
         self._pipeline_started: set[str] = set()
         # conv_id → preferred name fetched at mentor_standalone join time.
         self._session_preferred_name: dict[str, str | None] = {}
+        # conv_ids that are manager "test exercise" runs: their pipelines are
+        # skipped and their LLM usage is labelled "test_*" so it lands in the
+        # manager's "Test runs" spend category instead of student conversation.
+        self._session_is_test: dict[str, bool] = {}
 
     async def _model_for(self, config_key: str) -> str | None:
         if self._config_repo is None:
@@ -180,6 +184,11 @@ class ChatService:
         """Numeric users.id for the conversation's joined owner, or None."""
         user = self._session_user.get(conv_id)
         return user.id if user is not None else None
+
+    def usage_label(self, conv_id: str, base: str) -> str:
+        """Token-usage label for a turn, prefixing ``test_`` for test-exercise
+        runs so their cost lands in the manager "Test runs" spend category."""
+        return f"test_{base}" if self._session_is_test.get(conv_id) else base
 
     # ---- WebSocket entry points --------------------------------------------
 
@@ -199,7 +208,10 @@ class ChatService:
         in that case nothing (history, code state, greetings) is sent."""
         user_id = user.id if user is not None else None
         kind = kind_for_conv_id(conv_id)
-        await self._repo.ensure_session(conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id)
+        session = await self._repo.ensure_session(
+            conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id
+        )
+        self._session_is_test[conv_id] = bool(session.is_test_run)
         if not await self._require_owner(conv_id, user):
             return False
         if user is not None:
@@ -496,7 +508,7 @@ class ChatService:
                 model=model,
                 cache=True,
                 user_id=user_id,
-                label="pair_coder",
+                label=self.usage_label(conv_id, "pair_coder"),
                 on_delta=on_delta,
                 on_preamble=on_preamble,
             )
@@ -507,7 +519,7 @@ class ChatService:
             model=model,
             cache=True,
             user_id=user_id,
-            label="pair_coder",
+            label=self.usage_label(conv_id, "pair_coder"),
             on_delta=on_delta,
         )
 
@@ -556,6 +568,13 @@ class ChatService:
             kind = kind_for_conv_id(conv_id)
             if kind not in ("student", "pair_coder", "mentor_standalone", "mentor", "broken_code", "testout"):
                 logger.debug("summarisation pipeline skipped: unsupported kind=%s for %s", kind, conv_id)
+                return
+            # Manager "test exercise" runs never feed summarization/analytics:
+            # they exist only for the manager to preview the exercise. Check the
+            # persisted flag (the in-memory map may be empty in the sweep path).
+            session = await self._repo.get_session(conv_id)
+            if session is not None and session.is_test_run:
+                logger.debug("summarisation pipeline skipped: test run for %s", conv_id)
                 return
 
             messages = await self._repo.list_messages(conv_id)
@@ -645,6 +664,7 @@ class ChatService:
         self._session_mode.pop(conv_id, None)
         self._session_user.pop(conv_id, None)
         self._session_preferred_name.pop(conv_id, None)
+        self._session_is_test.pop(conv_id, None)
 
     async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "", user: UserRef | None = None) -> None:
         if not await self._require_owner(conv_id, user):
@@ -923,7 +943,7 @@ class ChatService:
                 model=await self._model_for("student_model"),
                 cache=True,
                 user_id=self._session_uid(conv_id),
-                label="student",
+                label=self.usage_label(conv_id, "student"),
             )
         except MaxTokensExceededError:
             logger.warning("auto-greeting truncated for %s; skipping", conv_id)
@@ -967,7 +987,7 @@ class ChatService:
                 model=await self._model_for("pair_coder_model"),
                 cache=True,
                 user_id=self._session_uid(conv_id),
-                label="pair_coder",
+                label=self.usage_label(conv_id, "pair_coder"),
             )
         except MaxTokensExceededError:
             logger.warning("pair auto-greeting truncated for %s; skipping", conv_id)
@@ -1007,7 +1027,7 @@ class ChatService:
                 model=await self._model_for("broken_code_model"),
                 cache=True,
                 user_id=self._session_uid(conv_id),
-                label="broken_code",
+                label=self.usage_label(conv_id, "broken_code"),
             )
         except MaxTokensExceededError:
             logger.warning("broken-code auto-greeting truncated for %s; skipping", conv_id)

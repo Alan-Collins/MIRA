@@ -90,6 +90,21 @@ async def _seed_user_turns(repo: SqliteRepository, conv_id: str, count: int) -> 
 # ---------------------------------------------------------------------------
 
 
+async def test_skips_manager_test_run_sessions(repo: SqliteRepository) -> None:
+    """Manager "test exercise" sessions never feed the summarization pipeline,
+    even with plenty of new turns."""
+    await repo.create_test_session(
+        "office_hours-test", kind="student", user_id=1, exercise_id=99
+    )
+    await _seed_user_turns(repo, "office_hours-test", count=5)
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("office_hours-test", 1, summarizer)
+
+    assert summarizer.calls == []
+
+
 async def test_skips_when_watermark_is_at_or_above_latest_message(
     repo: SqliteRepository,
 ) -> None:

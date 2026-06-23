@@ -63,12 +63,29 @@ def test_parse_label_empty_string() -> None:
         ("course_objective_extraction", "manager_activities"),
         ("course_material_indexing", "course_setup"),
         ("auto_title", "utility"),
+        ("test_student", "test_runs"),
+        ("test_pair_coder", "test_runs"),
+        ("test_broken_code", "test_runs"),
         ("some_future_label", "other"),
         ("", "other"),
     ],
 )
 def test_categorize_label(label: str, expected: str) -> None:
     assert categorize_label(label) == expected
+
+
+def test_aggregate_isolates_test_runs_category() -> None:
+    rows = [
+        BreakdownRow(
+            label="test_pair_coder", model="claude-haiku-4-5-20251001",
+            input_tokens=1000, output_tokens=500,
+            cache_read_tokens=0, cache_creation_tokens=0,
+        ),
+    ]
+    result = aggregate_spend_breakdown(rows)
+    categories = {c.category for c in result.categories}
+    assert "test_runs" in categories
+    assert "live_conversation" not in categories
 
 
 # ---------------------------------------------------------------------------

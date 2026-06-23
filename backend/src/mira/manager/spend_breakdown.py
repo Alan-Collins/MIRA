@@ -61,7 +61,12 @@ def parse_label(label: str) -> tuple[str, str | None]:
 
 
 def categorize_label(label: str) -> str:
-    """Map a top-level label to one of the four breakdown categories."""
+    """Map a top-level label to one of the breakdown categories."""
+    # Manager "test exercise" runs are labelled "test_<persona>" so their cost is
+    # split out from real student conversations. They run under the manager
+    # account, so the per-user summary already folds them into the manager bucket.
+    if label.startswith("test_"):
+        return "test_runs"
     if label in _LIVE_CONVERSATION_LABELS:
         return "live_conversation"
     if label in MANAGER_ACTIVITY_LABELS:

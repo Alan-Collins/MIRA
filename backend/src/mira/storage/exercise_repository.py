@@ -49,6 +49,8 @@ class Exercise:
     before_script: str | None = None
     run_mem_limit_mb: int | None = None
     run_timeout_s: int | None = None
+    is_test_draft: bool = False
+    test_draft_source_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -72,7 +74,7 @@ _SELECT_COLS = (
     " created_at, updated_at,"
     " mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
     " created_by_user_id, target_user_id, before_script,"
-    " run_mem_limit_mb, run_timeout_s"
+    " run_mem_limit_mb, run_timeout_s, is_test_draft, test_draft_source_id"
 )
 
 
@@ -110,6 +112,8 @@ def _row_to_exercise(row: tuple) -> Exercise:
         before_script=row[29] if len(row) > 29 else None,
         run_mem_limit_mb=row[30] if len(row) > 30 else None,
         run_timeout_s=row[31] if len(row) > 31 else None,
+        is_test_draft=bool(row[32]) if len(row) > 32 and row[32] is not None else False,
+        test_draft_source_id=row[33] if len(row) > 33 else None,
     )
 
 
@@ -147,6 +151,8 @@ class ExerciseRepository:
         before_script: str | None = None,
         run_mem_limit_mb: int | None = None,
         run_timeout_s: int | None = None,
+        is_test_draft: bool = False,
+        test_draft_source_id: int | None = None,
     ) -> Exercise:
         now = _now_iso()
         async with self._conn.execute(
@@ -156,8 +162,8 @@ class ExerciseRepository:
             "  archived_at, objective_ids_json, objective_success_criteria_json,"
             "  completion_criteria, hidden_tests, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
-            "  before_script, run_mem_limit_mb, run_timeout_s)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  before_script, run_mem_limit_mb, run_timeout_s, is_test_draft, test_draft_source_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 exercise_uid, slug, course_run_id, module_id, kind, title, description,
                 manager_prompt, topics, ta_topics_json, status, available_from, available_until,
@@ -165,6 +171,7 @@ class ExerciseRepository:
                 completion_criteria, hidden_tests, now, now, mode,
                 focus, starter_code, starter_code_language, int(allow_student_reset),
                 persona_names, before_script, run_mem_limit_mb, run_timeout_s,
+                int(is_test_draft), test_draft_source_id,
             ),
         ) as cur:
             row_id = cur.lastrowid
@@ -246,7 +253,7 @@ class ExerciseRepository:
             params: tuple = (kind, normalized)
             sql = (
                 "SELECT 1 FROM exercises"
-                " WHERE kind = ? AND target_user_id IS NULL"
+                " WHERE kind = ? AND target_user_id IS NULL AND is_test_draft = 0"
                 " AND lower(trim(title)) = ?"
                 " LIMIT 1"
             )
@@ -254,7 +261,7 @@ class ExerciseRepository:
             params = (kind, normalized, exclude_id)
             sql = (
                 "SELECT 1 FROM exercises"
-                " WHERE kind = ? AND target_user_id IS NULL"
+                " WHERE kind = ? AND target_user_id IS NULL AND is_test_draft = 0"
                 " AND lower(trim(title)) = ? AND id != ?"
                 " LIMIT 1"
             )
@@ -264,7 +271,8 @@ class ExerciseRepository:
 
     async def list_by_kind(self, kind: str) -> list[Exercise]:
         async with self._conn.execute(
-            f"SELECT {_SELECT_COLS} FROM exercises WHERE kind = ? AND target_user_id IS NULL ORDER BY id",
+            f"SELECT {_SELECT_COLS} FROM exercises"
+            " WHERE kind = ? AND target_user_id IS NULL AND is_test_draft = 0 ORDER BY id",
             (kind,),
         ) as cur:
             rows = await cur.fetchall()
@@ -288,6 +296,7 @@ class ExerciseRepository:
             "objective_ids_json", "objective_success_criteria_json",
             "completion_criteria", "hidden_tests", "before_script",
             "run_mem_limit_mb", "run_timeout_s",
+            "is_test_draft", "test_draft_source_id",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
         updates["updated_at"] = _now_iso()
@@ -384,7 +393,7 @@ class ExerciseRepository:
         if user_id is not None:
             async with self._conn.execute(
                 f"SELECT {_SELECT_COLS} FROM exercises"
-                " WHERE kind = ?"
+                " WHERE kind = ? AND is_test_draft = 0"
                 " AND (target_user_id IS NULL OR target_user_id = ?)"
                 " ORDER BY target_user_id IS NOT NULL, id",
                 (kind, user_id),
@@ -393,11 +402,24 @@ class ExerciseRepository:
         else:
             async with self._conn.execute(
                 f"SELECT {_SELECT_COLS} FROM exercises"
-                " WHERE kind = ? AND target_user_id IS NULL ORDER BY id",
+                " WHERE kind = ? AND target_user_id IS NULL AND is_test_draft = 0 ORDER BY id",
                 (kind,),
             ) as cur:
                 rows = await cur.fetchall()
         return [_row_to_exercise(r) for r in rows]
+
+    async def find_test_draft_for_source(self, source_exercise_id: int) -> Exercise | None:
+        """The single reusable test-draft clone for an already-saved exercise."""
+        async with self._conn.execute(
+            f"SELECT {_SELECT_COLS} FROM exercises"
+            " WHERE is_test_draft = 1 AND test_draft_source_id = ?"
+            " ORDER BY id LIMIT 1",
+            (source_exercise_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return _row_to_exercise(row)
 
     async def delete(self, exercise_id: int) -> None:
         await self._conn.execute("DELETE FROM exercises WHERE id = ?", (exercise_id,))

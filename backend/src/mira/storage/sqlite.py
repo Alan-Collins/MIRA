@@ -94,6 +94,14 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
             "ALTER TABLE sessions ADD COLUMN testout_objective_id INTEGER"
         )
         await conn.commit()
+    if session_cols and "is_test_run" not in session_cols:
+        await conn.execute(
+            "ALTER TABLE sessions ADD COLUMN is_test_run INTEGER NOT NULL DEFAULT 0"
+        )
+        await conn.commit()
+    if session_cols and "test_seq" not in session_cols:
+        await conn.execute("ALTER TABLE sessions ADD COLUMN test_seq INTEGER")
+        await conn.commit()
 
     async with conn.execute("PRAGMA table_info(users)") as cur:
         user_cols = {row[1] for row in await cur.fetchall()}
@@ -117,6 +125,16 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
         await conn.commit()
     if exercise_cols and "run_timeout_s" not in exercise_cols:
         await conn.execute("ALTER TABLE exercises ADD COLUMN run_timeout_s INTEGER")
+        await conn.commit()
+    if exercise_cols and "is_test_draft" not in exercise_cols:
+        await conn.execute(
+            "ALTER TABLE exercises ADD COLUMN is_test_draft INTEGER NOT NULL DEFAULT 0"
+        )
+        await conn.commit()
+    if exercise_cols and "test_draft_source_id" not in exercise_cols:
+        await conn.execute(
+            "ALTER TABLE exercises ADD COLUMN test_draft_source_id INTEGER"
+        )
         await conn.commit()
 
     async with conn.execute("PRAGMA table_info(manager_concerns)") as cur:
@@ -457,6 +475,76 @@ class SqliteRepository:
         assert session is not None  # row exists: just inserted or won the race
         return session
 
+    async def create_test_session(
+        self,
+        conv_id: str,
+        *,
+        kind: str,
+        user_id: str | None,
+        exercise_id: int,
+        topic_uid: str | None = None,
+    ) -> Session:
+        """Pre-create a manager "test exercise" session row.
+
+        Assigns ``test_seq = max(test_seq)+1`` over this exercise's existing test
+        sessions (1 when none), so numbering never collides; a gap after deleting
+        the highest session is acceptable. The conversation title is set to
+        ``test_session_N`` for display. ``ensure_session`` is idempotent, so a
+        later WebSocket join finds this row and leaves its test flags intact.
+        """
+        async with self._conn.execute(
+            "SELECT COALESCE(MAX(test_seq), 0) FROM sessions"
+            " WHERE exercise_id = ? AND is_test_run = 1",
+            (exercise_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        next_seq = (row[0] or 0) + 1
+        await self._conn.execute(
+            "INSERT INTO sessions"
+            " (conv_id, kind, user_id, created_at, exercise_id, topic_uid,"
+            "  conversation_title, is_test_run, test_seq)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+            (
+                conv_id, kind, user_id, _now_iso(), exercise_id, topic_uid,
+                f"test_session_{next_seq}", next_seq,
+            ),
+        )
+        await self._conn.commit()
+        session = await self.get_session(conv_id)
+        assert session is not None
+        return session
+
+    async def list_test_sessions(self, exercise_ids: list[int]) -> list[Session]:
+        """List manager test sessions across the given exercise ids (the real
+        exercise plus any test-draft clone), ordered by test_seq."""
+        if not exercise_ids:
+            return []
+        placeholders = ", ".join("?" for _ in exercise_ids)
+        async with self._conn.execute(
+            "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
+            " exercise_id, topic_uid, archived, archive_reason, testout_objective_id,"
+            " is_test_run, test_seq"
+            f" FROM sessions WHERE is_test_run = 1 AND exercise_id IN ({placeholders})"
+            " ORDER BY test_seq, created_at",
+            tuple(exercise_ids),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            Session(
+                conv_id=r[0], kind=r[1], parent_conv_id=r[2], user_id=r[3],
+                created_at=r[4], exercise_id=r[5], topic_uid=r[6],
+                archived=bool(r[7]), archive_reason=r[8], testout_objective_id=r[9],
+                is_test_run=bool(r[10]), test_seq=r[11],
+            )
+            for r in rows
+        ]
+
+    async def delete_session_hard(self, conv_id: str) -> None:
+        """Permanently delete a session and its messages (used for test sessions)."""
+        await self._conn.execute("DELETE FROM messages WHERE conv_id = ?", (conv_id,))
+        await self._conn.execute("DELETE FROM sessions WHERE conv_id = ?", (conv_id,))
+        await self._conn.commit()
+
     async def get_session_owner(self, conv_id: str) -> str | None:
         async with self._conn.execute(
             "SELECT user_id FROM sessions WHERE conv_id = ?", (conv_id,)
@@ -469,7 +557,8 @@ class SqliteRepository:
     async def get_session(self, conv_id: str) -> Session | None:
         async with self._conn.execute(
             "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
-            " exercise_id, topic_uid, archived, archive_reason, testout_objective_id"
+            " exercise_id, topic_uid, archived, archive_reason, testout_objective_id,"
+            " is_test_run, test_seq"
             " FROM sessions WHERE conv_id = ?",
             (conv_id,),
         ) as cur:
@@ -480,6 +569,7 @@ class SqliteRepository:
             conv_id=row[0], kind=row[1], parent_conv_id=row[2], user_id=row[3],
             created_at=row[4], exercise_id=row[5], topic_uid=row[6],
             archived=bool(row[7]), archive_reason=row[8], testout_objective_id=row[9],
+            is_test_run=bool(row[10]), test_seq=row[11],
         )
 
     async def set_session_exercise(self, conv_id: str, exercise_id: int) -> None:
@@ -529,7 +619,8 @@ class SqliteRepository:
         async with self._conn.execute(
             "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
             " exercise_id, topic_uid, archived, archive_reason"
-            " FROM sessions WHERE exercise_id = ? AND archived = 0",
+            " FROM sessions WHERE exercise_id = ? AND archived = 0"
+            " AND (is_test_run = 0 OR is_test_run IS NULL)",
             (exercise_id,),
         ) as cur:
             rows = await cur.fetchall()
@@ -550,6 +641,7 @@ class SqliteRepository:
             " exercise_id, topic_uid, archived, archive_reason"
             " FROM sessions"
             " WHERE user_id = ? AND exercise_id = ?"
+            " AND (is_test_run = 0 OR is_test_run IS NULL)"
             " ORDER BY created_at, conv_id",
             (user_id, exercise_id),
         ) as cur:
@@ -770,6 +862,7 @@ class SqliteRepository:
             ) m ON m.conv_id = s.conv_id
             WHERE m.max_id > s.last_summarized_message_id
               AND (s.archived = 0 OR s.archived IS NULL)
+              AND (s.is_test_run = 0 OR s.is_test_run IS NULL)
             ORDER BY (m.max_id - s.last_summarized_message_id) DESC
             LIMIT ?
             """,
