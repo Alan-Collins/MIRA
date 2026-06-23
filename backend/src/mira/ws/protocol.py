@@ -215,6 +215,17 @@ class EditorUnlocked(BaseModel):
     conv_id: str
 
 
+class AssessmentStatus(BaseModel):
+    """Test-out only: signals that an independent assessment is being graded so
+    the client can show an "assessing" indicator and the student knows to wait.
+    ``running`` is emitted when ``submit_for_assessment`` starts; ``done`` when
+    it finishes (including on error)."""
+
+    type: Literal["assessment_status"] = "assessment_status"
+    conv_id: str
+    state: Literal["running", "done"]
+
+
 ServerMessage = Annotated[
     Union[
         HistorySnapshot,
@@ -232,6 +243,7 @@ ServerMessage = Annotated[
         ConversationTitleUpdated,
         RateLimitedMessage,
         EditorUnlocked,
+        AssessmentStatus,
     ],
     Field(discriminator="type"),
 ]

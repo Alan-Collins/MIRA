@@ -74,11 +74,11 @@ async def _seed_testout(repo: SqliteRepository):
     return course_repo, run, objective
 
 
-def _executor(repo, course_repo, objective, response: str) -> AssessorToolExecutor:
+def _executor(repo, course_repo, objective, response, events: list) -> AssessorToolExecutor:
     conn = repo._conn
     evidence_repo = EvidenceRepository(conn)
     summarizer = Summarizer(
-        llm=MockLLM(response),
+        llm=MockLLM(response) if isinstance(response, str) else response,
         profile_repo=ProfileRepository(conn),
         prompts_dir=PROMPTS_DIR,
         evidence_repo=evidence_repo,
@@ -90,6 +90,10 @@ def _executor(repo, course_repo, objective, response: str) -> AssessorToolExecut
     state_service = LearningStateService(
         evidence_repo=evidence_repo, course_repo=course_repo
     )
+
+    async def _broadcast(conv_id: str, msg) -> None:
+        events.append((conv_id, msg.type, msg.state))
+
     return AssessorToolExecutor(
         conv_id="testout-1",
         user_id=1,
@@ -98,12 +102,14 @@ def _executor(repo, course_repo, objective, response: str) -> AssessorToolExecut
         conv_repo=repo,
         evidence_repo=evidence_repo,
         state_service=state_service,
+        broadcast=_broadcast,
     )
 
 
 async def test_non_pass_records_partial_state(repo: SqliteRepository) -> None:
     course_repo, run, objective = await _seed_testout(repo)
-    executor = _executor(repo, course_repo, objective, _evidence("partial", "high"))
+    broadcasts: list = []
+    executor = _executor(repo, course_repo, objective, _evidence("partial", "high"), broadcasts)
 
     result = json.loads(await executor.execute("submit_for_assessment", {}))
 
@@ -113,11 +119,17 @@ async def test_non_pass_records_partial_state(repo: SqliteRepository) -> None:
     )
     assert state is not None
     assert state.current_status == "partial"
+    # Brackets the grading with an assessing indicator.
+    assert [(t, s) for _, t, s in broadcasts] == [
+        ("assessment_status", "running"),
+        ("assessment_status", "done"),
+    ]
 
 
 async def test_pass_records_mastered_state(repo: SqliteRepository) -> None:
     course_repo, run, objective = await _seed_testout(repo)
-    executor = _executor(repo, course_repo, objective, _evidence("mastered", "high"))
+    broadcasts: list = []
+    executor = _executor(repo, course_repo, objective, _evidence("mastered", "high"), broadcasts)
 
     result = json.loads(await executor.execute("submit_for_assessment", {}))
 
@@ -127,3 +139,23 @@ async def test_pass_records_mastered_state(repo: SqliteRepository) -> None:
     )
     assert state is not None
     assert state.current_status == "mastered"
+
+
+async def test_assessment_status_done_emitted_on_failure(repo: SqliteRepository) -> None:
+    course_repo, _run, objective = await _seed_testout(repo)
+    broadcasts: list = []
+
+    class BoomLLM:
+        async def complete(self, *, system: str, messages: list, **kwargs) -> str:
+            raise RuntimeError("boom")
+
+    executor = _executor(repo, course_repo, objective, BoomLLM(), broadcasts)
+
+    result = json.loads(await executor.execute("submit_for_assessment", {}))
+
+    assert result["error"] == "assessment_failed"
+    # The indicator still clears even when grading errors out.
+    assert [(t, s) for _, t, s in broadcasts] == [
+        ("assessment_status", "running"),
+        ("assessment_status", "done"),
+    ]

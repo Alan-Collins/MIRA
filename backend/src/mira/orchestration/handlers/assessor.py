@@ -98,6 +98,7 @@ class AssessorHandler(PersonaHandler):
             conv_repo=svc._repo,
             evidence_repo=svc._evidence_repo,
             state_service=svc._learning_state_service,
+            broadcast=svc._broadcast,
         )
 
         stream = ReplyStream(svc._broadcast, conv_id, "Assessor")
