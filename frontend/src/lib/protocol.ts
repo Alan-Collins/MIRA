@@ -184,6 +184,14 @@ export interface EditorUnlocked {
   conv_id: string;
 }
 
+/** Test-out only: an independent assessment is being graded ('running') or has
+ *  finished ('done'); the client shows an "assessing" indicator while running. */
+export interface AssessmentStatus {
+  type: 'assessment_status';
+  conv_id: string;
+  state: 'running' | 'done';
+}
+
 export type ServerMessage =
   | HistorySnapshot
   | ServerChatMessage
@@ -199,4 +207,5 @@ export type ServerMessage =
   | ExerciseCreated
   | RateLimitedMessage
   | ConversationTitleUpdated
-  | EditorUnlocked;
+  | EditorUnlocked
+  | AssessmentStatus;

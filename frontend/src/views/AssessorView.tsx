@@ -8,6 +8,8 @@ import { ChatPanel } from '../components/chat/ChatPanel';
 import { EditableCodePanel } from '../components/code/EditableCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ResizeHandle } from '../components/ResizeHandle';
+import { PanelToggle } from '../components/PanelToggle';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
@@ -36,8 +38,13 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
   const history = useChatHistory({ peerLabel: 'Assessor' });
   const lastSentRef = useRef<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
+  const [assessing, setAssessing] = useState(false);
 
   const codeEnabled = language === 'python' || language === 'bash';
+  // On phones the code/terminal and chat panels can't sit side by side, so a
+  // segmented toggle switches which single panel is visible (matching MainView).
+  const isPhone = useIsPhone();
+  const [activePanel, setActivePanel] = useState<'chat' | 'code' | 'terminal'>('chat');
   const [codeValue, setCodeValue] = useState('');
   const [codeLanguage, setCodeLanguage] = useState<Language>(codeEnabled ? (language as Language) : 'python');
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
@@ -89,6 +96,9 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
       case 'terminal_clear':
         setTermLines([]);
         setLastRunAt(null);
+        break;
+      case 'assessment_status':
+        if (msg.conv_id === convId) setAssessing(msg.state === 'running');
         break;
       case 'system':
         history.appendSystem(msg.content);
@@ -161,6 +171,20 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
     </div>
   );
 
+  const assessingIndicator = assessing && (
+    <div className="assessor-assessing" role="status">
+      Assessing your responses… please wait, this takes a minute.
+    </div>
+  );
+
+  const leftColPhoneClass = !isPhone
+    ? ''
+    : activePanel === 'chat'
+      ? 'hidden'
+      : activePanel === 'terminal'
+        ? 'phone-terminal'
+        : 'phone-code';
+
   return (
     <div className="mentor-standalone-view">
       <TopBar logoLabel="MIRA Test Out" status={status}>
@@ -177,26 +201,46 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
           </div>
         </div>
       ) : codeEnabled ? (
-        <div className="main">
-          <div className="left-col" style={{ width: '52%' }}>
-            <EditableCodePanel language={codeLanguage} value={codeValue} onChange={setCodeValue} />
-            <ResizeHandle
-              direction="vertical"
-              onDragStart={() => { startTermHeightRef.current = termHeight; }}
-              onResize={handleVerticalResize}
-            />
-            <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={() => setTermLines([])} style={{ height: termHeight }} />
+        <>
+          {isPhone && (
+            <div className="phone-panel-bar">
+              <PanelToggle
+                options={[{ key: 'chat', label: 'Chat' }, { key: 'code', label: 'Code' }, { key: 'terminal', label: 'Terminal' }]}
+                value={activePanel}
+                onChange={setActivePanel}
+              />
+            </div>
+          )}
+          <div className="main">
+            <div className={`left-col${leftColPhoneClass ? ' ' + leftColPhoneClass : ''}`} style={{ width: '52%' }}>
+              <EditableCodePanel language={codeLanguage} value={codeValue} onChange={setCodeValue} />
+              <ResizeHandle
+                direction="vertical"
+                onDragStart={() => { startTermHeightRef.current = termHeight; }}
+                onResize={handleVerticalResize}
+              />
+              <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={() => setTermLines([])} style={{ height: termHeight }} />
+            </div>
+            <ResizeHandle direction="horizontal" onDragStart={() => {}} onResize={() => {}} />
+            <div className="assessor-chat-col">
+              {banner}
+              {assessingIndicator}
+              <ChatPanel
+                convId={convId}
+                entries={history.entries}
+                onSend={handleSend}
+                onRetry={canRetry ? handleRetry : null}
+                solo
+                className={isPhone && activePanel !== 'chat' ? 'hidden' : ''}
+              />
+            </div>
           </div>
-          <ResizeHandle direction="horizontal" onDragStart={() => {}} onResize={() => {}} />
-          <div className="assessor-chat-col">
-            {banner}
-            <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} onRetry={canRetry ? handleRetry : null} solo />
-          </div>
-        </div>
+        </>
       ) : (
         <div className="mentor-standalone-body">
           <div className="mentor-standalone-chat">
             {banner}
+            {assessingIndicator}
             <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} onRetry={canRetry ? handleRetry : null} solo />
           </div>
         </div>

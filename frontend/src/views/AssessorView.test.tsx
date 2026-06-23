@@ -43,6 +43,23 @@ describe('AssessorView', () => {
     expect(screen.queryByRole('button', { name: /^run$/i })).not.toBeInTheDocument();
   });
 
+  it('shows an assessing indicator while assessment_status is running and hides it on done', () => {
+    render(<AssessorView convId="testout-1" objectiveLabel="File IO" language={null} />);
+    expect(screen.queryByText(/Assessing your responses/i)).not.toBeInTheDocument();
+
+    inject({ type: 'assessment_status', conv_id: 'testout-1', state: 'running' } as ServerMessage);
+    expect(screen.getByText(/Assessing your responses/i)).toBeInTheDocument();
+
+    inject({ type: 'assessment_status', conv_id: 'testout-1', state: 'done' } as ServerMessage);
+    expect(screen.queryByText(/Assessing your responses/i)).not.toBeInTheDocument();
+  });
+
+  it('ignores assessment_status for a different conversation', () => {
+    render(<AssessorView convId="testout-1" objectiveLabel="File IO" language={null} />);
+    inject({ type: 'assessment_status', conv_id: 'other', state: 'running' } as ServerMessage);
+    expect(screen.queryByText(/Assessing your responses/i)).not.toBeInTheDocument();
+  });
+
   it('coding objectives expose a Run button that sends run_code with the derived language', async () => {
     render(<AssessorView convId="testout-1" objectiveLabel="File IO" language="python" />);
     // Seed editor content via a code_update from the server.
@@ -57,5 +74,45 @@ describe('AssessorView', () => {
       conv_id: 'testout-1',
       code: { language: 'python', content: 'print(1)', args: '' },
     });
+  });
+});
+
+describe('AssessorView — phone layout', () => {
+  const originalMatchMedia = window.matchMedia;
+  beforeEach(() => {
+    mockSend.mockClear();
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true,
+      media: '(max-width: 700px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }) as unknown as typeof window.matchMedia;
+  });
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+  });
+
+  it('coding objectives show a Chat|Code|Terminal toggle, chat visible by default', () => {
+    const { container } = render(<AssessorView convId="testout-1" objectiveLabel="File IO" language="python" />);
+    expect(screen.getByRole('button', { name: 'Chat' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Code' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Terminal' })).toBeInTheDocument();
+    // Chat active by default: left (code/terminal) column hidden, chat shown.
+    expect(container.querySelector('.left-col')!.classList.contains('hidden')).toBe(true);
+    expect(container.querySelector('.chat-panel')!.classList.contains('hidden')).toBe(false);
+  });
+
+  it('tapping Code hides the chat panel and shows the code column', async () => {
+    const { container } = render(<AssessorView convId="testout-1" objectiveLabel="File IO" language="python" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Code' }));
+    const leftCol = container.querySelector('.left-col')!;
+    expect(leftCol.classList.contains('hidden')).toBe(false);
+    expect(leftCol.classList.contains('phone-code')).toBe(true);
+    expect(container.querySelector('.chat-panel')!.classList.contains('hidden')).toBe(true);
+  });
+
+  it('chat-only objectives show no panel toggle', () => {
+    render(<AssessorView convId="testout-1" objectiveLabel="Recursion" language={null} />);
+    expect(screen.queryByRole('button', { name: 'Code' })).not.toBeInTheDocument();
   });
 });
