@@ -10,12 +10,14 @@ export default defineConfig({
     host: true,
     proxy: {
       '/auth': BACKEND,
+      '/banner': BACKEND,
       '/conversations': BACKEND,
       '/course-templates': BACKEND,
       '/courses': BACKEND,
       '/exercises': BACKEND,
       '/export': BACKEND,
       '/manager': BACKEND,
+      '/me': BACKEND,
       '/mentor': BACKEND,
       '/users': BACKEND,
       // WebSocket upgrades need ws:true; a plain string target only proxies HTTP.
