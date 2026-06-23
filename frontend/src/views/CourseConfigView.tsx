@@ -517,6 +517,9 @@ export function CourseConfigView() {
 
   const [editingObjective, setEditingObjective] = useState<CourseObjective | null>(null);
   const [editingCriteria, setEditingCriteria] = useState<CriterionPayload[]>([]);
+  const [expandedObjectiveId, setExpandedObjectiveId] = useState<number | null>(null);
+  const [expandedCriteria, setExpandedCriteria] = useState<Record<number, MasteryCriterion[]>>({});
+  const [loadingCriteriaId, setLoadingCriteriaId] = useState<number | null>(null);
 
   const [mergeTargets, setMergeTargets] = useState<Record<number, string>>({});
   const [candidateDebug, setCandidateDebug] = useState<CandidateDebug | null>(null);
@@ -675,6 +678,30 @@ export function CourseConfigView() {
       setReconciliationFindings(Array.isArray(data) ? data : []);
     } catch {
       setReconciliationFindings([]);
+    }
+  }
+
+  async function toggleObjectiveExpand(objective: CourseObjective) {
+    if (expandedObjectiveId === objective.id) {
+      setExpandedObjectiveId(null);
+      return;
+    }
+    setExpandedObjectiveId(objective.id);
+    if (expandedCriteria[objective.id] !== undefined || !selectedSlug) return;
+    setLoadingCriteriaId(objective.id);
+    try {
+      const resp = await fetch(
+        `/courses/${selectedSlug}/objectives/${objective.id}/criteria`,
+        { headers: authHeaders() },
+      );
+      if (resp.ok) {
+        const rows = (await resp.json()) as MasteryCriterion[];
+        setExpandedCriteria((prev) => ({ ...prev, [objective.id]: rows }));
+      }
+    } catch {
+      // Leave uncached so a later expand retries.
+    } finally {
+      setLoadingCriteriaId(null);
     }
   }
 
@@ -915,8 +942,14 @@ export function CourseConfigView() {
       setError(`Save objective failed (${resp.status})`);
       return;
     }
+    const savedId = editingObjective.id;
     setEditingObjective(null);
     setEditingCriteria([]);
+    setExpandedCriteria((prev) => {
+      const next = { ...prev };
+      delete next[savedId];
+      return next;
+    });
     await loadDetail(selectedSlug);
   }
 
@@ -2259,8 +2292,16 @@ export function CourseConfigView() {
                           </div>
                         </div>
                       ) : (
-                        <div key={o.id} className="record-row">
-                          <strong>{o.label}</strong>
+                        <div key={o.id} className="record-row record-row--objective">
+                          <button
+                            type="button"
+                            className="record-row__expand"
+                            aria-expanded={expandedObjectiveId === o.id}
+                            onClick={() => toggleObjectiveExpand(o)}
+                          >
+                            <span aria-hidden="true">{expandedObjectiveId === o.id ? '▾' : '▸'}</span>
+                            <strong>{o.label}</strong>
+                          </button>
                           <FieldId label="slug" value={o.slug} />
                           <FieldId label="id" value={o.id} />
                           <button type="button" className="btn-secondary btn-sm" onClick={() => beginEditObjective(o)}>Edit objective</button>
@@ -2272,6 +2313,25 @@ export function CourseConfigView() {
                           >
                             ×
                           </button>
+                          {expandedObjectiveId === o.id && (
+                            <div className="objective-criteria-display">
+                              {o.description && <p className="objective-criteria-display__desc">{o.description}</p>}
+                              {loadingCriteriaId === o.id && !expandedCriteria[o.id] ? (
+                                <p className="empty-state">Loading criteria…</p>
+                              ) : (expandedCriteria[o.id]?.length ?? 0) === 0 ? (
+                                <p className="empty-state">No completion criteria defined yet.</p>
+                              ) : (
+                                <ol className="objective-criteria-display__list">
+                                  {expandedCriteria[o.id]?.map((c) => (
+                                    <li key={c.id}>
+                                      <strong>{c.label}</strong>
+                                      {c.description && <span> — {c.description}</span>}
+                                    </li>
+                                  ))}
+                                </ol>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )
                     ))}

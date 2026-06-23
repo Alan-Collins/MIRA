@@ -782,6 +782,40 @@ describe('CourseConfigView', () => {
     ).toBe(false);
   });
 
+  it('Approved Objectives expands completion criteria when an objective is clicked', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    // criteria fetch triggered by expanding the row (not by Edit)
+    mockFetch.mockReturnValueOnce(
+      makeResponse([
+        { id: 1, criterion_uid: 'c', objective_id: OBJECTIVE.id, position: 0, label: 'Predicts append result', description: 'Explains append mutates the list.' },
+      ]),
+    );
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+
+    // Criteria not visible until the objective row is clicked.
+    expect(screen.queryByText('Predicts append result')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'List mutation' }));
+
+    expect(await screen.findByText('Predicts append result')).toBeInTheDocument();
+    // It used the criteria endpoint, and no edit row was opened.
+    expect(
+      mockFetch.mock.calls.some(
+        ([url]) => String(url) === `/courses/cs1-spring/objectives/${OBJECTIVE.id}/criteria`,
+      ),
+    ).toBe(true);
+    expect(screen.queryByTestId('objective-edit-row')).toBeNull();
+
+    // Clicking again collapses it.
+    await userEvent.click(screen.getByRole('button', { name: 'List mutation' }));
+    expect(screen.queryByText('Predicts append result')).toBeNull();
+  });
+
   it('Approved Objectives Edit row uses a stacked layout class', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));

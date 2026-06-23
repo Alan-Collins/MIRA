@@ -348,6 +348,55 @@
   border-color: var(--danger, #d44);
 }
 
+.record-row__expand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.record-row__expand > span {
+  color: var(--text-muted);
+  font-size: 11px;
+  width: 1ch;
+}
+
+.objective-criteria-display {
+  flex: 1 1 100%;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.objective-criteria-display__desc {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+
+.objective-criteria-display__list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.objective-criteria-display__list strong {
+  color: var(--text);
+}
+
 .record-row--edit {
   align-items: end;
 }
