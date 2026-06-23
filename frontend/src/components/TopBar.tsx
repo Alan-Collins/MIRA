@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import type { WsStatus as WsStatusKind } from '../hooks/useWebSocket';
-import { WsStatus } from './WsStatus';
+import { ConnectionBanner } from './ConnectionBanner';
 
 interface TopBarProps {
   logoLabel: string;
@@ -24,6 +24,7 @@ export function TopBar({ logoLabel, logoSuffix, status, onLeave, onEnd, children
 
   return (
     <>
+      {status && <ConnectionBanner status={status} />}
       <div className="topbar">
         <div className="topbar-logo">
           {logoLabel}
@@ -35,7 +36,6 @@ export function TopBar({ logoLabel, logoSuffix, status, onLeave, onEnd, children
             Leave Session
           </button>
         )}
-        {status && <WsStatus status={status} />}
       </div>
       {showLeaveModal && (
         <div className="modal-overlay">
