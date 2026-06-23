@@ -130,7 +130,7 @@ class LearningStateService:
 
         states: list[StudentObjectiveState] = []
         for (run_id, objective_id), objective_events in grouped.items():
-            derived = self.derive_objective(
+            derived = await self._derive_objective_with_criteria(
                 user_id=user_id,
                 course_run_id=run_id,
                 objective_id=objective_id,
@@ -150,6 +150,142 @@ class LearningStateService:
             )
             states.append(state)
         return states
+
+    async def _derive_objective_with_criteria(
+        self,
+        *,
+        user_id: str,
+        course_run_id: int,
+        objective_id: int,
+        events: list[LearningEvidenceEvent],
+    ) -> DerivedObjectiveState:
+        """Derive an objective's state, rolling up from per-criterion evidence.
+
+        When the objective defines mastery criteria, evidence tagged with a
+        ``criterion_id`` derives a per-criterion state (persisted to
+        ``student_criterion_states``) and the objective verdict is a deterministic
+        roll-up of those criteria. Criterion-less (off-rubric / legacy holistic)
+        events form a virtual whole-objective signal that can surface a
+        misconception or stand in as a fallback, but cannot grant ``mastered`` on
+        its own once a rubric exists. Objectives without criteria fall back to the
+        holistic derivation unchanged (see ``derive_objective``).
+        """
+        criteria = await self._course_repo.list_criteria_for_objective(objective_id)
+        if not criteria:
+            return self.derive_objective(
+                user_id=user_id,
+                course_run_id=course_run_id,
+                objective_id=objective_id,
+                events=events,
+            )
+
+        criterion_ids = {c.id for c in criteria}
+        by_criterion: dict[int, list[LearningEvidenceEvent]] = {}
+        holistic_events: list[LearningEvidenceEvent] = []
+        for event in events:
+            if event.criterion_id in criterion_ids:
+                by_criterion.setdefault(event.criterion_id, []).append(event)
+            else:
+                holistic_events.append(event)
+
+        criterion_status_by_id: dict[int, str] = {}
+        mastered_ats: list[str] = []
+        regressed_ats: list[str] = []
+        for criterion_id, crit_events in by_criterion.items():
+            derived = self.derive_objective(
+                user_id=user_id,
+                course_run_id=course_run_id,
+                objective_id=objective_id,
+                events=crit_events,
+            )
+            if derived.latest_evidence_event_id is None:
+                continue
+            criterion_status_by_id[criterion_id] = derived.current_status
+            if derived.mastered_at is not None:
+                mastered_ats.append(derived.mastered_at)
+            if derived.regressed_at is not None:
+                regressed_ats.append(derived.regressed_at)
+            await self._evidence_repo.upsert_criterion_state(
+                user_id=user_id,
+                course_run_id=course_run_id,
+                objective_id=objective_id,
+                criterion_id=criterion_id,
+                current_status=derived.current_status,
+                trend=derived.trend,
+                latest_evidence_event_id=derived.latest_evidence_event_id,
+                mastered_at=derived.mastered_at,
+                regressed_at=derived.regressed_at,
+            )
+
+        holistic = self.derive_objective(
+            user_id=user_id,
+            course_run_id=course_run_id,
+            objective_id=objective_id,
+            events=holistic_events,
+        )
+
+        # Statuses across the full rubric: untouched criteria count as not_observed,
+        # plus the holistic signal as a virtual criterion when it has evidence.
+        statuses = [
+            criterion_status_by_id.get(c.id, "not_observed") for c in criteria
+        ]
+        if holistic.latest_evidence_event_id is not None:
+            statuses.append(holistic.current_status)
+            if holistic.mastered_at is not None:
+                mastered_ats.append(holistic.mastered_at)
+            if holistic.regressed_at is not None:
+                regressed_ats.append(holistic.regressed_at)
+
+        status = self._rollup_status(statuses)
+        latest_event_id = max((event.id for event in events), default=None)
+        mastered_at = max(mastered_ats) if status == "mastered" and mastered_ats else None
+        regressed_at = (
+            max(regressed_ats)
+            if status in REGRESSION_STATUSES and regressed_ats
+            else None
+        )
+        trend = self._rollup_trend(status, bool(regressed_ats))
+        return DerivedObjectiveState(
+            user_id=user_id,
+            course_run_id=course_run_id,
+            objective_id=objective_id,
+            current_status=status,
+            trend=trend,
+            latest_evidence_event_id=latest_event_id,
+            mastered_at=mastered_at,
+            regressed_at=regressed_at,
+            transitions=[],
+        )
+
+    @staticmethod
+    def _rollup_status(statuses: list[str]) -> str:
+        """Deterministic objective status from its criterion statuses.
+
+        ``statuses`` covers every rubric criterion (untouched → ``not_observed``)
+        plus, when present, the holistic virtual-criterion status.
+        """
+        if any(s == "misconception" for s in statuses):
+            return "misconception"
+        observed = [s for s in statuses if s in MEANINGFUL_STATUSES]
+        if observed and all(s == "mastered" for s in statuses):
+            return "mastered"
+        if any(s in {"mastered", "partial"} for s in statuses):
+            return "partial"
+        if any(s == "struggling" for s in statuses):
+            return "struggling"
+        return "not_observed"
+
+    @staticmethod
+    def _rollup_trend(status: str, regressed: bool) -> str:
+        if regressed and status in REGRESSION_STATUSES:
+            return "regression"
+        if status in {"mastered", "partial"}:
+            return "improving"
+        if status in REGRESSION_STATUSES:
+            return "worsening"
+        if status == "not_observed":
+            return "insufficient_evidence"
+        return "stable"
 
     def derive_objective(
         self,
