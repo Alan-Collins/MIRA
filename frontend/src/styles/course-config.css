@@ -403,6 +403,10 @@
 
 .record-row--edit-stacked {
   flex-direction: column;
+  /* The base .record-row sets flex-wrap: wrap; with flex-direction: column that
+     wraps tall content into side-by-side columns inside the height-constrained
+     panel. Force a single column so the fields/criteria/actions stack downward. */
+  flex-wrap: nowrap;
   align-items: stretch;
 }
 
