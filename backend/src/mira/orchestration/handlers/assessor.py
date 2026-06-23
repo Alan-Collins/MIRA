@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 from ...llm.anthropic_client import MaxTokensExceededError
 from ..streaming import ReplyStream
 from ..tools.assessor import ASSESSOR_TOOLS, AssessorToolExecutor
-from ..tools.mentor import mentor_student_name_block
 from .base import (
     DispatchContext,
     PersonaHandler,
@@ -86,12 +85,8 @@ class AssessorHandler(PersonaHandler):
             user_id = svc._session_uid(conv_id)
 
         objective = await _load_target_objective(svc, conv_id)
-        name_block = mentor_student_name_block(
-            svc._session_preferred_name.get(conv_id)
-        )
         system = svc._prompts.render(
             persona.prompt_template,
-            student_name_block=name_block,
             objective_block=await _objective_block(svc, objective),
         )
 
