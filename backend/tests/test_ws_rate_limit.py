@@ -155,3 +155,32 @@ async def test_ws_route_sends_rate_limited_frame_on_too_fast():
     assert rate_limited_frames, f"expected rate_limited frame, got: {ws.sent_text}"
     assert rate_limited_frames[0]["reason"] == "too_fast"
     assert rate_limited_frames[0]["retry_after_seconds"] > 0
+
+
+async def test_ws_route_retry_bypasses_rate_limit():
+    """A chat_message flagged is_retry is never throttled — it is dispatched even
+    when it arrives within the inter-message interval."""
+    import json
+    from mira.config import Settings
+    from mira.ws.routes import websocket_endpoint
+
+    messages = [
+        {"type": "chat_message", "conv_id": "office_hours-u", "content": "first"},
+        {"type": "chat_message", "conv_id": "office_hours-u", "content": "retry", "is_retry": True},
+    ]
+    ws = _FakeWS(messages)
+    settings = Settings(
+        ANTHROPIC_API_KEY="test-key",
+        MIRA_JWT_SECRET="a" * 32,
+        MIRA_ALLOWED_ORIGINS="http://localhost:5173",
+    )
+
+    token_user = _FakeUser()
+    with patch("mira.ws.routes.get_settings", return_value=settings), \
+         patch("mira.ws.routes.consume_ticket", return_value=token_user):
+        await websocket_endpoint(ws, ticket="dummy")
+
+    rate_limited_frames = [json.loads(t) for t in ws.sent_text if "rate_limited" in t]
+    assert not rate_limited_frames, f"retry should not be throttled, got: {ws.sent_text}"
+    # Both frames reach the dispatcher (the retry is not dropped).
+    assert ws.app.state.ws_handler.dispatch.await_count == 2

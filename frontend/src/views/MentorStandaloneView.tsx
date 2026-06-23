@@ -282,7 +282,7 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
   const handleRetry = () => {
     if (!activeConvId || lastSentRef.current === null) return;
     setCanRetry(false);
-    send({ type: 'chat_message', conv_id: activeConvId, content: lastSentRef.current });
+    send({ type: 'chat_message', conv_id: activeConvId, content: lastSentRef.current, is_retry: true });
   };
 
   async function handleHome() {

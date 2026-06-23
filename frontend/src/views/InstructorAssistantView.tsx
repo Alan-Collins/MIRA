@@ -212,7 +212,7 @@ export function InstructorAssistantView() {
   const handleRetry = () => {
     if (!activeConvId || lastSentRef.current === null) return;
     setCanRetry(false);
-    send({ type: 'chat_message', conv_id: activeConvId, content: lastSentRef.current });
+    send({ type: 'chat_message', conv_id: activeConvId, content: lastSentRef.current, is_retry: true });
   };
 
   function handleHome() {

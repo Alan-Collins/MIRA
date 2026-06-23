@@ -33,6 +33,9 @@ class ClientChatMessage(BaseModel):
     type: Literal["chat_message"] = "chat_message"
     conv_id: str
     content: Annotated[str, Field(max_length=2000)]
+    # A resend of the last message after a retryable failure. Retries bypass the
+    # inter-message rate limiter (the client gates resend-spam with a button cooldown).
+    is_retry: bool = False
 
 
 class ChatCleared(BaseModel):

@@ -66,7 +66,12 @@ async def websocket_endpoint(ws: WebSocket, ticket: str | None = None) -> None:
                 await ws.send_json(SystemMessage(content="Invalid message.").model_dump())
                 continue
             msg_type = raw.get("type") if isinstance(raw, dict) else None
-            if msg_type in ("chat_message", "run_code"):
+            # Retries bypass the inter-message rate limiter: throttling a retry would
+            # surface a no-Retry warning, forcing a fresh send and leaving the student
+            # unsure whether the failed message went through. Resend-spam is instead
+            # gated client-side by a 5s cooldown on the Retry button.
+            is_retry = bool(raw.get("is_retry")) if isinstance(raw, dict) else False
+            if msg_type in ("chat_message", "run_code") and not is_retry:
                 min_interval = await _get_min_interval(ws.app)
                 allowed, retry_after = rate_limiter.check_and_update(user.id, min_interval)
                 if not allowed:

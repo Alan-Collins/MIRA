@@ -17,6 +17,9 @@ export interface ClientChatMessage {
   type: 'chat_message';
   conv_id: string;
   content: string;
+  // A resend after a retryable failure. Retries bypass the server-side rate
+  // limiter (resend-spam is gated by the ChatPanel button cooldown instead).
+  is_retry?: boolean;
 }
 
 export interface ChatCleared {

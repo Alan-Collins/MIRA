@@ -153,7 +153,7 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
   const handleRetry = () => {
     if (!convId || lastSentRef.current === null) return;
     setCanRetry(false);
-    send({ type: 'chat_message', conv_id: convId, content: lastSentRef.current });
+    send({ type: 'chat_message', conv_id: convId, content: lastSentRef.current, is_retry: true });
   };
 
   const handleRunCode = () => {
