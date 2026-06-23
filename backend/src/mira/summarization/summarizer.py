@@ -468,6 +468,7 @@ class Summarizer:
             extracted = ExtractedLearningEvidence.model_validate(parsed_output)
             self._validate_objective_slugs(extracted, input_json)
             self._normalize_ta_topic_completion(extracted, input_json)
+            self._normalize_exercise_outcome_by_kind(extracted, input_json)
         except ValidationError as exc:
             await self._write_learning_evidence_audit(
                 status="failed",
@@ -1183,6 +1184,37 @@ class Summarizer:
         )
         if unknown:
             raise ValueError(f"unknown objective_slug(s): {', '.join(unknown)}")
+
+    @staticmethod
+    def _normalize_exercise_outcome_by_kind(
+        extracted: ExtractedLearningEvidence,
+        input_json: dict,
+    ) -> None:
+        """Anchor `exercise_outcome` to each kind's natural completion signal.
+
+        Completion is an axis distinct from objective mastery. For coding
+        exercises (pair_coding, broken_code) the hard signal is the hidden tests:
+        a `completed` verdict requires the latest hidden-test run to have passed,
+        so a failing/absent run caps the outcome at `in_progress`. TA office-hours
+        completion is handled separately by ``_normalize_ta_topic_completion``;
+        exercises without hidden tests keep the extractor's verdict.
+        """
+        exercise = input_json.get("exercise") or {}
+        kind = exercise.get("kind")
+        if kind not in {"pair_coding", "broken_code"}:
+            return
+        if not exercise.get("has_hidden_tests"):
+            return
+        runs = input_json.get("hidden_test_runs") or []
+        latest_passed = bool(runs) and runs[-1].get("status") == "passed"
+        if not latest_passed and extracted.exercise_outcome.status == "completed":
+            extracted.exercise_outcome = ExtractedExerciseOutcome(
+                status="in_progress",
+                rationale=(
+                    "Hidden tests have not passed, so the exercise task is not yet "
+                    "complete (mastery of objectives is tracked separately)."
+                ),
+            )
 
     @staticmethod
     def _normalize_ta_topic_completion(

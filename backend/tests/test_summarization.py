@@ -393,6 +393,56 @@ async def test_run_pipeline_resolves_criterion_uid_on_evidence(
     assert by_crit == {crit_a.id: "mastered", crit_b.id: "partial"}
 
 
+async def test_pair_coding_outcome_capped_to_in_progress_when_hidden_tests_fail(
+    make_summarizer, conn
+) -> None:
+    """For coding exercises, `completed` requires hidden tests to pass; a failing
+    run downgrades an LLM 'completed' verdict."""
+    exercise_id = await _seed_evidence_exercise(conn)  # pair_coding with hidden tests
+    await EvidenceRepository(conn).create_hidden_test_run(
+        run_uid="htr-fail",
+        conv_id="conv-1",
+        exercise_id=exercise_id,
+        user_id="alice",
+        code_snapshot="def f(n): return n",
+        test_code="assert f(0) == 0",
+        stdout="",
+        stderr="AssertionError",
+        exit_code=1,
+        status="failed",
+    )
+    summarizer, _ = make_summarizer([_EVIDENCE_RESPONSE], full=True)  # outcome=completed
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    assert events[0].source_json["exercise_outcome"]["status"] == "in_progress"
+
+
+async def test_pair_coding_outcome_completed_when_hidden_tests_pass(
+    make_summarizer, conn
+) -> None:
+    exercise_id = await _seed_evidence_exercise(conn)
+    await EvidenceRepository(conn).create_hidden_test_run(
+        run_uid="htr-pass",
+        conv_id="conv-1",
+        exercise_id=exercise_id,
+        user_id="alice",
+        code_snapshot="def f(n): return n",
+        test_code="assert f(0) == 0",
+        stdout="ok",
+        stderr="",
+        exit_code=0,
+        status="passed",
+    )
+    summarizer, _ = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    assert events[0].source_json["exercise_outcome"]["status"] == "completed"
+
+
 async def test_exercise_criterion_selection_scopes_criteria_in_context(
     make_summarizer, conn
 ) -> None:
