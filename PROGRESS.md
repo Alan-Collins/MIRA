@@ -1,5 +1,27 @@
 # Progress
 
+## My Skills + course-config objective fixes (2026-06-22) ✅
+
+Addressed reported issues on the new My Skills page and the manager Approved-objectives view.
+
+- **My Skills scroll:** `.objectives-view` is now a flex column that fills the root and the
+  `.objectives-body` scrolls, so long objective lists no longer overflow behind the fixed root.
+- **Clickable exercises:** exercise names under each objective are buttons; clicking one opens a
+  "Do you want to go to this exercise now?" confirm modal. Yes resolves the full student exercise
+  record (`/exercises/student-list`) and launches it through a new shared `lib/launchExercise.ts`
+  helper (also adopted by `ExerciseListView.openItem`), so an in-progress session resumes its
+  existing state exactly like normal navigation.
+- **Course config — expand criteria:** clicking an approved objective toggles its completion
+  criteria inline (fetched once, cached; cache invalidated on save) instead of forcing "Edit
+  objective".
+- **Course config — stacked edit form:** already implemented (the edit row carries
+  `record-row--edit-stacked`, covered by an existing test) — no change needed.
+- **Clarifications:** "In progress" = `partial` mastery state. Misconceptions are **not** surfaced
+  distinctly — both `misconception` and `struggling` collapse into the "Needs work" badge.
+
+**Tests:** frontend 928 passed (added `launchExercise.test.ts`, 2 My Skills modal tests, 1
+course-config expand test). `tsc --noEmit` clean.
+
 ## Per-student objective opt-out (2026-06-22) ✅
 
 Students can dismiss objectives they don't want to review (MIRA isn't an assessment tool — review
