@@ -24,6 +24,7 @@ function formatKey(key: string): string {
 }
 
 const OPTOUT_KEY = 'student_objective_optout_enabled';
+const MANAGER_PIPELINES_KEY = 'manager_pipelines_enabled';
 
 const FIELD_TOOLTIPS: Record<string, string> = {
   mentor_personality: 'Controls the tone and style of the AI mentor. Warm is collegial and encouraging; Formal is precise and professional; Socratic is challenging and question-led; Mentor is rigorous and personally invested.',
@@ -46,6 +47,7 @@ const HIDDEN_KEYS = new Set([
   'student_banner_updated_at',
   // Rendered as a dedicated toggle, not the generic number field.
   OPTOUT_KEY,
+  MANAGER_PIPELINES_KEY,
 ]);
 
 function authHeaders(): Record<string, string> {
@@ -202,6 +204,19 @@ export function SystemConfigView() {
               type="checkbox"
               checked={(draft[OPTOUT_KEY] ?? 'false') === 'true'}
               onChange={(e) => setDraftValue(OPTOUT_KEY, e.target.checked ? 'true' : 'false')}
+            />
+          </div>
+
+          <div className="config-field config-field--toggle">
+            <label htmlFor={`cfg-${MANAGER_PIPELINES_KEY}`}>
+              Manager insight pipelines
+              <HelpIcon text="When enabled, each finished session runs the manager-focused analytics pipeline (manager session insights, concern flags, and the per-student manager profile) — roughly a third of MIRA's API cost. When disabled, those manager analytics are skipped; student-facing learning evidence, mastery tracking, and session summaries still run. Turning this on is not retroactive: it only affects sessions whose pipeline runs after you save." />
+            </label>
+            <input
+              id={`cfg-${MANAGER_PIPELINES_KEY}`}
+              type="checkbox"
+              checked={(draft[MANAGER_PIPELINES_KEY] ?? 'false') === 'true'}
+              onChange={(e) => setDraftValue(MANAGER_PIPELINES_KEY, e.target.checked ? 'true' : 'false')}
             />
           </div>
 

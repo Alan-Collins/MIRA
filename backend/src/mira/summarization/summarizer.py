@@ -30,6 +30,9 @@ if TYPE_CHECKING:
     from mira.storage.config_repository import ConfigRepository
 
 _MODEL_CONFIG_KEY = "summarizer_model"
+_MANAGER_PIPELINES_CONFIG_KEY = "manager_pipelines_enabled"
+
+_TRUTHY_CONFIG_VALUES = {"1", "true", "yes", "on"}
 
 logger = logging.getLogger(__name__)
 
@@ -329,6 +332,21 @@ class Summarizer:
             if value:
                 return value
         return self._model
+
+    async def _manager_pipelines_enabled(self) -> bool:
+        """Whether the manager-focused analytics branch should run.
+
+        Gated by the ``manager_pipelines_enabled`` system config flag (default
+        off). The check happens at session-end pipeline time, so toggling the
+        flag on only affects sessions whose pipeline fires afterwards — it is
+        not retroactive. When no config repo is wired (minimal/legacy
+        constructions) we fall back to enabled so the branch stays exercised;
+        production always wires the repo, where the seeded default is off.
+        """
+        if self._config_repo is None:
+            return True
+        value = await self._config_repo.get(_MANAGER_PIPELINES_CONFIG_KEY)
+        return (value or "").strip().lower() in _TRUTHY_CONFIG_VALUES
 
     # ------------------------------------------------------------------
     # Public API
@@ -639,6 +657,8 @@ class Summarizer:
         messages: list[Message],
     ) -> None:
         if self._manager_analytics_repo is None:
+            return
+        if not await self._manager_pipelines_enabled():
             return
 
         try:

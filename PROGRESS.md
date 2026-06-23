@@ -1,5 +1,24 @@
 # Progress
 
+## Manager insight pipeline kill-switch (2026-06-23) ✅
+
+The manager-focused post-session analytics pipeline is ~1/3 of MIRA's API cost and currently
+yields little value, so it's now gated behind a system-config flag, **default OFF**.
+
+- **Gate:** new `manager_pipelines_enabled` config key (seeded `"false"`). The summarizer's
+  `_maybe_extract_manager_analytics` returns early via `_manager_pipelines_enabled()` unless the
+  flag is truthy. This covers the whole manager branch — manager session insights, concern
+  flags/events, and the per-student manager profile rebuild.
+- **Student-facing unaffected:** learning-evidence extraction, objective/mastery states, and the
+  `session_summaries` markdown (which feeds the popup mentor + data export) still run.
+- **Not retroactive:** the check happens at session-end pipeline fire time, so enabling the flag
+  only affects sessions whose pipeline runs after the toggle is saved.
+- **UI:** dedicated toggle ("Manager insight pipelines") in the manager System Configuration view,
+  mirroring the objective opt-out toggle.
+
+**Tests:** backend 1355 passed / 27 skipped (2 new summarizer-gate tests). Frontend 931 passed
+(3 new toggle tests).
+
 ## My Skills + course-config objective fixes (2026-06-22) ✅
 
 Addressed reported issues on the new My Skills page and the manager Approved-objectives view.

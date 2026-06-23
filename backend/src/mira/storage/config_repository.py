@@ -36,6 +36,13 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "cap_cache_read_weight": "0.10",
     "cap_cache_creation_weight": "1.25",
     "tool_use_loop_cap": "20",
+    # Gate for the manager-focused post-session analytics pipeline (manager
+    # session insights, concern flags/events, per-student manager profile
+    # rebuild). Default off — these run only when a manager turns this on, and
+    # only for sessions whose pipeline fires after the toggle (not retroactive).
+    # Student-facing extraction (learning evidence, mastery, session summaries)
+    # is unaffected. See summarization/summarizer.py `_manager_pipelines_enabled`.
+    "manager_pipelines_enabled": "false",
     # Free-form warning banner shown on student home pages. Empty = no banner.
     # `student_banner_updated_at` is bumped whenever the text changes and acts as
     # the dismissal version: students dismiss a specific version client-side, and a

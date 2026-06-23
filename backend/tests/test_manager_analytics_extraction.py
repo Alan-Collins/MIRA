@@ -9,6 +9,7 @@ import aiosqlite
 import pytest
 
 from mira.storage.base import Message
+from mira.storage.config_repository import ConfigRepository
 from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.exercise_repository import ExerciseRepository
@@ -183,6 +184,7 @@ def _make_summarizer(
     manager_repo: ManagerAnalyticsRepository,
     conn,
     responses: list[str],
+    config_repo: ConfigRepository | None = None,
 ) -> tuple[Summarizer, MockLLM]:
     llm = MockLLM(responses)
     summarizer = Summarizer(
@@ -194,6 +196,7 @@ def _make_summarizer(
         course_repo=CourseRepository(conn),
         audit_repo=PipelineAuditRepository(conn),
         prompts_dir=PROMPTS_DIR,
+        config_repo=config_repo,
     )
     return summarizer, llm
 
@@ -301,6 +304,57 @@ async def test_concern_flags_persist_conv_id_and_evidence_excerpt(
     flags = await manager_repo.get_concern_flags("student-1")
     assert [(flag.conv_id, flag.evidence_excerpt) for flag in flags] == [
         ("student-1", "I still don't get recursion.")
+    ]
+
+
+async def test_manager_analytics_skipped_when_pipeline_disabled_by_default(
+    profile_repo: ProfileRepository,
+    manager_repo: ManagerAnalyticsRepository,
+    conn,
+) -> None:
+    await _seed_course_exercise(conn, 11)
+    # A wired config repo with the key absent → default-off: the manager
+    # analytics branch must not run, and no manager LLM call is made.
+    config_repo = ConfigRepository(conn)
+    summarizer, llm = _make_summarizer(
+        profile_repo,
+        manager_repo,
+        conn,
+        [_EVIDENCE_RESPONSE],
+        config_repo=config_repo,
+    )
+
+    await summarizer.run_pipeline("student-1", "alice", "student", _MESSAGES)
+
+    assert await manager_repo.get_session_insight("student-1") is None
+    assert await manager_repo.get_concern_flags("student-1") == []
+    assert [call["kwargs"]["label"] for call in llm.calls] == [
+        "learning_evidence_extraction:student",
+    ]
+
+
+async def test_manager_analytics_runs_when_pipeline_enabled(
+    profile_repo: ProfileRepository,
+    manager_repo: ManagerAnalyticsRepository,
+    conn,
+) -> None:
+    await _seed_course_exercise(conn, 11)
+    config_repo = ConfigRepository(conn)
+    await config_repo.set("manager_pipelines_enabled", "true")
+    summarizer, llm = _make_summarizer(
+        profile_repo,
+        manager_repo,
+        conn,
+        [_EVIDENCE_RESPONSE, _manager_response("student-1")],
+        config_repo=config_repo,
+    )
+
+    await summarizer.run_pipeline("student-1", "alice", "student", _MESSAGES)
+
+    assert await manager_repo.get_session_insight("student-1") is not None
+    assert [call["kwargs"]["label"] for call in llm.calls] == [
+        "learning_evidence_extraction:student",
+        "manager_analytics:student",
     ]
 
 

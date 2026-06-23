@@ -235,6 +235,59 @@ describe('SystemConfigView — user management table', () => {
   });
 });
 
+describe('SystemConfigView — manager insight pipelines toggle', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('renders the toggle unchecked when manager_pipelines_enabled is false', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/manager/config')
+        return makeResponse({ config: { ...CONFIG_RESPONSE.config, manager_pipelines_enabled: 'false' } });
+      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+      return makeResponse({});
+    });
+    await renderView();
+    const toggle = await screen.findByRole('checkbox', { name: /manager insight pipelines/i });
+    expect(toggle).not.toBeChecked();
+    // The raw key must not also be rendered as a generic number field.
+    expect(screen.queryByText(/^manager_pipelines_enabled$/i)).not.toBeInTheDocument();
+  });
+
+  it('renders the toggle checked when manager_pipelines_enabled is true', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/manager/config')
+        return makeResponse({ config: { ...CONFIG_RESPONSE.config, manager_pipelines_enabled: 'true' } });
+      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+      return makeResponse({});
+    });
+    await renderView();
+    const toggle = await screen.findByRole('checkbox', { name: /manager insight pipelines/i });
+    expect(toggle).toBeChecked();
+  });
+
+  it('saves manager_pipelines_enabled=true after enabling the toggle', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/manager/config')
+        return makeResponse({ config: { ...CONFIG_RESPONSE.config, manager_pipelines_enabled: 'false' } });
+      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+      return makeResponse({ config: { ...CONFIG_RESPONSE.config, manager_pipelines_enabled: 'true' } });
+    });
+    await renderView();
+    const toggle = await screen.findByRole('checkbox', { name: /manager insight pipelines/i });
+    await userEvent.click(toggle);
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+
+    const patchCall = mockFetch.mock.calls.find(
+      ([url, opts]: any[]) => url === '/manager/config' && opts?.method === 'PATCH'
+    );
+    expect(patchCall).toBeDefined();
+    const body = JSON.parse(patchCall![1].body as string);
+    expect(body.updates.manager_pipelines_enabled).toBe('true');
+  });
+});
+
 describe('SystemConfigView — mentor personality selector', () => {
   beforeEach(() => {
     mockFetch.mockReset();
