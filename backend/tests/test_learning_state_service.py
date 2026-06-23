@@ -97,6 +97,7 @@ def _learning_event(
         user_id=1,
         course_run_id=1,
         objective_id=10,
+        criterion_id=None,
         exercise_id=None,
         conv_id=f"mentor-{event_id}",
         session_id="s1",

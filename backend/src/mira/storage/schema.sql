@@ -257,6 +257,7 @@ CREATE TABLE IF NOT EXISTS learning_evidence_events (
     user_id INTEGER NOT NULL REFERENCES users(id),
     course_run_id INTEGER,
     objective_id INTEGER,
+    criterion_id INTEGER,
     exercise_id INTEGER,
     conv_id TEXT,
     session_id TEXT,
@@ -269,6 +270,7 @@ CREATE TABLE IF NOT EXISTS learning_evidence_events (
     created_at TEXT NOT NULL,
     FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
     FOREIGN KEY (objective_id) REFERENCES course_objectives(id),
+    FOREIGN KEY (criterion_id) REFERENCES objective_mastery_criteria(id),
     FOREIGN KEY (exercise_id) REFERENCES exercises(id)
 );
 
@@ -287,6 +289,66 @@ CREATE TABLE IF NOT EXISTS student_objective_states (
     FOREIGN KEY (objective_id) REFERENCES course_objectives(id),
     FOREIGN KEY (latest_evidence_event_id) REFERENCES learning_evidence_events(id)
 );
+
+-- Derived per-criterion mastery state (the rubric ledger). Mirrors
+-- student_objective_states one level finer: objective status is rolled up from
+-- these rows in LearningStateService. PK is (user, run, criterion); objective_id
+-- is denormalized for convenient grouping/joins.
+CREATE TABLE IF NOT EXISTS student_criterion_states (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    course_run_id INTEGER NOT NULL,
+    objective_id INTEGER NOT NULL,
+    criterion_id INTEGER NOT NULL,
+    current_status TEXT NOT NULL,
+    trend TEXT NOT NULL,
+    latest_evidence_event_id INTEGER,
+    mastered_at TEXT,
+    regressed_at TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, course_run_id, criterion_id),
+    FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
+    FOREIGN KEY (objective_id) REFERENCES course_objectives(id),
+    FOREIGN KEY (criterion_id) REFERENCES objective_mastery_criteria(id) ON DELETE CASCADE,
+    FOREIGN KEY (latest_evidence_event_id) REFERENCES learning_evidence_events(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_criterion_states_user_run
+    ON student_criterion_states(user_id, course_run_id);
+CREATE INDEX IF NOT EXISTS idx_criterion_states_objective
+    ON student_criterion_states(user_id, course_run_id, objective_id);
+
+-- First-class home for off-rubric learning signal: durable learner anchors
+-- (e.g. "knows Rust") and misconceptions/open threads that don't map onto a
+-- single objective criterion. Scope is nullable at every level: anchors usually
+-- sit at the course-run level (module/objective/criterion NULL); a misconception
+-- may tag an objective or criterion, or float free.
+CREATE TABLE IF NOT EXISTS student_learning_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    note_uid TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    course_run_id INTEGER,
+    module_id INTEGER,
+    objective_id INTEGER,
+    criterion_id INTEGER,
+    kind TEXT NOT NULL CHECK (kind IN ('anchor', 'misconception', 'open_thread')),
+    body TEXT NOT NULL,
+    evidence_excerpt TEXT,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'resolved')),
+    conv_id TEXT,
+    session_id TEXT,
+    source_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
+    FOREIGN KEY (module_id) REFERENCES course_modules(id),
+    FOREIGN KEY (objective_id) REFERENCES course_objectives(id),
+    FOREIGN KEY (criterion_id) REFERENCES objective_mastery_criteria(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_learning_notes_user
+    ON student_learning_notes(user_id, course_run_id);
+CREATE INDEX IF NOT EXISTS idx_learning_notes_kind
+    ON student_learning_notes(user_id, kind, status);
 
 -- Per-student opt-outs: a student dismisses an objective they don't want to
 -- review. Mirrors the manager-level course_objectives.practice_excluded flag but

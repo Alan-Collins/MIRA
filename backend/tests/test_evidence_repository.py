@@ -168,6 +168,171 @@ async def test_student_objective_state_upsert_and_read(
     assert state.mastered_at == "2026-05-10T12:00:00+00:00"
 
 
+async def test_append_event_stores_criterion_id(
+    evidence_repo: EvidenceRepository, course_repo: CourseRepository
+) -> None:
+    run = await course_repo.create_run(run_uid="run-crit", template_id=None, slug="crit", title="Crit")
+    objective = await course_repo.create_objective(
+        objective_uid="obj-crit",
+        course_run_id=run.id,
+        module_id=None,
+        slug="recursion",
+        label="Recursion",
+    )
+    criterion = await course_repo.create_criterion(
+        objective.id, position=0, label="Identifies the base case"
+    )
+
+    event = await evidence_repo.append_event(
+        event_uid="ev-crit",
+        user_id=1,
+        course_run_id=run.id,
+        objective_id=objective.id,
+        criterion_id=criterion.id,
+        exercise_id=None,
+        conv_id="conv-1",
+        session_id="session-1",
+        status="mastered",
+        evidence_kind="student_statement",
+        evidence_excerpt="The base case stops the recursion.",
+        interpretation="Named the base case.",
+        confidence="high",
+    )
+
+    assert event.criterion_id == criterion.id
+    fetched = await evidence_repo.get_event(event.id)
+    assert fetched is not None and fetched.criterion_id == criterion.id
+
+    # criterion_id is optional: objective-level (off-rubric) evidence omits it.
+    objective_level = await evidence_repo.append_event(
+        event_uid="ev-obj-level",
+        user_id=1,
+        course_run_id=run.id,
+        objective_id=objective.id,
+        exercise_id=None,
+        conv_id="conv-1",
+        session_id="session-1",
+        status="misconception",
+        evidence_kind="student_statement",
+        evidence_excerpt="Thinks recursion always loops forever.",
+        interpretation="Off-rubric misconception.",
+        confidence="medium",
+    )
+    assert objective_level.criterion_id is None
+
+
+async def test_criterion_state_upsert_and_read(
+    evidence_repo: EvidenceRepository, course_repo: CourseRepository
+) -> None:
+    run = await course_repo.create_run(run_uid="run-cs", template_id=None, slug="cs", title="CS")
+    objective = await course_repo.create_objective(
+        objective_uid="obj-cs",
+        course_run_id=run.id,
+        module_id=None,
+        slug="loops",
+        label="Loops",
+    )
+    crit_a = await course_repo.create_criterion(objective.id, position=0, label="A")
+    crit_b = await course_repo.create_criterion(objective.id, position=1, label="B")
+
+    await evidence_repo.upsert_criterion_state(
+        user_id=1,
+        course_run_id=run.id,
+        objective_id=objective.id,
+        criterion_id=crit_a.id,
+        current_status="partial",
+        trend="improving",
+        latest_evidence_event_id=None,
+    )
+    # Re-upsert promotes the same criterion (PK is user+run+criterion).
+    await evidence_repo.upsert_criterion_state(
+        user_id=1,
+        course_run_id=run.id,
+        objective_id=objective.id,
+        criterion_id=crit_a.id,
+        current_status="mastered",
+        trend="improving",
+        latest_evidence_event_id=None,
+        mastered_at="2026-05-10T12:00:00+00:00",
+    )
+    await evidence_repo.upsert_criterion_state(
+        user_id=1,
+        course_run_id=run.id,
+        objective_id=objective.id,
+        criterion_id=crit_b.id,
+        current_status="struggling",
+        trend="worsening",
+        latest_evidence_event_id=None,
+    )
+
+    state_a = await evidence_repo.get_criterion_state(
+        user_id=1, course_run_id=run.id, criterion_id=crit_a.id
+    )
+    assert state_a is not None
+    assert state_a.current_status == "mastered"
+    assert state_a.mastered_at == "2026-05-10T12:00:00+00:00"
+
+    states = await evidence_repo.list_criterion_states(user_id=1, course_run_id=run.id)
+    assert {s.criterion_id: s.current_status for s in states} == {
+        crit_a.id: "mastered",
+        crit_b.id: "struggling",
+    }
+
+    for_objective = await evidence_repo.list_criterion_states(
+        user_id=1, course_run_id=run.id, objective_id=objective.id
+    )
+    assert len(for_objective) == 2
+
+
+async def test_learning_notes_create_filter_and_resolve(
+    evidence_repo: EvidenceRepository, course_repo: CourseRepository
+) -> None:
+    run = await course_repo.create_run(run_uid="run-note", template_id=None, slug="note", title="Note")
+    objective = await course_repo.create_objective(
+        objective_uid="obj-note",
+        course_run_id=run.id,
+        module_id=None,
+        slug="dicts",
+        label="Dicts",
+    )
+
+    anchor = await evidence_repo.create_learning_note(
+        note_uid="note-anchor",
+        user_id=1,
+        course_run_id=run.id,
+        module_id=None,
+        objective_id=None,
+        criterion_id=None,
+        kind="anchor",
+        body="Knows Rust; respond well to ownership analogies.",
+        evidence_excerpt="I've used Rust borrow-checking before.",
+    )
+    assert anchor.kind == "anchor"
+    assert anchor.objective_id is None
+    assert anchor.status == "active"
+
+    await evidence_repo.create_learning_note(
+        note_uid="note-misc",
+        user_id=1,
+        course_run_id=run.id,
+        module_id=None,
+        objective_id=objective.id,
+        criterion_id=None,
+        kind="misconception",
+        body="Believes dict ordering is random.",
+    )
+
+    anchors = await evidence_repo.list_learning_notes(user_id=1, kind="anchor")
+    assert [n.note_uid for n in anchors] == ["note-anchor"]
+
+    active = await evidence_repo.list_learning_notes(user_id=1, status="active")
+    assert {n.note_uid for n in active} == {"note-anchor", "note-misc"}
+
+    await evidence_repo.update_learning_note_status("note-misc", status="resolved")
+    still_active = await evidence_repo.list_learning_notes(user_id=1, status="active")
+    assert [n.note_uid for n in still_active] == ["note-anchor"]
+
+
 async def test_hidden_test_run_persistence(
     evidence_repo: EvidenceRepository, sqlite_repo: SqliteRepository
 ) -> None:

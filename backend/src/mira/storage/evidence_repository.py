@@ -32,6 +32,7 @@ class LearningEvidenceEvent:
     user_id: str
     course_run_id: int | None
     objective_id: int | None
+    criterion_id: int | None
     exercise_id: int | None
     conv_id: str | None
     session_id: str | None
@@ -58,6 +59,40 @@ class StudentObjectiveState:
 
 
 @dataclass(frozen=True)
+class StudentCriterionState:
+    user_id: str
+    course_run_id: int
+    objective_id: int
+    criterion_id: int
+    current_status: str
+    trend: str
+    latest_evidence_event_id: int | None
+    mastered_at: str | None
+    regressed_at: str | None
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class StudentLearningNote:
+    id: int
+    note_uid: str
+    user_id: str
+    course_run_id: int | None
+    module_id: int | None
+    objective_id: int | None
+    criterion_id: int | None
+    kind: str
+    body: str
+    evidence_excerpt: str | None
+    status: str
+    conv_id: str | None
+    session_id: str | None
+    source_json: JsonValue
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
 class HiddenTestRun:
     id: int
     run_uid: str
@@ -74,13 +109,22 @@ class HiddenTestRun:
 
 
 _EVENT_COLS = (
-    "id, event_uid, user_id, course_run_id, objective_id, exercise_id, conv_id,"
-    " session_id, status, evidence_kind, evidence_excerpt, interpretation,"
+    "id, event_uid, user_id, course_run_id, objective_id, criterion_id, exercise_id,"
+    " conv_id, session_id, status, evidence_kind, evidence_excerpt, interpretation,"
     " confidence, source_json, created_at"
 )
 _STATE_COLS = (
     "user_id, course_run_id, objective_id, current_status, trend,"
     " latest_evidence_event_id, mastered_at, regressed_at, updated_at"
+)
+_CRITERION_STATE_COLS = (
+    "user_id, course_run_id, objective_id, criterion_id, current_status, trend,"
+    " latest_evidence_event_id, mastered_at, regressed_at, updated_at"
+)
+_NOTE_COLS = (
+    "id, note_uid, user_id, course_run_id, module_id, objective_id, criterion_id,"
+    " kind, body, evidence_excerpt, status, conv_id, session_id, source_json,"
+    " created_at, updated_at"
 )
 _HIDDEN_TEST_COLS = (
     "id, run_uid, conv_id, exercise_id, user_id, code_snapshot, test_code,"
@@ -95,21 +139,32 @@ def _row_to_event(row: tuple) -> LearningEvidenceEvent:
         user_id=row[2],
         course_run_id=row[3],
         objective_id=row[4],
-        exercise_id=row[5],
-        conv_id=row[6],
-        session_id=row[7],
-        status=row[8],
-        evidence_kind=row[9],
-        evidence_excerpt=row[10],
-        interpretation=row[11],
-        confidence=row[12],
-        source_json=_decode(row[13]),
-        created_at=row[14],
+        criterion_id=row[5],
+        exercise_id=row[6],
+        conv_id=row[7],
+        session_id=row[8],
+        status=row[9],
+        evidence_kind=row[10],
+        evidence_excerpt=row[11],
+        interpretation=row[12],
+        confidence=row[13],
+        source_json=_decode(row[14]),
+        created_at=row[15],
     )
 
 
 def _row_to_state(row: tuple) -> StudentObjectiveState:
     return StudentObjectiveState(*row)
+
+
+def _row_to_criterion_state(row: tuple) -> StudentCriterionState:
+    return StudentCriterionState(*row)
+
+
+def _row_to_note(row: tuple) -> StudentLearningNote:
+    values = list(row)
+    values[13] = _decode(values[13])
+    return StudentLearningNote(*values)
 
 
 def _row_to_hidden_test_run(row: tuple) -> HiddenTestRun:
@@ -135,19 +190,21 @@ class EvidenceRepository:
         evidence_excerpt: str,
         interpretation: str,
         confidence: str,
+        criterion_id: int | None = None,
         source_json: JsonValue | None = None,
     ) -> LearningEvidenceEvent:
         async with self._conn.execute(
             "INSERT INTO learning_evidence_events"
-            " (event_uid, user_id, course_run_id, objective_id, exercise_id, conv_id,"
-            " session_id, status, evidence_kind, evidence_excerpt, interpretation,"
+            " (event_uid, user_id, course_run_id, objective_id, criterion_id, exercise_id,"
+            " conv_id, session_id, status, evidence_kind, evidence_excerpt, interpretation,"
             " confidence, source_json, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 event_uid,
                 user_id,
                 course_run_id,
                 objective_id,
+                criterion_id,
                 exercise_id,
                 conv_id,
                 session_id,
@@ -315,6 +372,187 @@ class EvidenceRepository:
         ) as cur:
             rows = await cur.fetchall()
         return [_row_to_state(row) for row in rows]
+
+    async def upsert_criterion_state(
+        self,
+        *,
+        user_id: str,
+        course_run_id: int,
+        objective_id: int,
+        criterion_id: int,
+        current_status: str,
+        trend: str,
+        latest_evidence_event_id: int | None,
+        mastered_at: str | None = None,
+        regressed_at: str | None = None,
+    ) -> StudentCriterionState:
+        now = _now_iso()
+        await self._conn.execute(
+            "INSERT INTO student_criterion_states"
+            " (user_id, course_run_id, objective_id, criterion_id, current_status, trend,"
+            " latest_evidence_event_id, mastered_at, regressed_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(user_id, course_run_id, criterion_id) DO UPDATE SET"
+            " objective_id = excluded.objective_id,"
+            " current_status = excluded.current_status,"
+            " trend = excluded.trend,"
+            " latest_evidence_event_id = excluded.latest_evidence_event_id,"
+            " mastered_at = excluded.mastered_at,"
+            " regressed_at = excluded.regressed_at,"
+            " updated_at = excluded.updated_at",
+            (
+                user_id,
+                course_run_id,
+                objective_id,
+                criterion_id,
+                current_status,
+                trend,
+                latest_evidence_event_id,
+                mastered_at,
+                regressed_at,
+                now,
+            ),
+        )
+        await self._conn.commit()
+        result = await self.get_criterion_state(
+            user_id=user_id,
+            course_run_id=course_run_id,
+            criterion_id=criterion_id,
+        )
+        assert result is not None
+        return result
+
+    async def get_criterion_state(
+        self,
+        *,
+        user_id: str,
+        course_run_id: int,
+        criterion_id: int,
+    ) -> StudentCriterionState | None:
+        async with self._conn.execute(
+            f"SELECT {_CRITERION_STATE_COLS} FROM student_criterion_states"
+            " WHERE user_id = ? AND course_run_id = ? AND criterion_id = ?",
+            (user_id, course_run_id, criterion_id),
+        ) as cur:
+            row = await cur.fetchone()
+        return _row_to_criterion_state(row) if row is not None else None
+
+    async def list_criterion_states(
+        self,
+        *,
+        user_id: str,
+        course_run_id: int | None = None,
+        objective_id: int | None = None,
+    ) -> list[StudentCriterionState]:
+        clauses = ["user_id = ?"]
+        params: list[Any] = [user_id]
+        if course_run_id is not None:
+            clauses.append("course_run_id = ?")
+            params.append(course_run_id)
+        if objective_id is not None:
+            clauses.append("objective_id = ?")
+            params.append(objective_id)
+        async with self._conn.execute(
+            f"SELECT {_CRITERION_STATE_COLS} FROM student_criterion_states"
+            f" WHERE {' AND '.join(clauses)} ORDER BY course_run_id, objective_id, criterion_id",
+            tuple(params),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_criterion_state(row) for row in rows]
+
+    async def create_learning_note(
+        self,
+        *,
+        note_uid: str,
+        user_id: str,
+        kind: str,
+        body: str,
+        course_run_id: int | None = None,
+        module_id: int | None = None,
+        objective_id: int | None = None,
+        criterion_id: int | None = None,
+        evidence_excerpt: str | None = None,
+        status: str = "active",
+        conv_id: str | None = None,
+        session_id: str | None = None,
+        source_json: JsonValue | None = None,
+    ) -> StudentLearningNote:
+        now = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO student_learning_notes"
+            " (note_uid, user_id, course_run_id, module_id, objective_id, criterion_id,"
+            " kind, body, evidence_excerpt, status, conv_id, session_id, source_json,"
+            " created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                note_uid,
+                user_id,
+                course_run_id,
+                module_id,
+                objective_id,
+                criterion_id,
+                kind,
+                body,
+                evidence_excerpt,
+                status,
+                conv_id,
+                session_id,
+                _encode(source_json),
+                now,
+                now,
+            ),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_learning_note(row_id)
+        assert result is not None
+        return result
+
+    async def get_learning_note(self, note_id: int) -> StudentLearningNote | None:
+        async with self._conn.execute(
+            f"SELECT {_NOTE_COLS} FROM student_learning_notes WHERE id = ?",
+            (note_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return _row_to_note(row) if row is not None else None
+
+    async def list_learning_notes(
+        self,
+        *,
+        user_id: str,
+        course_run_id: int | None = None,
+        kind: str | None = None,
+        status: str | None = None,
+        objective_id: int | None = None,
+    ) -> list[StudentLearningNote]:
+        clauses = ["user_id = ?"]
+        params: list[Any] = [user_id]
+        if course_run_id is not None:
+            clauses.append("course_run_id = ?")
+            params.append(course_run_id)
+        if kind is not None:
+            clauses.append("kind = ?")
+            params.append(kind)
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        if objective_id is not None:
+            clauses.append("objective_id = ?")
+            params.append(objective_id)
+        async with self._conn.execute(
+            f"SELECT {_NOTE_COLS} FROM student_learning_notes"
+            f" WHERE {' AND '.join(clauses)} ORDER BY id",
+            tuple(params),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_note(row) for row in rows]
+
+    async def update_learning_note_status(self, note_uid: str, *, status: str) -> None:
+        await self._conn.execute(
+            "UPDATE student_learning_notes SET status = ?, updated_at = ? WHERE note_uid = ?",
+            (status, _now_iso(), note_uid),
+        )
+        await self._conn.commit()
 
     async def create_hidden_test_run(
         self,
