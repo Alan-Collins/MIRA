@@ -314,6 +314,9 @@ class ChatService:
         if kind == "broken_code" and not stored:
             spawn(self._send_auto_broken_code_greeting(conv_id))
 
+        if kind == "testout" and not stored:
+            spawn(self._send_auto_assessor_greeting(conv_id))
+
         if kind == "mentor_standalone" and not stored and user_id:
             has_history = await self._repo.has_any_mentor_messages(user_id)
             if not has_history:
@@ -1036,6 +1039,42 @@ class ChatService:
         await self._broadcast(
             conv_id,
             ServerChatMessage(conv_id=conv_id, sender="Debugging Coach", content=reply),
+        )
+
+    async def _send_auto_assessor_greeting(self, conv_id: str) -> None:
+        """Seed a hidden opening turn so the assessor introduces the test-out
+        before the student types, matching the other session kinds. The opening
+        message itself (its format/expectations) is driven by the persona's
+        "How to start" section."""
+        # Local import avoids a module-load cycle (handlers import ChatService
+        # only under TYPE_CHECKING).
+        from .handlers.assessor import _load_target_objective, _objective_block
+
+        greeting = "Hi."
+        if not await self._claim_auto_greeting(conv_id, greeting):
+            return
+        persona = self._personas.resolve(conv_id)
+        objective = await _load_target_objective(self, conv_id)
+        system = self._prompts.render(
+            persona.prompt_template,
+            objective_block=await _objective_block(self, objective),
+        )
+        try:
+            reply = await self._llm.complete(
+                system=system,
+                messages=[{"role": "user", "content": greeting}],
+                model=await self._model_for("mentor_model"),
+                cache=True,
+                user_id=self._session_uid(conv_id),
+                label="testout",
+            )
+        except MaxTokensExceededError:
+            logger.warning("assessor auto-greeting truncated for %s; skipping", conv_id)
+            return
+        await self._repo.append_message(conv_id, "assistant", reply)
+        await self._broadcast(
+            conv_id,
+            ServerChatMessage(conv_id=conv_id, sender="Assessor", content=reply),
         )
 
     async def _send_auto_mentor_greeting(self, conv_id: str) -> None:
