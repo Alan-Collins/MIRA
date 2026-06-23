@@ -35,6 +35,36 @@ function tzOffsetMinutes(timeZone: string, instant: Date): number {
   return Math.round((asUTC - instant.getTime()) / 60000);
 }
 
+/** Whole hours that `timeZone` is ahead of UTC at `instant` (rounded to nearest). */
+export function tzOffsetHours(timeZone: string, instant: Date = new Date()): number {
+  return Math.round(tzOffsetMinutes(timeZone, instant) / 60);
+}
+
+/** Short timezone abbreviation (e.g. "EST", "UTC") for display labels. */
+export function tzAbbrev(timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    timeZoneName: 'short',
+  }).formatToParts(new Date());
+  return parts.find((p) => p.type === 'timeZoneName')?.value ?? timeZone;
+}
+
+/**
+ * Relabel hour-of-day buckets (keyed 0–23 in UTC) to wall-clock hours in
+ * `timeZone`, re-sorted ascending. Used to render the manager "active users by
+ * hour" histogram in the course timezone. Sub-hour offsets are rounded to the
+ * nearest whole hour — adequate for an activity histogram.
+ */
+export function shiftHourBucketsToTimeZone<T extends { hour: number }>(
+  buckets: T[],
+  timeZone: string,
+): T[] {
+  const offset = tzOffsetHours(timeZone);
+  return buckets
+    .map((b) => ({ ...b, hour: (((b.hour + offset) % 24) + 24) % 24 }))
+    .sort((a, b) => a.hour - b.hour);
+}
+
 function offsetString(minutes: number): string {
   const sign = minutes >= 0 ? '+' : '-';
   const abs = Math.abs(minutes);

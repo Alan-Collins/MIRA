@@ -1,5 +1,28 @@
 # Progress
 
+## Connection UX + manager-stats timezone (2026-06-23) ✅
+
+Three UX changes:
+
+- **Retries bypass the rate limit.** `ClientChatMessage` gained an `is_retry` flag
+  (`ws/protocol.py` + `lib/protocol.ts`); `ws/routes.py` skips the inter-message rate limiter
+  when it is set, so a retry never bounces back as a no-Retry "too fast" notice. Resend-spam is
+  now gated client-side: `ChatPanel` disables the "Retry last message" button for 5s after a
+  press. All seven views' `handleRetry` send `is_retry: true`.
+- **Connection banner replaces the status dot.** Removed the `WsStatus` "connected" indicator
+  (it implied the AI API was being monitored, not just our WebSocket). New `ConnectionBanner`
+  renders from `TopBar` whenever `status !== 'connected'` ("Connecting…" on first connect,
+  "Connection lost. Reconnecting…" on a drop). `WsStatus.tsx`/`.test.tsx` deleted; topbar CSS
+  updated (`.leave-btn` right-aligned, `.connection-banner` styles).
+- **Manager statistics use the course timezone.** `ReportingView` fetches the current course
+  run's timezone and renders all session/last-active dates (`formatDate(iso, tz)`) and the
+  "Active Users by Hour" histogram in it (new `shiftHourBucketsToTimeZone`/`tzAbbrev` in
+  `lib/datetime.ts`); the chart title shows the course tz abbreviation instead of "(UTC)".
+  Defaults to UTC until the course loads.
+
+**Tests:** backend +1 (`test_ws_rate_limit.py` retry-bypass). Frontend +1 ChatPanel cooldown,
++3 ConnectionBanner, +2 datetime helpers, +1 ReportingView tz label. Suites: frontend 948 passed.
+
 ## Test-out feature fixes (2026-06-23) ✅
 
 Six fixes from manual testing of the student "test out" flow (assessor persona).

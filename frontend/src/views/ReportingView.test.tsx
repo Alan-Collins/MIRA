@@ -648,4 +648,36 @@ describe('ReportingView', () => {
     expect(within(section).getByText('alice')).toBeInTheDocument();
     expect(within(section).getByText('bob')).toBeInTheDocument();
   });
+
+  it('labels the hourly-active chart with the course timezone, not UTC', async () => {
+    // Override the default mock so /courses yields a run with a fixed UTC+5 zone
+    // and the hourly endpoint returns some activity (the section is hidden when empty).
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/courses') {
+        return makeResponse([
+          { slug: 's1', published: true, starts_at: '2024-01-01T00:00:00Z', timezone: 'Etc/GMT-5' },
+        ]);
+      }
+      if (url === '/manager/stats/hourly-active') {
+        return makeResponse([{ hour: 0, unique_users: 4 }]);
+      }
+      if (url === '/manager/stats/summary') return makeResponse(SUMMARY_RESPONSE);
+      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+      if (url === '/exercises/custom-report') return makeResponse([]);
+      if (url === '/manager/analytics/overview') return makeResponse(OVERVIEW_RESPONSE);
+      if (url === '/manager/analytics/concerns') return makeResponse(CONCERNS_RESPONSE);
+      if (url === '/manager/stats/spend-breakdown') return makeResponse(SPEND_BREAKDOWN_RESPONSE);
+      if (typeof url === 'string' && url.startsWith('/manager/stats/spend-trend')) {
+        return makeResponse(SPEND_TREND_RESPONSE);
+      }
+      if (typeof url === 'string' && url.startsWith('/courses/s1/modules')) return makeResponse([]);
+      return makeResponse({});
+    });
+
+    await renderView();
+
+    const heading = await screen.findByText(/Active Users by Hour \(GMT\+5\)/);
+    expect(heading).toBeInTheDocument();
+    expect(screen.queryByText(/Active Users by Hour \(UTC\)/)).not.toBeInTheDocument();
+  });
 });

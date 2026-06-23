@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { formatDateTime, isoToLocalInput, localInputToIso } from './datetime';
+import {
+  formatDateTime,
+  isoToLocalInput,
+  localInputToIso,
+  shiftHourBucketsToTimeZone,
+  tzAbbrev,
+} from './datetime';
 
 describe('localInputToIso', () => {
   it('attaches the daylight-time offset for a summer date in a DST zone', () => {
@@ -72,5 +78,38 @@ describe('formatDateTime', () => {
   it('returns null for empty input', () => {
     expect(formatDateTime(null, 'America/New_York')).toBeNull();
     expect(formatDateTime('', 'America/New_York')).toBeNull();
+  });
+});
+
+describe('tzAbbrev', () => {
+  it('returns UTC for the UTC zone', () => {
+    expect(tzAbbrev('UTC')).toBe('UTC');
+  });
+
+  it('returns a non-empty abbreviation for a named zone', () => {
+    expect(tzAbbrev('America/New_York')).toMatch(/\S/);
+  });
+});
+
+describe('shiftHourBucketsToTimeZone', () => {
+  it('is identity for UTC', () => {
+    const buckets = [
+      { hour: 0, unique_users: 1 },
+      { hour: 5, unique_users: 3 },
+    ];
+    expect(shiftHourBucketsToTimeZone(buckets, 'UTC')).toEqual(buckets);
+  });
+
+  it('rotates UTC buckets into a whole-hour-offset zone and re-sorts', () => {
+    // Etc/GMT-5 is a fixed UTC+5 zone (the Etc sign is inverted).
+    const buckets = [
+      { hour: 0, unique_users: 1 },
+      { hour: 22, unique_users: 2 },
+    ];
+    const shifted = shiftHourBucketsToTimeZone(buckets, 'Etc/GMT-5');
+    expect(shifted).toEqual([
+      { hour: 3, unique_users: 2 }, // 22 + 5 = 27 → 3
+      { hour: 5, unique_users: 1 }, // 0 + 5 = 5
+    ]);
   });
 });

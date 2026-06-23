@@ -36,8 +36,36 @@ import {
   renderEvidenceAnchor,
   textValue,
 } from './reporting/shared';
+import { shiftHourBucketsToTimeZone, tzAbbrev } from '../lib/datetime';
 
-type CourseRunSummary = { slug: string; published: boolean; starts_at: string | null };
+type CourseRunSummary = {
+  slug: string;
+  published: boolean;
+  starts_at: string | null;
+  timezone?: string | null;
+};
+
+// Timezone used for every date/time on this page until the course run's own
+// timezone loads. UTC keeps the initial render unambiguous.
+const DEFAULT_STATS_TZ = 'UTC';
+
+// Pick the manager's current course run the same way fetchModules does (most
+// recently started published run, falling back to any run) and return its
+// timezone. Defaults to UTC when no course exists or the request fails.
+async function fetchCourseTimeZone(): Promise<string> {
+  try {
+    const resp = await fetch('/courses', { headers: authHeaders() });
+    if (!resp.ok) return DEFAULT_STATS_TZ;
+    const runs: CourseRunSummary[] = await resp.json();
+    if (!Array.isArray(runs) || runs.length === 0) return DEFAULT_STATS_TZ;
+    const published = runs.filter((r) => r.published);
+    const pool = published.length > 0 ? published : runs;
+    const run = [...pool].sort((a, b) => (b.starts_at ?? '').localeCompare(a.starts_at ?? ''))[0];
+    return run.timezone || DEFAULT_STATS_TZ;
+  } catch {
+    return DEFAULT_STATS_TZ;
+  }
+}
 
 // Fetch the module list for the manager's current course run (the most recently started
 // published run, falling back to any run). Returns [] when no course/modules exist.
@@ -78,6 +106,7 @@ export function ReportingView() {
   const [customExercises, setCustomExercises] = useState<CustomExerciseItem[]>([]);
   const [selectedExercise, setSelectedExercise] = useState<CustomExerciseItem | null>(null);
   const [hourlyActive, setHourlyActive] = useState<HourlyStat[]>([]);
+  const [courseTimeZone, setCourseTimeZone] = useState<string>(DEFAULT_STATS_TZ);
   const [selectedAnalyticsExerciseId, setSelectedAnalyticsExerciseId] = useState<number | null>(null);
   const [selectedAnalyticsExercise, setSelectedAnalyticsExercise] =
     useState<ExerciseDetailResponse | null>(null);
@@ -112,8 +141,9 @@ export function ReportingView() {
       fetch('/manager/analytics/concerns', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/manager/stats/spend-breakdown', { headers: authHeaders() }).then((r) => r.json()),
       fetchModules(),
+      fetchCourseTimeZone(),
     ])
-      .then(([summary, usersData, customData, hourlyData, concernsData, breakdownData, moduleData]) => {
+      .then(([summary, usersData, customData, hourlyData, concernsData, breakdownData, moduleData, timeZone]) => {
         setByKind(summary.by_kind ?? []);
         setByUser(summary.by_user ?? []);
         setManagerActivities(summary.manager_activities ?? null);
@@ -123,6 +153,7 @@ export function ReportingView() {
         setConcerns(Array.isArray(concernsData.items) ? concernsData.items : []);
         setSpendBreakdown(breakdownData ?? null);
         setModules(moduleData);
+        setCourseTimeZone(timeZone);
         // Default to the currently active module if there is one; otherwise show all.
         setSelectedModuleId(activeModuleId(moduleData) ?? 'all');
         setLoading(false);
@@ -584,8 +615,10 @@ function usernameFor(userId: string): string {
 
         {hourlyActive.some((item) => item.unique_users > 0) && (
           <section className="reporting-section">
-            <h2 className="reporting-section-title">Active Users by Hour (UTC)</h2>
-            <HourlyActiveBar data={hourlyActive} />
+            <h2 className="reporting-section-title">
+              Active Users by Hour ({tzAbbrev(courseTimeZone)})
+            </h2>
+            <HourlyActiveBar data={shiftHourBucketsToTimeZone(hourlyActive, courseTimeZone)} />
           </section>
         )}
 
@@ -664,7 +697,7 @@ function usernameFor(userId: string): string {
                       )
                     }
                   >
-                    <td>{formatDate(row.created_at)}</td>
+                    <td>{formatDate(row.created_at, courseTimeZone)}</td>
                     <td>{row.kind === 'ta_office_hours' ? 'TA Office Hours' : 'Pair Coding'}</td>
                     <td>{row.mode ?? '—'}</td>
                     <td>{row.user_id}</td>
@@ -773,7 +806,7 @@ function usernameFor(userId: string): string {
                     <td>{usernameFor(row.user_id)}</td>
                     <td>{row.total_sessions}</td>
                     <td>{row.total_messages}</td>
-                    <td>{formatDate(row.last_active)}</td>
+                    <td>{formatDate(row.last_active, courseTimeZone)}</td>
                     <td>{row.input_tokens.toLocaleString()}</td>
                     <td>{row.output_tokens.toLocaleString()}</td>
                     <td>{row.cache_read_tokens.toLocaleString()}</td>
@@ -997,7 +1030,7 @@ function usernameFor(userId: string): string {
                                   <tr key={item.conv_id}>
                                     <td>{item.conv_id}</td>
                                     <td>{item.kind}</td>
-                                    <td>{formatDate(item.created_at)}</td>
+                                    <td>{formatDate(item.created_at, courseTimeZone)}</td>
                                     <td>{item.message_count}</td>
                                   </tr>
                                 ))}
