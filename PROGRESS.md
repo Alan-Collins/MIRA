@@ -1,5 +1,30 @@
 # Progress
 
+## Test-out feature fixes (2026-06-23) ✅
+
+Six fixes from manual testing of the student "test out" flow (assessor persona).
+
+- **Prompt** (`assessor_persona.md` + `handlers/assessor.py`): reworded the assessment-format
+  "How to start" section (defensive code bullet, typo) and removed the `{student_name_block}` so
+  the assessor neither has the name injected nor asks for it.
+- **Objective-state refresh** (`tools/assessor.py`): `submit_for_assessment` already wrote a
+  `partial` evidence event on a non-pass but never recomputed `student_objective_states`; now calls
+  `LearningStateService.derive_for_student` so partial credit surfaces in My Skills/mentor. Mastery
+  is objective-level only — there is no per-criterion tracking, and fully-mastered objectives are
+  already blocked from test-out (`_TEST_OUT_BLOCKED_STATES`).
+- **Opening turn** (`chat_service.py`): added a `testout` auto-greeting (hidden "Hi.") so the
+  assessor opens the conversation like other session kinds.
+- **Mobile toggle** (`AssessorView.tsx`): ported the `useIsPhone` + `PanelToggle` Chat/Code/Terminal
+  pattern (reusing `panel-toggle.css`) so a coding test-out is usable on phones.
+- **Assessing indicator**: new `assessment_status` (running/done) WS message emitted around grading
+  (in a `finally`, so it always clears); `AssessorView` shows an "Assessing your responses…"
+  indicator while running.
+
+**Tests:** backend +8 (`test_assessor_prompt.py`, `test_assessor_tool.py`,
+`test_chat_service_assessor_greeting.py`); frontend +5 (AssessorView phone layout + indicator).
+Full suites: backend 1374 passed / 27 skipped; frontend 944 passed (1 pre-existing flaky
+MentorStandalone test passes in isolation). Note: prompt-template edits need a backend restart.
+
 ## Manager "Test exercise" sessions (2026-06-23) ✅
 
 Managers can now test an exercise from the config form without publishing it to students.
