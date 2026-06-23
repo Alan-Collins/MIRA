@@ -16,6 +16,7 @@ from ...storage.course_repository import CourseObjective
 from ...storage.evidence_repository import EvidenceRepository
 
 if TYPE_CHECKING:
+    from ...learning.state_service import LearningStateService
     from ...summarization.summarizer import Summarizer
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,7 @@ class AssessorToolExecutor:
         summarizer: "Summarizer | None",
         conv_repo: ConversationRepository,
         evidence_repo: EvidenceRepository | None,
+        state_service: "LearningStateService | None" = None,
     ) -> None:
         self._conv_id = conv_id
         self._user_id = user_id
@@ -54,6 +56,7 @@ class AssessorToolExecutor:
         self._summarizer = summarizer
         self._repo = conv_repo
         self._evidence_repo = evidence_repo
+        self._state_service = state_service
 
     async def execute(self, tool_name: str, tool_input: dict) -> str:
         if tool_name != "submit_for_assessment":
@@ -76,6 +79,16 @@ class AssessorToolExecutor:
             if messages:
                 await self._repo.set_last_summarized_message_id(
                     self._conv_id, max(m.id for m in messages)
+                )
+            # Refresh the student's derived objective state so the just-written
+            # evidence (e.g. a `partial` on a non-pass — the criteria they did
+            # demonstrate) surfaces in My Skills and the mentor view. The
+            # pipeline only appends immutable events; nothing else recomputes
+            # `student_objective_states` for a test-out otherwise.
+            if self._state_service is not None and self._user_id is not None:
+                await self._state_service.derive_for_student(
+                    user_id=str(self._user_id),
+                    course_run_id=self._objective.course_run_id,
                 )
             events = await self._evidence_repo.list_events(conv_id=self._conv_id)
             target = [e for e in events if e.objective_id == self._objective.id]
