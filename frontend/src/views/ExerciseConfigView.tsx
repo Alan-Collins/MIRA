@@ -956,7 +956,10 @@ export function ExerciseConfigView() {
                 <>
                   {activeTab !== 'broken_code' && (
                     <label>
-                      Completion criteria
+                      <span className="label-header">
+                        Task framing for the persona
+                        <HelpIcon text="Optional framing of the task for the AI persona during the session — what 'done' looks like for this exercise. This does NOT affect mastery scoring: mastery is always judged against the objective's mastery criteria. Leave blank to let the description and exercise kind frame the task." />
+                      </span>
                       <textarea value={metaForm.completion_criteria} onChange={(e) => setMetaForm((f) => ({ ...f, completion_criteria: e.target.value }))} />
                     </label>
                   )}
@@ -1068,7 +1071,7 @@ export function ExerciseConfigView() {
                   >Add Topic</button>
                 </div>
                 <label>
-                  <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the AI student persona — tone, patience level, pitfalls to watch for, scope guardrails. Do NOT put completion or success criteria here; use Completion criteria and Approved objectives for those." /></span>
+                  <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the AI student persona — tone, patience level, pitfalls to watch for, scope guardrails. Do NOT put completion or success criteria here; use Task framing for the persona and Approved objectives for those." /></span>
                   <textarea value={taForm.manager_prompt} onChange={(e) => setTaForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
                 <label className="checkbox-label">
@@ -1161,7 +1164,7 @@ export function ExerciseConfigView() {
                   </>
                 ) : (
                 <label>
-                  <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the AI pair coder — what to watch for in the student's approach, when to prompt vs. wait, how to handle specific errors, disallowed shortcuts. Do NOT put completion or success criteria here; use Completion criteria and Approved objectives for those." /></span>
+                  <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the AI pair coder — what to watch for in the student's approach, when to prompt vs. wait, how to handle specific errors, disallowed shortcuts. Do NOT put completion or success criteria here; use Task framing for the persona and Approved objectives for those." /></span>
                   <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
                 )}
