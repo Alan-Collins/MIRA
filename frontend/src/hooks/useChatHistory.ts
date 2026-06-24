@@ -35,6 +35,9 @@ export function useChatHistory(opts: UseChatHistoryOptions) {
   }, []);
 
   const appendPeer = useCallback((senderName: string, text: string, ts?: string | null) => {
+    // A tool-using persona can emit a chat_message with no preamble text
+    // alongside its tool call; an empty bubble shouldn't be rendered.
+    if (!text.trim()) return;
     setEntries((prev) => [
       ...prev,
       { kind: 'chat', id: nextId(), role: 'peer', senderName, text, ts: ts || new Date().toISOString() },

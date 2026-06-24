@@ -91,6 +91,18 @@ describe('appendPeer', () => {
       expect(isNaN(new Date(entry.ts).getTime())).toBe(false);
     }
   });
+
+  it('ignores an empty message (e.g. a tool call with no preamble text)', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendPeer('TA', ''));
+    expect(result.current.entries).toHaveLength(0);
+  });
+
+  it('ignores a whitespace-only message', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
+    act(() => result.current.appendPeer('TA', '   \n  '));
+    expect(result.current.entries).toHaveLength(0);
+  });
 });
 
 describe('appendSystem', () => {
