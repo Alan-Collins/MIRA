@@ -306,6 +306,11 @@ class ExtractedObjectiveEvidence(BaseModel):
     evidence_excerpt: str = Field(min_length=1)
     interpretation: str = Field(min_length=1)
     confidence: Literal["low", "medium", "high"]
+    # True when the student's demonstration was scaffolded by the mentor's
+    # explanation in the same exchange (mentor-standalone sessions only). Guided
+    # mastery is capped at `partial` until unassisted reinforcement, mirroring the
+    # popup-assisted gate. Ignored for non-mentor session kinds.
+    guided: bool = False
 
 
 class ExtractedMisconception(BaseModel):
@@ -621,6 +626,19 @@ class Summarizer:
         is_popup = persona_name == "mentor"
         criterion_cache: dict[str, object] = {}
 
+        def _assistance_context(guided: bool) -> dict:
+            """The assistance tag that caps mastery at `partial` for assisted evidence.
+
+            Popup-mentor evidence is always assisted. For a standalone mentor session
+            it is per-item: the extractor flags `guided` when the demonstration was
+            scaffolded by the mentor in the same exchange.
+            """
+            if is_popup:
+                return {"assistance_context": "mentor_popup"}
+            if guided and session_kind == "mentor_standalone":
+                return {"assistance_context": "mentor_standalone"}
+            return {}
+
         async def _resolve_criterion_id(uid: str | None, objective) -> int | None:
             """Resolve an extracted criterion_uid to its id, scoped to its objective.
 
@@ -665,7 +683,7 @@ class Summarizer:
                         "criterion_uid": item.criterion_uid,
                         "session_kind": session_kind,
                         "exercise_outcome": extracted.exercise_outcome.model_dump(),
-                        **({"assistance_context": "mentor_popup"} if is_popup else {}),
+                        **_assistance_context(item.guided),
                         **({"assessment_mode": "test_out"} if is_testout else {}),
                     },
                 )

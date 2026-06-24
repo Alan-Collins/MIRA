@@ -66,18 +66,22 @@ def _infer_trend(previous: str, current: str) -> str:
     return "stable"
 
 
-def _is_popup_assisted(event: LearningEvidenceEvent) -> bool:
-    """True iff this event was emitted from a popup mentor session.
+_ASSISTED_CONTEXTS = {"mentor_popup", "mentor_standalone"}
 
-    Popup-derived mastery cannot drive `current_status` to `mastered`
-    on its own - the student demonstrated the concept with assistance,
-    so we keep them at `partial` until an unassisted mastery event
-    reinforces it. See `.scratch/in_progress/pedagogical_model.md`.
+
+def _is_popup_assisted(event: LearningEvidenceEvent) -> bool:
+    """True iff this event reflects mentor-assisted (scaffolded) demonstration.
+
+    Assisted mastery cannot drive `current_status` to `mastered` on its own — the
+    student demonstrated the concept with help (a popup mentor mid-session, or a
+    guided exchange in a standalone mentor chat), so we keep them at `partial` until
+    an unassisted mastery event reinforces it. See
+    `.scratch/in_progress/pedagogical_model.md`.
     """
     source = event.source_json or {}
     if not isinstance(source, dict):
         return False
-    return source.get("assistance_context") == "mentor_popup"
+    return source.get("assistance_context") in _ASSISTED_CONTEXTS
 
 
 class LearningStateService:

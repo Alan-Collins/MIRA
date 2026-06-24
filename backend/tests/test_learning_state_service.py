@@ -290,6 +290,57 @@ async def test_popup_assisted_mastered_promotes_from_not_observed_to_partial(
     assert derived.trend == "improving"
 
 
+async def test_guided_mentor_standalone_mastered_caps_at_partial(
+    service: LearningStateService,
+) -> None:
+    """A guided mentor-standalone session is assisted, so mastery caps at partial."""
+    events = [
+        _learning_event(
+            event_id=1,
+            status="mastered",
+            source_json={"assistance_context": "mentor_standalone"},
+        ),
+    ]
+
+    derived = service.derive_objective(
+        user_id=1,
+        course_run_id=1,
+        objective_id=10,
+        events=events,
+    )
+
+    assert derived.current_status == "partial"
+
+
+async def test_unassisted_mastered_after_mentor_standalone_promotes(
+    service: LearningStateService,
+) -> None:
+    """Later unassisted mastery reinforces a guided mentor-standalone demonstration."""
+    events = [
+        _learning_event(
+            event_id=1,
+            status="mastered",
+            source_json={"assistance_context": "mentor_standalone"},
+            created_at="2026-01-01T00:00:00",
+        ),
+        _learning_event(
+            event_id=2,
+            status="mastered",
+            source_json={},
+            created_at="2026-01-02T00:00:00",
+        ),
+    ]
+
+    derived = service.derive_objective(
+        user_id=1,
+        course_run_id=1,
+        objective_id=10,
+        events=events,
+    )
+
+    assert derived.current_status == "mastered"
+
+
 @pytest.mark.parametrize("source_json", [None, "legacy-source"])
 async def test_legacy_non_dict_source_json_mastery_is_unassisted(
     service: LearningStateService,
