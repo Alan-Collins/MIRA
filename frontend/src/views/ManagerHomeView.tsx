@@ -74,6 +74,15 @@ export function ManagerHomeView() {
           <div
             className="card card--active"
             role="button"
+            onClick={() => navigate('exercise-history')}
+          >
+            <h3>Exercise History</h3>
+            <p>Browse a selected student's completed exercise sessions.</p>
+          </div>
+
+          <div
+            className="card card--active"
+            role="button"
             onClick={() => navigate('issue-reports')}
           >
             <h3>Issue Reports</h3>

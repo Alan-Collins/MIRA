@@ -113,6 +113,32 @@ async def list_conversations(
     ]
 
 
+class StarRequest(BaseModel):
+    starred: bool
+
+
+class StarResponse(BaseModel):
+    conv_id: str
+    starred: bool
+
+
+@router.put("/{conv_id}/starred", response_model=StarResponse)
+async def set_conversation_starred(
+    conv_id: str,
+    body: StarRequest,
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> StarResponse:
+    repo = request.app.state.conv_repo
+    try:
+        found = await repo.set_session_starred(conv_id, current_user.id, body.starred)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Not the owner of this conversation")
+    if not found:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return StarResponse(conv_id=conv_id, starred=body.starred)
+
+
 @router.delete("/{conv_id}", status_code=204)
 async def delete_conversation(
     conv_id: str,

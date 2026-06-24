@@ -315,4 +315,47 @@ describe('EvidenceModal', () => {
       }),
     );
   });
+
+  it('source="self" reads the student\'s own-session endpoint', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(payload) });
+
+    render(
+      <EvidenceModal
+        convId="conv-1"
+        userId="alice"
+        initialTab="transcript"
+        source="self"
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringContaining('/me/conversations/conv-1/evidence'),
+        expect.anything(),
+      ),
+    );
+    // Manager analytics endpoints are never touched in self mode.
+    expect(mockFetch).not.toHaveBeenCalledWith(
+      expect.stringContaining('/manager/analytics/evidence'),
+      expect.anything(),
+    );
+  });
+
+  it('source="self" hides the hidden-tests tab for pair sessions', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(pairPayload) });
+
+    render(
+      <EvidenceModal
+        convId="pair-1"
+        userId="alice"
+        initialTab="transcript"
+        source="self"
+        onClose={vi.fn()}
+      />,
+    );
+
+    await screen.findByText('I am stuck on loop tracing');
+    expect(screen.queryByRole('tab', { name: 'Hidden Tests' })).not.toBeInTheDocument();
+  });
 });

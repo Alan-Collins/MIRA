@@ -63,6 +63,26 @@ interface EvidenceModalProps {
   initialTab: EvidenceTab;
   quote?: string;
   onClose: () => void;
+  // 'manager' (default) reads the manager analytics endpoints; 'self' reads the
+  // student's own-session endpoints so a student can review their own transcript.
+  source?: 'manager' | 'self';
+}
+
+function evidenceUrls(convId: string, source: 'manager' | 'self') {
+  const id = encodeURIComponent(convId);
+  if (source === 'self') {
+    return {
+      evidence: `${API_BASE}/me/conversations/${id}/evidence`,
+      runCode: `${API_BASE}/me/conversations/${id}/run-code`,
+      hiddenRuns: null as string | null,
+    };
+  }
+  const base = `${API_BASE}/manager/analytics/evidence/${id}`;
+  return {
+    evidence: base,
+    runCode: `${base}/run-code`,
+    hiddenRuns: `${base}/hidden-test-runs` as string | null,
+  };
 }
 
 type EvidenceModalTab = EvidenceTab | 'hidden-tests';
@@ -175,7 +195,8 @@ function EvidenceChatTranscript({
   );
 }
 
-export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: EvidenceModalProps) {
+export function EvidenceModal({ convId, userId, initialTab, quote, onClose, source = 'manager' }: EvidenceModalProps) {
+  const urls = useMemo(() => evidenceUrls(convId, source), [convId, source]);
   const [activeTab, setActiveTab] = useState<EvidenceModalTab>(initialTab);
   const [payload, setPayload] = useState<EvidencePayload | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -206,7 +227,7 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
     setHiddenRuns(null);
     setHiddenRunsError(null);
 
-    fetch(`${API_BASE}/manager/analytics/evidence/${encodeURIComponent(convId)}`, {
+    fetch(urls.evidence, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
       .then(async (resp) => {
@@ -228,17 +249,22 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
     return () => {
       cancelled = true;
     };
-  }, [convId]);
+  }, [convId, urls.evidence]);
 
   useEffect(() => {
-    if (activeTab !== 'hidden-tests' || payload?.session_kind !== 'pair_coder' || hiddenRuns !== null) {
+    if (
+      activeTab !== 'hidden-tests'
+      || payload?.session_kind !== 'pair_coder'
+      || hiddenRuns !== null
+      || urls.hiddenRuns === null
+    ) {
       return;
     }
     let cancelled = false;
     const token = getToken();
     setHiddenRunsError(null);
 
-    fetch(`${API_BASE}/manager/analytics/evidence/${encodeURIComponent(convId)}/hidden-test-runs`, {
+    fetch(urls.hiddenRuns, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
       .then(async (resp) => {
@@ -259,7 +285,7 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
     return () => {
       cancelled = true;
     };
-  }, [activeTab, convId, hiddenRuns, payload?.session_kind]);
+  }, [activeTab, hiddenRuns, payload?.session_kind, urls.hiddenRuns]);
 
   const entries = useMemo(
     () => entriesFromTranscript(payload?.transcript_messages ?? [], payload?.session_kind ?? ''),
@@ -287,10 +313,10 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
     setSelectedMsgTs(ts);
   }, [codeHistory]);
   const tabs = useMemo<EvidenceModalTab[]>(
-    () => (payload?.session_kind === 'pair_coder'
+    () => (payload?.session_kind === 'pair_coder' && urls.hiddenRuns !== null
       ? ['transcript', 'summary', 'hidden-tests']
       : ['transcript', 'summary']),
-    [payload?.session_kind],
+    [payload?.session_kind, urls.hiddenRuns],
   );
 
   const handleHistoryBack = () => setCodeIndex((prev) => Math.max(0, prev - 1));
@@ -303,7 +329,7 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose }: Ev
     setRunError(null);
     try {
       const resp = await fetch(
-        `${API_BASE}/manager/analytics/evidence/${encodeURIComponent(convId)}/run-code`,
+        urls.runCode,
         {
           method: 'POST',
           headers: {

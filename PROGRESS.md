@@ -1,5 +1,32 @@
 # Progress
 
+## Exercise History view (student + manager) ✅
+
+A chronological view of a student's completed (pipeline-processed) exercise sessions,
+grouped into collapsible per-calendar-day sections (newest first). Plan:
+`~/.claude/plans/help-me-plan-a-cosmic-shell.md`.
+
+- ✅ **Backend — star storage**: new `sessions.starred` column (`schema.sql` + guarded
+  `ALTER TABLE` in `run_migrations`). Per-session, owned by the student.
+- ✅ **Backend — repo**: `list_exercise_history(user_id)` (pipeline-processed, non-test,
+  non-mentor-popup; **includes archived** so discarded restarts stay findable; newest first;
+  joins `exercises` for titles) + `set_session_starred` (owner-checked) in `sqlite.py`;
+  `ExerciseHistoryEntry` dataclass in `storage/base.py`.
+- ✅ **Backend — routes** (`conversations/history_routes.py`, mounted in `server.py`):
+  `GET /me/exercise-history` (with `starred`), `GET /manager/students/{id}/exercise-history`
+  (omits `starred`), `GET /me/conversations/{id}/evidence` + `POST .../run-code` (self-scoped,
+  owner-checked, reuse the manager analytics service). Star toggle `PUT
+  /conversations/{id}/starred` added to the conversations router.
+- ✅ **Frontend**: `ExerciseHistoryView` (role-branching) — student mode stars + "show only
+  starred"; manager mode searchable student combobox, no stars. Row click opens `EvidenceModal`
+  (generalised with a `source: 'manager' | 'self'` prop). `lib/historyGrouping.ts` day-bucketing
+  helper; `styles/exercise-history.css`; entry-point cards in both home views; `'exercise-history'`
+  route added.
+
+**Tests:** backend `tests/test_exercise_history.py` (19) + full suite green; frontend
+`ExerciseHistoryView.test.tsx` (6), `historyGrouping.test.ts` (2), `EvidenceModal.test.tsx`
+(+2 self-source) — full frontend suite 963 passed. **Manual UI:** not run this session.
+
 ## Criterion-grained learning profile — surfacing (frontend session) ✅
 
 Surfacing the criterion grain (backend Phases 1–5 already landed). Plan:

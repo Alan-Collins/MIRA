@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- test_seq is the N in "test_session_N" (per exercise; NULL for non-test).
     is_test_run INTEGER NOT NULL DEFAULT 0,
     test_seq INTEGER,
+    -- Student-set "star" on their own session, surfaced in the Exercise History
+    -- view. Per-session (not per-exercise); only the owning student toggles it.
+    starred INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (parent_conv_id) REFERENCES sessions(conv_id)
 );
 

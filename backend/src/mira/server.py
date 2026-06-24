@@ -24,6 +24,7 @@ from .auth.routes import router as auth_router
 from .auth.user_routes import router as user_router
 from .config import get_settings
 from .conversations.routes import router as conversations_router
+from .conversations.history_routes import router as exercise_history_router
 from .course.routes import router as course_router
 from .course.routes import template_router as course_template_router
 from .course.material_indexing_service import MaterialIndexingService
@@ -303,6 +304,7 @@ def create_app() -> FastAPI:
     app.include_router(course_template_router)
     app.include_router(course_router)
     app.include_router(conversations_router)
+    app.include_router(exercise_history_router)
     app.include_router(export_router)
     app.include_router(ws_router)
     app.include_router(manager_config_router)

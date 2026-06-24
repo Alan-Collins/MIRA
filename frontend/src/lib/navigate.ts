@@ -14,6 +14,7 @@ export type AppRoute =
   | 'settings'
   | 'mentor-standalone'
   | 'objectives'
+  | 'exercise-history'
   | 'testout'
   | 'help'
   | 'instructor-assistant'

@@ -41,6 +41,21 @@ class ConversationMeta:
     last_message_at: str | None
 
 
+@dataclass(frozen=True)
+class ExerciseHistoryEntry:
+    """One completed (pipeline-processed) session in a student's history."""
+
+    conv_id: str
+    kind: str
+    title: str | None  # display title: conversation_title or exercise_title
+    exercise_id: int | None
+    exercise_title: str | None
+    created_at: str
+    last_message_at: str | None
+    starred: bool
+    archived: bool
+
+
 class ConversationRepository(Protocol):
     async def ensure_session(
         self,
@@ -82,6 +97,8 @@ class ConversationRepository(Protocol):
     async def archive_session(self, conv_id: str, reason: str) -> None: ...
     async def get_active_sessions_for_exercise(self, exercise_id: int) -> list[Session]: ...
     async def list_conversations(self, kind: str, user_id: str) -> list[ConversationMeta]: ...
+    async def list_exercise_history(self, user_id: str) -> list[ExerciseHistoryEntry]: ...
+    async def set_session_starred(self, conv_id: str, user_id: str, starred: bool) -> bool: ...
     async def set_conversation_title(self, conv_id: str, title: str) -> None: ...
     async def update_conversation_title(self, conv_id: str, title: str, user_id: str) -> bool: ...
     async def get_code_snapshot_for_exercise(self, user_id: str, exercise_id: int) -> tuple[str, str] | None: ...

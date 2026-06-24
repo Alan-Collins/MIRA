@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import aiosqlite
 
-from .base import ConversationMeta, Message, Session
+from .base import ConversationMeta, ExerciseHistoryEntry, Message, Session
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +101,11 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
         await conn.commit()
     if session_cols and "test_seq" not in session_cols:
         await conn.execute("ALTER TABLE sessions ADD COLUMN test_seq INTEGER")
+        await conn.commit()
+    if session_cols and "starred" not in session_cols:
+        await conn.execute(
+            "ALTER TABLE sessions ADD COLUMN starred INTEGER NOT NULL DEFAULT 0"
+        )
         await conn.commit()
 
     async with conn.execute("PRAGMA table_info(users)") as cur:
@@ -774,6 +779,61 @@ class SqliteRepository:
             )
             for r in rows
         ]
+
+    async def list_exercise_history(self, user_id: str) -> list[ExerciseHistoryEntry]:
+        """Pipeline-processed sessions for a user, newest first.
+
+        Includes archived (e.g. discarded restart) sessions so a student can
+        still find them; excludes manager test runs, mentor popups, and
+        sessions the summariser hasn't processed yet.
+        """
+        async with self._conn.execute(
+            """
+            SELECT s.conv_id, s.kind, s.conversation_title, s.exercise_id,
+                   e.title AS exercise_title, s.created_at,
+                   MAX(m.ts) AS last_message_at, s.starred, s.archived
+            FROM sessions s
+            LEFT JOIN messages m ON m.conv_id = s.conv_id
+            LEFT JOIN exercises e ON e.id = s.exercise_id
+            WHERE s.user_id = ?
+              AND (s.is_test_run = 0 OR s.is_test_run IS NULL)
+              AND s.pipeline_status IS NULL
+              AND s.last_summarized_message_id > 0
+              AND s.kind != 'mentor'
+            GROUP BY s.conv_id
+            ORDER BY s.created_at DESC
+            """,
+            (user_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            ExerciseHistoryEntry(
+                conv_id=r[0],
+                kind=r[1],
+                title=r[2] or r[4],
+                exercise_id=r[3],
+                exercise_title=r[4],
+                created_at=r[5],
+                last_message_at=r[6],
+                starred=bool(r[7]),
+                archived=bool(r[8]),
+            )
+            for r in rows
+        ]
+
+    async def set_session_starred(self, conv_id: str, user_id: str, starred: bool) -> bool:
+        """Set/clear a session's star. False if missing, PermissionError if not owner."""
+        session = await self.get_session(conv_id)
+        if session is None:
+            return False
+        if session.user_id != user_id:
+            raise PermissionError(f"user {user_id!r} does not own conversation {conv_id!r}")
+        await self._conn.execute(
+            "UPDATE sessions SET starred = ? WHERE conv_id = ?",
+            (1 if starred else 0, conv_id),
+        )
+        await self._conn.commit()
+        return True
 
     async def get_exercise_counts(self, user_id: str) -> dict[str, int]:
         async with self._conn.execute(

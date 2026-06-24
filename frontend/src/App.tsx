@@ -8,6 +8,7 @@ import { MainView } from './views/MainView';
 import { MentorView } from './views/MentorView';
 import { MentorStandaloneView } from './views/MentorStandaloneView';
 import { ObjectivesView } from './views/ObjectivesView';
+import { ExerciseHistoryView } from './views/ExerciseHistoryView';
 import { AssessorView } from './views/AssessorView';
 import { InstructorAssistantView } from './views/InstructorAssistantView';
 import { ExerciseConfigView } from './views/ExerciseConfigView';
@@ -131,6 +132,7 @@ export default function App() {
       return <MentorStandaloneView initialConvId={s?.convId} />;
     }
     case 'objectives': return <ObjectivesView />;
+    case 'exercise-history': return <ExerciseHistoryView />;
     case 'testout': {
       const s = routeState as { convId?: string; objectiveLabel?: string; language?: string | null } | undefined;
       return <AssessorView convId={s?.convId} objectiveLabel={s?.objectiveLabel} language={s?.language ?? null} />;
