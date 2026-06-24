@@ -10,6 +10,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
+from mira.learning.testout_rubric import build_testout_rubric
 from mira.llm.anthropic_client import AnthropicClient
 from mira.personas.prompt_loader import PromptLoader
 from mira.storage.base import Message
@@ -965,15 +966,52 @@ class Summarizer:
                 if exercise.module_id is None or material.module_id == exercise.module_id
             ]
         all_objectives = {**primary, **secondary}
+        # Test-out scores only what still blocks the objective's mastery: unmastered
+        # criteria (each with its criterion_uid so the extractor can score per
+        # criterion) plus active linked misconceptions. Already-mastered criteria are
+        # omitted; their prior events still carry the roll-up to `mastered`.
         testout_criteria: list[dict] = []
-        if testout_objective is not None and self._course_repo is not None:
+        testout_misconceptions: list[dict] = []
+        if (
+            testout_objective is not None
+            and self._course_repo is not None
+            and self._evidence_repo is not None
+        ):
+            rubric = await build_testout_rubric(
+                user_id=user_id,
+                objective=testout_objective,
+                course_repo=self._course_repo,
+                evidence_repo=self._evidence_repo,
+            )
             testout_criteria = [
-                {"label": c.label, "description": c.description}
-                for c in await self._course_repo.list_criteria_for_objective(
-                    testout_objective.id
-                )
-                if c.visible_to_persona
+                {"criterion_uid": c.criterion_uid, "label": c.label, "description": c.description}
+                for c in rubric.criteria
             ]
+            testout_misconceptions = [
+                {"note_uid": n.note_uid, "body": n.body} for n in rubric.misconceptions
+            ]
+            if rubric.fell_back:
+                # A non-mastered objective should always expose a blocking criterion or
+                # misconception; an empty rubric is a data-integrity bug. Surface it.
+                logger.error(
+                    "Test-out rubric for objective %s (conv %s, user %s) had no unmastered "
+                    "criteria or linked misconceptions; fell back to the full visible rubric.",
+                    testout_objective.slug, conv_id, user_id,
+                )
+                if self._manager_analytics_repo is not None:
+                    await self._manager_analytics_repo.record_concern(
+                        user_id=str(user_id),
+                        category="data_integrity",
+                        topic=f"testout:{testout_objective.slug}",
+                        description=(
+                            f"Test-out for objective '{testout_objective.slug}' by user {user_id} "
+                            "had no unmastered criteria or linked misconceptions to assess — rubric "
+                            "assembly fell back to the full criteria list. A non-mastered objective "
+                            "should always expose a blocking criterion or misconception; investigate "
+                            "the objective's criteria and the student's criterion states."
+                        ),
+                        conv_id=conv_id,
+                    )
         # Per-exercise criterion selection ({slug: [criterion_uid]}). When an
         # exercise targets a subset of an objective's criteria, only those are fed
         # to the extractor; an empty/absent selection means the whole rubric.
@@ -1014,6 +1052,7 @@ class Summarizer:
             "secondary_objectives": [_obj_ctx(o) for o in secondary.values()],
             "objectives": [_obj_ctx(o) for o in all_objectives.values()],
             "testout_criteria": testout_criteria,
+            "testout_misconceptions": testout_misconceptions,
             "completion_criteria": exercise.completion_criteria if exercise is not None else None,
             "code_snapshot": {
                 "language": snapshot[0],

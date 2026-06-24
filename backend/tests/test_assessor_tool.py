@@ -141,6 +141,81 @@ async def test_pass_records_mastered_state(repo: SqliteRepository) -> None:
     assert state.current_status == "mastered"
 
 
+def _per_criterion_evidence(items: list[tuple[str, str, str]]) -> str:
+    """items: (criterion_uid, status, confidence) per criterion."""
+    entries = ",".join(
+        '{"objective_slug":"files-io","criterion_uid":"' + uid + '","status":"' + status + '",'
+        '"evidence_kind":"student_statement","evidence_excerpt":"…",'
+        '"interpretation":"Per-criterion verdict.","confidence":"' + conf + '"}'
+        for uid, status, conf in items
+    )
+    return (
+        '{"exercise_outcome":{"status":"not_applicable","rationale":"test-out"},'
+        '"objective_evidence":[' + entries + '],'
+        '"freeform_observations":[],"anchors":[],"open_threads":[]}'
+    )
+
+
+async def test_pass_flips_objective_when_remaining_criteria_mastered(
+    repo: SqliteRepository,
+) -> None:
+    course_repo, run, objective = await _seed_testout(repo)
+    conn = repo._conn
+    evidence_repo = EvidenceRepository(conn)
+    crit_a = await course_repo.create_criterion(objective.id, position=0, label="Open files")
+    crit_b = await course_repo.create_criterion(objective.id, position=1, label="Close files")
+    # A was mastered in a prior session: a real event in the log (the roll-up
+    # re-derives from events, so prior mastery must be seeded as an event).
+    await evidence_repo.append_event(
+        event_uid="ev-prior-a", user_id="1", course_run_id=run.id,
+        objective_id=objective.id, criterion_id=crit_a.id, exercise_id=None,
+        conv_id="exercise-earlier", session_id=None, status="mastered",
+        evidence_kind="student_statement", evidence_excerpt="…",
+        interpretation="Mastered opening files earlier.", confidence="high",
+        source_json={},
+    )
+    broadcasts: list = []
+    executor = _executor(
+        repo, course_repo, objective,
+        _per_criterion_evidence([(crit_b.criterion_uid, "mastered", "high")]),
+        broadcasts,
+    )
+
+    result = json.loads(await executor.execute("submit_for_assessment", {}))
+
+    assert result["verdict"] == "passed"
+    state = await EvidenceRepository(conn).get_objective_state(
+        user_id="1", course_run_id=run.id, objective_id=objective.id
+    )
+    assert state is not None and state.current_status == "mastered"
+
+
+async def test_partial_sweep_does_not_pass(repo: SqliteRepository) -> None:
+    course_repo, run, objective = await _seed_testout(repo)
+    conn = repo._conn
+    crit_a = await course_repo.create_criterion(objective.id, position=0, label="Open files")
+    crit_b = await course_repo.create_criterion(objective.id, position=1, label="Close files")
+    # Both criteria unmastered; the student masters only A this session.
+    broadcasts: list = []
+    executor = _executor(
+        repo, course_repo, objective,
+        _per_criterion_evidence(
+            [(crit_a.criterion_uid, "mastered", "high"),
+             (crit_b.criterion_uid, "struggling", "high")]
+        ),
+        broadcasts,
+    )
+
+    result = json.loads(await executor.execute("submit_for_assessment", {}))
+
+    # One mastered criterion among unmastered ones must NOT pass the objective.
+    assert result["verdict"] == "not_passed"
+    state = await EvidenceRepository(conn).get_objective_state(
+        user_id="1", course_run_id=run.id, objective_id=objective.id
+    )
+    assert state is not None and state.current_status != "mastered"
+
+
 async def test_assessment_status_done_emitted_on_failure(repo: SqliteRepository) -> None:
     course_repo, _run, objective = await _seed_testout(repo)
     broadcasts: list = []

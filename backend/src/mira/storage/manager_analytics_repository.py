@@ -437,6 +437,41 @@ class ManagerAnalyticsRepository:
         assert concern_id is not None
         return concern_id
 
+    async def record_concern(
+        self,
+        *,
+        user_id: str,
+        category: str,
+        description: str,
+        conv_id: str,
+        severity: str = "high",
+        topic: str | None = None,
+    ) -> int:
+        """Insert (or refresh) one manager concern outside the analytics LLM path.
+
+        Used for system-detected data-integrity issues (e.g. a test-out whose rubric
+        assembly hit an impossible empty state). Deduplicated by
+        ``(user_id, category, topic)`` so repeated detections refresh the existing
+        concern instead of piling up."""
+        now = _now_iso()
+        existing = await self._find_matching_concern(
+            user_id=user_id, category=category, topic=topic
+        )
+        if existing is None:
+            concern_id = await self._insert_concern(
+                user_id=user_id, category=category, topic=topic, status="active",
+                severity=severity, description=description, conv_id=conv_id, now=now,
+            )
+        else:
+            concern_id = existing.id
+            await self._conn.execute(
+                "UPDATE manager_concerns SET status = 'active', severity = ?,"
+                " description = ?, latest_conv_id = ?, updated_at = ? WHERE id = ?",
+                (severity, description, conv_id, now, concern_id),
+            )
+        await self._conn.commit()
+        return concern_id
+
     async def list_concerns(
         self, status: str = "active", *, include_reviewed: bool = False
     ) -> list[ManagerConcern]:

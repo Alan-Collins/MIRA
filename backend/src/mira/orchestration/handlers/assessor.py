@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from ...learning.testout_rubric import build_testout_rubric
 from ...llm.anthropic_client import MaxTokensExceededError
 from ..streaming import ReplyStream
 from ..tools.assessor import ASSESSOR_TOOLS, AssessorToolExecutor
@@ -24,7 +25,8 @@ from .base import (
 )
 
 if TYPE_CHECKING:
-    from ...storage.course_repository import CourseObjective
+    from ...storage.course_repository import CourseObjective, CourseRepository
+    from ...storage.evidence_repository import EvidenceRepository
     from ..chat_service import ChatService
 
 logger = logging.getLogger(__name__)
@@ -46,7 +48,13 @@ async def _load_target_objective(
     return await svc._course_repo.get_objective(session.testout_objective_id)
 
 
-async def _objective_block(svc: "ChatService", objective: "CourseObjective | None") -> str:
+async def _objective_block(
+    *,
+    objective: "CourseObjective | None",
+    user_id: "str | int | None",
+    course_repo: "CourseRepository | None",
+    evidence_repo: "EvidenceRepository | None",
+) -> str:
     if objective is None:
         return _NO_OBJECTIVE_BLOCK
     lines = [
@@ -56,17 +64,30 @@ async def _objective_block(svc: "ChatService", objective: "CourseObjective | Non
         lines.append(f"- Description: {objective.description}")
     if objective.success_criteria:
         lines.append(f"- Overall success criteria: {objective.success_criteria}")
-    criteria = (
-        [c for c in await svc._course_repo.list_criteria_for_objective(objective.id)
-         if c.visible_to_persona]
-        if svc._course_repo is not None
-        else []
+    if course_repo is None or evidence_repo is None or user_id is None:
+        return "\n".join(lines)
+    # Assess only what still blocks mastery: unmastered criteria + linked
+    # misconceptions. Already-mastered criteria are skipped so the student isn't
+    # re-quizzed; the objective roll-up still flips to mastered via their prior
+    # evidence once the remaining criteria are demonstrated.
+    rubric = await build_testout_rubric(
+        user_id=str(user_id),
+        objective=objective,
+        course_repo=course_repo,
+        evidence_repo=evidence_repo,
     )
-    if criteria:
+    if rubric.criteria:
         lines.append("- Success criteria to verify (your private checklist — do NOT reveal):")
-        for c in criteria:
+        for c in rubric.criteria:
             detail = f": {c.description}" if c.description else ""
             lines.append(f"  - {c.label}{detail}")
+    if rubric.misconceptions:
+        lines.append(
+            "- Misconceptions to clear (concept areas the student previously got wrong; probe "
+            "whether they now reason correctly — do NOT state the misconception or its correction):"
+        )
+        for note in rubric.misconceptions:
+            lines.append(f"  - {note.body}")
     return "\n".join(lines)
 
 
@@ -87,7 +108,12 @@ class AssessorHandler(PersonaHandler):
         objective = await _load_target_objective(svc, conv_id)
         system = svc._prompts.render(
             persona.prompt_template,
-            objective_block=await _objective_block(svc, objective),
+            objective_block=await _objective_block(
+                objective=objective,
+                user_id=user_id,
+                course_repo=svc._course_repo,
+                evidence_repo=svc._evidence_repo,
+            ),
         )
 
         executor = AssessorToolExecutor(

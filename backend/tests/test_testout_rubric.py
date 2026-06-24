@@ -1,0 +1,103 @@
+"""The test-out rubric assembles only the items that currently block an objective's
+mastery: unmastered visible criteria plus active misconceptions linked to the
+objective. When nothing blocks mastery it falls back to the full visible rubric and
+flags the bug."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import aiosqlite
+import pytest
+
+from mira.learning.testout_rubric import build_testout_rubric
+from mira.storage.course_repository import CourseRepository
+from mira.storage.evidence_repository import EvidenceRepository
+from mira.storage.sqlite import SCHEMA_PATH
+
+USER = "1"
+
+
+@pytest.fixture
+async def conn(tmp_path: Path):
+    async with aiosqlite.connect(tmp_path / "test.sqlite") as db:
+        await db.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        yield db
+
+
+async def _seed_objective(conn):
+    course_repo = CourseRepository(conn)
+    run = await course_repo.create_run(
+        run_uid="run-r", template_id=None, slug="r-run", title="R Run"
+    )
+    objective = await course_repo.create_objective(
+        objective_uid="obj-x", course_run_id=run.id, module_id=None,
+        slug="lists", label="Lists",
+    )
+    return course_repo, run.id, objective
+
+
+async def test_rubric_excludes_mastered_and_includes_misconception(conn) -> None:
+    course_repo, run_id, objective = await _seed_objective(conn)
+    evidence_repo = EvidenceRepository(conn)
+    a = await course_repo.create_criterion(objective.id, position=0, label="A")
+    b = await course_repo.create_criterion(objective.id, position=1, label="B")
+    c = await course_repo.create_criterion(objective.id, position=2, label="C")
+    # A is already mastered; B/C are not.
+    await evidence_repo.upsert_criterion_state(
+        user_id=USER, course_run_id=run_id, objective_id=objective.id,
+        criterion_id=a.id, current_status="mastered", trend="stable",
+        latest_evidence_event_id=None,
+    )
+    await evidence_repo.create_learning_note(
+        note_uid="note-1", user_id=USER, kind="misconception",
+        body="Thinks lists are immutable.", course_run_id=run_id,
+        objective_id=objective.id,
+    )
+
+    rubric = await build_testout_rubric(
+        user_id=USER, objective=objective,
+        course_repo=course_repo, evidence_repo=evidence_repo,
+    )
+
+    assert [crit.label for crit in rubric.criteria] == ["B", "C"]
+    assert [n.body for n in rubric.misconceptions] == ["Thinks lists are immutable."]
+    assert rubric.fell_back is False
+    assert b.id and c.id  # sanity
+
+
+async def test_rubric_excludes_hidden_criteria(conn) -> None:
+    course_repo, run_id, objective = await _seed_objective(conn)
+    evidence_repo = EvidenceRepository(conn)
+    await course_repo.create_criterion(objective.id, position=0, label="Visible")
+    await course_repo.create_criterion(
+        objective.id, position=1, label="Hidden", visible_to_persona=False
+    )
+
+    rubric = await build_testout_rubric(
+        user_id=USER, objective=objective,
+        course_repo=course_repo, evidence_repo=evidence_repo,
+    )
+
+    assert [crit.label for crit in rubric.criteria] == ["Visible"]
+    assert rubric.fell_back is False
+
+
+async def test_rubric_falls_back_when_nothing_blocks_mastery(conn) -> None:
+    course_repo, run_id, objective = await _seed_objective(conn)
+    evidence_repo = EvidenceRepository(conn)
+    a = await course_repo.create_criterion(objective.id, position=0, label="A")
+    await evidence_repo.upsert_criterion_state(
+        user_id=USER, course_run_id=run_id, objective_id=objective.id,
+        criterion_id=a.id, current_status="mastered", trend="stable",
+        latest_evidence_event_id=None,
+    )
+
+    rubric = await build_testout_rubric(
+        user_id=USER, objective=objective,
+        course_repo=course_repo, evidence_repo=evidence_repo,
+    )
+
+    assert [crit.label for crit in rubric.criteria] == ["A"]
+    assert rubric.misconceptions == []
+    assert rubric.fell_back is True

@@ -3258,3 +3258,43 @@ step that already exists.
 **Tests:** `cd backend && uv run pytest` → 981 passed (was 979; +2 new tests, 1 replaced).
 **Tests:** `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test` → 660 passed (no changes).
 **Manual UI:** not run in this session.
+
+## Test-out: assess only unmastered items; flip objective to mastered via roll-up ✅
+
+**Problem.** A test-out re-quizzed the student on *every* visible criterion (even mastered
+ones), and the extractor scored one holistic verdict (`criterion_uid: null`). Because the
+objective roll-up only returns `mastered` when *every* criterion is mastered, a holistic
+test-out pass could never mark a modern (criteria-bearing) objective `mastered` — it rolled
+up to `partial`.
+
+**Done.**
+- New `learning/testout_rubric.py::build_testout_rubric` — returns the items that still block
+  mastery: unmastered visible criteria + active misconception notes linked to the objective.
+  Falls back to the full visible rubric (and flags a bug) only when an objective *has* criteria
+  but nothing blocks; a legacy no-criteria objective is not flagged.
+- Live assessor `_objective_block` (handlers/assessor.py) now renders only the unmastered
+  criteria + a "misconceptions to clear" section; threaded `user_id`/`course_repo`/`evidence_repo`
+  through `dispatch` and the auto-greeting path in `chat_service.py`.
+- Summarizer `_build_learning_evidence_context` feeds the extractor `testout_criteria` (now with
+  `criterion_uid`) + `testout_misconceptions`, and on the bug-fallback logs an error and raises a
+  `data_integrity` manager concern (new `ManagerAnalyticsRepository.record_concern`, deduped by
+  user/category/topic).
+- `extract_testout_evidence.md` rewritten to score **per criterion** (one entry per
+  `criterion_uid`); legacy no-criteria objectives still emit a single holistic entry.
+  `assessor_persona.md` updated to probe misconceptions without revealing/correcting them.
+- Verdict (`tools/assessor.py`) now reads the rolled-up objective state (`get_objective_state`)
+  instead of `any(mastered)`, so a partial criterion sweep does not pass.
+- Objective approval (`course/routes.py::approve_objective_candidate`) rejects a candidate with
+  zero valid mastery criteria (422). *(Manual two-step create path enforcement deferred to the
+  broader mandatory-criteria work, which needs frontend coordination.)*
+
+**Misconception scope (deferred, documented).** This task surfaces linked misconceptions for the
+assessor to probe but does **not** resolve them or flip mastery via them — the misconception
+data-model redesign is a separate session. Findings + the canonical unfinished case (all criteria
+mastered + one linked misconception → resolution should flip to mastered) are written up in
+`.scratch/misconceptions_handling.md`.
+
+**Tests.** New: `test_testout_rubric.py`, `test_assessor_objective_block.py`; extended
+`test_assessor_tool.py` (per-criterion flip + partial-sweep-not-pass), `test_course_routes.py`
+(zero-criteria approval now 422). `cd backend && uv run pytest` → 1424 passed, 27 skipped.
+Prompt edits require a backend restart to take effect.

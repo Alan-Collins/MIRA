@@ -108,8 +108,26 @@ class AssessorToolExecutor:
                 )
             events = await self._evidence_repo.list_events(conv_id=self._conv_id)
             target = [e for e in events if e.objective_id == self._objective.id]
-            passed = any(e.status == "mastered" for e in target)
             latest = target[-1] if target else None
+            # Pass iff the objective ROLLS UP to mastered after this session — i.e.
+            # every criterion (those proven earlier plus those proven now) is
+            # mastered. A single mastered criterion among still-unmastered ones is
+            # not a pass, so we read the derived objective state rather than any
+            # individual event's status.
+            objective_state = (
+                await self._evidence_repo.get_objective_state(
+                    user_id=str(self._user_id),
+                    course_run_id=self._objective.course_run_id,
+                    objective_id=self._objective.id,
+                )
+                if self._user_id is not None
+                and self._objective.course_run_id is not None
+                else None
+            )
+            passed = (
+                objective_state is not None
+                and objective_state.current_status == "mastered"
+            )
             return json.dumps(
                 {
                     "objective": self._objective.slug,

@@ -1185,7 +1185,7 @@ def test_approve_candidate_writes_criterion_rows(client: TestClient) -> None:
     assert payload[1]["description"] is None
 
 
-def test_approve_candidate_with_no_criteria_succeeds(client: TestClient) -> None:
+def test_approve_candidate_with_no_criteria_is_rejected(client: TestClient) -> None:
     headers = _manager_headers(client)
     course, _module, candidate = _seed_candidate_with_criteria(client, headers, [])
 
@@ -1194,19 +1194,18 @@ def test_approve_candidate_with_no_criteria_succeeds(client: TestClient) -> None
         headers=headers,
     )
 
-    assert approved.status_code == 200
-    approved_id = approved.json()["approved_objective_id"]
-    rows = client.get(
-        f"/courses/{course['slug']}/objectives/{approved_id}/criteria",
-        headers=headers,
-    )
-    assert rows.status_code == 200
-    assert rows.json() == []
+    # An objective with no mastery criteria has no rubric to assess; reject it.
+    assert approved.status_code == 422
+    assert "criteri" in approved.json()["detail"].lower()
+    # The candidate stays pending so the manager can add criteria and retry.
+    assert candidate["status"] == "pending"
 
 
 def test_approve_candidate_duplicate_slug_returns_409_with_guidance(client: TestClient) -> None:
     headers = _manager_headers(client)
-    course, module, candidate = _seed_candidate_with_criteria(client, headers, [])
+    course, module, candidate = _seed_candidate_with_criteria(
+        client, headers, [{"label": "Some criterion", "description": None}]
+    )
     # An approved objective already occupies the candidate's slug.
     _create_objective(client, headers, course, module_id=module["id"], slug=candidate["slug"])
 

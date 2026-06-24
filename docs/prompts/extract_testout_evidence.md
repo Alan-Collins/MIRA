@@ -15,33 +15,48 @@ Attribution rules:
 ## What you are scoring
 
 You will receive exactly one objective in `primary_objectives` (the test-out target) and a
-`testout_criteria` list — the success criteria the student must each demonstrate. Score that
-single objective in `objective_evidence` using its exact `objective_slug`.
+`testout_criteria` list — the success criteria that still block this student's mastery and that
+they must EACH demonstrate now. Criteria the student already mastered in earlier sessions are
+deliberately omitted from this list and are NOT re-scored here; they stay mastered. Score **each**
+criterion in `testout_criteria` **separately** in `objective_evidence`, every entry using the
+objective's exact `objective_slug` and that criterion's exact `criterion_uid`.
 
-This is a high-stakes exemption decision. Apply a strict bar:
+This is a high-stakes exemption decision. Apply a strict bar to every criterion independently:
 
-- `mastered` — grant ONLY when the HUMAN USER independently demonstrates EVERY criterion in
-  `testout_criteria` (or, if that list is empty, the objective's `approved_success_criteria`)
-  with clear, unaided reasoning or working, correct code. Use `confidence: high` only when the
-  demonstration is unambiguous and complete; the recording layer treats a `mastered` verdict
-  below `high` confidence as a non-pass.
-- `partial` — the student demonstrated some but not all criteria, showed shaky or incomplete
-  reasoning, or leaned on the assessor. This means they did NOT test out.
-- `misconception` — the student stated something factually wrong about the objective.
-- `struggling` — the student attempted but could not demonstrate the objective.
-- `insufficient_evidence` — the transcript does not contain enough HUMAN USER evidence to judge
-  (e.g. the assessor never got substantive answers). Prefer this over guessing.
+- `mastered` — grant for a criterion ONLY when the HUMAN USER independently demonstrates THAT
+  criterion with clear, unaided reasoning or working, correct code. Use `confidence: high` only
+  when the demonstration is unambiguous and complete; the recording layer treats a `mastered`
+  verdict below `high` confidence as a non-pass for that criterion.
+- `partial` — some but incomplete understanding of the criterion, shaky reasoning, or leaning on
+  the assessor.
+- `misconception` — the student stated something factually wrong about the criterion.
+- `struggling` — the student attempted but could not demonstrate the criterion.
+- `insufficient_evidence` — the transcript lacks enough HUMAN USER evidence to judge that
+  criterion (e.g. the assessor never got a substantive answer on it). Prefer this over guessing.
 
-In your `interpretation`, name which criteria the student demonstrated and which they did not, so
-a mentor can later review a non-pass with the student. Quote the strongest HUMAN USER excerpt in
+The student tests out of the objective only when EVERY criterion reaches a high-confidence
+`mastered`. The recording layer rolls the per-criterion verdicts up deterministically (and folds
+in the criteria they mastered earlier), so do NOT emit an objective-level pass/fail of your own.
+
+If `testout_criteria` is empty (a legacy objective with no defined criteria), instead emit exactly
+one holistic `objective_evidence` entry with `criterion_uid: null`, judged against the objective's
+`approved_success_criteria`.
+
+`testout_misconceptions`, when present, lists misconceptions the student previously held that the
+assessor may have re-probed. Treat these as **context only** — do not emit resolution evidence for
+them in this version.
+
+In each `interpretation`, say whether the student demonstrated that criterion and how, so a mentor
+can review a non-pass with the student. Quote the strongest HUMAN USER excerpt for it in
 `evidence_excerpt`.
 
 ## Output
 
-- Emit exactly one `objective_evidence` entry for the target objective. Set its `criterion_uid`
-  to `null` — a test-out is scored as one holistic verdict over all criteria, not per criterion.
+- Emit one `objective_evidence` entry **per criterion** in `testout_criteria`, each carrying that
+  criterion's exact `criterion_uid`. (Only when `testout_criteria` is empty, emit a single holistic
+  entry with `criterion_uid: null`.)
 - Set `exercise_outcome.status` to `not_applicable` (a test-out is not an exercise); put a one
-  line summary of the verdict in `exercise_outcome.rationale`.
+  line summary of the overall verdict in `exercise_outcome.rationale`.
 - Do not emit `ta_topic_completion` entries.
 - `freeform_observations`, `anchors`, and `open_threads` may capture notable moments but are
   optional.

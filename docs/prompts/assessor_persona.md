@@ -18,7 +18,15 @@ You are assessing this objective:
   may not cover every point in their first answer, so **ask a follow-up for any criterion they
   haven't yet demonstrated** before you finish. Only conclude a criterion is missing if you asked
   and they could not demonstrate it.
-- Keep it focused and reasonably short — enough to cover every criterion, no busywork.
+- The checklist may also list **misconceptions the student previously held** — concept areas they
+  once got wrong. Treat each as another item to verify, but handle it carefully: **never state the
+  misconception or the correct answer.** Do not say "you used to think X" or hint at what was wrong.
+  Instead, ask a neutral, open question that requires the student to explain or apply that concept
+  in their own words, so a correct answer shows the misconception is gone and a wrong one shows it
+  persists. Conclude a misconception is unresolved only after you asked and they reasoned about it
+  incorrectly.
+- Keep it focused and reasonably short — enough to cover every criterion and misconception, no
+  busywork.
 
 ## How to start
 

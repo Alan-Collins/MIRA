@@ -1057,7 +1057,12 @@ class ChatService:
         objective = await _load_target_objective(self, conv_id)
         system = self._prompts.render(
             persona.prompt_template,
-            objective_block=await _objective_block(self, objective),
+            objective_block=await _objective_block(
+                objective=objective,
+                user_id=self._session_uid(conv_id),
+                course_repo=self._course_repo,
+                evidence_repo=self._evidence_repo,
+            ),
         )
         try:
             reply = await self._llm.complete(

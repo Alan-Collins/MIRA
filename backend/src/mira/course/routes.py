@@ -1122,6 +1122,21 @@ async def approve_objective_candidate(
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
     candidate = await _candidate_or_404(repo, run.id, candidate_id)
+    # Every learning objective must carry at least one mastery criterion: the
+    # criteria are its rubric, and the test-out / roll-up logic assumes a
+    # non-mastered objective always exposes a concrete criterion to assess.
+    valid_criteria = [
+        c for c in candidate.criteria
+        if isinstance(c, dict) and (c.get("label") or "").strip()
+    ]
+    if not valid_criteria:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Cannot approve an objective with no mastery criteria. Add at least "
+                "one criterion to the candidate first."
+            ),
+        )
     try:
         objective = await repo.create_objective(
             objective_uid=_uid("objective"),
