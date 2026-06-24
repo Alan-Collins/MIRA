@@ -783,9 +783,15 @@ class SqliteRepository:
     async def list_exercise_history(self, user_id: str) -> list[ExerciseHistoryEntry]:
         """Pipeline-processed sessions for a user, newest first.
 
-        Includes archived (e.g. discarded restart) sessions so a student can
-        still find them; excludes manager test runs, mentor popups, and
-        sessions the summariser hasn't processed yet.
+        "Processed" means the summariser has advanced the watermark at least
+        once (``last_summarized_message_id > 0``), which only happens on the
+        success path right before ``pipeline_status`` becomes ``'complete'``
+        (see chat_service). We deliberately do *not* filter on
+        ``pipeline_status`` itself: a later re-run of an already-summarised
+        session can be ``'running'``/``'failed'`` while still having valid prior
+        evidence, and a freshly-completed session has status ``'complete'``
+        (not ``NULL``). Includes archived (e.g. discarded restart) sessions so a
+        student can still find them; excludes manager test runs and mentor popups.
         """
         async with self._conn.execute(
             """
@@ -797,7 +803,6 @@ class SqliteRepository:
             LEFT JOIN exercises e ON e.id = s.exercise_id
             WHERE s.user_id = ?
               AND (s.is_test_run = 0 OR s.is_test_run IS NULL)
-              AND s.pipeline_status IS NULL
               AND s.last_summarized_message_id > 0
               AND s.kind != 'mentor'
             GROUP BY s.conv_id

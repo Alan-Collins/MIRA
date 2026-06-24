@@ -42,12 +42,14 @@ async def _processed_session(
     exercise_id: int | None = 7,
     created_at: str | None = None,
 ) -> None:
-    """Seed a session that looks like the summariser has processed it."""
+    """Seed a session in the exact shape the summariser leaves on success:
+    the watermark advanced past 0 and pipeline_status = 'complete'."""
     await repo.ensure_session(conv_id, kind=kind, parent_conv_id=None, user_id=user_id)
     if exercise_id is not None:
         await repo.set_session_exercise(conv_id, exercise_id)
     await repo.append_message(conv_id, "user", "hi")
     await repo.set_last_summarized_message_id(conv_id, 1)
+    await repo.set_pipeline_status(conv_id, "complete")
     if created_at is not None:
         await repo._conn.execute(
             "UPDATE sessions SET created_at = ? WHERE conv_id = ?",
@@ -73,10 +75,30 @@ async def test_history_excludes_unprocessed_session(repo: SqliteRepository) -> N
     assert await repo.list_exercise_history("1") == []
 
 
-async def test_history_excludes_running_pipeline(repo: SqliteRepository) -> None:
-    await _processed_session(repo, "office_hours-c")
+async def test_history_includes_completed_status(repo: SqliteRepository) -> None:
+    # The real success path leaves pipeline_status='complete' (NOT NULL); make
+    # sure that is treated as processed.
+    await _processed_session(repo, "office_hours-complete")
+    entries = await repo.list_exercise_history("1")
+    assert [e.conv_id for e in entries] == ["office_hours-complete"]
+
+
+async def test_history_excludes_first_run_in_flight(repo: SqliteRepository) -> None:
+    # A session being summarised for the first time hasn't advanced the
+    # watermark yet, so it must not appear until it has been processed once.
+    await repo.ensure_session("office_hours-c", kind="student", parent_conv_id=None, user_id=1)
+    await repo.append_message("office_hours-c", "user", "hi")
     await repo.set_pipeline_status("office_hours-c", "running")
     assert await repo.list_exercise_history("1") == []
+
+
+async def test_history_includes_rerun_of_processed_session(repo: SqliteRepository) -> None:
+    # An already-processed session that is currently re-running (new messages)
+    # still has valid prior evidence, so it stays visible.
+    await _processed_session(repo, "office_hours-rerun")
+    await repo.set_pipeline_status("office_hours-rerun", "running")
+    entries = await repo.list_exercise_history("1")
+    assert [e.conv_id for e in entries] == ["office_hours-rerun"]
 
 
 async def test_history_excludes_mentor_popup_and_other_users(repo: SqliteRepository) -> None:
