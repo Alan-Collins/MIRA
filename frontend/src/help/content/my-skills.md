@@ -17,6 +17,11 @@ module first. Each objective shows:
 
 - **A status badge** — *Not started*, *In progress*, *Needs work*, or *Mastered*. MIRA infers this
   from your exercise sessions (see [How MIRA learns about you](#how-mira-learns-about-you)).
+- **A per-criterion breakdown** — each objective is made up of several **mastery criteria** (the
+  specific things you need to show you can do). Expand the **criteria** list under an objective to
+  see your state on each one — *Mastered*, *In progress*, *Needs work*, or *Not observed* (you
+  haven't demonstrated it yet). The objective only reads as *Mastered* once you've mastered every
+  criterion, so this is the quickest way to see exactly what's left to cover.
 - **The exercises that practise it** — with a ✓ next to ones you've already done, so you can find
   available exercises to work on topics you want to. If There are no exercises available that you
   haven't already completed, you can ask the [Mentor](#mentor-chat) to make one for you.

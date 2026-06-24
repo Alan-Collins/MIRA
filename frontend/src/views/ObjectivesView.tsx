@@ -15,6 +15,12 @@ type TargetingExercise = {
   student_completed: boolean;
 };
 
+type CriterionItem = {
+  label: string;
+  position: number;
+  student_state: string;
+};
+
 type ObjectiveItem = {
   objective: { slug: string; label: string; description: string | null };
   objective_id: number;
@@ -23,6 +29,7 @@ type ObjectiveItem = {
   opted_out: boolean;
   language: string | null;
   targeting_exercises: TargetingExercise[];
+  criteria?: CriterionItem[];
 };
 
 type ModuleSection = {
@@ -44,6 +51,12 @@ const STATE_LABEL: Record<string, string> = {
   untouched: 'Not started',
 };
 
+// Per-criterion states use the same vocabulary but include not_observed.
+const CRITERION_STATE_LABEL: Record<string, string> = {
+  ...STATE_LABEL,
+  not_observed: 'Not observed',
+};
+
 function stateClass(state: string): string {
   if (state === 'mastered') return 'badge--finished';
   if (state === 'partial') return 'badge--in-progress';
@@ -61,6 +74,8 @@ export function ObjectivesView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  // Per-objective criterion-breakdown expansion, keyed by objective slug.
+  const [criteriaOpen, setCriteriaOpen] = useState<Record<string, boolean>>({});
   const [launching, setLaunching] = useState<number | null>(null);
   const [exercisePrompt, setExercisePrompt] = useState<TargetingExercise | null>(null);
   const [goingToExercise, setGoingToExercise] = useState(false);
@@ -210,6 +225,35 @@ export function ObjectivesView() {
                             </li>
                           ))}
                         </ul>
+                      )}
+                      {item.criteria && item.criteria.length > 0 && (
+                        <div className="objective-card__criteria">
+                          <button
+                            type="button"
+                            className="objective-card__criteria-toggle"
+                            aria-expanded={Boolean(criteriaOpen[item.objective.slug])}
+                            onClick={() =>
+                              setCriteriaOpen((c) => ({ ...c, [item.objective.slug]: !c[item.objective.slug] }))
+                            }
+                          >
+                            <span aria-hidden="true">{criteriaOpen[item.objective.slug] ? '▾' : '▸'}</span>{' '}
+                            {item.criteria.length} criteria
+                          </button>
+                          {criteriaOpen[item.objective.slug] && (
+                            <ul className="objective-card__criteria-list">
+                              {[...item.criteria]
+                                .sort((a, b) => a.position - b.position)
+                                .map((c) => (
+                                  <li key={c.label}>
+                                    <span className="objective-card__criterion-label">{c.label}</span>
+                                    <span className={`badge ${stateClass(c.student_state)}`}>
+                                      {CRITERION_STATE_LABEL[c.student_state] ?? c.student_state}
+                                    </span>
+                                  </li>
+                                ))}
+                            </ul>
+                          )}
+                        </div>
                       )}
                       <div className="objective-card__actions">
                         {!item.opted_out && item.can_test_out && (

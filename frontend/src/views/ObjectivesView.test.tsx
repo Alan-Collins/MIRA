@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const mockNavigate = vi.fn();
@@ -35,6 +35,10 @@ function makeResponse(optoutEnabled = false, filesOptedOut = false) {
             language: 'python',
             targeting_exercises: [
               { exercise_id: 1, title: 'File Drill', kind: 'pair_coding', student_completed: false },
+            ],
+            criteria: [
+              { label: 'Open files', position: 0, student_state: 'mastered' },
+              { label: 'Handle errors', position: 1, student_state: 'not_observed' },
             ],
           },
         ],
@@ -81,6 +85,21 @@ describe('ObjectivesView', () => {
     // Newest section (Week 2) is expanded, so its objective is visible.
     expect(screen.getByText('File IO')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /test out/i })).toBeInTheDocument();
+  });
+
+  it('shows a per-criterion breakdown with state pills when expanded', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
+    await renderView();
+
+    await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+    // The breakdown is collapsed initially.
+    expect(screen.queryByText('Open files')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /criteria/i }));
+    expect(screen.getByText('Open files')).toBeInTheDocument();
+    expect(screen.getByText('Handle errors')).toBeInTheDocument();
+    // The not-observed criterion is flagged distinctly from the mastered one.
+    const handleRow = screen.getByText('Handle errors').closest('li') as HTMLElement;
+    expect(within(handleRow).getByText(/not observed/i)).toBeInTheDocument();
   });
 
   it('mastered objectives do not offer a test-out button', async () => {
