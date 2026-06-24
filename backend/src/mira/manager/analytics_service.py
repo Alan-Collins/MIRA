@@ -105,7 +105,13 @@ def _display_content(kind: str, msg: Message) -> str:
     return msg.content
 
 
-def _code_history_from_messages(kind: str, messages: list[Message]) -> list[_EvidenceCodeSnapshot]:
+def _code_history_from_messages(
+    kind: str,
+    messages: list[Message],
+    *,
+    starter_code: str | None = None,
+    starter_language: str | None = None,
+) -> list[_EvidenceCodeSnapshot]:
     if kind not in ("student", "pair_coder", "broken_code"):
         return []
 
@@ -146,6 +152,21 @@ def _code_history_from_messages(kind: str, messages: list[Message]) -> list[_Evi
 
     if kind in ("pair_coder", "broken_code"):
         snapshots.sort(key=lambda item: item.ts)
+
+    # On a broken-code session the buggy starter code is never a stored message,
+    # so prepend it as the first snapshot (mirroring chat_service._on_join). Its
+    # ts sits at the earliest message, so clicking any message before the first
+    # code change rewinds the read-only view to the original buggy code.
+    if kind == "broken_code" and starter_code is not None:
+        earliest_ts = min((message.ts for message in messages), default="")
+        snapshots.insert(
+            0,
+            _EvidenceCodeSnapshot(
+                language=starter_language or "python",
+                content=starter_code,
+                ts=earliest_ts,
+            ),
+        )
     return snapshots
 
 
@@ -444,6 +465,19 @@ class ManagerAnalyticsService:
             "objective_states": await self._student_objective_state_rows(aliases),
         }
 
+    async def _broken_code_starter(
+        self, session_kind: str, exercise_id: int | None
+    ) -> tuple[str | None, str | None]:
+        """Buggy starter code (content, language) for a broken-code session, used to
+        seed the read-only code history. Returns (None, None) for other kinds or when
+        the exercise/starter is unavailable."""
+        if session_kind != "broken_code" or exercise_id is None or self._exercise_repo is None:
+            return None, None
+        exercise = await self._exercise_repo.get(exercise_id)
+        if exercise is None or exercise.starter_code is None:
+            return None, None
+        return exercise.starter_code, exercise.starter_code_language
+
     async def get_evidence(self, conv_id: str) -> dict[str, Any]:
         insight = await self._manager_analytics_repo.get_session_insight(conv_id)
         if insight is None:
@@ -453,7 +487,15 @@ class ManagerAnalyticsService:
         visible_messages = [
             msg for msg in transcript_messages if not msg.hidden and msg.role != "tool"
         ]
-        code_history = _code_history_from_messages(insight.session_kind, visible_messages)
+        starter_code, starter_language = await self._broken_code_starter(
+            insight.session_kind, insight.exercise_id
+        )
+        code_history = _code_history_from_messages(
+            insight.session_kind,
+            visible_messages,
+            starter_code=starter_code,
+            starter_language=starter_language,
+        )
         flags = await self._manager_analytics_repo.get_concern_flags(conv_id)
         exercises = await self._load_exercises()
         exercise = exercises.get(insight.exercise_id) if insight.exercise_id is not None else None
@@ -538,7 +580,14 @@ class ManagerAnalyticsService:
                     "ts": snapshot.ts,
                     "args": snapshot.args,
                 }
-                for snapshot in _code_history_from_messages(session.kind, visible_messages)
+                for snapshot in _code_history_from_messages(
+                    session.kind,
+                    visible_messages,
+                    starter_code=(
+                        exercise.starter_code if session.kind == "broken_code" and exercise else None
+                    ),
+                    starter_language=exercise.starter_code_language if exercise else None,
+                )
             ],
             "highlight_candidates": [],
             "evidence_events": [],
@@ -558,7 +607,15 @@ class ManagerAnalyticsService:
             raise HTTPException(status_code=404, detail="Conversation evidence not found")
 
         messages = [msg for msg in await self._repo.list_messages(conv_id) if not msg.hidden]
-        code_history = _code_history_from_messages(insight.session_kind, messages)
+        starter_code, starter_language = await self._broken_code_starter(
+            insight.session_kind, insight.exercise_id
+        )
+        code_history = _code_history_from_messages(
+            insight.session_kind,
+            messages,
+            starter_code=starter_code,
+            starter_language=starter_language,
+        )
         if snapshot_index < 0 or snapshot_index >= len(code_history):
             raise HTTPException(status_code=400, detail="Invalid code snapshot index")
 

@@ -502,6 +502,88 @@ def test_evidence_returns_transcript_and_summary_without_ws_access(client: TestC
     }
 
 
+def _seed_broken_code_evidence(client: TestClient) -> int:
+    """Seed a resolved broken-code session: an opening coach message (no code yet)
+    followed by a single student code-change. Returns the exercise id."""
+    repo = client.app.state.repo
+    user_repo = client.app.state.user_repo
+    exercise_repo = client.app.state.exercise_repo
+    manager_repo = client.app.state.manager_analytics_repo
+
+    async def _setup() -> int:
+        carol = await user_repo.create_user("carol", "securepass12345", "user")
+        exercise = await exercise_repo.create(
+            kind="broken_code",
+            title="Fix the Bug",
+            description="Diagnose the buggy program.",
+            topics="debugging",
+            starter_code="def sum_to(n):\n    return sum(range(n))\n",
+            starter_code_language="python",
+        )
+        await repo.ensure_session("broken-evidence-1", kind="broken_code", user_id=str(carol.id))
+        await repo.set_session_exercise("broken-evidence-1", exercise.id)
+        await repo.append_message("broken-evidence-1", "assistant", "Read the code first.")
+        await repo.append_message(
+            "broken-evidence-1",
+            "user",
+            "[CODE CHANGE]\nfixed it\n\n```python\ndef sum_to(n):\n    return sum(range(n + 1))\n```",
+        )
+        await manager_repo.upsert_session_insight(
+            conv_id="broken-evidence-1",
+            user_id=str(carol.id),
+            session_kind="broken_code",
+            exercise_id=exercise.id,
+            summary_text="The student found and fixed the off-by-one bug.",
+            exercise_outcome={"status": "completed", "rationale": "Bug fixed."},
+            effectiveness={"rating": "effective", "rationale": "Student diagnosed it."},
+            difficulty_topics=[],
+            concerns=[],
+            engagement_signals={"level": "high", "rationale": "Engaged."},
+        )
+        return exercise.id
+
+    return asyncio.run(_setup())
+
+
+def test_evidence_prepends_buggy_starter_for_broken_code(client: TestClient):
+    token = _manager_token(client)
+    _seed_broken_code_evidence(client)
+
+    resp = client.get(
+        "/manager/analytics/evidence/broken-evidence-1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+
+    contents = [snap["content"] for snap in data["code_history"]]
+    # The buggy starter is snapshot 0; the student's fix follows it.
+    assert contents == [
+        "def sum_to(n):\n    return sum(range(n))\n",
+        "def sum_to(n):\n    return sum(range(n + 1))\n",
+    ]
+    # The starter's ts matches the earliest (opening) message, so clicking the
+    # pre-change message rewinds the read-only view to the buggy code.
+    assert data["code_history"][0]["ts"] == data["transcript_messages"][0]["ts"]
+
+
+def test_evidence_run_code_runs_prepended_starter_for_broken_code(client: TestClient):
+    token = _manager_token(client)
+    _seed_broken_code_evidence(client)
+    runner = FakeRunner()
+    client.app.state.manager_analytics_service._runner = runner
+
+    resp = client.post(
+        "/manager/analytics/evidence/broken-evidence-1/run-code",
+        json={"snapshot_index": 0},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resp.status_code == 200
+    # Snapshot 0 is the prepended buggy starter, so that is what runs.
+    assert runner.calls == [("def sum_to(n):\n    return sum(range(n))\n", "python", "")]
+
+
 def test_evidence_returns_learning_events_with_assistance_context(client: TestClient):
     token = _manager_token(client)
     ids = _seed_manager_analytics_fixture(client)

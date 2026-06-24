@@ -1,5 +1,24 @@
 # Progress
 
+## Broken-code read-only transcript: show original buggy starter ✅
+
+The manager/self read-only evidence view (`EvidenceModal`) rebuilds a broken-code session's
+code history from stored messages, but the buggy starter code is never a stored message — so
+the original code state was missing and clicking pre-change messages did nothing. Fixed to
+mirror the live view's resume behaviour (`chat_service._on_join`):
+
+- ✅ **Backend** (`manager/analytics_service.py`): `_code_history_from_messages` takes optional
+  `starter_code`/`starter_language` and, for `broken_code`, prepends the starter as snapshot 0
+  at the earliest message's ts. New `_broken_code_starter` helper fetches it from the exercise.
+  Wired into `get_evidence`, `_get_raw_evidence`, and `run_evidence_code` (so snapshot indices
+  stay aligned for the Run button).
+- ✅ **Frontend**: no change needed — `EvidenceModal` rewind (`handleMessageClick` →
+  `snapshotIndexForMessage`) is shared/data-driven; clicking a pre-change message now resolves
+  to the prepended starter.
+
+**Tests:** `tests/test_code_history_extraction.py` (+3) and `tests/test_manager_analytics_routes.py`
+(+2 broken-code evidence/run-code); full backend suite green.
+
 ## Exercise History view (student + manager) ✅
 
 A chronological view of a student's completed (pipeline-processed) exercise sessions,
