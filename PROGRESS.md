@@ -1,22 +1,33 @@
 # Progress
 
-## Criterion-grained learning profile — surfacing (frontend session) 🔄
+## Criterion-grained learning profile — surfacing (frontend session) ✅
 
 Surfacing the criterion grain (backend Phases 1–5 already landed). Plan:
-`.scratch/frontend_work.md`. Tasks:
+`.scratch/frontend_work.md`. All tasks complete:
 
-- ✅ **0a** — `GET /courses/{slug}/coverage` (and `GET /courses/{slug}`) now include each
+- ✅ **0a** — `GET /courses/{slug}/coverage` (and `GET /courses/{slug}`) include each
   objective's mastery criteria inline (`_coverage_entries_with_criteria` in `course/routes.py`).
 - ✅ **0b** — student "My Skills" objectives view returns a per-objective `criteria` breakdown
   (visible criteria only, label + `student_state`, no rubric text). `ObjectiveEntry` gained a
   `criteria` field + `criteria_payload()`; `objectives_view._render_entry` renders it.
-- ✅ **0c** — mentor `get_objectives_overview` now returns all criteria (incl. hidden) with
-  states per objective plus top-level active `learning_notes` (anchors / off-rubric
-  misconceptions). Tool description updated.
-- 🔄 **A** — exercise-authoring criterion-selector tree (`ObjectivePicker` + `ExerciseConfigView`).
-- 📋 **B** — relabel `completion_criteria` → "Task framing for the persona" + help text.
-- 📋 **C** — My Skills per-criterion breakdown UI (`ObjectivesView`).
-- 📋 **D** — mentor surfaces (tool-output only; no new UI).
+- ✅ **0c** — mentor `get_objectives_overview` returns all criteria (incl. hidden) with states
+  per objective plus top-level active `learning_notes` (anchors / off-rubric misconceptions).
+  Tool description updated.
+- ✅ **A** — exercise-authoring criterion-selector tree: `ObjectivePicker` gained a `criteria`
+  mode (collapsible module→objective→criteria checkbox tree + "Expand all selected").
+  `ExerciseConfigView` stores selected `criterion_uid`s (empty = whole rubric); stops
+  authoring free-text success criteria.
+- ✅ **B** — relabelled `completion_criteria` field to "Task framing for the persona" with a
+  HelpIcon clarifying it does not affect mastery (DB column name unchanged).
+- ✅ **C** — My Skills per-criterion breakdown UI (`ObjectivesView`) with state pills
+  (mastered/in progress/needs work/not observed); help content updated.
+- ✅ **D** — mentor surfaces: tool-output only (satisfied by 0c); no frontend view renders the
+  overview, so no new UI.
+
+**Tests:** backend +3 (coverage criteria, student criterion breakdown, mentor criteria+notes);
+frontend +4 ObjectivePicker criteria mode, +1 ObjectivesView breakdown, ExerciseConfigView
+criterion-selector tests rewritten. Suites green (1 pre-existing flaky MentorStandalone test
+passes in isolation).
 
 ## Connection UX + manager-stats timezone (2026-06-23) ✅
 
