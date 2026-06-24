@@ -50,10 +50,12 @@ async def test_block_excludes_mastered_includes_unmastered_and_misconception(con
         criterion_id=mastered.id, current_status="mastered", trend="stable",
         latest_evidence_event_id=None,
     )
-    await evidence_repo.create_learning_note(
-        note_uid="note-1", user_id=USER, kind="misconception",
-        body="Believes lists are immutable.", course_run_id=run_id,
-        objective_id=objective.id,
+    await evidence_repo.append_event(
+        event_uid="mc-1", user_id=USER, course_run_id=run_id,
+        objective_id=objective.id, exercise_id=None, conv_id="c0", session_id="s0",
+        status="misconception", evidence_kind="student_statement",
+        evidence_excerpt="lists can't change",
+        interpretation="Believes lists are immutable.", confidence="high",
     )
 
     block = await _objective_block(

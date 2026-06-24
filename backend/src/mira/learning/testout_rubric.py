@@ -1,7 +1,7 @@
 """Assemble the rubric a test-out session assesses.
 
 A test-out should only re-assess the items that currently *block* an objective's
-mastery: completion criteria the student has not yet mastered, plus active
+mastery: completion criteria the student has not yet mastered, plus open
 misconceptions linked to that objective. Already-mastered criteria are skipped so
 the student is not re-quizzed on proven skills; the deterministic objective roll-up
 (``learning.state_service``) still sees their prior mastered events and flips the
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
         CourseRepository,
         MasteryCriterion,
     )
-    from ..storage.evidence_repository import EvidenceRepository, StudentLearningNote
+    from ..storage.evidence_repository import EvidenceRepository, LearningEvidenceEvent
 
 
 @dataclass(frozen=True)
@@ -31,15 +31,16 @@ class TestoutRubric:
     """The items a test-out session must assess for one objective.
 
     ``criteria`` are unmastered, ``visible_to_persona`` criteria in position order.
-    ``misconceptions`` are active misconception notes linked to the objective.
+    ``misconceptions`` are open misconception *events* linked to the objective (the
+    source-of-truth ledger); read each one's ``interpretation`` for the belief gap.
     ``fell_back`` is True only in the bug case where nothing blocks mastery: the
-    objective is not mastered yet exposes no unmastered criterion and no linked
+    objective is not mastered yet exposes no unmastered criterion and no open
     misconception. Callers then assess the full visible rubric and raise a manager
     concern.
     """
 
     criteria: list["MasteryCriterion"]
-    misconceptions: list["StudentLearningNote"]
+    misconceptions: list["LearningEvidenceEvent"]
     fell_back: bool
 
 
@@ -62,11 +63,9 @@ async def build_testout_rubric(
     unmastered = [
         c for c in visible if status_by_criterion.get(c.id) != "mastered"
     ]
-    misconceptions = await evidence_repo.list_learning_notes(
+    misconceptions = await evidence_repo.list_open_misconceptions(
         user_id=str(user_id),
         course_run_id=objective.course_run_id,
-        kind="misconception",
-        status="active",
         objective_id=objective.id,
     )
     if not unmastered and not misconceptions:

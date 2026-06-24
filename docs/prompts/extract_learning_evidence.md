@@ -56,11 +56,11 @@ not invent your own bar for what "mastery" means.
   `mastered` on the objective only when every criterion is demonstrated. Your job is the criteria.
 - A criterion the session did not touch needs no item (absence ⇒ not yet observed). Only emit
   `not_observed`/`insufficient_evidence` items when an objective as a whole was targeted but unmet.
-- **Off-rubric signal:** when the HUMAN USER reveals a misconception or understanding that does not
-  map onto any listed criterion, emit an objective-level item with `criterion_uid: null`. Use this
-  sparingly — prefer a criterion when one fits.
 - If an objective has an empty `criteria` list, score it holistically as before with
   `criterion_uid: null`.
+- **Do not record misconceptions in `objective_evidence`.** Misconceptions have their own ledger
+  (see "Misconceptions" below). Score a criterion the student is shaky on as `partial` or
+  `struggling` here, and record the specific belief gap as a misconception item.
 
 Exercise outcome:
 - Completion and mastery are separate. A student may complete the exercise while still showing a
@@ -77,6 +77,42 @@ TA office-hours completion:
 - A TA topic is `complete` only when every expected component is either `addressed` or `not_known`.
   Any `unresolved` component makes the topic `incomplete`.
 - Do not treat AI PERSONA hints or statements as evidence that a component was addressed.
+
+## Misconceptions (the belief-gap ledger)
+
+A misconception is a specific incorrect belief the HUMAN USER demonstrated — recorded separately
+from criterion scoring because it persists across sessions until the student shows they no longer
+hold it. Misconceptions are the source of truth for what blocks an objective's mastery: an
+objective with every criterion mastered still cannot be `mastered` while a linked misconception is
+open.
+
+- **`misconceptions`** — emit one item per distinct belief gap the HUMAN USER revealed *this pass*.
+  Each item has:
+  - `objective_slug` — the in-scope objective this misconception is about (use the exact slug from
+    `primary_objectives`/`secondary_objectives`). Set it to `null` when the misconception fits **no**
+    listed objective (a free-floating misconception — still worth recording).
+  - `criterion_uid` — optional context tag (a criterion the misconception relates to), or `null`.
+    This is only a hint; it does not change criterion scoring.
+  - `evidence_kind`, `evidence_excerpt`, `interpretation`, `confidence` — as for objective evidence.
+    Make `interpretation` a clear, self-contained statement of the wrong belief, so a future pass
+    can recognise it.
+- Emit a misconception only for a genuine, observed error in the HUMAN USER's reasoning — not AI
+  PERSONA confusion, and not mere absence of evidence.
+
+### Resolving prior misconceptions
+
+The context payload contains `prior_open_misconceptions` — misconceptions recorded in earlier
+sessions that are still open. Each entry has an `id`, an `objective_slug` (or `null`), and the
+`text` of the wrong belief.
+
+- **`resolved_misconceptions`** — when the HUMAN USER demonstrates *this pass* that they no longer
+  hold one of these, emit an item referencing it by `id` (`misconception_id`), with an
+  `evidence_excerpt` and `interpretation` of the correct reasoning. A single clear, correct
+  demonstration is enough to resolve a misconception.
+- Do **not** re-emit an already-open misconception in `misconceptions` — either resolve it (if the
+  student now reasons correctly) or leave it untouched (if the session did not revisit it).
+- If the same belief gap reappears *after* it was resolved, that is a new misconception: emit it in
+  `misconceptions` (it will re-block the objective until resolved again).
 
 ## Anchors and open threads
 

@@ -465,18 +465,20 @@ async def test_exercise_criterion_selection_scopes_criteria_in_context(
     assert crit_b.criterion_uid not in system
 
 
-async def test_run_pipeline_offrubric_misconception_has_null_criterion_and_note(
+async def test_run_pipeline_misconception_recorded_as_event_not_note(
     make_summarizer, conn
 ) -> None:
-    objective, crit_a, _crit_b = await _seed_exercise_with_criteria(conn)
+    """Misconceptions emitted in the dedicated array become open misconception
+    events (the single source of truth) — never separate notes."""
+    objective, _crit_a, _crit_b = await _seed_exercise_with_criteria(conn)
     response = json.dumps(
         {
             "exercise_outcome": {"status": "in_progress", "rationale": "ongoing"},
-            "objective_evidence": [
+            "objective_evidence": [],
+            "misconceptions": [
                 {
                     "objective_slug": "recursion-base-case",
                     "criterion_uid": None,
-                    "status": "misconception",
                     "evidence_kind": "student_statement",
                     "evidence_excerpt": "Recursion always loops forever.",
                     "interpretation": "Off-rubric misconception about termination.",
@@ -492,15 +494,143 @@ async def test_run_pipeline_offrubric_misconception_has_null_criterion_and_note(
 
     await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
 
+    repo = EvidenceRepository(conn)
+    events = await repo.list_events(conv_id="conv-1")
+    assert len(events) == 1
+    assert events[0].status == "misconception"
+    assert events[0].objective_id == objective.id
+    assert events[0].criterion_id is None
+
+    notes = await repo.list_learning_notes(user_id="alice", kind="misconception")
+    assert notes == []
+    open_mcs = await repo.list_open_misconceptions(user_id="alice")
+    assert [m.event_uid for m in open_mcs] == [events[0].event_uid]
+
+
+async def test_run_pipeline_free_floating_misconception_has_null_objective(
+    make_summarizer, conn
+) -> None:
+    """A misconception that fits no in-scope objective is recorded free-floating
+    (objective_id NULL); it blocks no objective but stays in the open view."""
+    await _seed_exercise_with_criteria(conn)
+    response = json.dumps(
+        {
+            "exercise_outcome": {"status": "in_progress", "rationale": "ongoing"},
+            "objective_evidence": [],
+            "misconceptions": [
+                {
+                    "objective_slug": None,
+                    "criterion_uid": None,
+                    "evidence_kind": "student_statement",
+                    "evidence_excerpt": "Floats are exact.",
+                    "interpretation": "Believes floating point is exact.",
+                    "confidence": "medium",
+                }
+            ],
+            "freeform_observations": [],
+            "anchors": [],
+            "open_threads": [],
+        }
+    )
+    summarizer, _ = make_summarizer([response], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
     events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
     assert len(events) == 1
-    assert events[0].criterion_id is None
     assert events[0].status == "misconception"
+    assert events[0].objective_id is None
 
-    notes = await EvidenceRepository(conn).list_learning_notes(user_id="alice", kind="misconception")
-    assert len(notes) == 1
-    assert notes[0].objective_id == objective.id
-    assert notes[0].criterion_id is None
+
+async def test_run_pipeline_resolves_open_misconception_idempotently(
+    make_summarizer, conn
+) -> None:
+    """A resolution event references the open misconception's id, clears it from
+    the open view, and is not re-appended on a summary re-run."""
+    objective, _a, _b = await _seed_exercise_with_criteria(conn)
+    repo = EvidenceRepository(conn)
+    await repo.append_event(
+        event_uid="mc-seed",
+        user_id="alice",
+        course_run_id=objective.course_run_id,
+        objective_id=objective.id,
+        exercise_id=None,
+        conv_id="conv-prior",
+        session_id="s0",
+        status="misconception",
+        evidence_kind="student_statement",
+        evidence_excerpt="Recursion never terminates.",
+        interpretation="Thinks recursion never terminates.",
+        confidence="high",
+    )
+    response = json.dumps(
+        {
+            "exercise_outcome": {"status": "completed", "rationale": "done"},
+            "objective_evidence": [],
+            "misconceptions": [],
+            "resolved_misconceptions": [
+                {
+                    "misconception_id": "mc-seed",
+                    "evidence_excerpt": "A base case stops the recursion.",
+                    "interpretation": "Now explains termination correctly.",
+                }
+            ],
+            "freeform_observations": [],
+            "anchors": [],
+            "open_threads": [],
+        }
+    )
+    summarizer, _ = make_summarizer([response, response], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    resolutions = [
+        e for e in await repo.list_events(user_id="alice")
+        if e.status == "misconception_resolved"
+    ]
+    assert len(resolutions) == 1
+    assert resolutions[0].resolves_event_uid == "mc-seed"
+    assert resolutions[0].objective_id == objective.id
+    assert await repo.list_open_misconceptions(user_id="alice") == []
+
+    # A re-run over the same conversation must not append a duplicate resolution.
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+    resolutions = [
+        e for e in await repo.list_events(user_id="alice")
+        if e.status == "misconception_resolved"
+    ]
+    assert len(resolutions) == 1
+
+
+async def test_run_pipeline_feeds_prior_open_misconceptions_into_context(
+    make_summarizer, conn
+) -> None:
+    """Open misconceptions for in-scope objectives are fed back so the extractor
+    can reference one for resolution."""
+    objective, _a, _b = await _seed_exercise_with_criteria(conn)
+    repo = EvidenceRepository(conn)
+    await repo.append_event(
+        event_uid="mc-open",
+        user_id="alice",
+        course_run_id=objective.course_run_id,
+        objective_id=objective.id,
+        exercise_id=None,
+        conv_id="conv-prior",
+        session_id="s0",
+        status="misconception",
+        evidence_kind="student_statement",
+        evidence_excerpt="ex",
+        interpretation="Thinks the base case is optional.",
+        confidence="high",
+    )
+    summarizer, llm = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    rendered = llm.calls[0]["system"]
+    assert "prior_open_misconceptions" in rendered
+    assert "mc-open" in rendered
+    assert "Thinks the base case is optional." in rendered
 
 
 async def test_run_pipeline_persists_anchors_and_threads_as_notes(

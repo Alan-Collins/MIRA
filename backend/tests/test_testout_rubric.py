@@ -1,5 +1,5 @@
 """The test-out rubric assembles only the items that currently block an objective's
-mastery: unmastered visible criteria plus active misconceptions linked to the
+mastery: unmastered visible criteria plus open misconceptions linked to the
 objective. When nothing blocks mastery it falls back to the full visible rubric and
 flags the bug."""
 
@@ -49,10 +49,12 @@ async def test_rubric_excludes_mastered_and_includes_misconception(conn) -> None
         criterion_id=a.id, current_status="mastered", trend="stable",
         latest_evidence_event_id=None,
     )
-    await evidence_repo.create_learning_note(
-        note_uid="note-1", user_id=USER, kind="misconception",
-        body="Thinks lists are immutable.", course_run_id=run_id,
-        objective_id=objective.id,
+    await evidence_repo.append_event(
+        event_uid="mc-1", user_id=USER, course_run_id=run_id,
+        objective_id=objective.id, exercise_id=None, conv_id="c0", session_id="s0",
+        status="misconception", evidence_kind="student_statement",
+        evidence_excerpt="lists can't change", interpretation="Thinks lists are immutable.",
+        confidence="high",
     )
 
     rubric = await build_testout_rubric(
@@ -61,9 +63,44 @@ async def test_rubric_excludes_mastered_and_includes_misconception(conn) -> None
     )
 
     assert [crit.label for crit in rubric.criteria] == ["B", "C"]
-    assert [n.body for n in rubric.misconceptions] == ["Thinks lists are immutable."]
+    assert [m.interpretation for m in rubric.misconceptions] == ["Thinks lists are immutable."]
     assert rubric.fell_back is False
     assert b.id and c.id  # sanity
+
+
+async def test_rubric_excludes_resolved_misconception(conn) -> None:
+    """A misconception cleared by a resolution event no longer blocks the test-out."""
+    course_repo, run_id, objective = await _seed_objective(conn)
+    evidence_repo = EvidenceRepository(conn)
+    a = await course_repo.create_criterion(objective.id, position=0, label="A")
+    await evidence_repo.upsert_criterion_state(
+        user_id=USER, course_run_id=run_id, objective_id=objective.id,
+        criterion_id=a.id, current_status="mastered", trend="stable",
+        latest_evidence_event_id=None,
+    )
+    await evidence_repo.append_event(
+        event_uid="mc-1", user_id=USER, course_run_id=run_id,
+        objective_id=objective.id, exercise_id=None, conv_id="c0", session_id="s0",
+        status="misconception", evidence_kind="student_statement",
+        evidence_excerpt="x", interpretation="Thinks lists are immutable.", confidence="high",
+    )
+    await evidence_repo.append_event(
+        event_uid="res-1", user_id=USER, course_run_id=run_id,
+        objective_id=objective.id, exercise_id=None, conv_id="c1", session_id="s1",
+        status="misconception_resolved", evidence_kind="student_statement",
+        evidence_excerpt="lists are mutable", interpretation="Now correct.",
+        confidence="high", resolves_event_uid="mc-1",
+    )
+
+    rubric = await build_testout_rubric(
+        user_id=USER, objective=objective,
+        course_repo=course_repo, evidence_repo=evidence_repo,
+    )
+
+    # Only the resolved misconception was open; with it cleared and the sole
+    # criterion mastered, nothing blocks mastery -> fall back + flag.
+    assert rubric.misconceptions == []
+    assert rubric.fell_back is True
 
 
 async def test_rubric_excludes_hidden_criteria(conn) -> None:

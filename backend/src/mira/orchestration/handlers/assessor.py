@@ -86,8 +86,8 @@ async def _objective_block(
             "- Misconceptions to clear (concept areas the student previously got wrong; probe "
             "whether they now reason correctly — do NOT state the misconception or its correction):"
         )
-        for note in rubric.misconceptions:
-            lines.append(f"  - {note.body}")
+        for misconception in rubric.misconceptions:
+            lines.append(f"  - {misconception.interpretation}")
     return "\n".join(lines)
 
 

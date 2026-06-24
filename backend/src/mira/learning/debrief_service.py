@@ -152,10 +152,18 @@ async def _flagged_items(
     include_materials: bool,
 ) -> list[DebriefFlaggedItem]:
     # Misconceptions: newest interpretation per objective across all batches
-    # of the conversation (incremental runs only emit net-new signal).
+    # of the conversation (incremental runs only emit net-new signal). A
+    # misconception the student cleared this session is no longer worth flagging.
+    resolved_uids = {
+        event.resolves_event_uid
+        for event in conv_events
+        if event.status == "misconception_resolved" and event.resolves_event_uid
+    }
     misconceptions: dict[str, LearningEvidenceEvent] = {}
     for event in conv_events:
         if event.status != "misconception" or event.evidence_kind == "completion_signal":
+            continue
+        if event.event_uid in resolved_uids:
             continue
         slug = _objective_slug(event)
         if not slug:

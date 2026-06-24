@@ -409,3 +409,94 @@ async def test_list_hidden_test_runs_for_conversation(
 
     assert [run.run_uid for run in runs] == ["htr-1", "htr-3"]
     assert runs[1].stderr == "failed"
+
+
+async def test_list_open_misconceptions_excludes_resolved(
+    evidence_repo: EvidenceRepository, course_repo: CourseRepository
+) -> None:
+    run = await course_repo.create_run(run_uid="run-mc", template_id=None, slug="mc", title="MC")
+    objective = await course_repo.create_objective(
+        objective_uid="obj-rec",
+        course_run_id=run.id,
+        module_id=None,
+        slug="recursion",
+        label="Recursion",
+    )
+
+    open_mc = await evidence_repo.append_event(
+        event_uid="mc-open",
+        user_id=1,
+        course_run_id=run.id,
+        objective_id=objective.id,
+        exercise_id=None,
+        conv_id="conv-1",
+        session_id="s1",
+        status="misconception",
+        evidence_kind="student_statement",
+        evidence_excerpt="Base case is optional.",
+        interpretation="Thinks recursion needs no base case.",
+        confidence="high",
+    )
+    resolved_mc = await evidence_repo.append_event(
+        event_uid="mc-resolved",
+        user_id=1,
+        course_run_id=run.id,
+        objective_id=objective.id,
+        exercise_id=None,
+        conv_id="conv-1",
+        session_id="s1",
+        status="misconception",
+        evidence_kind="student_statement",
+        evidence_excerpt="Recursion is just a loop.",
+        interpretation="Conflates recursion with iteration.",
+        confidence="high",
+    )
+    resolution = await evidence_repo.append_event(
+        event_uid="res-1",
+        user_id=1,
+        course_run_id=run.id,
+        objective_id=objective.id,
+        exercise_id=None,
+        conv_id="conv-2",
+        session_id="s2",
+        status="misconception_resolved",
+        evidence_kind="student_statement",
+        evidence_excerpt="Recursion calls itself with a smaller input until a base case.",
+        interpretation="Now reasons correctly about recursion vs iteration.",
+        confidence="high",
+        resolves_event_uid="mc-resolved",
+    )
+    assert resolution.resolves_event_uid == "mc-resolved"
+
+    open_mcs = await evidence_repo.list_open_misconceptions(user_id=1)
+    assert [m.event_uid for m in open_mcs] == ["mc-open"]
+    assert open_mc.resolves_event_uid is None
+    assert resolved_mc.event_uid not in {m.event_uid for m in open_mcs}
+
+    scoped = await evidence_repo.list_open_misconceptions(
+        user_id=1, course_run_id=run.id, objective_id=objective.id
+    )
+    assert [m.event_uid for m in scoped] == ["mc-open"]
+
+
+async def test_list_open_misconceptions_includes_free_floating(
+    evidence_repo: EvidenceRepository, course_repo: CourseRepository
+) -> None:
+    run = await course_repo.create_run(run_uid="run-ff", template_id=None, slug="ff", title="FF")
+    await evidence_repo.append_event(
+        event_uid="mc-free",
+        user_id=1,
+        course_run_id=run.id,
+        objective_id=None,
+        exercise_id=None,
+        conv_id="conv-1",
+        session_id="s1",
+        status="misconception",
+        evidence_kind="student_statement",
+        evidence_excerpt="Floats are exact.",
+        interpretation="Off-rubric misconception not tied to an objective.",
+        confidence="medium",
+    )
+    open_mcs = await evidence_repo.list_open_misconceptions(user_id=1)
+    assert [m.event_uid for m in open_mcs] == ["mc-free"]
+    assert open_mcs[0].objective_id is None

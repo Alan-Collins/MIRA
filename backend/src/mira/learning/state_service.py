@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 
@@ -165,24 +165,106 @@ class LearningStateService:
         ``criterion_id`` derives a per-criterion state (persisted to
         ``student_criterion_states``) and the objective verdict is a deterministic
         roll-up of those criteria. Criterion-less (off-rubric / legacy holistic)
-        events form a virtual whole-objective signal that can surface a
-        misconception or stand in as a fallback, but cannot grant ``mastered`` on
-        its own once a rubric exists. Objectives without criteria fall back to the
-        holistic derivation unchanged (see ``derive_objective``).
+        events form a virtual whole-objective signal that can stand in as a
+        fallback, but cannot grant ``mastered`` on its own once a rubric exists.
+        Objectives without criteria fall back to the holistic derivation (see
+        ``derive_objective``).
+
+        Misconceptions are a *separate* objective-level ledger, decoupled from
+        criterion mastery: ``misconception`` and ``misconception_resolved`` events
+        never feed the criterion/holistic state machine. A misconception is *open*
+        until a later resolution event references its ``event_uid``; any open
+        misconception forces the objective to ``misconception`` (it can never be
+        ``mastered``). This means mastering a criterion a misconception happens to
+        be tagged to does NOT clear it — only an explicit resolution does.
         """
+        resolved_uids = {
+            event.resolves_event_uid
+            for event in events
+            if event.status == "misconception_resolved" and event.resolves_event_uid
+        }
+        open_misconceptions = [
+            event
+            for event in events
+            if event.status == "misconception" and event.event_uid not in resolved_uids
+        ]
+        base_events = [
+            event
+            for event in events
+            if event.status not in ("misconception", "misconception_resolved")
+        ]
+        has_ledger_events = len(base_events) != len(events)
+        # When the ledger is involved, the objective state must reference the most
+        # recent event of any kind so a resolution (or fresh misconception)
+        # re-derives and persists a row; otherwise keep the base's meaningful-only id.
+        latest_event_id = max((event.id for event in events), default=None)
+
+        base = await self._derive_base_state(
+            user_id=user_id,
+            course_run_id=course_run_id,
+            objective_id=objective_id,
+            base_events=base_events,
+        )
+        return self._apply_misconception_override(
+            base=base,
+            open_misconceptions=open_misconceptions,
+            latest_event_id=latest_event_id,
+            has_ledger_events=has_ledger_events,
+        )
+
+    def _apply_misconception_override(
+        self,
+        *,
+        base: DerivedObjectiveState,
+        open_misconceptions: list[LearningEvidenceEvent],
+        latest_event_id: int | None,
+        has_ledger_events: bool,
+    ) -> DerivedObjectiveState:
+        if not open_misconceptions:
+            if not has_ledger_events:
+                return base
+            return replace(
+                base,
+                latest_evidence_event_id=latest_event_id
+                if latest_event_id is not None
+                else base.latest_evidence_event_id,
+            )
+        # An open misconception after prior objective mastery is a regression.
+        regressed = base.current_status == "mastered" or base.mastered_at is not None
+        regressed_at = (
+            max(event.created_at for event in open_misconceptions) if regressed else None
+        )
+        return replace(
+            base,
+            current_status="misconception",
+            trend=self._rollup_trend("misconception", regressed),
+            latest_evidence_event_id=latest_event_id,
+            regressed_at=regressed_at,
+            transitions=[],
+        )
+
+    async def _derive_base_state(
+        self,
+        *,
+        user_id: str,
+        course_run_id: int,
+        objective_id: int,
+        base_events: list[LearningEvidenceEvent],
+    ) -> DerivedObjectiveState:
+        """Roll up criterion + holistic evidence, ignoring misconceptions."""
         criteria = await self._course_repo.list_criteria_for_objective(objective_id)
         if not criteria:
             return self.derive_objective(
                 user_id=user_id,
                 course_run_id=course_run_id,
                 objective_id=objective_id,
-                events=events,
+                events=base_events,
             )
 
         criterion_ids = {c.id for c in criteria}
         by_criterion: dict[int, list[LearningEvidenceEvent]] = {}
         holistic_events: list[LearningEvidenceEvent] = []
-        for event in events:
+        for event in base_events:
             if event.criterion_id in criterion_ids:
                 by_criterion.setdefault(event.criterion_id, []).append(event)
             else:
@@ -237,7 +319,7 @@ class LearningStateService:
                 regressed_ats.append(holistic.regressed_at)
 
         status = self._rollup_status(statuses)
-        latest_event_id = max((event.id for event in events), default=None)
+        latest_event_id = max((event.id for event in base_events), default=None)
         mastered_at = max(mastered_ats) if status == "mastered" and mastered_ats else None
         regressed_at = (
             max(regressed_ats)

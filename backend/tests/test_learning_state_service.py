@@ -65,9 +65,10 @@ async def _event(
     uid: str,
     user_id: str,
     run_id: int,
-    objective_id: int,
+    objective_id: int | None,
     status: str,
     criterion_id: int | None = None,
+    resolves_event_uid: str | None = None,
 ):
     return await repo.append_event(
         event_uid=uid,
@@ -83,6 +84,7 @@ async def _event(
         evidence_excerpt=f"evidence {status}",
         interpretation=f"interpreted as {status}",
         confidence="high",
+        resolves_event_uid=resolves_event_uid,
     )
 
 
@@ -514,3 +516,119 @@ async def test_objective_history_returns_ordered_events_and_transition_rationale
     assert [event["event_uid"] for event in history["events"]] == ["ev-1", "ev-2"]
     assert "Direct evidence" in history["transitions"][0]["rationale"]
     assert history["transitions"][1]["to_status"] == "mastered"
+
+
+async def test_open_misconception_blocks_mastery_until_resolved(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """An objective whose every criterion is mastered stays blocked while a
+    linked misconception is open, and rolls up to mastered once a resolution
+    event references it (the canonical test-out case)."""
+    run, objective, criteria = await _seed_objective_with_criteria(course_repo, n=1)
+    await _event(
+        evidence_repo, uid="crit-m", user_id=1, run_id=run.id,
+        objective_id=objective.id, criterion_id=criteria[0].id, status="mastered",
+    )
+    await _event(
+        evidence_repo, uid="mc-1", user_id=1, run_id=run.id,
+        objective_id=objective.id, criterion_id=None, status="misconception",
+    )
+
+    states = await service.derive_for_student(user_id=1)
+    assert states[0].current_status == "misconception"
+
+    # A later event demonstrates the student no longer holds the misconception.
+    resolution = await _event(
+        evidence_repo, uid="res-1", user_id=1, run_id=run.id,
+        objective_id=objective.id, status="misconception_resolved",
+        resolves_event_uid="mc-1",
+    )
+
+    states = await service.derive_for_student(user_id=1)
+    assert states[0].current_status == "mastered"
+    assert states[0].latest_evidence_event_id == resolution.id
+
+
+async def test_criterion_mastery_does_not_clear_objective_misconception(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """Mastering the criterion a misconception happens to be tagged to must NOT
+    silently clear it — only an explicit resolution event does. This is the core
+    failure mode the redesign fixes."""
+    run, objective, criteria = await _seed_objective_with_criteria(course_repo, n=2)
+    await _event(
+        evidence_repo, uid="c0-m", user_id=1, run_id=run.id,
+        objective_id=objective.id, criterion_id=criteria[0].id, status="mastered",
+    )
+    # Misconception tagged to criterion[1] for context only.
+    await _event(
+        evidence_repo, uid="mc-1", user_id=1, run_id=run.id,
+        objective_id=objective.id, criterion_id=criteria[1].id, status="misconception",
+    )
+    # Student later masters criterion[1] without ever addressing the misconception.
+    await _event(
+        evidence_repo, uid="c1-m", user_id=1, run_id=run.id,
+        objective_id=objective.id, criterion_id=criteria[1].id, status="mastered",
+    )
+
+    states = await service.derive_for_student(user_id=1)
+    assert states[0].current_status == "misconception"  # still blocked, not cleared
+
+    # Only an explicit resolution clears it.
+    await _event(
+        evidence_repo, uid="res-1", user_id=1, run_id=run.id,
+        objective_id=objective.id, status="misconception_resolved",
+        resolves_event_uid="mc-1",
+    )
+    states = await service.derive_for_student(user_id=1)
+    assert states[0].current_status == "mastered"
+
+
+async def test_free_floating_misconception_blocks_no_objective(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """A misconception with no objective link (objective_id IS NULL) surfaces in
+    the open-misconceptions view but creates no objective state and never blocks
+    an unrelated mastered objective."""
+    run, objective = await _seed_objective(course_repo)
+    await _event(evidence_repo, uid="ev-m", user_id=1, run_id=run.id, objective_id=objective.id, status="mastered")
+    await _event(evidence_repo, uid="ff-mc", user_id=1, run_id=run.id, objective_id=None, status="misconception")
+
+    states = await service.derive_for_student(user_id=1)
+    assert {s.objective_id for s in states} == {objective.id}
+    assert states[0].current_status == "mastered"
+
+    open_mcs = await evidence_repo.list_open_misconceptions(user_id=1)
+    assert [m.event_uid for m in open_mcs] == ["ff-mc"]
+
+
+async def test_resolved_misconception_recurrence_reblocks(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """A fresh misconception event after a resolution is a new, distinct open
+    misconception that re-blocks mastery until itself resolved."""
+    run, objective, criteria = await _seed_objective_with_criteria(course_repo, n=1)
+    await _event(
+        evidence_repo, uid="crit-m", user_id=1, run_id=run.id,
+        objective_id=objective.id, criterion_id=criteria[0].id, status="mastered",
+    )
+    await _event(evidence_repo, uid="mc-1", user_id=1, run_id=run.id, objective_id=objective.id, status="misconception")
+    await _event(
+        evidence_repo, uid="res-1", user_id=1, run_id=run.id,
+        objective_id=objective.id, status="misconception_resolved", resolves_event_uid="mc-1",
+    )
+    states = await service.derive_for_student(user_id=1)
+    assert states[0].current_status == "mastered"
+
+    # Same belief gap resurfaces in a later session — new event, new id.
+    await _event(evidence_repo, uid="mc-2", user_id=1, run_id=run.id, objective_id=objective.id, status="misconception")
+    states = await service.derive_for_student(user_id=1)
+    assert states[0].current_status == "misconception"

@@ -275,9 +275,9 @@ async def get_objectives_overview(
         )
     )
 
-    # Active off-rubric signal: anchors (course-run level), open threads, and
-    # off-rubric misconceptions. Lets the mentor teach from durable learner facts
-    # ("knows Rust") and target gaps the rubric doesn't capture.
+    # Active off-rubric signal: anchors (course-run level) and open threads. Lets
+    # the mentor teach from durable learner facts ("knows Rust") and pick up loose
+    # ends the rubric doesn't capture.
     slug_by_objective_id = {e.objective.id: e.objective.slug for e in entries}
     notes = await evidence_repo.list_learning_notes(
         user_id=user_id, course_run_id=run.id, status="active"
@@ -290,6 +290,19 @@ async def get_objectives_overview(
         }
         for note in notes
     ]
+    # Misconceptions are the event ledger (source of truth), not notes; surface
+    # the still-open ones so the mentor sees current belief gaps.
+    open_misconceptions = await evidence_repo.list_open_misconceptions(
+        user_id=user_id, course_run_id=run.id
+    )
+    learning_notes.extend(
+        {
+            "kind": "misconception",
+            "body": mc.interpretation,
+            "objective_slug": slug_by_objective_id.get(mc.objective_id),
+        }
+        for mc in open_misconceptions
+    )
 
     return {
         "course_run": {"slug": run.slug, "title": run.title},

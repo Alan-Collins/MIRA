@@ -278,6 +278,7 @@ CREATE TABLE IF NOT EXISTS learning_evidence_events (
     interpretation TEXT NOT NULL,
     confidence TEXT NOT NULL CHECK (confidence IN ('low', 'medium', 'high')),
     source_json TEXT NOT NULL DEFAULT '{}',
+    resolves_event_uid TEXT,
     created_at TEXT NOT NULL,
     FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
     FOREIGN KEY (objective_id) REFERENCES course_objectives(id),

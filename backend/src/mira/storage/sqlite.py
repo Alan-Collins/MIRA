@@ -156,6 +156,11 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
             " REFERENCES objective_mastery_criteria(id)"
         )
         await conn.commit()
+    if evidence_cols and "resolves_event_uid" not in evidence_cols:
+        await conn.execute(
+            "ALTER TABLE learning_evidence_events ADD COLUMN resolves_event_uid TEXT"
+        )
+        await conn.commit()
 
     async with conn.execute("PRAGMA table_info(manager_concerns)") as cur:
         concern_cols = {row[1] for row in await cur.fetchall()}

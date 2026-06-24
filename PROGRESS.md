@@ -1,5 +1,37 @@
 # Progress
 
+## Misconception redesign: event ledger as single source of truth ✅
+
+Misconceptions were written to two disconnected places (an immutable evidence event read by the
+roll-up + a separate note read by mentor/test-out) and could never be cleared — a holistic
+misconception event blocked an objective's mastery forever. Redesigned so misconception **events
+are the single source of truth**, decoupled from criterion mastery, with an explicit resolution
+path. Plan: `~/.claude/plans/during-a-recent-session-elegant-kite.md`.
+
+- ✅ **Storage** (`schema.sql`, `sqlite.py`, `evidence_repository.py`): new nullable
+  `learning_evidence_events.resolves_event_uid` (guarded `ALTER` migration, no separate index —
+  matches the `criterion_id` precedent). `append_event` gains the param; new
+  `list_open_misconceptions(user, course_run?, objective?)` returns misconception events with no
+  referencing resolution (left-anti-join).
+- ✅ **Roll-up** (`state_service.py`): misconception + `misconception_resolved` events are
+  partitioned out of the criterion/holistic state machine; an open misconception forces the
+  objective to `misconception` (never `mastered`); resolving it lets the objective roll up.
+  Mastering a neighbouring criterion no longer silently clears a misconception. Free-floating
+  (objective-less) misconceptions block nothing.
+- ✅ **Summarizer** (`summarizer.py`, prompts): new `misconceptions[]` / `resolved_misconceptions[]`
+  extractor output + `ExtractedMisconception(Resolution)` models; `_persist_misconceptions`
+  (idempotent: new ones deduped per `(objective, interpretation)`, resolutions deduped via the open
+  view); `prior_open_misconceptions` fed back into context; misconception notes dropped.
+- ✅ **Readers** switched to the open-misconception view: `testout_rubric` (events, closes the
+  canonical "all criteria mastered + one misconception" test-out case), `assessor` block,
+  `mentor_tools.get_objectives_overview`, and `debrief_service` (suppresses misconceptions resolved
+  in-session).
+
+**Tests:** state-service (open blocks → resolve unblocks → mastered; criterion mastery doesn't
+clear; free-floating; recurrence), evidence-repo (open view + anti-join), summarizer (persist +
+idempotent re-run + free-floating + context plumbing), testout-rubric/assessor/mentor/debrief
+readers. Full backend suite green (1434 passed, 27 skipped).
+
 ## Broken-code read-only transcript: show original buggy starter ✅
 
 The manager/self read-only evidence view (`EvidenceModal`) rebuilds a broken-code session's

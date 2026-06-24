@@ -186,6 +186,46 @@ LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
                         "additionalProperties": False,
                     },
                 },
+                "misconceptions": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "objective_slug": {"type": ["string", "null"]},
+                            "criterion_uid": {"type": ["string", "null"]},
+                            "evidence_kind": {"type": "string", "enum": _EVIDENCE_KIND_ENUM},
+                            "evidence_excerpt": {"type": "string", "minLength": 1},
+                            "interpretation": {"type": "string", "minLength": 1},
+                            "confidence": {"type": "string", "enum": _CONFIDENCE_ENUM},
+                        },
+                        "required": [
+                            "objective_slug",
+                            "criterion_uid",
+                            "evidence_kind",
+                            "evidence_excerpt",
+                            "interpretation",
+                            "confidence",
+                        ],
+                        "additionalProperties": False,
+                    },
+                },
+                "resolved_misconceptions": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "misconception_id": {"type": "string", "minLength": 1},
+                            "evidence_excerpt": {"type": "string", "minLength": 1},
+                            "interpretation": {"type": "string", "minLength": 1},
+                        },
+                        "required": [
+                            "misconception_id",
+                            "evidence_excerpt",
+                            "interpretation",
+                        ],
+                        "additionalProperties": False,
+                    },
+                },
                 "freeform_observations": {"type": "array", "items": {"type": "string"}},
                 "anchors": {"type": "array", "items": {"type": "string"}},
                 "open_threads": {"type": "array", "items": {"type": "string"}},
@@ -266,6 +306,38 @@ class ExtractedObjectiveEvidence(BaseModel):
     confidence: Literal["low", "medium", "high"]
 
 
+class ExtractedMisconception(BaseModel):
+    """A student belief gap, recorded as the source-of-truth misconception event.
+
+    Linked to an in-scope objective via ``objective_slug`` when one fits, else
+    ``None`` (free-floating). ``criterion_uid`` is an optional context tag only —
+    it does NOT drive criterion mastery.
+    """
+
+    objective_slug: str | None = None
+    criterion_uid: str | None = None
+    evidence_kind: Literal[
+        "student_statement",
+        "student_code",
+        "student_action",
+        "hidden_test",
+        "completion_signal",
+        "not_observed",
+    ]
+    evidence_excerpt: str = Field(min_length=1)
+    interpretation: str = Field(min_length=1)
+    confidence: Literal["low", "medium", "high"]
+
+
+class ExtractedMisconceptionResolution(BaseModel):
+    """Evidence the student no longer holds a previously-open misconception,
+    referencing it by the id supplied in ``prior_open_misconceptions``."""
+
+    misconception_id: str = Field(min_length=1)
+    evidence_excerpt: str = Field(min_length=1)
+    interpretation: str = Field(min_length=1)
+
+
 class ExtractedExerciseOutcome(BaseModel):
     status: Literal[
         "completed",
@@ -296,6 +368,10 @@ class ExtractedTaTopicCompletion(BaseModel):
 class ExtractedLearningEvidence(BaseModel):
     exercise_outcome: ExtractedExerciseOutcome
     objective_evidence: list[ExtractedObjectiveEvidence]
+    misconceptions: list[ExtractedMisconception] = Field(default_factory=list)
+    resolved_misconceptions: list[ExtractedMisconceptionResolution] = Field(
+        default_factory=list
+    )
     freeform_observations: list[str] = Field(default_factory=list)
     anchors: list[str] = Field(default_factory=list)
     open_threads: list[str] = Field(default_factory=list)
@@ -557,7 +633,6 @@ class Summarizer:
             crit = criterion_cache[uid]
             return crit.id if crit is not None and crit.objective_id == objective.id else None
 
-        offrubric_misconceptions: list[tuple[object, ExtractedObjectiveEvidence]] = []
         for item in extracted.objective_evidence:
             objective = objective_by_slug.get(item.objective_slug)
             criterion_id = await _resolve_criterion_id(item.criterion_uid, objective)
@@ -566,10 +641,6 @@ class Summarizer:
             # exemption; anything weaker is recorded as `partial` (no test-out).
             if is_testout and status == "mastered" and item.confidence != "high":
                 status = "partial"
-            # An off-rubric misconception (no criterion) is also surfaced as a
-            # queryable learning note so the mentor can see gaps the rubric misses.
-            if status == "misconception" and criterion_id is None and objective is not None:
-                offrubric_misconceptions.append((objective, item))
             events.append(
                 await self._evidence_repo.append_event(
                     event_uid=f"ev_{uuid4().hex}",
@@ -598,13 +669,29 @@ class Summarizer:
                 )
             )
 
+        events.extend(
+            await self._persist_misconceptions(
+                conv_id=conv_id,
+                user_id=user_id,
+                session_id=session_id,
+                course_run_id=course_run_id,
+                exercise_id=exercise_id,
+                objective_by_slug=objective_by_slug,
+                resolve_criterion_id=_resolve_criterion_id,
+                extracted=extracted,
+                session_kind=session_kind,
+                is_popup=is_popup,
+                is_testout=is_testout,
+                audit_id=audit_id,
+            )
+        )
+
         await self._persist_learning_notes(
             user_id=user_id,
             conv_id=conv_id,
             session_id=session_id,
             course_run_id=course_run_id,
             extracted=extracted,
-            offrubric_misconceptions=offrubric_misconceptions,
             audit_id=audit_id,
         )
         for topic in extracted.ta_topic_completion:
@@ -640,6 +727,125 @@ class Summarizer:
                 )
         return events
 
+    async def _persist_misconceptions(
+        self,
+        *,
+        conv_id: str,
+        user_id: str,
+        session_id: str,
+        course_run_id: int | None,
+        exercise_id: int | None,
+        objective_by_slug: dict,
+        resolve_criterion_id,
+        extracted: ExtractedLearningEvidence,
+        session_kind: str,
+        is_popup: bool,
+        is_testout: bool,
+        audit_id: int | None,
+    ) -> list:
+        """Persist the misconception ledger: new open misconceptions + resolutions.
+
+        Misconceptions are the immutable source of truth (status ``misconception``),
+        linked to an in-scope objective when the slug resolves, else free-floating
+        (``objective_id`` NULL). A resolution is a ``misconception_resolved`` event
+        carrying the open misconception's ``event_uid`` in ``resolves_event_uid``.
+
+        Both writes are idempotent across summary re-runs: new misconceptions are
+        deduped by ``(objective_id, interpretation)`` within the conversation, and a
+        resolution is skipped when the target is no longer open (a prior pass cleared
+        it) or already resolved in this conversation.
+        """
+        events: list = []
+        if self._evidence_repo is None:
+            return events
+
+        conv_events = await self._evidence_repo.list_events(
+            conv_id=conv_id, user_id=user_id
+        )
+        seen_misconceptions = {
+            (event.objective_id, event.interpretation.strip())
+            for event in conv_events
+            if event.status == "misconception"
+        }
+        for item in extracted.misconceptions:
+            objective = (
+                objective_by_slug.get(item.objective_slug)
+                if item.objective_slug
+                else None
+            )
+            objective_id = objective.id if objective is not None else None
+            criterion_id = await resolve_criterion_id(item.criterion_uid, objective)
+            key = (objective_id, item.interpretation.strip())
+            if key in seen_misconceptions:
+                continue
+            seen_misconceptions.add(key)
+            events.append(
+                await self._evidence_repo.append_event(
+                    event_uid=f"ev_{uuid4().hex}",
+                    user_id=user_id,
+                    course_run_id=course_run_id,
+                    objective_id=objective_id,
+                    criterion_id=criterion_id,
+                    exercise_id=exercise_id,
+                    conv_id=conv_id,
+                    session_id=session_id,
+                    status="misconception",
+                    evidence_kind=item.evidence_kind,
+                    evidence_excerpt=item.evidence_excerpt,
+                    interpretation=item.interpretation,
+                    confidence=item.confidence,
+                    source_json={
+                        "pipeline": LEARNING_EVIDENCE_PIPELINE_NAME,
+                        "audit_log_id": audit_id,
+                        "objective_slug": item.objective_slug,
+                        "criterion_uid": item.criterion_uid,
+                        "session_kind": session_kind,
+                        **({"assistance_context": "mentor_popup"} if is_popup else {}),
+                        **({"assessment_mode": "test_out"} if is_testout else {}),
+                    },
+                )
+            )
+
+        if extracted.resolved_misconceptions:
+            open_by_uid = {
+                m.event_uid: m
+                for m in await self._evidence_repo.list_open_misconceptions(
+                    user_id=user_id
+                )
+            }
+            resolved_this_run: set[str] = set()
+            for resolution in extracted.resolved_misconceptions:
+                target = open_by_uid.get(resolution.misconception_id)
+                # Skip unknown/hallucinated ids and ones already cleared (idempotent).
+                if target is None or resolution.misconception_id in resolved_this_run:
+                    continue
+                resolved_this_run.add(resolution.misconception_id)
+                events.append(
+                    await self._evidence_repo.append_event(
+                        event_uid=f"ev_{uuid4().hex}",
+                        user_id=user_id,
+                        course_run_id=target.course_run_id,
+                        objective_id=target.objective_id,
+                        criterion_id=target.criterion_id,
+                        exercise_id=exercise_id,
+                        conv_id=conv_id,
+                        session_id=session_id,
+                        status="misconception_resolved",
+                        evidence_kind="student_statement",
+                        evidence_excerpt=resolution.evidence_excerpt,
+                        interpretation=resolution.interpretation,
+                        confidence="high",
+                        resolves_event_uid=resolution.misconception_id,
+                        source_json={
+                            "pipeline": LEARNING_EVIDENCE_PIPELINE_NAME,
+                            "audit_log_id": audit_id,
+                            "session_kind": session_kind,
+                            **({"assessment_mode": "test_out"} if is_testout else {}),
+                        },
+                    )
+                )
+        return events
+
     async def _persist_learning_notes(
         self,
         *,
@@ -648,15 +854,14 @@ class Summarizer:
         session_id: str,
         course_run_id: int | None,
         extracted: ExtractedLearningEvidence,
-        offrubric_misconceptions: list,
         audit_id: int | None,
     ) -> None:
-        """Promote off-rubric signal into queryable student_learning_notes.
+        """Promote off-rubric signal (anchors, open threads) into queryable
+        course-run-scoped ``student_learning_notes``.
 
-        Anchors (durable learner facts) and open threads are course-run scoped;
-        off-rubric misconceptions are tagged to their objective. Deduplicated by
-        body against existing active notes of the same kind so incremental
-        re-runs don't pile up repeats.
+        Misconceptions are NOT notes — they are the misconception-event ledger
+        (see ``_persist_misconceptions``). Deduplicated by body against existing
+        active notes of the same kind so incremental re-runs don't pile up repeats.
         """
         if self._evidence_repo is None:
             return
@@ -686,13 +891,6 @@ class Summarizer:
             await _add("anchor", anchor)
         for thread in extracted.open_threads:
             await _add("open_thread", thread)
-        for objective, item in offrubric_misconceptions:
-            await _add(
-                "misconception",
-                item.interpretation,
-                objective_id=objective.id,
-                evidence_excerpt=item.evidence_excerpt,
-            )
 
     @staticmethod
     def render_markdown_debug_summary(
@@ -988,7 +1186,8 @@ class Summarizer:
                 for c in rubric.criteria
             ]
             testout_misconceptions = [
-                {"note_uid": n.note_uid, "body": n.body} for n in rubric.misconceptions
+                {"id": m.event_uid, "text": m.interpretation}
+                for m in rubric.misconceptions
             ]
             if rubric.fell_back:
                 # A non-mastered objective should always expose a blocking criterion or
@@ -1038,6 +1237,9 @@ class Summarizer:
         prior_anchors, prior_freeform, prior_open_threads = (
             await self._prior_summary_lists(conv_id)
         )
+        prior_open_misconceptions = await self._prior_open_misconceptions(
+            user_id=user_id, in_scope=all_objectives
+        )
         return {
             "conv_id": conv_id,
             "user_id": user_id,
@@ -1068,8 +1270,36 @@ class Summarizer:
             "prior_anchors": prior_anchors,
             "prior_freeform_observations": prior_freeform,
             "prior_open_threads": prior_open_threads,
+            "prior_open_misconceptions": prior_open_misconceptions,
             "mentor_popup_evidence": mentor_popup_evidence,
         }
+
+    async def _prior_open_misconceptions(
+        self, *, user_id: str, in_scope: dict
+    ) -> list[dict]:
+        """Open misconceptions the extractor may resolve this pass.
+
+        Covers in-scope objectives plus free-floating (objective-less)
+        misconceptions; each carries its ``id`` (event_uid) so the extractor can
+        reference it in ``resolved_misconceptions``. Out-of-scope objectives are
+        omitted to keep the prompt bounded.
+        """
+        if self._evidence_repo is None:
+            return []
+        id_to_slug = {obj.id: obj.slug for obj in in_scope.values()}
+        open_mcs = await self._evidence_repo.list_open_misconceptions(user_id=user_id)
+        result: list[dict] = []
+        for mc in open_mcs:
+            if mc.objective_id is not None and mc.objective_id not in id_to_slug:
+                continue
+            result.append(
+                {
+                    "id": mc.event_uid,
+                    "objective_slug": id_to_slug.get(mc.objective_id),
+                    "text": mc.interpretation,
+                }
+            )
+        return result
 
     async def _prior_summary_lists(
         self, conv_id: str

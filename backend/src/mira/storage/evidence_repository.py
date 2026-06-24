@@ -43,6 +43,7 @@ class LearningEvidenceEvent:
     confidence: str
     source_json: JsonValue
     created_at: str
+    resolves_event_uid: str | None = None
 
 
 @dataclass(frozen=True)
@@ -111,7 +112,7 @@ class HiddenTestRun:
 _EVENT_COLS = (
     "id, event_uid, user_id, course_run_id, objective_id, criterion_id, exercise_id,"
     " conv_id, session_id, status, evidence_kind, evidence_excerpt, interpretation,"
-    " confidence, source_json, created_at"
+    " confidence, source_json, created_at, resolves_event_uid"
 )
 _STATE_COLS = (
     "user_id, course_run_id, objective_id, current_status, trend,"
@@ -150,6 +151,7 @@ def _row_to_event(row: tuple) -> LearningEvidenceEvent:
         confidence=row[13],
         source_json=_decode(row[14]),
         created_at=row[15],
+        resolves_event_uid=row[16],
     )
 
 
@@ -192,13 +194,14 @@ class EvidenceRepository:
         confidence: str,
         criterion_id: int | None = None,
         source_json: JsonValue | None = None,
+        resolves_event_uid: str | None = None,
     ) -> LearningEvidenceEvent:
         async with self._conn.execute(
             "INSERT INTO learning_evidence_events"
             " (event_uid, user_id, course_run_id, objective_id, criterion_id, exercise_id,"
             " conv_id, session_id, status, evidence_kind, evidence_excerpt, interpretation,"
-            " confidence, source_json, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " confidence, source_json, resolves_event_uid, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 event_uid,
                 user_id,
@@ -214,6 +217,7 @@ class EvidenceRepository:
                 interpretation,
                 confidence,
                 _encode(source_json),
+                resolves_event_uid,
                 _now_iso(),
             ),
         ) as cur:
@@ -289,6 +293,43 @@ class EvidenceRepository:
             f"SELECT {_EVENT_COLS} FROM learning_evidence_events"
             f" WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT ?",
             (*params, limit),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_event(row) for row in rows]
+
+    async def list_open_misconceptions(
+        self,
+        *,
+        user_id: str,
+        course_run_id: int | None = None,
+        objective_id: int | None = None,
+    ) -> list[LearningEvidenceEvent]:
+        """Misconception events with no resolving event referencing them.
+
+        A misconception is the immutable source of truth for a student belief gap;
+        it is *open* until a later ``misconception_resolved`` event carries its
+        ``event_uid`` in ``resolves_event_uid``. Free-floating misconceptions
+        (``objective_id IS NULL``) are returned too — they surface to the mentor
+        but block no objective's mastery. Pass ``objective_id`` to scope to one LO.
+        """
+        clauses = ["status = 'misconception'", "user_id = ?"]
+        params: list[Any] = [user_id]
+        if course_run_id is not None:
+            clauses.append("course_run_id = ?")
+            params.append(course_run_id)
+        if objective_id is not None:
+            clauses.append("objective_id = ?")
+            params.append(objective_id)
+        clauses.append(
+            "event_uid NOT IN ("
+            "SELECT resolves_event_uid FROM learning_evidence_events"
+            " WHERE resolves_event_uid IS NOT NULL AND user_id = ?)"
+        )
+        params.append(user_id)
+        async with self._conn.execute(
+            f"SELECT {_EVENT_COLS} FROM learning_evidence_events"
+            f" WHERE {' AND '.join(clauses)} ORDER BY id",
+            tuple(params),
         ) as cur:
             rows = await cur.fetchall()
         return [_row_to_event(row) for row in rows]

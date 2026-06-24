@@ -196,14 +196,17 @@ async def test_objectives_overview_includes_all_criteria_and_active_notes(
         user_id=USER, course_run_id=run.id, objective_id=obj.id, criterion_id=hidden.id,
         current_status="struggling", trend="declining", latest_evidence_event_id=None,
     )
-    # A course-run-level anchor and an objective-scoped misconception.
+    # A course-run-level anchor (note) and an objective-scoped misconception
+    # (event ledger — the source of truth, surfaced from the open view).
     await evidence_repo.create_learning_note(
         note_uid="note-anchor", user_id=USER, course_run_id=run.id,
         kind="anchor", body="Knows Rust",
     )
-    await evidence_repo.create_learning_note(
-        note_uid="note-misc", user_id=USER, course_run_id=run.id, objective_id=obj.id,
-        kind="misconception", body="Thinks lists are immutable",
+    await evidence_repo.append_event(
+        event_uid="mc-1", user_id=USER, course_run_id=run.id, objective_id=obj.id,
+        exercise_id=None, conv_id="c0", session_id="s0", status="misconception",
+        evidence_kind="student_statement", evidence_excerpt="x",
+        interpretation="Thinks lists are immutable", confidence="high",
     )
     await evidence_repo.create_learning_note(
         note_uid="note-resolved", user_id=USER, course_run_id=run.id,
