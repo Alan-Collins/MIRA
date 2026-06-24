@@ -115,6 +115,41 @@ _SCENARIO_DESCRIPTIONS: dict[str, str] = {
 TESTOUT_EVIDENCE_PROMPT = "extract_testout_evidence"
 GENERAL_EVIDENCE_PROMPT = "extract_learning_evidence"
 
+# Every conditional section the general-evidence prompt declares. The call site
+# owns this set; a test asserts it equals the prompt's declared sections so an
+# orphaned block (declared but never selected) or a stale flag is caught.
+EVIDENCE_SECTION_KEYS = frozenset(
+    {
+        "kind_mentor_standalone",
+        "ta_completion",
+        "popup_evidence",
+        "prior_events",
+        "prior_notes",
+    }
+)
+
+
+def _evidence_sections(input_json: dict) -> set[str]:
+    """Task-specific sections of the general-evidence prompt that apply to this
+    session, derived from the already-assembled extraction context so the prompt
+    is never rendered missing a section it needs (or carrying one it doesn't)."""
+    sections: set[str] = set()
+    if input_json.get("session_kind") == "mentor_standalone":
+        sections.add("kind_mentor_standalone")
+    if input_json.get("ta_topics"):
+        sections.add("ta_completion")
+    if input_json.get("mentor_popup_evidence"):
+        sections.add("popup_evidence")
+    if input_json.get("prior_events"):
+        sections.add("prior_events")
+    if (
+        input_json.get("prior_anchors")
+        or input_json.get("prior_freeform_observations")
+        or input_json.get("prior_open_threads")
+    ):
+        sections.add("prior_notes")
+    return sections
+
 _DEFAULT_SCENARIO_DESCRIPTION = (
     "The HUMAN USER is the student whose learning we are tracking. "
     "The AI PERSONA is playing a role in the exercise."
@@ -526,13 +561,11 @@ class Summarizer:
             scenario_description=scenario_description,
             prior_events=prior_events,
         )
-        template = (
-            TESTOUT_EVIDENCE_PROMPT
-            if input_json.get("session_kind") == "testout"
-            else GENERAL_EVIDENCE_PROMPT
-        )
+        is_testout = input_json.get("session_kind") == "testout"
+        template = TESTOUT_EVIDENCE_PROMPT if is_testout else GENERAL_EVIDENCE_PROMPT
         rendered_prompt = self._loader.render(
             template,
+            sections=None if is_testout else _evidence_sections(input_json),
             input_json=json.dumps(input_json, indent=2, sort_keys=True),
         )
         model = await self._resolve_model()

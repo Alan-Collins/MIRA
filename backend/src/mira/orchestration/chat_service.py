@@ -26,7 +26,12 @@ from ..llm.anthropic_client import AnthropicClient
 from ..learning.mentor_tools import truncate_summary_body
 from ..learning.state_service import LearningStateService
 from .handlers import DispatchContext
-from .prompt_context import criteria_block, hidden_tests_block, manager_prompt_block
+from .prompt_context import (
+    criteria_block,
+    has_hidden_tests,
+    hidden_tests_block,
+    manager_prompt_block,
+)
 from .streaming import ReplyStream
 from .tools.mentor import SET_STUDENT_NAME_TOOL, mentor_student_name_block
 from .tools.pair import (
@@ -975,6 +980,7 @@ class ChatService:
         persona = build_pair_coder_persona(mode)
         return self._prompts.render(
             persona.prompt_template,
+            sections={"hidden_tests"} if has_hidden_tests(exercise) else set(),
             focus=focus,
             exercise_description=(exercise.description or "") if exercise else "",
             manager_prompt=manager_prompt_block(
@@ -1025,6 +1031,7 @@ class ChatService:
             manager_block = manager_prompt_block(combined)
         return self._prompts.render(
             "broken_code_persona",
+            sections={"hidden_tests"} if has_hidden_tests(exercise) else set(),
             exercise_description=(exercise.description or "") if exercise else "",
             starter_code=(exercise.starter_code or "") if exercise else "",
             language=(exercise.starter_code_language or "python") if exercise else "python",

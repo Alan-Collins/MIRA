@@ -44,6 +44,11 @@ branch in `chat_service.py`):
 5. If the persona has tools, add the schema dicts + an executor class in
    `orchestration/tools/<domain>.py` and offer them from the handler.
 
+Task-specific prompt guidance that only applies in some sessions should be a
+`<!--section:KEY-->` block in the prompt file (not always-on prose), with the `KEY` derived at the
+render site from session-stable signals and passed via `loader.render(..., sections=...)`. See
+`docs/prompts/CLAUDE.md` → "Conditional content".
+
 `conv_id` prefix convention (from `registry.py`):
 - `office_hours*` → student persona
 - `mentor-standalone*` → mentor_standalone persona

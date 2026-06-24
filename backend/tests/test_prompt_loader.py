@@ -167,6 +167,50 @@ def test_declared_sections_lists_section_keys(tmp_path: Path) -> None:
     assert loader.declared_sections("s") == {"alpha", "beta"}
 
 
+_PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+
+
+def test_pair_and_broken_prompts_declare_only_hidden_tests_section() -> None:
+    loader = PromptLoader(_PROMPTS_DIR)
+    for template in (
+        "pair_coder_driver_persona",
+        "pair_coder_nav_persona",
+        "broken_code_persona",
+    ):
+        assert loader.declared_sections(template) == {"hidden_tests"}
+
+
+def test_hidden_tests_section_stripped_when_not_selected() -> None:
+    loader = PromptLoader(_PROMPTS_DIR)
+    rendered = loader.render(
+        "broken_code_persona",
+        sections=set(),
+        exercise_description="d",
+        starter_code="s",
+        language="python",
+        manager_prompt="",
+        hidden_tests="",
+    )
+    # Nothing left wrapped, and the hidden-test prose is gone.
+    assert "<!--section:" not in rendered and "<!--/section:" not in rendered
+    assert "run_hidden_tests" not in rendered
+
+
+def test_hidden_tests_section_kept_when_selected() -> None:
+    loader = PromptLoader(_PROMPTS_DIR)
+    rendered = loader.render(
+        "broken_code_persona",
+        sections={"hidden_tests"},
+        exercise_description="d",
+        starter_code="s",
+        language="python",
+        manager_prompt="",
+        hidden_tests="<hidden_tests>...</hidden_tests>",
+    )
+    assert "<!--section:" not in rendered
+    assert "run_hidden_tests" in rendered
+
+
 def test_existing_student_and_mentor_prompts_load() -> None:
     # Smoke-test against the real files shipped with the repo.
     loader = PromptLoader(Path(__file__).resolve().parents[2] / "docs" / "prompts")

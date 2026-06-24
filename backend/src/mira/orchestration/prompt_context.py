@@ -31,13 +31,21 @@ def manager_prompt_block(text: str) -> str:
     )
 
 
+def has_hidden_tests(exercise: Exercise | None) -> bool:
+    """True when the exercise carries hidden-test source.
+
+    The single predicate behind both the injected ``<hidden_tests>`` block and
+    the ``hidden_tests`` prompt section, so prose and content can't drift."""
+    return exercise is not None and bool((exercise.hidden_tests or "").strip())
+
+
 def hidden_tests_block(exercise: Exercise | None) -> str:
     """Wrap the exercise's hidden test source in a <hidden_tests> delimiter.
 
     Returns "" when there are no hidden tests so no empty delimiter leaks into
     the prompt. The source is static per exercise, so this belongs in the cached
     system prefix (never in volatile per-turn session context)."""
-    if exercise is None or not (exercise.hidden_tests or "").strip():
+    if not has_hidden_tests(exercise):
         return ""
     return (
         "<hidden_tests>\n"

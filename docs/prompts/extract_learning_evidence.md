@@ -62,6 +62,7 @@ not invent your own bar for what "mastery" means.
   (see "Misconceptions" below). Score a criterion the student is shaky on as `partial` or
   `struggling` here, and record the specific belief gap as a misconception item.
 
+<!--section:kind_mentor_standalone-->
 ### Mentor conversations (`session_kind` = `mentor_standalone`)
 
 These sessions are a one-on-one chat between the HUMAN USER and an AI mentor; there is no
@@ -78,6 +79,7 @@ what the mentor just told them.
   independently — they explained, applied, or corrected it without the mentor having just handed
   them the answer.
 - `guided` is ignored for non-mentor session kinds; leave it `false` there.
+<!--/section:kind_mentor_standalone-->
 
 Exercise outcome:
 - Completion and mastery are separate. A student may complete the exercise while still showing a
@@ -85,6 +87,7 @@ Exercise outcome:
 - Use hidden test pass/fail status and completion criteria only for `exercise_outcome`, not as
   standalone evidence of mastery.
 
+<!--section:ta_completion-->
 TA office-hours completion:
 - When `ta_topics` are present in the context, evaluate the selected topic's expected components.
 - Mark each expected component as `addressed` when HUMAN USER evidence covers it.
@@ -94,6 +97,7 @@ TA office-hours completion:
 - A TA topic is `complete` only when every expected component is either `addressed` or `not_known`.
   Any `unresolved` component makes the topic `incomplete`.
 - Do not treat AI PERSONA hints or statements as evidence that a component was addressed.
+<!--/section:ta_completion-->
 
 ## Misconceptions (the belief-gap ledger)
 
@@ -142,6 +146,7 @@ reusable, not exercise-trivia.
 - `open_threads` — questions left unresolved or topics the student wanted to return to.
 - `freeform_observations` — anything notable that is neither objective evidence nor the above.
 
+<!--section:prior_events-->
 ## Prior events (incremental summarisation)
 
 The context payload contains a `prior_events` list. When this list is non-empty,
@@ -165,7 +170,9 @@ of the prior observation.
 - If the HUMAN USER restates an old idea verbatim without new reasoning, do
   not emit a fresh `mastered` event — that is review, not new evidence.
 - When `prior_events` is empty, treat the transcript as the full first pass.
+<!--/section:prior_events-->
 
+<!--section:prior_notes-->
 ## Prior freeform notes (deduplication)
 
 The context payload also contains `prior_anchors`, `prior_freeform_observations`,
@@ -181,7 +188,9 @@ passes of this pipeline already recorded for this same conversation.
 - An open thread that a prior pass listed and the HUMAN USER has now resolved should
   not be re-listed as open.
 - When all three prior_* lists are empty, treat the transcript as the full first pass.
+<!--/section:prior_notes-->
 
+<!--section:popup_evidence-->
 ## Mentor popup evidence (parent sessions only)
 
 The context payload contains a `mentor_popup_evidence` list. For non-popup
@@ -202,6 +211,7 @@ When this list is non-empty:
   question during popup should not see all their evidence on the rest of the
   exercise downgraded.
 - When the list is empty, this rule does not apply.
+<!--/section:popup_evidence-->
 
 Output JSON must match the configured schema.
 
