@@ -62,6 +62,23 @@ not invent your own bar for what "mastery" means.
   (see "Misconceptions" below). Score a criterion the student is shaky on as `partial` or
   `struggling` here, and record the specific belief gap as a misconception item.
 
+### Mentor conversations (`session_kind` = `mentor_standalone`)
+
+These sessions are a one-on-one chat between the HUMAN USER and an AI mentor; there is no
+exercise, so `exercise_outcome` is not meaningful — use `insufficient_evidence`. The mentor is
+actively teaching, so be careful to separate what the student independently demonstrates from
+what the mentor just told them.
+
+- Set `guided: true` on an objective-evidence item when the student's demonstration was
+  scaffolded by the mentor in the same exchange — e.g. they restated or applied a concept right
+  after the mentor explained it, or only got there with the mentor's prompting. Guided mastery is
+  recorded but capped (it cannot reach full `mastered` on its own until the student shows it
+  unassisted later).
+- Set `guided: false` (the default) only when the student reasoned to the demonstration
+  independently — they explained, applied, or corrected it without the mentor having just handed
+  them the answer.
+- `guided` is ignored for non-mentor session kinds; leave it `false` there.
+
 Exercise outcome:
 - Completion and mastery are separate. A student may complete the exercise while still showing a
   misconception, or demonstrate mastery without meeting completion criteria.

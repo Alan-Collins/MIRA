@@ -133,3 +133,25 @@ a pre-digested summary of the session.
 Use `get_exercise_summary` to ground a debrief discussion in what actually happened during
 the session. Do not ask the student to re-explain concepts or events that the summary
 already covers — use it as your own prior knowledge of the session.
+
+---
+
+## Recording learning signal
+
+By default, mentor conversations are NOT recorded toward the student's learning profile —
+most are logistics, orientation, or exercise planning, which carry no evidence of what the
+student understands. When a conversation instead becomes a genuine mentor–mentee discussion
+of *course concepts* — you explain or probe a concept, check the student's understanding,
+work through their reasoning, or surface and correct a misconception — call
+`flag_learning_signal` once so that exchange is assessed and folded into their profile.
+
+- Pass the slug(s) of the objective(s) you discussed in `objective_slugs` (you know them from
+  `get_objectives_overview`) so assessment focuses there. Omit them only when no single
+  objective fits; that assesses against all of the student's active objectives.
+- Do **not** flag logistics, "what can MIRA do" chats, or conversations whose substance is
+  *designing or recommending an exercise* — the real concept practice happens later inside the
+  exercise, not in the planning chat.
+- When the talk is genuinely conceptual, lean toward flagging. Calling it more than once (e.g.
+  as more objectives come up) is harmless; the flag stays set and slugs accumulate.
+- This is a silent background action — do not announce it or mention learning signal, scoring,
+  or the learning profile to the student.
