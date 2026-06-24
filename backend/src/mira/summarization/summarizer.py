@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
+from mira.learning.mentor_tools import _module_started
 from mira.learning.testout_rubric import build_testout_rubric
 from mira.llm.anthropic_client import AnthropicClient
 from mira.personas.prompt_loader import PromptLoader
@@ -1137,6 +1139,13 @@ class Summarizer:
         if testout_objective is not None:
             primary = {testout_objective.slug: testout_objective}
             secondary: dict[str, object] = {}
+        elif session_kind == "mentor_standalone" and exercise is None:
+            # A flagged mentor session has no exercise; assess against the student's
+            # active rubric, scoped to any objectives the mentor named when flagging.
+            named_slugs = await self._profile_repo.get_session_learning_signal_slugs(conv_id)
+            primary, secondary = await self._objectives_for_mentor_standalone(
+                user_id, named_slugs
+            )
         else:
             primary, secondary = await self._tiered_objectives_for_exercise(exercise)
         mentor_popup_evidence: list[dict] = []
@@ -1368,6 +1377,68 @@ class Summarizer:
             if obj_module is not None and obj_module.position <= current_module.position:
                 secondary[obj.slug] = obj
         return primary, secondary
+
+    async def _resolve_student_course_run_id(self, user_id: str) -> int | None:
+        """The student's most recent course run, derived from their evidence events.
+
+        A mentor-standalone session carries no exercise to name a run, so we infer it
+        from the student's learning evidence (the same source
+        ``LearningStateService.student_course_run_slugs`` uses). Events are ordered
+        oldest-first, so we scan from the end for the latest run the student has signal
+        in. Returns None for a student with no evidence yet (nothing to assess against).
+        """
+        if self._evidence_repo is None:
+            return None
+        events = await self._evidence_repo.list_events(user_id=user_id)
+        for event in reversed(events):
+            if event.course_run_id is not None:
+                return event.course_run_id
+        return None
+
+    async def _active_objectives_for_run(self, run_id: int) -> dict[str, object]:
+        """Approved, non-excluded objectives in started modules for a course run.
+
+        The mentor-standalone analogue of ``_tiered_objectives_for_exercise``: a mentor
+        session has no exercise, so the assessable set is the student's currently-active
+        rubric — the same selection the mentor's ``get_objectives_overview`` tool used to
+        pick the slugs it may have flagged (see ``mentor_tools.build_objective_entries``).
+        """
+        if self._course_repo is None:
+            return {}
+        objectives = await self._course_repo.list_objectives(run_id)
+        module_starts = {
+            m.id: m.starts_at for m in await self._course_repo.list_modules(run_id)
+        }
+        now = datetime.now(timezone.utc)
+        active: dict[str, object] = {}
+        for obj in objectives:
+            if obj.status != "approved" or getattr(obj, "practice_excluded", False):
+                continue
+            if obj.module_id is not None and not _module_started(
+                module_starts.get(obj.module_id), now
+            ):
+                continue
+            active[obj.slug] = obj
+        return active
+
+    async def _objectives_for_mentor_standalone(
+        self, user_id: str, named_slugs: list[str]
+    ) -> tuple[dict[str, object], dict[str, object]]:
+        """(primary, secondary) for a flagged mentor-standalone session.
+
+        Resolves the student's active rubric, then scopes to the objective slugs the
+        mentor named when flagging (``primary`` = those, ``secondary`` = {}). When the
+        mentor named none, the whole active rubric is the primary set. There is no
+        exercise, so there is no primary/secondary tiering to mirror.
+        """
+        run_id = await self._resolve_student_course_run_id(user_id)
+        if run_id is None:
+            return {}, {}
+        active = await self._active_objectives_for_run(run_id)
+        if named_slugs:
+            scoped = {slug: active[slug] for slug in named_slugs if slug in active}
+            return scoped, {}
+        return active, {}
 
     async def _objectives_for_exercise(self, exercise) -> dict[str, object]:
         primary, secondary = await self._tiered_objectives_for_exercise(exercise)

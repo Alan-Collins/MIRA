@@ -93,6 +93,25 @@ class ProfileRepository:
             row = await cur.fetchone()
         return row[0] if row is not None else None
 
+    async def get_session_learning_signal_slugs(self, conv_id: str) -> list[str]:
+        """Objective slugs the mentor named when flagging this session's learning signal.
+
+        Empty when the session is unflagged or the mentor named no objectives (which
+        means "assess against all the student's active objectives").
+        """
+        async with self._conn.execute(
+            "SELECT learning_signal_objective_slugs FROM sessions WHERE conv_id = ?",
+            (conv_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None or not row[0]:
+            return []
+        try:
+            slugs = json.loads(row[0])
+        except json.JSONDecodeError:
+            return []
+        return [s for s in slugs if isinstance(s, str)] if isinstance(slugs, list) else []
+
     async def get_parent_exercise_id(self, conv_id: str) -> int | None:
         """For a popup session, return the exercise_id recorded on its parent."""
         async with self._conn.execute(
