@@ -77,14 +77,15 @@ type CourseDetail = {
 type ObjectiveReference = {
   objective_slug: string;
   success_criteria: string[];
+  criterion_uids: string[];
 };
 
-// While editing, success criteria are held as the raw textarea text (one criterion
-// per line) so leading/trailing spaces and blank lines survive each keystroke. They
-// are normalized into the ObjectiveReference array shape on save.
+// While editing, an objective reference holds the selected mastery-criterion uids
+// the exercise targets. An empty list means "target all of the objective's
+// criteria". Free-text success_criteria are deprecated and no longer authored here.
 type ObjectiveReferenceDraft = {
   objective_slug: string;
-  success_criteria: string;
+  criterion_uids: string[];
 };
 
 type TaExpectedComponent = {
@@ -282,11 +283,18 @@ async function fetchCourseDetail(slug: string): Promise<CourseDetail> {
   return resp.json();
 }
 
+type CoverageCriterion = {
+  criterion_uid: string;
+  label: string;
+  position: number;
+};
+
 type CoverageEntry = {
   objective: CourseObjective & { practice_excluded?: boolean };
   covered: boolean;
   practice_excluded: boolean;
   status: string;
+  criteria?: CoverageCriterion[];
 };
 
 async function fetchCoverage(slug: string): Promise<CoverageEntry[]> {
@@ -348,6 +356,7 @@ export function ExerciseConfigView() {
       success_criteria: entry.objective.success_criteria,
       practice_excluded: entry.practice_excluded,
       covered: entry.covered,
+      criteria: entry.criteria ?? [],
     })),
     [coverage],
   );
@@ -505,7 +514,7 @@ export function ExerciseConfigView() {
       archived_at: toInputDateTime(ex.archived_at),
       objective_references: (ex.objective_references ?? []).map((ref) => ({
         objective_slug: ref.objective_slug,
-        success_criteria: ref.success_criteria.join('\n'),
+        criterion_uids: ref.criterion_uids ?? [],
       })),
       completion_criteria: ex.completion_criteria ?? '',
       hidden_tests: ex.hidden_tests ?? '',
@@ -540,7 +549,10 @@ export function ExerciseConfigView() {
       archived_at: metaForm.archived_at || null,
       objective_references: metaForm.objective_references.map((ref) => ({
         objective_slug: ref.objective_slug,
-        success_criteria: ref.success_criteria.split('\n').map((item) => item.trim()).filter(Boolean),
+        // Free-text success_criteria are deprecated; the exercise targets the
+        // objective's mastery criteria by uid (empty = the whole rubric).
+        success_criteria: [],
+        criterion_uids: ref.criterion_uids,
       })),
       completion_criteria: metaForm.completion_criteria || null,
     };
@@ -689,7 +701,7 @@ export function ExerciseConfigView() {
     }
   }
 
-  function toggleObjective(objective: { slug: string; success_criteria: string | null }, checked: boolean) {
+  function toggleObjective(objective: { slug: string }, checked: boolean) {
     setMetaForm((f) => {
       if (!checked) {
         return {
@@ -698,32 +710,53 @@ export function ExerciseConfigView() {
         };
       }
       if (f.objective_references.some((ref) => ref.objective_slug === objective.slug)) return f;
-      const suggested = objective.success_criteria ?? '';
+      // Linked with no criteria selected = target the whole rubric.
       return {
         ...f,
         objective_references: [
           ...f.objective_references,
-          { objective_slug: objective.slug, success_criteria: suggested },
+          { objective_slug: objective.slug, criterion_uids: [] },
         ],
       };
     });
   }
 
-  function updateObjectiveCriteria(objectiveSlug: string, text: string) {
-    setMetaForm((f) => ({
-      ...f,
-      objective_references: f.objective_references.map((ref) => (
-        ref.objective_slug === objectiveSlug
-          ? { ...ref, success_criteria: text }
-          : ref
-      )),
-    }));
+  // Toggle a single mastery criterion for an objective. Checking one auto-links
+  // the objective; the selection is otherwise the subset of targeted criteria.
+  function toggleObjectiveCriterion(objectiveSlug: string, criterionUid: string, checked: boolean) {
+    setMetaForm((f) => {
+      const existing = f.objective_references.find((ref) => ref.objective_slug === objectiveSlug);
+      if (!existing) {
+        if (!checked) return f;
+        return {
+          ...f,
+          objective_references: [
+            ...f.objective_references,
+            { objective_slug: objectiveSlug, criterion_uids: [criterionUid] },
+          ],
+        };
+      }
+      return {
+        ...f,
+        objective_references: f.objective_references.map((ref) =>
+          ref.objective_slug === objectiveSlug
+            ? {
+                ...ref,
+                criterion_uids: checked
+                  ? [...ref.criterion_uids, criterionUid]
+                  : ref.criterion_uids.filter((uid) => uid !== criterionUid),
+              }
+            : ref,
+        ),
+      };
+    });
   }
 
-  // ---- Single-mode (pair/broken) picker selection + handlers ----------------
-  const singleSelection = useMemo<Record<string, string[]>>(() => {
+  // ---- Criteria-mode (pair/broken) picker selection -------------------------
+  // slug -> selected criterion_uids; key presence marks the objective as linked.
+  const criteriaSelection = useMemo<Record<string, string[]>>(() => {
     const sel: Record<string, string[]> = {};
-    for (const ref of metaForm.objective_references) sel[ref.objective_slug] = [ref.success_criteria];
+    for (const ref of metaForm.objective_references) sel[ref.objective_slug] = ref.criterion_uids;
     return sel;
   }, [metaForm.objective_references]);
 
@@ -928,16 +961,22 @@ export function ExerciseConfigView() {
                     </label>
                   )}
                   <div className="objectives-field">
-                    <span className="topics-field__label">Approved objectives</span>
+                    <span className="topics-field__label">
+                      Approved objectives
+                      <HelpIcon text="Check an objective to target its whole rubric, or expand it and check specific mastery criteria to target only those. Mastery is always judged against these criteria." />
+                    </span>
                     <ObjectivePicker
                       objectives={pickableObjectives}
                       modules={safeModules}
                       selectedModuleId={selectedModuleId}
-                      mode="single"
-                      textLabel="Success criteria"
-                      selection={singleSelection}
+                      mode="criteria"
+                      textLabel=""
+                      selection={criteriaSelection}
                       onToggle={(obj, checked) => toggleObjective(obj, checked)}
-                      onChangeText={(slug, _index, text) => updateObjectiveCriteria(slug, text)}
+                      onChangeText={() => {}}
+                      onToggleCriterion={(obj, uid, checked) =>
+                        toggleObjectiveCriterion(obj.slug, uid, checked)
+                      }
                       onSelectExcluded={(obj) =>
                         setExcludeConfirm({ objective: obj, apply: () => toggleObjective(obj, true) })
                       }

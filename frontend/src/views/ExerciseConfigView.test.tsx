@@ -86,6 +86,10 @@ const COVERAGE = {
       covered: false,
       practice_excluded: false,
       status: 'needs_attention',
+      criteria: [
+        { criterion_uid: 'crit-type', label: 'Identify tuple type', position: 0 },
+        { criterion_uid: 'crit-typeerror', label: 'Predict TypeError', position: 1 },
+      ],
     },
   ],
 };
@@ -322,42 +326,7 @@ describe('ExerciseConfigView — create form', () => {
     });
   });
 
-  it('preserves leading/trailing spaces and blank lines while editing success criteria', async () => {
-    const user = userEvent.setup();
-    mockFetch.mockImplementation((url: string) => {
-      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
-      if (url === '/exercises?kind=pair_coding') return makeResponse([]);
-      if (url === '/courses') return makeResponse([COURSE_RUN]);
-      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
-      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
-      return makeResponse([]);
-    });
-    await renderView();
-    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
-    await user.click(screen.getByRole('button', { name: /pair coding/i }));
-    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
-    await user.click(screen.getByRole('button', { name: /new exercise/i }));
-    // Expand the module group, then enable the objective so its textarea appears.
-    await user.click(await screen.findByRole('button', { name: /tuples \(1\)/i }));
-    await user.click(screen.getByRole('checkbox', { name: /tuple mutability/i }));
-    const textarea = screen.getByLabelText(/success criteria/i);
-
-    // A trailing space must survive each keystroke (previously stripped on round-trip).
-    await user.clear(textarea);
-    await user.type(textarea, 'Student lists three steps ');
-    expect(textarea).toHaveValue('Student lists three steps ');
-
-    // A leading space must survive too (previously it moved the cursor to the end).
-    await user.clear(textarea);
-    await user.type(textarea, ' leading');
-    expect(textarea).toHaveValue(' leading');
-
-    // Blank lines between criteria must be preserved while editing.
-    fireEvent.change(textarea, { target: { value: 'one\n\ntwo' } });
-    expect(textarea).toHaveValue('one\n\ntwo');
-  });
-
-  it('normalizes success criteria into a trimmed, blank-filtered list on save', async () => {
+  it('links an objective targeting all criteria when none are checked', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
       if (url === '/exercises' && opts?.method === 'POST') {
@@ -376,9 +345,8 @@ describe('ExerciseConfigView — create form', () => {
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.click(await screen.findByRole('button', { name: /tuples \(1\)/i }));
+    // Linking the objective without checking any criterion targets the whole rubric.
     await user.click(screen.getByRole('checkbox', { name: /tuple mutability/i }));
-    const textarea = screen.getByLabelText(/success criteria/i);
-    fireEvent.change(textarea, { target: { value: '  Predicts TypeError  \n\n  Explains immutability ' } });
     await user.type(screen.getByLabelText(/title/i), 'Tuple Drill');
     await user.click(screen.getByRole('button', { name: /save/i }));
 
@@ -389,7 +357,44 @@ describe('ExerciseConfigView — create form', () => {
       expect(postCall).toBeDefined();
       const body = JSON.parse(postCall![1].body as string);
       expect(body.objective_references).toEqual([
-        { objective_slug: 'tuple-mutability', success_criteria: ['Predicts TypeError', 'Explains immutability'] },
+        { objective_slug: 'tuple-mutability', success_criteria: [], criterion_uids: [] },
+      ]);
+    });
+  });
+
+  it('targets the selected mastery criteria via criterion_uids on save', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises' && opts?.method === 'POST') {
+        return makeResponse({ id: 3, kind: 'pair_coding', title: 'Tuple Drill' }, true, 201);
+      }
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/exercises?kind=pair_coding') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(await screen.findByRole('button', { name: /tuples \(1\)/i }));
+    // Expand the objective's criteria and check one (auto-links the objective).
+    await user.click(screen.getByRole('button', { name: /2 criteria/i }));
+    await user.click(screen.getByRole('checkbox', { name: /predict typeerror/i }));
+    await user.type(screen.getByLabelText(/title/i), 'Tuple Drill');
+    await user.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find((args) =>
+        args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(postCall).toBeDefined();
+      const body = JSON.parse(postCall![1].body as string);
+      expect(body.objective_references).toEqual([
+        { objective_slug: 'tuple-mutability', success_criteria: [], criterion_uids: ['crit-typeerror'] },
       ]);
     });
   });

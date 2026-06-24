@@ -108,6 +108,116 @@ describe('ObjectivePicker', () => {
     expect(within(row).getByRole('button', { name: /add expected answer/i })).toBeInTheDocument();
   });
 
+  describe('criteria mode', () => {
+    const critObj = (over: Partial<PickableObjective>) =>
+      obj({
+        criteria: [
+          { criterion_uid: 'c1', label: 'Append', position: 0 },
+          { criterion_uid: 'c2', label: 'Slice', position: 1 },
+        ],
+        ...over,
+      });
+
+    it('expands an objective to show its criteria as checkboxes', async () => {
+      const user = userEvent.setup();
+      render(
+        <ObjectivePicker
+          objectives={[critObj({ slug: 'a', label: 'Lists' })]}
+          modules={MODULES}
+          selectedModuleId={1}
+          mode="criteria"
+          textLabel=""
+          selection={{}}
+          onToggle={noop}
+          onChangeText={noop}
+          onToggleCriterion={noop}
+          onSelectExcluded={noop}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: /criteria/i }));
+      expect(screen.getByText('Append')).toBeInTheDocument();
+      expect(screen.getByText('Slice')).toBeInTheDocument();
+    });
+
+    it('checking a criterion calls onToggleCriterion with its uid', async () => {
+      const user = userEvent.setup();
+      const onToggleCriterion = vi.fn();
+      render(
+        <ObjectivePicker
+          objectives={[critObj({ slug: 'a', label: 'Lists' })]}
+          modules={MODULES}
+          selectedModuleId={1}
+          mode="criteria"
+          textLabel=""
+          selection={{}}
+          onToggle={noop}
+          onChangeText={noop}
+          onToggleCriterion={onToggleCriterion}
+          onSelectExcluded={noop}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: /criteria/i }));
+      const appendRow = screen.getByText('Append').closest('label') as HTMLElement;
+      await user.click(within(appendRow).getByRole('checkbox'));
+      expect(onToggleCriterion).toHaveBeenCalledWith(
+        expect.objectContaining({ slug: 'a' }),
+        'c1',
+        true,
+      );
+    });
+
+    it('marks a selected criterion checked and shows the objective as linked', async () => {
+      const user = userEvent.setup();
+      render(
+        <ObjectivePicker
+          objectives={[critObj({ slug: 'a', label: 'Lists' })]}
+          modules={MODULES}
+          selectedModuleId={1}
+          mode="criteria"
+          textLabel=""
+          selection={{ a: ['c2'] }}
+          onToggle={noop}
+          onChangeText={noop}
+          onToggleCriterion={noop}
+          onSelectExcluded={noop}
+        />,
+      );
+      const objRow = screen.getByText('Lists').closest('.objective-row') as HTMLElement;
+      // Objective checkbox is the first checkbox in the row and is checked.
+      expect((within(objRow).getAllByRole('checkbox')[0] as HTMLInputElement).checked).toBe(true);
+      await user.click(screen.getByRole('button', { name: /criteria/i }));
+      const sliceRow = screen.getByText('Slice').closest('label') as HTMLElement;
+      expect((within(sliceRow).getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
+    });
+
+    it('"Expand all selected" reveals criteria of linked objectives', async () => {
+      const user = userEvent.setup();
+      render(
+        <ObjectivePicker
+          objectives={[
+            critObj({ id: 1, slug: 'a', label: 'In Alpha', module_id: 1 }),
+            critObj({ id: 2, slug: 'b', label: 'In Beta', module_id: 2 }),
+          ]}
+          modules={MODULES}
+          selectedModuleId={1}
+          mode="criteria"
+          textLabel=""
+          selection={{ b: ['c1'] }}
+          onToggle={noop}
+          onChangeText={noop}
+          onToggleCriterion={noop}
+          onSelectExcluded={noop}
+        />,
+      );
+      // Beta module collapsed initially → its objective hidden.
+      expect(screen.queryByText('In Beta')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /expand all selected/i }));
+      // The selected objective in Beta and its checked criterion are now visible.
+      expect(screen.getByText('In Beta')).toBeInTheDocument();
+      expect(screen.getAllByText('Append').length).toBeGreaterThan(0);
+    });
+  });
+
   it('shows a single text field in single mode even if extra texts exist', () => {
     render(
       <ObjectivePicker
