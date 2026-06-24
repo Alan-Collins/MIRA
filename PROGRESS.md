@@ -1,5 +1,23 @@
 # Progress
 
+## Criterion-grained learning profile — surfacing (frontend session) 🔄
+
+Surfacing the criterion grain (backend Phases 1–5 already landed). Plan:
+`.scratch/frontend_work.md`. Tasks:
+
+- ✅ **0a** — `GET /courses/{slug}/coverage` (and `GET /courses/{slug}`) now include each
+  objective's mastery criteria inline (`_coverage_entries_with_criteria` in `course/routes.py`).
+- ✅ **0b** — student "My Skills" objectives view returns a per-objective `criteria` breakdown
+  (visible criteria only, label + `student_state`, no rubric text). `ObjectiveEntry` gained a
+  `criteria` field + `criteria_payload()`; `objectives_view._render_entry` renders it.
+- ✅ **0c** — mentor `get_objectives_overview` now returns all criteria (incl. hidden) with
+  states per objective plus top-level active `learning_notes` (anchors / off-rubric
+  misconceptions). Tool description updated.
+- 🔄 **A** — exercise-authoring criterion-selector tree (`ObjectivePicker` + `ExerciseConfigView`).
+- 📋 **B** — relabel `completion_criteria` → "Task framing for the persona" + help text.
+- 📋 **C** — My Skills per-criterion breakdown UI (`ObjectivesView`).
+- 📋 **D** — mentor surfaces (tool-output only; no new UI).
+
 ## Connection UX + manager-stats timezone (2026-06-23) ✅
 
 Three UX changes:

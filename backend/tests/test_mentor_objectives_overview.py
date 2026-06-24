@@ -169,6 +169,68 @@ async def test_objectives_overview_excludes_opted_out_when_enabled(
     assert keep.id != drop.id
 
 
+async def test_objectives_overview_includes_all_criteria_and_active_notes(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    course_repo = CourseRepository(sqlite_repo._conn)
+    exercise_repo = ExerciseRepository(sqlite_repo._conn)
+    evidence_repo = EvidenceRepository(sqlite_repo._conn)
+    profile_repo = ProfileRepository(sqlite_repo._conn)
+
+    run = await course_repo.create_run(
+        run_uid="run-mc", template_id=None, slug="mc-run", title="MC Run"
+    )
+    obj = await course_repo.create_objective(
+        objective_uid="obj-mc", course_run_id=run.id, module_id=None,
+        slug="lists", label="Lists",
+    )
+    visible = await course_repo.create_criterion(obj.id, position=0, label="Append")
+    hidden = await course_repo.create_criterion(
+        obj.id, position=1, label="Hidden checklist", visible_to_persona=False
+    )
+    await evidence_repo.upsert_criterion_state(
+        user_id=USER, course_run_id=run.id, objective_id=obj.id, criterion_id=visible.id,
+        current_status="mastered", trend="stable", latest_evidence_event_id=None,
+    )
+    await evidence_repo.upsert_criterion_state(
+        user_id=USER, course_run_id=run.id, objective_id=obj.id, criterion_id=hidden.id,
+        current_status="struggling", trend="declining", latest_evidence_event_id=None,
+    )
+    # A course-run-level anchor and an objective-scoped misconception.
+    await evidence_repo.create_learning_note(
+        note_uid="note-anchor", user_id=USER, course_run_id=run.id,
+        kind="anchor", body="Knows Rust",
+    )
+    await evidence_repo.create_learning_note(
+        note_uid="note-misc", user_id=USER, course_run_id=run.id, objective_id=obj.id,
+        kind="misconception", body="Thinks lists are immutable",
+    )
+    await evidence_repo.create_learning_note(
+        note_uid="note-resolved", user_id=USER, course_run_id=run.id,
+        kind="open_thread", body="Old thread", status="resolved",
+    )
+
+    result = await get_objectives_overview(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+        evidence_repo=evidence_repo, profile_repo=profile_repo,
+        user_id=USER, course_run_slug="mc-run", at=NOW,
+    )
+
+    entry = next(o for o in result["objectives"] if o["objective"]["slug"] == "lists")
+    # All criteria, including hidden, with their states (mentor is a teaching aid).
+    states = {c["label"]: c["student_state"] for c in entry["criteria"]}
+    assert states == {"Append": "mastered", "Hidden checklist": "struggling"}
+
+    notes = result["learning_notes"]
+    bodies = {n["body"] for n in notes}
+    # Active notes only; resolved omitted.
+    assert bodies == {"Knows Rust", "Thinks lists are immutable"}
+    misc = next(n for n in notes if n["kind"] == "misconception")
+    assert misc["objective_slug"] == "lists"
+    anchor = next(n for n in notes if n["kind"] == "anchor")
+    assert anchor["objective_slug"] is None
+
+
 async def test_objectives_overview_unknown_run_returns_error(
     sqlite_repo: SqliteRepository,
 ) -> None:

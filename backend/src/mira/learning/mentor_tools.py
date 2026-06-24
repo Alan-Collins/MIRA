@@ -92,13 +92,23 @@ def _derive_language(targeting_exercises: list[Any]) -> str | None:
 
 
 @dataclass(frozen=True)
+class CriterionState:
+    """One mastery criterion plus the student's current state on it."""
+
+    criterion: "Any"
+    student_state: str
+
+
+@dataclass(frozen=True)
 class ObjectiveEntry:
     """One started, non-excluded objective plus the student's state on it.
 
     Shared between the mentor ``get_objectives_overview`` tool and the student-facing
-    objectives view. Carries ``module_id`` so the latter can group by module, and a
-    derived code ``language`` for test-out; the rendered ``objective`` dict never
-    includes mastery/success criteria.
+    objectives view. Carries ``module_id`` so the latter can group by module, a
+    derived code ``language`` for test-out, and the per-criterion states (``criteria``)
+    that both surfaces render — the student view exposing only visible criteria and the
+    mentor view exposing all. The rendered ``objective`` dict never includes the rubric
+    descriptions or the legacy ``success_criteria`` text.
     """
 
     objective: "Any"
@@ -106,10 +116,27 @@ class ObjectiveEntry:
     targeting_exercises: list[dict[str, Any]]
     language: str | None = None
     opted_out: bool = False
+    criteria: tuple[CriterionState, ...] = ()
 
     @property
     def module_id(self) -> int | None:
         return self.objective.module_id
+
+    def criteria_payload(self, *, include_hidden: bool) -> list[dict[str, Any]]:
+        """Per-criterion ``label`` + ``student_state`` (rubric descriptions withheld).
+
+        ``include_hidden=False`` (student view) drops ``visible_to_persona == false``
+        criteria; the mentor passes ``True`` to see the full rubric's progress.
+        """
+        return [
+            {
+                "label": cs.criterion.label,
+                "position": cs.criterion.position,
+                "student_state": cs.student_state,
+            }
+            for cs in self.criteria
+            if include_hidden or cs.criterion.visible_to_persona
+        ]
 
     def render(self) -> dict[str, Any]:
         return {
@@ -144,6 +171,10 @@ async def build_objective_entries(
     module_starts = {m.id: m.starts_at for m in await course_repo.list_modules(run.id)}
     states = await evidence_repo.list_objective_states(user_id=user_id, course_run_id=run.id)
     status_by_objective = {s.objective_id: s.current_status for s in states}
+    criterion_states = await evidence_repo.list_criterion_states(
+        user_id=user_id, course_run_id=run.id
+    )
+    status_by_criterion = {cs.criterion_id: cs.current_status for cs in criterion_states}
     completed_exercise_ids = {
         ex["id"] for ex in await profile_repo.list_exercises_with_sessions(user_id)
     }
@@ -166,6 +197,13 @@ async def build_objective_entries(
             }
             for ex in c.targeting_exercises
         ]
+        criteria = tuple(
+            CriterionState(
+                criterion=crit,
+                student_state=status_by_criterion.get(crit.id, "not_observed"),
+            )
+            for crit in await course_repo.list_criteria_for_objective(obj.id)
+        )
         entries.append(
             ObjectiveEntry(
                 objective=obj,
@@ -173,6 +211,7 @@ async def build_objective_entries(
                 targeting_exercises=targeting,
                 language=_derive_language(c.targeting_exercises),
                 opted_out=obj.id in (opted_out_ids or set()),
+                criteria=criteria,
             )
         )
     return entries
@@ -218,7 +257,16 @@ async def get_objectives_overview(
     )
     # Opted-out objectives are dropped from the mentor's recommendations, exactly
     # like manager-excluded ones; the student still sees them (marked) in My Skills.
-    rendered = [entry.render() for entry in entries if not entry.opted_out]
+    # Unlike the student view, the mentor sees every criterion (including hidden
+    # ones) with its state, since the mentor is a teaching aid rather than a persona
+    # that could leak the assessor's rubric.
+    rendered = []
+    for entry in entries:
+        if entry.opted_out:
+            continue
+        payload = entry.render()
+        payload["criteria"] = entry.criteria_payload(include_hidden=True)
+        rendered.append(payload)
     rendered.sort(
         key=lambda e: (
             _OVERVIEW_STATE_RANK.get(e["student_state"], 3),
@@ -226,9 +274,27 @@ async def get_objectives_overview(
             e["objective"]["slug"],
         )
     )
+
+    # Active off-rubric signal: anchors (course-run level), open threads, and
+    # off-rubric misconceptions. Lets the mentor teach from durable learner facts
+    # ("knows Rust") and target gaps the rubric doesn't capture.
+    slug_by_objective_id = {e.objective.id: e.objective.slug for e in entries}
+    notes = await evidence_repo.list_learning_notes(
+        user_id=user_id, course_run_id=run.id, status="active"
+    )
+    learning_notes = [
+        {
+            "kind": note.kind,
+            "body": note.body,
+            "objective_slug": slug_by_objective_id.get(note.objective_id),
+        }
+        for note in notes
+    ]
+
     return {
         "course_run": {"slug": run.slug, "title": run.title},
         "objectives": rendered,
+        "learning_notes": learning_notes,
     }
 
 

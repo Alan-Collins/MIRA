@@ -131,6 +131,57 @@ async def test_student_objectives_view_grouping_ordering_and_test_out_flag(
     assert mastered_entry["can_test_out"] is False
 
 
+async def test_student_objectives_view_includes_visible_criterion_breakdown(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    course_repo = CourseRepository(sqlite_repo._conn)
+    exercise_repo = ExerciseRepository(sqlite_repo._conn)
+    evidence_repo = EvidenceRepository(sqlite_repo._conn)
+    profile_repo = ProfileRepository(sqlite_repo._conn)
+
+    run = await course_repo.create_run(
+        run_uid="run-crit", template_id=None, slug="crit-run", title="Crit Run"
+    )
+    obj = await course_repo.create_objective(
+        objective_uid="obj-crit", course_run_id=run.id, module_id=None,
+        slug="lists", label="Lists",
+    )
+    c1 = await course_repo.create_criterion(
+        obj.id, position=0, label="Append", description="secret rubric text"
+    )
+    await course_repo.create_criterion(
+        obj.id, position=1, label="Slice", description="more secret rubric"
+    )
+    hidden = await course_repo.create_criterion(
+        obj.id, position=2, label="Hidden checklist", description="assessor only",
+        visible_to_persona=False,
+    )
+    await evidence_repo.upsert_criterion_state(
+        user_id=USER, course_run_id=run.id, objective_id=obj.id, criterion_id=c1.id,
+        current_status="mastered", trend="stable", latest_evidence_event_id=None,
+    )
+    await evidence_repo.upsert_criterion_state(
+        user_id=USER, course_run_id=run.id, objective_id=obj.id, criterion_id=hidden.id,
+        current_status="misconception", trend="declining", latest_evidence_event_id=None,
+    )
+
+    result = await get_student_objectives_view(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+        evidence_repo=evidence_repo, profile_repo=profile_repo,
+        user_id=USER, course_run_slug="crit-run", at=NOW,
+    )
+
+    entry = result["modules"][0]["objectives"][0]
+    criteria = entry["criteria"]
+    # Hidden criterion omitted; visible criteria ordered by position.
+    assert [c["label"] for c in criteria] == ["Append", "Slice"]
+    states = {c["label"]: c["student_state"] for c in criteria}
+    assert states == {"Append": "mastered", "Slice": "not_observed"}
+    # Rubric descriptions never leak to students.
+    assert all("description" not in c for c in criteria)
+    assert "secret rubric text" not in str(result)
+
+
 async def test_student_objectives_view_unknown_run_returns_error(
     sqlite_repo: SqliteRepository,
 ) -> None:
