@@ -280,6 +280,32 @@ def test_coverage_endpoint_reports_per_objective_status(client: TestClient) -> N
     assert body["ready"] is False  # the "gap" objective still needs attention
 
 
+def test_coverage_endpoint_includes_objective_criteria(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    criteria = [
+        {"label": "Identify tuple type", "description": "Differentiate tuples from lists."},
+        {"label": "Predict TypeError", "description": None},
+    ]
+    course, _module, candidate = _seed_candidate_with_criteria(client, headers, criteria)
+    client.post(
+        f"/courses/{course['slug']}/objective-candidates/{candidate['id']}/approve",
+        headers=headers,
+    )
+
+    resp = client.get(f"/courses/{course['slug']}/coverage", headers=headers)
+    assert resp.status_code == 200
+    entry = next(
+        e for e in resp.json()["objectives"] if e["objective"]["slug"] == "tuple-mutability"
+    )
+    assert [c["label"] for c in entry["criteria"]] == [
+        "Identify tuple type",
+        "Predict TypeError",
+    ]
+    assert [c["position"] for c in entry["criteria"]] == [0, 1]
+    assert "criterion_uid" in entry["criteria"][0]
+    assert "visible_to_persona" in entry["criteria"][0]
+
+
 def test_update_objective_sets_practice_excluded(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)

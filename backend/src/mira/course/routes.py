@@ -441,7 +441,7 @@ async def get_course(
             _dump(item) for item in await repo.list_objective_candidates(course_run_id=run.id)
         ],
         "coverage": {
-            "objectives": [_coverage_entry(c) for c in coverage],
+            "objectives": await _coverage_entries_with_criteria(repo, coverage),
             "ready": not any(c.needs_attention for c in coverage),
             "published": run.published,
             "published_at": run.published_at,
@@ -483,14 +483,16 @@ async def course_run_delete_impact(
     return await repo.count_run_children(run.id)
 
 
-def _coverage_entry(c: ObjectiveCoverage) -> dict[str, Any]:
+def _coverage_entry(
+    c: ObjectiveCoverage, criteria: list[Any] | None = None
+) -> dict[str, Any]:
     if c.objective.practice_excluded:
         status = "excluded"
     elif c.covered:
         status = "covered"
     else:
         status = "needs_attention"
-    return {
+    entry: dict[str, Any] = {
         "objective": _dump(c.objective),
         "covered": c.covered,
         "practice_excluded": c.objective.practice_excluded,
@@ -499,6 +501,21 @@ def _coverage_entry(c: ObjectiveCoverage) -> dict[str, Any]:
             {"id": e.id, "title": e.title, "kind": e.kind} for e in c.targeting_exercises
         ],
     }
+    # The exercise-authoring criterion-selector tree needs each objective's
+    # mastery criteria inline (D4a). Included only where the caller supplied them.
+    if criteria is not None:
+        entry["criteria"] = [_dump(crit) for crit in criteria]
+    return entry
+
+
+async def _coverage_entries_with_criteria(
+    repo: CourseRepository, coverage: list[ObjectiveCoverage]
+) -> list[dict[str, Any]]:
+    """Coverage entries annotated with each objective's mastery criteria."""
+    return [
+        _coverage_entry(c, await repo.list_criteria_for_objective(c.objective.id))
+        for c in coverage
+    ]
 
 
 @router.get("/{run_slug}/coverage")
@@ -511,7 +528,7 @@ async def course_coverage(
     run = await _run_or_404(repo, run_slug)
     coverage = await repo.objective_coverage(run.id, exercise_repo=_exercise_repo(request))
     return {
-        "objectives": [_coverage_entry(c) for c in coverage],
+        "objectives": await _coverage_entries_with_criteria(repo, coverage),
         "ready": not any(c.needs_attention for c in coverage),
         "published": run.published,
         "published_at": run.published_at,
