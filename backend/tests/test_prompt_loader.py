@@ -103,6 +103,70 @@ def test_pair_persona_prompts_inject_only_configured_focus() -> None:
         assert "### medium" not in rendered and "### high" not in rendered
 
 
+def test_render_keeps_only_selected_section_blocks(tmp_path: Path) -> None:
+    (tmp_path / "s.md").write_text(
+        "head\n"
+        "<!--section:alpha-->\nALPHA body\n<!--/section:alpha-->\n"
+        "<!--section:beta-->\nBETA body\n<!--/section:beta-->\n"
+        "tail",
+        encoding="utf-8",
+    )
+    loader = PromptLoader(tmp_path)
+    rendered = loader.render("s", sections={"alpha"})
+    assert "ALPHA body" in rendered
+    assert "BETA body" not in rendered
+    # Both the kept and the dropped block leave no marker comments behind.
+    assert "<!--section:" not in rendered and "<!--/section:" not in rendered
+    assert "head" in rendered and "tail" in rendered
+
+
+def test_render_drops_all_section_blocks_when_none_selected(tmp_path: Path) -> None:
+    (tmp_path / "s.md").write_text(
+        "<!--section:alpha-->ALPHA<!--/section:alpha-->X", encoding="utf-8"
+    )
+    loader = PromptLoader(tmp_path)
+    # sections defaults to an empty selection → every section block is stripped.
+    assert loader.render("s", sections=set()) == "X"
+
+
+def test_render_unknown_section_name_is_noop(tmp_path: Path) -> None:
+    (tmp_path / "s.md").write_text(
+        "<!--section:alpha-->ALPHA<!--/section:alpha-->X", encoding="utf-8"
+    )
+    loader = PromptLoader(tmp_path)
+    # Selecting a section the file does not declare must not crash and must not
+    # resurrect any other block.
+    assert loader.render("s", sections={"nope"}) == "X"
+
+
+def test_render_sections_compose_with_placeholders(tmp_path: Path) -> None:
+    (tmp_path / "s.md").write_text(
+        "<!--section:alpha-->A {name}<!--/section:alpha-->|{name}", encoding="utf-8"
+    )
+    loader = PromptLoader(tmp_path)
+    assert loader.render("s", sections={"alpha"}, name="n") == "A n|n"
+
+
+def test_render_without_sections_leaves_section_markers_untouched(tmp_path: Path) -> None:
+    # No `sections` kwarg → section filtering does not run (back-compat).
+    (tmp_path / "s.md").write_text(
+        "<!--section:alpha-->ALPHA<!--/section:alpha-->Y", encoding="utf-8"
+    )
+    loader = PromptLoader(tmp_path)
+    assert loader.render("s") == "<!--section:alpha-->ALPHA<!--/section:alpha-->Y"
+
+
+def test_declared_sections_lists_section_keys(tmp_path: Path) -> None:
+    (tmp_path / "s.md").write_text(
+        "<!--section:alpha-->A<!--/section:alpha-->\n"
+        "<!--section:beta-->B<!--/section:beta-->\n"
+        "<!--focus:low-->L<!--/focus:low-->",
+        encoding="utf-8",
+    )
+    loader = PromptLoader(tmp_path)
+    assert loader.declared_sections("s") == {"alpha", "beta"}
+
+
 def test_existing_student_and_mentor_prompts_load() -> None:
     # Smoke-test against the real files shipped with the repo.
     loader = PromptLoader(Path(__file__).resolve().parents[2] / "docs" / "prompts")
