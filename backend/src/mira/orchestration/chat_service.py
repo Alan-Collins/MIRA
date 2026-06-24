@@ -579,6 +579,20 @@ class ChatService:
             if session is not None and session.is_test_run:
                 logger.debug("summarisation pipeline skipped: test run for %s", conv_id)
                 return
+            # Mentor standalone sessions are not summarized by default: most carry no
+            # learning signal (logistics, meta, exercise-design chats). The mentor sets
+            # the learning_signal flag when the conversation becomes a mentor-mentee
+            # discussion of course concepts worth scoring. Gating here (the single
+            # pipeline chokepoint) also keeps the backstop sweep and the manager-analytics
+            # branch from running on unflagged mentor sessions.
+            if kind == "mentor_standalone" and not (
+                session is not None and session.learning_signal
+            ):
+                logger.debug(
+                    "summarisation pipeline skipped: mentor session not flagged with "
+                    "learning_signal for %s", conv_id,
+                )
+                return
 
             messages = await self._repo.list_messages(conv_id)
             if not messages:

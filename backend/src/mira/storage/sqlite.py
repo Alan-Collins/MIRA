@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -105,6 +106,16 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
     if session_cols and "starred" not in session_cols:
         await conn.execute(
             "ALTER TABLE sessions ADD COLUMN starred INTEGER NOT NULL DEFAULT 0"
+        )
+        await conn.commit()
+    if session_cols and "learning_signal" not in session_cols:
+        await conn.execute(
+            "ALTER TABLE sessions ADD COLUMN learning_signal INTEGER NOT NULL DEFAULT 0"
+        )
+        await conn.commit()
+    if session_cols and "learning_signal_objective_slugs" not in session_cols:
+        await conn.execute(
+            "ALTER TABLE sessions ADD COLUMN learning_signal_objective_slugs TEXT"
         )
         await conn.commit()
 
@@ -583,7 +594,7 @@ class SqliteRepository:
         async with self._conn.execute(
             "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
             " exercise_id, topic_uid, archived, archive_reason, testout_objective_id,"
-            " is_test_run, test_seq"
+            " is_test_run, test_seq, learning_signal, learning_signal_objective_slugs"
             " FROM sessions WHERE conv_id = ?",
             (conv_id,),
         ) as cur:
@@ -595,6 +606,8 @@ class SqliteRepository:
             created_at=row[4], exercise_id=row[5], topic_uid=row[6],
             archived=bool(row[7]), archive_reason=row[8], testout_objective_id=row[9],
             is_test_run=bool(row[10]), test_seq=row[11],
+            learning_signal=bool(row[12]),
+            learning_signal_objective_slugs=json.loads(row[13]) if row[13] else None,
         )
 
     async def set_session_exercise(self, conv_id: str, exercise_id: int) -> None:
@@ -903,6 +916,30 @@ class SqliteRepository:
         if row is None or row[0] is None:
             return None
         return (row[0], row[1])
+
+    async def set_learning_signal(
+        self, conv_id: str, objective_slugs: list[str] | None = None
+    ) -> None:
+        """Flag a mentor session as carrying learning signal (monotonic).
+
+        Sets ``learning_signal`` to 1 and unions any newly-named objective slugs
+        into the existing set (first-seen order preserved). The flag is never
+        cleared and slugs are never dropped: the mentor may recognise the signal
+        mid-session, so the whole transcript stays in scope for summarization.
+        """
+        session = await self.get_session(conv_id)
+        if session is None:
+            return
+        merged = list(session.learning_signal_objective_slugs or [])
+        for slug in objective_slugs or []:
+            if slug not in merged:
+                merged.append(slug)
+        await self._conn.execute(
+            "UPDATE sessions SET learning_signal = 1,"
+            " learning_signal_objective_slugs = ? WHERE conv_id = ?",
+            (json.dumps(merged) if merged else None, conv_id),
+        )
+        await self._conn.commit()
 
     async def set_pipeline_status(self, conv_id: str, status: str) -> None:
         await self._conn.execute(

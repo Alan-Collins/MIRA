@@ -329,3 +329,68 @@ async def test_create_broken_code_integrity_check_against_real_sandbox() -> None
     assert "not detectable" in rejected
     assert repo_ok.created == []
     assert broadcasts_ok == []
+
+
+# ---------------------------------------------------------------------------
+# flag_learning_signal — mentor opts a conceptual session into summarization
+# ---------------------------------------------------------------------------
+
+
+class FakeConvRepoLS:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[str] | None]] = []
+
+    async def set_learning_signal(self, conv_id, objective_slugs=None):
+        self.calls.append((conv_id, objective_slugs))
+
+
+def _make_executor_with_conv_repo(conv_repo) -> MentorStandaloneToolExecutor:
+    async def _broadcast(conv_id, msg):
+        pass
+
+    return MentorStandaloneToolExecutor(
+        conv_id="mentor-standalone-1",
+        user_id=7,
+        owner_uid=7,
+        exercise_repo=None,
+        profile_repo=None,
+        conv_repo=conv_repo,
+        user_repo=None,
+        evidence_repo=None,
+        course_repo=None,
+        learning_state_service=None,
+        llm=SafeScreenerLLM(),
+        prompts=PromptLoader(PROMPTS_DIR),
+        broadcast=_broadcast,
+        set_preferred_name=lambda name: None,
+        runner=None,
+    )
+
+
+def test_flag_learning_signal_tool_is_registered() -> None:
+    from mira.orchestration.tools.mentor import MENTOR_STANDALONE_TOOLS
+
+    names = {t["name"] for t in MENTOR_STANDALONE_TOOLS}
+    assert "flag_learning_signal" in names
+
+
+async def test_flag_learning_signal_with_slugs() -> None:
+    conv_repo = FakeConvRepoLS()
+    executor = _make_executor_with_conv_repo(conv_repo)
+
+    result = await executor.execute(
+        "flag_learning_signal", {"objective_slugs": ["loops", " recursion ", ""]}
+    )
+
+    assert conv_repo.calls == [("mentor-standalone-1", ["loops", "recursion"])]
+    assert "loops" in result and "recursion" in result
+
+
+async def test_flag_learning_signal_without_slugs_scopes_all() -> None:
+    conv_repo = FakeConvRepoLS()
+    executor = _make_executor_with_conv_repo(conv_repo)
+
+    result = await executor.execute("flag_learning_signal", {})
+
+    assert conv_repo.calls == [("mentor-standalone-1", [])]
+    assert "all active objectives" in result

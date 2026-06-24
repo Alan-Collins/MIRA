@@ -37,6 +37,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- Student-set "star" on their own session, surfaced in the Exercise History
     -- view. Per-session (not per-exercise); only the owning student toggles it.
     starred INTEGER NOT NULL DEFAULT 0,
+    -- Mentor-standalone "learning signal" flag. Mentor sessions are not summarized
+    -- by default; the mentor sets this (monotonically) when the chat becomes a
+    -- mentor-mentee discussion of course concepts worth scoring. learning_signal
+    -- _objective_slugs is a nullable JSON array of objective slugs the mentor named
+    -- (unioned across calls) to scope the summarizer; NULL/empty => all active.
+    learning_signal INTEGER NOT NULL DEFAULT 0,
+    learning_signal_objective_slugs TEXT,
     FOREIGN KEY (parent_conv_id) REFERENCES sessions(conv_id)
 );
 

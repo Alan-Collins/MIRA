@@ -265,7 +265,8 @@ async def test_maybe_run_pipeline_triggers_for_mentor_standalone() -> None:
     mock_summarizer = MockSummarizer()
 
     repo._sessions["mentor-standalone-abc"] = Session(
-        conv_id="mentor-standalone-abc", kind="mentor_standalone", created_at="t"
+        conv_id="mentor-standalone-abc", kind="mentor_standalone", created_at="t",
+        learning_signal=True,
     )
     repo._messages["mentor-standalone-abc"] = [
         Message(role="user", content="msg 1", ts="t"),
@@ -276,6 +277,32 @@ async def test_maybe_run_pipeline_triggers_for_mentor_standalone() -> None:
     await service.maybe_run_pipeline("mentor-standalone-abc", 1, mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Test 5b — mentor_standalone without learning_signal is skipped
+# ---------------------------------------------------------------------------
+
+
+async def test_maybe_run_pipeline_skips_unflagged_mentor_standalone() -> None:
+    """A mentor_standalone session is not summarized unless learning_signal is set."""
+    repo = FakeRepo()
+    service, _ = _make_service(repo)
+    mock_summarizer = MockSummarizer()
+
+    # Enough turns to clear the threshold, but no learning_signal flag.
+    repo._sessions["mentor-standalone-abc"] = Session(
+        conv_id="mentor-standalone-abc", kind="mentor_standalone", created_at="t",
+    )
+    repo._messages["mentor-standalone-abc"] = [
+        Message(role="user", content="msg 1", ts="t"),
+        Message(role="assistant", content="reply", ts="t"),
+        Message(role="user", content="msg 2", ts="t"),
+    ]
+
+    await service.maybe_run_pipeline("mentor-standalone-abc", 1, mock_summarizer)
+
+    assert len(mock_summarizer.run_pipeline_calls) == 0
 
 
 # ---------------------------------------------------------------------------
@@ -347,7 +374,8 @@ async def test_maybe_run_pipeline_deduplication_mentor_standalone() -> None:
     mock_summarizer = MockSummarizer()
 
     repo._sessions["mentor-standalone-abc"] = Session(
-        conv_id="mentor-standalone-abc", kind="mentor_standalone", created_at="t"
+        conv_id="mentor-standalone-abc", kind="mentor_standalone", created_at="t",
+        learning_signal=True,
     )
     repo._messages["mentor-standalone-abc"] = [
         Message(role="user", content=f"msg {i}", ts="t") for i in range(2)

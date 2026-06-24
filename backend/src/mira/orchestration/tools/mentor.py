@@ -415,6 +415,34 @@ GET_EXERCISE_AUTHORING_GUIDE_TOOL: dict = {
     "input_schema": {"type": "object", "properties": {}, "required": []},
 }
 
+FLAG_LEARNING_SIGNAL_TOOL: dict = {
+    "name": "flag_learning_signal",
+    "description": (
+        "Mark THIS conversation as containing learning signal worth recording toward the "
+        "student's learning profile. Mentor conversations are NOT recorded by default. Call "
+        "this once the conversation has become a mentor-mentee discussion of course concepts — "
+        "you explained or probed a concept, checked the student's understanding, or surfaced a "
+        "misconception. Do NOT call it for logistics, 'what can MIRA do' chats, or "
+        "exercise-design conversations (the real concept practice happens later inside the "
+        "exercise, not here). When in doubt and the talk is genuinely conceptual, flag it. "
+        "Calling it more than once is harmless. Pass the slug(s) of the objective(s) you "
+        "discussed in `objective_slugs` (from get_objectives_overview) so assessment focuses "
+        "there; omit them only if no single objective fits, which assesses against all the "
+        "student's active objectives."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "objective_slugs": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Objective slugs discussed; empty/omitted assesses all active objectives.",
+            },
+        },
+        "required": [],
+    },
+}
+
 # The mentor popup (inside an office-hours session) only reads course material.
 MENTOR_POPUP_TOOLS: list[dict] = [GET_MATERIAL_SECTION_TOOL]
 
@@ -435,6 +463,7 @@ MENTOR_STANDALONE_TOOLS: list[dict] = [
     GET_OBJECTIVE_MATERIAL_TOOL,
     GET_MATERIAL_SECTION_TOOL,
     GET_ASSIGNMENT_CONTEXT_TOOL,
+    FLAG_LEARNING_SIGNAL_TOOL,
 ]
 
 # Behavioural policy for an active assignment, returned with assignment context
@@ -636,6 +665,7 @@ class MentorStandaloneToolExecutor:
             "get_material_section": self._get_material_section,
             "get_assignment_context": self._get_assignment_context,
             "get_exercise_authoring_guide": self._get_exercise_authoring_guide,
+            "flag_learning_signal": self._flag_learning_signal,
         }
         handler = dispatch.get(tool_name)
         if handler is None:
@@ -804,6 +834,17 @@ class MentorStandaloneToolExecutor:
                 logger.error("Failed to set student name: %s", exc)
                 return f"Error: failed to save name — {exc}"
         return f"Name set to {name}."
+
+    async def _flag_learning_signal(self, tool_input: dict) -> str:
+        raw = tool_input.get("objective_slugs") or []
+        slugs = [s.strip() for s in raw if isinstance(s, str) and s.strip()]
+        try:
+            await self._repo.set_learning_signal(self._conv_id, slugs)
+        except Exception as exc:
+            logger.error("Failed to flag learning signal: %s", exc)
+            return f"Error: failed to flag learning signal — {exc}"
+        scope = ", ".join(slugs) if slugs else "all active objectives"
+        return f"Learning signal recorded for this session (assessment scope: {scope})."
 
     async def _list_student_exercises(self, tool_input: dict) -> str:
         user_id = self._user_id

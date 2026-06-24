@@ -336,3 +336,41 @@ async def test_append_message_if_absent_noops_when_messages_exist(repo):
     assert msg is None
     stored = await repo.list_messages("office_hours-greet2")
     assert len(stored) == 1, "duplicate greeting must not be appended"
+
+
+# ---------------------------------------------------------------------------
+# learning_signal flag (mentor standalone summarization gate)
+# ---------------------------------------------------------------------------
+
+
+async def test_learning_signal_defaults_off(repo):
+    s = await repo.ensure_session("mentor-standalone-a", "mentor_standalone", user_id=1)
+    assert s.learning_signal is False
+    assert s.learning_signal_objective_slugs is None
+
+
+async def test_set_learning_signal_sets_flag_and_slugs(repo):
+    await repo.ensure_session("mentor-standalone-b", "mentor_standalone", user_id=1)
+    await repo.set_learning_signal("mentor-standalone-b", ["loops", "recursion"])
+    s = await repo.get_session("mentor-standalone-b")
+    assert s.learning_signal is True
+    assert s.learning_signal_objective_slugs == ["loops", "recursion"]
+
+
+async def test_set_learning_signal_without_slugs_still_flags(repo):
+    await repo.ensure_session("mentor-standalone-c", "mentor_standalone", user_id=1)
+    await repo.set_learning_signal("mentor-standalone-c")
+    s = await repo.get_session("mentor-standalone-c")
+    assert s.learning_signal is True
+    assert s.learning_signal_objective_slugs is None
+
+
+async def test_set_learning_signal_is_monotonic_and_unions_slugs(repo):
+    await repo.ensure_session("mentor-standalone-d", "mentor_standalone", user_id=1)
+    await repo.set_learning_signal("mentor-standalone-d", ["loops"])
+    await repo.set_learning_signal("mentor-standalone-d", ["loops", "pointers"])
+    # A later call with no slugs must not clear the flag or the accumulated slugs.
+    await repo.set_learning_signal("mentor-standalone-d")
+    s = await repo.get_session("mentor-standalone-d")
+    assert s.learning_signal is True
+    assert s.learning_signal_objective_slugs == ["loops", "pointers"]
