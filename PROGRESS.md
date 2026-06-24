@@ -1,5 +1,35 @@
 # Progress
 
+## Mentor standalone → learning profile: flag-gated, objective-scoped summarization ✅
+
+Mentor standalone sessions were always run through the summarizer but with an empty objective
+set (no exercise), so they could never record objective evidence and risked a validation error.
+Now mentor sessions are summarized only when the mentor flags genuine conceptual signal, and the
+flagged session is assessed against the student's active rubric. Plan:
+`~/.claude/plans/i-want-to-explore-streamed-catmull.md`.
+
+- ✅ **Storage** (`schema.sql`, `sqlite.py`, `base.py`): new `sessions.learning_signal` +
+  `learning_signal_objective_slugs` columns (guarded `ALTER` migrations). Monotonic
+  `ConversationRepository.set_learning_signal(conv_id, slugs)` — flag never cleared, named slugs
+  unioned. `ProfileRepository.get_session_learning_signal_slugs` reads them for the summarizer.
+- ✅ **Mentor tool** (`orchestration/tools/mentor.py`): `flag_learning_signal` (optional
+  `objective_slugs`) registered in `MENTOR_STANDALONE_TOOLS` + executor dispatch.
+- ✅ **Gate** (`chat_service.py::maybe_run_pipeline`): a `mentor_standalone` session is skipped
+  unless `learning_signal` is set — the single chokepoint, so the backstop sweep and the
+  manager-analytics branch are gated too.
+- ✅ **Summarizer** (`summarization/summarizer.py`): flagged mentor sessions resolve the student's
+  course run from evidence and load active objectives (`_objectives_for_mentor_standalone` →
+  `_resolve_student_course_run_id` / `_active_objectives_for_run`, reusing `mentor_tools.
+  _module_started`); scoped to named slugs, else all active.
+- ✅ **Assisted cap**: per-item `guided` field on `ExtractedObjectiveEvidence` → persists
+  `assistance_context: mentor_standalone`; `state_service._is_popup_assisted` generalized to cap
+  guided mentor evidence at `partial` until unassisted reinforcement.
+- ✅ **Prompts**: `mentor_standalone_persona.md` (when to flag, silently); `extract_learning_
+  evidence.md` (the `guided` field + mentor-session handling). Require a backend restart.
+- ✅ **Tests**: `test_mentor_standalone_objectives.py` (new); extended `test_sqlite_repo.py`,
+  `test_pipeline_trigger.py`, `test_mentor_standalone_tool_executor.py`,
+  `test_learning_state_service.py`. `cd backend && uv run pytest` → 1449 passed, 27 skipped.
+
 ## Misconception redesign: event ledger as single source of truth ✅
 
 Misconceptions were written to two disconnected places (an immutable evidence event read by the
