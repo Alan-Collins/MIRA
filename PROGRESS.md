@@ -1,5 +1,29 @@
 # Progress
 
+## On-demand prompt sections: load task-specific guidance only when relevant ✅
+
+Several prompts bundled guidance that only applies to a subset of sessions (the canonical case:
+`extract_learning_evidence.md` carrying mentor-standalone-only, TA-office-hours-only, and
+parent-popup-only blocks in every extraction). The call site already knows the task before loading
+the prompt, so that guidance can be gated on session-stable signals. Plan:
+`~/.claude/plans/some-of-the-prompts-vivid-karp.md`.
+
+- ✅ **Loader** (`personas/prompt_loader.py`): generalised the existing `<!--focus:-->` filter to
+  `<!--section:KEY-->…<!--/section:KEY-->` blocks kept only when `render(..., sections={…})` selects
+  the key; added `declared_sections(name)` for coverage assertions.
+- ✅ **Annotations**: `extract_learning_evidence.md` (`kind_mentor_standalone`, `ta_completion`,
+  `popup_evidence`, `prior_events`, `prior_notes`); pair/nav/broken-code personas (`hidden_tests`
+  prose). Require a backend restart.
+- ✅ **Wiring**: `summarizer._evidence_sections(input_json)` + `EVIDENCE_SECTION_KEYS`;
+  `prompt_context.has_hidden_tests(exercise)` shared by `hidden_tests_block` and the pair/broken
+  render sites in `chat_service.py`.
+- ✅ **Deliberately skipped**: mentor `active_assignment` gating — the codebase keeps assignment
+  data out of the cached system prefix on purpose, so gating prefix prose on per-turn assignment
+  presence would defeat conversation-persona caching. Left unconditional.
+- ✅ **Tests**: `test_prompt_loader.py` (section filtering + real-prompt guards),
+  `test_evidence_sections.py` (derivation + `EVIDENCE_SECTION_KEYS == declared_sections`).
+  `cd backend && uv run pytest` → 1466 passed, 27 skipped.
+
 ## Mentor standalone → learning profile: flag-gated, objective-scoped summarization ✅
 
 Mentor standalone sessions were always run through the summarizer but with an empty objective
