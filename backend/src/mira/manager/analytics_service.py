@@ -28,6 +28,14 @@ from ..storage.sqlite import SqliteRepository
 
 
 _HIGH_REPEAT_MENTOR_THRESHOLD = 2
+MASTERY_STATUS_KEYS = (
+    "mastered",
+    "partial",
+    "struggling",
+    "misconception",
+    "insufficient_evidence",
+    "not_observed",
+)
 _SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 _DRIVER_CODE_RE = re.compile(r'```(\w+)\n(.*?)```', re.DOTALL)
 _TERMINAL_OUTPUT_RE = re.compile(r'\[TERMINAL OUTPUT\]\n```\n.*?```\n\n?', re.DOTALL)
@@ -56,6 +64,10 @@ class _EvidenceCodeSnapshot:
     content: str
     ts: str
     args: str = ""
+
+
+def _empty_counts() -> dict[str, int]:
+    return {key: 0 for key in MASTERY_STATUS_KEYS}
 
 
 def _topic_name(topic_entry: Any) -> str | None:
@@ -264,6 +276,89 @@ class ManagerAnalyticsService:
                 module_id=module_id,
             ),
         }
+
+    async def get_mastery_grid(self) -> dict[str, Any]:
+        """Module -> objective -> criterion tree with per-status student counts.
+
+        Counts tally only students who have a recorded state row for that
+        objective/criterion (no enrolled-roster join), so they need not sum to
+        the class size. Modules are pure collapsible parents and carry no counts."""
+        objectives = await self._objectives_by_id()
+        if not objectives:
+            return {"modules": []}
+
+        objective_counts: dict[int, dict[str, int]] = {
+            oid: _empty_counts() for oid in objectives
+        }
+        objective_student_count: dict[int, int] = {oid: 0 for oid in objectives}
+        for state in await self._all_objective_states():
+            counts = objective_counts.get(state["objective_id"])
+            if counts is None:
+                continue
+            objective_student_count[state["objective_id"]] += 1
+            status = state["current_status"]
+            if status in counts:
+                counts[status] += 1
+
+        criterion_counts: dict[int, dict[str, int]] = defaultdict(_empty_counts)
+        if self._evidence_repo is not None:
+            for state in await self._evidence_repo.list_all_criterion_states():
+                counts = criterion_counts[state.criterion_id]
+                if state.current_status in counts:
+                    counts[state.current_status] += 1
+
+        criteria_by_objective: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        for crit in await self._all_criteria():
+            criteria_by_objective[crit["objective_id"]].append(crit)
+
+        modules = await self._load_modules()
+
+        # Group approved objectives under their module (None -> synthetic bucket).
+        objectives_by_module: dict[int | None, list[dict[str, Any]]] = defaultdict(list)
+        for objective in objectives.values():
+            objectives_by_module[objective["module_id"]].append(objective)
+
+        module_rows: list[dict[str, Any]] = []
+        for module_id, module_objectives in objectives_by_module.items():
+            module = modules.get(module_id) if module_id is not None else None
+            objective_rows = []
+            for objective in sorted(module_objectives, key=lambda o: o["slug"]):
+                criteria = [
+                    {
+                        "criterion_id": crit["id"],
+                        "label": crit["label"],
+                        "counts": dict(criterion_counts[crit["id"]]),
+                    }
+                    for crit in sorted(
+                        criteria_by_objective[objective["id"]],
+                        key=lambda c: (c["position"], c["id"]),
+                    )
+                ]
+                objective_rows.append(
+                    {
+                        "objective_id": objective["id"],
+                        "objective_slug": objective["slug"],
+                        "objective_label": objective["label"],
+                        "student_count": objective_student_count[objective["id"]],
+                        "counts": objective_counts[objective["id"]],
+                        "criteria": criteria,
+                    }
+                )
+            module_rows.append(
+                {
+                    "module_id": module_id,
+                    "module_title": module["title"] if module else "Ungrouped",
+                    # Synthetic bucket sorts last; real modules by their position.
+                    "position": module["position"] if module else float("inf"),
+                    "objectives": objective_rows,
+                }
+            )
+
+        module_rows.sort(key=lambda m: (m["position"], m["module_title"]))
+        for module in module_rows:
+            if module["position"] == float("inf"):
+                module["position"] = -1
+        return {"modules": module_rows}
 
     async def get_concerns(
         self, status: str = "active", *, include_reviewed: bool = False
@@ -1384,6 +1479,24 @@ class ManagerAnalyticsService:
 
     async def _objective_by_id(self, objective_id: int) -> dict[str, Any] | None:
         return (await self._objectives_by_id()).get(objective_id)
+
+    async def _load_modules(self) -> dict[int, dict[str, Any]]:
+        async with self._repo._conn.execute(
+            "SELECT id, title, position FROM course_modules ORDER BY position, title"
+        ) as cur:
+            rows = await cur.fetchall()
+        return {row[0]: {"id": row[0], "title": row[1], "position": row[2]} for row in rows}
+
+    async def _all_criteria(self) -> list[dict[str, Any]]:
+        async with self._repo._conn.execute(
+            "SELECT id, objective_id, position, label FROM objective_mastery_criteria"
+            " ORDER BY objective_id, position, id"
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            {"id": row[0], "objective_id": row[1], "position": row[2], "label": row[3]}
+            for row in rows
+        ]
 
     async def _all_objective_states(self) -> list[dict[str, Any]]:
         async with self._repo._conn.execute(

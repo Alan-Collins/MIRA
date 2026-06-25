@@ -329,6 +329,23 @@ def test_overview_requires_manager(client: TestClient):
     assert resp.status_code == 403
 
 
+def test_mastery_grid_requires_manager(client: TestClient):
+    token = _user_token(client)
+    resp = client.get(
+        "/manager/analytics/mastery-grid", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert resp.status_code == 403
+
+
+def test_mastery_grid_returns_modules_shape(client: TestClient):
+    token = _manager_token(client)
+    resp = client.get(
+        "/manager/analytics/mastery-grid", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"modules": []}
+
+
 def test_overview_returns_aggregate_signals_from_persisted_analytics(client: TestClient):
     token = _manager_token(client)
     ids = _seed_manager_analytics_fixture(client)

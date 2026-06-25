@@ -88,6 +88,14 @@ async def get_overview(
     return await _service(request).get_overview(at=_parse_datetime(at), module_id=module_id)
 
 
+@router.get("/mastery-grid")
+async def get_mastery_grid(
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).get_mastery_grid()
+
+
 @router.get("/concerns")
 async def get_concerns(
     request: Request,

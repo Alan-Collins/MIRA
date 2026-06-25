@@ -5,6 +5,7 @@ import { SpendTrendChart, type SpendTrendPoint } from '../components/manager/Spe
 import { ConcernInbox } from '../components/manager/ConcernInbox';
 import { ExerciseEffectiveness as ExerciseEffectivenessPanel } from '../components/manager/ExerciseEffectiveness';
 import { ModuleFilter } from '../components/manager/ModuleFilter';
+import { MasteryGrid, type MasteryGrid as MasteryGridData } from '../components/manager/MasteryGrid';
 import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
 import { navigate } from '../lib/navigate';
 import { activeModuleId } from '../lib/activeModule';
@@ -99,6 +100,7 @@ export function ReportingView() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailTab, setDetailTab] = useState<DetailTab>('overview');
   const [analyticsOverview, setAnalyticsOverview] = useState<AnalyticsOverview | null>(null);
+  const [masteryGrid, setMasteryGrid] = useState<MasteryGridData | null>(null);
   const [concerns, setConcerns] = useState<ConcernItem[]>([]);
   const [studentAnalytics, setStudentAnalytics] = useState<StudentAnalyticsResponse | null>(null);
   const [studentAnalyticsLoading, setStudentAnalyticsLoading] = useState(false);
@@ -186,6 +188,22 @@ export function ReportingView() {
       cancelled = true;
     };
   }, [selectedModuleId]);
+
+  // The mastery grid groups by module on the server, so it loads once (no filter).
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/manager/analytics/mastery-grid', { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data: MasteryGridData) => {
+        if (!cancelled) setMasteryGrid(data);
+      })
+      .catch(() => {
+        if (!cancelled) setError('Failed to load mastery grid');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Refetch the class-wide spend trend whenever the window selector changes.
   useEffect(() => {
@@ -423,6 +441,13 @@ function usernameFor(userId: string): string {
                 )}
               </tbody>
             </table>
+
+            {masteryGrid && (
+              <>
+                <h3>Mastery Grid</h3>
+                <MasteryGrid grid={masteryGrid} />
+              </>
+            )}
 
             {analyticsOverview.objectives && (
               <>

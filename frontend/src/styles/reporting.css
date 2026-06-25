@@ -389,3 +389,55 @@
   border-radius: var(--radius);
   margin: 0;
 }
+
+/* Mastery grid: module -> objective -> criterion status counts */
+.mastery-grid.mastery-grid--empty {
+  color: var(--text-muted);
+  font-size: 13px;
+  padding: 12px 0;
+}
+
+.mastery-grid-count {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.mastery-grid-module-row td {
+  background: var(--surface2);
+}
+
+.mastery-grid-toggle {
+  background: none;
+  border: none;
+  color: var(--text);
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  padding: 0;
+  text-align: left;
+}
+
+.mastery-grid-toggle:hover {
+  color: var(--accent);
+}
+
+.mastery-grid-module-row .mastery-grid-toggle {
+  font-weight: 600;
+}
+
+.mastery-grid-objective-cell {
+  padding-left: 16px;
+}
+
+.mastery-grid-objective-static {
+  color: var(--text);
+}
+
+.mastery-grid-criterion-row td {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.mastery-grid-criterion-cell {
+  padding-left: 36px;
+}

@@ -501,6 +501,15 @@ class EvidenceRepository:
             rows = await cur.fetchall()
         return [_row_to_criterion_state(row) for row in rows]
 
+    async def list_all_criterion_states(self) -> list[StudentCriterionState]:
+        """All criterion states across every student (manager-facing aggregation)."""
+        async with self._conn.execute(
+            f"SELECT {_CRITERION_STATE_COLS} FROM student_criterion_states"
+            " ORDER BY course_run_id, objective_id, criterion_id, user_id"
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_criterion_state(row) for row in rows]
+
     async def create_learning_note(
         self,
         *,

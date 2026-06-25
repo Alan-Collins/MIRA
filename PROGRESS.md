@@ -1,5 +1,25 @@
 # Progress
 
+## Manager Mastery Grid: module → objective → criterion status counts ✅
+
+A new "Mastery Grid" section in the Reporting & Statistics dashboard: a collapsible table grouped
+by module → learning objective → mastery criterion, with one column per status (Mastered, Partial,
+Struggling, Misconception, Insufficient Evidence, Not Observed). Modules are pure collapsible
+parents; objective rows show rollup counts and expand to reveal per-criterion counts. Counts tally
+only students with a recorded state row (no enrolled-roster join). Plan:
+`~/.claude/plans/i-would-like-to-steady-kay.md`.
+
+- ✅ **Backend**: `ManagerAnalyticsService.get_mastery_grid()` (`manager/analytics_service.py`)
+  builds the module→objective→criterion tree, reusing `_objectives_by_id()`/`_all_objective_states()`
+  and the new `EvidenceRepository.list_all_criterion_states()`; objectives with no module fall into a
+  synthetic "Ungrouped" bucket sorted last. New manager-only route `GET /manager/analytics/mastery-grid`.
+- ✅ **Frontend**: `components/manager/MasteryGrid.tsx` (collapsible table; modules default expanded,
+  objectives default collapsed) wired into `ReportingView` via a one-shot fetch; styles in
+  `reporting.css`.
+- ✅ **Tests**: `test_manager_mastery_grid.py` (5, service-level) + 2 route tests in
+  `test_manager_analytics_routes.py`; `MasteryGrid.test.tsx` (5). Backend + frontend suites green
+  (frontend 981 passed).
+
 ## Draft with AI: AI-generated candidate exercises ✅
 
 Managers can draft a candidate exercise with AI from the creation form. They pick the target
