@@ -1185,6 +1185,26 @@ def test_approve_candidate_writes_criterion_rows(client: TestClient) -> None:
     assert payload[1]["description"] is None
 
 
+def test_list_candidates_includes_advisory_criterion_warnings(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    criteria = [
+        {"label": "Student predicts that `t[0] = 1` on a tuple raises TypeError.", "description": None},
+        {"label": "Student understands tuples.", "description": None},
+    ]
+    course, module, _candidate = _seed_candidate_with_criteria(client, headers, criteria)
+
+    listed = client.get(
+        f"/courses/{course['slug']}/objective-candidates?module_id={module['id']}",
+        headers=headers,
+    )
+    assert listed.status_code == 200
+    cand = listed.json()[0]
+    warnings = cand["criterion_warnings"]
+    # Parallel to criteria: the concrete one is clean, the vague one is flagged.
+    assert warnings[0] == []
+    assert "internal_state_verb" in {w["code"] for w in warnings[1]}
+
+
 def test_approve_candidate_with_no_criteria_is_rejected(client: TestClient) -> None:
     headers = _manager_headers(client)
     course, _module, candidate = _seed_candidate_with_criteria(client, headers, [])

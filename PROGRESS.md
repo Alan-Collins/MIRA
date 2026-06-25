@@ -1,5 +1,29 @@
 # Progress
 
+## Advisory mastery-criterion linter (backend utility) ✅
+
+`backend/src/mira/course/criterion_lint.py` — heuristic, **non-blocking** lint for criterion
+text quality, surfaced in the objective-candidate API so managers get the same nudges the
+drafter/scorer prompts encode. `lint_criterion(label, objective_label)` returns warnings:
+
+- `internal_state_verb` — leads with understands/knows/aware/… (transcript can't show it).
+- `unrecognized_verb` — doesn't lead with a controlled vocabulary verb.
+- `compound` — a clause after "and"/"or" carries its own verb (two behaviors); "distinguishes a
+  list and a tuple" is *not* flagged (verb takes compound objects).
+- `paraphrase` — content words are a subset of the objective label and no concrete token present.
+- `empty` — blank label (short-circuits).
+
+`lint_criteria` returns a list parallel to the criteria. Wired into `course/routes.py` via
+`_dump_candidate` (adds `criterion_warnings`) on `GET .../objective-candidates` and the PUT edit
+response. **Advisory only — never blocks approval** (the zero-criteria 422 is the only hard gate).
+No frontend changes. Tests: new `test_criterion_lint.py` (15) + `test_course_routes.py`
+surfacing test. Full suite: **1530 passed**, ruff clean.
+
+This completes the LO/MC authoring-quality system: manager guide
+(`docs/authoring-learning-objectives.md`), drafter prompt, both extractor prompts, and now an
+authoring-time linter — all sharing the same six-verb vocabulary. Possible future work: frontend
+inline display of `criterion_warnings`; an orphan-criterion check (criteria no exercise targets).
+
 ## Per-verb evidence standard in the learning-evidence extractor ✅
 
 Added an always-on "Evidence standard by criterion verb" subsection to

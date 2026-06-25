@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
+from ..course.criterion_lint import lint_criteria
 from ..course.material_indexing_service import (
     MaterialIndexingAlreadyRunning,
     MaterialIndexingService,
@@ -102,6 +103,18 @@ async def _check_module(repo: CourseRepository, course_run_id: int, module_id: i
 
 def _dump(record: Any) -> dict[str, Any]:
     return asdict(record)
+
+
+def _dump_candidate(candidate: Any) -> dict[str, Any]:
+    """Dump an objective candidate annotated with advisory per-criterion lint warnings.
+
+    ``criterion_warnings`` is parallel to ``criteria`` (one list of warnings per
+    criterion). Purely advisory — it never blocks approval; the candidate-review UI
+    surfaces it to nudge managers toward gradeable criteria.
+    """
+    data = _dump(candidate)
+    data["criterion_warnings"] = lint_criteria(candidate.criteria, candidate.label)
+    return data
 
 
 async def _candidate_or_404(
@@ -1047,7 +1060,7 @@ async def list_objective_candidates(
     if module_id is not None:
         await _check_module(repo, run.id, module_id)
     return [
-        _dump(item)
+        _dump_candidate(item)
         for item in await repo.list_objective_candidates(
             course_run_id=run.id,
             module_id=module_id,
@@ -1102,14 +1115,14 @@ async def update_objective_candidate(
         )
     fields = body.model_dump(exclude_unset=True)
     if not fields:
-        return _dump(candidate)
+        return _dump_candidate(candidate)
     for required_field in ("slug", "label"):
         if fields.get(required_field) is None and required_field in fields:
             raise HTTPException(
                 status_code=422,
                 detail=f"{required_field} must not be null",
             )
-    return _dump(await repo.update_objective_candidate(candidate.id, **fields))
+    return _dump_candidate(await repo.update_objective_candidate(candidate.id, **fields))
 
 
 @router.post("/{run_slug}/objective-candidates/{candidate_id:int}/approve")

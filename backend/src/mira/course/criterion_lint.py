@@ -1,0 +1,181 @@
+"""Advisory lint for mastery-criterion text quality.
+
+Heuristic, **non-blocking** checks that flag criteria likely to grade unreliably when
+the learning-evidence extractor reads them back: internal-state verbs, compound
+(two-behavior) criteria, a leading verb outside the controlled vocabulary, paraphrases
+of the parent objective, and empty labels.
+
+The controlled verb vocabulary and the rationale for each rule are documented for
+managers in ``docs/authoring-learning-objectives.md`` and enforced at draft/score time
+by ``docs/prompts/extract_course_objectives.md`` and ``extract_learning_evidence.md``.
+This module is the deterministic counterpart surfaced in the objective-candidate API so
+managers see the same nudges while reviewing.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+# The six controlled verbs (and their common inflections). Keep in sync with the
+# vocabulary table in docs/authoring-learning-objectives.md.
+CONTROLLED_VERBS: frozenset[str] = frozenset(
+    {
+        "states", "state", "defines", "define",
+        "writes", "write", "implements", "implement",
+        "predicts", "predict", "traces", "trace",
+        "distinguishes", "distinguish", "chooses", "choose",
+        "explains", "explain", "justifies", "justify",
+        "debugs", "debug", "corrects", "correct",
+    }
+)
+
+# Internal-state verbs a transcript cannot directly demonstrate.
+INTERNAL_STATE_VERBS: frozenset[str] = frozenset(
+    {
+        "understands", "understand", "knows", "know",
+        "appreciates", "appreciate", "grasps", "grasp",
+        "learns", "learn", "realizes", "realize",
+        "aware", "comfortable", "familiar",
+    }
+)
+
+_ALL_VERBS = CONTROLLED_VERBS | INTERNAL_STATE_VERBS
+
+# Auxiliaries / fillers skipped when locating the leading verb, so "Student can
+# predict …" and "Student is aware of …" resolve to "predict" / "aware".
+_FILLER: frozenset[str] = frozenset(
+    {
+        "student", "is", "are", "can", "could", "should", "must", "will",
+        "would", "be", "able", "to", "then", "also", "correctly",
+        "independently", "the", "a", "an",
+    }
+)
+
+_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "the", "a", "an", "of", "to", "in", "on", "and", "or", "with", "for",
+        "that", "this", "its", "their", "by", "as", "is", "are", "be", "it",
+        "into", "student", "using", "use",
+    }
+)
+
+
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", text.lower())
+
+
+def _leading_verb(text: str) -> str:
+    for tok in _tokens(text):
+        if tok in _FILLER:
+            continue
+        return tok
+    return ""
+
+
+def _is_compound(text: str) -> bool:
+    """True when a clause *after* an "and"/"or" carries its own verb.
+
+    This distinguishes two joined behaviors ("writes X and explains Y") from a single
+    verb taking compound objects ("distinguishes a list and a tuple").
+    """
+    segments = re.split(r"\b(?:and|or)\b", text.lower())
+    if len(segments) < 2:
+        return False
+    for seg in segments[1:]:
+        if set(re.findall(r"[a-z']+", seg)) & _ALL_VERBS:
+            return True
+    return False
+
+
+def _content_words(text: str) -> set[str]:
+    return {t for t in _tokens(text) if t not in _STOPWORDS and len(t) > 2}
+
+
+def _has_concrete(text: str) -> bool:
+    if re.search(r"[`=()\[\]0-9]", text):
+        return True
+    low = text.lower()
+    return "e.g." in low or "such as" in low
+
+
+def _is_paraphrase(text: str, objective_label: str, verb: str) -> bool:
+    if _has_concrete(text):
+        return False
+    crit = _content_words(text) - {verb}
+    obj = _content_words(objective_label)
+    if not crit or not obj:
+        return False
+    # The criterion introduces no content word the objective doesn't already have.
+    return crit <= obj
+
+
+def lint_criterion(label: str, objective_label: str | None = None) -> list[dict[str, str]]:
+    """Return advisory warnings for a single criterion label (empty list = clean)."""
+    text = (label or "").strip()
+    if not text:
+        return [{"code": "empty", "message": "Criterion label is empty."}]
+
+    warnings: list[dict[str, str]] = []
+    verb = _leading_verb(text)
+
+    if verb in INTERNAL_STATE_VERBS:
+        warnings.append(
+            {
+                "code": "internal_state_verb",
+                "message": (
+                    f'Leads with the internal-state verb "{verb}", which a transcript '
+                    "cannot directly show. Use an observable verb (predicts, writes, "
+                    "explains, distinguishes, debugs, states)."
+                ),
+            }
+        )
+    elif verb not in CONTROLLED_VERBS:
+        warnings.append(
+            {
+                "code": "unrecognized_verb",
+                "message": (
+                    f'Does not lead with a controlled vocabulary verb (found "{verb}"). '
+                    "Consider states/defines, writes/implements, predicts/traces, "
+                    "distinguishes/chooses, explains/justifies, or debugs/corrects."
+                ),
+            }
+        )
+
+    if _is_compound(text):
+        warnings.append(
+            {
+                "code": "compound",
+                "message": (
+                    'Joins two behaviors with "and"/"or"; split into separate criteria '
+                    "so each is graded on its own."
+                ),
+            }
+        )
+
+    if objective_label and _is_paraphrase(text, objective_label, verb):
+        warnings.append(
+            {
+                "code": "paraphrase",
+                "message": (
+                    "Largely restates the objective; make it a concrete, checkable "
+                    "behavior instead."
+                ),
+            }
+        )
+
+    return warnings
+
+
+def lint_criteria(
+    criteria: list[Any] | None, objective_label: str | None = None
+) -> list[list[dict[str, str]]]:
+    """Lint a list of criteria (dicts or objects with a ``label``), parallel to input."""
+    out: list[list[dict[str, str]]] = []
+    for crit in criteria or []:
+        if isinstance(crit, dict):
+            label = crit.get("label")
+        else:
+            label = getattr(crit, "label", None)
+        out.append(lint_criterion(label or "", objective_label))
+    return out
