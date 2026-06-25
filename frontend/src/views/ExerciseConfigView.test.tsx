@@ -1135,3 +1135,121 @@ describe('ExerciseConfigView — test exercise', () => {
     );
   });
 });
+
+describe('ExerciseConfigView — Draft with AI', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    localStorage.clear();
+  });
+
+  const PAIR_DRAFT = {
+    title: 'AI Pair Title',
+    description: 'Count occurrences of each item.',
+    mode: 'navigator',
+    focus: 'high',
+    starter_code: 'def count(items):\n    pass\n',
+    starter_code_language: 'python',
+    manager_prompt: 'Watch dict.get misuse.',
+    completion_criteria: 'Counts are correct.',
+    hidden_tests: 'assert count([]) == {}',
+  };
+
+  function installDraftBackend(draftResponse: unknown = PAIR_DRAFT) {
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises/draft' && opts?.method === 'POST') return makeResponse(draftResponse);
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/exercises?kind=pair_coding') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
+      return makeResponse([]);
+    });
+  }
+
+  async function openPairCreateForm(user: ReturnType<typeof userEvent.setup>) {
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+  }
+
+  it('does not offer "Draft with AI" when editing an existing exercise', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=pair_coding') {
+        return makeResponse([{ id: 5, kind: 'pair_coding', title: 'Existing', status: 'draft', ta_topics: [], allow_student_reset: true, created_at: 't', updated_at: 't' }]);
+      }
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByText('Existing'));
+    await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+    await waitFor(() => screen.getByRole('button', { name: /save/i }));
+    expect(screen.queryByRole('button', { name: /draft with ai/i })).not.toBeInTheDocument();
+  });
+
+  it('drafts via POST /exercises/draft and populates the form', async () => {
+    const user = userEvent.setup();
+    installDraftBackend();
+    await openPairCreateForm(user);
+
+    await user.click(screen.getByRole('button', { name: /draft with ai/i }));
+    const dialog = await screen.findByRole('dialog', { name: 'Draft exercise with AI' });
+    // Select the targeted objective inside the modal's own picker.
+    await user.click(await within(dialog).findByRole('button', { name: /tuples \(1\)/i }));
+    await user.click(within(dialog).getByRole('checkbox', { name: /tuple mutability/i }));
+    await user.type(within(dialog).getByLabelText('Subject hint'), 'bioinformatics');
+    await user.click(within(dialog).getByRole('button', { name: 'Draft' }));
+
+    // The draft request carries kind + targeted objective + subject.
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find(
+        (a) => a[0] === '/exercises/draft' && (a[1] as RequestInit)?.method === 'POST',
+      );
+      expect(call).toBeDefined();
+      const body = JSON.parse((call![1] as RequestInit).body as string);
+      expect(body).toMatchObject({
+        kind: 'pair_coding',
+        objective_slugs: ['tuple-mutability'],
+        subject: 'bioinformatics',
+      });
+    });
+
+    // The modal closes and the form is populated from the draft.
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Draft exercise with AI' })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByLabelText(/title/i)).toHaveValue('AI Pair Title');
+    expect(screen.getByText(/Count occurrences/)).toBeInTheDocument();
+  });
+
+  it('surfaces an error and keeps the modal open when drafting fails', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises/draft' && opts?.method === 'POST') return makeResponse({}, false, 502);
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/exercises?kind=pair_coding') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
+      return makeResponse([]);
+    });
+    await openPairCreateForm(user);
+    await user.click(screen.getByRole('button', { name: /draft with ai/i }));
+    const dialog = await screen.findByRole('dialog', { name: 'Draft exercise with AI' });
+    await user.click(await within(dialog).findByRole('button', { name: /tuples \(1\)/i }));
+    await user.click(within(dialog).getByRole('checkbox', { name: /tuple mutability/i }));
+    await user.click(within(dialog).getByRole('button', { name: 'Draft' }));
+
+    await waitFor(() => expect(within(dialog).getByText(/drafting failed \(502\)/i)).toBeInTheDocument());
+    expect(screen.getByRole('dialog', { name: 'Draft exercise with AI' })).toBeInTheDocument();
+  });
+});

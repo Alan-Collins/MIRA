@@ -4,6 +4,7 @@ import { navigate } from '../lib/navigate';
 import { HelpIcon } from '../components/HelpIcon';
 import { ExerciseDataFilesSection } from '../components/ExerciseDataFilesSection';
 import { ObjectivePicker, type PickableObjective } from '../components/ObjectivePicker';
+import { DraftExerciseModal } from '../components/DraftExerciseModal';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
 import {
   createTestDraft,
@@ -241,6 +242,11 @@ type FormSnapshot = {
   taForm: TaFormState;
   pairForm: PairFormState;
   metaForm: MetaFormState;
+  // "Draft with AI" modal inputs, persisted so reopening the modal in the same
+  // in-progress form prefills the prior selection to tweak and retry. Optional
+  // for backward compatibility with snapshots written before this feature.
+  draftSelection?: Record<string, string[]>;
+  draftSubject?: string;
 };
 
 function readFormSnapshot(): FormSnapshot | null {
@@ -342,6 +348,12 @@ export function ExerciseConfigView() {
   const [hiddenTestsRunning, setHiddenTestsRunning] = useState(false);
   const [hiddenTestsResult, setHiddenTestsResult] = useState<HiddenTestsDebugResult | null>(null);
   const [hiddenTestsError, setHiddenTestsError] = useState<string | null>(null);
+  // "Draft with AI" modal: targeted-objective selection, subject hint, and request state.
+  const [showDraftModal, setShowDraftModal] = useState(false);
+  const [draftSelection, setDraftSelection] = useState<Record<string, string[]>>(restored?.draftSelection ?? {});
+  const [draftSubject, setDraftSubject] = useState(restored?.draftSubject ?? '');
+  const [drafting, setDrafting] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const safeCourseRuns = Array.isArray(courseRuns) ? courseRuns : [];
   const safeModules = Array.isArray(courseDetail?.modules) ? courseDetail.modules : [];
 
@@ -389,8 +401,8 @@ export function ExerciseConfigView() {
   // back restores the form exactly as left. Cleared on save/cancel/delete.
   useEffect(() => {
     if (!showForm) return;
-    writeFormSnapshot({ activeTab, editingId, testDraftId, taForm, pairForm, metaForm });
-  }, [showForm, activeTab, editingId, testDraftId, taForm, pairForm, metaForm]);
+    writeFormSnapshot({ activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject });
+  }, [showForm, activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject]);
 
   async function loadTestSessions(exerciseId: number) {
     setTestSessions(await listTestSessions(exerciseId));
@@ -467,6 +479,7 @@ export function ExerciseConfigView() {
     setTestDraftId(null);
     setTestSessions([]);
     setTestError(null);
+    resetDraftState();
     clearFormSnapshot();
     setShowForm(true);
     void loadCourseData();
@@ -479,6 +492,7 @@ export function ExerciseConfigView() {
     setHiddenTestsError(null);
     setTestDraftId(null);
     setTestError(null);
+    resetDraftState();
     clearFormSnapshot();
     void loadTestSessions(ex.id);
     if (activeTab === 'ta_office_hours') {
@@ -629,7 +643,133 @@ export function ExerciseConfigView() {
     setTestDraftId(null);
     setTestSessions([]);
     setTestError(null);
+    resetDraftState();
     clearFormSnapshot();
+  }
+
+  // Clear the "Draft with AI" modal inputs and request state. Called whenever the
+  // form is opened fresh or closed, so a created/discarded exercise leaves no
+  // stale draft selection behind (it also stops riding in the form snapshot).
+  function resetDraftState() {
+    setShowDraftModal(false);
+    setDraftSelection({});
+    setDraftSubject('');
+    setDraftError(null);
+    setDrafting(false);
+  }
+
+  // --- "Draft with AI" modal selection handlers (parallel to the form's own
+  // criteria picker, but scoped to the modal's own selection state) ----------
+  function toggleDraftObjective(objective: { slug: string }, checked: boolean) {
+    setDraftSelection((sel) => {
+      const next = { ...sel };
+      if (checked) next[objective.slug] = next[objective.slug] ?? [];
+      else delete next[objective.slug];
+      return next;
+    });
+  }
+
+  function toggleDraftCriterion(objectiveSlug: string, criterionUid: string, checked: boolean) {
+    setDraftSelection((sel) => {
+      const current = sel[objectiveSlug] ?? [];
+      const uids = checked
+        ? [...current, criterionUid]
+        : current.filter((uid) => uid !== criterionUid);
+      return { ...sel, [objectiveSlug]: uids };
+    });
+  }
+
+  async function runDraft() {
+    setDrafting(true);
+    setDraftError(null);
+    try {
+      const criterion_uids: Record<string, string[]> = {};
+      for (const [slug, uids] of Object.entries(draftSelection)) {
+        if (uids.length) criterion_uids[slug] = uids;
+      }
+      const resp = await fetch('/exercises/draft', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          kind: activeTab,
+          course_run_id: metaForm.course_run_id ? Number(metaForm.course_run_id) : null,
+          objective_slugs: Object.keys(draftSelection),
+          criterion_uids,
+          subject: draftSubject.trim() || null,
+        }),
+      });
+      if (!resp.ok) {
+        setDraftError(`Drafting failed (${resp.status})`);
+        return;
+      }
+      applyDraft(await resp.json());
+      setShowDraftModal(false);
+    } catch (e: unknown) {
+      setDraftError((e as Error).message);
+    } finally {
+      setDrafting(false);
+    }
+  }
+
+  // Map a drafted exercise into the active tab's form state, plus the shared
+  // objective references taken straight from the modal's selection.
+  function applyDraft(draft: Record<string, unknown>) {
+    const refs: ObjectiveReferenceDraft[] = Object.entries(draftSelection).map(
+      ([slug, uids]) => ({ objective_slug: slug, criterion_uids: uids }),
+    );
+    const s = (v: unknown): string => (typeof v === 'string' ? v : '');
+    if (activeTab === 'ta_office_hours') {
+      const topics = Array.isArray(draft.ta_topics) ? draft.ta_topics : [];
+      setTaForm((f) => ({
+        ...f,
+        title: s(draft.title) || f.title,
+        manager_prompt: s(draft.manager_prompt),
+        ta_topics: topics.length
+          ? topics.map((t) => {
+              const topic = t as { question?: unknown; expected_components?: unknown };
+              const comps = Array.isArray(topic.expected_components) ? topic.expected_components : [];
+              return {
+                ...makeTaTopic(),
+                question: s(topic.question),
+                expected_components: comps.map((c) => {
+                  const comp = c as { objective_slug?: unknown; component?: unknown };
+                  return { objective_slug: s(comp.objective_slug), component: s(comp.component) };
+                }),
+              };
+            })
+          : f.ta_topics,
+      }));
+      setMetaForm((f) => ({ ...f, objective_references: refs }));
+    } else if (activeTab === 'pair_coding') {
+      setPairForm((f) => ({
+        ...f,
+        title: s(draft.title) || f.title,
+        description: s(draft.description),
+        mode: s(draft.mode) || f.mode,
+        focus: s(draft.focus) || f.focus,
+        starter_code: s(draft.starter_code),
+        starter_code_language: s(draft.starter_code_language) || f.starter_code_language,
+        manager_prompt: s(draft.manager_prompt),
+      }));
+      setMetaForm((f) => ({
+        ...f,
+        objective_references: refs,
+        completion_criteria: s(draft.completion_criteria),
+        hidden_tests: s(draft.hidden_tests),
+      }));
+    } else {
+      // broken_code
+      setPairForm((f) => ({
+        ...f,
+        title: s(draft.title) || f.title,
+        description: s(draft.description),
+        starter_code: s(draft.starter_code),
+        intended_behavior: s(draft.intended_behavior),
+        the_bug: s(draft.the_bug),
+        the_fix: s(draft.the_fix),
+      }));
+      setMetaForm((f) => ({ ...f, objective_references: refs, hidden_tests: s(draft.hidden_tests) }));
+    }
   }
 
   async function launchTest() {
@@ -1216,6 +1356,15 @@ export function ExerciseConfigView() {
 
             <div className="form-actions">
               <button className="btn-primary" type="submit">Save</button>
+              {editingId === null && (
+                <button
+                  className="btn-secondary"
+                  type="button"
+                  onClick={() => { setDraftError(null); setShowDraftModal(true); }}
+                >
+                  Draft with AI
+                </button>
+              )}
               <button
                 className="btn-secondary"
                 type="button"
@@ -1259,6 +1408,26 @@ export function ExerciseConfigView() {
               )}
             </section>
           </form>
+        )}
+
+        {showDraftModal && (
+          <DraftExerciseModal
+            kind={activeTab}
+            objectives={pickableObjectives}
+            modules={safeModules}
+            selectedModuleId={selectedModuleId}
+            selection={draftSelection}
+            subject={draftSubject}
+            drafting={drafting}
+            error={draftError}
+            hasCourseRun={Boolean(metaForm.course_run_id)}
+            onToggle={(obj, checked) => toggleDraftObjective(obj, checked)}
+            onToggleCriterion={(obj, uid, checked) => toggleDraftCriterion(obj.slug, uid, checked)}
+            onSelectExcluded={(obj) => toggleDraftObjective(obj, true)}
+            onChangeSubject={setDraftSubject}
+            onCancel={() => setShowDraftModal(false)}
+            onDraft={() => { void runDraft(); }}
+          />
         )}
 
         {showTestConfirm && (

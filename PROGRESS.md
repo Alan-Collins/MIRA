@@ -1,5 +1,35 @@
 # Progress
 
+## Draft with AI: AI-generated candidate exercises ✅
+
+Managers can draft a candidate exercise with AI from the creation form. They pick the target
+objectives/mastery criteria (and an optional subject hint); the AI drafts a complete exercise that
+populates the existing form for review/edit before saving. Nothing is persisted until the manager
+saves. Plan: `~/.claude/plans/i-want-to-add-glimmering-peacock.md`.
+
+- ✅ **Drafter** (`exercise/drafter.py`): `ExerciseDrafter` pipeline worker — single-shot
+  `complete()` with a per-kind `output_config` JSON schema, **no caching**. Resolves objective +
+  selected-criteria detail from `CourseRepository`, renders the new prompt, validates with per-kind
+  Pydantic models. `draft_from_context()` works without a DB (used by the manual script).
+  `DRAFT_SECTION_KEYS` asserted `== declared_sections` in a test.
+- ✅ **Prompt** (`docs/prompts/draft_exercise.md`): authoring-quality guidance with one
+  `<!--section:kind_*-->` block per exercise kind; the call site selects exactly one. Requires a
+  backend restart to reload.
+- ✅ **Endpoint** (`exercise/routes.py`): manager-only `POST /exercises/draft`; `ExerciseDrafter`
+  wired in `server.py` lifespan. broken_code drafts get a non-blocking integrity warning when the
+  hidden tests pass on the buggy starter (reuses the hidden-test runner). Shared field limits
+  lifted to `exercise/constants.py` (imported by `mentor.py` too).
+- ✅ **Frontend**: `components/DraftExerciseModal.tsx` (reuses `ObjectivePicker` criteria mode +
+  loading/error triple); "Draft with AI" button in `ExerciseConfigView` (new-exercise only);
+  populates the active tab's form; modal inputs ride in the `mira:exercise-config-form:v1` snapshot
+  and clear on save/discard.
+- ✅ **Manual tool**: `.scratch/manual_testing/draft_exercise_once.py` (gitignored) — edit consts,
+  re-run to iterate the prompt with no backend restart; prints the form fields.
+- ✅ **Tests**: `test_exercise_drafter.py` (9), `/exercises/draft` route tests (5);
+  `DraftExerciseModal.test.tsx` (8) + 3 `ExerciseConfigView` draft-flow tests. Backend
+  `uv run pytest` → 1480 passed, 27 skipped; frontend suite green (one unrelated pre-existing
+  WebSocket-timing flake in `MentorStandaloneView`, passes in isolation).
+
 ## On-demand prompt sections: load task-specific guidance only when relevant ✅
 
 Several prompts bundled guidance that only applies to a subset of sessions (the canonical case:

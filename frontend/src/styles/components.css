@@ -218,6 +218,24 @@
   color: var(--text);
 }
 
+.modal--wide {
+  max-width: 640px;
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
+.modal--wide label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.modal--wide textarea {
+  min-height: 64px;
+  resize: vertical;
+}
+
 .modal p { margin: 0 0 16px; line-height: 1.5; }
 
 .modal h2 {
