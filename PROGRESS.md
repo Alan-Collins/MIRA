@@ -1,5 +1,27 @@
 # Progress
 
+## Align objective-drafter prompt to the controlled MC verb vocabulary ✅
+
+Groundwork for manager training on writing effective learning objectives (LOs) and mastery
+criteria (MCs). Tightened `docs/prompts/extract_course_objectives.md` so machine-drafted criteria
+match the standard the evidence extractor reads them back against:
+
+- Step 4 now requires each criterion to be **atomic** (one observable behavior, never joined by
+  "and"/"or"), **binary/self-contained**, and **phrased `Student <verb> <concept> <condition>`**
+  leading with a verb from a new **controlled vocabulary** (states/defines, writes/implements,
+  predicts/traces, distinguishes/chooses, explains/justifies, debugs/corrects). Internal-state
+  verbs ("understands", "is aware of") are banned because nothing in a transcript demonstrates them.
+- Added the rationale that drives the rules: each criterion is scored on its own and an objective
+  is `mastered` only when **every** criterion is demonstrated.
+- Rewrote the worked example's criteria to obey the new rules (split compound criteria like
+  "prints and identifies", replaced vague verbs "uses"/"creates" with vocabulary verbs).
+- Updated Step 2 to point at the Step 4 vocabulary.
+
+Prompt-only change (pipeline worker, no caching) → no tests per the testing policy. **Requires a
+backend restart to take effect.** Open follow-ups discussed but not yet done: manager-facing LO/MC
+guidance doc; a per-verb evidence-standard section in `extract_learning_evidence.md`; an
+authoring-time MC linter.
+
 ## Manager Mastery Grid: module → objective → criterion status counts ✅
 
 A new "Mastery Grid" section in the Reporting & Statistics dashboard: a collapsible table grouped

@@ -41,8 +41,9 @@ your own understanding of what concepts the material actually teaches.
 
 Identify the assessable concepts, skills, and misconceptions the material genuinely teaches
 *at the level you calibrated in Step 0*. Produce a draft objective list with concrete,
-behaviorally checkable mastery criteria. Prefer operational language ("predicts",
-"distinguishes", "writes") over vague language ("understands", "is aware of"). Avoid creating
+behaviorally checkable mastery criteria. Every criterion you draft will lead with one verb from
+the controlled vocabulary in Step 4 — operational verbs like "predicts", "distinguishes", or
+"writes", never vague internal-state language like "understands" or "is aware of". Avoid creating
 objectives from incidental examples or throwaway context.
 
 ### Step 3 — Reconciliation
@@ -71,15 +72,38 @@ For each unified objective, produce **as many mastery criteria as the objective 
 warrants** — typically 2 to 5, but use your judgment. A simple recall objective may need only
 one criterion; a multi-step skill may need more. Do not pad or split criteria to hit a count.
 
-Each criterion must be:
+Each criterion is later scored *on its own* against a session transcript, and the objective is
+only `mastered` when **every** one of its criteria is demonstrated. So each criterion must be:
 
-- Concrete and behaviorally checkable. Good: "Student predicts that `t[0] = 1` on a tuple
-  raises `TypeError`." Bad: "Student understands tuples."
+- **Phrased `Student <verb> <specific concept/artifact> <explicit condition>`, leading with one
+  verb from the controlled vocabulary below.** The verb fixes what counts as evidence when the
+  criterion is scored.
+- **Atomic — one observable behavior.** Never join two behaviors with "and"/"or" (not "writes a
+  loop and explains its termination" — that is two criteria). A compound criterion is scored as a
+  single unit, so showing only half produces an ambiguous verdict.
+- **Concrete and binary.** A reader of a transcript must be able to answer yes/no. Embed any
+  threshold in the text: if "compound conditions" must include parenthetical grouping, say so.
+  Good: "Student predicts that `t[0] = 1` on a tuple raises `TypeError`." Bad: "Student
+  understands tuples."
+- **Self-contained.** No references to external context ("as in lecture 3") or to sibling criteria.
 - Not a paraphrase of the objective label.
 - Distinct from sibling criteria within the same objective.
 - Pitched at the same level you set in Step 0. Intro material gets criteria like "student
   writes the syntax for X." Advanced material gets criteria like "student predicts the
   behaviour of X under condition Y."
+
+**Controlled verb vocabulary** — choose the verb whose evidence standard matches the depth of the
+demonstration:
+
+- **states / defines** — recalls a fact or definition in their own words (recall).
+- **writes / implements** — produces working code for a stated task.
+- **predicts / traces** — says what code will do *before* running it, correctly.
+- **distinguishes / chooses** — selects between options *and* justifies the choice.
+- **explains / justifies** — gives the mechanism or the *why*, not just the *what*.
+- **debugs / corrects** — finds and fixes an error, naming the cause.
+
+Never lead with an internal-state verb ("understands", "is aware of", "appreciates", "is
+comfortable with"): nothing in a transcript directly demonstrates these.
 
 Provide a one-line `description` only if it adds clarification beyond the `label`.
 
@@ -120,9 +144,10 @@ material):
       "label": "Variables and aliases",
       "description": "Distinguish variables from aliases and use both in interactive Bash.",
       "criteria": [
-        {"label": "Student creates a variable and prints it with echo $name.", "description": null},
-        {"label": "Student creates an alias and invokes it without a dollar prefix.", "description": null},
-        {"label": "Student removes a variable with unset and an alias with unalias.", "description": null}
+        {"label": "Student writes a variable assignment such as name=value.", "description": null},
+        {"label": "Student prints a variable's value with echo $name.", "description": null},
+        {"label": "Student invokes a defined alias without a dollar prefix.", "description": null},
+        {"label": "Student removes a variable with unset.", "description": null}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Material demonstrates variable creation, alias creation, and removal."
@@ -132,7 +157,7 @@ material):
       "label": "Variable expansion",
       "description": "Use variable expansion in commands and explain how Bash substitutes values.",
       "criteria": [
-        {"label": "Student uses $NAME to expand a variable inside a command.", "description": null},
+        {"label": "Student writes $NAME to expand a variable inside a command.", "description": null},
         {"label": "Student predicts whether expansion happens before or after command parsing.", "description": null}
       ],
       "source_material_slugs": ["week-02-environments"],
@@ -143,8 +168,9 @@ material):
       "label": "The $PATH variable",
       "description": "Inspect and modify $PATH to control where Bash looks for executables.",
       "criteria": [
-        {"label": "Student prints the current $PATH and identifies the entries it contains.", "description": null},
-        {"label": "Student appends a new directory to $PATH and confirms a binary in that directory is now found.", "description": null}
+        {"label": "Student lists the directories contained in the current $PATH.", "description": null},
+        {"label": "Student appends a new directory to $PATH (e.g. PATH=\"$PATH:/new/dir\").", "description": null},
+        {"label": "Student predicts that a binary in a newly-added $PATH directory becomes runnable by name.", "description": null}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Material has a dedicated $PATH section with worked examples."
@@ -154,8 +180,9 @@ material):
       "label": "Using a debugger",
       "description": "Use a Bash debugger to step through script execution.",
       "criteria": [
-        {"label": "Student starts a debugger session against a target script.", "description": null},
-        {"label": "Student sets a breakpoint and inspects variables at the breakpoint.", "description": null}
+        {"label": "Student runs a debugger against a target script.", "description": null},
+        {"label": "Student sets a breakpoint in a target script.", "description": null},
+        {"label": "Student inspects a variable's value at a breakpoint.", "description": null}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Listed in the instructor objectives but flagged below."
