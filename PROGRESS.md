@@ -1,5 +1,26 @@
 # Progress
 
+## Per-verb evidence standard in the learning-evidence extractor ✅
+
+Added an always-on "Evidence standard by criterion verb" subsection to
+`docs/prompts/extract_learning_evidence.md` (right after the criterion-rubric scoring section). It
+tells the extractor to read each criterion's leading verb and apply a fixed evidence floor for
+`mastered`, capping at `partial` when the demonstration the verb demands is absent:
+
+- states/defines (own-words articulation), writes/implements (student-authored code; tests aren't
+  standalone proof), predicts/traces (statement must precede the revealed outcome),
+  distinguishes/chooses (choice + grounded justification), explains/justifies (mechanism/why, not
+  the what), debugs/corrects (fix + named cause). Fallback: judge literally if the label doesn't
+  lead with a vocabulary verb.
+
+This is the counterpart to the drafter-vocabulary change: the same six verbs now mean the same
+thing when criteria are written and when they're read back, which is what makes scoring
+wording-stable. Plain prose (no `<!--section:-->` marker), so the `EVIDENCE_SECTION_KEYS ==
+declared_sections` assertion is untouched. Verified: `test_evidence_sections.py` +
+`test_extract_learning_evidence_prompt.py` → 12 passed. **Requires a backend restart.**
+Remaining follow-up discussed: mirror the per-verb standard into `extract_testout_evidence.md`
+(test-out scorer also scores per criterion); manager-facing LO/MC guidance doc; MC linter.
+
 ## Align objective-drafter prompt to the controlled MC verb vocabulary ✅
 
 Groundwork for manager training on writing effective learning objectives (LOs) and mastery
