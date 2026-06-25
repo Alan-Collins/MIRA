@@ -1,0 +1,199 @@
+# Writing effective learning objectives & mastery criteria
+
+**Audience:** course managers setting up a MIRA course. This is the most important
+authoring you will do. Learning objectives (LOs) and their mastery criteria (MCs) are the
+contract MIRA uses to decide what every student must demonstrate and to judge whether they
+have. Every other function — exercise targeting, the student "My Skills" view, the mentor's
+guidance, test-out, the manager analytics grid — reads from this contract. Get it right and
+the rest works; get it vague and everything downstream inherits the vagueness.
+
+---
+
+## The one thing to understand first
+
+MIRA does not guess whether a student "gets" an objective. It scores each **mastery
+criterion** independently against the transcript of what the student actually said and wrote,
+and then rolls those per-criterion verdicts up to the objective **deterministically**:
+
+- An objective is **`mastered` only when *every* one of its criteria is demonstrated.**
+- A criterion the student never had a chance to demonstrate stays **`not observed`** — and a
+  single `not observed` criterion blocks the whole objective from `mastered`, forever.
+- The grader sees only the **text** of each criterion (its label and optional one-line
+  description). There are no hidden examples and no lecture context. **The words you write
+  *are* the rubric.**
+
+Three rules of thumb fall out of this, and they drive everything below:
+
+1. **Every criterion is a gate.** Each MC you add raises the bar for the whole objective.
+2. **Untouched is not neutral — it blocks.** If no exercise ever lets a student show a
+   criterion, the objective can never be mastered.
+3. **Wording is the standard.** Small differences in phrasing change how the criterion is
+   graded, because the phrasing is all the grader has.
+
+---
+
+## How to write a single mastery criterion
+
+Use this shape:
+
+> **Student `<verb>` `<specific concept or artifact>` `<explicit condition>`**
+
+For example: *"Student predicts that `t[0] = 1` on a tuple raises `TypeError`."*
+
+### 1. Lead with a verb from the controlled vocabulary
+
+The leading verb tells MIRA **what kind of evidence counts** for that criterion. Use one of
+these six (pick the one whose depth matches what you actually want):
+
+| Verb | The student must… | Typical level |
+|------|-------------------|---------------|
+| **states / defines** | recall a fact or definition **in their own words** | intro recall |
+| **writes / implements** | produce working code for a stated task | intro–intermediate |
+| **predicts / traces** | say what code will do **before** running it, correctly | any |
+| **distinguishes / chooses** | pick between options **and justify** the choice | intermediate |
+| **explains / justifies** | give the mechanism or the **why**, not just the what | intermediate–advanced |
+| **debugs / corrects** | find and fix an error, **naming the cause** | any |
+
+The verb is what scales across levels. "Predict the output of this `if`" (intro) and "predict
+whether this object survives a garbage-collection cycle" (advanced) are the *same* assessment
+act at different depths.
+
+**Never** lead with an internal-state verb — *understands, knows, is aware of, appreciates, is
+comfortable with*. Nothing in a transcript directly demonstrates an internal state, so MIRA
+would have to guess, which is exactly the unreliability you want to avoid.
+
+### 2. Make it atomic — one observable behavior
+
+Never join two behaviors with "and"/"or". *"Constructs compound conditions **and** explains
+truthiness"* is two criteria; split them. A compound criterion is scored as a single unit, so
+a student who shows only half produces an ambiguous verdict.
+
+### 3. Make it binary and self-contained
+
+A reader of the transcript must be able to answer yes/no. Embed any threshold in the text: if
+"compound conditions" must include parenthetical grouping, **say so**. Don't refer to outside
+context ("as covered in lecture 3") or to other criteria — each criterion is graded alone.
+
+- Good: *"Student predicts that `t[0] = 1` on a tuple raises `TypeError`."*
+- Bad: *"Student understands tuples."*
+
+### 4. Make it mastery-shaped, not completion-shaped
+
+MIRA grants `mastered` only on the student's own reasoning, application, or correct code —
+**never on hidden tests passing alone**. A criterion that "tests go green" can satisfy
+measures *completion*, not mastery. Either phrase it to require visible reasoning ("…and
+explains why the fix works"), or accept that it is a completion check and not a mastery
+criterion.
+
+---
+
+## How to write the criterion *set* (and the objective)
+
+The set of criteria **is** the operational definition of the objective, because `mastered`
+requires all of them. So:
+
+- **Necessary and roughly sufficient.** If a student who did all the criteria still hasn't met
+  the objective, the set is incomplete. If any single criterion isn't truly *required*, drop
+  it — it's a gate that shouldn't exist.
+- **Every criterion must be exercisable.** For each one, be able to name an exercise (existing
+  or planned) where a student would naturally demonstrate it. A criterion no exercise ever
+  reaches is a permanent mastery blocker. *(This is the highest-leverage, least-obvious rule.)*
+- **Keep it to 2–5 criteria.** More criteria make a strictly harder objective. Don't pad or
+  split to hit a number; a simple recall objective may warrant only one.
+- **Make criteria distinct.** Overlapping criteria double-count and muddy scoring.
+- **Don't paraphrase the objective.** A criterion that just restates the label adds no signal.
+- **Don't write "does not believe X".** Wrong beliefs are tracked separately in MIRA's
+  misconception ledger. Just write the positive criterion; if a student is shaky, MIRA scores
+  it partial and records the specific misconception on its own.
+
+Write the objective itself as a scope statement — what the student should be able to do after
+this part of the course — and let the criteria define exactly how that's demonstrated. Match
+the objective's depth to the material's level (intro / intermediate / advanced) and keep the
+criteria at that same level.
+
+### Hidden criteria
+
+A criterion can be marked hidden from the live personas (an assessor's private checklist).
+Hidden criteria **still count toward scoring and still gate mastery** — so a student can be
+blocked by a criterion they can't see. Use them sparingly, and make sure an exercise actually
+surfaces each one.
+
+---
+
+## Pitfall checklist
+
+1. **The *understands* trap** — an unassessable internal state. Use an observable verb.
+2. **The *and/or* trap** — a compound criterion that grades ambiguously. Split it.
+3. **The *over-decomposition* trap** — so many fine criteria that some always go untouched and
+   the objective never reaches `mastered`. Consolidate.
+4. **The *orphan* trap** — a criterion no exercise touches. Permanent blocker. Cover it or cut it.
+5. **The *paraphrase* trap** — a criterion that restates the objective. Make it concrete.
+6. **The *completion* trap** — a criterion met by passing tests alone. It won't score
+   `mastered`. Require visible reasoning, or treat it as completion, not mastery.
+
+---
+
+## How MIRA reads your criteria back
+
+When MIRA grades a session it reads each criterion's **leading verb** and applies a fixed
+evidence standard. Knowing these makes the difference between a criterion that grades the way
+you intended and one that doesn't:
+
+- **states / defines** — the student must articulate it in their own words. Agreeing or
+  selecting a correct option is *partial*, not mastery.
+- **writes / implements** — the student must author the code themselves. Passing tests support
+  correctness but don't, alone, prove the student wrote or understood it.
+- **predicts / traces** — the prediction must come **before** the output is revealed. A correct
+  statement made *after* seeing the result is confirmation, scored *partial*.
+- **distinguishes / chooses** — the correct choice **plus** a justification grounded in the
+  real distinction. A bare choice or a guess is *partial*.
+- **explains / justifies** — the **why**/mechanism, not a restatement of the **what**. "Raises
+  `TypeError`" alone is *partial*; "raises `TypeError` because tuples are immutable" is mastery.
+- **debugs / corrects** — fix the error **and** name its cause. A trial-and-error fix, or
+  applying a fix the persona pointed out, is *partial*.
+
+This is also why the verb matters so much: it's a shared contract. The same six verbs mean the
+same thing when you *write* a criterion and when MIRA *grades* it.
+
+---
+
+## Worked example — one topic, three levels
+
+The same surface topic (Python tuples) produces very different criteria depending on the
+course level. Notice every criterion is atomic, leads with a vocabulary verb, and is checkable.
+
+**Intro** — *Objective: "Use tuples to group related values."*
+- Student writes a tuple literal such as `p = (3, 4)`.
+- Student reads an element from a tuple by index, e.g. `p[0]`.
+- Student states that a tuple groups multiple values into one value.
+
+**Intermediate** — *Objective: "Choose tuples vs lists appropriately."*
+- Student distinguishes a tuple from a list and chooses a tuple for a fixed record, justifying
+  the choice by immutability.
+- Student predicts that `t[0] = 1` on a tuple raises `TypeError`.
+- Student writes a function that returns multiple values as a tuple and unpacks them at the
+  call site.
+
+**Advanced** — *Objective: "Reason about tuple immutability and hashability."*
+- Student explains why a tuple containing a list is not hashable, naming the mutability of the
+  contained list as the cause.
+- Student predicts whether `d = {(1, [2]): 0}` succeeds, and why.
+- Student debugs an "unhashable type" error by replacing the mutable member with an immutable one.
+
+---
+
+## Quick authoring checklist
+
+Before you approve an objective, check each criterion:
+
+- [ ] Leads with a vocabulary verb (not "understands"/"knows").
+- [ ] One behavior only — no "and"/"or".
+- [ ] Concrete and binary; any threshold is written into the text.
+- [ ] Self-contained — no outside references, no pronouns to other criteria.
+- [ ] Not a paraphrase of the objective; distinct from its siblings.
+- [ ] You can name an exercise where a student would demonstrate it.
+
+And the set as a whole:
+
+- [ ] 2–5 criteria; each one genuinely required for the objective.
+- [ ] A student who meets all of them has met the objective.
