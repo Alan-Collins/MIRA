@@ -62,6 +62,20 @@ act at different depths.
 comfortable with*. Nothing in a transcript directly demonstrates an internal state, so MIRA
 would have to guess, which is exactly the unreliability you want to avoid.
 
+**Need an assessment act the six don't cover?** (e.g. *proves* a theorem, *designs* a schema,
+*analyses* complexity.) You don't have to force it into the table. MIRA judges a verb outside the
+controlled set **literally**, by its ordinary meaning — which is reliable *only if you spell out
+the bar in the criterion itself*. So write the evidence standard into the text rather than leaning
+on the verb to carry it:
+
+- Vague (the verb has to carry an undefined bar): *"Student proves the theorem."*
+- Self-contained (the bar is in the text): *"Student proves the theorem, justifying each step
+  from the stated axioms with no gaps."*
+
+This is the same "embed the bar" rule as rule 3 below — it just matters more when the verb isn't
+one MIRA already has a fixed standard for. The candidate-review screen will flag an unrecognised
+verb as an advisory nudge, not an error; a well-specified criterion is fine to keep.
+
 ### 2. Make it atomic — one observable behavior
 
 Never join two behaviors with "and"/"or". *"Constructs compound conditions **and** explains
