@@ -243,6 +243,42 @@ describe('CourseConfigView', () => {
     expect(screen.getByText('List mutability')).toBeInTheDocument();
   });
 
+  it('shows an advisory warning badge on a flagged criterion and toggles its messages', async () => {
+    const flaggedCandidate = {
+      ...CANDIDATE,
+      criteria: [
+        { label: 'predicts append result', description: 'Explains append mutates the existing list.' },
+        { label: 'Student understands lists.', description: null },
+      ],
+      criterion_warnings: [
+        [],
+        [{ code: 'internal_state_verb', message: 'Leads with the internal-state verb "understands".' }],
+      ],
+    };
+    const detail = { ...FULL_DETAIL, objective_candidates: [flaggedCandidate] };
+
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(detail));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+
+    // The clean criterion has no badge; the flagged one does, with messages hidden until expanded.
+    const badge = screen.getByRole('button', {
+      name: /1 criterion suggestion for criterion 2/i,
+    });
+    expect(screen.queryByText(/internal-state verb/i)).not.toBeInTheDocument();
+
+    await userEvent.click(badge);
+    expect(screen.getByText(/internal-state verb/i)).toBeInTheDocument();
+
+    await userEvent.click(badge);
+    expect(screen.queryByText(/internal-state verb/i)).not.toBeInTheDocument();
+  });
+
   it('shows module-scoped publish readiness in its own tab, disables Publish until ready, and excludes an objective', async () => {
     // Both objectives belong to module 2 (Week 2).
     const coverage = {

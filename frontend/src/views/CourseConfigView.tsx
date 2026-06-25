@@ -106,6 +106,8 @@ type CourseCoverage = {
 
 type CriterionPayload = { label: string; description: string | null };
 
+type CriterionWarning = { code: string; message: string };
+
 type ObjectiveCandidate = {
   id: number;
   candidate_uid: string;
@@ -116,6 +118,9 @@ type ObjectiveCandidate = {
   label: string;
   description: string | null;
   criteria: CriterionPayload[];
+  // Advisory lint warnings, parallel to `criteria` (one list per criterion).
+  // Server-authoritative; refreshed on every candidate fetch/save.
+  criterion_warnings?: CriterionWarning[][];
   source_material_slugs: string[];
   rationale: string | null;
   status: string;
@@ -529,6 +534,10 @@ export function CourseConfigView() {
   const [candidateCriterionEdit, setCandidateCriterionEdit] = useState<CandidateCriterionEdit>(null);
   const [candidateCriterionDraft, setCandidateCriterionDraft] =
     useState<CriterionPayload>({ label: '', description: null });
+  // Which criterion warning badges are expanded, keyed `${candidateId}:${index}`.
+  const [expandedCriterionWarnings, setExpandedCriterionWarnings] = useState<Set<string>>(
+    () => new Set(),
+  );
 
   const [debugAt, setDebugAt] = useState('2026-05-10T12:00:00+00:00');
   const [debug, setDebug] = useState<DebugVisibility | null>(null);
@@ -1308,6 +1317,15 @@ export function CourseConfigView() {
     setCandidateCriterionDraft({ label: '', description: null });
   }
 
+  function toggleCriterionWarnings(key: string) {
+    setExpandedCriterionWarnings((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
   async function saveCandidateCriterionEdit(candidate: ObjectiveCandidate) {
     if (!candidateCriterionEdit || candidateCriterionEdit.candidateId !== candidate.id) return;
     const label = candidateCriterionDraft.label.trim();
@@ -1696,14 +1714,41 @@ export function CourseConfigView() {
             candidateCriterionEdit?.candidateId === candidate.id &&
             candidateCriterionEdit.index === index;
           if (isEditing) return renderCriterionEditRow(candidate, index);
+          const warnings = candidate.criterion_warnings?.[index] ?? [];
+          const warningKey = `${candidate.id}:${index}`;
+          const warningsExpanded = expandedCriterionWarnings.has(warningKey);
           return (
             <div key={index} className="candidate-criterion">
               <div className="candidate-criterion__body">
-                <strong>{criterion.label}</strong>
+                <div className="candidate-criterion__heading">
+                  <strong>{criterion.label}</strong>
+                  {warnings.length > 0 && (
+                    <button
+                      type="button"
+                      className="criterion-warning-badge"
+                      aria-expanded={warningsExpanded}
+                      aria-label={`${warnings.length} criterion suggestion${
+                        warnings.length === 1 ? '' : 's'
+                      } for criterion ${number}`}
+                      onClick={() => toggleCriterionWarnings(warningKey)}
+                    >
+                      ⚠ {warnings.length}
+                    </button>
+                  )}
+                </div>
                 {criterion.description ? (
                   <p>{criterion.description}</p>
                 ) : (
                   <p className="candidate-field__empty">No description</p>
+                )}
+                {warnings.length > 0 && warningsExpanded && (
+                  <ul className="criterion-warning-list">
+                    {warnings.map((warning, warningIndex) => (
+                      <li key={warningIndex} className="criterion-warning-list__item">
+                        {warning.message}
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
               {canEdit && (

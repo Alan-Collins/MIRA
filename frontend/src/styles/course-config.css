@@ -521,6 +521,52 @@
   min-height: 70px;
 }
 
+.candidate-criterion__heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.criterion-warning-badge {
+  flex: 0 0 auto;
+  border: 1px solid #d2992244;
+  border-radius: 999px;
+  background: #2d2215;
+  color: #d29922;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.criterion-warning-badge:hover {
+  border-color: #d29922;
+}
+
+.criterion-warning-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid #d2992244;
+  border-radius: 6px;
+  background: #2d2215;
+}
+
+.criterion-warning-list__item {
+  color: #d29922;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.criterion-warning-list__item::before {
+  content: '⚠ ';
+}
+
 .candidate-criteria {
   display: flex;
   flex-direction: column;

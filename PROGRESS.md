@@ -1,5 +1,27 @@
 # Progress
 
+## Surface MC lint warnings in the candidate-review UI ✅
+
+Frontend display for the advisory `criterion_warnings` (compact badge + expand, server-authoritative).
+
+- **Backend**: course-detail builder (`course/routes.py`) now uses `_dump_candidate` for
+  `objective_candidates` too, so warnings are present on initial load (the standalone list + PUT
+  already had them). Additive payload change.
+- **Frontend** (`views/CourseConfigView.tsx`): `ObjectiveCandidate` gains optional
+  `criterion_warnings: CriterionWarning[][]` (parallel to `criteria`). In `renderCandidateCriteria`,
+  a flagged criterion shows an amber `⚠ N` pill (`.criterion-warning-badge`); clicking toggles an
+  expandable list of messages (`expandedCriterionWarnings` set keyed `${candidateId}:${index}`).
+  No live linting — warnings refresh from the server on fetch/save (PUT response merged via
+  `applyCandidateUpdate`), keeping one source of truth.
+- **Styling** (`styles/course-config.css`): reuses the existing amber caution palette
+  (`#d29922` on `#2d2215`).
+- **Tests**: new CourseConfigView test (badge appears only on flagged criterion; messages hidden
+  until expanded; toggles closed). Frontend 48 passed, `tsc -b` clean, no new lint in touched
+  files. Backend `test_course_routes.py` + `test_criterion_lint.py` 62 passed.
+
+This closes the last open item from the LO/MC authoring-quality system. (Orphan-criterion check is
+already covered by the existing publish-readiness gate, so not duplicated here.)
+
 ## Advisory mastery-criterion linter (backend utility) ✅
 
 `backend/src/mira/course/criterion_lint.py` — heuristic, **non-blocking** lint for criterion

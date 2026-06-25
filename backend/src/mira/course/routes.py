@@ -451,7 +451,8 @@ async def get_course(
         "assignments": [_dump(item) for item in await repo.list_assignments(run.id)],
         "objectives": [_dump(item) for item in await repo.list_objectives(run.id)],
         "objective_candidates": [
-            _dump(item) for item in await repo.list_objective_candidates(course_run_id=run.id)
+            _dump_candidate(item)
+            for item in await repo.list_objective_candidates(course_run_id=run.id)
         ],
         "coverage": {
             "objectives": await _coverage_entries_with_criteria(repo, coverage),
