@@ -897,6 +897,73 @@ describe('CourseConfigView', () => {
     });
   });
 
+  it('Approved Objectives create form submits mastery criteria with the objective', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse(OBJECTIVE, true, 201));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+
+    await userEvent.type(screen.getByLabelText(/objective label/i), 'List Mutation');
+    // The create form now exposes the mastery-criteria editor (label + description).
+    await userEvent.type(screen.getByLabelText(/criterion label/i), 'Predicts append result');
+    await userEvent.type(
+      screen.getByLabelText(/criterion description/i),
+      'Explains append mutates the list.',
+    );
+    await userEvent.click(screen.getByRole('button', { name: /add objective/i }));
+
+    await waitFor(() => {
+      const post = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u) === '/courses/cs1-spring/objectives' && (opts as RequestInit)?.method === 'POST',
+      );
+      expect(post).toBeTruthy();
+      const body = JSON.parse(String((post![1] as RequestInit).body));
+      expect(body.criteria).toEqual([
+        { label: 'Predicts append result', description: 'Explains append mutates the list.' },
+      ]);
+    });
+  });
+
+  it('Approved Objectives Edit objective edits the description and saves it', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    // criteria fetch for beginEditObjective
+    mockFetch.mockReturnValueOnce(makeResponse([{ id: 1, criterion_uid: 'c', objective_id: OBJECTIVE.id, position: 0, label: 'Existing criterion', description: null }]));
+    mockFetch.mockReturnValueOnce(makeResponse(OBJECTIVE));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+    await userEvent.click(screen.getByRole('button', { name: /edit objective/i }));
+
+    const editRow = await screen.findByTestId('objective-edit-row');
+    await userEvent.type(within(editRow).getByLabelText('Description'), 'How lists mutate in place');
+    await userEvent.click(within(editRow).getByRole('button', { name: /save objective/i }));
+
+    await waitFor(() => {
+      const put = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u) === `/courses/cs1-spring/objectives/${OBJECTIVE.id}` &&
+          (opts as RequestInit)?.method === 'PUT',
+      );
+      expect(put).toBeTruthy();
+      const body = JSON.parse(String((put![1] as RequestInit).body));
+      expect(body.description).toBe('How lists mutate in place');
+    });
+  });
+
   it('deletes a module via the × button after a delete-impact preview', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));

@@ -236,19 +236,19 @@ class AssignmentUpdateRequest(BaseModel):
     archived_at: str | None = None
 
 
+class CriterionPayload(BaseModel):
+    label: Annotated[str, Field(min_length=1, max_length=400)]
+    description: str | None = None
+
+
 class ObjectiveRequest(BaseModel):
     module_id: int | None = None
     slug: Annotated[str, Field(max_length=120)]
     label: Annotated[str, Field(max_length=200)]
     description: str | None = None
-    success_criteria: str | None = None
     source: str = "manual"
     status: str = "approved"
-
-
-class CriterionPayload(BaseModel):
-    label: Annotated[str, Field(min_length=1, max_length=400)]
-    description: str | None = None
+    criteria: list[CriterionPayload] | None = None
 
 
 class ObjectiveUpdateRequest(BaseModel):
@@ -927,11 +927,21 @@ async def create_objective(
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
     await _check_module(repo, run.id, body.module_id)
+    fields = body.model_dump()
+    new_criteria = fields.pop("criteria", None)
     objective = await repo.create_objective(
         objective_uid=_uid("objective"),
         course_run_id=run.id,
-        **body.model_dump(),
+        **fields,
     )
+    if new_criteria:
+        for position, item in enumerate(new_criteria):
+            await repo.create_criterion(
+                objective.id,
+                position=position,
+                label=item["label"],
+                description=item.get("description"),
+            )
     return _dump(objective)
 
 

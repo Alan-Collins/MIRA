@@ -1320,6 +1320,38 @@ def test_objective_update_replaces_criteria_via_endpoint(client: TestClient) -> 
     assert rows[0]["description"] == "explained"
 
 
+def test_create_objective_with_criteria_persists_rows(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module_with_material(client, headers, course)
+
+    created = client.post(
+        f"/courses/{course['slug']}/objectives",
+        json={
+            "module_id": module["id"],
+            "slug": "tuple",
+            "label": "Tuples",
+            "description": "How tuples differ from lists",
+            "criteria": [
+                {"label": "Predicts tuple immutability", "description": "Explains tuples can't be mutated."},
+                {"label": "Builds a tuple literal", "description": None},
+            ],
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    objective = created.json()
+    assert objective["description"] == "How tuples differ from lists"
+
+    rows = client.get(
+        f"/courses/{course['slug']}/objectives/{objective['id']}/criteria",
+        headers=headers,
+    ).json()
+    assert [c["label"] for c in rows] == ["Predicts tuple immutability", "Builds a tuple literal"]
+    assert rows[0]["description"] == "Explains tuples can't be mutated."
+    assert [c["position"] for c in rows] == [0, 1]
+
+
 def test_objective_update_partial_reorder_preserves_ids(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)

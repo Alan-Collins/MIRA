@@ -326,8 +326,9 @@ const EMPTY_ASSIGNMENT = {
 const EMPTY_OBJECTIVE = {
   label: '',
   description: '',
-  success_criteria: '',
 };
+
+const EMPTY_OBJECTIVE_CRITERIA: CriterionPayload[] = [{ label: '', description: null }];
 
 const CANDIDATE_FIELD_LABELS: Record<CandidateEditableField, string> = {
   label: 'Label',
@@ -519,6 +520,7 @@ export function CourseConfigView() {
   const [isMaterialDropActive, setIsMaterialDropActive] = useState(false);
   const [assignmentForm, setAssignmentForm] = useState(EMPTY_ASSIGNMENT);
   const [objectiveForm, setObjectiveForm] = useState(EMPTY_OBJECTIVE);
+  const [objectiveCriteria, setObjectiveCriteria] = useState<CriterionPayload[]>(EMPTY_OBJECTIVE_CRITERIA);
 
   const [editingObjective, setEditingObjective] = useState<CourseObjective | null>(null);
   const [editingCriteria, setEditingCriteria] = useState<CriterionPayload[]>([]);
@@ -916,16 +918,20 @@ export function CourseConfigView() {
       setError('Objective label must contain at least one letter or number.');
       return;
     }
+    const criteria = objectiveCriteria
+      .map((c) => ({ label: c.label.trim(), description: c.description }))
+      .filter((c) => c.label.length > 0);
     const resp = await fetch(`/courses/${selectedSlug}/objectives`, {
       method: 'POST',
       headers: authHeaders(),
-      body: jsonBody({ ...objectiveForm, slug, module_id: selectedModuleId }),
+      body: jsonBody({ ...objectiveForm, slug, module_id: selectedModuleId, criteria }),
     });
     if (!resp.ok) {
       setError(`Add objective failed (${resp.status}) — label may collide with an existing objective.`);
       return;
     }
     setObjectiveForm(EMPTY_OBJECTIVE);
+    setObjectiveCriteria(EMPTY_OBJECTIVE_CRITERIA);
     await loadDetail(selectedSlug);
   }
 
@@ -2308,7 +2314,7 @@ export function CourseConfigView() {
                       </p>
                     )}
                     <label>Description<textarea value={objectiveForm.description} onChange={(e) => setObjectiveForm((f) => ({ ...f, description: e.target.value }))} /></label>
-                    <label>Success criteria<textarea value={objectiveForm.success_criteria} onChange={(e) => setObjectiveForm((f) => ({ ...f, success_criteria: e.target.value }))} /></label>
+                    <CriterionEditor criteria={objectiveCriteria} onChange={setObjectiveCriteria} />
                     <button className="btn-primary" type="submit">Add objective</button>
                   </form>
                   <div className="record-list">
@@ -2318,6 +2324,7 @@ export function CourseConfigView() {
                         <div key={o.id} className="record-row record-row--edit record-row--edit-stacked" data-testid="objective-edit-row">
                           <label>Objective label<input value={editingObjective.label} onChange={(e) => setEditingObjective((v) => v && { ...v, label: e.target.value })} /></label>
                           <label>Objective slug<input value={editingObjective.slug} onChange={(e) => setEditingObjective((v) => v && { ...v, slug: e.target.value })} /></label>
+                          <label>Description<textarea value={editingObjective.description ?? ''} onChange={(e) => setEditingObjective((v) => v && { ...v, description: e.target.value || null })} /></label>
                           <CriterionEditor
                             criteria={editingCriteria}
                             onChange={setEditingCriteria}

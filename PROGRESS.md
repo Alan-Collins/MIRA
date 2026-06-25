@@ -1,5 +1,26 @@
 # Progress
 
+## Fix Learning-Objective create/edit forms (description + mastery criteria) ✅
+
+Three issues in the manager Course-config "Approved objectives" tab:
+
+1. **Edit form had no description textbox** — `description` was sent back unchanged and only shown
+   read-only in the expanded view. Added a `<textarea>` bound to `editingObjective.description`
+   (`views/CourseConfigView.tsx`), so `saveObjective`'s existing PUT now persists edits.
+2. **Create form's single "Success criteria" field was a dead end** — it wrote the legacy
+   `course_objectives.success_criteria` TEXT column and created **no** mastery-criteria rows, while
+   the edit form / candidate-approval / test-out rubric / roll-up all use `objective_mastery_criteria`
+   rows. Replaced it with the same `<CriterionEditor>` (label + description rows) used in the edit
+   form. `submitObjective` now sends a filtered `criteria` array; backend `ObjectiveRequest` gained
+   `criteria` and `create_objective` persists the rows (`course/routes.py`). Dropped the unused
+   `success_criteria` field from the request model + `EMPTY_OBJECTIVE`.
+3. **Is the mastery-criterion `description` used?** Yes — kept. It's appended to the assessor's
+   private test-out rubric checklist (`orchestration/handlers/assessor.py`) and included in
+   criterion payloads sent to the summarizer/calibration workers (`summarization/summarizer.py`).
+
+Tests: backend `test_create_objective_with_criteria_persists_rows`; two new CourseConfigView tests
+(create submits criteria; edit saves description). Backend 65 passed, frontend 984 passed, tsc clean.
+
 ## Surface MC lint warnings in the candidate-review UI ✅
 
 Frontend display for the advisory `criterion_warnings` (compact badge + expand, server-authoritative).
