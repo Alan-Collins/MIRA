@@ -1302,3 +1302,108 @@ def test_counts_user_scoped_exercise_excluded_for_other_user(client: TestClient)
     resp = client.get("/exercises/counts", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     assert resp.json()["counts"].get("ta_office_hours", 0) == 0
+
+
+# --- POST /exercises/draft (AI drafting) -------------------------------------
+
+
+class _FakeDrafter:
+    def __init__(self, result):
+        self.result = result
+        self.calls: list[dict] = []
+
+    async def draft(self, **kwargs):
+        self.calls.append(kwargs)
+        if isinstance(self.result, BaseException):
+            raise self.result
+        return self.result
+
+
+def _install_drafter(client: TestClient, result):
+    stub = _FakeDrafter(result)
+    original = client.app.state.exercise_drafter
+    client.app.state.exercise_drafter = stub
+    return stub, original
+
+
+def test_draft_exercise_non_manager(client: TestClient):
+    token = _user_token(client)
+    resp = client.post(
+        "/exercises/draft",
+        json={"kind": "pair_coding", "course_run_id": 1, "objective_slugs": ["x"]},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 403
+
+
+def test_draft_exercise_unknown_kind(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises/draft",
+        json={"kind": "nonsense", "course_run_id": 1, "objective_slugs": ["x"]},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_draft_exercise_requires_objective(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises/draft",
+        json={"kind": "pair_coding", "course_run_id": 1, "objective_slugs": []},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_draft_exercise_returns_drafted_fields(client: TestClient):
+    token = _manager_token(client)
+    draft = {
+        "title": "Build a frequency counter",
+        "description": "Count occurrences.",
+        "mode": "driver",
+        "focus": "medium",
+        "starter_code": "def count(x):\n    pass\n",
+        "starter_code_language": "python",
+        "manager_prompt": "Watch dict.get misuse.",
+        "completion_criteria": "Correct counts.",
+        "hidden_tests": None,
+    }
+    stub, original = _install_drafter(client, draft)
+    try:
+        resp = client.post(
+            "/exercises/draft",
+            json={
+                "kind": "pair_coding",
+                "course_run_id": 7,
+                "objective_slugs": ["tuple-mutability"],
+                "criterion_uids": {"tuple-mutability": ["crit_1"]},
+                "subject": "bioinformatics",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.exercise_drafter = original
+    assert resp.status_code == 200
+    assert resp.json() == draft
+    assert stub.calls[0]["kind"] == "pair_coding"
+    assert stub.calls[0]["course_run_id"] == 7
+    assert stub.calls[0]["objective_slugs"] == ["tuple-mutability"]
+    assert stub.calls[0]["criterion_uids"] == {"tuple-mutability": ["crit_1"]}
+    assert stub.calls[0]["subject"] == "bioinformatics"
+
+
+def test_draft_exercise_propagates_draft_error(client: TestClient):
+    from mira.exercise.drafter import DraftError
+
+    token = _manager_token(client)
+    stub, original = _install_drafter(client, DraftError("boom"))
+    try:
+        resp = client.post(
+            "/exercises/draft",
+            json={"kind": "broken_code", "course_run_id": 1, "objective_slugs": ["x"]},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.exercise_drafter = original
+    assert resp.status_code == 502

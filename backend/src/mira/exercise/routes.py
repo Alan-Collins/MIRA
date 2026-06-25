@@ -23,6 +23,7 @@ from ..storage.user_exercise_state_repository import (
     UserExerciseState,
     UserExerciseStateRepository,
 )
+from .drafter import DraftError
 from .file_service import InvalidFilename, build_run_kwargs, sanitize_filename
 from .service import screen_exercise_content
 from .utils import (
@@ -479,6 +480,10 @@ def _prompt_loader(request: Request):
     return request.app.state.prompt_loader
 
 
+def _exercise_drafter(request: Request):
+    return request.app.state.exercise_drafter
+
+
 def _evidence_repo(request: Request):
     return request.app.state.evidence_repo
 
@@ -737,6 +742,40 @@ async def list_custom_exercises(
             starter_code=ex.starter_code,
         ))
     return result
+
+
+class DraftExerciseRequest(BaseModel):
+    kind: str
+    course_run_id: int
+    objective_slugs: list[str] = Field(default_factory=list)
+    # Per-objective subset of mastery-criteria UIDs to target ({slug: [uid]}).
+    criterion_uids: dict[str, list[str]] = Field(default_factory=dict)
+    subject: Annotated[str | None, Field(max_length=500)] = None
+
+
+@router.post("/draft")
+async def draft_exercise(
+    body: DraftExerciseRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    """AI-draft a candidate exercise to populate the creation form (no persistence)."""
+    if body.kind not in _KIND_MAP:
+        raise HTTPException(status_code=422, detail="Unknown exercise kind")
+    if not [s for s in body.objective_slugs if s.strip()]:
+        raise HTTPException(status_code=422, detail="At least one objective is required")
+    drafter = _exercise_drafter(request)
+    try:
+        return await drafter.draft(
+            kind=body.kind,
+            course_run_id=body.course_run_id,
+            objective_slugs=body.objective_slugs,
+            criterion_uids=body.criterion_uids,
+            subject=body.subject,
+            user_id=_user.id,
+        )
+    except DraftError as exc:
+        raise HTTPException(status_code=502, detail=f"Drafting failed: {exc}") from exc
 
 
 @router.post("", status_code=201, response_model=ExerciseResponse)

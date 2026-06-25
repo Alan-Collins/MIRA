@@ -53,6 +53,7 @@ from .personas.prompt_loader import PromptLoader
 from .personas.registry import build_default_registry
 from .storage.config_repository import ConfigRepository
 from .storage.course_repository import CourseRepository
+from .exercise.drafter import ExerciseDrafter
 from .storage.exercise_repository import ExerciseRepository
 from .storage.exercise_file_repository import ExerciseFileRepository
 from .exercise.file_service import ExerciseFileStore
@@ -167,6 +168,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "Build the runner image with: docker build -t mira-runner:1 backend/docker/mira-runner/"
         ) from exc
 
+    exercise_drafter = ExerciseDrafter(
+        llm=llm,
+        loader=PromptLoader(settings.prompts_dir),
+        course_repo=course_repo,
+        model=settings.model,
+        runner=runner,
+    )
+
     conn_manager = ConnectionManager()
     manager_analytics_service = ManagerAnalyticsService(
         repo=repo,
@@ -212,6 +221,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.repo = repo
     app.state.user_repo = user_repo
     app.state.exercise_repo = exercise_repo
+    app.state.exercise_drafter = exercise_drafter
     app.state.exercise_file_repo = exercise_file_repo
     app.state.exercise_file_store = exercise_file_store
     app.state.user_exercise_state_repo = user_exercise_state_repo

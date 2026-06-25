@@ -16,6 +16,7 @@ from typing import Any, Awaitable, Callable
 
 from pydantic import BaseModel
 
+from ...exercise.constants import EXERCISE_FIELD_LIMITS as _EXERCISE_FIELD_LIMITS
 from ...exercise.service import screen_exercise_content
 from ...execution.base import CodeRunner
 from ...execution.hidden_tests import (
@@ -481,16 +482,6 @@ _ASSIGNMENT_POLICY_GUIDANCE = (
     "- If a manager addendum is present, treat it as authoritative and let it override the "
     "default policy where they conflict."
 )
-
-_EXERCISE_FIELD_LIMITS: dict[str, int] = {
-    "title": 200,
-    "description": 2000,
-    "manager_prompt": 4000,
-    "starter_code": 32000,
-    "completion_criteria": 4000,
-    "hidden_tests": 32000,
-    "before_script": 32000,
-}
 
 
 def mentor_student_name_block(preferred_name: str | None) -> str:

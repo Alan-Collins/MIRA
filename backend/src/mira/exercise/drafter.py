@@ -1,0 +1,368 @@
+"""Pipeline worker: draft a candidate exercise from targeted objectives.
+
+A single-shot LLM call that turns a manager's choice of exercise kind plus the
+objectives and mastery criteria to target into a complete draft exercise. The
+draft is returned to the manager's creation form for review and editing — nothing
+is persisted here. Like the other pipeline workers (see ``summarization``), this
+must **not** use prompt caching.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+from pydantic import BaseModel, Field, ValidationError
+
+from ..execution.base import CodeRunner
+from ..execution.hidden_tests import (
+    build_hidden_test_script,
+    generate_nonce,
+    hidden_test_status,
+)
+from ..llm.anthropic_client import AnthropicClient
+from ..personas.prompt_loader import PromptLoader
+from ..storage.course_repository import CourseRepository
+from .constants import EXERCISE_FIELD_LIMITS
+
+logger = logging.getLogger(__name__)
+
+DRAFT_PROMPT = "draft_exercise"
+
+# Every conditional section the drafting prompt declares — one per exercise kind.
+# The call site selects exactly one (``kind_{kind}``); a test asserts this set
+# equals the prompt's declared sections so an orphaned or stale block is caught.
+DRAFT_SECTION_KEYS = frozenset(
+    {
+        "kind_ta_office_hours",
+        "kind_pair_coding",
+        "kind_broken_code",
+    }
+)
+
+SUPPORTED_KINDS = frozenset({"ta_office_hours", "pair_coding", "broken_code"})
+
+_DRAFT_MAX_TOKENS = 8192
+
+
+class DraftError(Exception):
+    """Raised when drafting fails (LLM error, or output that won't validate)."""
+
+
+# --- Per-kind output models (validate the schema-constrained LLM output) ------
+
+
+class _ExpectedComponent(BaseModel):
+    objective_slug: str
+    component: str
+
+
+class _TaTopicDraft(BaseModel):
+    question: str
+    expected_components: list[_ExpectedComponent] = Field(default_factory=list)
+
+
+class _TaDraft(BaseModel):
+    title: str
+    ta_topics: list[_TaTopicDraft]
+    manager_prompt: str | None = None
+    completion_criteria: str | None = None
+
+
+class _PairDraft(BaseModel):
+    title: str
+    description: str
+    mode: str
+    focus: str
+    starter_code: str
+    starter_code_language: str
+    manager_prompt: str
+    completion_criteria: str | None = None
+    hidden_tests: str | None = None
+
+
+class _BrokenDraft(BaseModel):
+    title: str
+    description: str | None = None
+    starter_code: str
+    hidden_tests: str
+    intended_behavior: str
+    the_bug: str
+    the_fix: str
+    completion_criteria: str | None = None
+
+
+_KIND_MODELS: dict[str, type[BaseModel]] = {
+    "ta_office_hours": _TaDraft,
+    "pair_coding": _PairDraft,
+    "broken_code": _BrokenDraft,
+}
+
+
+def _nullable_str() -> dict:
+    return {"type": ["string", "null"]}
+
+
+_OUTPUT_CONFIGS: dict[str, dict] = {
+    "ta_office_hours": {
+        "format": {
+            "type": "json_schema",
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "minLength": 1},
+                    "ta_topics": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "question": {"type": "string", "minLength": 1},
+                                "expected_components": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "objective_slug": {"type": "string", "minLength": 1},
+                                            "component": {"type": "string", "minLength": 1},
+                                        },
+                                        "required": ["objective_slug", "component"],
+                                        "additionalProperties": False,
+                                    },
+                                },
+                            },
+                            "required": ["question", "expected_components"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "manager_prompt": _nullable_str(),
+                    "completion_criteria": _nullable_str(),
+                },
+                "required": ["title", "ta_topics", "manager_prompt", "completion_criteria"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "pair_coding": {
+        "format": {
+            "type": "json_schema",
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "minLength": 1},
+                    "description": {"type": "string", "minLength": 1},
+                    "mode": {"type": "string", "enum": ["driver", "navigator"]},
+                    "focus": {"type": "string", "enum": ["low", "medium", "high"]},
+                    "starter_code": {"type": "string"},
+                    "starter_code_language": {"type": "string", "enum": ["python", "bash"]},
+                    "manager_prompt": {"type": "string", "minLength": 1},
+                    "completion_criteria": _nullable_str(),
+                    "hidden_tests": _nullable_str(),
+                },
+                "required": [
+                    "title",
+                    "description",
+                    "mode",
+                    "focus",
+                    "starter_code",
+                    "starter_code_language",
+                    "manager_prompt",
+                    "completion_criteria",
+                    "hidden_tests",
+                ],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "broken_code": {
+        "format": {
+            "type": "json_schema",
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "minLength": 1},
+                    "description": _nullable_str(),
+                    "starter_code": {"type": "string", "minLength": 1},
+                    "hidden_tests": {"type": "string", "minLength": 1},
+                    "intended_behavior": {"type": "string", "minLength": 1},
+                    "the_bug": {"type": "string", "minLength": 1},
+                    "the_fix": {"type": "string", "minLength": 1},
+                    "completion_criteria": _nullable_str(),
+                },
+                "required": [
+                    "title",
+                    "description",
+                    "starter_code",
+                    "hidden_tests",
+                    "intended_behavior",
+                    "the_bug",
+                    "the_fix",
+                    "completion_criteria",
+                ],
+                "additionalProperties": False,
+            },
+        }
+    },
+}
+
+
+class ExerciseDrafter:
+    def __init__(
+        self,
+        *,
+        llm: AnthropicClient,
+        loader: PromptLoader,
+        course_repo: CourseRepository | None = None,
+        model: str | None = None,
+        runner: CodeRunner | None = None,
+    ) -> None:
+        self._llm = llm
+        self._loader = loader
+        self._course_repo = course_repo
+        self._model = model
+        self._runner = runner
+
+    async def draft(
+        self,
+        *,
+        kind: str,
+        course_run_id: int,
+        objective_slugs: list[str],
+        criterion_uids: dict[str, list[str]] | None = None,
+        subject: str | None = None,
+        user_id: int | None = None,
+    ) -> dict:
+        """Resolve objective/criteria details from the course repo, then draft.
+
+        ``criterion_uids`` maps each objective slug to the subset of its mastery
+        criteria the exercise should target; an absent/empty list means all of
+        that objective's criteria are in scope.
+        """
+        objectives = await self._resolve_objectives(
+            course_run_id=course_run_id,
+            objective_slugs=objective_slugs,
+            criterion_uids=criterion_uids or {},
+        )
+        return await self.draft_from_context(
+            kind=kind, objectives=objectives, subject=subject, user_id=user_id
+        )
+
+    async def _resolve_objectives(
+        self,
+        *,
+        course_run_id: int,
+        objective_slugs: list[str],
+        criterion_uids: dict[str, list[str]],
+    ) -> list[dict]:
+        if self._course_repo is None:
+            raise DraftError("course repository is not configured")
+        if not objective_slugs:
+            raise DraftError("at least one objective is required")
+        resolved: list[dict] = []
+        for slug in objective_slugs:
+            objective = await self._course_repo.get_objective_by_slug(course_run_id, slug)
+            if objective is None:
+                raise DraftError(f"unknown objective slug: {slug}")
+            criteria = await self._course_repo.list_criteria_for_objective(objective.id)
+            wanted = set(criterion_uids.get(slug) or [])
+            selected = [c for c in criteria if not wanted or c.criterion_uid in wanted]
+            resolved.append(
+                {
+                    "slug": objective.slug,
+                    "label": objective.label,
+                    "description": objective.description,
+                    "criteria": [
+                        {"label": c.label, "description": c.description} for c in selected
+                    ],
+                }
+            )
+        return resolved
+
+    async def draft_from_context(
+        self,
+        *,
+        kind: str,
+        objectives: list[dict],
+        subject: str | None = None,
+        user_id: int | None = None,
+    ) -> dict:
+        """Render the prompt, call the LLM, validate, and return the draft fields.
+
+        Takes already-resolved objective dicts (``slug``/``label``/``description``
+        plus a ``criteria`` list of ``label``/``description``), so it works without
+        a course repository — used directly by the manual prompt-testing script.
+        """
+        if kind not in SUPPORTED_KINDS:
+            raise DraftError(f"unsupported exercise kind: {kind}")
+        if not objectives:
+            raise DraftError("at least one objective is required")
+
+        input_json = {
+            "kind": kind,
+            "objectives": objectives,
+            "subject": (subject or "").strip() or None,
+            "field_limits": EXERCISE_FIELD_LIMITS,
+        }
+        rendered = self._loader.render(
+            DRAFT_PROMPT,
+            sections={f"kind_{kind}"},
+            input_json=json.dumps(input_json, indent=2, sort_keys=True),
+        )
+        try:
+            raw = await self._llm.complete(
+                system=rendered,
+                messages=[{"role": "user", "content": "Draft the exercise now."}],
+                output_config=_OUTPUT_CONFIGS[kind],
+                max_tokens=_DRAFT_MAX_TOKENS,
+                label=f"exercise_draft:{kind}",
+                model=self._model,
+                user_id=user_id,
+            )
+        except Exception as exc:
+            logger.error("exercise drafting LLM call failed: %s", exc)
+            raise DraftError(f"drafting failed: {exc}") from exc
+
+        try:
+            parsed = json.loads(raw.strip())
+            model = _KIND_MODELS[kind].model_validate(parsed)
+        except (json.JSONDecodeError, ValidationError) as exc:
+            logger.error("exercise draft output failed to validate: %s", exc)
+            raise DraftError("drafting produced invalid output") from exc
+
+        result: dict[str, Any] = model.model_dump()
+        if kind == "broken_code":
+            warning = await self._broken_code_integrity_warning(
+                starter_code=result["starter_code"], hidden_tests=result["hidden_tests"]
+            )
+            if warning is not None:
+                result["warning"] = warning
+        return result
+
+    async def _broken_code_integrity_warning(
+        self, *, starter_code: str, hidden_tests: str
+    ) -> str | None:
+        """Surface a non-blocking warning if the hidden tests pass on the buggy code.
+
+        Mirrors the broken-code integrity check on the create path: a draft whose
+        tests already pass has an undetectable bug. Drafting only warns (the
+        manager edits before saving); the create endpoint enforces it. Skipped
+        when no runner is wired or the verdict is inconclusive.
+        """
+        if self._runner is None:
+            return None
+        nonce = generate_nonce()
+        script = build_hidden_test_script(starter_code, hidden_tests, "python", nonce=nonce)
+        try:
+            result = await self._runner.run(script, "python", "")
+        except Exception as exc:
+            logger.error("broken_code draft integrity check failed to run: %s", exc)
+            return None
+        if hidden_test_status(result, nonce=nonce) == "passed":
+            return (
+                "The drafted hidden tests pass on the buggy starter code, so the planted bug is "
+                "not detectable. Adjust the bug or the tests before saving — the tests must FAIL "
+                "on the starter code and PASS only once it is fixed."
+            )
+        return None
