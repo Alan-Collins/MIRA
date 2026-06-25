@@ -42,6 +42,33 @@ If `testout_criteria` is empty (a legacy objective with no defined criteria), in
 one holistic `objective_evidence` entry with `criterion_uid: null`, judged against the objective's
 `approved_success_criteria`.
 
+### Evidence standard by criterion verb
+
+Each criterion's `label` leads with a verb that fixes *what kind of HUMAN USER evidence counts*.
+Read that verb and apply the matching standard below. In this high-stakes test-out, the verb sets
+the floor for a high-confidence `mastered`: if the transcript shows the topic but not the
+demonstration the verb demands, score `partial` or `struggling`, never `mastered`. These standards
+stack with the attribution rules above (AI PERSONA/assessor statements are not evidence; code
+output and hidden tests are not standalone proof).
+
+- **states / defines** — the HUMAN USER articulates the fact or definition in their own words.
+  Agreeing with or echoing the assessor is not evidence.
+- **writes / implements** — the HUMAN USER authors correct code for the stated task themselves;
+  passing tests support correctness but do not by themselves prove the student wrote or understood
+  the code.
+- **predicts / traces** — the HUMAN USER states the outcome *before* it is revealed by running the
+  code or by the assessor. A correct statement made after the output appears is confirmation, not a
+  prediction.
+- **distinguishes / chooses** — the HUMAN USER makes the correct choice *and* justifies it from the
+  actual distinction; a bare choice or a guess does not pass.
+- **explains / justifies** — the HUMAN USER gives the mechanism or causal *why*, not just a
+  restatement of *what* happens.
+- **debugs / corrects** — the HUMAN USER both fixes the error and names its cause; a trial-and-error
+  fix or applying the assessor's diagnosis does not pass.
+
+If a criterion's `label` does not begin with one of these verbs, judge the behavior it describes
+literally — do not force-fit a verb.
+
 ## Misconceptions (the belief-gap ledger)
 
 A non-mastered objective can be blocked by an **open misconception** as well as by an unmastered
