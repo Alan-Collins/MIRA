@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -17,17 +17,10 @@ from ..storage.course_repository import CourseRepository
 from ..storage.base import Message
 from ..storage.evidence_repository import EvidenceRepository, LearningEvidenceEvent
 from ..storage.exercise_repository import ExerciseRepository
-from ..storage.manager_analytics_repository import (
-    ManagerAnalyticsRepository,
-    ManagerConcern,
-    ManagerConcernFlag,
-    ManagerSessionInsight,
-)
 from ..storage.profile_repository import ProfileRepository
 from ..storage.sqlite import SqliteRepository
 
 
-_HIGH_REPEAT_MENTOR_THRESHOLD = 2
 MASTERY_STATUS_KEYS = (
     "mastered",
     "partial",
@@ -36,7 +29,6 @@ MASTERY_STATUS_KEYS = (
     "insufficient_evidence",
     "not_observed",
 )
-_SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 _DRIVER_CODE_RE = re.compile(r'```(\w+)\n(.*?)```', re.DOTALL)
 _TERMINAL_OUTPUT_RE = re.compile(r'\[TERMINAL OUTPUT\]\n```\n.*?```\n\n?', re.DOTALL)
 
@@ -68,29 +60,6 @@ class _EvidenceCodeSnapshot:
 
 def _empty_counts() -> dict[str, int]:
     return {key: 0 for key in MASTERY_STATUS_KEYS}
-
-
-def _topic_name(topic_entry: Any) -> str | None:
-    if isinstance(topic_entry, dict):
-        raw = topic_entry.get("topic")
-    else:
-        raw = topic_entry
-    if not isinstance(raw, str):
-        return None
-    topic = raw.strip()
-    return topic or None
-
-
-def _topic_excerpt(topic_entry: Any) -> str | None:
-    if isinstance(topic_entry, dict):
-        raw = topic_entry.get("evidence_excerpt")
-        if isinstance(raw, str) and raw.strip():
-            return raw.strip()
-    return None
-
-
-def _normalize(text: str) -> str:
-    return " ".join(text.lower().split())
 
 
 def _evidence_link(conv_id: str, user_id: str, tab: str) -> str:
@@ -182,31 +151,11 @@ def _code_history_from_messages(
     return snapshots
 
 
-def _collect_highlight_candidates(insight: ManagerSessionInsight, flags: list[ManagerConcernFlag]) -> list[str]:
-    candidates: list[str] = []
-
-    def add(value: Any) -> None:
-        if isinstance(value, str):
-            stripped = value.strip()
-            if stripped and stripped not in candidates:
-                candidates.append(stripped)
-
-    for collection in (insight.difficulty_topics, insight.concerns):
-        if isinstance(collection, list):
-            for item in collection:
-                if isinstance(item, dict):
-                    add(item.get("evidence_excerpt"))
-    for flag in flags:
-        add(flag.evidence_excerpt)
-    return candidates
-
-
 class ManagerAnalyticsService:
     def __init__(
         self,
         *,
         repo: SqliteRepository,
-        manager_analytics_repo: ManagerAnalyticsRepository,
         profile_repo: ProfileRepository,
         runner: CodeRunner | None = None,
         evidence_repo: EvidenceRepository | None = None,
@@ -214,7 +163,6 @@ class ManagerAnalyticsService:
         course_repo: CourseRepository | None = None,
     ) -> None:
         self._repo = repo
-        self._manager_analytics_repo = manager_analytics_repo
         self._profile_repo = profile_repo
         self._runner = runner
         self._evidence_repo = evidence_repo
@@ -224,56 +172,37 @@ class ManagerAnalyticsService:
     async def get_overview(
         self, *, at: datetime | None = None, module_id: int | None = None
     ) -> dict[str, Any]:
-        insights = await self._manager_analytics_repo.list_session_insights()
-        active_concerns = await self._manager_analytics_repo.list_concerns("active")
-        all_concerns = await self._manager_analytics_repo.list_concerns("all")
         users = await self._load_users()
         exercises = await self._load_exercises()
         popup_usage = await self._popup_usage_by_exercise()
+        events = await self._evidence_events()
 
-        # Module filter: keep only insights whose exercise belongs to the selected module.
-        # Scopes both the analytics overview and exercise-effectiveness panes consistently.
+        # Module filter: scope evidence to events whose exercise belongs to the
+        # selected module. Test-out events (no exercise) are dropped when a module
+        # is selected, matching the objectives sub-report's exercise scoping.
         if module_id is not None:
-            insights = [
-                insight
-                for insight in insights
-                if insight.exercise_id is not None
-                and insight.exercise_id in exercises
-                and exercises[insight.exercise_id].module_id == module_id
-            ]
+            in_module = {
+                eid for eid, ex in exercises.items() if ex.module_id == module_id
+            }
+            scoped_events = [e for e in events if e.exercise_id in in_module]
+        else:
+            scoped_events = events
 
         return {
             "totals": {
-                "session_count": len(insights),
-                "student_count": len({insight.user_id for insight in insights}),
-                "exercise_count": len({insight.exercise_id for insight in insights if insight.exercise_id is not None}),
-                "concern_count": len(active_concerns),
-                "active_concern_count": len(active_concerns),
-                "reduced_concern_count": len([item for item in all_concerns if item.status == "reduced"]),
+                "session_count": len({e.conv_id for e in scoped_events if e.conv_id}),
+                "student_count": len({e.user_id for e in scoped_events}),
+                "exercise_count": len(
+                    {e.exercise_id for e in scoped_events if e.exercise_id is not None}
+                ),
             },
-            "most_missed_topics": self._build_most_missed_topics(insights),
-            "topic_progress": self._build_topic_progress(insights),
-            "exercise_effectiveness": self._build_exercise_effectiveness(
-                insights,
-                exercises,
-                popup_usage=popup_usage,
-            ),
-            "active_concerns_by_category": self._count_concerns_by(active_concerns, "category"),
-            "active_concerns_by_severity": self._count_concerns_by(active_concerns, "severity"),
-            "high_repeat_mentor_users": self._build_high_repeat_mentor_users(insights, users),
-            "high_abandonment_exercises": self._build_high_abandonment_exercises(insights, exercises),
-            "completed_followed_by_persistent_confusion": self._build_persistent_confusion_cases(
-                insights=insights,
-                users=users,
-                exercises=exercises,
-            ),
             "objectives": await self._build_objective_reports(
-                insights=insights,
                 exercises=exercises,
                 users=users,
                 at=at,
                 popup_usage=popup_usage,
                 module_id=module_id,
+                events=events,
             ),
         }
 
@@ -360,206 +289,6 @@ class ManagerAnalyticsService:
                 module["position"] = -1
         return {"modules": module_rows}
 
-    async def get_concerns(
-        self, status: str = "active", *, include_reviewed: bool = False
-    ) -> dict[str, Any]:
-        if status not in {"active", "reduced", "all"}:
-            raise HTTPException(status_code=422, detail="status must be active, reduced, or all")
-        concerns = await self._manager_analytics_repo.list_concerns(
-            status, include_reviewed=include_reviewed
-        )
-        return {"items": [await self._concern_payload(item) for item in concerns]}
-
-    async def mark_concern_reviewed(self, concern_id: int) -> None:
-        reviewed = await self._manager_analytics_repo.mark_concern_reviewed(concern_id)
-        if not reviewed:
-            raise HTTPException(status_code=404, detail="concern not found")
-
-    async def _concern_payload(self, concern: ManagerConcern) -> dict[str, Any]:
-        users = await self._load_users()
-        user = users.get(concern.user_id)
-        events = await self._manager_analytics_repo.list_concern_events(concern.id)
-        latest_event = events[-1] if events else None
-        return {
-            "id": concern.id,
-            "user_id": user.username if user else str(concern.user_id),
-            "username": user.username if user else str(concern.user_id),
-            "preferred_name": user.preferred_name if user else None,
-            "conv_id": concern.latest_conv_id,
-            "exercise_id": latest_event.exercise_id if latest_event else None,
-            "exercise_title": None,
-            "category": concern.category,
-            "topic": concern.topic,
-            "status": concern.status,
-            "reviewed_at": concern.reviewed_at,
-            "severity": concern.severity,
-            "description": concern.description,
-            "evidence_excerpt": latest_event.evidence_excerpt if latest_event else "",
-            "summary_text": None,
-            "evidence_link": _evidence_link(concern.latest_conv_id, concern.user_id, "transcript"),
-            "events": [
-                {
-                    "id": event.id,
-                    "event_type": event.event_type,
-                    "severity": event.severity,
-                    "description": event.description,
-                    "evidence_excerpt": event.evidence_excerpt,
-                    "conv_id": event.conv_id,
-                    "exercise_id": event.exercise_id,
-                    "created_at": event.created_at,
-                    "evidence_link": _evidence_link(event.conv_id, concern.user_id, "transcript"),
-                }
-                for event in events
-            ],
-        }
-
-    async def get_exercise_detail(self, exercise_id: int) -> dict[str, Any]:
-        exercises = await self._load_exercises()
-        exercise = exercises.get(exercise_id)
-        if exercise is None:
-            raise HTTPException(status_code=404, detail="Exercise not found")
-
-        insights = [
-            insight
-            for insight in await self._manager_analytics_repo.list_session_insights()
-            if insight.exercise_id == exercise_id
-        ]
-        users = await self._load_users()
-        popup_usage = await self._popup_usage_by_exercise(exercise_id=exercise_id)
-        usage = popup_usage.get(exercise_id, {"popup_session_count": 0, "popup_user_count": 0})
-
-        outcome_counts = {
-            "completed": 0,
-            "abandoned": 0,
-            "insufficient_evidence": 0,
-            "in_progress": 0,
-            "not_applicable": 0,
-        }
-        for insight in insights:
-            status = self._status_of(insight)
-            outcome_counts.setdefault(status, 0)
-            outcome_counts[status] += 1
-
-        latest_by_user = self._latest_by_user(insights)
-        students = []
-        for user_id, latest in sorted(latest_by_user.items(), key=lambda item: item[1].updated_at, reverse=True):
-            user = users.get(user_id)
-            students.append(
-                {
-                    "user_id": user.username if user else str(user_id),
-                    "username": user.username if user else None,
-                    "preferred_name": user.preferred_name if user else None,
-                    "latest_status": self._status_of(latest),
-                    "latest_effectiveness": self._effectiveness_rating_of(latest),
-                    "difficulty_topics": self._topics_of(latest),
-                    "persistent_confusion": self._insight_has_persistent_confusion(
-                        latest,
-                        all_insights=insights,
-                    ),
-                    "evidence_link": _evidence_link(latest.conv_id, latest.user_id, "summary"),
-                }
-            )
-
-        return {
-            "exercise_id": exercise_id,
-            "title": exercise.title,
-            "description": getattr(exercise, "description", None),
-            "popup_session_count": usage["popup_session_count"],
-            "popup_user_count": usage["popup_user_count"],
-            "outcome_counts": outcome_counts,
-            "most_missed_topics": self._build_most_missed_topics(insights),
-            "topic_progress": self._build_topic_progress(insights),
-            "effectiveness_summary": self._build_exercise_effectiveness(
-                insights,
-                exercises,
-                popup_usage=popup_usage,
-                limit=1,
-            )[0]
-            if insights
-            else None,
-            "students": students,
-        }
-
-    async def get_student_detail(self, user_id: str) -> dict[str, Any]:
-        user_id = await resolve_student_key(self._repo._conn, user_id)
-        aliases = await self._student_aliases(user_id)
-        users = await self._load_users()
-        user = users.get(user_id)
-        if user is None:
-            raise HTTPException(status_code=404, detail="User not found")
-
-        insights = [
-            insight
-            for insight in await self._manager_analytics_repo.list_session_insights()
-            if insight.user_id in aliases
-        ]
-        exercises = await self._load_exercises()
-        manager_profile = await self._manager_analytics_repo.get_student_profile(user_id)
-        concerns = []
-        for alias in aliases:
-            concerns.extend(await self._manager_analytics_repo.list_concerns_for_user(alias))
-
-        mentor_insights = [insight for insight in insights if insight.session_kind == "mentor_standalone"]
-        latest_by_exercise: dict[int, ManagerSessionInsight] = {}
-        for insight in insights:
-            if insight.exercise_id is None:
-                continue
-            current = latest_by_exercise.get(insight.exercise_id)
-            if current is None or insight.updated_at > current.updated_at:
-                latest_by_exercise[insight.exercise_id] = insight
-
-        exercises_payload = []
-        for exercise_id, latest in sorted(
-            latest_by_exercise.items(), key=lambda item: item[1].updated_at, reverse=True
-        ):
-            exercise = exercises.get(exercise_id)
-            exercises_payload.append(
-                {
-                    "exercise_id": exercise_id,
-                    "title": exercise.title if exercise else None,
-                    "latest_status": self._status_of(latest),
-                    "latest_effectiveness": self._effectiveness_rating_of(latest),
-                    "difficulty_topics": self._topics_of(latest),
-                    "persistent_confusion": self._insight_has_persistent_confusion(
-                        latest,
-                        all_insights=insights,
-                    ),
-                    "evidence_link": _evidence_link(latest.conv_id, latest.user_id, "summary"),
-                }
-            )
-
-        return {
-            "user_id": user.username,
-            "username": user.username,
-            "preferred_name": user.preferred_name,
-            "manager_profile": manager_profile.profile_json if manager_profile else None,
-            "manager_profile_summary": manager_profile.narrative_summary if manager_profile else None,
-            "active_concerns": [await self._concern_payload(item) for item in concerns if item.status == "active"],
-            "reduced_concerns": [await self._concern_payload(item) for item in concerns if item.status == "reduced"],
-            "recent_sessions": [
-                {
-                    "conv_id": insight.conv_id,
-                    "session_kind": insight.session_kind,
-                    "exercise_id": insight.exercise_id,
-                    "status": self._status_of(insight),
-                    "effectiveness": self._effectiveness_rating_of(insight),
-                    "topics": self._topics_of(insight),
-                    "evidence_link": _evidence_link(insight.conv_id, insight.user_id, "summary"),
-                }
-                for insight in sorted(insights, key=lambda item: item.updated_at, reverse=True)[:10]
-            ],
-            "mentor_session_count": len(mentor_insights),
-            "high_repeat_mentor": len(mentor_insights) >= _HIGH_REPEAT_MENTOR_THRESHOLD,
-            "most_missed_topics": self._build_most_missed_topics(insights),
-            "exercises": exercises_payload,
-            "completed_followed_by_persistent_confusion": self._build_persistent_confusion_cases(
-                insights=insights,
-                users=users,
-                exercises=exercises,
-            ),
-            "objective_states": await self._student_objective_state_rows(aliases),
-        }
-
     async def _broken_code_starter(
         self, session_kind: str, exercise_id: int | None
     ) -> tuple[str | None, str | None]:
@@ -574,65 +303,7 @@ class ManagerAnalyticsService:
         return exercise.starter_code, exercise.starter_code_language
 
     async def get_evidence(self, conv_id: str) -> dict[str, Any]:
-        insight = await self._manager_analytics_repo.get_session_insight(conv_id)
-        if insight is None:
-            return await self._get_raw_evidence(conv_id)
-
-        transcript_messages = await self._repo.list_messages(conv_id)
-        visible_messages = [
-            msg for msg in transcript_messages if not msg.hidden and msg.role != "tool"
-        ]
-        starter_code, starter_language = await self._broken_code_starter(
-            insight.session_kind, insight.exercise_id
-        )
-        code_history = _code_history_from_messages(
-            insight.session_kind,
-            visible_messages,
-            starter_code=starter_code,
-            starter_language=starter_language,
-        )
-        flags = await self._manager_analytics_repo.get_concern_flags(conv_id)
-        exercises = await self._load_exercises()
-        exercise = exercises.get(insight.exercise_id) if insight.exercise_id is not None else None
-        evidence_events = await self._evidence_events(conv_id=conv_id)
-        users = await self._load_users()
-        user = users.get(insight.user_id)
-
-        return {
-            "conv_id": insight.conv_id,
-            "user_id": user.username if user else str(insight.user_id),
-            "exercise_id": insight.exercise_id,
-            "exercise": (
-                {"id": exercise.exercise_id, "title": exercise.title}
-                if exercise is not None
-                else None
-            ),
-            "session_kind": insight.session_kind,
-            "transcript_messages": [
-                {
-                    "role": msg.role,
-                    "content": _display_content(insight.session_kind, msg),
-                    "ts": msg.ts,
-                }
-                for msg in visible_messages
-            ],
-            "code_history": [
-                {
-                    "language": snapshot.language,
-                    "content": snapshot.content,
-                    "ts": snapshot.ts,
-                    "args": snapshot.args,
-                }
-                for snapshot in code_history
-            ],
-            "highlight_candidates": _collect_highlight_candidates(insight, flags),
-            "evidence_events": [self._learning_event_payload(event) for event in evidence_events],
-            "summary_text": insight.summary_text,
-            "links": {
-                "transcript": _evidence_link(insight.conv_id, insight.user_id, "transcript"),
-                "summary": _evidence_link(insight.conv_id, insight.user_id, "summary"),
-            },
-        }
+        return await self._get_raw_evidence(conv_id)
 
     async def _get_raw_evidence(self, conv_id: str) -> dict[str, Any]:
         session = await self._repo.get_session(conv_id)
@@ -650,6 +321,7 @@ class ManagerAnalyticsService:
         user_id = session.user_id
         users = await self._load_users()
         user = users.get(user_id) if user_id is not None else None
+        evidence_events = await self._evidence_events(conv_id=conv_id)
         return {
             "conv_id": session.conv_id,
             "user_id": user.username if user else (str(user_id) if user_id is not None else ""),
@@ -685,7 +357,7 @@ class ManagerAnalyticsService:
                 )
             ],
             "highlight_candidates": [],
-            "evidence_events": [],
+            "evidence_events": [self._learning_event_payload(event) for event in evidence_events],
             "summary_text": None,
             "links": {
                 "transcript": _evidence_link(session.conv_id, user_id, "transcript"),
@@ -697,16 +369,16 @@ class ManagerAnalyticsService:
         if self._runner is None:
             raise HTTPException(status_code=503, detail="Code runner unavailable")
 
-        insight = await self._manager_analytics_repo.get_session_insight(conv_id)
-        if insight is None:
+        session = await self._repo.get_session(conv_id)
+        if session is None:
             raise HTTPException(status_code=404, detail="Conversation evidence not found")
 
         messages = [msg for msg in await self._repo.list_messages(conv_id) if not msg.hidden]
         starter_code, starter_language = await self._broken_code_starter(
-            insight.session_kind, insight.exercise_id
+            session.kind, session.exercise_id
         )
         code_history = _code_history_from_messages(
-            insight.session_kind,
+            session.kind,
             messages,
             starter_code=starter_code,
             starter_language=starter_language,
@@ -812,84 +484,6 @@ class ManagerAnalyticsService:
             ),
         }
 
-    async def search_students(
-        self,
-        *,
-        query: str | None = None,
-        topic: str | None = None,
-        topic_state: str | None = None,
-        trend: str | None = None,
-        concern_status: str | None = None,
-        limit: int = 20,
-    ) -> dict[str, Any]:
-        users = await self._load_users()
-        profiles = await self._manager_analytics_repo.list_student_profiles()
-        profiles_by_user = {profile.user_id: profile for profile in profiles}
-        concerns = await self._manager_analytics_repo.list_concerns(concern_status or "all")
-        concern_user_ids = {item.user_id for item in concerns}
-        needle = query.lower().strip() if query else None
-        topic_needle = topic.lower().strip() if topic else None
-        items = []
-        for user_id, user in users.items():
-            profile = profiles_by_user.get(user_id)
-            if needle and needle not in user.username.lower() and not (
-                user.preferred_name and needle in user.preferred_name.lower()
-            ):
-                continue
-            data = profile.profile_json if profile and isinstance(profile.profile_json, dict) else {}
-            topics = [item for item in data.get("topics", []) if isinstance(item, dict)]
-            if topic_needle and not any(topic_needle in str(item.get("topic", "")).lower() for item in topics):
-                continue
-            if topic_state and not any(item.get("current_state") == topic_state for item in topics):
-                continue
-            if trend and not any(item.get("trend") == trend for item in topics):
-                continue
-            if concern_status and profile.user_id not in concern_user_ids:
-                continue
-            items.append(
-                {
-                    "user_id": user.username,
-                    "username": user.username,
-                    "preferred_name": user.preferred_name,
-                    "manager_profile_summary": profile.narrative_summary if profile else None,
-                    "topics": topics[:10],
-                    "active_concern_count": data.get("active_concern_count", 0),
-                    "reduced_concern_count": data.get("reduced_concern_count", 0),
-                }
-            )
-        return {"items": items[: max(1, min(limit, 50))]}
-
-    async def get_topic_detail(self, topic: str) -> dict[str, Any]:
-        topic_key = _normalize(topic)
-        insights = await self._manager_analytics_repo.list_session_insights()
-        users = await self._load_users()
-        matching = [
-            insight for insight in insights
-            if any(_normalize(name) == topic_key for name in self._topics_of(insight))
-            or any(_normalize(str(item.get("topic"))) == topic_key for item in self._progress_of(insight))
-        ]
-        progress = self._build_topic_progress(matching)
-        students = []
-        for user_id, latest in self._latest_by_user(matching).items():
-            user = users.get(user_id)
-            students.append(
-                {
-                    "user_id": user.username if user else str(user_id),
-                    "username": user.username if user else str(user_id),
-                    "preferred_name": user.preferred_name if user else None,
-                    "latest_status": self._status_of(latest),
-                    "latest_effectiveness": self._effectiveness_rating_of(latest),
-                    "evidence_link": _evidence_link(latest.conv_id, user_id, "summary"),
-                }
-            )
-        return {
-            "topic": topic,
-            "session_count": len(matching),
-            "student_count": len({item.user_id for item in matching}),
-            "progress": progress,
-            "students": students,
-        }
-
     async def _load_users(self) -> dict[int, _UserSummary]:
         async with self._repo._conn.execute(
             "SELECT id, username, preferred_name FROM users ORDER BY id"
@@ -955,180 +549,14 @@ class ManagerAnalyticsService:
             for row in rows
         }
 
-    async def _student_aliases(self, user_id: int) -> set[int]:
-        # A1 unified storage on users.id, so a student is keyed by exactly one
-        # id; the alias set (which once bridged username vs numeric-id-as-text)
-        # collapses to that single id.
-        return {user_id}
-
-    def _build_most_missed_topics(
-        self, insights: list[ManagerSessionInsight], *, limit: int = 5
-    ) -> list[dict[str, Any]]:
-        counts: dict[str, dict[str, Any]] = {}
-        for insight in insights:
-            for topic_entry in insight.difficulty_topics if isinstance(insight.difficulty_topics, list) else []:
-                topic = _topic_name(topic_entry)
-                if topic is None:
-                    continue
-                bucket = counts.setdefault(
-                    topic,
-                    {
-                        "topic": topic,
-                        "session_count": 0,
-                        "user_ids": set(),
-                        "conv_id": insight.conv_id,
-                        "user_id": insight.user_id,
-                        "evidence_excerpt": _topic_excerpt(topic_entry),
-                    },
-                )
-                bucket["session_count"] += 1
-                bucket["user_ids"].add(insight.user_id)
-        ranked = sorted(
-            counts.values(),
-            key=lambda item: (-item["session_count"], -len(item["user_ids"]), item["topic"]),
-        )
-        return [
-            {
-                "topic": item["topic"],
-                "session_count": item["session_count"],
-                "user_count": len(item["user_ids"]),
-                "evidence_excerpt": item["evidence_excerpt"],
-                "evidence_link": _evidence_link(item["conv_id"], item["user_id"], "summary"),
-            }
-            for item in ranked[:limit]
-        ]
-
-    def _build_topic_progress(self, insights: list[ManagerSessionInsight], *, limit: int = 10) -> list[dict[str, Any]]:
-        buckets: dict[str, dict[str, Any]] = {}
-        for insight in insights:
-            for entry in self._progress_of(insight):
-                topic = _topic_name(entry)
-                if topic is None:
-                    continue
-                bucket = buckets.setdefault(
-                    topic,
-                    {
-                        "topic": topic,
-                        "session_count": 0,
-                        "student_ids": set(),
-                        "improved_count": 0,
-                        "mastered_count": 0,
-                        "worsened_count": 0,
-                        "evidence_link": _evidence_link(insight.conv_id, insight.user_id, "summary"),
-                    },
-                )
-                bucket["session_count"] += 1
-                bucket["student_ids"].add(insight.user_id)
-                improvement = entry.get("improvement")
-                if improvement in {"some", "mastered"}:
-                    bucket["improved_count"] += 1
-                if improvement == "mastered" or entry.get("end_state") == "mastered":
-                    bucket["mastered_count"] += 1
-                if improvement == "worsened":
-                    bucket["worsened_count"] += 1
-        ranked = sorted(buckets.values(), key=lambda item: (-item["session_count"], item["topic"]))
-        return [
-            {
-                "topic": item["topic"],
-                "session_count": item["session_count"],
-                "student_count": len(item["student_ids"]),
-                "improved_count": item["improved_count"],
-                "mastered_count": item["mastered_count"],
-                "worsened_count": item["worsened_count"],
-                "improved_proportion": item["improved_count"] / item["session_count"] if item["session_count"] else 0,
-                "mastered_proportion": item["mastered_count"] / item["session_count"] if item["session_count"] else 0,
-                "evidence_link": item["evidence_link"],
-            }
-            for item in ranked[:limit]
-        ]
-
-    def _build_exercise_effectiveness(
-        self,
-        insights: list[ManagerSessionInsight],
-        exercises: dict[int, _ExerciseSummary],
-        *,
-        popup_usage: dict[int, dict[str, int]] | None = None,
-        limit: int = 10,
-    ) -> list[dict[str, Any]]:
-        popup_usage = popup_usage or {}
-        buckets: dict[int, dict[str, Any]] = {}
-        for insight in insights:
-            if insight.exercise_id is None:
-                continue
-            usage = popup_usage.get(insight.exercise_id, {})
-            bucket = buckets.setdefault(
-                insight.exercise_id,
-                {
-                    "exercise_id": insight.exercise_id,
-                    "title": exercises.get(insight.exercise_id).title if insight.exercise_id in exercises else None,
-                    "session_count": 0,
-                    "completed_count": 0,
-                    "abandoned_count": 0,
-                    # Improvement is a "room-to-improve" rate: of topic-entries the student
-                    # entered non-mastered with real evidence (struggling/partial), how many
-                    # improved. Mastery is the share of evidence-backed entries ending mastered.
-                    # Counting per topic-entry (not per session) keeps both bounded to <=100%.
-                    "improvable_count": 0,
-                    "improved_count": 0,
-                    "evidenced_count": 0,
-                    "mastered_count": 0,
-                    "mixed_or_ineffective_count": 0,
-                    "popup_session_count": usage.get("popup_session_count", 0),
-                    "popup_user_count": usage.get("popup_user_count", 0),
-                    "evidence_link": _evidence_link(insight.conv_id, insight.user_id, "summary"),
-                },
-            )
-            bucket["session_count"] += 1
-            status = self._status_of(insight)
-            if status == "completed":
-                bucket["completed_count"] += 1
-            if status == "abandoned":
-                bucket["abandoned_count"] += 1
-            rating = self._effectiveness_rating_of(insight)
-            if rating in {"mixed", "ineffective"}:
-                bucket["mixed_or_ineffective_count"] += 1
-            for entry in self._progress_of(insight):
-                initial = entry.get("initial_state")
-                if initial in {"struggling", "partial"}:
-                    bucket["improvable_count"] += 1
-                    if entry.get("improvement") in {"some", "mastered"}:
-                        bucket["improved_count"] += 1
-                # Mastery is measured over topics with concrete entry evidence.
-                if initial not in {"not_observed", "insufficient_evidence", None}:
-                    bucket["evidenced_count"] += 1
-                    if entry.get("improvement") == "mastered" or entry.get("end_state") == "mastered":
-                        bucket["mastered_count"] += 1
-        values = []
-        for item in buckets.values():
-            session_count = item["session_count"]
-            improvable = item["improvable_count"]
-            evidenced = item["evidenced_count"]
-            values.append(
-                {
-                    **item,
-                    "completion_rate": item["completed_count"] / session_count if session_count else 0,
-                    "improvement_rate": (item["improved_count"] / improvable) if improvable else None,
-                    "mastery_rate": (item["mastered_count"] / evidenced) if evidenced else None,
-                }
-            )
-        # None rates (no room to improve / no evidence) sort to the bottom.
-        values.sort(
-            key=lambda item: (
-                -(item["improvement_rate"] if item["improvement_rate"] is not None else -1),
-                -item["completion_rate"],
-                item["exercise_id"],
-            )
-        )
-        return values[:limit]
-
     async def _build_objective_reports(
         self,
         *,
-        insights: list[ManagerSessionInsight],
         exercises: dict[int, _ExerciseSummary],
         users: dict[str, _UserSummary],
         at: datetime | None,
         popup_usage: dict[int, dict[str, int]],
+        events: list[LearningEvidenceEvent],
         module_id: int | None = None,
     ) -> dict[str, Any]:
         if self._evidence_repo is None:
@@ -1155,7 +583,6 @@ class ManagerAnalyticsService:
                 eid: ex for eid, ex in exercises.items() if ex.module_id == module_id
             }
         states = await self._all_objective_states()
-        events = await self._evidence_events()
         events_by_id = {event.id: event for event in events}
         events_by_objective: dict[int, list[LearningEvidenceEvent]] = defaultdict(list)
         events_by_objective_user: dict[tuple[int, str], list[LearningEvidenceEvent]] = defaultdict(list)
@@ -1238,7 +665,7 @@ class ManagerAnalyticsService:
             )
 
         exercise_completion = self._objective_exercise_completion_vs_mastery(
-            insights=insights,
+            events=events,
             exercises=exercises,
             objectives=objectives,
             states=states,
@@ -1275,7 +702,7 @@ class ManagerAnalyticsService:
     def _objective_exercise_completion_vs_mastery(
         self,
         *,
-        insights: list[ManagerSessionInsight],
+        events: list[LearningEvidenceEvent],
         exercises: dict[int, _ExerciseSummary],
         objectives: dict[int, dict[str, Any]],
         states: list[dict[str, Any]],
@@ -1290,13 +717,32 @@ class ManagerAnalyticsService:
             (objective["course_run_id"], objective["slug"]): objective
             for objective in objectives.values()
         }
-        completed_by_exercise: dict[int, set[str]] = defaultdict(set)
-        sample_by_exercise: dict[int, ManagerSessionInsight] = {}
-        for insight in insights:
-            if insight.exercise_id is None or self._status_of(insight) != "completed":
+        # Completion is derived from the student pipeline's own verdict: the
+        # latest `exercise_outcome` recorded on an evidence event per
+        # (user, exercise). status == "completed" counts the student as having
+        # completed that exercise. Keeping the latest event also gives us a
+        # conv_id to anchor the evidence link.
+        latest_outcome: dict[tuple[str, int], tuple[str, str, LearningEvidenceEvent]] = {}
+        for event in events:
+            if event.exercise_id is None:
                 continue
-            completed_by_exercise[insight.exercise_id].add(insight.user_id)
-            sample_by_exercise.setdefault(insight.exercise_id, insight)
+            source = event.source_json if isinstance(event.source_json, dict) else {}
+            outcome = source.get("exercise_outcome")
+            status = outcome.get("status") if isinstance(outcome, dict) else None
+            if not isinstance(status, str) or not status:
+                continue
+            key = (event.user_id, event.exercise_id)
+            prev = latest_outcome.get(key)
+            if prev is None or event.created_at > prev[0]:
+                latest_outcome[key] = (event.created_at, status, event)
+
+        completed_by_exercise: dict[int, set[str]] = defaultdict(set)
+        sample_by_exercise: dict[int, LearningEvidenceEvent] = {}
+        for (user_id, exercise_id), (_, status, event) in latest_outcome.items():
+            if status != "completed":
+                continue
+            completed_by_exercise[exercise_id].add(user_id)
+            sample_by_exercise.setdefault(exercise_id, event)
 
         rows = []
         for exercise_id, user_ids in completed_by_exercise.items():
@@ -1530,36 +976,6 @@ class ManagerAnalyticsService:
             return []
         return await self._evidence_repo.list_events(objective_id=objective_id, user_id=user_id, conv_id=conv_id)
 
-    async def _student_objective_state_rows(self, user_ids: set[str]) -> list[dict[str, Any]]:
-        if self._evidence_repo is None:
-            return []
-        objectives = await self._objectives_by_id()
-        states = await self._all_objective_states()
-        latest_ids = [state["latest_evidence_event_id"] for state in states if state["user_id"] in user_ids]
-        events = {event.id: event for event in await self._evidence_events() if event.id in latest_ids}
-        rows = []
-        for state in states:
-            if state["user_id"] not in user_ids:
-                continue
-            objective = objectives.get(state["objective_id"])
-            if objective is None:
-                continue
-            latest = events.get(state["latest_evidence_event_id"])
-            rows.append(
-                {
-                    **self._objective_identity(objective),
-                    "current_status": state["current_status"],
-                    "trend": state["trend"],
-                    "latest_evidence_event_id": state["latest_evidence_event_id"],
-                    "assistance_context": _assistance_context(latest),
-                    "mastered_at": state["mastered_at"],
-                    "regressed_at": state["regressed_at"],
-                    "evidence_link": self._event_link(latest),
-                }
-            )
-        rows.sort(key=lambda item: (item["objective_slug"], item["current_status"]))
-        return rows
-
     def _objective_identity(self, objective: dict[str, Any]) -> dict[str, Any]:
         return {
             "objective_id": objective["id"],
@@ -1666,207 +1082,3 @@ class ManagerAnalyticsService:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return parsed
-
-    @staticmethod
-    def _count_concerns_by(concerns: list[ManagerConcern], attr: str) -> dict[str, int]:
-        counts: Counter[str] = Counter(getattr(item, attr) for item in concerns)
-        return dict(sorted(counts.items()))
-
-    def _build_high_repeat_mentor_users(
-        self,
-        insights: list[ManagerSessionInsight],
-        users: dict[str, _UserSummary],
-        *,
-        limit: int = 5,
-    ) -> list[dict[str, Any]]:
-        mentor_insights = [insight for insight in insights if insight.session_kind == "mentor_standalone"]
-        by_user: dict[str, list[ManagerSessionInsight]] = defaultdict(list)
-        for insight in mentor_insights:
-            by_user[insight.user_id].append(insight)
-
-        items = []
-        for user_id, entries in by_user.items():
-            if len(entries) < _HIGH_REPEAT_MENTOR_THRESHOLD:
-                continue
-            latest = max(entries, key=lambda item: item.updated_at)
-            user = users.get(user_id)
-            items.append(
-                {
-                    "user_id": user.username if user else str(user_id),
-                    "username": user.username if user else None,
-                    "preferred_name": user.preferred_name if user else None,
-                    "mentor_session_count": len(entries),
-                    "evidence_link": _evidence_link(latest.conv_id, latest.user_id, "summary"),
-                }
-            )
-        items.sort(key=lambda item: (-item["mentor_session_count"], item["user_id"]))
-        return items[:limit]
-
-    def _build_high_abandonment_exercises(
-        self,
-        insights: list[ManagerSessionInsight],
-        exercises: dict[int, _ExerciseSummary],
-        *,
-        limit: int = 5,
-    ) -> list[dict[str, Any]]:
-        by_exercise: dict[int, Counter[str]] = defaultdict(Counter)
-        sample_conv_by_exercise: dict[int, tuple[str, str]] = {}
-        for insight in insights:
-            if insight.exercise_id is None:
-                continue
-            status = self._status_of(insight)
-            by_exercise[insight.exercise_id][status] += 1
-            if status == "abandoned" and insight.exercise_id not in sample_conv_by_exercise:
-                sample_conv_by_exercise[insight.exercise_id] = (insight.conv_id, insight.user_id)
-
-        items = []
-        for exercise_id, counts in by_exercise.items():
-            abandoned_count = counts.get("abandoned", 0)
-            if abandoned_count == 0:
-                continue
-            exercise = exercises.get(exercise_id)
-            items.append(
-                {
-                    "exercise_id": exercise_id,
-                    "title": exercise.title if exercise else None,
-                    "abandoned_count": abandoned_count,
-                    "completed_count": counts.get("completed", 0),
-                    "insufficient_evidence_count": counts.get("insufficient_evidence", 0),
-                    "evidence_link": _evidence_link(
-                        sample_conv_by_exercise[exercise_id][0],
-                        sample_conv_by_exercise[exercise_id][1],
-                        "summary",
-                    ),
-                }
-            )
-        items.sort(
-            key=lambda item: (
-                -item["abandoned_count"],
-                -item["insufficient_evidence_count"],
-                item["exercise_id"],
-            )
-        )
-        return items[:limit]
-
-    def _build_persistent_confusion_cases(
-        self,
-        *,
-        insights: list[ManagerSessionInsight],
-        users: dict[str, _UserSummary],
-        exercises: dict[int, _ExerciseSummary],
-        limit: int = 10,
-    ) -> list[dict[str, Any]]:
-        by_user: dict[str, list[ManagerSessionInsight]] = defaultdict(list)
-        for insight in insights:
-            by_user[insight.user_id].append(insight)
-
-        items = []
-        for user_id, user_insights in by_user.items():
-            ordered = sorted(user_insights, key=lambda item: (item.updated_at, item.conv_id))
-            for idx, insight in enumerate(ordered):
-                if self._status_of(insight) != "completed" or insight.exercise_id is None:
-                    continue
-                topics = self._topics_of(insight)
-                if not topics:
-                    continue
-                persistent_topics = self._persistent_topics(
-                    topics=topics,
-                    later_insights=ordered[idx + 1 :],
-                )
-                if not persistent_topics:
-                    continue
-                user = users.get(user_id)
-                exercise = exercises.get(insight.exercise_id)
-                items.append(
-                    {
-                        "user_id": user.username if user else str(user_id),
-                        "username": user.username if user else None,
-                        "preferred_name": user.preferred_name if user else None,
-                        "exercise_id": insight.exercise_id,
-                        "exercise_title": exercise.title if exercise else None,
-                        "topics": persistent_topics,
-                        "summary_link": _evidence_link(insight.conv_id, user_id, "summary"),
-                    }
-                )
-        items.sort(key=lambda item: (item["user_id"], item["exercise_id"]))
-        return items[:limit]
-
-    def _persistent_topics(
-        self,
-        *,
-        topics: list[str],
-        later_insights: list[ManagerSessionInsight],
-    ) -> list[str]:
-        later_topic_names = {
-            topic
-            for insight in later_insights
-            for topic in self._topics_of(insight)
-        }
-        persistent = []
-        for topic in topics:
-            in_later_analytics = topic in later_topic_names
-            if in_later_analytics:
-                persistent.append(topic)
-        return persistent
-
-    def _insight_has_persistent_confusion(
-        self,
-        insight: ManagerSessionInsight,
-        *,
-        all_insights: list[ManagerSessionInsight],
-    ) -> bool:
-        if self._status_of(insight) != "completed":
-            return False
-        later_insights = [
-            candidate
-            for candidate in all_insights
-            if candidate.user_id == insight.user_id and candidate.updated_at > insight.updated_at
-        ]
-        return bool(
-            self._persistent_topics(
-                topics=self._topics_of(insight),
-                later_insights=later_insights,
-            )
-        )
-
-    @staticmethod
-    def _status_of(insight: ManagerSessionInsight) -> str:
-        if isinstance(insight.exercise_outcome, dict):
-            status = insight.exercise_outcome.get("status")
-            if isinstance(status, str) and status:
-                return status
-        return "insufficient_evidence"
-
-    @staticmethod
-    def _effectiveness_rating_of(insight: ManagerSessionInsight) -> str | None:
-        if isinstance(insight.effectiveness, dict):
-            rating = insight.effectiveness.get("rating")
-            if isinstance(rating, str):
-                return rating
-        return None
-
-    @staticmethod
-    def _topics_of(insight: ManagerSessionInsight) -> list[str]:
-        if not isinstance(insight.difficulty_topics, list):
-            return []
-        topics = []
-        for topic_entry in insight.difficulty_topics:
-            topic = _topic_name(topic_entry)
-            if topic is not None:
-                topics.append(topic)
-        return topics
-
-    @staticmethod
-    def _progress_of(insight: ManagerSessionInsight) -> list[dict[str, Any]]:
-        if not isinstance(insight.topic_progress, list):
-            return []
-        return [item for item in insight.topic_progress if isinstance(item, dict)]
-
-    @staticmethod
-    def _latest_by_user(insights: list[ManagerSessionInsight]) -> dict[str, ManagerSessionInsight]:
-        latest: dict[str, ManagerSessionInsight] = {}
-        for insight in insights:
-            current = latest.get(insight.user_id)
-            if current is None or insight.updated_at > current.updated_at:
-                latest[insight.user_id] = insight
-        return latest

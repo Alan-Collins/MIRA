@@ -24,13 +24,10 @@ _LIVE_CONVERSATION_LABELS: frozenset[str] = frozenset({
     "mentor_standalone",
 })
 
-# Manager-driven work (instructor assistant + analytics/profile pipelines + course
-# objective extraction). Single source of truth: the "Usage by User" summary excludes
-# exactly these labels from student rows so its manager bucket matches this category.
+# Manager-driven work (course objective extraction). Single source of truth: the
+# "Usage by User" summary excludes exactly these labels from student rows so its
+# manager bucket matches this category.
 MANAGER_ACTIVITY_LABELS: frozenset[str] = frozenset({
-    "manager_assistant",
-    "manager_analytics",
-    "manager_profile",
     "course_objective_extraction",
 })
 

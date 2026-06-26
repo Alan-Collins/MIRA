@@ -10,7 +10,6 @@ from __future__ import annotations
 from .assessor import AssessorHandler
 from .base import DispatchContext, PersonaHandler
 from .broken_code import BrokenCodeHandler
-from .manager import ManagerAssistantHandler
 from .mentor import MentorPopupHandler, MentorStandaloneHandler
 from .pair import PairCoderHandler
 from .student import StudentHandler
@@ -29,6 +28,5 @@ def build_persona_handlers() -> dict[str, PersonaHandler]:
         "broken_code": BrokenCodeHandler(),
         "mentor": MentorPopupHandler(),
         "mentor_standalone": MentorStandaloneHandler(),
-        "manager_assistant": ManagerAssistantHandler(),
         "testout": AssessorHandler(),
     }

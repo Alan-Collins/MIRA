@@ -19,27 +19,17 @@ from mira.storage.base import Message
 from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository, HiddenTestRun
 from mira.storage.exercise_repository import ExerciseRepository
-from mira.storage.manager_analytics_repository import (
-    ManagerConcernEventInput,
-    ManagerAnalyticsRepository,
-    ManagerConcernFlagInput,
-)
 from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 from mira.storage.profile_repository import ProfileRepository
 from pydantic import BaseModel, Field, ValidationError
 
 if TYPE_CHECKING:
-    from mira.manager.profile_service import ManagerProfileService
     from mira.storage.config_repository import ConfigRepository
 
 _MODEL_CONFIG_KEY = "summarizer_model"
-_MANAGER_PIPELINES_CONFIG_KEY = "manager_pipelines_enabled"
-
-_TRUTHY_CONFIG_VALUES = {"1", "true", "yes", "on"}
 
 logger = logging.getLogger(__name__)
 
-_MANAGER_ANALYTICS_MAX_TOKENS = 2048
 _EVIDENCE_EXTRACTION_MAX_TOKENS = 4096
 LEARNING_EVIDENCE_PIPELINE_NAME = "learning_evidence_extraction"
 
@@ -61,9 +51,6 @@ def _truncate_blob(text: str | None, cap: int = _EVIDENCE_FIELD_CHAR_CAP) -> str
 
 # Sentinel passed as the user turn to the summarization LLM calls.
 _USER_TURN = "Generate the profile now."
-
-# Popup ("mentor") deliberately excluded — see .scratch/in_progress/pedagogical_model.md
-_ELIGIBLE_MANAGER_ANALYTICS_KINDS = {"student", "pair_coder", "mentor_standalone", "broken_code"}
 
 _SCENARIO_DESCRIPTIONS: dict[str, str] = {
     "student": (
@@ -427,8 +414,6 @@ class Summarizer:
         llm: AnthropicClient,
         profile_repo: ProfileRepository,
         prompts_dir: str | Path,
-        manager_analytics_repo: ManagerAnalyticsRepository | None = None,
-        manager_profile_service: "ManagerProfileService | None" = None,
         evidence_repo: EvidenceRepository | None = None,
         exercise_repo: ExerciseRepository | None = None,
         course_repo: CourseRepository | None = None,
@@ -438,8 +423,6 @@ class Summarizer:
     ) -> None:
         self._llm = llm
         self._profile_repo = profile_repo
-        self._manager_analytics_repo = manager_analytics_repo
-        self._manager_profile_service = manager_profile_service
         self._evidence_repo = evidence_repo
         self._exercise_repo = exercise_repo
         self._course_repo = course_repo
@@ -454,21 +437,6 @@ class Summarizer:
             if value:
                 return value
         return self._model
-
-    async def _manager_pipelines_enabled(self) -> bool:
-        """Whether the manager-focused analytics branch should run.
-
-        Gated by the ``manager_pipelines_enabled`` system config flag (default
-        off). The check happens at session-end pipeline time, so toggling the
-        flag on only affects sessions whose pipeline fires afterwards — it is
-        not retroactive. When no config repo is wired (minimal/legacy
-        constructions) we fall back to enabled so the branch stays exercised;
-        production always wires the repo, where the seeded default is off.
-        """
-        if self._config_repo is None:
-            return True
-        value = await self._config_repo.get(_MANAGER_PIPELINES_CONFIG_KEY)
-        return (value or "").strip().lower() in _TRUTHY_CONFIG_VALUES
 
     # ------------------------------------------------------------------
     # Public API
@@ -527,14 +495,6 @@ class Summarizer:
             persona_name=persona_name,
             session_id=session_id,
             summary_text=session_summary,
-        )
-
-        await self._maybe_extract_manager_analytics(
-            conv_id=conv_id,
-            user_id=user_id,
-            persona_name=persona_name,
-            session_summary=session_summary,
-            messages=messages,
         )
 
     async def extract_learning_evidence(
@@ -991,138 +951,6 @@ class Summarizer:
             lines.append("- None.")
         return "\n".join(lines)
 
-    async def _maybe_extract_manager_analytics(
-        self,
-        *,
-        conv_id: str,
-        user_id: str,
-        persona_name: str,
-        session_summary: str,
-        messages: list[Message],
-    ) -> None:
-        if self._manager_analytics_repo is None:
-            return
-        if not await self._manager_pipelines_enabled():
-            return
-
-        try:
-            session_kind, exercise_id = await self._get_session_metadata(
-                conv_id, fallback_kind=persona_name
-            )
-            if session_kind not in _ELIGIBLE_MANAGER_ANALYTICS_KINDS:
-                return
-
-            extracted = await self.extract_manager_insights(
-                conv_id=conv_id,
-                session_kind=session_kind,
-                persona_name=persona_name,
-                exercise_id=exercise_id,
-                scenario_description=_SCENARIO_DESCRIPTIONS.get(
-                    persona_name, _DEFAULT_SCENARIO_DESCRIPTION
-                ),
-                session_summary=session_summary,
-                messages=messages,
-                user_id=user_id,
-            )
-            await self._manager_analytics_repo.upsert_session_insight(
-                conv_id=conv_id,
-                user_id=user_id,
-                session_kind=session_kind,
-                exercise_id=exercise_id,
-                summary_text=session_summary,
-                exercise_outcome=extracted["exercise_outcome"],
-                effectiveness=extracted["effectiveness"],
-                difficulty_topics=extracted["difficulty_topics"],
-                topic_progress=extracted.get("topic_progress", []),
-                concerns=extracted["concerns"],
-                support_recommendations=extracted.get("support_recommendations", []),
-                engagement_signals=extracted["engagement_signals"],
-                extraction_version=2,
-            )
-            concern_events = extracted.get("concern_events")
-            if concern_events is None:
-                concern_events = [
-                    {"event_type": "opened", **flag}
-                    for flag in extracted.get("concern_flags", [])
-                ]
-            await self._manager_analytics_repo.apply_concern_events(
-                user_id=user_id,
-                conv_id=conv_id,
-                exercise_id=exercise_id,
-                events=[
-                    ManagerConcernEventInput(
-                        event_type=event["event_type"],
-                        category=event["category"],
-                        severity=event["severity"],
-                        description=event["description"],
-                        evidence_excerpt=event["evidence_excerpt"],
-                        topic=event.get("topic"),
-                    )
-                    for event in concern_events
-                ],
-            )
-            await self._manager_analytics_repo.replace_concern_flags(
-                conv_id,
-                [
-                    ManagerConcernFlagInput(
-                        user_id=user_id,
-                        conv_id=conv_id,
-                        exercise_id=exercise_id,
-                        category=event["category"],
-                        severity=event["severity"],
-                        description=event["description"],
-                        evidence_excerpt=event["evidence_excerpt"],
-                    )
-                    for event in concern_events
-                    if event.get("event_type") in {"opened", "reinforced"}
-                ],
-            )
-            if self._manager_profile_service is not None:
-                insight = await self._manager_analytics_repo.get_session_insight(conv_id)
-                if insight is not None:
-                    await self._manager_profile_service.update_student_profile(
-                        user_id=user_id,
-                        insight=insight,
-                    )
-        except Exception:
-            logger.exception("manager analytics extraction failed for conv_id=%s", conv_id)
-
-    async def extract_manager_insights(
-        self,
-        *,
-        conv_id: str,
-        session_kind: str,
-        persona_name: str,
-        exercise_id: int | None,
-        session_summary: str,
-        messages: list[Message],
-        scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
-        user_id: int | None = None,
-    ) -> dict:
-        transcript = self._format_transcript(messages)
-        hidden_test_context = await self._format_hidden_test_context(conv_id)
-        system = self._loader.render(
-            "extract_manager_insights",
-            conv_id=conv_id,
-            session_kind=session_kind,
-            persona_name=persona_name,
-            exercise_id=str(exercise_id) if exercise_id is not None else "none",
-            scenario_description=scenario_description,
-            session_summary=session_summary,
-            conversation=transcript,
-            hidden_test_context=hidden_test_context,
-        )
-        response = await self._llm.complete(
-            system=system,
-            messages=[{"role": "user", "content": _USER_TURN}],
-            output_config=self._manager_analytics_output_config(conv_id),
-            max_tokens=_MANAGER_ANALYTICS_MAX_TOKENS,
-            label=f"manager_analytics:{session_kind}",
-            model=await self._resolve_model(),
-            user_id=user_id,
-        )
-        return json.loads(response.strip())
-
     async def _get_session_metadata(
         self, conv_id: str, *, fallback_kind: str
     ) -> tuple[str, int | None]:
@@ -1152,14 +980,6 @@ class Summarizer:
     async def _load_popup_evidence_for_parent(self, parent_conv_id: str) -> list[dict]:
         """Return popup-derived events emitted during child popup sessions of this parent."""
         return await self._profile_repo.list_popup_evidence_for_parent(parent_conv_id)
-
-    async def _format_hidden_test_context(self, conv_id: str) -> str:
-        if self._evidence_repo is None:
-            return "_No hidden test runs available._"
-        runs = await self._evidence_repo.list_hidden_test_runs(conv_id=conv_id)
-        if not runs:
-            return "_No hidden test runs available._"
-        return "\n\n".join(self._format_hidden_test_run(run) for run in runs)
 
     async def _build_learning_evidence_context(
         self,
@@ -1257,20 +1077,6 @@ class Summarizer:
                     "criteria or linked misconceptions; fell back to the full visible rubric.",
                     testout_objective.slug, conv_id, user_id,
                 )
-                if self._manager_analytics_repo is not None:
-                    await self._manager_analytics_repo.record_concern(
-                        user_id=str(user_id),
-                        category="data_integrity",
-                        topic=f"testout:{testout_objective.slug}",
-                        description=(
-                            f"Test-out for objective '{testout_objective.slug}' by user {user_id} "
-                            "had no unmastered criteria or linked misconceptions to assess — rubric "
-                            "assembly fell back to the full criteria list. A non-mastered objective "
-                            "should always expose a blocking criterion or misconception; investigate "
-                            "the objective's criteria and the student's criterion states."
-                        ),
-                        conv_id=conv_id,
-                    )
         # Per-exercise criterion selection ({slug: [criterion_uid]}). When an
         # exercise targets a subset of an objective's criteria, only those are fed
         # to the extractor; an empty/absent selection means the whole rubric.
@@ -1752,19 +1558,6 @@ class Summarizer:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _format_hidden_test_run(run: HiddenTestRun) -> str:
-        parts = [
-            f"- run_uid: {run.run_uid}",
-            f"- status: {run.status}",
-            f"- exit_code: {run.exit_code}",
-        ]
-        if run.stdout:
-            parts.append("- stdout:\n" + run.stdout)
-        if run.stderr:
-            parts.append("- stderr:\n" + run.stderr)
-        return "\n".join(parts)
-
-    @staticmethod
     def _format_transcript(messages: list[Message]) -> str:
         def _label(role: str) -> str:
             return "HUMAN USER" if role == "user" else "AI PERSONA"
@@ -1772,213 +1565,3 @@ class Summarizer:
         return "\n\n".join(
             f"{_label(msg.role)}: {msg.content}" for msg in messages if not msg.hidden
         )
-
-    @staticmethod
-    def _manager_analytics_output_config(conv_id: str) -> dict:
-        category_enum = ["stress", "below_level", "repetition", "self_doubt", "other"]
-        severity_enum = ["low", "medium", "high"]
-        topic_schema = {
-            "type": "object",
-            "properties": {
-                "topic": {"type": "string", "minLength": 1},
-                "evidence_excerpt": {"type": "string", "minLength": 1},
-            },
-            "required": ["topic", "evidence_excerpt"],
-            "additionalProperties": False,
-        }
-        concern_schema = {
-            "type": "object",
-            "properties": {
-                "category": {"type": "string", "enum": category_enum},
-                "severity": {"type": "string", "enum": severity_enum},
-                "description": {"type": "string", "minLength": 1},
-                "evidence_excerpt": {"type": "string", "minLength": 1},
-            },
-            "required": ["category", "severity", "description", "evidence_excerpt"],
-            "additionalProperties": False,
-        }
-        flag_schema = {
-            "type": "object",
-            "properties": {
-                "conv_id": {"type": "string", "const": conv_id},
-                "category": {"type": "string", "enum": category_enum},
-                "severity": {"type": "string", "enum": severity_enum},
-                "description": {"type": "string", "minLength": 1},
-                "evidence_excerpt": {"type": "string", "minLength": 1},
-            },
-            "required": ["conv_id", "category", "severity", "description", "evidence_excerpt"],
-            "additionalProperties": False,
-        }
-        return {
-            "format": {
-                "type": "json_schema",
-                "schema": {
-                    "type": "object",
-                    "properties": {
-                        "exercise_outcome": {
-                            "type": "object",
-                            "properties": {
-                                "status": {
-                                    "type": "string",
-                                    "enum": [
-                                        "completed",
-                                        "abandoned",
-                                        "in_progress",
-                                        "not_applicable",
-                                        "insufficient_evidence",
-                                    ],
-                                },
-                                "rationale": {"type": "string"},
-                            },
-                            "required": ["status", "rationale"],
-                            "additionalProperties": False,
-                        },
-                        "effectiveness": {
-                            "type": "object",
-                            "properties": {
-                                "rating": {
-                                    "type": "string",
-                                    "enum": [
-                                        "effective",
-                                        "mixed",
-                                        "ineffective",
-                                        "insufficient_evidence",
-                                    ],
-                                },
-                                "rationale": {"type": "string"},
-                            },
-                            "required": ["rating", "rationale"],
-                            "additionalProperties": False,
-                        },
-                        "difficulty_topics": {
-                            "type": "array",
-                            "items": topic_schema,
-                        },
-                        "topic_progress": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "topic": {"type": "string", "minLength": 1},
-                                    "initial_state": {
-                                        "type": "string",
-                                        "enum": [
-                                            "struggling",
-                                            "partial",
-                                            "mastered",
-                                            "not_observed",
-                                            "insufficient_evidence",
-                                        ],
-                                    },
-                                    "end_state": {
-                                        "type": "string",
-                                        "enum": [
-                                            "struggling",
-                                            "partial",
-                                            "mastered",
-                                            "not_observed",
-                                            "insufficient_evidence",
-                                        ],
-                                    },
-                                    "improvement": {
-                                        "type": "string",
-                                        "enum": [
-                                            "worsened",
-                                            "none",
-                                            "some",
-                                            "mastered",
-                                            "insufficient_evidence",
-                                        ],
-                                    },
-                                    "evidence_excerpt": {"type": "string", "minLength": 1},
-                                },
-                                "required": [
-                                    "topic",
-                                    "initial_state",
-                                    "end_state",
-                                    "improvement",
-                                    "evidence_excerpt",
-                                ],
-                                "additionalProperties": False,
-                            },
-                        },
-                        "concerns": {
-                            "type": "array",
-                            "items": concern_schema,
-                        },
-                        "support_recommendations": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "topic": {"type": "string"},
-                                    "recommendation": {"type": "string", "minLength": 1},
-                                    "evidence_excerpt": {"type": "string", "minLength": 1},
-                                },
-                                "required": ["recommendation", "evidence_excerpt"],
-                                "additionalProperties": False,
-                            },
-                        },
-                        "engagement_signals": {
-                            "type": "object",
-                            "properties": {
-                                "level": {
-                                    "type": "string",
-                                    "enum": [
-                                        "high",
-                                        "mixed",
-                                        "low",
-                                        "disengaged",
-                                        "insufficient_evidence",
-                                    ],
-                                },
-                                "rationale": {"type": "string"},
-                            },
-                            "required": ["level", "rationale"],
-                            "additionalProperties": False,
-                        },
-                        "concern_flags": {
-                            "type": "array",
-                            "items": flag_schema,
-                        },
-                        "concern_events": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "event_type": {
-                                        "type": "string",
-                                        "enum": ["opened", "reinforced", "reduced"],
-                                    },
-                                    "category": {"type": "string", "enum": category_enum},
-                                    "topic": {"type": "string"},
-                                    "severity": {"type": "string", "enum": severity_enum},
-                                    "description": {"type": "string", "minLength": 1},
-                                    "evidence_excerpt": {"type": "string", "minLength": 1},
-                                },
-                                "required": [
-                                    "event_type",
-                                    "category",
-                                    "severity",
-                                    "description",
-                                    "evidence_excerpt",
-                                ],
-                                "additionalProperties": False,
-                            },
-                        },
-                    },
-                    "required": [
-                        "exercise_outcome",
-                        "effectiveness",
-                        "difficulty_topics",
-                        "topic_progress",
-                        "concerns",
-                        "support_recommendations",
-                        "engagement_signals",
-                        "concern_flags",
-                        "concern_events",
-                    ],
-                    "additionalProperties": False,
-                },
-            }
-        }

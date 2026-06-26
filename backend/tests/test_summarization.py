@@ -15,7 +15,6 @@ from mira.storage.base import Message
 from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.exercise_repository import ExerciseRepository
-from mira.storage.manager_analytics_repository import ManagerAnalyticsRepository
 from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 from mira.summarization.summarizer import Summarizer
 
@@ -690,60 +689,6 @@ async def test_popup_run_pipeline_without_parent_conv_id_does_not_crash(
     await summarizer.run_pipeline("mentor-orphan", "alice", "mentor", _MESSAGES)
 
     assert await EvidenceRepository(conn).list_events(conv_id="mentor-orphan") == []
-
-
-async def test_popup_run_pipeline_does_not_call_manager_analytics(
-    repo: ProfileRepository, conn
-) -> None:
-    await _seed_popup_child_session(
-        conn,
-        conv_id="mentor-no-manager",
-        parent_conv_id=None,
-    )
-    llm = MockLLM([_NO_EVIDENCE_RESPONSE])
-    summarizer = Summarizer(
-        llm=llm,
-        profile_repo=repo,
-        prompts_dir=PROMPTS_DIR,
-        manager_analytics_repo=ManagerAnalyticsRepository(conn),
-        evidence_repo=EvidenceRepository(conn),
-        exercise_repo=ExerciseRepository(conn),
-        course_repo=CourseRepository(conn),
-        audit_repo=PipelineAuditRepository(conn),
-    )
-
-    await summarizer.run_pipeline("mentor-no-manager", "alice", "mentor", _MESSAGES)
-
-    assert [call["kwargs"]["label"] for call in llm.calls] == [
-        "learning_evidence_extraction:mentor",
-    ]
-
-
-async def test_extract_manager_insights_emits_session_kind_label(
-    make_summarizer, conn
-) -> None:
-    """Manager analytics calls carry the session_kind as a compound label suffix."""
-    await _seed_evidence_exercise(conn)
-    valid_response = (
-        '{"exercise_outcome":{"status":"completed","rationale":"ok"},'
-        '"effectiveness":{"rating":"effective","rationale":"good"},'
-        '"difficulty_topics":[],"topic_progress":[],"concerns":[],'
-        '"support_recommendations":[],'
-        '"engagement_signals":{"level":"high","rationale":"engaged"},'
-        '"concern_flags":[],"concern_events":[]}'
-    )
-    summarizer, llm = make_summarizer([valid_response], full=True)
-
-    await summarizer.extract_manager_insights(
-        conv_id="conv-1",
-        session_kind="pair_coder",
-        persona_name="pair_coder",
-        exercise_id=None,
-        session_summary="summary",
-        messages=_MESSAGES,
-    )
-
-    assert llm.calls[0]["kwargs"]["label"] == "manager_analytics:pair_coder"
 
 
 async def test_run_pipeline_propagates_numeric_user_id_to_evidence_llm_call(

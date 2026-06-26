@@ -9,7 +9,6 @@ import re
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from ..manager.analytics_service import ManagerAnalyticsService
     from ..summarization.summarizer import Summarizer
     from ..exercise.file_service import ExerciseFileStore
 
@@ -130,7 +129,6 @@ class ChatService:
         config_repo: ConfigRepository | None = None,
         profile_repo: ProfileRepository | None = None,
         user_repo: Any | None = None,
-        manager_analytics_service: "ManagerAnalyticsService | None" = None,
         evidence_repo: EvidenceRepository | None = None,
         course_repo: CourseRepository | None = None,
         objective_extraction_service: ObjectiveExtractionService | None = None,
@@ -150,7 +148,6 @@ class ChatService:
         self._config_repo = config_repo
         self._profile_repo = profile_repo
         self._user_repo = user_repo
-        self._manager_analytics_service = manager_analytics_service
         self._evidence_repo = evidence_repo
         self._optout_repo = optout_repo
         self._course_repo = course_repo

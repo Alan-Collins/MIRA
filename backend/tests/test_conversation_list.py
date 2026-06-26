@@ -88,33 +88,6 @@ def _seed_session_with_messages(
     asyncio.get_event_loop().run_until_complete(_insert())
 
 
-def _seed_manager_assistant_session(
-    client: TestClient,
-    conv_id: str,
-    user_id: str = "admin",
-) -> None:
-    import asyncio
-    from mira.storage.sqlite import SqliteRepository
-
-    db_path = os.environ["MIRA_DB_PATH"]
-
-    _ensure_user(client, user_id)
-
-    async def _insert():
-        repo = SqliteRepository(db_path)
-        await repo.connect()
-        uid = await _uid(repo, user_id)
-        await repo.ensure_session(
-            conv_id,
-            kind="manager_assistant",
-            parent_conv_id=None,
-            user_id=uid,
-        )
-        await repo.close()
-
-    asyncio.get_event_loop().run_until_complete(_insert())
-
-
 # ---------------------------------------------------------------------------
 # GET /conversations
 # ---------------------------------------------------------------------------
@@ -264,17 +237,6 @@ def test_patch_conversation_not_found(client: TestClient):
     assert resp.status_code == 404
 
 
-def test_patch_manager_assistant_title_requires_manager(client: TestClient):
-    _seed_manager_assistant_session(client, "manager-assistant-locked", user_id="admin")
-    token = _user_token(client, "alice")
-    resp = client.patch(
-        "/conversations/manager-assistant-locked",
-        json={"title": "Should fail"},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 403
-
-
 # ---------------------------------------------------------------------------
 # Standalone mentor omits transcript in system prompt
 # ---------------------------------------------------------------------------
@@ -324,16 +286,6 @@ def test_delete_conversation_wrong_owner(client: TestClient):
     token = _other_token(client)  # bob
     resp = client.delete(
         "/conversations/mentor-standalone-del2",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 403
-
-
-def test_delete_manager_assistant_requires_manager(client: TestClient):
-    _seed_manager_assistant_session(client, "manager-assistant-del-locked", user_id="admin")
-    token = _user_token(client, "alice")
-    resp = client.delete(
-        "/conversations/manager-assistant-del-locked",
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 403

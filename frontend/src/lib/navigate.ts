@@ -17,7 +17,6 @@ export type AppRoute =
   | 'exercise-history'
   | 'testout'
   | 'help'
-  | 'instructor-assistant'
   | 'system-config'
   | 'reporting'
   | 'issue-reports';

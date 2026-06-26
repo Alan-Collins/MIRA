@@ -197,29 +197,14 @@ class UserRepository:
             for table in (
                 "messages",
                 "session_summaries",
-                "manager_session_insights",
-                "manager_concern_flags",
             ):
                 await self._conn.execute(
                     f"DELETE FROM {table} WHERE conv_id IN ({ph})",
                     conv_ids,
                 )
 
-        # manager_concern_events → manager_concerns → users(id)
-        await self._conn.execute(
-            """DELETE FROM manager_concern_events
-               WHERE concern_id IN (
-                   SELECT id FROM manager_concerns WHERE user_id = ?
-               )""",
-            (uid,),
-        )
-        await self._conn.execute(
-            "DELETE FROM manager_concerns WHERE user_id = ?", (uid,)
-        )
-
         # Direct user_id FK tables
         for table in (
-            "manager_student_profiles",
             "hidden_test_runs",
             "student_objective_states",
             "learning_evidence_events",

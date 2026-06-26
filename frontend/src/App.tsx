@@ -10,7 +10,6 @@ import { MentorStandaloneView } from './views/MentorStandaloneView';
 import { ObjectivesView } from './views/ObjectivesView';
 import { ExerciseHistoryView } from './views/ExerciseHistoryView';
 import { AssessorView } from './views/AssessorView';
-import { InstructorAssistantView } from './views/InstructorAssistantView';
 import { ExerciseConfigView } from './views/ExerciseConfigView';
 import { CourseConfigView } from './views/CourseConfigView';
 import { CoursePackagesView } from './views/CoursePackagesView';
@@ -141,7 +140,6 @@ export default function App() {
       const s = routeState as { section?: string } | undefined;
       return <HelpView section={s?.section} />;
     }
-    case 'instructor-assistant': return <InstructorAssistantView />;
     case 'system-config': return <SystemConfigView />;
     case 'issue-reports': return <IssueReportsView />;
     case 'reporting':

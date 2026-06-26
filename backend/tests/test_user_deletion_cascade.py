@@ -1,7 +1,7 @@
 """Verify that deleting a user removes all their data from every user-keyed table.
 
 The test seeds one row in every table that references users.id (directly or
-transitively through sessions/concerns), deletes the user via the HTTP route,
+transitively through sessions), deletes the user via the HTTP route,
 then asserts every table is empty for that user.  It also introspects
 sqlite_master to catch any future table that gains a user_id column without a
 corresponding cascade: if you add a column named user_id to a new table and
@@ -61,47 +61,6 @@ def _seed_all_user_tables(db_path: str, uid: int, username: str) -> None:
         " (conv_id, user_id, persona_name, session_id, summary_text, created_at)"
         " VALUES (?, ?, ?, ?, ?, ?)",
         (conv_id, uid, "student", "s1", "summary", now),
-    )
-
-    # manager_session_insights
-    con.execute(
-        "INSERT INTO manager_session_insights"
-        " (conv_id, user_id, session_kind, summary_text, exercise_outcome,"
-        "  effectiveness, difficulty_topics, concerns, engagement_signals, created_at, updated_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (conv_id, uid, "student", "sum", "none", "ok", "[]", "[]", "[]", now, now),
-    )
-
-    # manager_concern_flags
-    con.execute(
-        "INSERT INTO manager_concern_flags"
-        " (user_id, conv_id, category, severity, description, evidence_excerpt, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (uid, conv_id, "stress", "low", "desc", "excerpt", now),
-    )
-
-    # manager_concerns + manager_concern_events
-    con.execute(
-        "INSERT INTO manager_concerns"
-        " (user_id, category, status, severity, description,"
-        "  first_conv_id, latest_conv_id, created_at, updated_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (uid, "stress", "active", "low", "desc", conv_id, conv_id, now, now),
-    )
-    concern_id = con.execute("SELECT last_insert_rowid()").fetchone()[0]
-    con.execute(
-        "INSERT INTO manager_concern_events"
-        " (concern_id, event_type, severity, description, evidence_excerpt, conv_id, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (concern_id, "opened", "low", "desc", "excerpt", conv_id, now),
-    )
-
-    # manager_student_profiles
-    con.execute(
-        "INSERT INTO manager_student_profiles"
-        " (user_id, profile_json, narrative_summary, generated_from_insight_count, updated_at)"
-        " VALUES (?, ?, ?, ?, ?)",
-        (uid, "{}", "narrative", 1, now),
     )
 
     # hidden_test_runs (exercise_id 0 won't exist but FK is off)
@@ -308,55 +267,6 @@ def test_delete_user_removes_messages_via_sessions(client: TestClient):
     con.close()
     assert msg_count == 0, "messages were not deleted"
     assert sess_count == 0, "sessions were not deleted"
-
-
-def test_delete_user_removes_concern_events_via_concerns(client: TestClient):
-    """manager_concern_events (FK to manager_concerns) are deleted transitively."""
-    hdrs = manager_headers(client)
-    db_path = client._mira_db_path  # type: ignore[attr-defined]
-
-    client.post(
-        "/users",
-        json={"username": "concernvictim", "password": "securepass12345", "role": "user"},
-        headers=hdrs,
-    )
-    con = sqlite3.connect(db_path)
-    uid = con.execute(
-        "SELECT id FROM users WHERE username = 'concernvictim'"
-    ).fetchone()[0]
-    now = _now()
-    con.execute("PRAGMA foreign_keys = OFF")
-    conv_id = "office_hours:concernvictim-test"
-    con.execute(
-        "INSERT INTO sessions (conv_id, kind, user_id, created_at) VALUES (?, ?, ?, ?)",
-        (conv_id, "student", uid, now),
-    )
-    con.execute(
-        "INSERT INTO manager_concerns"
-        " (user_id, category, status, severity, description,"
-        "  first_conv_id, latest_conv_id, created_at, updated_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (uid, "stress", "active", "low", "desc", conv_id, conv_id, now, now),
-    )
-    concern_id = con.execute("SELECT last_insert_rowid()").fetchone()[0]
-    con.execute(
-        "INSERT INTO manager_concern_events"
-        " (concern_id, event_type, severity, description, evidence_excerpt, conv_id, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (concern_id, "opened", "low", "desc", "excerpt", conv_id, now),
-    )
-    con.commit()
-    con.close()
-
-    resp = client.delete("/users/concernvictim", headers=hdrs)
-    assert resp.status_code == 204
-
-    con = sqlite3.connect(db_path)
-    (event_count,) = con.execute(
-        "SELECT COUNT(*) FROM manager_concern_events WHERE concern_id = ?", (concern_id,)
-    ).fetchone()
-    con.close()
-    assert event_count == 0, "manager_concern_events were not deleted"
 
 
 def test_delete_user_removes_user_scoped_exercises(client: TestClient):

@@ -9,7 +9,6 @@ from mira.storage.config_repository import ConfigRepository
 from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.exercise_repository import ExerciseRepository
-from mira.storage.manager_analytics_repository import ManagerAnalyticsRepository
 from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 from mira.storage.profile_repository import ProfileRepository
 from mira.storage.sqlite import SqliteRepository
@@ -49,7 +48,6 @@ async def run(argv: list[str] | None = None, *, llm=None) -> int:
             llm=llm_client,
             profile_repo=ProfileRepository(repo._conn),
             prompts_dir=settings.prompts_dir,
-            manager_analytics_repo=ManagerAnalyticsRepository(repo._conn),
             evidence_repo=EvidenceRepository(repo._conn),
             exercise_repo=ExerciseRepository(repo._conn),
             course_repo=CourseRepository(repo._conn),

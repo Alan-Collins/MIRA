@@ -33,8 +33,8 @@ def test_parse_label_compound() -> None:
 
 def test_parse_label_only_splits_on_first_colon() -> None:
     """If a label ever contains multiple colons, the rest is treated as one sub_label."""
-    assert parse_label("manager_analytics:pair_coder:driver") == (
-        "manager_analytics",
+    assert parse_label("learning_evidence_extraction:pair_coder:driver") == (
+        "learning_evidence_extraction",
         "pair_coder:driver",
     )
 
@@ -56,10 +56,7 @@ def test_parse_label_empty_string() -> None:
         ("broken_code", "live_conversation"),
         ("mentor", "live_conversation"),
         ("mentor_standalone", "live_conversation"),
-        ("manager_assistant", "manager_activities"),
         ("learning_evidence_extraction", "post_session_pipeline"),
-        ("manager_analytics", "manager_activities"),
-        ("manager_profile", "manager_activities"),
         ("course_objective_extraction", "manager_activities"),
         ("course_material_indexing", "course_setup"),
         ("auto_title", "utility"),

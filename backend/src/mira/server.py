@@ -43,7 +43,6 @@ from .storage.calibration_repository import CalibrationLabelRepository
 from .manager.banner_routes import router as banner_router
 from .manager.config_routes import router as manager_config_router
 from .manager.issue_routes import router as manager_issue_router
-from .manager.profile_service import ManagerProfileService
 from .manager.stats_routes import router as manager_stats_router
 from .manager.user_routes import router as manager_user_router
 from .learning.routes import router as learning_router
@@ -58,7 +57,6 @@ from .storage.exercise_repository import ExerciseRepository
 from .storage.exercise_file_repository import ExerciseFileRepository
 from .exercise.file_service import ExerciseFileStore
 from .storage.evidence_repository import EvidenceRepository
-from .storage.manager_analytics_repository import ManagerAnalyticsRepository
 from .storage.optout_repository import StudentObjectiveOptoutRepository
 from .storage.issue_report_repository import IssueReportRepository
 from .storage.pipeline_audit_repository import PipelineAuditRepository
@@ -99,7 +97,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     course_repo = CourseRepository(repo._conn)
     config_repo = ConfigRepository(repo._conn)
     profile_repo = ProfileRepository(repo._conn)
-    manager_analytics_repo = ManagerAnalyticsRepository(repo._conn)
     calibration_repo = CalibrationLabelRepository(repo._conn)
     issue_report_repo = IssueReportRepository(repo._conn)
     shared_exercise_repo = SharedExerciseRepository(repo._conn)
@@ -115,12 +112,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         model=settings.model,
         config_repo=config_repo,
         usage_repo=usage_repo,
-    )
-    manager_profile_service = ManagerProfileService(
-        llm=llm,
-        manager_analytics_repo=manager_analytics_repo,
-        prompt_loader=PromptLoader(settings.prompts_dir),
-        user_repo=user_repo,
     )
     objective_extraction_service = ObjectiveExtractionService(
         llm=llm,
@@ -142,8 +133,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         llm=llm,
         profile_repo=profile_repo,
         prompts_dir=settings.prompts_dir,
-        manager_analytics_repo=manager_analytics_repo,
-        manager_profile_service=manager_profile_service,
         evidence_repo=evidence_repo,
         exercise_repo=exercise_repo,
         course_repo=course_repo,
@@ -179,7 +168,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     conn_manager = ConnectionManager()
     manager_analytics_service = ManagerAnalyticsService(
         repo=repo,
-        manager_analytics_repo=manager_analytics_repo,
         profile_repo=profile_repo,
         runner=runner,
         evidence_repo=evidence_repo,
@@ -207,7 +195,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config_repo=config_repo,
         profile_repo=profile_repo,
         user_repo=user_repo,
-        manager_analytics_service=manager_analytics_service,
         evidence_repo=evidence_repo,
         optout_repo=optout_repo,
         course_repo=course_repo,
@@ -231,13 +218,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.config_repo = config_repo
     app.state.conv_repo = repo
     app.state.profile_repo = profile_repo
-    app.state.manager_analytics_repo = manager_analytics_repo
     app.state.issue_report_repo = issue_report_repo
     app.state.shared_exercise_repo = shared_exercise_repo
     app.state.pipeline_audit_repo = pipeline_audit_repo
     app.state.manager_analytics_service = manager_analytics_service
     app.state.calibration_service = calibration_service
-    app.state.manager_profile_service = manager_profile_service
     app.state.objective_extraction_service = objective_extraction_service
     app.state.material_indexing_service = material_indexing_service
     app.state.learning_state_service = learning_state_service

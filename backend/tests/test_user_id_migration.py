@@ -72,33 +72,6 @@ CREATE TABLE learning_evidence_events (
     created_at TEXT NOT NULL
 );
 
-CREATE TABLE manager_concerns (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id TEXT NOT NULL,
-    category TEXT NOT NULL,
-    topic TEXT,
-    status TEXT NOT NULL,
-    severity TEXT NOT NULL,
-    description TEXT NOT NULL,
-    first_conv_id TEXT NOT NULL,
-    latest_conv_id TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE manager_concern_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    concern_id INTEGER NOT NULL,
-    event_type TEXT NOT NULL,
-    severity TEXT NOT NULL,
-    description TEXT NOT NULL,
-    evidence_excerpt TEXT NOT NULL,
-    conv_id TEXT NOT NULL,
-    exercise_id INTEGER,
-    created_at TEXT NOT NULL,
-    FOREIGN KEY (concern_id) REFERENCES manager_concerns(id)
-);
-
 CREATE TABLE exercises (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL,
@@ -144,28 +117,6 @@ async def _seed_old_db(path) -> None:
             " (event_uid, user_id, status, evidence_kind, evidence_excerpt,"
             "  interpretation, confidence, created_at)"
             " VALUES ('ev1', 'alice', 'mastered', 'direct', 'x', 'y', 'high', ?)",
-            (now,),
-        )
-        # manager_concerns: alice (resolvable) + ghost (orphan, NOT NULL -> dropped),
-        # with a concern_event hanging off the ghost concern to exercise cascade cleanup.
-        await conn.execute(
-            "INSERT INTO manager_concerns"
-            " (id, user_id, category, status, severity, description, first_conv_id,"
-            "  latest_conv_id, created_at, updated_at)"
-            " VALUES (10, 'alice', 'stress', 'active', 'low', 'd', 'conv_a', 'conv_a', ?, ?)",
-            (now, now),
-        )
-        await conn.execute(
-            "INSERT INTO manager_concerns"
-            " (id, user_id, category, status, severity, description, first_conv_id,"
-            "  latest_conv_id, created_at, updated_at)"
-            " VALUES (11, 'ghost', 'stress', 'active', 'low', 'd', 'conv_ghost', 'conv_ghost', ?, ?)",
-            (now, now),
-        )
-        await conn.execute(
-            "INSERT INTO manager_concern_events"
-            " (concern_id, event_type, severity, description, evidence_excerpt, conv_id, created_at)"
-            " VALUES (11, 'opened', 'low', 'd', 'x', 'conv_ghost', ?)",
             (now,),
         )
         await conn.execute(
@@ -217,12 +168,6 @@ async def test_connect_rewires_user_ids_to_int_and_keeps_fk_valid(tmp_path):
 
         async with conn.execute("SELECT user_id FROM learning_evidence_events") as cur:
             assert [r[0] for r in await cur.fetchall()] == [1]
-
-        # manager_concerns: alice kept, ghost dropped; orphaned concern_event cleaned up.
-        async with conn.execute("SELECT id, user_id FROM manager_concerns ORDER BY id") as cur:
-            assert await cur.fetchall() == [(10, 1)]
-        async with conn.execute("SELECT COUNT(*) FROM manager_concern_events") as cur:
-            assert (await cur.fetchone())[0] == 0
 
         async with conn.execute(
             "SELECT created_by_user_id, target_user_id FROM exercises"

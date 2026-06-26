@@ -10,7 +10,6 @@ from .conftest import seed_users
 from mira.manager.analytics_service import ManagerAnalyticsService
 from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository
-from mira.storage.manager_analytics_repository import ManagerAnalyticsRepository
 from mira.storage.profile_repository import ProfileRepository
 from mira.storage.sqlite import SqliteRepository
 
@@ -50,7 +49,6 @@ def service(
 ) -> ManagerAnalyticsService:
     return ManagerAnalyticsService(
         repo=sqlite_repo,
-        manager_analytics_repo=ManagerAnalyticsRepository(sqlite_repo._conn),
         profile_repo=ProfileRepository(sqlite_repo._conn),
         evidence_repo=evidence_repo,
         course_repo=course_repo,

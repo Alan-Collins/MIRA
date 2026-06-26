@@ -1,4 +1,4 @@
-"""Manager analytics endpoints."""
+"""Manager analytics endpoints (evidence-derived, post manager-pipeline removal)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from .conftest import app_uid
 from mira.execution.types import RunResult
 from mira.storage.evidence_repository import EvidenceRepository
-from mira.storage.manager_analytics_repository import ManagerConcernEventInput, ManagerConcernFlagInput
 from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 
 
@@ -98,11 +97,13 @@ def test_extraction_debug_endpoint_returns_audit_and_events(client: TestClient) 
     assert payload["rendered_markdown_debug_summary"].startswith("# Learning Evidence")
 
 
-def _seed_manager_analytics_fixture(client: TestClient) -> dict[str, int]:
+def _seed_evidence_fixture(client: TestClient) -> dict[str, int]:
+    """A lightweight evidence fixture: sessions + transcript messages + a code
+    snapshot. No manager-insight pipeline rows — the analytics surface is now
+    derived from sessions, messages, and learning-evidence events only."""
     repo = client.app.state.repo
     user_repo = client.app.state.user_repo
     exercise_repo = client.app.state.exercise_repo
-    manager_repo = client.app.state.manager_analytics_repo
 
     async def _setup() -> dict[str, int]:
         alice = await user_repo.create_user("alice", "securepass12345", "user")
@@ -136,173 +137,6 @@ def _seed_manager_analytics_fixture(client: TestClient) -> dict[str, int]:
         await repo.ensure_session("student-abandon-1", kind="student", user_id=str(bob.id))
         await repo.set_session_exercise("student-abandon-1", recursion.id)
         await repo.append_message("student-abandon-1", "user", "I am giving up on recursion.")
-
-        await repo.ensure_session("student-insufficient-1", kind="student", user_id=str(alice.id))
-        await repo.set_session_exercise("student-insufficient-1", recursion.id)
-        await repo.append_message("student-insufficient-1", "user", "We only started.")
-
-        await repo.ensure_session("mentor-repeat-1", kind="mentor_standalone", user_id=str(alice.id))
-        await repo.append_message("mentor-repeat-1", "user", "Can we review loops again?")
-
-        await repo.ensure_session("mentor-repeat-2", kind="mentor_standalone", user_id=str(alice.id))
-        await repo.append_message("mentor-repeat-2", "user", "I still need another loops review.")
-
-        await repo.ensure_session("mentor-repeat-3", kind="mentor_standalone", user_id=str(alice.id))
-        await repo.append_message("mentor-repeat-3", "user", "One more pass on loops please.")
-
-        await manager_repo.upsert_session_insight(
-            conv_id="student-complete-1",
-            user_id=str(alice.id),
-            session_kind="student",
-            exercise_id=loops.id,
-            summary_text="Completed the loops drill, but the student still sounded unsure about loop tracing.",
-            exercise_outcome={
-                "status": "completed",
-                "rationale": "The student reached the expected result.",
-            },
-            effectiveness={
-                "rating": "mixed",
-                "rationale": "The exercise ended in completion, but confusion remained.",
-            },
-            difficulty_topics=[
-                {
-                    "topic": "loops",
-                    "evidence_excerpt": "loops still confuse me",
-                }
-            ],
-            concerns=[
-                {
-                    "category": "self_doubt",
-                    "severity": "medium",
-                    "description": "The student completed the work but still doubted their understanding.",
-                    "evidence_excerpt": "loops still confuse me",
-                }
-            ],
-            engagement_signals={"level": "mixed", "rationale": "Completed with hesitation."},
-        )
-        await manager_repo.replace_concern_flags(
-            "student-complete-1",
-            [],
-        )
-
-        await manager_repo.upsert_session_insight(
-            conv_id="student-abandon-1",
-            user_id=str(bob.id),
-            session_kind="student",
-            exercise_id=recursion.id,
-            summary_text="The student abandoned the recursion exercise after repeated confusion.",
-            exercise_outcome={
-                "status": "abandoned",
-                "rationale": "The student explicitly stopped working on the exercise.",
-            },
-            effectiveness={
-                "rating": "ineffective",
-                "rationale": "The exercise did not move the student forward.",
-            },
-            difficulty_topics=[
-                {
-                    "topic": "recursion",
-                    "evidence_excerpt": "I am giving up on recursion.",
-                }
-            ],
-            concerns=[
-                {
-                    "category": "stress",
-                    "severity": "high",
-                    "description": "The student sounded overwhelmed by recursion.",
-                    "evidence_excerpt": "I am giving up on recursion.",
-                }
-            ],
-            engagement_signals={"level": "low", "rationale": "The student disengaged."},
-        )
-        await manager_repo.replace_concern_flags(
-            "student-abandon-1",
-            [
-                ManagerConcernFlagInput(
-                    user_id=str(bob.id),
-                    conv_id="student-abandon-1",
-                    exercise_id=recursion.id,
-                    category="stress",
-                    severity="high",
-                    description="The student sounded overwhelmed by recursion.",
-                    evidence_excerpt="I am giving up on recursion.",
-                )
-            ],
-        )
-        await manager_repo.apply_concern_events(
-            user_id=str(bob.id),
-            conv_id="student-abandon-1",
-            exercise_id=recursion.id,
-            events=[
-                ManagerConcernEventInput(
-                    event_type="opened",
-                    category="stress",
-                    severity="high",
-                    description="The student sounded overwhelmed by recursion.",
-                    evidence_excerpt="I am giving up on recursion.",
-                    topic="recursion",
-                )
-            ],
-        )
-
-        await manager_repo.upsert_session_insight(
-            conv_id="student-insufficient-1",
-            user_id=str(alice.id),
-            session_kind="student",
-            exercise_id=recursion.id,
-            summary_text="There was not enough work completed to judge the recursion exercise yet.",
-            exercise_outcome={
-                "status": "insufficient_evidence",
-                "rationale": "The session ended before enough work was attempted.",
-            },
-            effectiveness={
-                "rating": "insufficient_evidence",
-                "rationale": "Not enough interaction to evaluate effectiveness.",
-            },
-            difficulty_topics=[],
-            concerns=[],
-            engagement_signals={"level": "unknown", "rationale": "Too little evidence."},
-        )
-        await manager_repo.replace_concern_flags("student-insufficient-1", [])
-
-        for conv_id, summary_text in [
-            (
-                "mentor-repeat-1",
-                "The student returned to mentor support for loops review.",
-            ),
-            (
-                "mentor-repeat-2",
-                "The student needed another loops review session.",
-            ),
-            (
-                "mentor-repeat-3",
-                "The student requested one more loops walkthrough.",
-            ),
-        ]:
-            await manager_repo.upsert_session_insight(
-                conv_id=conv_id,
-                user_id=str(alice.id),
-                session_kind="mentor_standalone",
-                exercise_id=None,
-                summary_text=summary_text,
-                exercise_outcome={
-                    "status": "not_applicable",
-                    "rationale": "Standalone mentor support session.",
-                },
-                effectiveness={
-                    "rating": "mixed",
-                    "rationale": "The student still needed repeated mentor help.",
-                },
-                difficulty_topics=[
-                    {
-                        "topic": "loops",
-                        "evidence_excerpt": "review loops again",
-                    }
-                ],
-                concerns=[],
-                engagement_signals={"level": "high", "rationale": "The student kept asking for help."},
-            )
-            await manager_repo.replace_concern_flags(conv_id, [])
 
         return {
             "alice_id": alice.id,
@@ -346,148 +180,74 @@ def test_mastery_grid_returns_modules_shape(client: TestClient):
     assert resp.json() == {"modules": []}
 
 
-def test_overview_returns_aggregate_signals_from_persisted_analytics(client: TestClient):
+def test_overview_totals_count_distinct_sessions_students_exercises(client: TestClient):
+    """Totals are recomputed from evidence events, not manager insights."""
     token = _manager_token(client)
-    ids = _seed_manager_analytics_fixture(client)
+    ids = _seed_evidence_fixture(client)
+    evidence_repo = client.app.state.evidence_repo
 
-    resp = client.get("/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"})
-    assert resp.status_code == 200
-    data = resp.json()
+    async def _setup() -> None:
+        await evidence_repo.append_event(
+            event_uid="ev-alice-loops",
+            user_id=str(ids["alice_id"]),
+            course_run_id=None,
+            objective_id=None,
+            exercise_id=ids["loops_id"],
+            conv_id="student-complete-1",
+            session_id="alice-session-1",
+            status="partial",
+            evidence_kind="student_explanation",
+            evidence_excerpt="I used a loop.",
+            interpretation="Partial loop reasoning.",
+            confidence="medium",
+            source_json={},
+        )
+        await evidence_repo.append_event(
+            event_uid="ev-bob-recursion",
+            user_id=str(ids["bob_id"]),
+            course_run_id=None,
+            objective_id=None,
+            exercise_id=ids["recursion_id"],
+            conv_id="student-abandon-1",
+            session_id="bob-session-1",
+            status="struggling",
+            evidence_kind="student_statement",
+            evidence_excerpt="I gave up.",
+            interpretation="Disengaged.",
+            confidence="medium",
+            source_json={},
+        )
 
-    assert data["totals"]["session_count"] == 6
+    asyncio.run(_setup())
+
+    data = client.get(
+        "/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"}
+    ).json()
+    assert data["totals"]["session_count"] == 2
     assert data["totals"]["student_count"] == 2
     assert data["totals"]["exercise_count"] == 2
-    assert data["totals"]["concern_count"] == 1
-
-    loops_topic = next(item for item in data["most_missed_topics"] if item["topic"] == "loops")
-    assert loops_topic["session_count"] == 4
-    assert loops_topic["user_count"] == 1
-    assert loops_topic["evidence_link"].startswith("mira://evidence?conv_id=student-complete-1")
-    assert "tab=summary" in loops_topic["evidence_link"]
-
-    repeat_user = data["high_repeat_mentor_users"][0]
-    assert repeat_user["user_id"] == "alice"
-    assert repeat_user["mentor_session_count"] == 3
-    assert repeat_user["evidence_link"].startswith("mira://evidence?conv_id=mentor-repeat-3")
-
-    abandonment = data["high_abandonment_exercises"][0]
-    assert abandonment["exercise_id"] == ids["recursion_id"]
-    assert abandonment["abandoned_count"] == 1
-    assert abandonment["insufficient_evidence_count"] == 1
-
-    confusion = data["completed_followed_by_persistent_confusion"][0]
-    assert confusion["user_id"] == "alice"
-    assert confusion["exercise_id"] == ids["loops_id"]
-    assert confusion["topics"] == ["loops"]
-    assert confusion["summary_link"] == (
-        f"mira://evidence?conv_id=student-complete-1&user_id={ids['alice_id']}&tab=summary"
-    )
-    assert "profile_link" not in confusion
+    # Insight-derived keys are gone.
+    assert "most_missed_topics" not in data
+    assert "high_repeat_mentor_users" not in data
+    assert "exercise_effectiveness" not in data
+    assert "active_concerns_by_category" not in data
 
 
-def test_review_concern_hides_from_inbox_and_404s_when_missing(client: TestClient):
+def test_concerns_route_is_removed(client: TestClient):
     token = _manager_token(client)
-    headers = {"Authorization": f"Bearer {token}"}
-    _seed_manager_analytics_fixture(client)
-
-    concern_id = client.get("/manager/analytics/concerns", headers=headers).json()["items"][0]["id"]
-
-    # Review it -> disappears from the manager inbox.
-    review = client.patch(f"/manager/analytics/concerns/{concern_id}/review", headers=headers)
-    assert review.status_code == 200
-    assert client.get("/manager/analytics/concerns", headers=headers).json()["items"] == []
-
-    # Reviewing a non-existent concern 404s.
-    assert client.patch("/manager/analytics/concerns/999999/review", headers=headers).status_code == 404
-
-
-def test_review_concern_requires_manager(client: TestClient):
-    user_token = _user_token(client)
-    resp = client.patch(
-        "/manager/analytics/concerns/1/review",
-        headers={"Authorization": f"Bearer {user_token}"},
-    )
-    assert resp.status_code == 403
-
-
-def test_concerns_returns_flagged_items_with_evidence_links(client: TestClient):
-    token = _manager_token(client)
-    ids = _seed_manager_analytics_fixture(client)
-
     resp = client.get("/manager/analytics/concerns", headers={"Authorization": f"Bearer {token}"})
-    assert resp.status_code == 200
-    data = resp.json()
-
-    assert len(data["items"]) == 1
-    item = data["items"][0]
-    assert item["user_id"] == "bob"
-    assert item["exercise_id"] == ids["recursion_id"]
-    assert item["category"] == "stress"
-    assert item["severity"] == "high"
-    assert item["evidence_link"] == (
-        f"mira://evidence?conv_id=student-abandon-1&user_id={ids['bob_id']}&tab=transcript"
-    )
+    assert resp.status_code == 404
 
 
-def test_exercise_detail_distinguishes_completed_abandoned_and_insufficient(client: TestClient):
+def test_student_detail_route_is_removed(client: TestClient):
     token = _manager_token(client)
-    ids = _seed_manager_analytics_fixture(client)
-
-    resp = client.get(
-        f"/manager/analytics/exercises/{ids['recursion_id']}",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-
-    assert data["exercise_id"] == ids["recursion_id"]
-    assert data["outcome_counts"]["completed"] == 0
-    assert data["outcome_counts"]["abandoned"] == 1
-    assert data["outcome_counts"]["insufficient_evidence"] == 1
-    assert data["outcome_counts"]["in_progress"] == 0
-
-    assert data["most_missed_topics"][0]["topic"] == "recursion"
-    student_map = {item["user_id"]: item for item in data["students"]}
-    assert student_map["bob"]["latest_status"] == "abandoned"
-    assert student_map["bob"]["evidence_link"] == (
-        f"mira://evidence?conv_id=student-abandon-1&user_id={ids['bob_id']}&tab=summary"
-    )
-    assert student_map["alice"]["latest_status"] == "insufficient_evidence"
+    resp = client.get("/manager/analytics/students/1", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 404
 
 
-def test_student_detail_uses_persisted_structured_analytics(client: TestClient):
+def test_evidence_returns_transcript_and_code_without_ws_access(client: TestClient):
     token = _manager_token(client)
-    ids = _seed_manager_analytics_fixture(client)
-
-    resp = client.get(
-        f"/manager/analytics/students/{ids['alice_id']}",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-
-    assert data["user_id"] == "alice"
-    username_resp = client.get(
-        "/manager/analytics/students/alice",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert username_resp.status_code == 200
-    assert username_resp.json()["user_id"] == data["user_id"]
-    assert "profile_text" not in data
-    assert data["high_repeat_mentor"] is True
-    assert data["mentor_session_count"] == 3
-    assert data["most_missed_topics"][0]["topic"] == "loops"
-    assert data["completed_followed_by_persistent_confusion"][0]["exercise_id"] == ids["loops_id"]
-
-    exercise_map = {item["exercise_id"]: item for item in data["exercises"]}
-    assert exercise_map[ids["loops_id"]]["latest_status"] == "completed"
-    assert exercise_map[ids["loops_id"]]["persistent_confusion"] is True
-    assert exercise_map[ids["recursion_id"]]["latest_status"] == "insufficient_evidence"
-
-
-def test_evidence_returns_transcript_and_summary_without_ws_access(client: TestClient):
-    token = _manager_token(client)
-    ids = _seed_manager_analytics_fixture(client)
+    ids = _seed_evidence_fixture(client)
 
     resp = client.get(
         "/manager/analytics/evidence/student-complete-1",
@@ -499,8 +259,9 @@ def test_evidence_returns_transcript_and_summary_without_ws_access(client: TestC
     assert data["conv_id"] == "student-complete-1"
     assert data["user_id"] == "alice"
     assert data["session_kind"] == "student"
-    assert data["summary_text"].startswith("Completed the loops drill")
-    assert "profile_text" not in data
+    # No manager-insight summary; raw evidence path returns None.
+    assert data["summary_text"] is None
+    assert data["highlight_candidates"] == []
     assert [message["role"] for message in data["transcript_messages"]] == ["user", "assistant"]
     assert data["transcript_messages"][1]["content"] == "You reached the expected output."
     assert data["code_history"] == [
@@ -511,7 +272,6 @@ def test_evidence_returns_transcript_and_summary_without_ws_access(client: TestC
             "args": "--demo",
         }
     ]
-    assert "loops still confuse me" in data["highlight_candidates"]
     assert data["exercise"] == {"id": ids["loops_id"], "title": "Loops Drill"}
     assert data["links"] == {
         "transcript": f"mira://evidence?conv_id=student-complete-1&user_id={ids['alice_id']}&tab=transcript",
@@ -525,7 +285,6 @@ def _seed_broken_code_evidence(client: TestClient) -> int:
     repo = client.app.state.repo
     user_repo = client.app.state.user_repo
     exercise_repo = client.app.state.exercise_repo
-    manager_repo = client.app.state.manager_analytics_repo
 
     async def _setup() -> int:
         carol = await user_repo.create_user("carol", "securepass12345", "user")
@@ -544,18 +303,6 @@ def _seed_broken_code_evidence(client: TestClient) -> int:
             "broken-evidence-1",
             "user",
             "[CODE CHANGE]\nfixed it\n\n```python\ndef sum_to(n):\n    return sum(range(n + 1))\n```",
-        )
-        await manager_repo.upsert_session_insight(
-            conv_id="broken-evidence-1",
-            user_id=str(carol.id),
-            session_kind="broken_code",
-            exercise_id=exercise.id,
-            summary_text="The student found and fixed the off-by-one bug.",
-            exercise_outcome={"status": "completed", "rationale": "Bug fixed."},
-            effectiveness={"rating": "effective", "rationale": "Student diagnosed it."},
-            difficulty_topics=[],
-            concerns=[],
-            engagement_signals={"level": "high", "rationale": "Engaged."},
         )
         return exercise.id
 
@@ -603,7 +350,7 @@ def test_evidence_run_code_runs_prepended_starter_for_broken_code(client: TestCl
 
 def test_evidence_returns_learning_events_with_assistance_context(client: TestClient):
     token = _manager_token(client)
-    ids = _seed_manager_analytics_fixture(client)
+    ids = _seed_evidence_fixture(client)
     evidence_repo = client.app.state.evidence_repo
 
     async def _setup() -> None:
@@ -652,109 +399,9 @@ def test_evidence_returns_learning_events_with_assistance_context(client: TestCl
     assert events[1]["assistance_context"] == "mentor_popup"
 
 
-def test_exercise_effectiveness_includes_popup_session_count(client: TestClient):
-    token = _manager_token(client)
-    ids = _seed_manager_analytics_fixture(client)
-    repo = client.app.state.repo
-
-    async def _setup() -> None:
-        await repo.ensure_session(
-            "mentor-popup-bob",
-            kind="mentor",
-            parent_conv_id="student-abandon-1",
-            user_id=str(ids["bob_id"]),
-        )
-
-    asyncio.run(_setup())
-
-    resp = client.get("/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"})
-
-    assert resp.status_code == 200
-    rows = {item["exercise_id"]: item for item in resp.json()["exercise_effectiveness"]}
-    assert rows[ids["recursion_id"]]["popup_session_count"] == 1
-
-    detail = client.get(
-        f"/manager/analytics/exercises/{ids['recursion_id']}",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert detail.status_code == 200
-    assert detail.json()["popup_session_count"] == 1
-
-
-def test_exercise_effectiveness_counts_distinct_popup_users(client: TestClient):
-    token = _manager_token(client)
-    ids = _seed_manager_analytics_fixture(client)
-    repo = client.app.state.repo
-
-    async def _setup() -> None:
-        await repo.ensure_session(
-            "mentor-popup-bob",
-            kind="mentor",
-            parent_conv_id="student-abandon-1",
-            user_id=str(ids["bob_id"]),
-        )
-        await repo.ensure_session(
-            "mentor-popup-alice",
-            kind="mentor",
-            parent_conv_id="student-insufficient-1",
-            user_id=str(ids["alice_id"]),
-        )
-
-    asyncio.run(_setup())
-
-    resp = client.get("/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"})
-
-    assert resp.status_code == 200
-    rows = {item["exercise_id"]: item for item in resp.json()["exercise_effectiveness"]}
-    assert rows[ids["recursion_id"]]["popup_user_count"] == 2
-
-
-def test_overview_module_filter_scopes_exercise_effectiveness(client: TestClient):
-    """?module_id=N restricts the overview to insights for exercises in that module."""
-    token = _manager_token(client)
-    repo = client.app.state.repo
-    user_repo = client.app.state.user_repo
-    exercise_repo = client.app.state.exercise_repo
-    manager_repo = client.app.state.manager_analytics_repo
-
-    async def _setup() -> dict[str, int]:
-        alice = await user_repo.create_user("alice", "securepass12345", "user")
-        ex_a = await exercise_repo.create(kind="python", title="Module A drill", topics="a", module_id=10)
-        ex_b = await exercise_repo.create(kind="python", title="Module B drill", topics="b", module_id=20)
-        for conv, ex in (("conv-a", ex_a), ("conv-b", ex_b)):
-            await repo.ensure_session(conv, kind="student", user_id=str(alice.id))
-            await repo.set_session_exercise(conv, ex.id)
-            await manager_repo.upsert_session_insight(
-                conv_id=conv,
-                user_id=str(alice.id),
-                session_kind="student",
-                exercise_id=ex.id,
-                summary_text="x",
-                exercise_outcome={"status": "completed"},
-                effectiveness={"rating": "effective"},
-                difficulty_topics=[],
-                concerns=[],
-                engagement_signals={},
-            )
-        return {"a": ex_a.id, "b": ex_b.id}
-
-    ids = asyncio.run(_setup())
-
-    all_resp = client.get("/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"})
-    all_ids = {row["exercise_id"] for row in all_resp.json()["exercise_effectiveness"]}
-    assert {ids["a"], ids["b"]} <= all_ids
-
-    filtered = client.get(
-        "/manager/analytics/overview?module_id=10",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    filtered_ids = {row["exercise_id"] for row in filtered.json()["exercise_effectiveness"]}
-    assert filtered_ids == {ids["a"]}
-
-
 def test_evidence_run_code_requires_manager(client: TestClient):
     user_token = _user_token(client)
-    _seed_manager_analytics_fixture(client)
+    _seed_evidence_fixture(client)
 
     resp = client.post(
         "/manager/analytics/evidence/student-complete-1/run-code",
@@ -767,7 +414,7 @@ def test_evidence_run_code_requires_manager(client: TestClient):
 
 def test_evidence_run_code_uses_stored_snapshot_and_args(client: TestClient):
     token = _manager_token(client)
-    _seed_manager_analytics_fixture(client)
+    _seed_evidence_fixture(client)
     runner = FakeRunner()
     client.app.state.manager_analytics_service._runner = runner
 
@@ -790,7 +437,7 @@ def test_evidence_run_code_uses_stored_snapshot_and_args(client: TestClient):
 
 def test_evidence_run_code_rejects_invalid_snapshot_index(client: TestClient):
     token = _manager_token(client)
-    _seed_manager_analytics_fixture(client)
+    _seed_evidence_fixture(client)
     client.app.state.manager_analytics_service._runner = FakeRunner()
 
     resp = client.post(
@@ -865,12 +512,14 @@ def test_hidden_test_runs_endpoint_returns_debug_artifacts(client: TestClient):
 
 
 def _seed_structured_objective_fixture(client: TestClient) -> dict[str, int]:
+    """Seed an objective + criteria + evidence events. Exercise completion is now
+    derived from the student pipeline's own ``exercise_outcome`` recorded on each
+    evidence event's source_json (not a separate manager-insight row)."""
     repo = client.app.state.repo
     user_repo = client.app.state.user_repo
     course_repo = client.app.state.course_repo
     exercise_repo = client.app.state.exercise_repo
     evidence_repo = client.app.state.evidence_repo
-    manager_repo = client.app.state.manager_analytics_repo
     state_service = client.app.state.learning_state_service
 
     async def _setup() -> dict[str, int]:
@@ -929,31 +578,6 @@ def _seed_structured_objective_fixture(client: TestClient) -> dict[str, int]:
         await repo.ensure_session("pair-structured-b1", kind="pair_coder", user_id=str(bob.id))
         await repo.set_session_exercise("pair-structured-b1", exercise.id)
 
-        await manager_repo.upsert_session_insight(
-            conv_id="pair-structured-a1",
-            user_id=str(alice.id),
-            session_kind="pair_coder",
-            exercise_id=exercise.id,
-            summary_text="Completed functionally but with a misconception.",
-            exercise_outcome={"status": "completed"},
-            effectiveness={"rating": "mixed"},
-            difficulty_topics=[{"topic": "Tuples are immutable"}],
-            concerns=[],
-            engagement_signals={},
-        )
-        await manager_repo.upsert_session_insight(
-            conv_id="pair-structured-b1",
-            user_id=str(bob.id),
-            session_kind="pair_coder",
-            exercise_id=exercise.id,
-            summary_text="Completed with mastery evidence.",
-            exercise_outcome={"status": "completed"},
-            effectiveness={"rating": "effective"},
-            difficulty_topics=[{"topic": "tuple mutation"}],
-            concerns=[],
-            engagement_signals={},
-        )
-
         await evidence_repo.create_hidden_test_run(
             run_uid="htr-pass-a1",
             conv_id="pair-structured-a1",
@@ -964,6 +588,8 @@ def _seed_structured_objective_fixture(client: TestClient) -> dict[str, int]:
             exit_code=0,
             status="passed",
         )
+        # alice completed the exercise (outcome on her first event) but regressed
+        # to a misconception -> completed_without_mastery.
         await evidence_repo.append_event(
             event_uid="ev-alice-mastered",
             user_id=str(alice.id),
@@ -977,7 +603,7 @@ def _seed_structured_objective_fixture(client: TestClient) -> dict[str, int]:
             evidence_excerpt="A tuple cannot be changed in place.",
             interpretation="Student correctly explained immutability.",
             confidence="high",
-            source_json={"message_index": 2},
+            source_json={"message_index": 2, "exercise_outcome": {"status": "completed"}},
         )
         await evidence_repo.append_event(
             event_uid="ev-alice-regressed",
@@ -994,6 +620,7 @@ def _seed_structured_objective_fixture(client: TestClient) -> dict[str, int]:
             confidence="high",
             source_json={"message_index": 4, "assistance_context": "mentor_popup"},
         )
+        # bob completed and mastered.
         await evidence_repo.append_event(
             event_uid="ev-bob-mastered",
             user_id=str(bob.id),
@@ -1007,7 +634,7 @@ def _seed_structured_objective_fixture(client: TestClient) -> dict[str, int]:
             evidence_excerpt="Tuples are immutable, lists are mutable.",
             interpretation="Student contrasted tuples and lists correctly.",
             confidence="high",
-            source_json={"message_index": 3},
+            source_json={"message_index": 3, "exercise_outcome": {"status": "completed"}},
         )
         await state_service.derive_for_student(user_id=str(alice.id), course_run_id=run.id)
         await state_service.derive_for_student(user_id=str(bob.id), course_run_id=run.id)

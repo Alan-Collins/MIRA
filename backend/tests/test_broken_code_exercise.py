@@ -462,13 +462,9 @@ async def test_maybe_run_pipeline_accepts_broken_code(tmp_path):
 
 
 def test_summarizer_has_broken_code_scenario():
-    from mira.summarization.summarizer import (
-        _ELIGIBLE_MANAGER_ANALYTICS_KINDS,
-        _SCENARIO_DESCRIPTIONS,
-    )
+    from mira.summarization.summarizer import _SCENARIO_DESCRIPTIONS
 
     assert "broken_code" in _SCENARIO_DESCRIPTIONS
-    assert "broken_code" in _ELIGIBLE_MANAGER_ANALYTICS_KINDS
 
 
 # ---------------------------------------------------------------------------

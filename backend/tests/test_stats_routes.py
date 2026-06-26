@@ -234,9 +234,9 @@ def test_summary_separates_manager_activity_from_students(client: TestClient):
 
 
 def test_summary_excludes_manager_labels_recorded_under_student_account(client: TestClient):
-    """Pipeline costs (manager_analytics/manager_profile) are recorded under the student's
-    user_id, but must be bucketed into manager_activities rather than the student's row.
-    learning_evidence_extraction stays as a per-student cost."""
+    """Manager-activity costs (course objective extraction) can be recorded under a
+    student's user_id, but must be bucketed into manager_activities rather than the
+    student's row. learning_evidence_extraction stays as a per-student cost."""
     token = _manager_token(client)
     ids = _seed_data(client, token)
     student_id = ids["user_id"]
@@ -250,9 +250,8 @@ def test_summary_excludes_manager_labels_recorded_under_student_account(client: 
             ("student", 1_000_000, 0),
             # Per-student learning evidence — stays in the student row.
             ("learning_evidence_extraction:student", 1_000_000, 0),
-            # Manager pipeline costs recorded under the student account — must move out.
-            ("manager_analytics:student", 1_000_000, 0),
-            ("manager_profile:student", 1_000_000, 0),
+            # Manager-activity costs recorded under the student account — must move out.
+            ("course_objective_extraction:student", 2_000_000, 0),
         ]
         for label, inp, out in rows:
             await repo._conn.execute(
@@ -275,7 +274,7 @@ def test_summary_excludes_manager_labels_recorded_under_student_account(client: 
     alice = by_user[ids["username"]]
     # student (1M) + learning_evidence_extraction (1M) = 2M input kept in the student row.
     assert alice["input_tokens"] == 2_000_000
-    # manager_analytics (1M) + manager_profile (1M) = 2M input moved to manager_activities.
+    # course_objective_extraction (2M) input moved to manager_activities.
     assert data["manager_activities"]["input_tokens"] == 2_000_000
 
 

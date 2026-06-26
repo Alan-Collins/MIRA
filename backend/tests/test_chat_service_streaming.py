@@ -209,22 +209,6 @@ async def test_driver_streamed_reply_broadcasts_chunks_then_done():
     assert (last.role, last.content) == ("assistant", "Hello")
 
 
-async def test_manager_assistant_streams_chunks_then_done():
-    llm = StreamingLLM([("delta", "Sure"), ("delta", " thing")], "Sure thing")
-    service, repo, ws = _make_service(llm)
-    await _join_and_clear(service, ws, "manager-assistant-1")
-
-    await service.on_chat_message(conv_id="manager-assistant-1", content="overview?")
-
-    chunks = [m for m in ws.sent if m["type"] == "chat_chunk"]
-    assert [c["delta"] for c in chunks] == ["Sure", " thing"]
-    assert all(c["sender"] == "Manager Assistant" for c in chunks)
-    assert "chat_done" in _types(ws)
-    assert "chat_message" not in _types(ws)
-    last = (await repo.list_messages("manager-assistant-1"))[-1]
-    assert (last.role, last.content) == ("assistant", "Sure thing")
-
-
 async def test_mentor_standalone_streams_chunks_then_done():
     llm = StreamingLLM([("delta", "Wel"), ("delta", "come")], "Welcome")
     service, repo, ws = _make_service(llm)
@@ -274,14 +258,14 @@ async def test_blank_tool_preamble_persists_nothing():
     """A tool iteration whose preamble is blank persists no extra message or bubble."""
     llm = StreamingLLM([("preamble", "   "), ("delta", "Done")], "Done")
     service, repo, ws = _make_service(llm)
-    await _join_and_clear(service, ws, "manager-assistant-2")
+    await _join_and_clear(service, ws, "mentor-standalone:blank")
 
-    await service.on_chat_message(conv_id="manager-assistant-2", content="go")
+    await service.on_chat_message(conv_id="mentor-standalone:blank", content="go")
 
     chunks = [m for m in ws.sent if m["type"] == "chat_chunk"]
     assert [(c["delta"], c["reset"]) for c in chunks] == [("Done", False)]
     assert _types(ws).count("chat_done") == 1
-    assistant_msgs = [m for m in await repo.list_messages("manager-assistant-2") if m.role == "assistant"]
+    assistant_msgs = [m for m in await repo.list_messages("mentor-standalone:blank") if m.role == "assistant"]
     assert [m.content for m in assistant_msgs] == ["Done"]
 
 
@@ -336,16 +320,16 @@ async def test_max_tokens_after_stream_finalizes_then_notifies():
         raise_after_script=MaxTokensExceededError("trunc"),
     )
     service, repo, ws = _make_service(llm)
-    await _join_and_clear(service, ws, "manager-assistant-3")
-    before = len(await repo.list_messages("manager-assistant-3"))
+    await _join_and_clear(service, ws, "mentor-standalone:mt3")
+    before = len(await repo.list_messages("mentor-standalone:mt3"))
 
-    await service.on_chat_message(conv_id="manager-assistant-3", content="hi")
+    await service.on_chat_message(conv_id="mentor-standalone:mt3", content="hi")
 
     types = _types(ws)
     assert "chat_done" in types
     assert "system" in types
     assert types.index("chat_done") < types.index("system")
-    after = await repo.list_messages("manager-assistant-3")
+    after = await repo.list_messages("mentor-standalone:mt3")
     assert len(after) == before + 1  # only the user turn
 
 
@@ -437,11 +421,11 @@ async def test_navigator_persists_tool_preamble_response_message_only():
 async def test_mid_stream_failure_without_chunks_sends_no_chat_done():
     llm = StreamingLLM([], "unused", raise_after_script=_api_error())
     service, _, ws = _make_service(llm)
-    await _join_and_clear(service, ws, "manager-assistant-4")
+    await _join_and_clear(service, ws, "mentor-standalone:mt4")
 
     # Caught (not propagated); no deltas streamed so no chat_done, but a
     # retryable notice is still sent so the client can resend.
-    await service.on_chat_message(conv_id="manager-assistant-4", content="hi")
+    await service.on_chat_message(conv_id="mentor-standalone:mt4", content="hi")
 
     assert "chat_done" not in _types(ws)
     system = [m for m in ws.sent if m["type"] == "system"]

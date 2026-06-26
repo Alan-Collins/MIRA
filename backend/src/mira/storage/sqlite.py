@@ -117,12 +117,6 @@ async def run_migrations(conn: aiosqlite.Connection) -> None:
         )
         await conn.commit()
 
-    async with conn.execute("PRAGMA table_info(manager_concerns)") as cur:
-        concern_cols = {row[1] for row in await cur.fetchall()}
-    if concern_cols and "reviewed_at" not in concern_cols:
-        await conn.execute("ALTER TABLE manager_concerns ADD COLUMN reviewed_at TEXT")
-        await conn.commit()
-
     async with conn.execute("PRAGMA table_info(user_exercise_state)") as cur:
         state_cols = {row[1] for row in await cur.fetchall()}
     if state_cols and "display_title" not in state_cols:
@@ -200,10 +194,6 @@ _USER_ID_TABLES: list[tuple[str, tuple[str, ...]]] = [
     ("student_objective_states", ("user_id",)),
     ("hidden_test_runs", ("user_id",)),
     ("session_summaries", ("user_id",)),
-    ("manager_session_insights", ("user_id",)),
-    ("manager_concern_flags", ("user_id",)),
-    ("manager_concerns", ("user_id",)),
-    ("manager_student_profiles", ("user_id",)),
     ("user_exercise_state", ("user_id",)),
     ("issue_reports", ("user_id",)),
     ("user_shared_exercises", ("user_id",)),
@@ -216,10 +206,6 @@ _NOT_NULL_USER_ID_COLS: set[tuple[str, str]] = {
     ("learning_evidence_events", "user_id"),
     ("student_objective_states", "user_id"),
     ("session_summaries", "user_id"),
-    ("manager_session_insights", "user_id"),
-    ("manager_concern_flags", "user_id"),
-    ("manager_concerns", "user_id"),
-    ("manager_student_profiles", "user_id"),
     ("user_exercise_state", "user_id"),
     ("issue_reports", "user_id"),
     ("user_shared_exercises", "user_id"),
@@ -230,7 +216,6 @@ _NOT_NULL_USER_ID_COLS: set[tuple[str, str]] = {
 # integrity check so a dropped parent can't fail PRAGMA foreign_key_check.
 _DANGLING_CLEANUP: list[tuple[str, str, str, str]] = [
     # (child_table, child_fk_col, parent_table, parent_pk_col)
-    ("manager_concern_events", "concern_id", "manager_concerns", "id"),
 ]
 
 

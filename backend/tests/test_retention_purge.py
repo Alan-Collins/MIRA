@@ -1,9 +1,9 @@
 """Retention purge: age out conversation-level data, keep derived state.
 
-The purge deletes sessions/messages/audit logs/hidden-test runs and the
-per-session manager analytics that FK to them, while preserving the derived
-per-objective rollup (learning_evidence_events, student_objective_states,
-manager_student_profiles) and operational data (llm_usage).
+The purge deletes sessions/messages/audit logs/hidden-test runs that FK to
+them, while preserving the derived per-objective rollup
+(learning_evidence_events, student_objective_states) and operational data
+(llm_usage).
 """
 
 from __future__ import annotations
@@ -122,19 +122,6 @@ async def test_purge_removes_per_session_analytics(conn):
         ("office_hours:old", 1, old),
     )
     await conn.execute(
-        "INSERT INTO manager_session_insights"
-        " (conv_id, user_id, session_kind, summary_text, exercise_outcome,"
-        "  effectiveness, difficulty_topics, concerns, engagement_signals, created_at, updated_at)"
-        " VALUES (?, ?, 'student', 'sum', 'none', 'ok', '[]', '[]', '[]', ?, ?)",
-        ("office_hours:old", 1, old, old),
-    )
-    await conn.execute(
-        "INSERT INTO manager_concern_flags"
-        " (user_id, conv_id, category, severity, description, evidence_excerpt, created_at)"
-        " VALUES (?, ?, 'stress', 'low', 'd', 'e', ?)",
-        (1, "office_hours:old", old),
-    )
-    await conn.execute(
         "INSERT INTO hidden_test_runs"
         " (run_uid, conv_id, exercise_id, user_id, code_snapshot, test_code,"
         "  exit_code, status, created_at)"
@@ -154,8 +141,6 @@ async def test_purge_removes_per_session_analytics(conn):
 
     for table in (
         "session_summaries",
-        "manager_session_insights",
-        "manager_concern_flags",
         "hidden_test_runs",
         "pipeline_audit_logs",
     ):
@@ -191,12 +176,6 @@ async def test_purge_keeps_derived_per_objective_state(conn):
         (old,),
     )
     await conn.execute(
-        "INSERT INTO manager_student_profiles"
-        " (user_id, profile_json, narrative_summary, generated_from_insight_count, updated_at)"
-        " VALUES (1, '{}', 'n', 1, ?)",
-        (old,),
-    )
-    await conn.execute(
         "INSERT INTO llm_usage"
         " (user_id, date, model, label, input_tokens, output_tokens,"
         "  cache_read_tokens, cache_creation_tokens)"
@@ -210,7 +189,6 @@ async def test_purge_keeps_derived_per_objective_state(conn):
     for table in (
         "learning_evidence_events",
         "student_objective_states",
-        "manager_student_profiles",
         "llm_usage",
     ):
         async with conn.execute(f"SELECT COUNT(*) FROM {table}") as cur:

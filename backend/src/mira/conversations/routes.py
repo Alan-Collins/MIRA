@@ -20,7 +20,6 @@ _KIND_MAP: dict[str, tuple[str, str]] = {
     "broken_code": ("broken_code", "broken-code"),
     "mentor_standalone": ("mentor_standalone", "mentor-standalone"),
     "mentor": ("mentor", "mentor"),
-    "manager_assistant": ("manager_assistant", "manager-assistant"),
     "testout": ("testout", "testout"),
 }
 
@@ -32,7 +31,6 @@ class CreateConversationRequest(BaseModel):
         "broken_code",
         "mentor_standalone",
         "mentor",
-        "manager_assistant",
         "testout",
     ]
     parent_conv_id: str | None = None
@@ -44,25 +42,12 @@ class CreateConversationResponse(BaseModel):
     conv_id: str
 
 
-def _is_manager_assistant_conv_id(conv_id: str) -> bool:
-    return conv_id.startswith("manager-assistant")
-
-
-def _require_manager_for_manager_assistant(*, kind: str | None = None, conv_id: str | None = None, user: User) -> None:
-    needs_manager = kind == "manager_assistant" or (
-        conv_id is not None and _is_manager_assistant_conv_id(conv_id)
-    )
-    if needs_manager and user.role != "manager":
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
-
-
 @router.post("", response_model=CreateConversationResponse)
 async def create_conversation(
     body: CreateConversationRequest,
     request: Request,
     current_user: User = Depends(require_auth),
 ) -> CreateConversationResponse:
-    _require_manager_for_manager_assistant(kind=body.kind, user=current_user)
     session_kind, prefix = _KIND_MAP[body.kind]
     conv_id = f"{prefix}-{secrets.token_urlsafe(16)}"
     repo = request.app.state.conv_repo
@@ -99,7 +84,6 @@ async def list_conversations(
     request: Request,
     current_user: User = Depends(require_auth),
 ) -> list[ConversationMetaResponse]:
-    _require_manager_for_manager_assistant(kind=kind, user=current_user)
     repo = request.app.state.conv_repo
     items = await repo.list_conversations(kind=kind, user_id=current_user.id)
     return [
@@ -145,7 +129,6 @@ async def delete_conversation(
     request: Request,
     current_user: User = Depends(require_auth),
 ) -> None:
-    _require_manager_for_manager_assistant(conv_id=conv_id, user=current_user)
     repo = request.app.state.conv_repo
     try:
         found = await repo.archive_conversation(
@@ -164,7 +147,6 @@ async def update_conversation_title(
     request: Request,
     current_user: User = Depends(require_auth),
 ) -> PatchTitleResponse:
-    _require_manager_for_manager_assistant(conv_id=conv_id, user=current_user)
     repo = request.app.state.conv_repo
     try:
         updated = await repo.update_conversation_title(

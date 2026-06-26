@@ -1,10 +1,9 @@
 """Data-retention purge: age out conversation-level data past a window.
 
 Deletes raw conversation data (sessions, messages, hidden-test runs,
-conversation-tied audit logs) and the per-session manager analytics that FK to
-those sessions, for sessions older than ``retention_days``. The derived
-per-objective rollup — ``learning_evidence_events``, ``student_objective_states``,
-``manager_student_profiles`` — and operational ``llm_usage`` are kept (decision
+conversation-tied audit logs) for sessions older than ``retention_days``. The
+derived per-objective rollup — ``learning_evidence_events``,
+``student_objective_states`` — and operational ``llm_usage`` are kept (decision
 recorded in PROGRESS.md / docs/data-retention.md).
 
 Disabled by default: ``retention_days`` empty/None/<=0 is a no-op so nothing is
@@ -60,8 +59,6 @@ async def purge_expired_conversation_data(
     for table in (
         "messages",
         "session_summaries",
-        "manager_session_insights",
-        "manager_concern_flags",
     ):
         await conn.execute(
             f"DELETE FROM {table} WHERE conv_id IN ({ph})", old_convs
