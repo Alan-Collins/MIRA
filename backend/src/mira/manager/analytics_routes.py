@@ -96,6 +96,24 @@ async def get_mastery_grid(
     return await _service(request).get_mastery_grid()
 
 
+@router.get("/authoring-insights")
+async def get_authoring_insights(
+    request: Request,
+    module_id: int | None = None,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).get_authoring_insights(module_id=module_id)
+
+
+@router.get("/exercises/{exercise_id}/exercise-history")
+async def get_exercise_history(
+    exercise_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).get_exercise_history(exercise_id)
+
+
 @router.get("/debug/objectives/{objective_id}")
 async def get_objective_debug(
     objective_id: int,

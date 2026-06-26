@@ -233,6 +233,30 @@ def test_overview_totals_count_distinct_sessions_students_exercises(client: Test
     assert "active_concerns_by_category" not in data
 
 
+def test_authoring_insights_requires_manager_and_returns_sections(client: TestClient):
+    user_token = _user_token(client)
+    assert client.get(
+        "/manager/analytics/authoring-insights",
+        headers={"Authorization": f"Bearer {user_token}"},
+    ).status_code == 403
+
+    token = _manager_token(client)
+    data = client.get(
+        "/manager/analytics/authoring-insights",
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    assert set(data) == {"per_exercise_criteria", "criterion_bottlenecks", "coverage_gaps"}
+
+
+def test_exercise_history_route_404_for_unknown_exercise(client: TestClient):
+    token = _manager_token(client)
+    resp = client.get(
+        "/manager/analytics/exercises/999999/exercise-history",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 404
+
+
 def test_concerns_route_is_removed(client: TestClient):
     token = _manager_token(client)
     resp = client.get("/manager/analytics/concerns", headers={"Authorization": f"Bearer {token}"})

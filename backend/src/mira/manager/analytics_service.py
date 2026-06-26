@@ -289,6 +289,363 @@ class ManagerAnalyticsService:
                 module["position"] = -1
         return {"modules": module_rows}
 
+    async def get_authoring_insights(
+        self, *, module_id: int | None = None
+    ) -> dict[str, Any]:
+        """Deterministic, evidence-derived authoring/coaching insights (no LLM):
+
+        - ``per_exercise_criteria`` (A1): for each exercise, for each *targeted*
+          mastery criterion, the per-status student counts (plus ``not_observed``)
+          attributable to that exercise — built from evidence events tagged to the
+          exercise, denominated by the students who attempted it.
+        - ``criterion_bottlenecks`` (A2): criteria ranked by cohort stall rate
+          (share of students with a state stuck at partial/struggling/misconception).
+        - ``coverage_gaps`` (A3): approved criteria targeted by no exercise, or
+          targeted but never observed for anyone — permanent mastery blockers.
+        """
+        objectives = await self._objectives_by_id()
+        if module_id is not None:
+            objectives = {
+                oid: obj for oid, obj in objectives.items() if obj["module_id"] == module_id
+            }
+        objective_by_run_slug = {
+            (obj["course_run_id"], obj["slug"]): obj for obj in objectives.values()
+        }
+
+        criteria = await self._all_criteria_full()
+        criteria_by_id = {c["id"]: c for c in criteria}
+        criteria_by_objective: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        uid_to_crit_by_objective: dict[int, dict[str, dict[str, Any]]] = defaultdict(dict)
+        for crit in criteria:
+            if crit["objective_id"] not in objectives:
+                continue
+            criteria_by_objective[crit["objective_id"]].append(crit)
+            uid_to_crit_by_objective[crit["objective_id"]][crit["criterion_uid"]] = crit
+
+        targeting = await self._load_exercise_targeting()
+        exercise_targets: dict[int, dict[str, Any]] = {}
+        targeted_criterion_ids: set[int] = set()
+        for ex_id, ex in targeting.items():
+            if module_id is not None and ex["module_id"] != module_id:
+                continue
+            crit_ids: list[int] = []
+            for slug in ex["objective_slugs"]:
+                objective = objective_by_run_slug.get((ex["course_run_id"], slug))
+                if objective is None:
+                    continue
+                selected_uids = ex["criteria_uids_by_slug"].get(slug) or []
+                if selected_uids:
+                    chosen = [
+                        uid_to_crit_by_objective[objective["id"]][uid]
+                        for uid in selected_uids
+                        if uid in uid_to_crit_by_objective[objective["id"]]
+                    ]
+                else:
+                    chosen = sorted(
+                        criteria_by_objective.get(objective["id"], []),
+                        key=lambda c: (c["position"], c["id"]),
+                    )
+                crit_ids.extend(c["id"] for c in chosen)
+            if crit_ids:
+                exercise_targets[ex_id] = {**ex, "criterion_ids": crit_ids}
+                targeted_criterion_ids.update(crit_ids)
+
+        events = await self._evidence_events()
+        attempters: dict[int, set[str]] = defaultdict(set)
+        async with self._repo._conn.execute(
+            "SELECT exercise_id, user_id FROM sessions"
+            " WHERE exercise_id IS NOT NULL AND user_id IS NOT NULL"
+        ) as cur:
+            for ex_id, uid in await cur.fetchall():
+                attempters[ex_id].add(str(uid))
+        observed_criterion_ids: set[int] = set()
+        # Latest event per (exercise, criterion, user) → its status verdict.
+        latest_verdict: dict[tuple[int, int, str], tuple[str, str]] = {}
+        for event in events:
+            if event.criterion_id is not None:
+                observed_criterion_ids.add(event.criterion_id)
+            if event.exercise_id is not None:
+                attempters[event.exercise_id].add(str(event.user_id))
+            if event.exercise_id is None or event.criterion_id is None:
+                continue
+            key = (event.exercise_id, event.criterion_id, str(event.user_id))
+            prev = latest_verdict.get(key)
+            if prev is None or event.created_at > prev[0]:
+                latest_verdict[key] = (event.created_at, event.status)
+
+        scored_keys = ("mastered", "partial", "struggling", "misconception", "insufficient_evidence")
+        per_exercise_criteria = []
+        for ex_id, ex in exercise_targets.items():
+            attempter_set = attempters.get(ex_id, set())
+            criterion_rows = []
+            for cid in ex["criterion_ids"]:
+                crit = criteria_by_id.get(cid)
+                if crit is None:
+                    continue
+                counts = {key: 0 for key in scored_keys}
+                observed_users = 0
+                for uid in attempter_set:
+                    verdict = latest_verdict.get((ex_id, cid, uid))
+                    if verdict is None:
+                        continue
+                    observed_users += 1
+                    status = verdict[1]
+                    counts[status if status in counts else "insufficient_evidence"] += 1
+                counts["not_observed"] = max(0, len(attempter_set) - observed_users)
+                objective = objectives.get(crit["objective_id"])
+                criterion_rows.append(
+                    {
+                        "criterion_id": cid,
+                        "criterion_label": crit["label"],
+                        "objective_slug": objective["slug"] if objective else None,
+                        "counts": counts,
+                    }
+                )
+            per_exercise_criteria.append(
+                {
+                    "exercise_id": ex_id,
+                    "exercise_title": ex["title"],
+                    "exercise_slug": ex["slug"],
+                    "attempted_count": len(attempter_set),
+                    "criteria": criterion_rows,
+                }
+            )
+        per_exercise_criteria.sort(key=lambda row: (row["exercise_title"] or "", row["exercise_id"]))
+
+        # A2: cohort criterion bottlenecks, from rolled-up criterion states.
+        state_tally: dict[int, dict[str, int]] = defaultdict(
+            lambda: {"total": 0, "stalled": 0, "mastered": 0}
+        )
+        if self._evidence_repo is not None:
+            for state in await self._evidence_repo.list_all_criterion_states():
+                crit = criteria_by_id.get(state.criterion_id)
+                if crit is None or crit["objective_id"] not in objectives:
+                    continue
+                bucket = state_tally[state.criterion_id]
+                bucket["total"] += 1
+                if state.current_status == "mastered":
+                    bucket["mastered"] += 1
+                elif state.current_status in {"partial", "struggling", "misconception"}:
+                    bucket["stalled"] += 1
+        criterion_bottlenecks = []
+        for cid, bucket in state_tally.items():
+            if bucket["total"] == 0:
+                continue
+            crit = criteria_by_id[cid]
+            objective = objectives.get(crit["objective_id"])
+            criterion_bottlenecks.append(
+                {
+                    "criterion_id": cid,
+                    "criterion_label": crit["label"],
+                    "objective_slug": objective["slug"] if objective else None,
+                    "objective_label": objective["label"] if objective else None,
+                    "student_count": bucket["total"],
+                    "stalled_count": bucket["stalled"],
+                    "mastered_count": bucket["mastered"],
+                    "stall_rate": bucket["stalled"] / bucket["total"],
+                }
+            )
+        criterion_bottlenecks.sort(
+            key=lambda r: (-r["stall_rate"], -r["stalled_count"], r["criterion_label"])
+        )
+
+        # A3: coverage gaps — criteria targeted by no exercise, or never observed.
+        coverage_gaps = []
+        for crit in criteria:
+            if crit["objective_id"] not in objectives:
+                continue
+            targeted = crit["id"] in targeted_criterion_ids
+            observed = crit["id"] in observed_criterion_ids
+            if targeted and observed:
+                continue
+            objective = objectives.get(crit["objective_id"])
+            coverage_gaps.append(
+                {
+                    "criterion_id": crit["id"],
+                    "criterion_label": crit["label"],
+                    "objective_slug": objective["slug"] if objective else None,
+                    "objective_label": objective["label"] if objective else None,
+                    "reason": "untargeted" if not targeted else "never_observed",
+                }
+            )
+        coverage_gaps.sort(
+            key=lambda r: (r["reason"], r["objective_slug"] or "", r["criterion_label"])
+        )
+
+        return {
+            "per_exercise_criteria": per_exercise_criteria,
+            "criterion_bottlenecks": criterion_bottlenecks,
+            "coverage_gaps": coverage_gaps,
+        }
+
+    async def _all_criteria_full(self) -> list[dict[str, Any]]:
+        async with self._repo._conn.execute(
+            "SELECT id, criterion_uid, objective_id, position, label"
+            " FROM objective_mastery_criteria ORDER BY objective_id, position, id"
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            {
+                "id": row[0],
+                "criterion_uid": row[1],
+                "objective_id": row[2],
+                "position": row[3],
+                "label": row[4],
+            }
+            for row in rows
+        ]
+
+    async def _load_exercise_targeting(self) -> dict[int, dict[str, Any]]:
+        async with self._repo._conn.execute(
+            "SELECT id, title, slug, course_run_id, module_id, objective_ids_json,"
+            " objective_criteria_uids_json FROM exercises ORDER BY id"
+        ) as cur:
+            rows = await cur.fetchall()
+        result: dict[int, dict[str, Any]] = {}
+        for row in rows:
+            try:
+                slugs = json.loads(row[5] or "[]")
+            except json.JSONDecodeError:
+                slugs = []
+            try:
+                uids = json.loads(row[6] or "{}")
+            except json.JSONDecodeError:
+                uids = {}
+            result[row[0]] = {
+                "title": row[1],
+                "slug": row[2],
+                "course_run_id": row[3],
+                "module_id": row[4],
+                "objective_slugs": [str(s) for s in slugs if str(s).strip()],
+                "criteria_uids_by_slug": uids if isinstance(uids, dict) else {},
+            }
+        return result
+
+    async def _targeted_criterion_ids_for_exercise(self, exercise_id: int) -> list[int]:
+        """Mastery-criterion ids an exercise targets (A1/A8 resolution).
+
+        Uses ``objective_ids_json`` (targeted objective slugs) +
+        ``objective_criteria_uids_json`` (per-slug criterion-uid selection; an
+        empty/absent selection means the whole objective's rubric)."""
+        targeting = await self._load_exercise_targeting()
+        ex = targeting.get(exercise_id)
+        if ex is None:
+            return []
+        objectives = await self._objectives_by_id()
+        objective_by_run_slug = {
+            (obj["course_run_id"], obj["slug"]): obj for obj in objectives.values()
+        }
+        criteria = await self._all_criteria_full()
+        criteria_by_objective: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        uid_to_crit_by_objective: dict[int, dict[str, dict[str, Any]]] = defaultdict(dict)
+        for crit in criteria:
+            criteria_by_objective[crit["objective_id"]].append(crit)
+            uid_to_crit_by_objective[crit["objective_id"]][crit["criterion_uid"]] = crit
+        crit_ids: list[int] = []
+        for slug in ex["objective_slugs"]:
+            objective = objective_by_run_slug.get((ex["course_run_id"], slug))
+            if objective is None:
+                continue
+            selected_uids = ex["criteria_uids_by_slug"].get(slug) or []
+            if selected_uids:
+                chosen = [
+                    uid_to_crit_by_objective[objective["id"]][uid]
+                    for uid in selected_uids
+                    if uid in uid_to_crit_by_objective[objective["id"]]
+                ]
+            else:
+                chosen = sorted(
+                    criteria_by_objective.get(objective["id"], []),
+                    key=lambda c: (c["position"], c["id"]),
+                )
+            crit_ids.extend(c["id"] for c in chosen)
+        return crit_ids
+
+    async def get_exercise_history(self, exercise_id: int) -> dict[str, Any]:
+        """All processed sessions for one exercise across students, each tagged
+        with an at-a-glance mastery label over the exercise's targeted criteria.
+
+        Symmetric to the by-student exercise history; the manager uses it to
+        review every transcript for an exercise, flagged by how the targeted
+        criteria scored (redesign A8). No LLM."""
+        exercises = await self._load_exercises()
+        exercise = exercises.get(exercise_id)
+        if exercise is None:
+            raise HTTPException(status_code=404, detail="Exercise not found")
+        targeted_ids = set(await self._targeted_criterion_ids_for_exercise(exercise_id))
+        targeted_count = len(targeted_ids)
+        users = await self._load_users()
+
+        # Latest verdict per (conv_id, targeted criterion) for this exercise.
+        by_conv: dict[str, dict[int, tuple[str, str]]] = defaultdict(dict)
+        if self._evidence_repo is not None and targeted_ids:
+            for event in await self._evidence_repo.list_events(exercise_id=exercise_id):
+                if event.criterion_id is None or event.criterion_id not in targeted_ids:
+                    continue
+                bucket = by_conv[event.conv_id]
+                prev = bucket.get(event.criterion_id)
+                if prev is None or event.created_at > prev[0]:
+                    bucket[event.criterion_id] = (event.created_at, event.status)
+
+        scored_keys = ("mastered", "partial", "struggling", "misconception", "insufficient_evidence")
+        async with self._repo._conn.execute(
+            """
+            SELECT s.conv_id, s.kind, s.conversation_title, s.user_id,
+                   s.created_at, MAX(m.ts) AS last_message_at, s.archived
+            FROM sessions s
+            LEFT JOIN messages m ON m.conv_id = s.conv_id
+            WHERE s.exercise_id = ?
+              AND (s.is_test_run = 0 OR s.is_test_run IS NULL)
+              AND s.last_summarized_message_id > 0
+              AND s.kind != 'mentor'
+            GROUP BY s.conv_id
+            ORDER BY s.created_at DESC
+            """,
+            (exercise_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+
+        items = []
+        for conv_id, kind, title, user_id, created_at, last_message_at, archived in rows:
+            counts = {key: 0 for key in scored_keys}
+            verdicts = by_conv.get(conv_id, {})
+            for _, status in verdicts.values():
+                counts[status if status in counts else "insufficient_evidence"] += 1
+            counts["not_observed"] = max(0, targeted_count - len(verdicts))
+            if targeted_count == 0:
+                rollup = "no_criteria"
+            elif not verdicts:
+                rollup = "not_observed"
+            elif counts["mastered"] == targeted_count:
+                rollup = "all_mastered"
+            else:
+                rollup = "partial"
+            user = users.get(user_id)
+            items.append(
+                {
+                    "conv_id": conv_id,
+                    "kind": kind,
+                    "title": title or exercise.title,
+                    "user_id": user.username if user else str(user_id),
+                    "username": user.username if user else None,
+                    "preferred_name": user.preferred_name if user else None,
+                    "exercise_id": exercise_id,
+                    "exercise_title": exercise.title,
+                    "created_at": created_at,
+                    "last_message_at": last_message_at,
+                    "archived": bool(archived),
+                    "targeted_criteria_count": targeted_count,
+                    "mastery_counts": counts,
+                    "mastery_rollup": rollup,
+                }
+            )
+        return {
+            "exercise_id": exercise_id,
+            "exercise_title": exercise.title,
+            "targeted_criteria_count": targeted_count,
+            "items": items,
+        }
+
     async def _broken_code_starter(
         self, session_kind: str, exercise_id: int | None
     ) -> tuple[str | None, str | None]:
