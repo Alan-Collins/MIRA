@@ -56,64 +56,6 @@ export type CustomExerciseItem = {
   focus: string | null;
   starter_code: string | null;
 };
-export type OverviewTopic = {
-  topic: string;
-  session_count: number;
-  user_count: number;
-  evidence_excerpt: string | null;
-  evidence_link: string | null;
-};
-export type TopicProgress = {
-  topic: string;
-  session_count: number;
-  student_count: number;
-  improved_count: number;
-  mastered_count: number;
-  worsened_count: number;
-  improved_proportion: number;
-  mastered_proportion: number;
-  evidence_link: string | null;
-};
-export type ExerciseEffectiveness = {
-  exercise_id: number;
-  title: string | null;
-  session_count: number;
-  completed_count: number;
-  abandoned_count: number;
-  improved_count: number;
-  mastered_count: number;
-  popup_session_count?: number;
-  popup_user_count?: number;
-  completion_rate: number;
-  // Null when the metric has no denominator (no room to improve / no evidence).
-  improvement_rate: number | null;
-  mastery_rate: number | null;
-  evidence_link: string | null;
-};
-export type RepeatMentorUser = {
-  user_id: string;
-  username: string | null;
-  preferred_name: string | null;
-  mentor_session_count: number;
-  evidence_link: string | null;
-};
-export type HighAbandonmentExercise = {
-  exercise_id: number;
-  title: string | null;
-  abandoned_count: number;
-  completed_count: number;
-  insufficient_evidence_count: number;
-  evidence_link: string | null;
-};
-export type PersistentConfusionCase = {
-  user_id: string;
-  username: string | null;
-  preferred_name: string | null;
-  exercise_id: number;
-  exercise_title: string | null;
-  topics: string[];
-  summary_link: string | null;
-};
 export type ObjectiveStatusRow = {
   objective_id: number;
   objective_slug: string;
@@ -134,6 +76,8 @@ export type ObjectiveDistributionRow = {
   partial_count?: number;
   misconception_count: number;
   struggling_count?: number;
+  insufficient_evidence_count?: number;
+  not_observed_count?: number;
   evidence_link: string | null;
 };
 export type ObjectiveMisconceptionRow = {
@@ -184,108 +128,79 @@ export type AnalyticsOverview = {
     session_count: number;
     student_count: number;
     exercise_count: number;
-    concern_count: number;
-    active_concern_count?: number;
-    reduced_concern_count?: number;
   };
-  most_missed_topics: OverviewTopic[];
-  topic_progress?: TopicProgress[];
-  exercise_effectiveness?: ExerciseEffectiveness[];
-  active_concerns_by_category?: Record<string, number>;
-  active_concerns_by_severity?: Record<string, number>;
-  high_repeat_mentor_users: RepeatMentorUser[];
-  high_abandonment_exercises: HighAbandonmentExercise[];
-  completed_followed_by_persistent_confusion: PersistentConfusionCase[];
   objectives?: ObjectiveAnalytics;
 };
-export type ConcernEvent = {
-  id: number;
-  event_type: string;
-  severity: string;
-  description: string;
-  evidence_excerpt: string;
-  conv_id: string;
-  exercise_id: number | null;
-  created_at: string;
-  evidence_link: string | null;
+
+// Per-criterion student-count breakdown (A1/A8 mastery labels).
+export type CriterionCounts = {
+  mastered: number;
+  partial: number;
+  struggling: number;
+  misconception: number;
+  insufficient_evidence: number;
+  not_observed: number;
 };
-export type ConcernItem = {
-  id: number;
-  user_id: string;
-  username: string | null;
-  preferred_name: string | null;
-  conv_id: string;
-  exercise_id: number | null;
+// A1: per-exercise targeted-criterion scoring.
+export type ExerciseCriterionRow = {
+  criterion_id: number;
+  criterion_label: string;
+  objective_slug: string | null;
+  counts: CriterionCounts;
+};
+export type ExerciseCriterionScore = {
+  exercise_id: number;
   exercise_title: string | null;
-  category: string;
-  topic?: string | null;
-  status?: string;
-  reviewed_at?: string | null;
-  severity: string;
-  description: string;
-  evidence_excerpt: string;
-  summary_text: string | null;
-  evidence_link: string | null;
-  events?: ConcernEvent[];
+  exercise_slug: string | null;
+  attempted_count: number;
+  criteria: ExerciseCriterionRow[];
 };
-export type ExerciseStudentItem = {
+// A2: cohort criterion bottleneck ranking.
+export type CriterionBottleneck = {
+  criterion_id: number;
+  criterion_label: string;
+  objective_slug: string | null;
+  objective_label: string | null;
+  student_count: number;
+  stalled_count: number;
+  mastered_count: number;
+  stall_rate: number;
+};
+// A3: coverage gaps.
+export type CoverageGap = {
+  criterion_id: number;
+  criterion_label: string;
+  objective_slug: string | null;
+  objective_label: string | null;
+  reason: 'untargeted' | 'never_observed';
+};
+export type AuthoringInsights = {
+  per_exercise_criteria: ExerciseCriterionScore[];
+  criterion_bottlenecks: CriterionBottleneck[];
+  coverage_gaps: CoverageGap[];
+};
+// A8: by-exercise transcript list with at-a-glance mastery labels.
+export type ManagerExerciseHistoryItem = {
+  conv_id: string;
+  kind: string;
+  title: string | null;
   user_id: string;
   username: string | null;
   preferred_name: string | null;
-  latest_status: string;
-  latest_effectiveness: string | null;
-  difficulty_topics: string[];
-  persistent_confusion: boolean;
-  evidence_link: string | null;
-};
-export type ExerciseDetailResponse = {
   exercise_id: number;
-  title: string;
-  description: string | null;
-  popup_session_count?: number;
-  popup_user_count?: number;
-  outcome_counts: Record<string, number>;
-  most_missed_topics: OverviewTopic[];
-  topic_progress?: TopicProgress[];
-  effectiveness_summary?: ExerciseEffectiveness | null;
-  students: ExerciseStudentItem[];
+  exercise_title: string | null;
+  created_at: string;
+  last_message_at: string | null;
+  archived: boolean;
+  targeted_criteria_count: number;
+  mastery_counts: CriterionCounts;
+  mastery_rollup: 'all_mastered' | 'partial' | 'not_observed' | 'no_criteria';
 };
-export type StudentExerciseItem = {
+export type ManagerExerciseHistoryResponse = {
   exercise_id: number;
-  title: string | null;
-  latest_status: string;
-  latest_effectiveness: string | null;
-  difficulty_topics: string[];
-  persistent_confusion: boolean;
-  evidence_link: string | null;
-};
-export type StudentAnalyticsResponse = {
-  user_id: string;
-  username: string;
-  preferred_name: string | null;
-  manager_profile: {
-    topics?: Array<Record<string, unknown>>;
-    support_recommendations?: Array<Record<string, unknown>>;
-    active_concern_count?: number;
-    reduced_concern_count?: number;
-  } | null;
-  manager_profile_summary: string | null;
-  active_concerns: ConcernItem[];
-  reduced_concerns: ConcernItem[];
-  recent_sessions: Array<{
-    conv_id: string;
-    session_kind: string;
-    exercise_id: number | null;
-    status: string;
-    effectiveness: string | null;
-    topics: string[];
-    evidence_link: string | null;
-  }>;
-  mentor_session_count: number;
-  high_repeat_mentor: boolean;
-  most_missed_topics: OverviewTopic[];
-  exercises: StudentExerciseItem[];
-  completed_followed_by_persistent_confusion: PersistentConfusionCase[];
+  exercise_title: string | null;
+  targeted_criteria_count: number;
+  items: ManagerExerciseHistoryItem[];
 };
 export type ObjectiveDebugPayload = {
   objective?: Record<string, unknown>;

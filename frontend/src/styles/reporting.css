@@ -9,6 +9,60 @@
   font-family: var(--font-ui);
 }
 
+/* Sidebar-section layout (reuses the settings-page sidebar component). */
+.reporting-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.reporting-view .settings-main {
+  max-width: none;
+  padding: 24px;
+}
+
+/* The sidebar items are <button>s here, so reset native button chrome while
+   keeping the shared .settings-sidebar-item active/hover treatment. */
+.reporting-view .settings-sidebar-item {
+  width: 100%;
+  background: none;
+  border: none;
+  border-left: 2px solid transparent;
+  text-align: left;
+  font-family: inherit;
+}
+.reporting-view .settings-sidebar-item.active {
+  border-left-color: var(--accent);
+  background: var(--surface2);
+}
+
+.reporting-subsection {
+  margin: 12px 0 20px;
+}
+
+/* At-a-glance mastery rollup chip for the by-exercise history (A8). */
+.reporting-rollup {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  background: var(--surface2);
+}
+.reporting-rollup--all_mastered {
+  color: var(--success, #1a7f37);
+  border-color: var(--success, #1a7f37);
+}
+.reporting-rollup--partial {
+  color: var(--warning, #9a6700);
+  border-color: var(--warning, #9a6700);
+}
+.reporting-rollup--not_observed {
+  color: var(--text-muted);
+}
+
 .reporting-view header {
   flex-shrink: 0;
   display: flex;

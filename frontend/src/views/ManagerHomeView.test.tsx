@@ -48,20 +48,6 @@ describe('ManagerHomeView — Settings card', () => {
     expect(mockNavigate).toHaveBeenCalledWith('settings');
   });
 
-  it('renders an Instructor Assistant card', async () => {
-    await renderView();
-    expect(screen.getByText(/instructor assistant/i)).toBeInTheDocument();
-  });
-
-  it('navigates to instructor-assistant when Instructor Assistant card is clicked', async () => {
-    await renderView();
-
-    const card = screen.getByText(/^instructor assistant$/i).closest('[role="button"]');
-    await userEvent.click(card!);
-
-    expect(mockNavigate).toHaveBeenCalledWith('instructor-assistant');
-  });
-
   it('renders and navigates from an Issue Reports card', async () => {
     await renderView();
 

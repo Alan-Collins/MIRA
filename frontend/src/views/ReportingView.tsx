@@ -2,8 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
 import { SpendBreakdown, type SpendBreakdownResponse } from '../components/manager/SpendBreakdown';
 import { SpendTrendChart, type SpendTrendPoint } from '../components/manager/SpendTrendChart';
-import { ConcernInbox } from '../components/manager/ConcernInbox';
-import { ExerciseEffectiveness as ExerciseEffectivenessPanel } from '../components/manager/ExerciseEffectiveness';
 import { ModuleFilter } from '../components/manager/ModuleFilter';
 import { MasteryGrid, type MasteryGrid as MasteryGridData } from '../components/manager/MasteryGrid';
 import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
@@ -12,31 +10,22 @@ import { activeModuleId } from '../lib/activeModule';
 import { HourlyActiveBar } from '../components/charts/HourlyActiveBar';
 import type {
   AnalyticsOverview,
-  ConcernItem,
+  AuthoringInsights,
   CustomExerciseItem,
   DetailTab,
-  ExerciseDetailResponse,
   HourlyStat,
   KindStat,
   ManagerActivityStat,
+  ManagerExerciseHistoryResponse,
   ModelTokenStat,
   ModuleOption,
   ObjectiveDebugPayload,
   ObjectiveStatusRow,
-  StudentAnalyticsResponse,
   UserDetailResponse,
   UserRecord,
   UserStat,
 } from './reporting/types';
-import {
-  authHeaders,
-  displayUserName,
-  formatDate,
-  formatEffectiveness,
-  formatPercent,
-  renderEvidenceAnchor,
-  textValue,
-} from './reporting/shared';
+import { authHeaders, displayUserName, formatDate, renderEvidenceAnchor } from './reporting/shared';
 import { shiftHourBucketsToTimeZone, tzAbbrev } from '../lib/datetime';
 
 type CourseRunSummary = {
@@ -46,13 +35,34 @@ type CourseRunSummary = {
   timezone?: string | null;
 };
 
-// Timezone used for every date/time on this page until the course run's own
-// timezone loads. UTC keeps the initial render unambiguous.
 const DEFAULT_STATS_TZ = 'UTC';
 
-// Pick the manager's current course run the same way fetchModules does (most
-// recently started published run, falling back to any run) and return its
-// timezone. Defaults to UTC when no course exists or the request fails.
+type SectionId =
+  | 'overview'
+  | 'objective-mastery'
+  | 'objective-reports'
+  | 'authoring-insights'
+  | 'exercise-history'
+  | 'spend-usage'
+  | 'custom-exercises';
+
+const SECTIONS: { id: SectionId; label: string }[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'objective-mastery', label: 'Objective mastery' },
+  { id: 'objective-reports', label: 'Objective reports' },
+  { id: 'authoring-insights', label: 'Authoring insights' },
+  { id: 'exercise-history', label: 'Exercise history' },
+  { id: 'spend-usage', label: 'Spend & usage' },
+  { id: 'custom-exercises', label: 'Custom exercises' },
+];
+
+const ROLLUP_LABEL: Record<string, string> = {
+  all_mastered: 'All mastered',
+  partial: 'Partial',
+  not_observed: 'Not observed',
+  no_criteria: 'No criteria',
+};
+
 async function fetchCourseTimeZone(): Promise<string> {
   try {
     const resp = await fetch('/courses', { headers: authHeaders() });
@@ -68,8 +78,6 @@ async function fetchCourseTimeZone(): Promise<string> {
   }
 }
 
-// Fetch the module list for the manager's current course run (the most recently started
-// published run, falling back to any run). Returns [] when no course/modules exist.
 async function fetchModules(): Promise<ModuleOption[]> {
   try {
     const runsResp = await fetch('/courses', { headers: authHeaders() });
@@ -89,42 +97,55 @@ async function fetchModules(): Promise<ModuleOption[]> {
 }
 
 export function ReportingView() {
-  const [byKind, setByKind] = useState<KindStat[]>([]);
-  const [byUser, setByUser] = useState<UserStat[]>([]);
-  const [managerActivities, setManagerActivities] = useState<ManagerActivityStat | null>(null);
-  const [users, setUsers] = useState<UserRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [activeSection, setActiveSection] = useState<SectionId>('overview');
   const [error, setError] = useState<string | null>(null);
-  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<UserDetailResponse | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailTab, setDetailTab] = useState<DetailTab>('overview');
-  const [analyticsOverview, setAnalyticsOverview] = useState<AnalyticsOverview | null>(null);
-  const [masteryGrid, setMasteryGrid] = useState<MasteryGridData | null>(null);
-  const [concerns, setConcerns] = useState<ConcernItem[]>([]);
-  const [studentAnalytics, setStudentAnalytics] = useState<StudentAnalyticsResponse | null>(null);
-  const [studentAnalyticsLoading, setStudentAnalyticsLoading] = useState(false);
-  const [tokenDetail, setTokenDetail] = useState<ModelTokenStat[] | null>(null);
-  const [customExercises, setCustomExercises] = useState<CustomExerciseItem[]>([]);
-  const [selectedExercise, setSelectedExercise] = useState<CustomExerciseItem | null>(null);
-  const [hourlyActive, setHourlyActive] = useState<HourlyStat[]>([]);
-  const [courseTimeZone, setCourseTimeZone] = useState<string>(DEFAULT_STATS_TZ);
-  const [selectedAnalyticsExerciseId, setSelectedAnalyticsExerciseId] = useState<number | null>(null);
-  const [selectedAnalyticsExercise, setSelectedAnalyticsExercise] =
-    useState<ExerciseDetailResponse | null>(null);
-  const [analyticsExerciseLoading, setAnalyticsExerciseLoading] = useState(false);
-  const [evidenceTarget, setEvidenceTarget] = useState<EvidenceLinkTarget | null>(null);
-  const [objectiveDebug, setObjectiveDebug] = useState<ObjectiveDebugPayload | null>(null);
-  const [objectiveDebugKey, setObjectiveDebugKey] = useState<string | null>(null);
-  const [topN, setTopN] = useState<number | 'all'>('all');
-  const [spendBreakdown, setSpendBreakdown] = useState<SpendBreakdownResponse | null>(null);
-  const [classSpendTrend, setClassSpendTrend] = useState<SpendTrendPoint[] | null>(null);
-  const [trendDays, setTrendDays] = useState<number>(30);
-  const [studentSpendTrend, setStudentSpendTrend] = useState<SpendTrendPoint[] | null>(null);
-  const [studentTrendLoading, setStudentTrendLoading] = useState(false);
+
+  // Page-level controls.
   const [modules, setModules] = useState<ModuleOption[]>([]);
   // `undefined` = not yet initialized (waiting for modules); 'all' = no filter; number = a module.
   const [selectedModuleId, setSelectedModuleId] = useState<number | 'all' | undefined>(undefined);
+  const [courseTimeZone, setCourseTimeZone] = useState<string>(DEFAULT_STATS_TZ);
+  const [users, setUsers] = useState<UserRecord[]>([]);
+
+  // Module-scoped section data (refetched when the filter changes).
+  const moduleKey = selectedModuleId === undefined ? '' : String(selectedModuleId);
+  const [analyticsOverview, setAnalyticsOverview] = useState<AnalyticsOverview | null>(null);
+  const [overviewKey, setOverviewKey] = useState<string | null>(null);
+  const [authoring, setAuthoring] = useState<AuthoringInsights | null>(null);
+  const [authoringKey, setAuthoringKey] = useState<string | null>(null);
+
+  const [masteryGrid, setMasteryGrid] = useState<MasteryGridData | null>(null);
+  const [objectiveDebug, setObjectiveDebug] = useState<ObjectiveDebugPayload | null>(null);
+  const [objectiveDebugKey, setObjectiveDebugKey] = useState<string | null>(null);
+
+  // Exercise history (A8).
+  const [historyExerciseId, setHistoryExerciseId] = useState<number | null>(null);
+  const [exerciseHistory, setExerciseHistory] = useState<ManagerExerciseHistoryResponse | null>(null);
+  const [exerciseHistoryLoading, setExerciseHistoryLoading] = useState(false);
+
+  // Spend & usage.
+  const [byKind, setByKind] = useState<KindStat[]>([]);
+  const [byUser, setByUser] = useState<UserStat[]>([]);
+  const [managerActivities, setManagerActivities] = useState<ManagerActivityStat | null>(null);
+  const [spendLoaded, setSpendLoaded] = useState(false);
+  const [spendBreakdown, setSpendBreakdown] = useState<SpendBreakdownResponse | null>(null);
+  const [classSpendTrend, setClassSpendTrend] = useState<SpendTrendPoint[] | null>(null);
+  const [trendDays, setTrendDays] = useState<number>(30);
+  const [hourlyActive, setHourlyActive] = useState<HourlyStat[]>([]);
+  const [topN, setTopN] = useState<number | 'all'>('all');
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<UserDetailResponse | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailTab, setDetailTab] = useState<DetailTab>('sessions');
+  const [tokenDetail, setTokenDetail] = useState<ModelTokenStat[] | null>(null);
+  const [studentSpendTrend, setStudentSpendTrend] = useState<SpendTrendPoint[] | null>(null);
+  const [studentTrendLoading, setStudentTrendLoading] = useState(false);
+
+  // Custom exercises.
+  const [customExercises, setCustomExercises] = useState<CustomExerciseItem[] | null>(null);
+  const [selectedExercise, setSelectedExercise] = useState<CustomExerciseItem | null>(null);
+
+  const [evidenceTarget, setEvidenceTarget] = useState<EvidenceLinkTarget | null>(null);
 
   const sortedByUser = useMemo(
     () => [...byUser].sort((a, b) => b.estimated_spend_usd - a.estimated_spend_usd),
@@ -132,121 +153,139 @@ export function ReportingView() {
   );
   const visibleByUser = topN === 'all' ? sortedByUser : sortedByUser.slice(0, topN);
 
+  // Mount: load page-level metadata only.
   useEffect(() => {
-    // The analytics overview is fetched separately (keyed on the module filter), so it is
-    // not part of this initial batch.
-    Promise.all([
-      fetch('/manager/stats/summary', { headers: authHeaders() }).then((r) => r.json()),
-      fetch('/manager/users', { headers: authHeaders() }).then((r) => r.json()),
-      fetch('/exercises/custom-report', { headers: authHeaders() }).then((r) => r.json()),
-      fetch('/manager/stats/hourly-active', { headers: authHeaders() }).then((r) => r.json()),
-      fetch('/manager/analytics/concerns', { headers: authHeaders() }).then((r) => r.json()),
-      fetch('/manager/stats/spend-breakdown', { headers: authHeaders() }).then((r) => r.json()),
-      fetchModules(),
-      fetchCourseTimeZone(),
-    ])
-      .then(([summary, usersData, customData, hourlyData, concernsData, breakdownData, moduleData, timeZone]) => {
-        setByKind(summary.by_kind ?? []);
-        setByUser(summary.by_user ?? []);
-        setManagerActivities(summary.manager_activities ?? null);
-        setUsers(usersData);
-        setCustomExercises(Array.isArray(customData) ? customData : []);
-        setHourlyActive(Array.isArray(hourlyData) ? hourlyData : []);
-        setConcerns(Array.isArray(concernsData.items) ? concernsData.items : []);
-        setSpendBreakdown(breakdownData ?? null);
+    Promise.all([fetchModules(), fetchCourseTimeZone(), fetch('/manager/users', { headers: authHeaders() }).then((r) => r.json())])
+      .then(([moduleData, timeZone, usersData]) => {
         setModules(moduleData);
         setCourseTimeZone(timeZone);
-        // Default to the currently active module if there is one; otherwise show all.
+        setUsers(Array.isArray(usersData) ? usersData : []);
         setSelectedModuleId(activeModuleId(moduleData) ?? 'all');
-        setLoading(false);
       })
-      .catch((e: Error) => {
-        setError(e.message);
+      .catch(() => {
         setSelectedModuleId('all');
-        setLoading(false);
+        setError('Failed to load reporting metadata');
       });
   }, []);
 
-  // (Re)fetch the analytics overview whenever the module filter changes. This scopes both
-  // the "Manager Analytics Overview" and "Exercise Outcomes & Effectiveness" panes.
+  // Overview (totals + objective reports), module-scoped. Fetched only when a
+  // section that needs it is active and the data is stale for the current filter.
+  const needsOverview = activeSection === 'overview' || activeSection === 'objective-reports';
   useEffect(() => {
-    if (selectedModuleId === undefined) return;
+    if (selectedModuleId === undefined || !needsOverview) return;
+    if (overviewKey === moduleKey) return;
     let cancelled = false;
     const query = selectedModuleId === 'all' ? '' : `?module_id=${selectedModuleId}`;
-    // The selected exercise may not belong to the new module — reset the drill-down.
-    setSelectedAnalyticsExerciseId(null);
-    setSelectedAnalyticsExercise(null);
     fetch(`/manager/analytics/overview${query}`, { headers: authHeaders() })
       .then((r) => r.json())
       .then((data: AnalyticsOverview) => {
-        if (!cancelled) setAnalyticsOverview(data);
+        if (cancelled) return;
+        setAnalyticsOverview(data);
+        setOverviewKey(moduleKey);
       })
-      .catch(() => {
-        if (!cancelled) setError('Failed to load analytics overview');
-      });
+      .catch(() => !cancelled && setError('Failed to load analytics overview'));
     return () => {
       cancelled = true;
     };
-  }, [selectedModuleId]);
+  }, [activeSection, selectedModuleId, needsOverview, moduleKey, overviewKey]);
 
-  // The mastery grid groups by module on the server, so it loads once (no filter).
+  // Mastery grid (module-grouped on the server, so unscoped).
   useEffect(() => {
+    if (activeSection !== 'objective-mastery' || masteryGrid !== null) return;
     let cancelled = false;
     fetch('/manager/analytics/mastery-grid', { headers: authHeaders() })
       .then((r) => r.json())
-      .then((data: MasteryGridData) => {
-        if (!cancelled) setMasteryGrid(data);
-      })
-      .catch(() => {
-        if (!cancelled) setError('Failed to load mastery grid');
-      });
+      .then((data: MasteryGridData) => !cancelled && setMasteryGrid(data))
+      .catch(() => !cancelled && setError('Failed to load mastery grid'));
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [activeSection, masteryGrid]);
 
-  // Refetch the class-wide spend trend whenever the window selector changes.
+  // Authoring insights (A1-A3), module-scoped. Also backs the exercise picker.
+  const needsAuthoring = activeSection === 'authoring-insights' || activeSection === 'exercise-history';
   useEffect(() => {
+    if (selectedModuleId === undefined || !needsAuthoring) return;
+    if (authoringKey === moduleKey) return;
+    let cancelled = false;
+    const query = selectedModuleId === 'all' ? '' : `?module_id=${selectedModuleId}`;
+    fetch(`/manager/analytics/authoring-insights${query}`, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data: AuthoringInsights) => {
+        if (cancelled) return;
+        setAuthoring(data);
+        setAuthoringKey(moduleKey);
+      })
+      .catch(() => !cancelled && setError('Failed to load authoring insights'));
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, selectedModuleId, needsAuthoring, moduleKey, authoringKey]);
+
+  // Spend & usage batch (loaded once when the section opens).
+  useEffect(() => {
+    if (activeSection !== 'spend-usage' || spendLoaded) return;
+    let cancelled = false;
+    Promise.all([
+      fetch('/manager/stats/summary', { headers: authHeaders() }).then((r) => r.json()),
+      fetch('/manager/stats/hourly-active', { headers: authHeaders() }).then((r) => r.json()),
+      fetch('/manager/stats/spend-breakdown', { headers: authHeaders() }).then((r) => r.json()),
+    ])
+      .then(([summary, hourlyData, breakdownData]) => {
+        if (cancelled) return;
+        setByKind(summary.by_kind ?? []);
+        setByUser(summary.by_user ?? []);
+        setManagerActivities(summary.manager_activities ?? null);
+        setHourlyActive(Array.isArray(hourlyData) ? hourlyData : []);
+        setSpendBreakdown(breakdownData ?? null);
+        setSpendLoaded(true);
+      })
+      .catch(() => !cancelled && setError('Failed to load spend & usage'));
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, spendLoaded]);
+
+  // Class spend trend (depends on the day-window selector).
+  useEffect(() => {
+    if (activeSection !== 'spend-usage') return;
     let cancelled = false;
     fetch(`/manager/stats/spend-trend?days=${trendDays}`, { headers: authHeaders() })
       .then((r) => r.json())
-      .then((data: SpendTrendPoint[]) => {
-        if (!cancelled) setClassSpendTrend(Array.isArray(data) ? data : []);
-      })
-      .catch(() => {
-        if (!cancelled) setClassSpendTrend([]);
-      });
+      .then((data: SpendTrendPoint[]) => !cancelled && setClassSpendTrend(Array.isArray(data) ? data : []))
+      .catch(() => !cancelled && setClassSpendTrend([]));
     return () => {
       cancelled = true;
     };
-  }, [trendDays]);
+  }, [activeSection, trendDays]);
 
-  async function loadAnalyticsExercise(exerciseId: number) {
-    setSelectedAnalyticsExerciseId(exerciseId);
-    setAnalyticsExerciseLoading(true);
+  // Custom exercises.
+  useEffect(() => {
+    if (activeSection !== 'custom-exercises' || customExercises !== null) return;
+    let cancelled = false;
+    fetch('/exercises/custom-report', { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data) => !cancelled && setCustomExercises(Array.isArray(data) ? data : []))
+      .catch(() => !cancelled && setError('Failed to load custom exercises'));
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, customExercises]);
+
+  async function loadExerciseHistory(exerciseId: number) {
+    setHistoryExerciseId(exerciseId);
+    setExerciseHistoryLoading(true);
     try {
-      const resp = await fetch(`/manager/analytics/exercises/${exerciseId}`, { headers: authHeaders() });
-      const data: ExerciseDetailResponse = await resp.json();
-      setSelectedAnalyticsExercise(data);
+      const resp = await fetch(
+        `/manager/analytics/exercises/${exerciseId}/exercise-history`,
+        { headers: authHeaders() },
+      );
+      setExerciseHistory((await resp.json()) as ManagerExerciseHistoryResponse);
     } catch {
-      setError('Failed to load exercise analytics');
-      setSelectedAnalyticsExercise(null);
+      setError('Failed to load exercise history');
+      setExerciseHistory(null);
     } finally {
-      setAnalyticsExerciseLoading(false);
-    }
-  }
-
-  async function handleClearConcern(concernId: number) {
-    // Optimistically remove it from the inbox; the concern remains queryable by the
-    // manager assistant.
-    setConcerns((prev) => prev.filter((c) => c.id !== concernId));
-    try {
-      await fetch(`/manager/analytics/concerns/${concernId}/review`, {
-        method: 'PATCH',
-        headers: authHeaders(),
-      });
-    } catch {
-      setError('Failed to clear concern');
+      setExerciseHistoryLoading(false);
     }
   }
 
@@ -258,7 +297,7 @@ export function ReportingView() {
         `/manager/analytics/debug/objectives/${row.objective_id}?user_id=${encodeURIComponent(row.user_id)}`,
         { headers: authHeaders() },
       );
-      setObjectiveDebug(await resp.json() as ObjectiveDebugPayload);
+      setObjectiveDebug((await resp.json()) as ObjectiveDebugPayload);
     } catch {
       setError('Failed to load objective debug details');
       setObjectiveDebug(null);
@@ -269,46 +308,29 @@ export function ReportingView() {
     if (selectedUserId === stat.user_id) {
       setSelectedUserId(null);
       setDetail(null);
-      setStudentAnalytics(null);
-      setDetailTab('overview');
+      setDetailTab('sessions');
       return;
     }
     setSelectedUserId(stat.user_id);
-    setDetailTab('overview');
+    setDetailTab('sessions');
     setTokenDetail(null);
     setStudentSpendTrend(null);
     setDetailLoading(true);
-    setStudentAnalyticsLoading(true);
     try {
-      const [detailResp, analyticsResp] = await Promise.all([
-        fetch(`/manager/stats/user/${stat.user_id}`, { headers: authHeaders() }),
-        fetch(`/manager/analytics/students/${stat.user_id}`, { headers: authHeaders() }),
-      ]);
-      const detailData: UserDetailResponse = await detailResp.json();
-      const analyticsData: StudentAnalyticsResponse = await analyticsResp.json();
-      setDetail(detailData);
-      setStudentAnalytics(analyticsData);
+      const resp = await fetch(`/manager/stats/user/${stat.user_id}`, { headers: authHeaders() });
+      setDetail((await resp.json()) as UserDetailResponse);
     } catch {
       setError('Failed to load user detail');
       setDetail(null);
-      setStudentAnalytics(null);
     } finally {
       setDetailLoading(false);
-      setStudentAnalyticsLoading(false);
     }
-  }
-
-  function handleTabChange(tab: DetailTab) {
-    setDetailTab(tab);
   }
 
   async function handleTokenTabClick(userId: string) {
     setDetailTab('tokens');
     if (tokenDetail !== null) return;
-    const data = await fetch(
-      `/manager/stats/user/${userId}/tokens`,
-      { headers: authHeaders() },
-    ).then((r) => r.json());
+    const data = await fetch(`/manager/stats/user/${userId}/tokens`, { headers: authHeaders() }).then((r) => r.json());
     setTokenDetail(data);
   }
 
@@ -326,10 +348,10 @@ export function ReportingView() {
     }
   }
 
-function usernameFor(userId: string): string {
-  const u = users.find((item) => String(item.id) === userId || item.username === userId);
-  return u ? u.username : `user ${userId}`;
-}
+  function usernameFor(userId: string): string {
+    const u = users.find((item) => String(item.id) === userId || item.username === userId);
+    return u ? u.username : `user ${userId}`;
+  }
 
   function handleEvidenceClick(event: React.MouseEvent<HTMLElement>) {
     const target = event.target;
@@ -344,7 +366,8 @@ function usernameFor(userId: string): string {
     setEvidenceTarget(parsed);
   }
 
-  if (loading) return <div className="loading">Loading…</div>;
+  const objectives = analyticsOverview?.objectives;
+  const pickerExercises = authoring?.per_exercise_criteria ?? [];
 
   return (
     <div className="reporting-view">
@@ -359,782 +382,798 @@ function usernameFor(userId: string): string {
       )}
       <header>
         <h1>Reporting &amp; Statistics</h1>
-        <button className="btn-secondary" onClick={() => navigate('manager-home')}>
-          Back
-        </button>
+        <div className="reporting-header-controls">
+          <ModuleFilter
+            idPrefix="reporting"
+            modules={modules}
+            value={selectedModuleId ?? 'all'}
+            onChange={setSelectedModuleId}
+          />
+          <button className="btn-secondary" onClick={() => navigate('manager-home')}>
+            Back
+          </button>
+        </div>
       </header>
 
-      <main onClick={handleEvidenceClick}>
-        {error && <p className="alert alert--error">{error}</p>}
+      <div className="settings-layout" onClick={handleEvidenceClick}>
+        <nav className="settings-sidebar" aria-label="Reporting sections">
+          <ul className="settings-sidebar-nav">
+            {SECTIONS.map((section) => (
+              <li key={section.id}>
+                <button
+                  className={`settings-sidebar-item${activeSection === section.id ? ' active' : ''}`}
+                  onClick={() => setActiveSection(section.id)}
+                >
+                  {section.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
 
-        {analyticsOverview && (
-          <section className="reporting-section">
-            <div className="reporting-section-head">
-              <h2>Manager Analytics Overview</h2>
-              <ModuleFilter
-                idPrefix="overview"
-                modules={modules}
-                value={selectedModuleId ?? 'all'}
-                onChange={setSelectedModuleId}
-              />
-            </div>
-            <p>
-              {analyticsOverview.totals.student_count} students across{' '}
-              {analyticsOverview.totals.exercise_count} exercises and{' '}
-              {analyticsOverview.totals.session_count} analyzed sessions.
-            </p>
-            <p>{analyticsOverview.totals.concern_count} evidence-backed concern flags are currently open.</p>
+        <main className="settings-main">
+          {error && <p className="alert alert--error">{error}</p>}
 
-            {analyticsOverview.topic_progress && analyticsOverview.topic_progress.length > 0 && (
-              <>
-                <h3>Topic Progress</h3>
-                <table className="reporting-table">
-                  <thead>
-                    <tr>
-                      <th>Topic</th>
-                      <th>Students</th>
-                      <th>Improved</th>
-                      <th>Mastered</th>
-                      <th>Worsened</th>
-                      <th>Evidence</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {analyticsOverview.topic_progress.map((item) => (
-                      <tr key={item.topic}>
-                        <td>{item.topic}</td>
-                        <td>{item.student_count}</td>
-                        <td>{item.improved_count} ({formatPercent(item.improved_proportion)})</td>
-                        <td>{item.mastered_count} ({formatPercent(item.mastered_proportion)})</td>
-                        <td>{item.worsened_count}</td>
-                        <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </>
-            )}
-
-            <h3>Most Missed Topics</h3>
-            <table className="reporting-table">
-              <thead>
-                <tr>
-                  <th>Topic</th>
-                  <th>Sessions</th>
-                  <th>Students</th>
-                  <th>Evidence</th>
-                </tr>
-              </thead>
-              <tbody>
-                {analyticsOverview.most_missed_topics.map((item) => (
-                  <tr key={item.topic}>
-                    <td>{item.topic}</td>
-                    <td>{item.session_count}</td>
-                    <td>{item.user_count}</td>
-                    <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
-                  </tr>
-                ))}
-                {analyticsOverview.most_missed_topics.length === 0 && (
-                  <tr>
-                    <td colSpan={4}>No missed-topic analytics yet.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-
-            {masteryGrid && (
-              <>
-                <h3>Mastery Grid</h3>
-                <MasteryGrid grid={masteryGrid} />
-              </>
-            )}
-
-            {analyticsOverview.objectives && (
-              <>
-                <h3>Objective Analytics</h3>
-                <table className="reporting-table">
-                  <thead>
-                    <tr>
-                      <th>Objective</th>
-                      <th>Student</th>
-                      <th>Status</th>
-                      <th>Trend</th>
-                      <th>Evidence</th>
-                      <th>Debug</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {analyticsOverview.objectives.status_by_student.map((item) => (
-                      <tr key={`${item.objective_id}-${item.user_id}`}>
-                        <td>{item.objective_slug}</td>
-                        <td>{displayUserName(item)}</td>
-                        <td>{item.current_status}</td>
-                        <td>{item.trend}</td>
-                        <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
-                        <td>
-                          <button
-                            className="btn-secondary btn-small"
-                            onClick={() => void loadObjectiveDebug(item)}
-                          >
-                            Debug {item.objective_slug} for {displayUserName(item)}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                    {analyticsOverview.objectives.status_by_student.length === 0 && (
+          {activeSection === 'overview' && (
+            <section className="reporting-section">
+              <h2>Overview</h2>
+              {analyticsOverview ? (
+                <>
+                  <p>
+                    {analyticsOverview.totals.student_count} students across{' '}
+                    {analyticsOverview.totals.exercise_count} exercises and{' '}
+                    {analyticsOverview.totals.session_count} analyzed sessions.
+                  </p>
+                  <h3>Objective Mastery Summary</h3>
+                  <table className="reporting-table">
+                    <thead>
                       <tr>
-                        <td colSpan={6}>No objective states derived yet.</td>
+                        <th>Objective</th>
+                        <th>Students</th>
+                        <th>Mastered</th>
+                        <th>Misconceptions</th>
                       </tr>
-                    )}
-                  </tbody>
-                </table>
-
-                {objectiveDebug && (
-                  <div className="custom-exercise-detail" aria-live="polite">
-                    <h4>Objective Debug</h4>
-                    {objectiveDebugKey && <p>Selected row: {objectiveDebugKey}</p>}
-                    <pre className="profile-text">{JSON.stringify(objectiveDebug, null, 2)}</pre>
-                  </div>
-                )}
-
-                <h3>Objective Mastery Distribution</h3>
-                <table className="reporting-table">
-                  <thead>
-                    <tr>
-                      <th>Objective</th>
-                      <th>Students</th>
-                      <th>Mastered</th>
-                      <th>Misconceptions</th>
-                      <th>Evidence</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {analyticsOverview.objectives.mastery_distribution.map((item) => (
-                      <tr key={item.objective_id}>
-                        <td>{item.objective_slug}</td>
-                        <td>{item.student_count}</td>
-                        <td>{item.mastered_count}</td>
-                        <td>{item.misconception_count}</td>
-                        <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-
-                <h3>Completion vs Mastery</h3>
-                <table className="reporting-table">
-                  <thead>
-                    <tr>
-                      <th>Exercise</th>
-                      <th>Completed</th>
-                      <th>Mastered</th>
-                      <th>Completed Without Mastery</th>
-                      <th>Popup uses</th>
-                      <th>Evidence</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {analyticsOverview.objectives.exercise_completion_vs_mastery.map((item) => (
-                      <tr key={item.exercise_id}>
-                        <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
-                        <td>{item.completed_count}</td>
-                        <td>{item.mastered_student_count}</td>
-                        <td>{item.completed_without_mastery_count}</td>
-                        <td>{item.popup_session_count ?? 0}</td>
-                        <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-
-                <h3>Hidden Tests</h3>
-                <table className="reporting-table">
-                  <thead>
-                    <tr>
-                      <th>Exercise</th>
-                      <th>Runs</th>
-                      <th>Passed</th>
-                      <th>Passed Without Mastery</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {analyticsOverview.objectives.hidden_test_results.map((item) => (
-                      <tr key={item.exercise_id}>
-                        <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
-                        <td>{item.run_count}</td>
-                        <td>{item.passed_count}</td>
-                        <td>{item.passed_without_mastery_count}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-
-                <h3>Assignment Gaps</h3>
-                <table className="reporting-table">
-                  <thead>
-                    <tr>
-                      <th>Assignment</th>
-                      <th>Objective</th>
-                      <th>Students Needing Follow-up</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {analyticsOverview.objectives.assignment_gaps.map((item) => (
-                      <tr key={`${item.assignment_slug}-${item.objective_id}`}>
-                        <td>{item.assignment_title ?? item.assignment_slug}</td>
-                        <td>{item.objective_slug}</td>
-                        <td>{item.gap_student_count}</td>
-                      </tr>
-                    ))}
-                    {analyticsOverview.objectives.assignment_gaps.length === 0 && (
-                      <tr>
-                        <td colSpan={3}>No due-date-gated assignment gaps.</td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </>
-            )}
-
-            <h3>High Repeat Mentor Usage</h3>
-            <table className="reporting-table">
-              <thead>
-                <tr>
-                  <th>Student</th>
-                  <th>Mentor Sessions</th>
-                  <th>Evidence</th>
-                </tr>
-              </thead>
-              <tbody>
-                {analyticsOverview.high_repeat_mentor_users.map((item) => (
-                  <tr key={item.user_id}>
-                    <td>{displayUserName(item)}</td>
-                    <td>{item.mentor_session_count}</td>
-                    <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
-                  </tr>
-                ))}
-                {analyticsOverview.high_repeat_mentor_users.length === 0 && (
-                  <tr>
-                    <td colSpan={3}>No high-repeat mentor usage detected.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </section>
-        )}
-
-        <ConcernInbox concerns={concerns} onClear={handleClearConcern} />
-
-        {analyticsOverview && (
-          <ExerciseEffectivenessPanel
-            overview={analyticsOverview}
-            modules={modules}
-            selectedModuleId={selectedModuleId ?? 'all'}
-            onModuleChange={setSelectedModuleId}
-            selectedExerciseId={selectedAnalyticsExerciseId}
-            selectedExercise={selectedAnalyticsExercise}
-            exerciseLoading={analyticsExerciseLoading}
-            onSelectExercise={(id) => void loadAnalyticsExercise(id)}
-          />
-        )}
-
-        {hourlyActive.some((item) => item.unique_users > 0) && (
-          <section className="reporting-section">
-            <h2 className="reporting-section-title">
-              Active Users by Hour ({tzAbbrev(courseTimeZone)})
-            </h2>
-            <HourlyActiveBar data={shiftHourBucketsToTimeZone(hourlyActive, courseTimeZone)} />
-          </section>
-        )}
-
-        <section className="reporting-section">
-          <h2>Spend Breakdown — Semester to Date</h2>
-          <SpendBreakdown breakdown={spendBreakdown} />
-        </section>
-
-        <section className="reporting-section">
-          <h2>Class Spend Trend</h2>
-          <div className="reporting-toolbar">
-            <label htmlFor="trend-days-select">Show last</label>
-            <select
-              id="trend-days-select"
-              value={String(trendDays)}
-              onChange={(e) => setTrendDays(Number(e.target.value))}
-            >
-              <option value="7">7 days</option>
-              <option value="30">30 days</option>
-              <option value="90">90 days</option>
-            </select>
-          </div>
-          <SpendTrendChart data={classSpendTrend} />
-        </section>
-
-        <section className="reporting-section">
-          <h2>Usage by Kind</h2>
-          <table className="reporting-table">
-            <thead>
-              <tr>
-                <th>Kind</th>
-                <th>Sessions</th>
-                <th>Messages</th>
-              </tr>
-            </thead>
-            <tbody>
-              {byKind.map((row) => (
-                <tr key={row.kind}>
-                  <td>{row.kind}</td>
-                  <td>{row.session_count}</td>
-                  <td>{row.message_count}</td>
-                </tr>
-              ))}
-              {byKind.length === 0 && (
-                <tr>
-                  <td colSpan={3}>No data yet.</td>
-                </tr>
+                    </thead>
+                    <tbody>
+                      {(objectives?.mastery_distribution ?? []).map((item) => (
+                        <tr key={item.objective_id}>
+                          <td>{item.objective_slug}</td>
+                          <td>{item.student_count}</td>
+                          <td>{item.mastered_count}</td>
+                          <td>{item.misconception_count}</td>
+                        </tr>
+                      ))}
+                      {(objectives?.mastery_distribution ?? []).length === 0 && (
+                        <tr>
+                          <td colSpan={4}>No objective states derived yet.</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </>
+              ) : (
+                <p>Loading…</p>
               )}
-            </tbody>
-          </table>
-        </section>
-
-        <section className="reporting-section">
-          <h2>Custom Exercises</h2>
-          <table className="reporting-table">
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Type</th>
-                <th>Mode</th>
-                <th>User</th>
-                <th>Interacted</th>
-                <th>Details</th>
-              </tr>
-            </thead>
-            <tbody>
-              {customExercises.map((row) => (
-                <React.Fragment key={row.exercise_id}>
-                  <tr
-                    className={`reporting-row reporting-row--clickable ${
-                      selectedExercise?.exercise_id === row.exercise_id ? 'reporting-row--selected' : ''
-                    }`}
-                    onClick={() =>
-                      setSelectedExercise(
-                        selectedExercise?.exercise_id === row.exercise_id ? null : row,
-                      )
-                    }
-                  >
-                    <td>{formatDate(row.created_at, courseTimeZone)}</td>
-                    <td>{row.kind === 'ta_office_hours' ? 'TA Office Hours' : 'Pair Coding'}</td>
-                    <td>{row.mode ?? '—'}</td>
-                    <td>{row.user_id}</td>
-                    <td>{row.interacted ? 'Yes' : 'No'}</td>
-                    <td>{row.details ?? '—'}</td>
-                  </tr>
-                  {selectedExercise?.exercise_id === row.exercise_id && (
-                    <tr className="reporting-detail-row">
-                      <td colSpan={6}>
-                        <div className="custom-exercise-detail">
-                          <h4>{row.title}</h4>
-                          {row.description && (
-                            <p>
-                              <strong>Description:</strong> {row.description}
-                            </p>
-                          )}
-                          {row.topics && (
-                            <div>
-                              <strong>Topics:</strong>
-                              <pre className="profile-text">{row.topics}</pre>
-                            </div>
-                          )}
-                          {row.manager_prompt && (
-                            <div>
-                              <strong>Persona guidance:</strong>
-                              <pre className="profile-text">{row.manager_prompt}</pre>
-                            </div>
-                          )}
-                          {row.focus && (
-                            <p>
-                              <strong>Interaction focus:</strong> {row.focus}
-                            </p>
-                          )}
-                          {row.starter_code && (
-                            <div>
-                              <strong>Starter code:</strong>
-                              <pre className="profile-text">{row.starter_code}</pre>
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                </React.Fragment>
-              ))}
-              {customExercises.length === 0 && (
-                <tr>
-                  <td colSpan={6}>No custom exercises yet.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </section>
-
-        <section className="reporting-section">
-          <h2>Usage by User</h2>
-          {managerActivities && (
-            <p className="text-muted">
-              Manager activities (objective extraction, instructor assistant, analytics
-              pipeline, and viewing as a student) are excluded from the student rows below:{' '}
-              <strong>
-                {managerActivities.estimated_spend_usd.toLocaleString('en-US', {
-                  style: 'currency',
-                  currency: 'USD',
-                })}
-              </strong>{' '}
-              ({managerActivities.input_tokens.toLocaleString()} input /{' '}
-              {managerActivities.output_tokens.toLocaleString()} output tokens).
-            </p>
+            </section>
           )}
-          <div className="reporting-toolbar">
-            <label htmlFor="top-n-select">Show</label>
-            <select
-              id="top-n-select"
-              value={topN === 'all' ? 'all' : String(topN)}
-              onChange={(e) => setTopN(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-            >
-              <option value="10">Top 10</option>
-              <option value="25">Top 25</option>
-              <option value="50">Top 50</option>
-              <option value="all">All</option>
-            </select>
-          </div>
-          <table className="reporting-table">
-            <thead>
-              <tr>
-                <th>Username</th>
-                <th>Sessions</th>
-                <th>Messages</th>
-                <th>Last Active</th>
-                <th>Input Tokens</th>
-                <th>Output Tokens</th>
-                <th>Cache Read</th>
-                <th>Spend ($)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleByUser.map((row) => (
-                <React.Fragment key={row.user_id}>
-                  <tr
-                    className={`reporting-row reporting-row--clickable ${
-                      selectedUserId === row.user_id ? 'reporting-row--selected' : ''
-                    }`}
-                    onClick={() => void handleUserClick(row)}
+
+          {activeSection === 'objective-mastery' && (
+            <section className="reporting-section">
+              <h2>Objective Mastery</h2>
+              {masteryGrid ? <MasteryGrid grid={masteryGrid} /> : <p>Loading…</p>}
+            </section>
+          )}
+
+          {activeSection === 'objective-reports' && (
+            <section className="reporting-section">
+              <h2>Objective Reports</h2>
+              {!analyticsOverview ? (
+                <p>Loading…</p>
+              ) : (
+                <>
+                  <h3>Status by Student</h3>
+                  <table className="reporting-table">
+                    <thead>
+                      <tr>
+                        <th>Objective</th>
+                        <th>Student</th>
+                        <th>Status</th>
+                        <th>Trend</th>
+                        <th>Evidence</th>
+                        <th>Debug</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(objectives?.status_by_student ?? []).map((item) => (
+                        <tr key={`${item.objective_id}-${item.user_id}`}>
+                          <td>{item.objective_slug}</td>
+                          <td>{displayUserName(item)}</td>
+                          <td>{item.current_status}</td>
+                          <td>{item.trend}</td>
+                          <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
+                          <td>
+                            <button className="btn-secondary btn-small" onClick={() => void loadObjectiveDebug(item)}>
+                              Debug
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {(objectives?.status_by_student ?? []).length === 0 && (
+                        <tr>
+                          <td colSpan={6}>No objective states derived yet.</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+
+                  {objectiveDebug && (
+                    <div className="custom-exercise-detail" aria-live="polite">
+                      <h4>Objective Debug</h4>
+                      {objectiveDebugKey && <p>Selected row: {objectiveDebugKey}</p>}
+                      <pre className="profile-text">{JSON.stringify(objectiveDebug, null, 2)}</pre>
+                    </div>
+                  )}
+
+                  <h3>Objective Mastery Distribution</h3>
+                  <table className="reporting-table">
+                    <thead>
+                      <tr>
+                        <th>Objective</th>
+                        <th>Students</th>
+                        <th>Mastered</th>
+                        <th>Misconceptions</th>
+                        <th>Evidence</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(objectives?.mastery_distribution ?? []).map((item) => (
+                        <tr key={item.objective_id}>
+                          <td>{item.objective_slug}</td>
+                          <td>{item.student_count}</td>
+                          <td>{item.mastered_count}</td>
+                          <td>{item.misconception_count}</td>
+                          <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  <h3>Misconception Frequency</h3>
+                  <table className="reporting-table">
+                    <thead>
+                      <tr>
+                        <th>Objective</th>
+                        <th>Events</th>
+                        <th>Students</th>
+                        <th>Evidence</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(objectives?.misconception_frequency ?? []).map((item) => (
+                        <tr key={item.objective_id}>
+                          <td>{item.objective_slug}</td>
+                          <td>{item.event_count}</td>
+                          <td>{item.student_count}</td>
+                          <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
+                        </tr>
+                      ))}
+                      {(objectives?.misconception_frequency ?? []).length === 0 && (
+                        <tr>
+                          <td colSpan={4}>No misconceptions recorded.</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+
+                  <h3>Regressions</h3>
+                  <table className="reporting-table">
+                    <thead>
+                      <tr>
+                        <th>Objective</th>
+                        <th>Student</th>
+                        <th>Status</th>
+                        <th>Evidence</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(objectives?.regression_cases ?? []).map((item) => (
+                        <tr key={`${item.objective_id}-${item.user_id}`}>
+                          <td>{item.objective_slug}</td>
+                          <td>{displayUserName(item)}</td>
+                          <td>{item.current_status}</td>
+                          <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
+                        </tr>
+                      ))}
+                      {(objectives?.regression_cases ?? []).length === 0 && (
+                        <tr>
+                          <td colSpan={4}>No regressions detected.</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+
+                  <h3>Completion vs Mastery</h3>
+                  <table className="reporting-table">
+                    <thead>
+                      <tr>
+                        <th>Exercise</th>
+                        <th>Completed</th>
+                        <th>Mastered</th>
+                        <th>Completed Without Mastery</th>
+                        <th>Popup uses</th>
+                        <th>Evidence</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(objectives?.exercise_completion_vs_mastery ?? []).map((item) => (
+                        <tr key={item.exercise_id}>
+                          <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
+                          <td>{item.completed_count}</td>
+                          <td>{item.mastered_student_count}</td>
+                          <td>{item.completed_without_mastery_count}</td>
+                          <td>{item.popup_session_count ?? 0}</td>
+                          <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  <h3>Hidden Tests</h3>
+                  <table className="reporting-table">
+                    <thead>
+                      <tr>
+                        <th>Exercise</th>
+                        <th>Runs</th>
+                        <th>Passed</th>
+                        <th>Passed Without Mastery</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(objectives?.hidden_test_results ?? []).map((item) => (
+                        <tr key={item.exercise_id}>
+                          <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
+                          <td>{item.run_count}</td>
+                          <td>{item.passed_count}</td>
+                          <td>{item.passed_without_mastery_count}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  <h3>Assignment Gaps</h3>
+                  <table className="reporting-table">
+                    <thead>
+                      <tr>
+                        <th>Assignment</th>
+                        <th>Objective</th>
+                        <th>Students Needing Follow-up</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(objectives?.assignment_gaps ?? []).map((item) => (
+                        <tr key={`${item.assignment_slug}-${item.objective_id}`}>
+                          <td>{item.assignment_title ?? item.assignment_slug}</td>
+                          <td>{item.objective_slug}</td>
+                          <td>{item.gap_student_count}</td>
+                        </tr>
+                      ))}
+                      {(objectives?.assignment_gaps ?? []).length === 0 && (
+                        <tr>
+                          <td colSpan={3}>No due-date-gated assignment gaps.</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </>
+              )}
+            </section>
+          )}
+
+          {activeSection === 'authoring-insights' && (
+            <section className="reporting-section">
+              <h2>Authoring Insights</h2>
+              {!authoring ? (
+                <p>Loading…</p>
+              ) : (
+                <>
+                  <h3>Criterion Bottlenecks</h3>
+                  <table className="reporting-table">
+                    <thead>
+                      <tr>
+                        <th>Criterion</th>
+                        <th>Objective</th>
+                        <th>Students</th>
+                        <th>Stalled</th>
+                        <th>Mastered</th>
+                        <th>Stall rate</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {authoring.criterion_bottlenecks.map((item) => (
+                        <tr key={item.criterion_id}>
+                          <td>{item.criterion_label}</td>
+                          <td>{item.objective_slug}</td>
+                          <td>{item.student_count}</td>
+                          <td>{item.stalled_count}</td>
+                          <td>{item.mastered_count}</td>
+                          <td>{Math.round(item.stall_rate * 100)}%</td>
+                        </tr>
+                      ))}
+                      {authoring.criterion_bottlenecks.length === 0 && (
+                        <tr>
+                          <td colSpan={6}>No criterion states yet.</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+
+                  <h3>Per-Exercise Criterion Scoring</h3>
+                  {authoring.per_exercise_criteria.length === 0 && (
+                    <p>No exercises target mastery criteria yet.</p>
+                  )}
+                  {authoring.per_exercise_criteria.map((ex) => (
+                    <div key={ex.exercise_id} className="reporting-subsection">
+                      <h4>
+                        {ex.exercise_title ?? `Exercise ${ex.exercise_id}`}{' '}
+                        <span className="text-muted">({ex.attempted_count} attempted)</span>
+                      </h4>
+                      <table className="reporting-table">
+                        <thead>
+                          <tr>
+                            <th>Criterion</th>
+                            <th>Mastered</th>
+                            <th>Partial</th>
+                            <th>Struggling</th>
+                            <th>Misconception</th>
+                            <th>Insufficient</th>
+                            <th>Not observed</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {ex.criteria.map((c) => (
+                            <tr key={c.criterion_id}>
+                              <td>{c.criterion_label}</td>
+                              <td>{c.counts.mastered}</td>
+                              <td>{c.counts.partial}</td>
+                              <td>{c.counts.struggling}</td>
+                              <td>{c.counts.misconception}</td>
+                              <td>{c.counts.insufficient_evidence}</td>
+                              <td>{c.counts.not_observed}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ))}
+
+                  <h3>Coverage Gaps</h3>
+                  <table className="reporting-table">
+                    <thead>
+                      <tr>
+                        <th>Criterion</th>
+                        <th>Objective</th>
+                        <th>Gap</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {authoring.coverage_gaps.map((item) => (
+                        <tr key={item.criterion_id}>
+                          <td>{item.criterion_label}</td>
+                          <td>{item.objective_slug}</td>
+                          <td>{item.reason === 'untargeted' ? 'No exercise targets it' : 'Never observed'}</td>
+                        </tr>
+                      ))}
+                      {authoring.coverage_gaps.length === 0 && (
+                        <tr>
+                          <td colSpan={3}>No coverage gaps — every criterion is targeted and observed.</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </>
+              )}
+            </section>
+          )}
+
+          {activeSection === 'exercise-history' && (
+            <section className="reporting-section">
+              <h2>Exercise History</h2>
+              <div className="reporting-toolbar">
+                <label htmlFor="exercise-history-select">Exercise</label>
+                <select
+                  id="exercise-history-select"
+                  value={historyExerciseId === null ? '' : String(historyExerciseId)}
+                  onChange={(e) => e.target.value && void loadExerciseHistory(Number(e.target.value))}
+                >
+                  <option value="">Select an exercise…</option>
+                  {pickerExercises.map((ex) => (
+                    <option key={ex.exercise_id} value={ex.exercise_id}>
+                      {ex.exercise_title ?? `Exercise ${ex.exercise_id}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {pickerExercises.length === 0 && <p>No exercises target mastery criteria yet.</p>}
+              {exerciseHistoryLoading && <p>Loading…</p>}
+              {exerciseHistory && !exerciseHistoryLoading && (
+                <>
+                  <p className="text-muted">
+                    {exerciseHistory.targeted_criteria_count} targeted criteria · {exerciseHistory.items.length}{' '}
+                    sessions
+                  </p>
+                  <table className="reporting-table">
+                    <thead>
+                      <tr>
+                        <th>Student</th>
+                        <th>Started</th>
+                        <th>Mastery</th>
+                        <th>Detail</th>
+                        <th>Transcript</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {exerciseHistory.items.map((item) => (
+                        <tr key={item.conv_id}>
+                          <td>{displayUserName(item)}</td>
+                          <td>{formatDate(item.created_at, courseTimeZone)}</td>
+                          <td>
+                            <span className={`reporting-rollup reporting-rollup--${item.mastery_rollup}`}>
+                              {ROLLUP_LABEL[item.mastery_rollup] ?? item.mastery_rollup}
+                            </span>
+                          </td>
+                          <td>
+                            {item.mastery_counts.mastered}✓ / {item.mastery_counts.not_observed} not-observed of{' '}
+                            {item.targeted_criteria_count}
+                          </td>
+                          <td>
+                            <button
+                              className="btn-secondary btn-small"
+                              onClick={() =>
+                                setEvidenceTarget({ convId: item.conv_id, userId: item.user_id, tab: 'transcript' })
+                              }
+                            >
+                              View
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {exerciseHistory.items.length === 0 && (
+                        <tr>
+                          <td colSpan={5}>No processed sessions for this exercise yet.</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </>
+              )}
+            </section>
+          )}
+
+          {activeSection === 'spend-usage' && (
+            <>
+              {hourlyActive.some((item) => item.unique_users > 0) && (
+                <section className="reporting-section">
+                  <h2 className="reporting-section-title">Active Users by Hour ({tzAbbrev(courseTimeZone)})</h2>
+                  <HourlyActiveBar data={shiftHourBucketsToTimeZone(hourlyActive, courseTimeZone)} />
+                </section>
+              )}
+
+              <section className="reporting-section">
+                <h2>Spend Breakdown — Semester to Date</h2>
+                <SpendBreakdown breakdown={spendBreakdown} />
+              </section>
+
+              <section className="reporting-section">
+                <h2>Class Spend Trend</h2>
+                <div className="reporting-toolbar">
+                  <label htmlFor="trend-days-select">Show last</label>
+                  <select
+                    id="trend-days-select"
+                    value={String(trendDays)}
+                    onChange={(e) => setTrendDays(Number(e.target.value))}
                   >
-                    <td>{usernameFor(row.user_id)}</td>
-                    <td>{row.total_sessions}</td>
-                    <td>{row.total_messages}</td>
-                    <td>{formatDate(row.last_active, courseTimeZone)}</td>
-                    <td>{row.input_tokens.toLocaleString()}</td>
-                    <td>{row.output_tokens.toLocaleString()}</td>
-                    <td>{row.cache_read_tokens.toLocaleString()}</td>
-                    <td>{row.estimated_spend_usd.toLocaleString('en-US', { style: 'currency', currency: 'USD' })}</td>
-                  </tr>
-                  {selectedUserId === row.user_id && (
-                    <tr className="reporting-detail-row">
-                      <td colSpan={8}>
-                        <div className="detail-tabs">
-                          <button
-                            className={`detail-tab${detailTab === 'overview' ? ' detail-tab--active' : ''}`}
-                            onClick={() => handleTabChange('overview')}
-                          >
-                            Analytics
-                          </button>
-                          <button
-                            className={`detail-tab${detailTab === 'sessions' ? ' detail-tab--active' : ''}`}
-                            onClick={() => handleTabChange('sessions')}
-                          >
-                            Sessions
-                          </button>
-                          <button
-                            className={`detail-tab${detailTab === 'tokens' ? ' detail-tab--active' : ''}`}
-                            onClick={() => void handleTokenTabClick(row.user_id)}
-                          >
-                            Tokens
-                          </button>
-                          <button
-                            className={`detail-tab${detailTab === 'trend' ? ' detail-tab--active' : ''}`}
-                            onClick={() => void handleTrendTabClick(row.user_id)}
-                          >
-                            Trend
-                          </button>
-                        </div>
-                        {detailTab === 'overview' && (
-                          studentAnalyticsLoading ? (
-                            <p>Loading…</p>
-                          ) : studentAnalytics ? (
-                            <div className="custom-exercise-detail">
-                              {studentAnalytics.manager_profile_summary && (
-                                <p>{studentAnalytics.manager_profile_summary}</p>
-                              )}
-                              <p>
-                                {displayUserName(studentAnalytics)} has {studentAnalytics.mentor_session_count} mentor
-                                sessions. High repeat mentor usage:{' '}
-                                {studentAnalytics.high_repeat_mentor ? 'Yes' : 'No'}.
-                              </p>
-                              {studentAnalytics.manager_profile?.topics &&
-                                studentAnalytics.manager_profile.topics.length > 0 && (
-                                  <>
-                                    <h4>Topic States</h4>
-                                    <table className="reporting-table">
-                                      <thead>
-                                        <tr>
-                                          <th>Topic</th>
-                                          <th>State</th>
-                                          <th>Trend</th>
-                                          <th>Latest Evidence</th>
-                                        </tr>
-                                      </thead>
-                                      <tbody>
-                                        {studentAnalytics.manager_profile.topics.map((item, index) => (
-                                          <tr key={`${textValue(item.topic)}-${index}`}>
-                                            <td>{textValue(item.topic)}</td>
-                                            <td>{textValue(item.current_state)}</td>
-                                            <td>{textValue(item.trend)}</td>
-                                            <td>{textValue(item.latest_evidence_excerpt)}</td>
-                                          </tr>
-                                        ))}
-                                      </tbody>
-                                    </table>
-                                  </>
-                                )}
-                              {studentAnalytics.manager_profile?.support_recommendations &&
-                                studentAnalytics.manager_profile.support_recommendations.length > 0 && (
-                                  <>
-                                    <h4>Support Recommendations</h4>
-                                    <table className="reporting-table">
-                                      <thead>
-                                        <tr>
-                                          <th>Topic</th>
-                                          <th>Recommendation</th>
-                                        </tr>
-                                      </thead>
-                                      <tbody>
-                                        {studentAnalytics.manager_profile.support_recommendations.map((item, index) => (
-                                          <tr key={`${textValue(item.topic)}-${index}`}>
-                                            <td>{textValue(item.topic)}</td>
-                                            <td>{textValue(item.recommendation)}</td>
-                                          </tr>
-                                        ))}
-                                      </tbody>
-                                    </table>
-                                  </>
-                                )}
-                              {(studentAnalytics.active_concerns ?? []).length > 0 && (
-                                <>
-                                  <h4>Active Concerns</h4>
-                                  <table className="reporting-table">
+                    <option value="7">7 days</option>
+                    <option value="30">30 days</option>
+                    <option value="90">90 days</option>
+                  </select>
+                </div>
+                <SpendTrendChart data={classSpendTrend} />
+              </section>
+
+              <section className="reporting-section">
+                <h2>Usage by Kind</h2>
+                <table className="reporting-table">
+                  <thead>
+                    <tr>
+                      <th>Kind</th>
+                      <th>Sessions</th>
+                      <th>Messages</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {byKind.map((row) => (
+                      <tr key={row.kind}>
+                        <td>{row.kind}</td>
+                        <td>{row.session_count}</td>
+                        <td>{row.message_count}</td>
+                      </tr>
+                    ))}
+                    {byKind.length === 0 && (
+                      <tr>
+                        <td colSpan={3}>No data yet.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </section>
+
+              <section className="reporting-section">
+                <h2>Usage by User</h2>
+                {managerActivities && (
+                  <p className="text-muted">
+                    Manager activities (objective extraction and viewing as a student) are excluded from the student
+                    rows below:{' '}
+                    <strong>
+                      {managerActivities.estimated_spend_usd.toLocaleString('en-US', {
+                        style: 'currency',
+                        currency: 'USD',
+                      })}
+                    </strong>{' '}
+                    ({managerActivities.input_tokens.toLocaleString()} input /{' '}
+                    {managerActivities.output_tokens.toLocaleString()} output tokens).
+                  </p>
+                )}
+                <div className="reporting-toolbar">
+                  <label htmlFor="top-n-select">Show</label>
+                  <select
+                    id="top-n-select"
+                    value={topN === 'all' ? 'all' : String(topN)}
+                    onChange={(e) => setTopN(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+                  >
+                    <option value="10">Top 10</option>
+                    <option value="25">Top 25</option>
+                    <option value="50">Top 50</option>
+                    <option value="all">All</option>
+                  </select>
+                </div>
+                <table className="reporting-table">
+                  <thead>
+                    <tr>
+                      <th>Username</th>
+                      <th>Sessions</th>
+                      <th>Messages</th>
+                      <th>Last Active</th>
+                      <th>Input Tokens</th>
+                      <th>Output Tokens</th>
+                      <th>Cache Read</th>
+                      <th>Spend ($)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleByUser.map((row) => (
+                      <React.Fragment key={row.user_id}>
+                        <tr
+                          className={`reporting-row reporting-row--clickable ${
+                            selectedUserId === row.user_id ? 'reporting-row--selected' : ''
+                          }`}
+                          onClick={() => void handleUserClick(row)}
+                        >
+                          <td>{usernameFor(row.user_id)}</td>
+                          <td>{row.total_sessions}</td>
+                          <td>{row.total_messages}</td>
+                          <td>{formatDate(row.last_active, courseTimeZone)}</td>
+                          <td>{row.input_tokens.toLocaleString()}</td>
+                          <td>{row.output_tokens.toLocaleString()}</td>
+                          <td>{row.cache_read_tokens.toLocaleString()}</td>
+                          <td>
+                            {row.estimated_spend_usd.toLocaleString('en-US', { style: 'currency', currency: 'USD' })}
+                          </td>
+                        </tr>
+                        {selectedUserId === row.user_id && (
+                          <tr className="reporting-detail-row">
+                            <td colSpan={8}>
+                              <div className="detail-tabs">
+                                <button
+                                  className={`detail-tab${detailTab === 'sessions' ? ' detail-tab--active' : ''}`}
+                                  onClick={() => setDetailTab('sessions')}
+                                >
+                                  Sessions
+                                </button>
+                                <button
+                                  className={`detail-tab${detailTab === 'tokens' ? ' detail-tab--active' : ''}`}
+                                  onClick={() => void handleTokenTabClick(row.user_id)}
+                                >
+                                  Tokens
+                                </button>
+                                <button
+                                  className={`detail-tab${detailTab === 'trend' ? ' detail-tab--active' : ''}`}
+                                  onClick={() => void handleTrendTabClick(row.user_id)}
+                                >
+                                  Trend
+                                </button>
+                              </div>
+                              {detailTab === 'sessions' &&
+                                (detailLoading ? (
+                                  <p>Loading…</p>
+                                ) : detail ? (
+                                  <table className="session-table">
                                     <thead>
                                       <tr>
-                                        <th>Category</th>
-                                        <th>Severity</th>
-                                        <th>Description</th>
-                                        <th>Evidence</th>
+                                        <th>Conversation ID</th>
+                                        <th>Kind</th>
+                                        <th>Started</th>
+                                        <th>Messages</th>
                                       </tr>
                                     </thead>
                                     <tbody>
-                                      {(studentAnalytics.active_concerns ?? []).map((item) => (
-                                        <tr key={item.id}>
-                                          <td>{item.topic ? `${item.category}: ${item.topic}` : item.category}</td>
-                                          <td>{item.severity}</td>
-                                          <td>{item.description}</td>
-                                          <td>{renderEvidenceAnchor('Transcript', item.evidence_link)}</td>
+                                      {detail.sessions.map((item) => (
+                                        <tr key={item.conv_id}>
+                                          <td>{item.conv_id}</td>
+                                          <td>{item.kind}</td>
+                                          <td>{formatDate(item.created_at, courseTimeZone)}</td>
+                                          <td>{item.message_count}</td>
                                         </tr>
                                       ))}
                                     </tbody>
                                   </table>
-                                </>
-                              )}
-                              {(studentAnalytics.reduced_concerns ?? []).length > 0 && (
-                                <>
-                                  <h4>Reduced Concern History</h4>
-                                  <table className="reporting-table">
-                                    <thead>
-                                      <tr>
-                                        <th>Category</th>
-                                        <th>Severity</th>
-                                        <th>Description</th>
-                                        <th>Evidence</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {(studentAnalytics.reduced_concerns ?? []).map((item) => (
-                                        <tr key={item.id}>
-                                          <td>{item.topic ? `${item.category}: ${item.topic}` : item.category}</td>
-                                          <td>{item.severity}</td>
-                                          <td>{item.description}</td>
-                                          <td>{renderEvidenceAnchor('Transcript', item.evidence_link)}</td>
+                                ) : null)}
+                              {detailTab === 'tokens' && (
+                                <div className="token-detail">
+                                  {tokenDetail === null ? (
+                                    <p>Loading…</p>
+                                  ) : tokenDetail.length === 0 ? (
+                                    <p>No token usage recorded for this user.</p>
+                                  ) : (
+                                    <table className="reporting-table">
+                                      <thead>
+                                        <tr>
+                                          <th>Model</th>
+                                          <th>Input</th>
+                                          <th>Output</th>
+                                          <th>Cache Read</th>
+                                          <th>Cache Write</th>
                                         </tr>
-                                      ))}
-                                    </tbody>
-                                  </table>
-                                </>
-                              )}
-                              <h4>Exercise Analytics</h4>
-                              <table className="reporting-table">
-                                <thead>
-                                  <tr>
-                                    <th>Exercise</th>
-                                    <th>Status</th>
-                                    <th>Effectiveness</th>
-                                    <th>Difficulty Topics</th>
-                                    <th>Persistent Confusion</th>
-                                    <th>Evidence</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {studentAnalytics.exercises.map((item) => (
-                                    <tr key={item.exercise_id}>
-                                      <td>{item.title ?? `Exercise ${item.exercise_id}`}</td>
-                                      <td>{item.latest_status}</td>
-                                      <td>{formatEffectiveness(item.latest_effectiveness)}</td>
-                                      <td>{item.difficulty_topics.join(', ') || '—'}</td>
-                                      <td>{item.persistent_confusion ? 'Yes' : 'No'}</td>
-                                      <td>{renderEvidenceAnchor('Session summary', item.evidence_link)}</td>
-                                    </tr>
-                                  ))}
-                                  {studentAnalytics.exercises.length === 0 && (
-                                    <tr>
-                                      <td colSpan={6}>No exercise analytics for this student yet.</td>
-                                    </tr>
+                                      </thead>
+                                      <tbody>
+                                        {tokenDetail.map((item) => (
+                                          <tr key={item.model}>
+                                            <td>{item.model || '(unknown)'}</td>
+                                            <td>{item.input_tokens.toLocaleString()}</td>
+                                            <td>{item.output_tokens.toLocaleString()}</td>
+                                            <td>{item.cache_read_tokens.toLocaleString()}</td>
+                                            <td>{item.cache_creation_tokens.toLocaleString()}</td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
                                   )}
-                                </tbody>
-                              </table>
-                              {studentAnalytics.completed_followed_by_persistent_confusion.length > 0 && (
-                                <>
-                                  <h4>Completed Then Still Confused</h4>
-                                  <table className="reporting-table">
-                                    <thead>
-                                      <tr>
-                                        <th>Exercise</th>
-                                        <th>Topics</th>
-                                        <th>Evidence</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {studentAnalytics.completed_followed_by_persistent_confusion.map((item) => (
-                                        <tr key={`${item.user_id}-${item.exercise_id}`}>
-                                          <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
-                                          <td>{item.topics.join(', ') || '—'}</td>
-                                          <td>
-                                            {renderEvidenceAnchor('Summary', item.summary_link)}
-                                          </td>
-                                        </tr>
-                                      ))}
-                                    </tbody>
-                                  </table>
-                                </>
+                                </div>
+                              )}
+                              {detailTab === 'trend' && (
+                                <div className="token-detail">
+                                  {studentTrendLoading ? <p>Loading…</p> : <SpendTrendChart data={studentSpendTrend} />}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    ))}
+                    {byUser.length === 0 && (
+                      <tr>
+                        <td colSpan={8}>No user data yet.</td>
+                      </tr>
+                    )}
+                    {byUser.length > 0 &&
+                      (() => {
+                        const spends = sortedByUser.map((r) => r.estimated_spend_usd);
+                        const total = spends.reduce((s, v) => s + v, 0);
+                        const mean = total / spends.length;
+                        const sorted = [...spends].sort((a, b) => a - b);
+                        const median = sorted[Math.floor(sorted.length / 2)];
+                        const p90 = sorted[Math.floor(sorted.length * 0.9)];
+                        const max = sorted[sorted.length - 1];
+                        const fmt = (v: number) => v.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+                        return (
+                          <tr className="reporting-row reporting-totals-row">
+                            <td colSpan={7}>
+                              <strong>Total spend</strong> — Mean {fmt(mean)} · Median {fmt(median)} · p90 {fmt(p90)} ·
+                              Max {fmt(max)}
+                            </td>
+                            <td>
+                              <strong>{fmt(total)}</strong>
+                            </td>
+                          </tr>
+                        );
+                      })()}
+                  </tbody>
+                </table>
+              </section>
+            </>
+          )}
+
+          {activeSection === 'custom-exercises' && (
+            <section className="reporting-section">
+              <h2>Custom Exercises</h2>
+              <table className="reporting-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Type</th>
+                    <th>Mode</th>
+                    <th>User</th>
+                    <th>Interacted</th>
+                    <th>Details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(customExercises ?? []).map((row) => (
+                    <React.Fragment key={row.exercise_id}>
+                      <tr
+                        className={`reporting-row reporting-row--clickable ${
+                          selectedExercise?.exercise_id === row.exercise_id ? 'reporting-row--selected' : ''
+                        }`}
+                        onClick={() =>
+                          setSelectedExercise(selectedExercise?.exercise_id === row.exercise_id ? null : row)
+                        }
+                      >
+                        <td>{formatDate(row.created_at, courseTimeZone)}</td>
+                        <td>{row.kind === 'ta_office_hours' ? 'TA Office Hours' : 'Pair Coding'}</td>
+                        <td>{row.mode ?? '—'}</td>
+                        <td>{row.user_id}</td>
+                        <td>{row.interacted ? 'Yes' : 'No'}</td>
+                        <td>{row.details ?? '—'}</td>
+                      </tr>
+                      {selectedExercise?.exercise_id === row.exercise_id && (
+                        <tr className="reporting-detail-row">
+                          <td colSpan={6}>
+                            <div className="custom-exercise-detail">
+                              <h4>{row.title}</h4>
+                              {row.description && (
+                                <p>
+                                  <strong>Description:</strong> {row.description}
+                                </p>
+                              )}
+                              {row.topics && (
+                                <div>
+                                  <strong>Topics:</strong>
+                                  <pre className="profile-text">{row.topics}</pre>
+                                </div>
+                              )}
+                              {row.manager_prompt && (
+                                <div>
+                                  <strong>Persona guidance:</strong>
+                                  <pre className="profile-text">{row.manager_prompt}</pre>
+                                </div>
+                              )}
+                              {row.focus && (
+                                <p>
+                                  <strong>Interaction focus:</strong> {row.focus}
+                                </p>
+                              )}
+                              {row.starter_code && (
+                                <div>
+                                  <strong>Starter code:</strong>
+                                  <pre className="profile-text">{row.starter_code}</pre>
+                                </div>
                               )}
                             </div>
-                          ) : (
-                            <p>No student analytics available.</p>
-                          )
-                        )}
-                        {detailTab === 'sessions' && (
-                          detailLoading ? (
-                            <p>Loading…</p>
-                          ) : detail ? (
-                            <table className="session-table">
-                              <thead>
-                                <tr>
-                                  <th>Conversation ID</th>
-                                  <th>Kind</th>
-                                  <th>Started</th>
-                                  <th>Messages</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {detail.sessions.map((item) => (
-                                  <tr key={item.conv_id}>
-                                    <td>{item.conv_id}</td>
-                                    <td>{item.kind}</td>
-                                    <td>{formatDate(item.created_at, courseTimeZone)}</td>
-                                    <td>{item.message_count}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          ) : null
-                        )}
-                        {detailTab === 'tokens' && (
-                          <div className="token-detail">
-                            {tokenDetail === null ? (
-                              <p>Loading…</p>
-                            ) : tokenDetail.length === 0 ? (
-                              <p>No token usage recorded for this user.</p>
-                            ) : (
-                              <table className="reporting-table">
-                                <thead>
-                                  <tr>
-                                    <th>Model</th>
-                                    <th>Input</th>
-                                    <th>Output</th>
-                                    <th>Cache Read</th>
-                                    <th>Cache Write</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {tokenDetail.map((item) => (
-                                    <tr key={item.model}>
-                                      <td>{item.model || '(unknown)'}</td>
-                                      <td>{item.input_tokens.toLocaleString()}</td>
-                                      <td>{item.output_tokens.toLocaleString()}</td>
-                                      <td>{item.cache_read_tokens.toLocaleString()}</td>
-                                      <td>{item.cache_creation_tokens.toLocaleString()}</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            )}
-                          </div>
-                        )}
-                        {detailTab === 'trend' && (
-                          <div className="token-detail">
-                            {studentTrendLoading ? (
-                              <p>Loading…</p>
-                            ) : (
-                              <SpendTrendChart data={studentSpendTrend} />
-                            )}
-                          </div>
-                        )}
-                      </td>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  ))}
+                  {customExercises !== null && customExercises.length === 0 && (
+                    <tr>
+                      <td colSpan={6}>No custom exercises yet.</td>
                     </tr>
                   )}
-                </React.Fragment>
-              ))}
-              {byUser.length === 0 && (
-                <tr>
-                  <td colSpan={8}>No user data yet.</td>
-                </tr>
-              )}
-              {byUser.length > 0 && (() => {
-                const spends = sortedByUser.map((r) => r.estimated_spend_usd);
-                const total = spends.reduce((s, v) => s + v, 0);
-                const mean = total / spends.length;
-                const sorted = [...spends].sort((a, b) => a - b);
-                const median = sorted[Math.floor(sorted.length / 2)];
-                const p90 = sorted[Math.floor(sorted.length * 0.9)];
-                const max = sorted[sorted.length - 1];
-                const fmt = (v: number) =>
-                  v.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-                return (
-                  <tr className="reporting-row reporting-totals-row">
-                    <td colSpan={7}><strong>Total spend</strong> — Mean {fmt(mean)} · Median {fmt(median)} · p90 {fmt(p90)} · Max {fmt(max)}</td>
-                    <td><strong>{fmt(total)}</strong></td>
-                  </tr>
-                );
-              })()}
-            </tbody>
-          </table>
-        </section>
-      </main>
+                </tbody>
+              </table>
+            </section>
+          )}
+        </main>
+      </div>
     </div>
   );
 }
