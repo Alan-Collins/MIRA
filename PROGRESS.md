@@ -1,5 +1,32 @@
 # Progress
 
+## Manager insights redesign: remove the manager-analytics pipeline, derive insights from evidence ✅
+
+Post-UAT redesign (2026-06-26), per `.scratch/manager_insights_redesign.md` +
+`.scratch/dead_code.md` "Manager-facing summarization pipeline" checklist. Removed the second,
+manager-only LLM pass (~1/3 of running cost) and rebuilt every surviving manager insight from the
+student-facing learning-evidence tables.
+
+- **Removed pipeline/data:** the 5 `manager_*` tables (+ migrations, retention & user-deletion
+  cascade rows), `manager_analytics_repository.py`, `manager/profile_service.py`, the summarizer's
+  manager-analytics branch + `manager_pipelines_enabled` gate/config seed, and the
+  `extract_manager_insights` / `merge_manager_student_profile` prompts.
+- **Removed persona:** the whole `manager_assistant` persona — handler, tools, `analytics_formatters`,
+  prompt, conversation kind, and the `InstructorAssistantView` (frontend route + card + config toggle).
+- **Reworked `ManagerAnalyticsService`:** dropped all insight/concern/topic/effectiveness/student-detail
+  methods + their routes; rebuilt exercise completion-vs-mastery from each evidence event's
+  `source_json["exercise_outcome"]`; recompute overview totals from evidence; `get_evidence` uses the
+  raw session path for all convs.
+- **New deterministic insights (no LLM):** `get_authoring_insights` (A1 per-exercise targeted-criterion
+  scoring, A2 cohort criterion-bottleneck ranking, A3 coverage-gap detection) and `get_exercise_history`
+  (A8 by-exercise transcript list with at-a-glance mastery rollups), with new routes.
+- **Frontend:** ReportingView reorganized into the settings-style sidebar layout (A9) — each section
+  fetches only when selected; removed the dead manager-pipeline panels; added Authoring insights (A1-A3)
+  and Exercise history (A8) sections.
+- **Decisions:** build everything incl. A1-A3 (user); drop `high_repeat_mentor_users` rather than
+  recompute it (user, resolving the redesign-A7 vs deletion-checklist conflict).
+- **Tests:** backend `1458 passed, 27 skipped`; frontend `968 passed`, `tsc` clean.
+
 ## Remove mastery-criterion `description` + legacy `course_objectives.success_criteria` ✅
 
 Post-UAT cleanup (2026-06-26). Completed the deferred batch from

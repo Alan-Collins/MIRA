@@ -320,10 +320,13 @@ and still gate mastery, but their text is withheld from students.
   re-tested — they stay mastered. The bar is strict: a criterion passes only on an unambiguous,
   high-confidence, independent demonstration. The same deterministic roll-up then decides
   whether the objective flips to `mastered`.
-- **Manager analytics.** The same per-objective and per-criterion states aggregate into the
-  manager surface, so you can see where a cohort is stuck (e.g. a criterion many students reach
-  `partial` but not `mastered` on, often a signal that the criterion is ambiguous or
-  under-exercised).
+- **Manager analytics.** The manager surface is computed *directly* from these per-objective and
+  per-criterion states and the underlying evidence events — there is no separate manager-only LLM
+  pass. Deterministic rollups show where a cohort is stuck: per-exercise criterion scoring,
+  criterion "bottleneck" ranking (a criterion many students reach `partial` but not `mastered` on
+  is a signal that it is ambiguous or under-exercised), coverage gaps (criteria no exercise targets
+  or that were never observed), the mastery grid, misconception frequency, regressions, and
+  completion-vs-mastery.
 
 ### What this means when you edit a live course
 

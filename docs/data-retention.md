@@ -39,15 +39,14 @@ Retention is controlled by the `retention_days` system-config key.
 - **When set to a positive number of days**, a periodic backstop sweep purges
   *conversation-level* data older than that window:
   - sessions and their messages (transcripts/code)
-  - per-session manager analytics tied to those sessions (session insights,
-    concern flags, session summaries)
+  - per-session summaries tied to those sessions (`session_summaries`)
   - hidden-test runs for those sessions
   - conversation-tied pipeline audit logs (which embed rendered prompts and
     transcript excerpts)
 
   **Kept past the window:** the *derived per-objective rollup* —
-  `learning_evidence_events`, `student_objective_states` (mastery), and the
-  `manager_student_profiles` narrative — plus operational `llm_usage` counts.
+  `learning_evidence_events` and `student_objective_states` (mastery) — plus
+  operational `llm_usage` counts.
   These let an instructor retain a student's learning progress after the raw
   conversation data ages out. Bug reports (`issue_reports`) are kept too, with
   their dangling conversation link nulled.
