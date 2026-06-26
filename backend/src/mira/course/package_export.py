@@ -147,7 +147,6 @@ class CoursePackageExporter:
                     "available_until": exercise.available_until,
                     "archived_at": exercise.archived_at,
                     "objective_ids": json.loads(exercise.objective_ids_json or "[]"),
-                    "objective_success_criteria": json.loads(exercise.objective_success_criteria_json or "{}"),
                     "objective_criteria_uids": json.loads(exercise.objective_criteria_uids_json or "{}"),
                     "completion_criteria": exercise.completion_criteria,
                     "run_mem_limit_mb": exercise.run_mem_limit_mb,

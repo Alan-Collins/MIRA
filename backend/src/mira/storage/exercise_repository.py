@@ -43,7 +43,6 @@ class Exercise:
     available_until: str | None = None
     archived_at: str | None = None
     objective_ids_json: str = "[]"
-    objective_success_criteria_json: str = "{}"
     objective_criteria_uids_json: str = "{}"
     completion_criteria: str | None = None
     hidden_tests: str | None = None
@@ -71,7 +70,7 @@ _SELECT_COLS = (
     "id, exercise_uid, slug, course_run_id, module_id,"
     " kind, title, description, manager_prompt, topics, ta_topics_json,"
     " status, available_from, available_until, archived_at, objective_ids_json,"
-    " objective_success_criteria_json, completion_criteria, hidden_tests,"
+    " completion_criteria, hidden_tests,"
     " created_at, updated_at,"
     " mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
     " created_by_user_id, target_user_id, before_script,"
@@ -89,16 +88,16 @@ def _row_to_exercise(row: tuple) -> Exercise:
         manager_prompt=row[8],
         topics=row[9],
         ta_topics_json=row[10] if len(row) > 10 and row[10] is not None else "[]",
-        created_at=row[19],
-        updated_at=row[20],
-        mode=row[21] if len(row) > 21 else None,
-        focus=row[22] if len(row) > 22 else None,
-        starter_code=row[23] if len(row) > 23 else None,
-        starter_code_language=row[24] if len(row) > 24 else None,
-        allow_student_reset=bool(row[25]) if len(row) > 25 else True,
-        persona_names=row[26] if len(row) > 26 else None,
-        created_by_user_id=row[27] if len(row) > 27 else None,
-        target_user_id=row[28] if len(row) > 28 else None,
+        created_at=row[18],
+        updated_at=row[19],
+        mode=row[20] if len(row) > 20 else None,
+        focus=row[21] if len(row) > 21 else None,
+        starter_code=row[22] if len(row) > 22 else None,
+        starter_code_language=row[23] if len(row) > 23 else None,
+        allow_student_reset=bool(row[24]) if len(row) > 24 else True,
+        persona_names=row[25] if len(row) > 25 else None,
+        created_by_user_id=row[26] if len(row) > 26 else None,
+        target_user_id=row[27] if len(row) > 27 else None,
         exercise_uid=row[1],
         slug=row[2],
         course_run_id=row[3],
@@ -108,16 +107,15 @@ def _row_to_exercise(row: tuple) -> Exercise:
         available_until=row[13],
         archived_at=row[14],
         objective_ids_json=row[15],
-        objective_success_criteria_json=row[16],
-        completion_criteria=row[17],
-        hidden_tests=row[18],
-        before_script=row[29] if len(row) > 29 else None,
-        run_mem_limit_mb=row[30] if len(row) > 30 else None,
-        run_timeout_s=row[31] if len(row) > 31 else None,
-        is_test_draft=bool(row[32]) if len(row) > 32 and row[32] is not None else False,
-        test_draft_source_id=row[33] if len(row) > 33 else None,
+        completion_criteria=row[16],
+        hidden_tests=row[17],
+        before_script=row[28] if len(row) > 28 else None,
+        run_mem_limit_mb=row[29] if len(row) > 29 else None,
+        run_timeout_s=row[30] if len(row) > 30 else None,
+        is_test_draft=bool(row[31]) if len(row) > 31 and row[31] is not None else False,
+        test_draft_source_id=row[32] if len(row) > 32 else None,
         objective_criteria_uids_json=(
-            row[34] if len(row) > 34 and row[34] is not None else "{}"
+            row[33] if len(row) > 33 and row[33] is not None else "{}"
         ),
     )
 
@@ -150,7 +148,6 @@ class ExerciseRepository:
         available_until: str | None = None,
         archived_at: str | None = None,
         objective_ids_json: str = "[]",
-        objective_success_criteria_json: str = "{}",
         objective_criteria_uids_json: str = "{}",
         completion_criteria: str | None = None,
         hidden_tests: str | None = None,
@@ -165,16 +162,16 @@ class ExerciseRepository:
             "INSERT INTO exercises"
             " (exercise_uid, slug, course_run_id, module_id, kind, title, description,"
             "  manager_prompt, topics, ta_topics_json, status, available_from, available_until,"
-            "  archived_at, objective_ids_json, objective_success_criteria_json,"
+            "  archived_at, objective_ids_json,"
             "  objective_criteria_uids_json,"
             "  completion_criteria, hidden_tests, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
             "  before_script, run_mem_limit_mb, run_timeout_s, is_test_draft, test_draft_source_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 exercise_uid, slug, course_run_id, module_id, kind, title, description,
                 manager_prompt, topics, ta_topics_json, status, available_from, available_until,
-                archived_at, objective_ids_json, objective_success_criteria_json,
+                archived_at, objective_ids_json,
                 objective_criteria_uids_json,
                 completion_criteria, hidden_tests, now, now, mode,
                 focus, starter_code, starter_code_language, int(allow_student_reset),
@@ -205,7 +202,6 @@ class ExerciseRepository:
         created_by_user_id: str,
         target_user_id: str,
         objective_ids_json: str = "[]",
-        objective_success_criteria_json: str = "{}",
         completion_criteria: str | None = None,
         hidden_tests: str | None = None,
         before_script: str | None = None,
@@ -220,14 +216,14 @@ class ExerciseRepository:
         async with self._conn.execute(
             "INSERT INTO exercises"
             " (kind, title, description, manager_prompt, topics, ta_topics_json, status,"
-            "  objective_ids_json, objective_success_criteria_json, completion_criteria,"
+            "  objective_ids_json, completion_criteria,"
             "  hidden_tests, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, persona_names,"
             "  created_by_user_id, target_user_id, before_script)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 kind, title, description, manager_prompt, topics, ta_topics_json, objective_ids_json,
-                objective_success_criteria_json, completion_criteria, hidden_tests,
+                completion_criteria, hidden_tests,
                 now, now, mode, focus, starter_code,
                 starter_code_language, persona_names, created_by_user_id, target_user_id,
                 before_script,
@@ -301,7 +297,7 @@ class ExerciseRepository:
             "starter_code", "starter_code_language", "allow_student_reset",
             "persona_names", "exercise_uid", "slug", "course_run_id", "module_id",
             "status", "available_from", "available_until", "archived_at",
-            "objective_ids_json", "objective_success_criteria_json",
+            "objective_ids_json",
             "objective_criteria_uids_json",
             "completion_criteria", "hidden_tests", "before_script",
             "run_mem_limit_mb", "run_timeout_s",

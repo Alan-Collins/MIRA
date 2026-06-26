@@ -356,7 +356,7 @@ describe('ExerciseConfigView — create form', () => {
       expect(postCall).toBeDefined();
       const body = JSON.parse(postCall![1].body as string);
       expect(body.objective_references).toEqual([
-        { objective_slug: 'tuple-mutability', success_criteria: [], criterion_uids: [] },
+        { objective_slug: 'tuple-mutability', criterion_uids: [] },
       ]);
     });
   });
@@ -393,7 +393,7 @@ describe('ExerciseConfigView — create form', () => {
       expect(postCall).toBeDefined();
       const body = JSON.parse(postCall![1].body as string);
       expect(body.objective_references).toEqual([
-        { objective_slug: 'tuple-mutability', success_criteria: [], criterion_uids: ['crit-typeerror'] },
+        { objective_slug: 'tuple-mutability', criterion_uids: ['crit-typeerror'] },
       ]);
     });
   });

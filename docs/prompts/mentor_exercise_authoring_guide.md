@@ -63,11 +63,11 @@ contradictions or how patient to be). Do not put success or completion criteria 
 `topics` or `manager_prompt`.
 
 Use `objective_references` for stable approved learning objectives when you know the
-objective slug. Each reference should include the objective slug and concise success
-criteria describing what demonstrates understanding for that objective.
+objective slug. Each reference is just the objective slug the exercise targets; the
+objective's own mastery criteria define what demonstrates understanding.
 
 Use `completion_criteria` for the session-level condition that means the exercise is
-complete. This is separate from objective success criteria.
+complete. This is separate from an objective's mastery criteria.
 
 **`pair_coding`** — use when the student needs hands-on procedural practice.
 - `description` (visible to both student and AI): state the goal only — no hints,

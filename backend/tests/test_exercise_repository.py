@@ -388,7 +388,6 @@ async def test_create_persists_scheduled_exercise_fields(repo: ExerciseRepositor
         available_from="2026-05-10T11:00:00+00:00",
         available_until="2026-05-11T11:00:00+00:00",
         objective_ids_json='["tuple-mutability"]',
-        objective_success_criteria_json='{"tuple-mutability":["predict TypeError"]}',
         completion_criteria="Pass visible checks",
         hidden_tests="assert solve() == 42",
     )
@@ -402,7 +401,6 @@ async def test_create_persists_scheduled_exercise_fields(repo: ExerciseRepositor
     assert fetched.module_id == 4
     assert fetched.status == "scheduled"
     assert fetched.objective_ids_json == '["tuple-mutability"]'
-    assert fetched.objective_success_criteria_json == '{"tuple-mutability":["predict TypeError"]}'
     assert fetched.completion_criteria == "Pass visible checks"
     assert fetched.hidden_tests == "assert solve() == 42"
 

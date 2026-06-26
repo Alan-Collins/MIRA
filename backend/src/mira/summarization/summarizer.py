@@ -1097,7 +1097,7 @@ class Summarizer:
 
         def _obj_ctx(objective) -> dict:
             return self._objective_context(
-                objective, exercise, criteria_by_objective_id.get(objective.id)
+                objective, criteria_by_objective_id.get(objective.id)
             )
 
         prior_anchors, prior_freeform, prior_open_threads = (
@@ -1317,25 +1317,16 @@ class Summarizer:
             "starter_code_language": exercise.starter_code_language,
             "starter_code": exercise.starter_code,
             "objective_slugs": Summarizer._decode_json_list(exercise.objective_ids_json),
-            "objective_success_criteria": Summarizer._decode_json_object(
-                exercise.objective_success_criteria_json
-            ),
             "completion_criteria": exercise.completion_criteria,
             "has_hidden_tests": bool(exercise.hidden_tests),
         }
 
     @staticmethod
-    def _objective_context(objective, exercise, criteria: list | None = None) -> dict:
-        success_by_slug = (
-            Summarizer._decode_json_object(exercise.objective_success_criteria_json)
-            if exercise is not None
-            else {}
-        )
+    def _objective_context(objective, criteria: list | None = None) -> dict:
         return {
             "slug": objective.slug,
             "label": objective.label,
             "description": objective.description,
-            "exercise_success_criteria": success_by_slug.get(objective.slug, []),
             # The manager's structured mastery rubric. Tag each evidence item with
             # the matching criterion_uid; off-rubric signal omits it. Hidden
             # criteria are included for scoring (this is a pipeline worker, not a

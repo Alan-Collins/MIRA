@@ -7,8 +7,6 @@ ChatService (which imports the handlers).
 
 from __future__ import annotations
 
-import json
-
 from ..storage.exercise_repository import Exercise
 
 _EXERCISE_INSTRUCTIONS_PREAMBLE = (
@@ -85,17 +83,4 @@ def criteria_block(exercise: Exercise | None) -> str:
     parts: list[str] = []
     if exercise.completion_criteria:
         parts.append("Completion criteria:\n" + exercise.completion_criteria)
-    try:
-        criteria = json.loads(exercise.objective_success_criteria_json or "{}")
-    except json.JSONDecodeError:
-        criteria = {}
-    if isinstance(criteria, dict) and criteria:
-        lines = ["Objective success criteria:"]
-        for slug, items in criteria.items():
-            if isinstance(items, list):
-                joined = "; ".join(str(item) for item in items)
-            else:
-                joined = str(items)
-            lines.append(f"- {slug}: {joined}")
-        parts.append("\n".join(lines))
     return "\n\n".join(parts)

@@ -171,9 +171,9 @@ def _insert_exercise(client: TestClient, *, course_run_id: int, module_id: int |
         con.execute(
             "INSERT INTO exercises"
             " (exercise_uid, slug, course_run_id, module_id, kind, title,"
-            " ta_topics_json, objective_ids_json, objective_success_criteria_json,"
+            " ta_topics_json, objective_ids_json,"
             " created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 f"ex-{slug}",
                 slug,
@@ -183,7 +183,6 @@ def _insert_exercise(client: TestClient, *, course_run_id: int, module_id: int |
                 slug.replace("-", " ").title(),
                 "[]",
                 "[]",
-                "{}",
                 now,
                 now,
             ),
@@ -209,13 +208,13 @@ def _insert_targeting_exercise(
         con.execute(
             "INSERT INTO exercises"
             " (exercise_uid, slug, course_run_id, module_id, kind, title,"
-            " ta_topics_json, status, objective_ids_json, objective_success_criteria_json,"
+            " ta_topics_json, status, objective_ids_json,"
             " created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 f"ex-{slug}", slug, course_run_id, None, "pair_coding",
                 slug.replace("-", " ").title(), "[]", status,
-                json.dumps(objective_slugs), "{}", now, now,
+                json.dumps(objective_slugs), now, now,
             ),
         )
         con.commit()

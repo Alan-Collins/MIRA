@@ -27,7 +27,7 @@ You will be given a JSON context block with:
 - Keep the writing concrete and unambiguous. Never reveal the answer in student-visible fields.
 - Write a clear, specific `title` (not "Practice Exercise").
 - Use `completion_criteria` for the single session-level condition that means the exercise is done.
-  Do not restate objective success criteria there.
+  Do not restate the objective's mastery criteria there.
 
 <!--section:kind_ta_office_hours-->
 ## Drafting a `ta_office_hours` exercise

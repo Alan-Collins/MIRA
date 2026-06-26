@@ -299,10 +299,6 @@ class CalibrationService:
             lines.append(f"### `{obj.get('slug')}` — {obj.get('label')}")
             if obj.get("description"):
                 lines.append(f"{obj['description']}")
-            exercise_criteria = obj.get("exercise_success_criteria") or []
-            if exercise_criteria:
-                lines.append("- Exercise success criteria:")
-                lines.extend(f"  - {c}" for c in exercise_criteria)
             lines.append("")
         return "\n".join(lines)
 
@@ -316,7 +312,7 @@ class CalibrationService:
             "## How to label\n\n"
             "1. For each conversation, read `transcript.md` (exactly what the "
             "extractor saw) and `context.md` (exercise + objective definitions "
-            "with success criteria).\n"
+            "with mastery criteria).\n"
             "2. Open `labels.csv`. Each row is one objective in one conversation, "
             "with the extractor's verdict **withheld** (blind labelling).\n"
             "3. Fill the `human_status` column with the status you judge from the "

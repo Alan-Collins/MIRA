@@ -99,7 +99,6 @@ async def _seed_course(course_repo: CourseRepository, exercise_repo: ExerciseRep
         starter_code="def solve():\n    pass",
         starter_code_language="python",
         objective_ids_json='["tuple-mutability"]',
-        objective_success_criteria_json='{"tuple-mutability":["Predict TypeError."]}',
         completion_criteria="Pass conceptual check.",
         hidden_tests="assert solve() == 42",
         before_script="mkdir data\necho seed > data/in.txt\n",

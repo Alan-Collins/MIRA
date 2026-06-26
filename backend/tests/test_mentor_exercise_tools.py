@@ -340,10 +340,7 @@ async def test_create_exercise_tool_forwards_explicit_criteria_fields() -> None:
             "description": "Practice tuple reasoning.",
             "completion_criteria": "Student completes the tuple utility.",
             "objective_references": [
-                {
-                    "objective_slug": "tuple-mutability",
-                    "success_criteria": ["Student predicts TypeError."],
-                }
+                {"objective_slug": "tuple-mutability"}
             ],
             "hidden_tests": "assert solve() == 42",
         },
@@ -367,9 +364,6 @@ async def test_create_exercise_tool_forwards_explicit_criteria_fields() -> None:
     assert llm.tool_result == "Exercise created with ID 1."
     assert exercise_repo.created[0]["completion_criteria"] == "Student completes the tuple utility."
     assert exercise_repo.created[0]["objective_ids_json"] == '["tuple-mutability"]'
-    assert exercise_repo.created[0]["objective_success_criteria_json"] == (
-        '{"tuple-mutability":["Student predicts TypeError."]}'
-    )
     assert exercise_repo.created[0]["hidden_tests"] == "assert solve() == 42"
     # hidden_test_language has been retired from the manager-assistant tool.
     assert "hidden_test_language" not in exercise_repo.created[0]

@@ -170,7 +170,6 @@ async def _seed_evidence_exercise(conn) -> int:
         course_run_id=run.id,
         module_id=module.id,
         objective_ids_json='["recursion-base-case"]',
-        objective_success_criteria_json='{"recursion-base-case":["Explain the base case."]}',
         completion_criteria="Implement the function and explain the base case.",
         hidden_tests="assert f(0) == 0",
         starter_code="def f(n):\n    return n\n",
@@ -230,15 +229,6 @@ async def _seed_ta_evidence_exercise(conn) -> int:
         course_run_id=run.id,
         module_id=module.id,
         objective_ids_json='["recursion-base-case"]',
-        objective_success_criteria_json=json.dumps(
-            {
-                "recursion-base-case": [
-                    "A base case stops recursive calls.",
-                    "Without a base case recursion may not terminate.",
-                ]
-            },
-            separators=(",", ":"),
-        ),
     )
     await conn.execute(
         "UPDATE sessions SET kind = 'student', exercise_id = ? WHERE conv_id = 'conv-1'",

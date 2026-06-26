@@ -1,5 +1,34 @@
 # Progress
 
+## Remove `exercise.objective_success_criteria_json` — the deprecated per-exercise free-text criteria ✅
+
+Post-UAT cleanup (2026-06-26). Removed the deprecated `{objective_slug: [free-text criterion]}`
+exercise field. The exercise's targeted criteria are now solely the objective's
+`objective_mastery_criteria` rows selected via `objective_criteria_uids_json`.
+
+- **Storage:** dropped the column from `schema.sql`; removed the `Exercise.
+  objective_success_criteria_json` dataclass field, the `_SELECT_COLS` entry (re-indexed
+  `_row_to_exercise`), the create/`create_user_exercise` params + INSERTs, and the allowed-update
+  set entry (`storage/exercise_repository.py`).
+- **API:** removed `ObjectiveReference.success_criteria`; `_references_to_storage` and
+  `_ta_topics_to_objective_storage` now return only the slug-list JSON; dropped the field from
+  `_references_from_exercise` and the create/update/test-draft writers (`exercise/routes.py`).
+- **Mentor tool:** removed the `success_criteria` schema property + writer; `objective_references_
+  to_storage` now returns just the slug-list JSON; TA-topics derivation collects unique slugs only
+  (`orchestration/tools/mentor.py`).
+- **Prompt/pipeline:** dropped the "Objective success criteria:" block (`prompt_context.py`), the
+  summarizer `objective_success_criteria`/`exercise_success_criteria` emissions (removed the now-
+  unused `exercise` arg from `_objective_context`), and the calibration "Exercise success criteria:"
+  block (`learning/calibration_service.py`).
+- **Course package:** dropped the field from import/export.
+- **Frontend:** removed `success_criteria` from `ExerciseConfigView`'s `ObjectiveReference` type +
+  payload; removed the now-dead `"single"` mode from `ObjectivePicker` (only `"multi"` and
+  `"criteria"` remain).
+- **Prompts:** updated `mentor_exercise_authoring_guide.md` / `draft_exercise.md` to stop referring
+  to per-objective "success criteria".
+- **Tests:** updated the affected backend + frontend tests. Backend `1448 passed, 27 skipped`;
+  frontend `966 passed`; `tsc --noEmit` clean.
+
 ## Drop all DB-migration support — schema.sql is the single source of truth ✅
 
 Post-UAT cleanup (2026-06-26). There are no real deployed DBs; work is being done in preparation for

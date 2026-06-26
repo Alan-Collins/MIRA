@@ -95,7 +95,6 @@ def test_create_exercise_success(client: TestClient):
     assert data["objective_references"] == [
         {
             "objective_slug": "tuple-mutability",
-            "success_criteria": ["Student predicts tuple assignment raises TypeError."],
             "criterion_uids": [],
         }
     ]
@@ -162,12 +161,7 @@ def test_create_exercise_accepts_schedule_objectives_and_private_hidden_tests(cl
             "available_from": "2026-05-10T11:00:00+00:00",
             "available_until": "2026-05-11T11:00:00+00:00",
             "objective_references": [
-                {
-                    "objective_slug": "tuple-mutability",
-                    "success_criteria": [
-                        "Student predicts tuple item assignment raises TypeError.",
-                    ],
-                },
+                {"objective_slug": "tuple-mutability"},
             ],
             "completion_criteria": "Student completes the tuple mutation explanation.",
             "hidden_tests": "assert solve() == 42",
@@ -184,9 +178,6 @@ def test_create_exercise_accepts_schedule_objectives_and_private_hidden_tests(cl
     assert data["objective_references"] == [
         {
             "objective_slug": "tuple-mutability",
-            "success_criteria": [
-                "Student predicts tuple item assignment raises TypeError.",
-            ],
             "criterion_uids": [],
         },
     ]
@@ -511,10 +502,7 @@ def test_student_pair_coding_response_omits_grading_rubric(client: TestClient):
             "status": "available",
             "course_run_id": refs["course"]["id"],
             "objective_references": [
-                {
-                    "objective_slug": "tuple-mutability",
-                    "success_criteria": ["Student predicts tuple assignment raises TypeError."],
-                }
+                {"objective_slug": "tuple-mutability"}
             ],
             "completion_criteria": "All visible checks pass",
         },
@@ -889,10 +877,7 @@ def test_debug_availability_returns_reason_and_private_summary(client: TestClien
             "status": "scheduled",
             "available_from": "2026-05-10T13:00:00+00:00",
             "objective_references": [
-                {
-                    "objective_slug": "tuple-mutability",
-                    "success_criteria": ["Student explains tuple immutability."],
-                }
+                {"objective_slug": "tuple-mutability"}
             ],
             "completion_criteria": "Student completes the explanation.",
             "hidden_tests": "assert solve() == 42",

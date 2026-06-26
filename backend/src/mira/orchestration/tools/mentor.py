@@ -159,19 +159,15 @@ CREATE_EXERCISE_TOOL: dict = {
             "objective_references": {
                 "type": "array",
                 "description": (
-                    "Approved objective slugs this exercise targets, with objective-specific "
-                    "success criteria. Use stable objective slugs when known."
+                    "Approved objective slugs this exercise targets. Use stable objective "
+                    "slugs when known."
                 ),
                 "items": {
                     "type": "object",
                     "properties": {
                         "objective_slug": {"type": "string"},
-                        "success_criteria": {
-                            "type": "array",
-                            "items": {"type": "string"},
-                        },
                     },
-                    "required": ["objective_slug", "success_criteria"],
+                    "required": ["objective_slug"],
                 },
             },
             "completion_criteria": {
@@ -499,26 +495,19 @@ def mentor_student_name_block(preferred_name: str | None) -> str:
     )
 
 
-def objective_references_to_storage(refs: Any) -> tuple[str, str]:
+def objective_references_to_storage(refs: Any) -> str:
+    """Serialize objective references to the ``objective_ids_json`` slug list."""
     if not isinstance(refs, list):
-        return "[]", "{}"
+        return "[]"
     slugs: list[str] = []
-    criteria: dict[str, list[str]] = {}
     for ref in refs:
         if not isinstance(ref, dict):
             continue
         slug = str(ref.get("objective_slug") or "").strip()
         if not slug:
             continue
-        raw_criteria = ref.get("success_criteria")
-        if not isinstance(raw_criteria, list):
-            raw_criteria = []
         slugs.append(slug)
-        criteria[slug] = [str(item) for item in raw_criteria if str(item).strip()]
-    return (
-        json.dumps(slugs, separators=(",", ":")),
-        json.dumps(criteria, separators=(",", ":"), sort_keys=True),
-    )
+    return json.dumps(slugs, separators=(",", ":"))
 
 
 # ---- Executors -------------------------------------------------------------
@@ -722,7 +711,7 @@ class MentorStandaloneToolExecutor:
                 ta_topics = tool_input.get("ta_topics")
                 if not isinstance(ta_topics, list) or not ta_topics:
                     return "Error: ta_office_hours exercises require structured ta_topics."
-                derived_refs: dict[str, list[str]] = {}
+                derived_slugs: list[str] = []
                 for topic in ta_topics:
                     if not isinstance(topic, dict):
                         return "Error: each ta_topics item must be an object."
@@ -740,10 +729,10 @@ class MentorStandaloneToolExecutor:
                         text = str(component.get("component") or "").strip()
                         if not slug or not text:
                             return "Error: each expected component requires objective_slug and component."
-                        derived_refs.setdefault(slug, []).append(text)
+                        if slug not in derived_slugs:
+                            derived_slugs.append(slug)
                 objective_references = [
-                    {"objective_slug": slug, "success_criteria": criteria}
-                    for slug, criteria in derived_refs.items()
+                    {"objective_slug": slug} for slug in derived_slugs
                 ]
                 ta_topics_json = json.dumps(ta_topics, separators=(",", ":"))
             elif kind == "broken_code":
@@ -768,15 +757,10 @@ class MentorStandaloneToolExecutor:
                 )
                 if integrity_error is not None:
                     return integrity_error
-            objective_ids_json, objective_success_criteria_json = (
-                objective_references_to_storage(objective_references)
-            )
+            objective_ids_json = objective_references_to_storage(objective_references)
             criteria_fields: dict[str, Any] = {}
             if objective_references:
                 criteria_fields["objective_ids_json"] = objective_ids_json
-                criteria_fields["objective_success_criteria_json"] = (
-                    objective_success_criteria_json
-                )
             if tool_input.get("completion_criteria") is not None:
                 criteria_fields["completion_criteria"] = tool_input.get(
                     "completion_criteria"

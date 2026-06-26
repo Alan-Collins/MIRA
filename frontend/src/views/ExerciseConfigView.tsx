@@ -76,13 +76,12 @@ type CourseDetail = {
 
 type ObjectiveReference = {
   objective_slug: string;
-  success_criteria: string[];
   criterion_uids: string[];
 };
 
 // While editing, an objective reference holds the selected mastery-criterion uids
 // the exercise targets. An empty list means "target all of the objective's
-// criteria". Free-text success_criteria are deprecated and no longer authored here.
+// criteria".
 type ObjectiveReferenceDraft = {
   objective_slug: string;
   criterion_uids: string[];
@@ -561,9 +560,8 @@ export function ExerciseConfigView() {
       archived_at: metaForm.archived_at || null,
       objective_references: metaForm.objective_references.map((ref) => ({
         objective_slug: ref.objective_slug,
-        // Free-text success_criteria are deprecated; the exercise targets the
-        // objective's mastery criteria by uid (empty = the whole rubric).
-        success_criteria: [],
+        // The exercise targets the objective's mastery criteria by uid
+        // (empty = the whole rubric).
         criterion_uids: ref.criterion_uids,
       })),
       completion_criteria: metaForm.completion_criteria || null,

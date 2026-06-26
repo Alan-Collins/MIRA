@@ -5,9 +5,9 @@ import { useMemo, useState } from 'react';
 // sidebar), color-coded by whether an existing exercise already targets them,
 // and excluded-from-practice objectives live in a nested collapsible sub-section.
 //
-// `single` mode (pair / broken code) allows one text entry per objective;
 // `multi` mode (TA office hours) allows several expected-answer entries per
-// objective. Selection is represented uniformly as slug -> list of texts.
+// objective, represented as slug -> list of texts. `criteria` mode (exercise
+// authoring) renders a mastery-criterion checkbox tree instead.
 
 export type PickableCriterion = {
   criterion_uid: string;
@@ -33,11 +33,11 @@ type Props = {
   objectives: PickableObjective[];
   modules: PickerModule[];
   selectedModuleId: number | null;
-  // 'single'/'multi' render a per-objective textarea (success criteria / expected
-  // answers). 'criteria' renders a collapsible criterion checkbox tree instead.
-  mode: 'single' | 'multi' | 'criteria';
+  // 'multi' renders per-objective expected-answer textareas; 'criteria' renders a
+  // collapsible criterion checkbox tree instead.
+  mode: 'multi' | 'criteria';
   textLabel: string;
-  // slug -> texts ('single'/'multi') or selected criterion_uids ('criteria').
+  // slug -> texts ('multi') or selected criterion_uids ('criteria').
   // In 'criteria' mode an objective is linked iff its slug is a key (even with []).
   selection: Record<string, string[]>;
   onToggle: (objective: PickableObjective, checked: boolean) => void;
@@ -152,7 +152,7 @@ export function ObjectivePicker({
         </label>
         {checked && (
           <div className="objective-row__entries">
-            {(mode === 'single' ? texts.slice(0, 1) : texts).map((text, index) => (
+            {texts.map((text, index) => (
               <div key={index} className="objective-row__entry">
                 <label>
                   {textLabel}
@@ -161,27 +161,23 @@ export function ObjectivePicker({
                     onChange={(e) => onChangeText(obj.slug, index, e.target.value)}
                   />
                 </label>
-                {mode === 'multi' && (
-                  <button
-                    type="button"
-                    className="btn-secondary btn-sm"
-                    disabled={texts.length === 1}
-                    onClick={() => onRemoveEntry?.(obj.slug, index)}
-                  >
-                    Remove
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  disabled={texts.length === 1}
+                  onClick={() => onRemoveEntry?.(obj.slug, index)}
+                >
+                  Remove
+                </button>
               </div>
             ))}
-            {mode === 'multi' && (
-              <button
-                type="button"
-                className="btn-secondary btn-sm"
-                onClick={() => onAddEntry?.(obj.slug)}
-              >
-                + add expected answer
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => onAddEntry?.(obj.slug)}
+            >
+              + add expected answer
+            </button>
           </div>
         )}
       </div>

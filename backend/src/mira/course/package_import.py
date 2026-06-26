@@ -459,11 +459,6 @@ class CoursePackageImporter:
                 available_until=_shift_dt(exercise.get("available_until"), options.date_shift_days),
                 archived_at=_shift_dt(exercise.get("archived_at"), options.date_shift_days),
                 objective_ids_json=json.dumps(exercise.get("objective_ids") or [], separators=(",", ":")),
-                objective_success_criteria_json=json.dumps(
-                    exercise.get("objective_success_criteria") or {},
-                    separators=(",", ":"),
-                    sort_keys=True,
-                ),
                 objective_criteria_uids_json=json.dumps(
                     exercise.get("objective_criteria_uids") or {},
                     separators=(",", ":"),

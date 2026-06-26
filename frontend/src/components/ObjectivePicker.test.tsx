@@ -38,8 +38,8 @@ describe('ObjectivePicker', () => {
         ]}
         modules={MODULES}
         selectedModuleId={2}
-        mode="single"
-        textLabel="Success criteria"
+        mode="multi"
+        textLabel="Expected answer"
         selection={{}}
         {...baseHandlers}
       />,
@@ -54,8 +54,8 @@ describe('ObjectivePicker', () => {
         objectives={[obj({ slug: 'a', label: 'Targeted', covered: true })]}
         modules={MODULES}
         selectedModuleId={1}
-        mode="single"
-        textLabel="Success criteria"
+        mode="multi"
+        textLabel="Expected answer"
         selection={{}}
         {...baseHandlers}
       />,
@@ -72,8 +72,8 @@ describe('ObjectivePicker', () => {
         objectives={[obj({ slug: 'x', label: 'Excluded one', practice_excluded: true })]}
         modules={MODULES}
         selectedModuleId={1}
-        mode="single"
-        textLabel="Success criteria"
+        mode="multi"
+        textLabel="Expected answer"
         selection={{}}
         onToggle={onToggle}
         onChangeText={noop}
@@ -215,22 +215,5 @@ describe('ObjectivePicker', () => {
       expect(screen.getByText('In Beta')).toBeInTheDocument();
       expect(screen.getAllByText('Append').length).toBeGreaterThan(0);
     });
-  });
-
-  it('shows a single text field in single mode even if extra texts exist', () => {
-    render(
-      <ObjectivePicker
-        objectives={[obj({ slug: 'a', label: 'Single obj' })]}
-        modules={MODULES}
-        selectedModuleId={1}
-        mode="single"
-        textLabel="Success criteria"
-        selection={{ a: ['only'] }}
-        {...baseHandlers}
-      />,
-    );
-    const row = screen.getByText('Single obj').closest('.objective-row') as HTMLElement;
-    expect(within(row).getAllByRole('textbox')).toHaveLength(1);
-    expect(within(row).queryByRole('button', { name: /add expected answer/i })).not.toBeInTheDocument();
   });
 });
