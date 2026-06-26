@@ -18,9 +18,9 @@ and then rolls those per-criterion verdicts up to the objective **deterministica
 - An objective is **`mastered` only when *every* one of its criteria is demonstrated.**
 - A criterion the student never had a chance to demonstrate stays **`not observed`** — and a
   single `not observed` criterion blocks the whole objective from `mastered`, forever.
-- The grader sees only the **text** of each criterion (its label and optional one-line
-  description). There are no hidden examples and no lecture context. **The words you write
-  *are* the rubric.**
+- The grader sees only the **text** of each criterion — its **label**, which is the whole
+  criterion. There are no hidden examples, no second field, and no lecture context. **The words
+  you write *are* the rubric.**
 
 Three rules of thumb fall out of this, and they drive everything below:
 
@@ -29,6 +29,11 @@ Three rules of thumb fall out of this, and they drive everything below:
    criterion, the objective can never be mastered.
 3. **Wording is the standard.** Small differences in phrasing change how the criterion is
    graded, because the phrasing is all the grader has.
+
+**One field, one sentence.** A criterion is a single self-contained sentence, and it lives
+entirely in the criterion's **label** — there is nothing else to fill in. Everything the grader
+needs goes in that one sentence. If you find yourself wanting a second field or a clarifying note
+to make the criterion gradeable, the label is under-specified: fix the label.
 
 ---
 
@@ -57,6 +62,13 @@ these six (pick the one whose depth matches what you actually want):
 The verb is what scales across levels. "Predict the output of this `if`" (intro) and "predict
 whether this object survives a garbage-collection cycle" (advanced) are the *same* assessment
 act at different depths.
+
+The verb is also your **tolerance dial.** How strict the evidence has to be is carried by the
+verb's fixed standard (see "How MIRA reads your criteria back"), not by extra prose. If you want
+to accept looser phrasing, relax the *verb* rather than appending caveats: *"Student names the
+cause as the list's mutability"* demands the concept be named, whereas *"Student describes the
+cause"* accepts looser articulation. Reach for a different verb — not a second field or a
+trailing "accept answers that…" note — when you want to widen what counts.
 
 **Never** lead with an internal-state verb — *understands, knows, is aware of, appreciates, is
 comfortable with*. Nothing in a transcript directly demonstrates an internal state, so MIRA

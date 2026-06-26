@@ -911,12 +911,9 @@ describe('CourseConfigView', () => {
     await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
 
     await userEvent.type(screen.getByLabelText(/objective label/i), 'List Mutation');
-    // The create form now exposes the mastery-criteria editor (label + description).
-    await userEvent.type(screen.getByLabelText(/criterion label/i), 'Predicts append result');
-    await userEvent.type(
-      screen.getByLabelText(/criterion description/i),
-      'Explains append mutates the list.',
-    );
+    // The create form exposes the mastery-criteria editor. A criterion is a single
+    // self-contained sentence in the label — there is no separate description field.
+    await userEvent.type(screen.getByLabelText(/^criterion$/i), 'Predicts append result');
     await userEvent.click(screen.getByRole('button', { name: /add objective/i }));
 
     await waitFor(() => {
@@ -927,7 +924,7 @@ describe('CourseConfigView', () => {
       expect(post).toBeTruthy();
       const body = JSON.parse(String((post![1] as RequestInit).body));
       expect(body.criteria).toEqual([
-        { label: 'Predicts append result', description: 'Explains append mutates the list.' },
+        { label: 'Predicts append result', description: null },
       ]);
     });
   });

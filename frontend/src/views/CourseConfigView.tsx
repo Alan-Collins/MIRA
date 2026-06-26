@@ -447,9 +447,6 @@ function CriterionEditor({
   function setLabel(index: number, label: string) {
     onChange(criteria.map((c, i) => (i === index ? { ...c, label } : c)));
   }
-  function setDescription(index: number, description: string) {
-    onChange(criteria.map((c, i) => (i === index ? { ...c, description: description || null } : c)));
-  }
   function addRow() {
     if (criteria.length >= 10) return;
     onChange([...criteria, { label: '', description: null }]);
@@ -472,12 +469,8 @@ function CriterionEditor({
       {criteria.map((c, index) => (
         <div key={index} className="criterion-editor__row">
           <label>
-            Criterion label
+            Criterion
             <input value={c.label} onChange={(e) => setLabel(index, e.target.value)} />
-          </label>
-          <label>
-            Criterion description
-            <textarea value={c.description ?? ''} onChange={(e) => setDescription(index, e.target.value)} />
           </label>
           <div className="criterion-editor__row-actions">
             <button type="button" className="btn-secondary btn-sm" aria-label="Move criterion up" disabled={index === 0} onClick={() => move(index, -1)}>↑</button>

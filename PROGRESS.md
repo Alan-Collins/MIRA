@@ -21,6 +21,17 @@ Three issues in the manager Course-config "Approved objectives" tab:
 Tests: backend `test_create_objective_with_criteria_persists_rows`; two new CourseConfigView tests
 (create submits criteria; edit saves description). Backend 65 passed, frontend 984 passed, tsc clean.
 
+**Follow-up — mastery-criterion `description` is being retired.** Decision: a criterion is one
+self-contained, graded sentence that lives entirely in the **label**; tolerance is the verb's job,
+not a second field. Step 1 (now, low-risk): removed the criterion-description `<textarea>` from
+`CriterionEditor` so the manager UI no longer authors descriptions, and revised
+`docs/documentation/authoring-learning-objectives.md` with the "one field, one sentence" invariant +
+the verb-as-tolerance-dial guidance (naming→describing). The deep removal (extraction structured-
+output schema + 2 prompts, assessor rubric, summarizer payloads, package export/import, repo/schema,
+candidate editor, ~8 test files) is **deferred** to a batched pass alongside the legacy
+`course_objectives.success_criteria` cleanup — full location map in
+`.scratch/remove-mastery-criterion-description.md` (gitignored).
+
 ## Surface MC lint warnings in the candidate-review UI ✅
 
 Frontend display for the advisory `criterion_warnings` (compact badge + expand, server-authoritative).
