@@ -21,7 +21,6 @@ CREATE TABLE IF NOT EXISTS sessions (
     exercise_id         INTEGER,
     topic_uid           TEXT,
     archived            INTEGER DEFAULT 0,
-    archive_reason      TEXT,
     pipeline_status     TEXT,
     last_summarized_message_id INTEGER NOT NULL DEFAULT 0,
     -- For test-out (assessor) sessions: the single objective under assessment

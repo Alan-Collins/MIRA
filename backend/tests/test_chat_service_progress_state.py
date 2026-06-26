@@ -113,7 +113,7 @@ class FakeRepo:
     async def set_session_topic(self, conv_id, topic_uid):
         if conv_id in self._sessions:
             self._sessions[conv_id] = replace(self._sessions[conv_id], topic_uid=topic_uid)
-    async def archive_session(self, conv_id, reason): pass
+    async def archive_session(self, conv_id): pass
     async def get_active_sessions_for_exercise(self, exercise_id): return []
     async def list_conversations(self, kind, user_id): return []
     async def set_conversation_title(self, conv_id, title): pass
@@ -345,7 +345,7 @@ async def test_archive_session_does_not_record_state_transition():
     pre_calls = list(state.calls)
 
     # Manager-style archive
-    await service.on_archive_session("pair-a", "exercise_edit", user=UserRef(id=1, username="alice"))
+    await service.on_archive_session("pair-a", user=UserRef(id=1, username="alice"))
 
     # No new state-table writes
     assert state.calls == pre_calls

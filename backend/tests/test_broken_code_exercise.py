@@ -113,7 +113,7 @@ class FakeRepo:
         return self._snapshots.get(conv_id)
 
     async def set_session_exercise(self, conv_id, exercise_id): pass
-    async def archive_session(self, conv_id, reason): pass
+    async def archive_session(self, conv_id): pass
     async def clear_messages(self, conv_id): pass
     async def list_conversations(self, kind, user_id): return []
     async def set_conversation_title(self, conv_id, title): pass

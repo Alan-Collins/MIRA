@@ -956,7 +956,7 @@ async def update_exercise(
     conv_repo = _conv_repo(request)
     sessions = await conv_repo.get_active_sessions_for_exercise(exercise_id)
     for session in sessions:
-        await conv_repo.archive_session(session.conv_id, "exercise_edit")
+        await conv_repo.archive_session(session.conv_id)
     chat_service = _chat_service(request)
     await chat_service.notify_exercise_reset(exercise_id)
     return ExerciseResponse.from_exercise(ex)
@@ -1585,7 +1585,7 @@ async def restart_student_conversation(
             request.app.state.summarizer,
         )
     )
-    await conv_repo.archive_session(body.conv_id, "student_restart")
+    await conv_repo.archive_session(body.conv_id)
 
 
 @router.get("/{exercise_id}/debrief", response_model=ExerciseDebrief)

@@ -109,7 +109,7 @@ async def test_list_sessions_with_unsummarised_messages_excludes_archived(
 ) -> None:
     await repo.ensure_session("office_hours-a", kind="student", user_id=1)
     await _seed_messages(repo, "office_hours-a", n=3)
-    await repo.archive_session("office_hours-a", "student_reset")
+    await repo.archive_session("office_hours-a")
     rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
     assert all(r[0] != "office_hours-a" for r in rows)
 

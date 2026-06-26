@@ -413,14 +413,14 @@ class ChatService:
     async def on_chat_cleared(self, *, conv_id: str, user: UserRef | None = None) -> None:
         if not await self._require_owner(conv_id, user):
             return
-        await self._repo.archive_session(conv_id, "student_reset")
+        await self._repo.archive_session(conv_id)
         await self._broadcast(conv_id, TerminalClear())
         await self._broadcast(conv_id, CodeClear())
 
-    async def on_archive_session(self, conv_id: str, reason: str, user: UserRef | None = None) -> None:
+    async def on_archive_session(self, conv_id: str, user: UserRef | None = None) -> None:
         if not await self._require_owner(conv_id, user):
             return
-        await self._repo.archive_session(conv_id, reason)
+        await self._repo.archive_session(conv_id)
         self._code_state.pop(conv_id, None)
         self._session_exercise.pop(conv_id, None)
 

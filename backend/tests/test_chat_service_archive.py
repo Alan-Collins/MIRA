@@ -84,8 +84,8 @@ class FakeRepo(ConversationRepository):
     async def set_session_exercise(self, conv_id: str, exercise_id: int) -> None:
         self._exercise_ids[conv_id] = exercise_id
 
-    async def archive_session(self, conv_id: str, reason: str) -> None:
-        self._archived[conv_id] = reason
+    async def archive_session(self, conv_id: str) -> None:
+        self._archived[conv_id] = True
 
 
 class FakeExerciseRepo:
@@ -152,13 +152,13 @@ async def test_on_chat_cleared_does_not_delete_messages() -> None:
     assert msgs[0].content == "hello"
 
 
-async def test_on_chat_cleared_archives_with_student_reset_reason() -> None:
+async def test_on_chat_cleared_archives_the_session() -> None:
     service, repo, ws = _make_service()
     service._conns.register("office_hours-abc", ws)
 
     await service.on_chat_cleared(conv_id="office_hours-abc")
 
-    assert repo._archived.get("office_hours-abc") == "student_reset"
+    assert repo._archived.get("office_hours-abc") is True
 
 
 async def test_on_chat_cleared_still_emits_terminal_clear() -> None:
@@ -229,9 +229,9 @@ async def test_on_archive_session_archives_the_session() -> None:
     service._code_state["office_hours-abc"] = ("python", "x = 1")
     service._session_exercise["office_hours-abc"] = None
 
-    await service.on_archive_session(conv_id="office_hours-abc", reason="exercise_reset")
+    await service.on_archive_session(conv_id="office_hours-abc")
 
-    assert repo._archived.get("office_hours-abc") == "exercise_reset"
+    assert repo._archived.get("office_hours-abc") is True
 
 
 async def test_on_archive_session_removes_code_state() -> None:
@@ -239,7 +239,7 @@ async def test_on_archive_session_removes_code_state() -> None:
     service._code_state["office_hours-abc"] = ("python", "x = 1")
     service._session_exercise["office_hours-abc"] = None
 
-    await service.on_archive_session(conv_id="office_hours-abc", reason="exercise_reset")
+    await service.on_archive_session(conv_id="office_hours-abc")
 
     assert "office_hours-abc" not in service._code_state
 
@@ -249,7 +249,7 @@ async def test_on_archive_session_removes_session_exercise() -> None:
     service._code_state["office_hours-abc"] = ("python", "x = 1")
     service._session_exercise["office_hours-abc"] = None
 
-    await service.on_archive_session(conv_id="office_hours-abc", reason="exercise_reset")
+    await service.on_archive_session(conv_id="office_hours-abc")
 
     assert "office_hours-abc" not in service._session_exercise
 
@@ -257,5 +257,5 @@ async def test_on_archive_session_removes_session_exercise() -> None:
 async def test_on_archive_session_safe_when_no_in_memory_state() -> None:
     service, repo, ws = _make_service()
     # No prior state for this conv_id — should not raise
-    await service.on_archive_session(conv_id="office_hours-xyz", reason="student_reset")
-    assert repo._archived.get("office_hours-xyz") == "student_reset"
+    await service.on_archive_session(conv_id="office_hours-xyz")
+    assert repo._archived.get("office_hours-xyz") is True

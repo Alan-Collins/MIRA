@@ -354,7 +354,7 @@ describe('MainView — handleClearChat', () => {
     await user.click(screen.getByText('Start Again'));
     await waitFor(() =>
       expect(mockSend).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'archive_session', conv_id: 'office_hours-test-id', reason: 'student_reset' })
+        expect.objectContaining({ type: 'archive_session', conv_id: 'office_hours-test-id' })
       )
     );
     vi.unstubAllGlobals();

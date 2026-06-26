@@ -67,7 +67,7 @@ class FakeRepo:
     async def save_code_snapshot(self, conv_id, language, content): pass
     async def get_code_snapshot(self, conv_id): return None
     async def set_session_exercise(self, conv_id, exercise_id): pass
-    async def archive_session(self, conv_id, reason): pass
+    async def archive_session(self, conv_id): pass
     async def get_active_sessions_for_exercise(self, exercise_id): return []
     async def list_conversations(self, kind, user_id): return []
     async def set_conversation_title(self, conv_id, title): pass
@@ -452,7 +452,7 @@ async def test_archive_session_triggers_pipeline_when_eligible() -> None:
         mock_create_task.return_value = MagicMock()
         await handler.dispatch(
             ws,
-            {"type": "archive_session", "conv_id": "office_hours-arc1", "reason": "student_reset"},
+            {"type": "archive_session", "conv_id": "office_hours-arc1"},
             user=None,
         )
         mock_create_task.assert_called_once()
@@ -478,7 +478,7 @@ async def test_archive_session_skips_pipeline_too_few_messages() -> None:
         mock_create_task.return_value = MagicMock()
         await handler.dispatch(
             ws,
-            {"type": "archive_session", "conv_id": "office_hours-arc2", "reason": "student_reset"},
+            {"type": "archive_session", "conv_id": "office_hours-arc2"},
             user=None,
         )
         # The handler always schedules maybe_run_pipeline via create_task; the eligibility

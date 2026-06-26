@@ -432,14 +432,6 @@ describe('getOrCreateMentorConvIdForParent', () => {
     expect(a).not.toBe(b);
   });
 
-  it('removes the legacy mira:mentor:conv_id key on first call', async () => {
-    mockFetchConvIds('mentor-new-1');
-    localStorage.setItem('mira:mentor:conv_id:alice', 'leftover-conv');
-    const { getOrCreateMentorConvIdForParent } = await import('./convId');
-    await getOrCreateMentorConvIdForParent('office_hours-x');
-    expect(localStorage.getItem('mira:mentor:conv_id:alice')).toBeNull();
-  });
-
   it('caps the map at 50 entries, evicting oldest', async () => {
     mockFetchConvIds(...Array.from({ length: 55 }, (_, i) => `mentor-${i}`));
     const { getOrCreateMentorConvIdForParent } = await import('./convId');

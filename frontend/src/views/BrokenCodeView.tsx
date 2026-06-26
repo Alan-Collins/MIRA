@@ -378,7 +378,7 @@ export function BrokenCodeView({ routeState }: Props) {
     if (!confirm('Are you sure? Your current session will be archived and a new session will start.')) return;
     const ex = routeState?.exercise;
     if (!ex) return;
-    send({ type: 'archive_session', conv_id: convId, reason: 'student_reset' });
+    send({ type: 'archive_session', conv_id: convId });
     const newConvId = await freshConvId('broken_code', ex);
     resetLocalSession(newConvId);
   };

@@ -64,7 +64,7 @@ class FakeRepo:
     async def set_session_exercise(self, conv_id, exercise_id):
         pass
 
-    async def archive_session(self, conv_id, reason):
+    async def archive_session(self, conv_id):
         pass
 
     async def get_active_sessions_for_exercise(self, exercise_id):

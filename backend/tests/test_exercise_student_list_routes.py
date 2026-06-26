@@ -517,7 +517,6 @@ def test_restart_archives_named_session_and_triggers_pipeline(client: TestClient
         client.app.state.conv_repo.get_session("pair-restart-1")
     )
     assert session.archived is True
-    assert session.archive_reason == "student_restart"
     pipeline.assert_called_once()
     assert pipeline.call_args.args[:3] == (
         "pair-restart-1",
@@ -574,7 +573,7 @@ def test_restart_is_idempotent_for_already_archived_session(client: TestClient):
         exercise_id=ex_id,
     )
     asyncio.get_event_loop().run_until_complete(
-        client.app.state.conv_repo.archive_session("pair-restart-archived", "student_restart")
+        client.app.state.conv_repo.archive_session("pair-restart-archived")
     )
 
     resp = client.post(

@@ -417,7 +417,7 @@ describe('PairCodingView — Start Again', () => {
     await user.click(screen.getByRole('button', { name: /start again/i }));
     await waitFor(() =>
       expect(mockSend).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'archive_session', conv_id: 'pair-test-id', reason: 'student_reset' })
+        expect.objectContaining({ type: 'archive_session', conv_id: 'pair-test-id' })
       )
     );
     vi.unstubAllGlobals();

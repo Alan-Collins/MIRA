@@ -109,7 +109,7 @@ async def test_history_excludes_mentor_popup_and_other_users(repo: SqliteReposit
 
 async def test_history_includes_archived(repo: SqliteRepository) -> None:
     await _processed_session(repo, "office_hours-f")
-    await repo.archive_session("office_hours-f", "user_deleted")
+    await repo.archive_session("office_hours-f")
     entries = await repo.list_exercise_history("1")
     assert [e.conv_id for e in entries] == ["office_hours-f"]
     assert entries[0].archived is True

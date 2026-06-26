@@ -42,7 +42,6 @@ export interface RunCodeRequest {
 export type ArchiveSession = {
   type: 'archive_session';
   conv_id: string;
-  reason?: string;
 };
 
 export type EndSession = {

@@ -18,7 +18,6 @@ const STORAGE_KEYS: Record<Kind, string> = {
 const PERSONA_SESSIONS_KEY = 'mira:sessions:persona';
 const PAIR_SESSIONS_KEY = 'mira:sessions:pair_mode';
 const MENTOR_POPUP_MAP_KEY = 'mira:sessions:mentor_popup';
-const LEGACY_MENTOR_POPUP_KEY = 'mira:mentor:conv_id';
 const MENTOR_POPUP_LRU_LIMIT = 50;
 
 type MentorPopupMap = {
@@ -268,14 +267,7 @@ function saveMentorPopupMap(map: MentorPopupMap): void {
   } catch { /* storage unavailable */ }
 }
 
-function migrateLegacyMentorPopupKey(): void {
-  try {
-    localStorage.removeItem(userKey(LEGACY_MENTOR_POPUP_KEY));
-  } catch { /* ignore */ }
-}
-
 export async function getOrCreateMentorConvIdForParent(parentConvId: string): Promise<string> {
-  migrateLegacyMentorPopupKey();
   const map = loadMentorPopupMap();
   const existing = map.entries.find((entry) => entry.parentConvId === parentConvId);
   if (existing) {

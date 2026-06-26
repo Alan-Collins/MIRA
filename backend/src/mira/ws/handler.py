@@ -132,7 +132,7 @@ class WSHandler:
                     msg.conv_id, user.id if user else None, summarizer,
                 )
             )
-            await self._chat.on_archive_session(msg.conv_id, msg.reason, user=user)
+            await self._chat.on_archive_session(msg.conv_id, user=user)
             return None
 
         if isinstance(msg, EndSession):

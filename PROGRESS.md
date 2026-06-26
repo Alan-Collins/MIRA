@@ -1,5 +1,28 @@
 # Progress
 
+## Remove `sessions.archive_reason` + `convId.ts` legacy-localStorage migration ✅
+
+Post-UAT cleanup (2026-06-26). Removed the two items in `.scratch/dead_code.md` with recorded
+REMOVE decisions; trimmed the doc to the remaining forward-looking guidance.
+
+- **`sessions.archive_reason` (write-only, no consumers):** dropped the column from `schema.sql`;
+  removed `Session.archive_reason` and narrowed the `archive_session(conv_id, reason)` ABC to
+  `archive_session(conv_id)` (`storage/base.py`); dropped the column from both `archive_session`
+  UPDATEs (incl. the W8 user-deletion cascade), all four `Session` row builders, and their SELECT
+  lists (`storage/sqlite.py`); dropped the now-unused reason arg at the four call sites
+  (`exercise/routes.py` ×2, `chat_service.py` `on_chat_cleared`/`on_archive_session`); removed
+  `ArchiveSession.reason` from `ws/protocol.py` and its mirror in `frontend/src/lib/protocol.ts`,
+  and stopped the three student-reset senders (`MainView`/`PairCodingView`/`BrokenCodeView`) from
+  populating it.
+- **`convId.ts` legacy migration:** removed `LEGACY_MENTOR_POPUP_KEY`,
+  `migrateLegacyMentorPopupKey()`, and its call site in `getOrCreateMentorConvIdForParent()`.
+- **dead_code.md:** removed the two completed sections; folded `sessions.archive_reason` into the
+  still-pending "vestigial DB columns in deployed SQLite" note (the column is gone from the schema
+  but still physically present in existing DBs).
+- **Tests:** backend `1458 passed, 27 skipped`; frontend `967 passed`, `tsc` clean. Updated the
+  repo/route/chat-service tests (fake-repo signatures, `_archived` now stores `True`), dropped the
+  WS-frame `reason` fields, and removed the convId legacy-key cleanup test.
+
 ## Manager insights redesign: remove the manager-analytics pipeline, derive insights from evidence ✅
 
 Post-UAT redesign (2026-06-26), per `.scratch/manager_insights_redesign.md` +

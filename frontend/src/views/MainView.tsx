@@ -249,7 +249,7 @@ export function MainView({ routeState }: Props) {
     if (!confirm('Are you sure? Your chat history will be saved and a new session will start.')) return;
     const ex = routeState?.exercise;
     if (!ex) return;
-    send({ type: 'archive_session', conv_id: convId, reason: 'student_reset' });
+    send({ type: 'archive_session', conv_id: convId });
     const newConvId = await freshConvId('ta_office_hours', ex);
     setConvId(newConvId);
     history.clear();

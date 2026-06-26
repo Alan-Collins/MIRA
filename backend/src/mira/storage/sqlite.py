@@ -486,7 +486,7 @@ class SqliteRepository:
         placeholders = ", ".join("?" for _ in exercise_ids)
         async with self._conn.execute(
             "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
-            " exercise_id, topic_uid, archived, archive_reason, testout_objective_id,"
+            " exercise_id, topic_uid, archived, testout_objective_id,"
             " is_test_run, test_seq"
             f" FROM sessions WHERE is_test_run = 1 AND exercise_id IN ({placeholders})"
             " ORDER BY test_seq, created_at",
@@ -497,8 +497,8 @@ class SqliteRepository:
             Session(
                 conv_id=r[0], kind=r[1], parent_conv_id=r[2], user_id=r[3],
                 created_at=r[4], exercise_id=r[5], topic_uid=r[6],
-                archived=bool(r[7]), archive_reason=r[8], testout_objective_id=r[9],
-                is_test_run=bool(r[10]), test_seq=r[11],
+                archived=bool(r[7]), testout_objective_id=r[8],
+                is_test_run=bool(r[9]), test_seq=r[10],
             )
             for r in rows
         ]
@@ -521,7 +521,7 @@ class SqliteRepository:
     async def get_session(self, conv_id: str) -> Session | None:
         async with self._conn.execute(
             "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
-            " exercise_id, topic_uid, archived, archive_reason, testout_objective_id,"
+            " exercise_id, topic_uid, archived, testout_objective_id,"
             " is_test_run, test_seq, learning_signal, learning_signal_objective_slugs"
             " FROM sessions WHERE conv_id = ?",
             (conv_id,),
@@ -532,10 +532,10 @@ class SqliteRepository:
         return Session(
             conv_id=row[0], kind=row[1], parent_conv_id=row[2], user_id=row[3],
             created_at=row[4], exercise_id=row[5], topic_uid=row[6],
-            archived=bool(row[7]), archive_reason=row[8], testout_objective_id=row[9],
-            is_test_run=bool(row[10]), test_seq=row[11],
-            learning_signal=bool(row[12]),
-            learning_signal_objective_slugs=json.loads(row[13]) if row[13] else None,
+            archived=bool(row[7]), testout_objective_id=row[8],
+            is_test_run=bool(row[9]), test_seq=row[10],
+            learning_signal=bool(row[11]),
+            learning_signal_objective_slugs=json.loads(row[12]) if row[12] else None,
         )
 
     async def set_session_exercise(self, conv_id: str, exercise_id: int) -> None:
@@ -562,10 +562,10 @@ class SqliteRepository:
         )
         await self._conn.commit()
 
-    async def archive_session(self, conv_id: str, reason: str) -> None:
+    async def archive_session(self, conv_id: str) -> None:
         await self._conn.execute(
-            "UPDATE sessions SET archived = 1, archive_reason = ? WHERE conv_id = ?",
-            (reason, conv_id),
+            "UPDATE sessions SET archived = 1 WHERE conv_id = ?",
+            (conv_id,),
         )
         await self._conn.commit()
 
@@ -584,7 +584,7 @@ class SqliteRepository:
     async def get_active_sessions_for_exercise(self, exercise_id: int) -> list[Session]:
         async with self._conn.execute(
             "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
-            " exercise_id, topic_uid, archived, archive_reason"
+            " exercise_id, topic_uid, archived"
             " FROM sessions WHERE exercise_id = ? AND archived = 0"
             " AND (is_test_run = 0 OR is_test_run IS NULL)",
             (exercise_id,),
@@ -594,7 +594,7 @@ class SqliteRepository:
             Session(
                 conv_id=r[0], kind=r[1], parent_conv_id=r[2], user_id=r[3],
                 created_at=r[4], exercise_id=r[5], topic_uid=r[6],
-                archived=bool(r[7]), archive_reason=r[8],
+                archived=bool(r[7]),
             )
             for r in rows
         ]
@@ -604,7 +604,7 @@ class SqliteRepository:
     ) -> list[Session]:
         async with self._conn.execute(
             "SELECT conv_id, kind, parent_conv_id, user_id, created_at,"
-            " exercise_id, topic_uid, archived, archive_reason"
+            " exercise_id, topic_uid, archived"
             " FROM sessions"
             " WHERE user_id = ? AND exercise_id = ?"
             " AND (is_test_run = 0 OR is_test_run IS NULL)"
@@ -616,7 +616,7 @@ class SqliteRepository:
             Session(
                 conv_id=r[0], kind=r[1], parent_conv_id=r[2], user_id=r[3],
                 created_at=r[4], exercise_id=r[5], topic_uid=r[6],
-                archived=bool(r[7]), archive_reason=r[8],
+                archived=bool(r[7]),
             )
             for r in rows
         ]
@@ -938,7 +938,7 @@ class SqliteRepository:
         if session.user_id != user_id:
             raise PermissionError(f"user {user_id!r} does not own conversation {conv_id!r}")
         await self._conn.execute(
-            "UPDATE sessions SET archived = 1, archive_reason = 'user_deleted' WHERE conv_id = ?",
+            "UPDATE sessions SET archived = 1 WHERE conv_id = ?",
             (conv_id,),
         )
         await self._conn.commit()

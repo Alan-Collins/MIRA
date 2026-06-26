@@ -58,7 +58,6 @@ class RunCodeRequest(BaseModel):
 class ArchiveSession(BaseModel):
     type: Literal["archive_session"] = "archive_session"
     conv_id: str
-    reason: str = "student_reset"
 
 
 class EndSession(BaseModel):

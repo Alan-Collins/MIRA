@@ -157,7 +157,7 @@ def test_session_count_excludes_archived_sessions(client: TestClient):
     with client.websocket_connect(f"/ws?ticket={_ws_ticket(client, user_token)}", headers={"Origin": "http://localhost:5173"}) as ws:
         ws.send_json({"type": "join", "conv_id": "office_hours-archived", "is_popup": False, "exercise_id": ex["id"]})
         ws.receive_json()  # history_snapshot
-        ws.send_json({"type": "archive_session", "conv_id": "office_hours-archived", "reason": "test"})
+        ws.send_json({"type": "archive_session", "conv_id": "office_hours-archived"})
         # Re-join to flush the event loop: the server processes messages in order,
         # so when history_snapshot arrives the archive DB write has already committed.
         ws.send_json({"type": "join", "conv_id": "office_hours-archived", "is_popup": False, "exercise_id": ex["id"]})
@@ -252,7 +252,7 @@ class FakeRepo(ConversationRepository):
         self._sessions: dict[str, Session] = {}
         self._messages: dict[str, list[Message]] = {}
         self._snapshots: dict[str, tuple[str, str]] = {}
-        self._archived: dict[str, str] = {}
+        self._archived: dict[str, bool] = {}
 
     async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None):
         if conv_id not in self._sessions:
@@ -285,8 +285,8 @@ class FakeRepo(ConversationRepository):
     async def set_session_exercise(self, conv_id, exercise_id):
         pass
 
-    async def archive_session(self, conv_id, reason):
-        self._archived[conv_id] = reason
+    async def archive_session(self, conv_id):
+        self._archived[conv_id] = True
 
     async def get_active_sessions_for_exercise(self, exercise_id):
         return []

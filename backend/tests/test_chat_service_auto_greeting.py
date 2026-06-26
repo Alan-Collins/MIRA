@@ -56,7 +56,7 @@ class FakeRepo:
     async def save_code_snapshot(self, conv_id, language, content): pass
     async def get_code_snapshot(self, conv_id): return None
     async def set_session_exercise(self, conv_id, exercise_id): pass
-    async def archive_session(self, conv_id, reason): pass
+    async def archive_session(self, conv_id): pass
     async def get_active_sessions_for_exercise(self, exercise_id): return []
     async def list_conversations(self, kind, user_id): return []
     async def set_conversation_title(self, conv_id, title): pass
