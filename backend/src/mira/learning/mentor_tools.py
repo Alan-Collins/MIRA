@@ -107,8 +107,8 @@ class ObjectiveEntry:
     objectives view. Carries ``module_id`` so the latter can group by module, a
     derived code ``language`` for test-out, and the per-criterion states (``criteria``)
     that both surfaces render — the student view exposing only visible criteria and the
-    mentor view exposing all. The rendered ``objective`` dict never includes the rubric
-    descriptions or the legacy ``success_criteria`` text.
+    mentor view exposing all. The rendered ``objective`` dict exposes only the
+    objective's label/slug/description, never criterion-level grading text.
     """
 
     objective: "Any"
@@ -463,7 +463,6 @@ async def get_objective_summary(
             {
                 "position": c.position,
                 "label": c.label,
-                "description": c.description,
             }
             for c in visible_criteria
         ],

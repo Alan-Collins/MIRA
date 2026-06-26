@@ -900,7 +900,6 @@ def _seed_structured_objective_fixture(client: TestClient) -> dict[str, int]:
             slug="tuple-mutability",
             label="Tuple mutability",
             description="Distinguish mutable and immutable sequence types.",
-            success_criteria='["Explains tuples are immutable"]',
         )
         exercise = await exercise_repo.create(
             kind="pair_coding",

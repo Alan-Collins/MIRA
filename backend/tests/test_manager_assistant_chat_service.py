@@ -329,7 +329,6 @@ class FakeCourseRepo:
             slug="recursion-base-case",
             label="Recursion base cases",
             description=None,
-            success_criteria="Student explains base cases.",
             source="manual",
             status="approved",
             practice_excluded=False,

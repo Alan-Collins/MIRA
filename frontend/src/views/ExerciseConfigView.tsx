@@ -66,7 +66,6 @@ type CourseObjective = {
   slug: string;
   label: string;
   description: string | null;
-  success_criteria: string | null;
 };
 
 type CourseDetail = {
@@ -365,7 +364,6 @@ export function ExerciseConfigView() {
       slug: entry.objective.slug,
       label: entry.objective.label,
       module_id: entry.objective.module_id,
-      success_criteria: entry.objective.success_criteria,
       practice_excluded: entry.practice_excluded,
       covered: entry.covered,
       criteria: entry.criteria ?? [],

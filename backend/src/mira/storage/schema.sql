@@ -210,7 +210,6 @@ CREATE TABLE IF NOT EXISTS course_objectives (
     slug TEXT NOT NULL,
     label TEXT NOT NULL,
     description TEXT,
-    success_criteria TEXT,
     source TEXT NOT NULL DEFAULT 'manual',
     status TEXT NOT NULL DEFAULT 'approved'
         CHECK (status IN ('candidate', 'approved', 'rejected', 'merged')),
@@ -532,7 +531,6 @@ CREATE TABLE IF NOT EXISTS objective_mastery_criteria (
     objective_id INTEGER NOT NULL,
     position INTEGER NOT NULL,
     label TEXT NOT NULL,
-    description TEXT,
     visible_to_persona INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,

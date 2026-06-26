@@ -71,27 +71,29 @@ async def test_list_criteria_for_objective_returns_ordered(repo: CourseRepositor
     assert [c.label for c in criteria] == ["First", "Second", "Third"]
 
 
-async def test_update_criterion_changes_label_and_description(repo: CourseRepository) -> None:
+async def test_update_criterion_changes_label(repo: CourseRepository) -> None:
     run_id = await _make_run(repo)
     obj_id = await _make_objective(repo, run_id)
     c = await repo.create_criterion(obj_id, position=0, label="Original label")
 
-    updated = await repo.update_criterion(c.id, label="New label", description="A detail")
+    updated = await repo.update_criterion(c.id, label="New label")
 
     assert updated.label == "New label"
-    assert updated.description == "A detail"
     assert updated.position == 0  # unchanged
 
 
 async def test_update_criterion_partial_update_only_changes_given_fields(repo: CourseRepository) -> None:
     run_id = await _make_run(repo)
     obj_id = await _make_objective(repo, run_id)
-    c = await repo.create_criterion(obj_id, position=0, label="Original", description="Desc")
+    c = await repo.create_criterion(
+        obj_id, position=0, label="Original", visible_to_persona=False
+    )
 
     updated = await repo.update_criterion(c.id, label="Changed")
 
     assert updated.label == "Changed"
-    assert updated.description == "Desc"  # untouched
+    assert updated.visible_to_persona is False  # untouched
+    assert updated.position == 0  # untouched
 
 
 async def test_reorder_criteria_atomic(repo: CourseRepository) -> None:

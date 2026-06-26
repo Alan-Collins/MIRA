@@ -1242,7 +1242,7 @@ class Summarizer:
                 evidence_repo=self._evidence_repo,
             )
             testout_criteria = [
-                {"criterion_uid": c.criterion_uid, "label": c.label, "description": c.description}
+                {"criterion_uid": c.criterion_uid, "label": c.label}
                 for c in rubric.criteria
             ]
             testout_misconceptions = [
@@ -1529,7 +1529,6 @@ class Summarizer:
             "slug": objective.slug,
             "label": objective.label,
             "description": objective.description,
-            "approved_success_criteria": objective.success_criteria,
             "exercise_success_criteria": success_by_slug.get(objective.slug, []),
             # The manager's structured mastery rubric. Tag each evidence item with
             # the matching criterion_uid; off-rubric signal omits it. Hidden
@@ -1539,7 +1538,6 @@ class Summarizer:
                 {
                     "criterion_uid": c.criterion_uid,
                     "label": c.label,
-                    "description": c.description,
                 }
                 for c in (criteria or [])
             ],

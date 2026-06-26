@@ -51,7 +51,6 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
                                     "type": "object",
                                     "properties": {
                                         "label": {"type": "string"},
-                                        "description": {"type": ["string", "null"]},
                                     },
                                     "required": ["label"],
                                     "additionalProperties": False,
@@ -105,7 +104,6 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
 
 class ExtractedCriterion(BaseModel):
     label: str = ""
-    description: str | None = None
 
 
 class ExtractedObjective(BaseModel):

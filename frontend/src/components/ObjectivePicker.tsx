@@ -20,7 +20,6 @@ export type PickableObjective = {
   slug: string;
   label: string;
   module_id: number | null;
-  success_criteria: string | null;
   practice_excluded: boolean;
   covered: boolean;
   // Mastery criteria, present in 'criteria' mode (exercise authoring). The

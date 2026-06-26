@@ -299,11 +299,7 @@ class CalibrationService:
             lines.append(f"### `{obj.get('slug')}` — {obj.get('label')}")
             if obj.get("description"):
                 lines.append(f"{obj['description']}")
-            approved = obj.get("approved_success_criteria") or []
             exercise_criteria = obj.get("exercise_success_criteria") or []
-            if approved:
-                lines.append("- Approved success criteria:")
-                lines.extend(f"  - {c}" for c in approved)
             if exercise_criteria:
                 lines.append("- Exercise success criteria:")
                 lines.extend(f"  - {c}" for c in exercise_criteria)

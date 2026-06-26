@@ -109,7 +109,6 @@ class CourseObjective:
     slug: str
     label: str
     description: str | None
-    success_criteria: str | None
     source: str
     status: str
     practice_excluded: bool
@@ -144,7 +143,6 @@ class MasteryCriterion:
     objective_id: int
     position: int
     label: str
-    description: str | None
     visible_to_persona: bool
     created_at: str
     updated_at: str
@@ -213,7 +211,7 @@ _ASSIGNMENT_COLS = (
 )
 _OBJECTIVE_COLS = (
     "id, objective_uid, course_run_id, module_id, slug, label, description,"
-    " success_criteria, source, status, practice_excluded, created_at, updated_at"
+    " source, status, practice_excluded, created_at, updated_at"
 )
 _CANDIDATE_COLS = (
     "id, candidate_uid, course_run_id, module_id, material_id, slug, label,"
@@ -221,7 +219,7 @@ _CANDIDATE_COLS = (
     " source_material_slugs_json, audit_log_id, created_at, updated_at"
 )
 _CRITERION_COLS = (
-    "id, criterion_uid, objective_id, position, label, description,"
+    "id, criterion_uid, objective_id, position, label,"
     " visible_to_persona, created_at, updated_at"
 )
 _SUMMARY_COLS = (
@@ -270,10 +268,9 @@ def _criterion(row: tuple) -> MasteryCriterion:
         objective_id=row[2],
         position=row[3],
         label=row[4],
-        description=row[5],
-        visible_to_persona=bool(row[6]),
-        created_at=row[7],
-        updated_at=row[8],
+        visible_to_persona=bool(row[5]),
+        created_at=row[6],
+        updated_at=row[7],
     )
 
 
@@ -290,12 +287,11 @@ def _objective(row: tuple) -> CourseObjective:
         slug=row[4],
         label=row[5],
         description=row[6],
-        success_criteria=row[7],
-        source=row[8],
-        status=row[9],
-        practice_excluded=bool(row[10]),
-        created_at=row[11],
-        updated_at=row[12],
+        source=row[7],
+        status=row[8],
+        practice_excluded=bool(row[9]),
+        created_at=row[10],
+        updated_at=row[11],
     )
 
 
@@ -321,16 +317,14 @@ def _decode_criteria(value: str | None) -> list[dict]:
     out: list[dict] = []
     for item in decoded:
         if isinstance(item, dict):
-            out.append({"label": str(item.get("label", "")), "description": item.get("description")})
+            out.append({"label": str(item.get("label", ""))})
         else:
-            out.append({"label": str(item), "description": None})
+            out.append({"label": str(item)})
     return out
 
 
 def _encode_criteria(value: list[dict]) -> str:
-    cleaned: list[dict] = []
-    for item in value:
-        cleaned.append({"label": str(item.get("label", "")), "description": item.get("description")})
+    cleaned = [{"label": str(item.get("label", ""))} for item in value]
     return json.dumps(cleaned, separators=(",", ":"))
 
 
@@ -815,7 +809,6 @@ class CourseRepository:
         slug: str,
         label: str,
         description: str | None = None,
-        success_criteria: str | None = None,
         source: str = "manual",
         status: str = "approved",
     ) -> CourseObjective:
@@ -824,8 +817,8 @@ class CourseRepository:
             async with self._conn.execute(
                 "INSERT INTO course_objectives"
                 " (objective_uid, course_run_id, module_id, slug, label, description,"
-                " success_criteria, source, status, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " source, status, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     objective_uid,
                     course_run_id,
@@ -833,7 +826,6 @@ class CourseRepository:
                     slug,
                     label,
                     description,
-                    success_criteria,
                     source,
                     status,
                     now,
@@ -898,7 +890,7 @@ class CourseRepository:
             "course_objectives",
             objective_id,
             fields,
-            {"module_id", "slug", "label", "description", "success_criteria", "source", "status", "practice_excluded"},
+            {"module_id", "slug", "label", "description", "source", "status", "practice_excluded"},
             self.get_objective,
         )
 
@@ -1076,17 +1068,16 @@ class CourseRepository:
         *,
         position: int,
         label: str,
-        description: str | None = None,
         visible_to_persona: bool = True,
     ) -> MasteryCriterion:
         now = _now_iso()
         criterion_uid = f"crit_{uuid4().hex}"
         async with self._conn.execute(
             "INSERT INTO objective_mastery_criteria"
-            " (criterion_uid, objective_id, position, label, description,"
+            " (criterion_uid, objective_id, position, label,"
             "  visible_to_persona, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (criterion_uid, objective_id, position, label, description,
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (criterion_uid, objective_id, position, label,
              int(visible_to_persona), now, now),
         ) as cur:
             row_id = cur.lastrowid
@@ -1122,15 +1113,12 @@ class CourseRepository:
         criterion_id: int,
         *,
         label: str | None = None,
-        description: str | None = None,
         position: int | None = None,
         visible_to_persona: bool | None = None,
     ) -> MasteryCriterion:
         fields: dict = {}
         if label is not None:
             fields["label"] = label
-        if description is not None:
-            fields["description"] = description
         if position is not None:
             fields["position"] = position
         if visible_to_persona is not None:
@@ -1139,7 +1127,7 @@ class CourseRepository:
             "objective_mastery_criteria",
             criterion_id,
             fields,
-            {"label", "description", "position", "visible_to_persona"},
+            {"label", "position", "visible_to_persona"},
             self.get_criterion,
         )
 

@@ -117,7 +117,6 @@ const OBJECTIVE = {
   slug: 'list-mutation',
   label: 'List mutation',
   description: null,
-  success_criteria: null,
   source: 'manual',
   status: 'approved',
   created_at: '',
@@ -133,7 +132,7 @@ const CANDIDATE = {
   slug: 'list-mutability',
   label: 'List mutability',
   description: 'How lists mutate in place',
-  criteria: [{ label: 'predicts append result', description: 'Explains append mutates the existing list.' }],
+  criteria: [{ label: 'predicts append result' }],
   source_material_slugs: ['lists-notes'],
   rationale: 'Material covers mutation',
   status: 'pending',
@@ -247,8 +246,8 @@ describe('CourseConfigView', () => {
     const flaggedCandidate = {
       ...CANDIDATE,
       criteria: [
-        { label: 'predicts append result', description: 'Explains append mutates the existing list.' },
-        { label: 'Student understands lists.', description: null },
+        { label: 'predicts append result' },
+        { label: 'Student understands lists.' },
       ],
       criterion_warnings: [
         [],
@@ -789,7 +788,7 @@ describe('CourseConfigView', () => {
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
     mockFetch.mockReturnValueOnce(makeResponse([]));
     // criteria fetch for beginEditObjective
-    mockFetch.mockReturnValueOnce(makeResponse([{ id: 1, criterion_uid: 'c', objective_id: OBJECTIVE.id, position: 0, label: 'Existing criterion', description: null }]));
+    mockFetch.mockReturnValueOnce(makeResponse([{ id: 1, criterion_uid: 'c', objective_id: OBJECTIVE.id, position: 0, label: 'Existing criterion' }]));
 
     await renderView();
     await waitFor(() => screen.getByText('Week 1'));
@@ -825,7 +824,7 @@ describe('CourseConfigView', () => {
     // criteria fetch triggered by expanding the row (not by Edit)
     mockFetch.mockReturnValueOnce(
       makeResponse([
-        { id: 1, criterion_uid: 'c', objective_id: OBJECTIVE.id, position: 0, label: 'Predicts append result', description: 'Explains append mutates the list.' },
+        { id: 1, criterion_uid: 'c', objective_id: OBJECTIVE.id, position: 0, label: 'Predicts append result' },
       ]),
     );
 
@@ -924,7 +923,7 @@ describe('CourseConfigView', () => {
       expect(post).toBeTruthy();
       const body = JSON.parse(String((post![1] as RequestInit).body));
       expect(body.criteria).toEqual([
-        { label: 'Predicts append result', description: null },
+        { label: 'Predicts append result' },
       ]);
     });
   });
@@ -934,7 +933,7 @@ describe('CourseConfigView', () => {
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
     mockFetch.mockReturnValueOnce(makeResponse([]));
     // criteria fetch for beginEditObjective
-    mockFetch.mockReturnValueOnce(makeResponse([{ id: 1, criterion_uid: 'c', objective_id: OBJECTIVE.id, position: 0, label: 'Existing criterion', description: null }]));
+    mockFetch.mockReturnValueOnce(makeResponse([{ id: 1, criterion_uid: 'c', objective_id: OBJECTIVE.id, position: 0, label: 'Existing criterion' }]));
     mockFetch.mockReturnValueOnce(makeResponse(OBJECTIVE));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
     mockFetch.mockReturnValueOnce(makeResponse([]));
@@ -1017,7 +1016,6 @@ describe('CourseConfigView', () => {
     expect(screen.getByText('List mutability')).toBeInTheDocument();
     expect(screen.getByText('How lists mutate in place')).toBeInTheDocument();
     expect(screen.getByText('predicts append result')).toBeInTheDocument();
-    expect(screen.getByText('Explains append mutates the existing list.')).toBeInTheDocument();
     expect(screen.getByText('Material covers mutation')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /approve candidate/i }));
 
@@ -1199,10 +1197,10 @@ describe('CourseConfigView', () => {
 
   it('edits, deletes, and adds candidate criteria', async () => {
     const editedCriteria = [
-      { label: 'predict append mutation', description: 'Describe the mutated list after append.' },
+      { label: 'predict append mutation' },
     ];
     const addedCriteria = [
-      { label: 'create list literal', description: 'Student writes a list literal.' },
+      { label: 'create list literal' },
     ];
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
@@ -1219,8 +1217,6 @@ describe('CourseConfigView', () => {
     await userEvent.click(screen.getByRole('button', { name: /edit criterion 1/i }));
     await userEvent.clear(screen.getByLabelText(/criterion 1 label/i));
     await userEvent.type(screen.getByLabelText(/criterion 1 label/i), 'predict append mutation');
-    await userEvent.clear(screen.getByLabelText(/criterion 1 description/i));
-    await userEvent.type(screen.getByLabelText(/criterion 1 description/i), 'Describe the mutated list after append.');
     await userEvent.click(screen.getByRole('button', { name: /save criterion 1/i }));
 
     let calls = mockFetch.mock.calls.filter(([url, opts]) =>
@@ -1238,7 +1234,6 @@ describe('CourseConfigView', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /add criterion/i }));
     await userEvent.type(screen.getByLabelText(/criterion 1 label/i), 'create list literal');
-    await userEvent.type(screen.getByLabelText(/criterion 1 description/i), 'Student writes a list literal.');
     await userEvent.click(screen.getByRole('button', { name: /save criterion 1/i }));
 
     calls = mockFetch.mock.calls.filter(([url, opts]) =>
@@ -1345,7 +1340,7 @@ describe('CourseConfigView', () => {
 
   it('Summary Browser tab Approve all bulk-approves visible non-approved summaries', async () => {
     const objWithCriteria = { ...OBJECTIVE };
-    const criterion = { id: 100, criterion_uid: 'c1', objective_id: OBJECTIVE.id, position: 0, label: 'Crit A', description: 'desc A' };
+    const criterion = { id: 100, criterion_uid: 'c1', objective_id: OBJECTIVE.id, position: 0, label: 'Crit A' };
     const summary_draft = {
       id: 1, summary_uid: 'sum_1', objective_id: OBJECTIVE.id, criterion_id: null,
       summary_body: 'Overall summary', source_material_id: MATERIAL.id,
@@ -1393,7 +1388,7 @@ describe('CourseConfigView', () => {
 
   it('Summary Browser tab Delete unapproved deletes non-approved visible summaries', async () => {
     const objWithCriteria = { ...OBJECTIVE };
-    const criterion = { id: 100, criterion_uid: 'c1', objective_id: OBJECTIVE.id, position: 0, label: 'Crit A', description: 'desc A' };
+    const criterion = { id: 100, criterion_uid: 'c1', objective_id: OBJECTIVE.id, position: 0, label: 'Crit A' };
     const summary_draft = {
       id: 1, summary_uid: 'sum_1', objective_id: OBJECTIVE.id, criterion_id: null,
       summary_body: 'Overall summary', source_material_id: MATERIAL.id,
@@ -1437,7 +1432,7 @@ describe('CourseConfigView', () => {
 
   it('Summary Browser tab View details opens a modal showing extra fields', async () => {
     const objWithCriteria = { ...OBJECTIVE };
-    const criterion = { id: 100, criterion_uid: 'c1', objective_id: OBJECTIVE.id, position: 0, label: 'Crit A', description: 'criterion description' };
+    const criterion = { id: 100, criterion_uid: 'c1', objective_id: OBJECTIVE.id, position: 0, label: 'Crit A' };
     const summary_full = {
       id: 1, summary_uid: 'sum_xyz', objective_id: OBJECTIVE.id, criterion_id: 100,
       summary_body: 'detail body', source_material_id: MATERIAL.id,
@@ -1467,7 +1462,6 @@ describe('CourseConfigView', () => {
     const dialog = await screen.findByRole('dialog', { name: /summary details/i });
     expect(within(dialog).getByText(/sum_xyz/)).toBeInTheDocument();
     expect(within(dialog).getByText(/anchor-1/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/criterion description/)).toBeInTheDocument();
     expect(within(dialog).getByText(/77/)).toBeInTheDocument();
     expect(within(dialog).getByText(/2026-05-10/)).toBeInTheDocument();
   });

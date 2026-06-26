@@ -388,7 +388,6 @@ class CoursePackageImporter:
                 slug=objective["slug"],
                 label=objective["label"],
                 description=objective.get("description"),
-                success_criteria=objective.get("success_criteria"),
                 source=objective.get("source") or "imported",
                 status=objective.get("status") or "approved",
             )
@@ -401,7 +400,6 @@ class CoursePackageImporter:
                     created_objective.id,
                     position=int(crit["position"]),
                     label=crit["label"],
-                    description=crit.get("description"),
                     visible_to_persona=bool(crit.get("visible_to_persona", True)),
                 )
                 # Preserve the original criterion_uid by updating directly

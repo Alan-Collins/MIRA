@@ -116,10 +116,10 @@ async def _seed_objective(repo: CourseRepository) -> int:
         description="Tuples cannot be modified by item assignment.",
     )
     await repo.create_criterion(
-        objective.id, position=1, label="Predicts TypeError", description="On item assignment."
+        objective.id, position=1, label="Predicts TypeError"
     )
     await repo.create_criterion(
-        objective.id, position=2, label="Contrasts with lists", description="Lists are mutable."
+        objective.id, position=2, label="Contrasts with lists"
     )
     return run.id
 

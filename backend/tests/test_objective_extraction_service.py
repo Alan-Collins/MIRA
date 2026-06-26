@@ -98,10 +98,7 @@ def _objective_json(slug: str = "tuple-mutability", criteria_count: int = 2) -> 
         "label": "Tuple mutability",
         "description": "Explain that tuples cannot be modified by item assignment.",
         "criteria": [
-            {
-                "label": f"Criterion {i + 1}",
-                "description": f"Behaviorally checkable criterion {i + 1}",
-            }
+            {"label": f"Criterion {i + 1}"}
             for i in range(criteria_count)
         ],
         "source_material_slugs": ["week-03-data-structures-notes"],
@@ -140,8 +137,8 @@ async def test_extraction_passes_output_config_writes_audit_and_candidates(
     assert "internal curriculum analysis" in llm.calls[0]["system"]
     assert candidates[0].slug == "tuple-mutability"
     assert candidates[0].criteria == [
-        {"label": "Criterion 1", "description": "Behaviorally checkable criterion 1"},
-        {"label": "Criterion 2", "description": "Behaviorally checkable criterion 2"},
+        {"label": "Criterion 1"},
+        {"label": "Criterion 2"},
     ]
     assert candidates[0].source_material_slugs == ["week-03-data-structures-notes"]
 
@@ -489,7 +486,7 @@ async def test_extract_for_module_with_multiple_materials(
                 "label": "Tuple mutability",
                 "description": "Explain that tuples cannot be modified by item assignment.",
                 "criteria": [
-                    {"label": "Student predicts t[0] = 1 raises TypeError.", "description": None},
+                    {"label": "Student predicts t[0] = 1 raises TypeError."},
                 ],
                 "source_material_slugs": ["week-03-data-structures-notes"],
                 "rationale": "Material contrasts mutable and immutable sequences.",
@@ -499,10 +496,10 @@ async def test_extract_for_module_with_multiple_materials(
                 "label": "List comprehensions",
                 "description": "Write list comprehensions that transform and filter sequences.",
                 "criteria": [
-                    {"label": "Student writes a comprehension that squares each element.", "description": None},
-                    {"label": "Student adds an if-clause to filter elements.", "description": None},
-                    {"label": "Student translates a comprehension to an equivalent for-loop.", "description": None},
-                    {"label": "Student predicts the output for a nested comprehension.", "description": None},
+                    {"label": "Student writes a comprehension that squares each element."},
+                    {"label": "Student adds an if-clause to filter elements."},
+                    {"label": "Student translates a comprehension to an equivalent for-loop."},
+                    {"label": "Student predicts the output for a nested comprehension."},
                 ],
                 "source_material_slugs": [
                     "week-03-data-structures-notes",
@@ -593,6 +590,6 @@ async def test_candidate_persists_criteria_as_objects(
     # Re-read so we see what's actually persisted, not just what was returned.
     listed = await course_repo.list_objective_candidates(course_run_id=candidates[0].course_run_id)
     assert listed[0].criteria == [
-        {"label": "Criterion 1", "description": "Behaviorally checkable criterion 1"},
-        {"label": "Criterion 2", "description": "Behaviorally checkable criterion 2"},
+        {"label": "Criterion 1"},
+        {"label": "Criterion 2"},
     ]

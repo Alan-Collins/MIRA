@@ -274,7 +274,7 @@ class ExerciseDrafter:
                     "label": objective.label,
                     "description": objective.description,
                     "criteria": [
-                        {"label": c.label, "description": c.description} for c in selected
+                        {"label": c.label} for c in selected
                     ],
                 }
             )

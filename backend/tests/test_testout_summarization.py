@@ -63,7 +63,6 @@ async def _seed(conn) -> tuple[CourseRepository, int, int]:
     objective = await course_repo.create_objective(
         objective_uid="obj-files", course_run_id=run.id, module_id=None,
         slug="files-io", label="File IO", description="Read and write files",
-        success_criteria="Open, read, and close files safely.",
     )
     await conn.execute(
         "INSERT INTO sessions (conv_id, kind, user_id, created_at, testout_objective_id)"

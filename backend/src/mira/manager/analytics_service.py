@@ -1460,7 +1460,7 @@ class ManagerAnalyticsService:
 
     async def _objectives_by_id(self) -> dict[int, dict[str, Any]]:
         async with self._repo._conn.execute(
-            "SELECT id, course_run_id, module_id, slug, label, description, success_criteria"
+            "SELECT id, course_run_id, module_id, slug, label, description"
             " FROM course_objectives WHERE status = 'approved' ORDER BY slug"
         ) as cur:
             rows = await cur.fetchall()
@@ -1472,7 +1472,6 @@ class ManagerAnalyticsService:
                 "slug": row[3],
                 "label": row[4],
                 "description": row[5],
-                "success_criteria": row[6],
             }
             for row in rows
         }

@@ -1,5 +1,30 @@
 # Progress
 
+## Remove mastery-criterion `description` + legacy `course_objectives.success_criteria` ✅
+
+Post-UAT cleanup (2026-06-26). Completed the deferred batch from
+`.scratch/remove-mastery-criterion-description.md` plus the paired objective-level
+`success_criteria` removal (scope A; the exercise-level `objective_success_criteria_json`, scope B,
+was left and documented in `.scratch/dead_code.md`).
+
+- **Criterion `description` removed everywhere:** `objective_mastery_criteria.description` column;
+  `MasteryCriterion` dataclass + repo CRUD/codecs (`storage/course_repository.py`); candidate
+  criteria JSON (label-only); LLM contracts (`objective_extraction_service` schema +
+  `ExtractedCriterion`, `assessor.py` rubric line, `summarizer.py` testout/criteria builders,
+  `material_indexing_service.py`, `mentor_tools.py`, `drafter.py`); package export/import (import
+  tolerates the key in old packages); API (`CriterionPayload`, reconcile, approval); prompts
+  (`extract_course_objectives.md`, `extract_learning_evidence.md`); frontend
+  (`CourseConfigView.tsx` types/editors/renders).
+- **Legacy `course_objectives.success_criteria` removed:** column; `CourseObjective` field + repo
+  create/update; the `migrate_success_criteria_to_rows` migration + `_parse_legacy_criteria` helper
+  (`storage/sqlite.py`); reads in `assessor.py`, `summarizer.py` (`approved_success_criteria`),
+  `calibration_service.py`, `state_service.py`, `analytics_service.py`; API request model; package
+  import; `extract_testout_evidence.md` fallback now judges against `label`/`description`.
+- **Schema:** both columns dropped from `schema.sql` (fresh DBs clean; deployed DBs keep harmless
+  dead columns — noted in dead_code.md).
+- **Tests:** backend `1501 passed, 27 skipped`; frontend `984 passed`, `tsc` clean. Removed the
+  three legacy-migration tests; updated criterion/objective fixtures and assertions to the new shape.
+
 ## Fix Learning-Objective create/edit forms (description + mastery criteria) ✅
 
 Three issues in the manager Course-config "Approved objectives" tab:

@@ -11,7 +11,6 @@ const OBJECTIVES: PickableObjective[] = [
     slug: 'list-comprehensions',
     label: 'List comprehensions',
     module_id: 10,
-    success_criteria: null,
     practice_excluded: false,
     covered: false,
     criteria: [{ criterion_uid: 'crit-1', label: 'Filtering', position: 1 }],

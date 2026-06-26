@@ -45,8 +45,9 @@ You will receive two objective lists:
 ### Score against the criterion rubric
 
 Each objective carries a `criteria` list — the instructor's mastery rubric, each entry a
-`criterion_uid`, `label`, and `description`. This rubric is the standard you score against; do
-not invent your own bar for what "mastery" means.
+`criterion_uid` and `label`. The `label` is the whole criterion (one self-contained, graded
+sentence). This rubric is the standard you score against; do not invent your own bar for what
+"mastery" means.
 
 - **Emit one evidence item per criterion the session speaks to**, setting `criterion_uid` to that
   criterion's exact uid. Judge `status` against *that criterion alone* — `mastered` only when the

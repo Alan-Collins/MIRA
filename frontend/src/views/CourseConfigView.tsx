@@ -81,7 +81,6 @@ type CourseObjective = {
   slug: string;
   label: string;
   description: string | null;
-  success_criteria: string | null;
   source: string;
   status: string;
   practice_excluded: boolean;
@@ -104,7 +103,7 @@ type CourseCoverage = {
   published_at: string | null;
 };
 
-type CriterionPayload = { label: string; description: string | null };
+type CriterionPayload = { label: string };
 
 type CriterionWarning = { code: string; message: string };
 
@@ -144,7 +143,6 @@ type MasteryCriterion = {
   objective_id: number;
   position: number;
   label: string;
-  description: string | null;
   visible_to_persona: boolean;
   created_at: string;
   updated_at: string;
@@ -328,7 +326,7 @@ const EMPTY_OBJECTIVE = {
   description: '',
 };
 
-const EMPTY_OBJECTIVE_CRITERIA: CriterionPayload[] = [{ label: '', description: null }];
+const EMPTY_OBJECTIVE_CRITERIA: CriterionPayload[] = [{ label: '' }];
 
 const CANDIDATE_FIELD_LABELS: Record<CandidateEditableField, string> = {
   label: 'Label',
@@ -449,7 +447,7 @@ function CriterionEditor({
   }
   function addRow() {
     if (criteria.length >= 10) return;
-    onChange([...criteria, { label: '', description: null }]);
+    onChange([...criteria, { label: '' }]);
   }
   function removeRow(index: number) {
     onChange(criteria.filter((_, i) => i !== index));
@@ -528,7 +526,7 @@ export function CourseConfigView() {
   const [candidateFieldDraft, setCandidateFieldDraft] = useState('');
   const [candidateCriterionEdit, setCandidateCriterionEdit] = useState<CandidateCriterionEdit>(null);
   const [candidateCriterionDraft, setCandidateCriterionDraft] =
-    useState<CriterionPayload>({ label: '', description: null });
+    useState<CriterionPayload>({ label: '' });
   // Which criterion warning badges are expanded, keyed `${candidateId}:${index}`.
   const [expandedCriterionWarnings, setExpandedCriterionWarnings] = useState<Set<string>>(
     () => new Set(),
@@ -712,7 +710,7 @@ export function CourseConfigView() {
   async function beginEditObjective(objective: CourseObjective) {
     setEditingObjective(objective);
     if (!selectedSlug) {
-      setEditingCriteria([{ label: '', description: null }]);
+      setEditingCriteria([{ label: '' }]);
       return;
     }
     try {
@@ -723,16 +721,16 @@ export function CourseConfigView() {
       if (resp.ok) {
         const rows = (await resp.json()) as MasteryCriterion[];
         if (rows.length === 0) {
-          setEditingCriteria([{ label: '', description: null }]);
+          setEditingCriteria([{ label: '' }]);
         } else {
-          setEditingCriteria(rows.map((r) => ({ label: r.label, description: r.description })));
+          setEditingCriteria(rows.map((r) => ({ label: r.label })));
         }
         return;
       }
     } catch {
       // fall through
     }
-    setEditingCriteria([{ label: '', description: null }]);
+    setEditingCriteria([{ label: '' }]);
   }
 
   async function submitCourse(e: FormEvent) {
@@ -912,7 +910,7 @@ export function CourseConfigView() {
       return;
     }
     const criteria = objectiveCriteria
-      .map((c) => ({ label: c.label.trim(), description: c.description }))
+      .map((c) => ({ label: c.label.trim() }))
       .filter((c) => c.label.length > 0);
     const resp = await fetch(`/courses/${selectedSlug}/objectives`, {
       method: 'POST',
@@ -931,7 +929,7 @@ export function CourseConfigView() {
   async function saveObjective() {
     if (!selectedSlug || !editingObjective) return;
     const submittedCriteria = editingCriteria
-      .map((c) => ({ label: c.label.trim(), description: c.description }))
+      .map((c) => ({ label: c.label.trim() }))
       .filter((c) => c.label.length > 0);
     const resp = await fetch(`/courses/${selectedSlug}/objectives/${editingObjective.id}`, {
       method: 'PUT',
@@ -1302,18 +1300,17 @@ export function CourseConfigView() {
     isNew = false,
   ) {
     if (candidate.status !== 'pending') return;
-    const criterion = candidate.criteria[index] ?? { label: '', description: null };
+    const criterion = candidate.criteria[index] ?? { label: '' };
     setCandidateFieldEdit(null);
     setCandidateCriterionEdit({ candidateId: candidate.id, index, isNew });
     setCandidateCriterionDraft({
       label: criterion.label,
-      description: criterion.description,
     });
   }
 
   function cancelCandidateCriterionEdit() {
     setCandidateCriterionEdit(null);
-    setCandidateCriterionDraft({ label: '', description: null });
+    setCandidateCriterionDraft({ label: '' });
   }
 
   function toggleCriterionWarnings(key: string) {
@@ -1332,10 +1329,7 @@ export function CourseConfigView() {
       setError('Criterion label must not be blank.');
       return;
     }
-    const cleaned = {
-      label,
-      description: candidateCriterionDraft.description?.trim() || null,
-    };
+    const cleaned = { label };
     const criteria = candidate.criteria.slice();
     if (candidateCriterionEdit.index >= criteria.length) {
       criteria.push(cleaned);
@@ -1659,18 +1653,6 @@ export function CourseConfigView() {
                 setCandidateCriterionDraft((draft) => ({ ...draft, label: event.target.value }))}
             />
           </label>
-          <label>
-            Criterion {number} description
-            <textarea
-              aria-label={`Criterion ${number} description`}
-              value={candidateCriterionDraft.description ?? ''}
-              onChange={(event) =>
-                setCandidateCriterionDraft((draft) => ({
-                  ...draft,
-                  description: event.target.value,
-                }))}
-            />
-          </label>
         </div>
         <div className="candidate-inline-actions">
           <button
@@ -1735,11 +1717,6 @@ export function CourseConfigView() {
                     </button>
                   )}
                 </div>
-                {criterion.description ? (
-                  <p>{criterion.description}</p>
-                ) : (
-                  <p className="candidate-field__empty">No description</p>
-                )}
                 {warnings.length > 0 && warningsExpanded && (
                   <ul className="criterion-warning-list">
                     {warnings.map((warning, warningIndex) => (
@@ -2370,7 +2347,6 @@ export function CourseConfigView() {
                                   {expandedCriteria[o.id]?.map((c) => (
                                     <li key={c.id}>
                                       <strong>{c.label}</strong>
-                                      {c.description && <span> — {c.description}</span>}
                                     </li>
                                   ))}
                                 </ol>
@@ -2728,9 +2704,6 @@ export function CourseConfigView() {
                   {summaryDetail.criterion ? (
                     <>
                       <strong>#{summaryDetail.criterion.position}: {summaryDetail.criterion.label}</strong>
-                      {summaryDetail.criterion.description && (
-                        <p>{summaryDetail.criterion.description}</p>
-                      )}
                     </>
                   ) : (
                     <em>overall</em>

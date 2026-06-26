@@ -268,7 +268,6 @@ class MaterialIndexingService:
                 {
                     "position": c.position,
                     "label": c.label,
-                    "description": c.description,
                 }
                 for c in criteria
             ],
@@ -308,7 +307,7 @@ class MaterialIndexingService:
                 "description": objective.description,
             },
             "criteria": [
-                {"position": c.position, "label": c.label, "description": c.description}
+                {"position": c.position, "label": c.label}
                 for c in criteria
             ],
             "material_slugs": [m.slug for m in materials],

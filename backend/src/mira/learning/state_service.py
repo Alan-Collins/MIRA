@@ -545,7 +545,6 @@ class LearningStateService:
                 "objective_slug": objective.slug if objective else None,
                 "objective_label": objective.label if objective else None,
                 "objective_description": objective.description if objective else None,
-                "success_criteria": objective.success_criteria if objective else None,
             }
         )
         return payload

@@ -105,7 +105,8 @@ demonstration:
 Never lead with an internal-state verb ("understands", "is aware of", "appreciates", "is
 comfortable with"): nothing in a transcript directly demonstrates these.
 
-Provide a one-line `description` only if it adds clarification beyond the `label`.
+A mastery criterion is one self-contained, graded sentence — the `label` is the whole criterion.
+There is no separate criterion description; put everything that should be graded into the `label`.
 
 ## Output rules
 
@@ -144,10 +145,10 @@ material):
       "label": "Variables and aliases",
       "description": "Distinguish variables from aliases and use both in interactive Bash.",
       "criteria": [
-        {"label": "Student writes a variable assignment such as name=value.", "description": null},
-        {"label": "Student prints a variable's value with echo $name.", "description": null},
-        {"label": "Student invokes a defined alias without a dollar prefix.", "description": null},
-        {"label": "Student removes a variable with unset.", "description": null}
+        {"label": "Student writes a variable assignment such as name=value."},
+        {"label": "Student prints a variable's value with echo $name."},
+        {"label": "Student invokes a defined alias without a dollar prefix."},
+        {"label": "Student removes a variable with unset."}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Material demonstrates variable creation, alias creation, and removal."
@@ -157,8 +158,8 @@ material):
       "label": "Variable expansion",
       "description": "Use variable expansion in commands and explain how Bash substitutes values.",
       "criteria": [
-        {"label": "Student writes $NAME to expand a variable inside a command.", "description": null},
-        {"label": "Student predicts whether expansion happens before or after command parsing.", "description": null}
+        {"label": "Student writes $NAME to expand a variable inside a command."},
+        {"label": "Student predicts whether expansion happens before or after command parsing."}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Material defines expansion and gives runnable echo examples."
@@ -168,9 +169,9 @@ material):
       "label": "The $PATH variable",
       "description": "Inspect and modify $PATH to control where Bash looks for executables.",
       "criteria": [
-        {"label": "Student lists the directories contained in the current $PATH.", "description": null},
-        {"label": "Student appends a new directory to $PATH (e.g. PATH=\"$PATH:/new/dir\").", "description": null},
-        {"label": "Student predicts that a binary in a newly-added $PATH directory becomes runnable by name.", "description": null}
+        {"label": "Student lists the directories contained in the current $PATH."},
+        {"label": "Student appends a new directory to $PATH (e.g. PATH=\"$PATH:/new/dir\")."},
+        {"label": "Student predicts that a binary in a newly-added $PATH directory becomes runnable by name."}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Material has a dedicated $PATH section with worked examples."
@@ -180,9 +181,9 @@ material):
       "label": "Using a debugger",
       "description": "Use a Bash debugger to step through script execution.",
       "criteria": [
-        {"label": "Student runs a debugger against a target script.", "description": null},
-        {"label": "Student sets a breakpoint in a target script.", "description": null},
-        {"label": "Student inspects a variable's value at a breakpoint.", "description": null}
+        {"label": "Student runs a debugger against a target script."},
+        {"label": "Student sets a breakpoint in a target script."},
+        {"label": "Student inspects a variable's value at a breakpoint."}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Listed in the instructor objectives but flagged below."

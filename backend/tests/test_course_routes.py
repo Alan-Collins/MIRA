@@ -283,8 +283,8 @@ def test_coverage_endpoint_reports_per_objective_status(client: TestClient) -> N
 def test_coverage_endpoint_includes_objective_criteria(client: TestClient) -> None:
     headers = _manager_headers(client)
     criteria = [
-        {"label": "Identify tuple type", "description": "Differentiate tuples from lists."},
-        {"label": "Predict TypeError", "description": None},
+        {"label": "Identify tuple type"},
+        {"label": "Predict TypeError"},
     ]
     course, _module, candidate = _seed_candidate_with_criteria(client, headers, criteria)
     client.post(
@@ -896,10 +896,7 @@ def test_manager_can_trigger_and_review_objective_candidates(client: TestClient)
                     label="Tuple mutability",
                     description="Explain tuple immutability.",
                     criteria=[
-                        {
-                            "label": "Predict tuple item assignment raises TypeError.",
-                            "description": None,
-                        }
+                        {"label": "Predict tuple item assignment raises TypeError."}
                     ],
                     source_material_slugs=["week-03-data-structures-notes"],
                     rationale="The notes contrast mutable and immutable sequence types.",
@@ -973,8 +970,8 @@ def test_manager_can_approve_reject_and_merge_objective_candidates(client: TestC
                     label=label,
                     description=label,
                     criteria=[
-                        {"label": f"{label} criterion A", "description": None},
-                        {"label": f"{label} criterion B", "description": None},
+                        {"label": f"{label} criterion A"},
+                        {"label": f"{label} criterion B"},
                     ],
                     source_material_slugs=["week-03-data-structures-notes"],
                     rationale=f"{label} rationale",
@@ -1029,7 +1026,7 @@ def test_manager_can_approve_reject_and_merge_objective_candidates(client: TestC
 def test_manager_can_edit_pending_objective_candidate_before_approval(client: TestClient) -> None:
     headers = _manager_headers(client)
     criteria = [
-        {"label": "Original criterion", "description": None},
+        {"label": "Original criterion"},
     ]
     course, _module, candidate = _seed_candidate_with_criteria(client, headers, criteria)
 
@@ -1042,14 +1039,8 @@ def test_manager_can_edit_pending_objective_candidate_before_approval(client: Te
             "rationale": "The revised material emphasizes tuple syntax.",
             "source_material_slugs": ["tuples-notes", "sequence-lab"],
             "criteria": [
-                {
-                    "label": "Create tuple literals",
-                    "description": "Student writes tuple literals with multiple values.",
-                },
-                {
-                    "label": "Predict tuple assignment failure",
-                    "description": None,
-                },
+                {"label": "Create tuple literals"},
+                {"label": "Predict tuple assignment failure"},
             ],
         },
         headers=headers,
@@ -1074,14 +1065,8 @@ def test_manager_can_edit_pending_objective_candidate_before_approval(client: Te
     assert updated.json()["rationale"] == "The revised material emphasizes tuple syntax."
     assert updated.json()["source_material_slugs"] == ["tuples-notes", "sequence-lab"]
     assert updated.json()["criteria"] == [
-        {
-            "label": "Create tuple literals",
-            "description": "Student writes tuple literals with multiple values.",
-        },
-        {
-            "label": "Predict tuple assignment failure",
-            "description": None,
-        },
+        {"label": "Create tuple literals"},
+        {"label": "Predict tuple assignment failure"},
     ]
     assert listed.json()[0]["label"] == "Tuple concepts"
     assert debug.json()["candidate"]["criteria"][0]["label"] == "Create tuple literals"
@@ -1098,7 +1083,6 @@ def test_manager_can_edit_pending_objective_candidate_before_approval(client: Te
     assert objective["slug"] == "tuple-concepts"
     assert objective["label"] == "Tuple concepts"
     assert rows[0]["label"] == "Create tuple literals"
-    assert rows[0]["description"] == "Student writes tuple literals with multiple values."
 
 
 def test_manager_cannot_edit_non_pending_objective_candidate(client: TestClient) -> None:
@@ -1156,9 +1140,9 @@ def _seed_candidate_with_criteria(client: TestClient, headers: dict[str, str], c
 def test_approve_candidate_writes_criterion_rows(client: TestClient) -> None:
     headers = _manager_headers(client)
     criteria = [
-        {"label": "Identify tuple type", "description": "Differentiate tuples from lists."},
-        {"label": "Predict TypeError", "description": None},
-        {"label": "Explain immutability", "description": "Articulate why tuples cannot be mutated."},
+        {"label": "Identify tuple type"},
+        {"label": "Predict TypeError"},
+        {"label": "Explain immutability"},
     ]
     course, _module, candidate = _seed_candidate_with_criteria(client, headers, criteria)
 
@@ -1181,15 +1165,13 @@ def test_approve_candidate_writes_criterion_rows(client: TestClient) -> None:
         "Explain immutability",
     ]
     assert [c["position"] for c in payload] == [0, 1, 2]
-    assert payload[0]["description"] == "Differentiate tuples from lists."
-    assert payload[1]["description"] is None
 
 
 def test_list_candidates_includes_advisory_criterion_warnings(client: TestClient) -> None:
     headers = _manager_headers(client)
     criteria = [
-        {"label": "Student predicts that `t[0] = 1` on a tuple raises TypeError.", "description": None},
-        {"label": "Student understands tuples.", "description": None},
+        {"label": "Student predicts that `t[0] = 1` on a tuple raises TypeError."},
+        {"label": "Student understands tuples."},
     ]
     course, module, _candidate = _seed_candidate_with_criteria(client, headers, criteria)
 
@@ -1224,7 +1206,7 @@ def test_approve_candidate_with_no_criteria_is_rejected(client: TestClient) -> N
 def test_approve_candidate_duplicate_slug_returns_409_with_guidance(client: TestClient) -> None:
     headers = _manager_headers(client)
     course, module, candidate = _seed_candidate_with_criteria(
-        client, headers, [{"label": "Some criterion", "description": None}]
+        client, headers, [{"label": "Some criterion"}]
     )
     # An approved objective already occupies the candidate's slug.
     _create_objective(client, headers, course, module_id=module["id"], slug=candidate["slug"])
@@ -1243,8 +1225,8 @@ def test_approve_candidate_duplicate_slug_returns_409_with_guidance(client: Test
 def test_merge_candidate_does_not_auto_merge_criteria(client: TestClient) -> None:
     headers = _manager_headers(client)
     criteria_b = [
-        {"label": "Candidate B criterion", "description": None},
-        {"label": "Candidate B criterion 2", "description": None},
+        {"label": "Candidate B criterion"},
+        {"label": "Candidate B criterion 2"},
     ]
     course, module, candidate_b = _seed_candidate_with_criteria(client, headers, criteria_b)
     # Create objective A with its own criteria.
@@ -1257,8 +1239,8 @@ def test_merge_candidate_does_not_auto_merge_criteria(client: TestClient) -> Non
         f"/courses/{course['slug']}/objectives/{objective_a['id']}",
         json={
             "criteria": [
-                {"label": "A1", "description": None},
-                {"label": "A2", "description": None},
+                {"label": "A1"},
+                {"label": "A2"},
             ]
         },
         headers=headers,
@@ -1293,8 +1275,8 @@ def test_objective_update_replaces_criteria_via_endpoint(client: TestClient) -> 
         f"/courses/{course['slug']}/objectives/{objective['id']}",
         json={
             "criteria": [
-                {"label": "Old A", "description": None},
-                {"label": "Old B", "description": None},
+                {"label": "Old A"},
+                {"label": "Old B"},
             ]
         },
         headers=headers,
@@ -1304,8 +1286,8 @@ def test_objective_update_replaces_criteria_via_endpoint(client: TestClient) -> 
         f"/courses/{course['slug']}/objectives/{objective['id']}",
         json={
             "criteria": [
-                {"label": "New X", "description": "explained"},
-                {"label": "New Y", "description": None},
+                {"label": "New X"},
+                {"label": "New Y"},
             ]
         },
         headers=headers,
@@ -1317,7 +1299,6 @@ def test_objective_update_replaces_criteria_via_endpoint(client: TestClient) -> 
         headers=headers,
     ).json()
     assert [c["label"] for c in rows] == ["New X", "New Y"]
-    assert rows[0]["description"] == "explained"
 
 
 def test_create_objective_with_criteria_persists_rows(client: TestClient) -> None:
@@ -1333,8 +1314,8 @@ def test_create_objective_with_criteria_persists_rows(client: TestClient) -> Non
             "label": "Tuples",
             "description": "How tuples differ from lists",
             "criteria": [
-                {"label": "Predicts tuple immutability", "description": "Explains tuples can't be mutated."},
-                {"label": "Builds a tuple literal", "description": None},
+                {"label": "Predicts tuple immutability"},
+                {"label": "Builds a tuple literal"},
             ],
         },
         headers=headers,
@@ -1348,7 +1329,6 @@ def test_create_objective_with_criteria_persists_rows(client: TestClient) -> Non
         headers=headers,
     ).json()
     assert [c["label"] for c in rows] == ["Predicts tuple immutability", "Builds a tuple literal"]
-    assert rows[0]["description"] == "Explains tuples can't be mutated."
     assert [c["position"] for c in rows] == [0, 1]
 
 
@@ -1365,9 +1345,9 @@ def test_objective_update_partial_reorder_preserves_ids(client: TestClient) -> N
         f"/courses/{course['slug']}/objectives/{objective['id']}",
         json={
             "criteria": [
-                {"label": "C1", "description": None},
-                {"label": "C2", "description": None},
-                {"label": "C3", "description": None},
+                {"label": "C1"},
+                {"label": "C2"},
+                {"label": "C3"},
             ]
         },
         headers=headers,
@@ -1383,9 +1363,9 @@ def test_objective_update_partial_reorder_preserves_ids(client: TestClient) -> N
         f"/courses/{course['slug']}/objectives/{objective['id']}",
         json={
             "criteria": [
-                {"label": "C3", "description": None},
-                {"label": "C1", "description": None},
-                {"label": "C2", "description": None},
+                {"label": "C3"},
+                {"label": "C1"},
+                {"label": "C2"},
             ]
         },
         headers=headers,
@@ -1427,8 +1407,8 @@ def _seed_module_with_approved_objective(
         headers=headers,
     ).json()
     crits = criteria or [
-        {"label": "Predicts TypeError on item assignment", "description": None},
-        {"label": "Explains immutability", "description": None},
+        {"label": "Predicts TypeError on item assignment"},
+        {"label": "Explains immutability"},
     ]
     client.put(
         f"/courses/{course['slug']}/objectives/{objective['id']}",

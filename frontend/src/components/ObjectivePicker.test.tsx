@@ -14,7 +14,6 @@ function obj(over: Partial<PickableObjective>): PickableObjective {
     slug: 'o1',
     label: 'Objective 1',
     module_id: 1,
-    success_criteria: null,
     practice_excluded: false,
     covered: false,
     ...over,

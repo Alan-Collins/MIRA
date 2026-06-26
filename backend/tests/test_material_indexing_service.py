@@ -126,7 +126,6 @@ async def _seed_module_with_objectives(
                 objective.id,
                 position=j,
                 label=f"Criterion {i}-{j}",
-                description=None,
             )
         objectives.append(objective)
     return run, module, material, objectives

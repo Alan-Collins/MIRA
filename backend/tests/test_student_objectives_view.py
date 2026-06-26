@@ -147,13 +147,13 @@ async def test_student_objectives_view_includes_visible_criterion_breakdown(
         slug="lists", label="Lists",
     )
     c1 = await course_repo.create_criterion(
-        obj.id, position=0, label="Append", description="secret rubric text"
+        obj.id, position=0, label="Append"
     )
     await course_repo.create_criterion(
-        obj.id, position=1, label="Slice", description="more secret rubric"
+        obj.id, position=1, label="Slice"
     )
     hidden = await course_repo.create_criterion(
-        obj.id, position=2, label="Hidden checklist", description="assessor only",
+        obj.id, position=2, label="Hidden checklist",
         visible_to_persona=False,
     )
     await evidence_repo.upsert_criterion_state(
@@ -177,9 +177,10 @@ async def test_student_objectives_view_includes_visible_criterion_breakdown(
     assert [c["label"] for c in criteria] == ["Append", "Slice"]
     states = {c["label"]: c["student_state"] for c in criteria}
     assert states == {"Append": "mastered", "Slice": "not_observed"}
-    # Rubric descriptions never leak to students.
+    # The student view never exposes a criterion description field, and hidden
+    # (persona-invisible) criteria never leak to students.
     assert all("description" not in c for c in criteria)
-    assert "secret rubric text" not in str(result)
+    assert "Hidden checklist" not in str(result)
 
 
 async def test_student_objectives_view_unknown_run_returns_error(

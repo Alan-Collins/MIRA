@@ -47,7 +47,6 @@ async def _seed(repo: SqliteRepository) -> None:
     objective = await course_repo.create_objective(
         objective_uid="obj-files", course_run_id=run.id, module_id=None,
         slug="files-io", label="File IO", description="Read and write files",
-        success_criteria="Open, read, and close files safely.",
     )
     await repo.ensure_session("testout-1", kind="testout", user_id="1")
     await repo.set_session_testout_objective("testout-1", objective.id)

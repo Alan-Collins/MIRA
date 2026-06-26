@@ -164,7 +164,6 @@ async def _seed_evidence_exercise(conn) -> int:
         module_id=module.id,
         slug="recursion-base-case",
         label="Reason about recursion base cases",
-        success_criteria="Student explains why a base case stops recursion.",
     )
     exercise = await ExerciseRepository(conn).create(
         kind="pair_coding",
@@ -207,7 +206,6 @@ async def _seed_ta_evidence_exercise(conn) -> int:
         module_id=module.id,
         slug="recursion-base-case",
         label="Reason about recursion base cases",
-        success_criteria="Student explains why a base case stops recursion.",
     )
     ta_topics = [
         {

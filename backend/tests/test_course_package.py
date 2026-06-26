@@ -88,7 +88,6 @@ async def _seed_course(course_repo: CourseRepository, exercise_repo: ExerciseRep
         module_id=module.id,
         slug="tuple-mutability",
         label="Tuple mutability",
-        success_criteria="Predict TypeError.",
     )
     await exercise_repo.create(
         exercise_uid="ex-tuple-drill",

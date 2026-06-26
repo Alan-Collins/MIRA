@@ -6,7 +6,6 @@ import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from uuid import uuid4
 
 import aiosqlite
 
@@ -16,61 +15,6 @@ logger = logging.getLogger(__name__)
 
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
-
-
-def _parse_legacy_criteria(raw: str) -> list[str]:
-    lines = [line.strip() for line in raw.splitlines()]
-    parsed = []
-    for line in lines:
-        if not line:
-            continue
-        for prefix in ("- ", "* ", "• ", "1.", "2.", "3.", "4.", "5.", "6.", "7.", "8.", "9."):
-            if line.startswith(prefix):
-                line = line[len(prefix):].strip()
-                break
-        if line:
-            parsed.append(line)
-    return parsed
-
-
-async def migrate_success_criteria_to_rows(conn: aiosqlite.Connection) -> None:
-    """Convert legacy success_criteria text into objective_mastery_criteria rows. Idempotent."""
-    async with conn.execute(
-        "SELECT id, success_criteria FROM course_objectives"
-        " WHERE success_criteria IS NOT NULL AND success_criteria != ''"
-    ) as cur:
-        rows = await cur.fetchall()
-
-    now = _now_iso()
-    logged_sample = False
-    for objective_id, raw in rows:
-        already = (
-            await (
-                await conn.execute(
-                    "SELECT COUNT(*) FROM objective_mastery_criteria WHERE objective_id = ?",
-                    (objective_id,),
-                )
-            ).fetchone()
-        )[0]
-        if already:
-            continue
-        labels = _parse_legacy_criteria(raw)
-        if not logged_sample:
-            logger.info(
-                "success_criteria migration sample — original: %r  parsed: %r",
-                raw[:200],
-                labels[:5],
-            )
-            logged_sample = True
-        for position, label in enumerate(labels):
-            await conn.execute(
-                "INSERT INTO objective_mastery_criteria"
-                " (criterion_uid, objective_id, position, label, description,"
-                "  visible_to_persona, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, NULL, 1, ?, ?)",
-                (f"crit_{uuid4().hex}", objective_id, position, label, now, now),
-            )
-    await conn.commit()
 
 
 async def run_migrations(conn: aiosqlite.Connection) -> None:
@@ -458,7 +402,6 @@ class SqliteRepository:
         await run_migrations(self._db)
         await self._reset_stale_pipeline_statuses()
         await self._seed_system_config()
-        await migrate_success_criteria_to_rows(self._db)
 
     async def _reset_stale_pipeline_statuses(self) -> None:
         """Reset any pipeline_status='running' left over from a previous server crash."""

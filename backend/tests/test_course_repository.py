@@ -8,7 +8,7 @@ import pytest
 from .conftest import seed_users
 from mira.storage.course_repository import CourseRepository
 from mira.storage.exercise_repository import ExerciseRepository
-from mira.storage.sqlite import SqliteRepository, migrate_success_criteria_to_rows
+from mira.storage.sqlite import SqliteRepository
 
 
 NOW = datetime(2026, 5, 10, 12, 0, tzinfo=timezone.utc)
@@ -277,77 +277,6 @@ async def test_assignment_solution_visibility_strips_locked_solution(repo: Cours
     assert unlocked.solution_body == "Secret answer"
 
 
-# ---------------------------------------------------------------------------
-# Legacy success_criteria migration tests
-# ---------------------------------------------------------------------------
-
-async def test_legacy_success_criteria_text_migrates_to_criterion_rows(
-    sqlite_repo: SqliteRepository,
-    repo: CourseRepository,
-) -> None:
-    run = await repo.create_run(run_uid="run-mig", template_id=None, slug="mig", title="Mig")
-    obj = await repo.create_objective(
-        objective_uid="obj-mig",
-        course_run_id=run.id,
-        module_id=None,
-        slug="obj-mig",
-        label="Obj with legacy criteria",
-        success_criteria="- foo\n- bar\n* baz",
-    )
-
-    await migrate_success_criteria_to_rows(sqlite_repo._conn)
-
-    criteria = await repo.list_criteria_for_objective(obj.id)
-    assert len(criteria) == 3
-    assert [c.label for c in criteria] == ["foo", "bar", "baz"]
-    assert [c.position for c in criteria] == [0, 1, 2]
-
-
-async def test_legacy_migration_is_idempotent(
-    sqlite_repo: SqliteRepository,
-    repo: CourseRepository,
-) -> None:
-    run = await repo.create_run(run_uid="run-idem", template_id=None, slug="idem", title="Idem")
-    obj = await repo.create_objective(
-        objective_uid="obj-idem",
-        course_run_id=run.id,
-        module_id=None,
-        slug="obj-idem",
-        label="Idempotent",
-        success_criteria="- alpha\n- beta",
-    )
-
-    await migrate_success_criteria_to_rows(sqlite_repo._conn)
-    await migrate_success_criteria_to_rows(sqlite_repo._conn)
-
-    criteria = await repo.list_criteria_for_objective(obj.id)
-    assert len(criteria) == 2
-
-
-async def test_legacy_migration_skips_objectives_with_existing_criteria(
-    sqlite_repo: SqliteRepository,
-    repo: CourseRepository,
-) -> None:
-    run = await repo.create_run(run_uid="run-skip", template_id=None, slug="skip", title="Skip")
-    obj = await repo.create_objective(
-        objective_uid="obj-skip",
-        course_run_id=run.id,
-        module_id=None,
-        slug="obj-skip",
-        label="Pre-seeded",
-        success_criteria="- from_text",
-    )
-    # Pre-seed a criterion row
-    pre = await repo.create_criterion(obj.id, position=0, label="pre_existing")
-
-    await migrate_success_criteria_to_rows(sqlite_repo._conn)
-
-    criteria = await repo.list_criteria_for_objective(obj.id)
-    # Should still be exactly 1 row — the pre-seeded one, not duplicated or replaced
-    assert len(criteria) == 1
-    assert criteria[0].id == pre.id
-
-
 async def test_objective_candidate_persists_criteria_as_objects(
     repo: CourseRepository,
 ) -> None:
@@ -356,8 +285,8 @@ async def test_objective_candidate_persists_criteria_as_objects(
         module_uid="mod-c", course_run_id=run.id, slug="m1", title="M1"
     )
     criteria = [
-        {"label": "First criterion", "description": "explained"},
-        {"label": "Second criterion", "description": None},
+        {"label": "First criterion"},
+        {"label": "Second criterion"},
     ]
     candidate = await repo.create_objective_candidate(
         candidate_uid="cand-1",

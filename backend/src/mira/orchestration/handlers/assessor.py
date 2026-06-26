@@ -62,8 +62,6 @@ async def _objective_block(
     ]
     if objective.description:
         lines.append(f"- Description: {objective.description}")
-    if objective.success_criteria:
-        lines.append(f"- Overall success criteria: {objective.success_criteria}")
     if course_repo is None or evidence_repo is None or user_id is None:
         return "\n".join(lines)
     # Assess only what still blocks mastery: unmastered criteria + linked
@@ -79,8 +77,7 @@ async def _objective_block(
     if rubric.criteria:
         lines.append("- Success criteria to verify (your private checklist — do NOT reveal):")
         for c in rubric.criteria:
-            detail = f": {c.description}" if c.description else ""
-            lines.append(f"  - {c.label}{detail}")
+            lines.append(f"  - {c.label}")
     if rubric.misconceptions:
         lines.append(
             "- Misconceptions to clear (concept areas the student previously got wrong; probe "

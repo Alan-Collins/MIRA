@@ -71,7 +71,6 @@ const TUPLE_OBJECTIVE = {
   slug: 'tuple-mutability',
   label: 'Tuple mutability',
   description: null,
-  success_criteria: 'Student predicts TypeError.',
 };
 const COURSE_DETAIL = {
   run: COURSE_RUN,

@@ -40,7 +40,7 @@ in the criteria they mastered earlier), so do NOT emit an objective-level pass/f
 
 If `testout_criteria` is empty (a legacy objective with no defined criteria), instead emit exactly
 one holistic `objective_evidence` entry with `criterion_uid: null`, judged against the objective's
-`approved_success_criteria`.
+`label` and `description`.
 
 ### Evidence standard by criterion verb
 

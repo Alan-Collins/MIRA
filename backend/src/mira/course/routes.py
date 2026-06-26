@@ -238,7 +238,6 @@ class AssignmentUpdateRequest(BaseModel):
 
 class CriterionPayload(BaseModel):
     label: Annotated[str, Field(min_length=1, max_length=400)]
-    description: str | None = None
 
 
 class ObjectiveRequest(BaseModel):
@@ -256,7 +255,6 @@ class ObjectiveUpdateRequest(BaseModel):
     slug: Annotated[str | None, Field(max_length=120)] = None
     label: Annotated[str | None, Field(max_length=200)] = None
     description: str | None = None
-    success_criteria: str | None = None
     source: str | None = None
     status: str | None = None
     practice_excluded: bool | None = None
@@ -940,7 +938,6 @@ async def create_objective(
                 objective.id,
                 position=position,
                 label=item["label"],
-                description=item.get("description"),
             )
     return _dump(objective)
 
@@ -1009,13 +1006,6 @@ async def _reconcile_criteria(
         # Same labels in possibly different order — reorder without delete-and-recreate.
         ordered_ids = [existing_by_label[label].id for label in payload_labels]
         await repo.reorder_criteria(objective_id, ordered_ids)
-        # Update descriptions in place if they changed.
-        for position, item in enumerate(payload):
-            criterion = existing_by_label[item["label"]]
-            if criterion.description != item.get("description"):
-                await repo.update_criterion(
-                    criterion.id, description=item.get("description")
-                )
         return
 
     for criterion in existing:
@@ -1025,7 +1015,6 @@ async def _reconcile_criteria(
             objective_id,
             position=position,
             label=item["label"],
-            description=item.get("description"),
         )
 
 
@@ -1169,7 +1158,6 @@ async def approve_objective_candidate(
             slug=candidate.slug,
             label=candidate.label,
             description=candidate.description,
-            success_criteria=None,
             source="extracted_candidate",
             status="approved",
         )
@@ -1186,7 +1174,6 @@ async def approve_objective_candidate(
             objective.id,
             position=position,
             label=label,
-            description=criterion.get("description") if isinstance(criterion, dict) else None,
         )
     updated = await repo.update_objective_candidate(
         candidate.id,
