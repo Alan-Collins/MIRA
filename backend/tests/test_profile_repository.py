@@ -13,7 +13,7 @@ from .conftest import seed_users
 
 @pytest.fixture
 async def db(tmp_path: Path):
-    """Fully-migrated SQLite connection via SqliteRepository."""
+    """Fully-initialised SQLite connection via SqliteRepository."""
     r = SqliteRepository(tmp_path / "t.sqlite")
     await r.connect()
     await seed_users(r._conn, (1, "alice"))

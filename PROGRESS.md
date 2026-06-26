@@ -1,5 +1,26 @@
 # Progress
 
+## Drop all DB-migration support — schema.sql is the single source of truth ✅
+
+Post-UAT cleanup (2026-06-26). There are no real deployed DBs; work is being done in preparation for
+starting from a fresh DB, so migrations need not be supported.
+
+- **`storage/sqlite.py`:** removed `run_migrations` (the per-column ALTER-TABLE upgrade block) and
+  `migrate_user_ids_to_int` plus its helpers/constants (`_USER_ID_TABLES`, `_NOT_NULL_USER_ID_COLS`,
+  `_DANGLING_CLEANUP`, `_column_type`, `_column_names`, `_table_exists`) and the now-unused
+  `logging`/`logger`. Renamed `_apply_migrations` → `_post_connect_setup` (it now only resets stale
+  pipeline statuses and seeds system config). `connect()` applies `schema.sql` (`CREATE TABLE IF NOT
+  EXISTS`) then the post-connect setup.
+- **Tests:** deleted `test_usage_migration.py` and `test_user_id_migration.py`; removed the
+  migration-scenario tests `test_run_migrations_adds_watermark_column_to_pre_existing_db`
+  (test_sqlite_repo.py — this carried the leftover `archive_reason` fixture),
+  `test_increment_usage_through_full_migrations` (test_usage_repository.py), and
+  `test_connect_adds_issue_reports_to_post_usage_migration_db` (test_issue_report_repository.py),
+  with their now-unused imports. Backend `1448 passed, 27 skipped`, ruff clean.
+- **dead_code.md:** replaced the "vestigial columns in deployed DBs" note (which assumed
+  additive-only migrations + existing deployed DBs) with a "migrations are not supported — start from
+  a fresh DB" note for future sessions.
+
 ## Remove `sessions.archive_reason` + `convId.ts` legacy-localStorage migration ✅
 
 Post-UAT cleanup (2026-06-26). Removed the two items in `.scratch/dead_code.md` with recorded

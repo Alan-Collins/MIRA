@@ -258,54 +258,6 @@ async def test_set_and_get_last_summarized_message_id_round_trip(
     assert await repo.get_last_summarized_message_id("office_hours-a") == 99
 
 
-async def test_run_migrations_adds_watermark_column_to_pre_existing_db(
-    tmp_path: Path,
-) -> None:
-    """An older DB that pre-dates last_summarized_message_id is upgraded on connect."""
-    import aiosqlite
-
-    db_path = tmp_path / "old.sqlite"
-    # Build a sessions table matching the production shape immediately before
-    # last_summarized_message_id was added. CREATE TABLE IF NOT EXISTS in
-    # schema.sql will NOT add columns to an existing table, so the migration
-    # is what must do the column addition.
-    async with aiosqlite.connect(db_path) as legacy:
-        await legacy.execute(
-            """
-            CREATE TABLE sessions (
-                conv_id             TEXT PRIMARY KEY,
-                kind                TEXT NOT NULL,
-                parent_conv_id      TEXT,
-                user_id             TEXT,
-                created_at          TEXT NOT NULL,
-                conversation_title  TEXT,
-                code_snapshot_language TEXT,
-                code_snapshot_content TEXT,
-                exercise_id         INTEGER,
-                archived            INTEGER DEFAULT 0,
-                archive_reason      TEXT,
-                pipeline_status     TEXT
-            )
-            """
-        )
-        await legacy.execute(
-            "INSERT INTO sessions (conv_id, kind, created_at) VALUES ('legacy', 'student', '2024-01-01')"
-        )
-        await legacy.commit()
-
-    repo = SqliteRepository(db_path)
-    await repo.connect()
-    await seed_users(repo._conn, (1, 1), (2, 2))
-    try:
-        # Column was added by the migration; the legacy row defaults to 0.
-        assert await repo.get_last_summarized_message_id("legacy") == 0
-        # And the column is writable.
-        await repo.set_last_summarized_message_id("legacy", 17)
-        assert await repo.get_last_summarized_message_id("legacy") == 17
-    finally:
-        await repo.close()
-
-
 # ---------------------------------------------------------------------------
 # ensure_session race safety + greeting dedupe primitive
 # ---------------------------------------------------------------------------
