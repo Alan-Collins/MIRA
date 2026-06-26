@@ -544,6 +544,8 @@ export function ReportingView() {
                       <tr>
                         <th>Objective</th>
                         <th>Events</th>
+                        <th>Open</th>
+                        <th>Resolved</th>
                         <th>Students</th>
                         <th>Evidence</th>
                       </tr>
@@ -553,13 +555,15 @@ export function ReportingView() {
                         <tr key={item.objective_id}>
                           <td>{item.objective_slug}</td>
                           <td>{item.event_count}</td>
+                          <td>{item.open_count}</td>
+                          <td>{item.resolved_count}</td>
                           <td>{item.student_count}</td>
                           <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
                         </tr>
                       ))}
                       {(objectives?.misconception_frequency ?? []).length === 0 && (
                         <tr>
-                          <td colSpan={4}>No misconceptions recorded.</td>
+                          <td colSpan={6}>No misconceptions recorded.</td>
                         </tr>
                       )}
                     </tbody>

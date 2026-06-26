@@ -60,7 +60,7 @@ const OVERVIEW = {
       },
     ],
     misconception_frequency: [
-      { objective_id: 21, objective_slug: 'tuple-mutability', objective_label: 'Tuple mutability', event_count: 1, student_count: 1, evidence_link: null },
+      { objective_id: 21, objective_slug: 'tuple-mutability', objective_label: 'Tuple mutability', event_count: 3, open_count: 2, resolved_count: 1, student_count: 1, evidence_link: null },
     ],
     regression_cases: [
       {
@@ -207,6 +207,9 @@ describe('ReportingView — sidebar sections', () => {
     expect(await screen.findByText('Completion vs Mastery')).toBeInTheDocument();
     expect(screen.getByText('Status by Student')).toBeInTheDocument();
     expect(screen.getByText('Misconception Frequency')).toBeInTheDocument();
+    // Open vs resolved counts are surfaced per objective alongside the total.
+    expect(screen.getByText('Open')).toBeInTheDocument();
+    expect(screen.getByText('Resolved')).toBeInTheDocument();
   });
 
   it('renders the authoring insights (A1-A3)', async () => {

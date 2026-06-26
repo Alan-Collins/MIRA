@@ -703,6 +703,65 @@ def test_overview_returns_objective_structured_analytics_with_evidence_links(cli
     misconception = data["objectives"]["misconception_frequency"][0]
     assert misconception["objective_slug"] == "tuple-mutability"
     assert misconception["event_count"] == 1
+    # The lone misconception is unresolved -> open, not yet worked through.
+    assert misconception["open_count"] == 1
+    assert misconception["resolved_count"] == 0
+
+
+def test_misconception_frequency_splits_open_vs_resolved(client: TestClient):
+    """A misconception cleared by a later ``misconception_resolved`` event counts
+    as resolved; one still referenced by no resolver stays open. event_count is
+    their sum so a manager can tell a lingering cohort gap from a worked-through one."""
+    token = _manager_token(client)
+    ids = _seed_structured_objective_fixture(client)
+
+    async def _resolve_and_add_open() -> None:
+        repo = client.app.state.repo
+        evidence_repo = EvidenceRepository(repo._conn)
+        # bob now voices a misconception that no one resolves -> stays open.
+        await evidence_repo.append_event(
+            event_uid="ev-bob-open-misconception",
+            user_id=str(ids["bob_id"]),
+            course_run_id=ids["run_id"],
+            objective_id=ids["objective_id"],
+            exercise_id=ids["exercise_id"],
+            conv_id="pair-structured-b1",
+            session_id="bob-session-2",
+            status="misconception",
+            evidence_kind="student_statement",
+            evidence_excerpt="Maybe tuples can grow.",
+            interpretation="Student doubted immutability.",
+            confidence="medium",
+            source_json={"message_index": 6},
+        )
+        # alice's earlier misconception (ev-alice-regressed) is later resolved.
+        await evidence_repo.append_event(
+            event_uid="ev-alice-resolved",
+            user_id=str(ids["alice_id"]),
+            course_run_id=ids["run_id"],
+            objective_id=ids["objective_id"],
+            exercise_id=ids["exercise_id"],
+            conv_id="pair-structured-a2",
+            session_id="alice-session-3",
+            status="misconception_resolved",
+            evidence_kind="student_explanation",
+            evidence_excerpt="I was wrong — tuples can't be appended to.",
+            interpretation="Student corrected the earlier misconception.",
+            confidence="high",
+            source_json={"message_index": 8},
+            resolves_event_uid="ev-alice-regressed",
+        )
+
+    asyncio.run(_resolve_and_add_open())
+
+    resp = client.get("/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    misconception = resp.json()["objectives"]["misconception_frequency"][0]
+    assert misconception["objective_slug"] == "tuple-mutability"
+    # Two misconception events on the objective: alice's (resolved) + bob's (open).
+    assert misconception["event_count"] == 2
+    assert misconception["open_count"] == 1
+    assert misconception["resolved_count"] == 1
 
 
 def test_overview_module_filter_scopes_objective_sections_including_hidden_tests(client: TestClient):

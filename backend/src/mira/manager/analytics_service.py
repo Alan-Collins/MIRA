@@ -1001,6 +1001,12 @@ class ManagerAnalyticsService:
             if state["current_status"] in {"misconception", "struggling", "partial"} or state["trend"] == "regression":
                 follow_up.append(row)
 
+        # A misconception is open until some later event carries its event_uid in
+        # resolves_event_uid (the same definition list_open_misconceptions uses);
+        # built once over all loaded events so the per-objective tally is a lookup.
+        resolved_uids = {
+            event.resolves_event_uid for event in events if event.resolves_event_uid
+        }
         misconception_frequency = []
         for objective_id, objective_events in events_by_objective.items():
             objective = objectives.get(objective_id)
@@ -1010,11 +1016,14 @@ class ManagerAnalyticsService:
             if not matching:
                 continue
             users_with_events = {event.user_id for event in matching}
+            open_count = sum(1 for event in matching if event.event_uid not in resolved_uids)
             sample = matching[-1]
             misconception_frequency.append(
                 {
                     **self._objective_identity(objective),
                     "event_count": len(matching),
+                    "open_count": open_count,
+                    "resolved_count": len(matching) - open_count,
                     "student_count": len(users_with_events),
                     "evidence_events": [self._learning_event_payload(event) for event in matching],
                     "evidence_link": self._event_link(sample),

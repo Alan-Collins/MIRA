@@ -85,6 +85,8 @@ export type ObjectiveMisconceptionRow = {
   objective_slug: string;
   objective_label: string | null;
   event_count: number;
+  open_count: number;
+  resolved_count: number;
   student_count: number;
   evidence_link: string | null;
 };
