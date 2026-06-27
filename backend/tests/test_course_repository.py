@@ -91,10 +91,11 @@ async def test_objective_coverage_classifies_covered_excluded_uncovered(
     run = await repo.create_run(
         run_uid="run-cov", template_id=None, slug="cov-run", title="Coverage Run"
     )
-    await repo.create_objective(
+    covered = await repo.create_objective(
         objective_uid="obj-covered", course_run_id=run.id, module_id=None,
         slug="covered", label="Covered",
     )
+    await repo.create_criterion(covered.id, position=0, label="Student writes a for-loop")
     await repo.create_objective(
         objective_uid="obj-uncovered", course_run_id=run.id, module_id=None,
         slug="uncovered", label="Uncovered",
@@ -126,12 +127,45 @@ async def test_objective_coverage_classifies_covered_excluded_uncovered(
 
     assert set(by_slug) == {"covered", "uncovered", "excluded"}  # candidate excluded
     assert by_slug["covered"].covered is True
+    assert by_slug["covered"].has_criteria is True
+    assert by_slug["covered"].criterion_count == 1
     assert by_slug["covered"].needs_attention is False
     assert [e.title for e in by_slug["covered"].targeting_exercises] == ["Live"]
     assert by_slug["uncovered"].covered is False
     assert by_slug["uncovered"].needs_attention is True
     assert by_slug["excluded"].covered is False
     assert by_slug["excluded"].needs_attention is False
+
+
+async def test_objective_coverage_flags_covered_objective_without_criteria(
+    repo: CourseRepository, exercise_repo: ExerciseRepository
+) -> None:
+    run = await repo.create_run(
+        run_uid="run-nc", template_id=None, slug="nc-run", title="No-Criteria Run"
+    )
+    objective = await repo.create_objective(
+        objective_uid="obj-nc", course_run_id=run.id, module_id=None,
+        slug="no-rubric", label="No rubric",
+    )
+    await exercise_repo.create(
+        kind="pair_coding", title="Live", course_run_id=run.id,
+        objective_ids_json='["no-rubric"]',
+    )
+
+    coverage = await repo.objective_coverage(run.id, exercise_repo=exercise_repo)
+    entry = {c.objective.slug: c for c in coverage}["no-rubric"]
+    # Covered by an exercise but with no mastery criterion → still needs attention.
+    assert entry.covered is True
+    assert entry.has_criteria is False
+    assert entry.criterion_count == 0
+    assert entry.needs_attention is True
+
+    # Adding a criterion clears the gate.
+    await repo.create_criterion(objective.id, position=0, label="Student states a fact")
+    coverage = await repo.objective_coverage(run.id, exercise_repo=exercise_repo)
+    entry = {c.objective.slug: c for c in coverage}["no-rubric"]
+    assert entry.has_criteria is True
+    assert entry.needs_attention is False
 
 
 async def test_create_get_list_update_course_template(repo: CourseRepository) -> None:

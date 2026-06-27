@@ -91,6 +91,7 @@ type CourseObjective = {
 type CoverageEntry = {
   objective: CourseObjective;
   covered: boolean;
+  has_criteria: boolean;
   practice_excluded: boolean;
   status: 'covered' | 'excluded' | 'needs_attention';
   targeting_exercises: Array<{ id: number; title: string; kind: string }>;
@@ -622,7 +623,7 @@ export function CourseConfigView() {
         (o: { label?: string; slug: string }) => o.label || o.slug,
       );
       setPublishError(
-        `Cannot publish: ${slugs.length} objective(s) need an exercise or must be excluded — ${slugs.join(', ')}.`,
+        `Cannot publish: ${slugs.length} objective(s) need an exercise and a mastery criterion, or must be excluded — ${slugs.join(', ')}.`,
       );
       return;
     }
@@ -2136,7 +2137,12 @@ export function CourseConfigView() {
                               ? `Covered — ${entry.targeting_exercises.map((e) => e.title).join(', ')}`
                               : entry.status === 'excluded'
                                 ? 'Excluded from practice'
-                                : 'Needs attention'}
+                                : `Needs attention — ${[
+                                    !entry.covered ? 'add an exercise' : null,
+                                    entry.has_criteria === false ? 'add a mastery criterion' : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' and ')}`}
                           </span>
                           {entry.status === 'excluded' ? (
                             <button

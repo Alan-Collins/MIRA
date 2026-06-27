@@ -150,14 +150,18 @@ def _create_objective(
     *,
     module_id: int | None,
     slug: str,
+    criteria: list[str] | None = None,
 ) -> dict:
+    body: dict = {
+        "module_id": module_id,
+        "slug": slug,
+        "label": slug.replace("-", " ").title(),
+    }
+    if criteria is not None:
+        body["criteria"] = [{"label": label} for label in criteria]
     resp = client.post(
         f"/courses/{course['slug']}/objectives",
-        json={
-            "module_id": module_id,
-            "slug": slug,
-            "label": slug.replace("-", " ").title(),
-        },
+        json=body,
         headers=headers,
     )
     assert resp.status_code == 201
@@ -225,7 +229,10 @@ def _insert_targeting_exercise(
 def test_publish_blocked_until_objectives_covered_or_excluded(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)
-    _create_objective(client, headers, course, module_id=None, slug="covered")
+    _create_objective(
+        client, headers, course, module_id=None, slug="covered",
+        criteria=["Student writes a for-loop"],
+    )
     gap = _create_objective(client, headers, course, module_id=None, slug="gap")
 
     # No exercise targets either objective yet → publish blocked, lists both.
@@ -252,14 +259,63 @@ def test_publish_blocked_until_objectives_covered_or_excluded(client: TestClient
     assert body["published_at"]
 
 
+def test_publish_blocked_until_objectives_have_criteria(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    # Objective is covered by an exercise but defines no mastery criterion: an
+    # objective with no rubric is narrative only and cannot be published.
+    objective = _create_objective(client, headers, course, module_id=None, slug="no-rubric")
+    _insert_targeting_exercise(
+        client, course_run_id=course["id"], slug="ex-no-rubric", objective_slugs=["no-rubric"]
+    )
+
+    resp = client.post(f"/courses/{course['slug']}/publish", headers=headers)
+    assert resp.status_code == 409
+    blocked = {o["slug"] for o in resp.json()["detail"]["objectives"]}
+    assert blocked == {"no-rubric"}
+
+    # Adding a single criterion satisfies the gate.
+    client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={"criteria": [{"label": "Student states what a list comprehension does"}]},
+        headers=headers,
+    )
+    resp = client.post(f"/courses/{course['slug']}/publish", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json()["published"] is True
+
+
+def test_excluded_objective_without_criteria_does_not_block_publish(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    excluded = _create_objective(client, headers, course, module_id=None, slug="skip")
+    client.put(
+        f"/courses/{course['slug']}/objectives/{excluded['id']}",
+        json={"practice_excluded": True},
+        headers=headers,
+    )
+
+    resp = client.post(f"/courses/{course['slug']}/publish", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json()["published"] is True
+
+
 def test_coverage_endpoint_reports_per_objective_status(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)
-    _create_objective(client, headers, course, module_id=None, slug="covered")
+    _create_objective(
+        client, headers, course, module_id=None, slug="covered",
+        criteria=["Student writes a for-loop"],
+    )
     _create_objective(client, headers, course, module_id=None, slug="gap")
+    # Covered by an exercise but with no mastery criterion → still needs attention.
+    _create_objective(client, headers, course, module_id=None, slug="no-rubric")
     excluded = _create_objective(client, headers, course, module_id=None, slug="excluded")
     _insert_targeting_exercise(
         client, course_run_id=course["id"], slug="ex-covered", objective_slugs=["covered"]
+    )
+    _insert_targeting_exercise(
+        client, course_run_id=course["id"], slug="ex-no-rubric", objective_slugs=["no-rubric"]
     )
     client.put(
         f"/courses/{course['slug']}/objectives/{excluded['id']}",
@@ -274,9 +330,10 @@ def test_coverage_endpoint_reports_per_objective_status(client: TestClient) -> N
     assert status_by_slug == {
         "covered": "covered",
         "gap": "needs_attention",
+        "no-rubric": "needs_attention",
         "excluded": "excluded",
     }
-    assert body["ready"] is False  # the "gap" objective still needs attention
+    assert body["ready"] is False  # "gap" and "no-rubric" still need attention
 
 
 def test_coverage_endpoint_includes_objective_criteria(client: TestClient) -> None:

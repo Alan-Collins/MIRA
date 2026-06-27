@@ -500,13 +500,14 @@ def _coverage_entry(
 ) -> dict[str, Any]:
     if c.objective.practice_excluded:
         status = "excluded"
-    elif c.covered:
-        status = "covered"
-    else:
+    elif c.needs_attention:
         status = "needs_attention"
+    else:
+        status = "covered"
     entry: dict[str, Any] = {
         "objective": _dump(c.objective),
         "covered": c.covered,
+        "has_criteria": c.has_criteria,
         "practice_excluded": c.objective.practice_excluded,
         "status": status,
         "targeting_exercises": [
@@ -553,7 +554,8 @@ async def publish_course(
     request: Request,
     _user: User = Depends(require_role("manager")),
 ) -> dict[str, Any]:
-    """Mark a run published. Blocked until every approved objective is covered or excluded."""
+    """Mark a run published. Blocked until every approved objective is covered by an
+    exercise and defines a mastery criterion, or is excluded from practice."""
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
     coverage = await repo.objective_coverage(run.id, exercise_repo=_exercise_repo(request))
@@ -562,9 +564,15 @@ async def publish_course(
         raise HTTPException(
             status_code=409,
             detail={
-                "error": "objectives_uncovered",
+                "error": "objectives_not_ready",
                 "objectives": [
-                    {"id": c.objective.id, "slug": c.objective.slug, "label": c.objective.label}
+                    {
+                        "id": c.objective.id,
+                        "slug": c.objective.slug,
+                        "label": c.objective.label,
+                        "needs_exercise": not c.covered,
+                        "needs_criteria": not c.has_criteria,
+                    }
                     for c in unresolved
                 ],
             },
