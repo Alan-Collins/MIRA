@@ -425,6 +425,55 @@ async def test_no_evidence_and_insufficient_evidence_do_not_downgrade(
     assert states[0].latest_evidence_event_id == mastered.id
 
 
+async def test_partial_after_mastered_does_not_downgrade(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """A `partial` is a weaker, non-contradictory positive; it must not unseat mastery.
+
+    A student who independently demonstrated a criterion (mastered) and later only
+    engages with it partially (e.g. directs the AI to write the code in navigator mode,
+    or discusses it in a mentor chat) has not lost the skill. Mastery stays sticky;
+    only contradictory evidence (misconception / struggling) regresses it.
+    """
+    run, objective = await _seed_objective(course_repo)
+    mastered = await _event(
+        evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id, status="mastered"
+    )
+    await _event(
+        evidence_repo, uid="ev-2", user_id=1, run_id=run.id, objective_id=objective.id, status="partial"
+    )
+
+    states = await service.derive_for_student(user_id=1)
+
+    assert states[0].current_status == "mastered"
+    assert states[0].trend == "stable"
+    assert states[0].mastered_at == mastered.created_at
+    assert states[0].regressed_at is None
+
+
+async def test_struggling_after_mastered_still_regresses(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """Stickiness against `partial` must not weaken the genuine regression path."""
+    run, objective = await _seed_objective(course_repo)
+    await _event(
+        evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id, status="mastered"
+    )
+    struggling = await _event(
+        evidence_repo, uid="ev-2", user_id=1, run_id=run.id, objective_id=objective.id, status="struggling"
+    )
+
+    states = await service.derive_for_student(user_id=1)
+
+    assert states[0].current_status == "struggling"
+    assert states[0].trend == "regression"
+    assert states[0].regressed_at == struggling.created_at
+
+
 async def test_learning_brief_prioritizes_current_high_risk_states(
     service: LearningStateService,
     evidence_repo: EvidenceRepository,

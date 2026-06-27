@@ -440,6 +440,14 @@ class LearningStateService:
                 regressed_at = event.created_at
                 trend = "regression"
                 rationale = "Direct contradictory evidence after mastery marked a regression."
+            elif current_status == "mastered":
+                # A weaker, non-contradictory positive (`partial`) does not unseat
+                # established mastery — it is an incomplete demonstration (e.g. a
+                # navigator-mode session where the AI authored the code, or a mentor
+                # chat), not evidence the skill was lost. Mastery is sticky; only
+                # REGRESSION_STATUSES regress it.
+                trend = "stable"
+                rationale = "Weaker non-contradictory evidence after mastery; mastery retained."
             else:
                 current_status = event.status
                 trend = _infer_trend(previous, event.status)
