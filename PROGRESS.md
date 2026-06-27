@@ -1,5 +1,19 @@
 # Progress
 
+## Debounce the connection-loss banner so it no longer flashes on connect ✅
+
+Bugfix (2026-06-27): `ConnectionBanner` rendered for any non-`connected` WS status, and
+`useWebSocket` starts in `connecting`, so the red banner flashed on every exercise launch while
+the socket opened. Fixed by gating display behind a 600 ms grace period inside the component.
+
+- **600 ms debounce, sticky across reconnects.** A `useEffect` arms a timer whenever status is
+  not `connected`; only if it stays down past the window does the banner show. `connected` hides
+  it immediately and cancels the timer. Both `connecting` and `disconnected` count as "down", so
+  the reconnect-loop oscillation keeps one message up without flicker.
+- **No more "Connecting…" copy.** Single message `Reconnecting to MIRA…` — names the backend so
+  it isn't confused with AI/API errors (which surface in the chat panel). `ConnectionBanner.tsx`
+  only; consumers unchanged. Tests rewritten with `vi.useFakeTimers()`; `970 passed`, tsc clean.
+
 ## Relocate backend prompts out of `docs/` into grouped `backend/prompts/` ✅
 
 Cleanup (2026-06-27): `docs/` had become a dumping ground for both AI prompt templates loaded by
