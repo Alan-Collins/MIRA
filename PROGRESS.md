@@ -1,5 +1,29 @@
 # Progress
 
+## Surface persona tool calls as in-chat system notices ✅
+
+Transparency feature (2026-06-27): MIRA is open about how it works, but persona tool calls were
+invisible — the only hint was consecutive AI bubbles. Now each tool call shows a non-bubble
+system pill (same style as "Opened mentor chat") reading `using <tool_name> to <description>`,
+which explains the reply pause and demystifies how a persona goes from not knowing about a past
+session to quoting its transcript.
+
+- **Backend-only, reuses existing primitives.** `complete_with_tools()` gains an
+  `on_tool_use(name)` callback invoked per tool *before* execution
+  (`llm/anthropic_client.py`). A central `TOOL_NOTICES` copy map + `notify_tool_use()` helper
+  in `handlers/base.py` broadcast a `SystemMessage`; handlers (mentor popup/standalone, pair,
+  broken_code) wire the callback. The frontend already routes `case 'system'` → the `.msg-system`
+  pill, so **zero frontend changes**.
+- **Live-only, not persisted** — no replay on resume (matches the "Opened mentor chat" notice).
+  The underlying tool cycle is still persisted via `persist_tool_cycle` for LLM context.
+- **Scope:** all 17 surfaced tools have second-person descriptions; `unlock_editor` and
+  `submit_for_assessment` are deliberately exempt (they already drive `EditorUnlocked` /
+  `AssessmentStatus` UI). A mapping-completeness test fails if a new tool ships without copy or
+  an explicit `NOTICE_EXEMPT_TOOLS` entry.
+- **Tests:** new `test_tool_use_notice.py` (notice content, unmapped-silent, mapping
+  completeness/no-stale) + `test_anthropic_client.py` ordering test (notice fires before the
+  tool runs). Backend `1492 passed`.
+
 ## Make criterion-less objectives impossible; remove holistic rubric-less scoring ✅
 
 Follow-up to the publish-gate work (2026-06-27). Decision: an objective is *narrative scope*
