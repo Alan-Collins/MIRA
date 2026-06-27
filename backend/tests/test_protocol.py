@@ -36,6 +36,13 @@ from mira.ws.protocol import (
     [
         JoinMessage(conv_id="office_hours-a", is_popup=False),
         JoinMessage(conv_id="mentor-x", is_popup=True, parent_conv_id="office_hours-a"),
+        JoinMessage(
+            conv_id="mentor-x",
+            is_popup=True,
+            parent_conv_id="pair-a",
+            parent_code="print('hi')",
+            parent_code_language="python",
+        ),
         ClientChatMessage(conv_id="office_hours-a", content="hi"),
         ChatCleared(conv_id="office_hours-a"),
         EndSession(conv_id="office_hours-a"),

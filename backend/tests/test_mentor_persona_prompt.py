@@ -14,6 +14,7 @@ _NAME_BLOCK = "You are speaking with Jordan."
 _LEARNING_PROFILE = "<student_profile>\nempty\n</student_profile>"
 _STUDENT_TRANSCRIPT = "Student: I am confused."
 _EXERCISE_CONTEXT = "<exercise_context/>"
+_CURRENT_CODE = "<current_code/>"
 
 
 def _loader() -> PromptLoader:
@@ -34,6 +35,7 @@ def _render_mentor() -> str:
         "mentor_persona",
         student_transcript=_STUDENT_TRANSCRIPT,
         exercise_context=_EXERCISE_CONTEXT,
+        current_code=_CURRENT_CODE,
     )
 
 

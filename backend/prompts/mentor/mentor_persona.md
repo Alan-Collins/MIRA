@@ -6,6 +6,12 @@ This conversation will be summarised into the student's learning record after it
 
 {exercise_context}
 
+## Their Current Code
+
+This is the student's live editor buffer, captured the moment they opened this chat — it may include edits they have not yet run or sent in the parent session. An empty `<current_code/>` means the parent session has no editor or the buffer was empty.
+
+{current_code}
+
 ## The Parent Session So Far
 
 {student_transcript}

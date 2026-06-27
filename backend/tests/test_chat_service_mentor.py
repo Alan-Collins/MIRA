@@ -1159,6 +1159,8 @@ async def _make_popup_service(
     llm: FakePopupLLM | None = None,
     exercise: Exercise | None = None,
     learning_state_service=None,
+    parent_code: str | None = None,
+    parent_code_language: str | None = None,
 ):
     exercise = exercise or _popup_exercise()
     repo = repo or FakeRepoWithExercises()
@@ -1185,6 +1187,8 @@ async def _make_popup_service(
         parent_conv_id="office_hours-parent",
         user=UserRef(id=1, username="alice"),
         ws=ws,
+        parent_code=parent_code,
+        parent_code_language=parent_code_language,
     )
     return service, repo, ws, llm
 
@@ -1198,6 +1202,37 @@ async def test_popup_system_prompt_renders_with_exercise_context() -> None:
     assert 'slug="recursion-base-case"' in llm.system
     assert "Recursion base cases" in llm.system
     assert "Parent transcript marker" in llm.system
+
+
+async def test_popup_injects_live_editor_code_into_system_prompt() -> None:
+    service, _, _, llm = await _make_popup_service(
+        parent_code="def fib(n):\n    return BUG",
+        parent_code_language="python",
+    )
+
+    await service.on_chat_message(conv_id="mentor-popup", content="why does this fail?")
+
+    assert '<current_code language="python">' in llm.system
+    assert "return BUG" in llm.system
+
+
+async def test_popup_current_code_empty_when_no_code_sent() -> None:
+    service, _, _, llm = await _make_popup_service()
+
+    await service.on_chat_message(conv_id="mentor-popup", content="I am stuck.")
+
+    assert "<current_code/>" in llm.system
+
+
+async def test_popup_current_code_empty_when_buffer_is_blank() -> None:
+    service, _, _, llm = await _make_popup_service(
+        parent_code="   \n  ",
+        parent_code_language="python",
+    )
+
+    await service.on_chat_message(conv_id="mentor-popup", content="I am stuck.")
+
+    assert "<current_code/>" in llm.system
 
 
 async def test_popup_uses_complete_with_material_section_tool() -> None:

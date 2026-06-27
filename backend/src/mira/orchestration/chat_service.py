@@ -166,6 +166,9 @@ class ChatService:
         self._session_topic_index: dict[str, int | None] = {}
         # conv_id → mode override for pair_coder sessions.
         self._session_mode: dict[str, str | None] = {}
+        # mentor-popup conv_id → (language, content) snapshot of the parent
+        # session's live editor buffer, captured at popup-join time.
+        self._session_parent_code: dict[str, tuple[str, str]] = {}
         # conv_id → the one UserRef for the joined owner (id is the canonical
         # storage key; username/role are for display and tool calls only).
         self._session_user: dict[str, UserRef] = {}
@@ -206,6 +209,8 @@ class ChatService:
         exercise_id: int | None = None,
         topic_index: int | None = None,
         mode: str | None = None,
+        parent_code: str | None = None,
+        parent_code_language: str | None = None,
     ) -> bool:
         """Join a conversation. Returns False when the caller is not the owner;
         in that case nothing (history, code state, greetings) is sent."""
@@ -248,6 +253,12 @@ class ChatService:
                 except Exception:
                     logger.warning("preferred-name lookup failed for user %s", user.id)
             self._session_preferred_name[conv_id] = preferred_name
+
+        if kind == "mentor" and is_popup and parent_code is not None:
+            self._session_parent_code[conv_id] = (
+                parent_code_language or "python",
+                parent_code,
+            )
 
         stored = await self._repo.list_messages(conv_id)
 
@@ -1171,6 +1182,22 @@ class ChatService:
         if not messages:
             return _EMPTY_TRANSCRIPT
         return _format_transcript(messages)
+
+    def _render_current_code(self, mentor_conv_id: str) -> str:
+        """Render the student's live editor buffer captured at popup-join time.
+
+        Returns ``<current_code/>`` when the parent session has no editor (e.g.
+        TA office hours) or sent nothing, so the prompt stays well-formed.
+        """
+        snapshot = self._session_parent_code.get(mentor_conv_id)
+        if snapshot is None:
+            return "<current_code/>"
+        language, content = snapshot
+        if not content.strip():
+            return "<current_code/>"
+        return (
+            f'<current_code language="{language}">\n{content}\n</current_code>'
+        )
 
     async def _build_popup_exercise_context(self, conv_id: str) -> str:
         """Build the scoped exercise context injected into popup mentor prompts."""

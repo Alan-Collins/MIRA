@@ -126,10 +126,12 @@ class MentorPopupHandler(PersonaHandler):
         persona = svc._personas.resolve(conv_id)
         transcript = await svc._render_student_transcript(conv_id)
         exercise_context = await svc._build_popup_exercise_context(conv_id)
+        current_code = svc._render_current_code(conv_id)
         system = svc._prompts.render(
             persona.prompt_template,
             student_transcript=transcript,
             exercise_context=exercise_context,
+            current_code=current_code,
         )
         session = await svc._repo.get_session(conv_id)
         parent_user_id = None

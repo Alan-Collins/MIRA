@@ -27,6 +27,11 @@ class JoinMessage(BaseModel):
     exercise_id: int | None = None
     topic_index: int | None = None
     mode: str | None = None
+    # Snapshot of the student's live editor buffer at the moment the mentor popup
+    # opens, so the mentor sees code typed-but-not-yet-submitted in the parent
+    # session. Only sent by popup joins; capped to avoid oversized frames.
+    parent_code: Annotated[str | None, Field(max_length=50000)] = None
+    parent_code_language: str | None = None
 
 
 class ClientChatMessage(BaseModel):

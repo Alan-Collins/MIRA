@@ -220,5 +220,6 @@ def test_existing_student_and_mentor_prompts_load() -> None:
         "mentor_persona",
         student_transcript="_none_",
         exercise_context="<exercise_context/>",
+        current_code="<current_code/>",
     )
     assert "_none_" in rendered and "{student_transcript}" not in rendered

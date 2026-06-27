@@ -79,6 +79,8 @@ class WSHandler:
                 exercise_id=msg.exercise_id,
                 topic_index=msg.topic_index,
                 mode=msg.mode,
+                parent_code=msg.parent_code,
+                parent_code_language=msg.parent_code_language,
             )
             if not joined:
                 await ws.send_json(
