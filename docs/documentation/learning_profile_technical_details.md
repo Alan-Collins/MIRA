@@ -37,7 +37,9 @@ mentor/assessor tools) write these after a session; everything else is derived f
   "user_id": 7,                   // FK users.id — the student
   "course_run_id": 3,             // FK course_runs.id; NULL for free-floating signal
   "objective_id": 88,             // FK course_objectives.id; NULL = not tied to an LO
-  "criterion_id": 211,            // FK objective_mastery_criteria.id; NULL = holistic/off-rubric
+  "criterion_id": 211,            // FK objective_mastery_criteria.id; NULL only for a
+                                  //   misconception (objective-level). A NULL-criterion
+                                  //   objective_evidence row is ignored by the roll-up.
   "exercise_id": 51,              // FK exercises.id; the exercise the session was about
   "conv_id": "office_hours-...",  // session that produced this evidence
   "session_id": "sess_...",       // session UID
@@ -140,9 +142,11 @@ are caches, fully reproducible from Layer 1.
 ### `student_objective_states` — per learning objective (rolled up from criteria)
 
 Same shape minus `criterion_id`; PK `(user_id, course_run_id, objective_id)`. Its
-`current_status` is the deterministic roll-up of the objective's criterion states plus a
-"holistic virtual criterion" (criterion-less events), with the misconception ledger
-overlaid on top. See `_derive_objective_with_criteria` / `_rollup_status`.
+`current_status` is the deterministic roll-up of the objective's criterion states, with the
+misconception ledger overlaid on top. Every objective has at least one mastery criterion
+(enforced at authoring time), so the objective is always scored from its criteria — evidence
+not tagged to a current criterion is ignored, never holistically scored. See
+`_derive_objective_with_criteria` / `_rollup_status`.
 
 ```jsonc
 {
@@ -294,10 +298,11 @@ from_status→to_status + rationale produced by the state machine).
 1. Group events by `(course_run_id, objective_id)`.
 2. For each objective: split off the **misconception ledger**
    (`misconception` / `misconception_resolved` events) from the **base events**.
-3. Base events: if the objective has rubric criteria, derive each criterion's state with
+3. Base events: derive each criterion's state from the events tagged to it with
    `derive_objective`, persist `student_criterion_states`, then roll the criterion states
-   (untouched criteria = `not_observed`) plus a holistic virtual criterion up with
-   `_rollup_status`. No criteria → holistic-only `derive_objective`.
+   (untouched criteria = `not_observed`) up with `_rollup_status`. Every objective has
+   criteria (enforced at authoring time); any event **not** tagged to a current criterion
+   is ignored — there is no holistic, rubric-less objective scoring.
 4. Overlay the misconception ledger (`_apply_misconception_override`): any **open**
    (unresolved) misconception forces objective status to `misconception`.
 5. Upsert `student_objective_states`.
@@ -317,7 +322,7 @@ Confidence is ignored.
 Every derived state (per criterion and per objective) carries a `trend` alongside
 `current_status`. It answers "which way did this last move?", computed by one uniform rule
 (`_progress_trend`) so the same situation always yields the same value — for a single
-criterion/holistic stream and for the objective roll-up alike.
+criterion stream and for the objective roll-up alike.
 
 `trend` is the **direction of the most recent change**, found by comparing the status now
 against the status immediately before the latest meaningful event (for the objective
@@ -357,8 +362,7 @@ ever carries `new`, `improving`, or `stable` — never `declining`/`regression`.
 
 ## Label definitions — what observation yields each status
 
-These are the rules the **summarizer LLM** applies when scoring a criterion (or, for a
-criterion-less objective, the objective holistically). Source:
+These are the rules the **summarizer LLM** applies when scoring a criterion. Source:
 `docs/prompts/extract_learning_evidence.md`. The "evidence floor" depends on the leading
 **verb** of the criterion `label`, which fixes what kind of HUMAN USER demonstration counts.
 
@@ -392,7 +396,7 @@ code fields are deterministic bookkeeping.
 |---|---|---|
 | `status`, `evidence_kind`, `evidence_excerpt`, `interpretation`, `confidence` | **LLM** | The judgement itself. `confidence` is recorded but unused by derivation. |
 | `objective_slug` (→ resolved to `objective_id`) | **LLM** picks slug; **code** resolves to `objective_id` | LLM must use an exact slug from the supplied objective lists. |
-| `criterion_uid` (→ resolved to `criterion_id`) | **LLM** picks uid; **code** resolves to `criterion_id` | `null` ⇒ holistic/off-rubric event. |
+| `criterion_uid` (→ resolved to `criterion_id`) | **LLM** picks uid; **code** resolves to `criterion_id` | Always a real criterion for `objective_evidence`; `null` only for a misconception. A `null`-criterion `objective_evidence` row is ignored by the roll-up. |
 | `guided` (→ `source_json.assistance_context`) | **LLM** sets `guided`; **code** maps it | Code combines `guided` + `session_kind` into `mentor_popup`/`mentor_standalone` (`_assistance_context`). |
 | `resolves_event_uid` | **LLM** supplies `misconception_id`; **code** stores it | Only on `misconception_resolved` events. |
 | `event_uid` | **code** | `f"ev_{uuid4().hex}"`. |

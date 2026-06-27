@@ -127,9 +127,10 @@ requires all of them. So:
 - **Keep it to 2–5 criteria.** More criteria make a strictly harder objective. Don't pad or
   split to hit a number; a simple recall objective may warrant only one — but it must have at
   least one. An objective with **no** criterion is pure narrative with nothing to grade against,
-  so MIRA blocks a course from publishing until every objective in practice has a criterion (or
-  is excluded from practice). The objective is the *scope* a student sees; the criteria are the
-  *assessable signal* — keep those two roles separate and give every objective both.
+  so MIRA won't let you save one: every objective requires at least one mastery criterion (you
+  can clear the list while editing and add new ones, but the save is rejected until one remains).
+  The objective is the *scope* a student sees; the criteria are the *assessable signal* — keep
+  those two roles separate and give every objective both.
 - **Make criteria distinct.** Overlapping criteria double-count and muddy scoring.
 - **Don't paraphrase the objective.** A criterion that just restates the label adds no signal.
 - **Don't write "does not believe X".** Wrong beliefs are tracked separately in MIRA's

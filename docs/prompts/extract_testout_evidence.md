@@ -37,10 +37,8 @@ This is a high-stakes exemption decision. Apply a strict bar to every criterion 
 The student tests out of the objective only when EVERY criterion reaches a high-confidence
 `mastered`. The recording layer rolls the per-criterion verdicts up deterministically (and folds
 in the criteria they mastered earlier), so do NOT emit an objective-level pass/fail of your own.
-
-If `testout_criteria` is empty (a legacy objective with no defined criteria), instead emit exactly
-one holistic `objective_evidence` entry with `criterion_uid: null`, judged against the objective's
-`label` and `description`.
+Every objective defines at least one criterion, so always score against `testout_criteria` —
+never emit an objective-level entry with `criterion_uid: null`.
 
 ### Evidence standard by criterion verb
 
@@ -94,8 +92,7 @@ can review a non-pass with the student. Quote the strongest HUMAN USER excerpt f
 ## Output
 
 - Emit one `objective_evidence` entry **per criterion** in `testout_criteria`, each carrying that
-  criterion's exact `criterion_uid`. (Only when `testout_criteria` is empty, emit a single holistic
-  entry with `criterion_uid: null`.)
+  criterion's exact `criterion_uid`.
 - Set `exercise_outcome.status` to `not_applicable` (a test-out is not an exercise); put a one
   line summary of the overall verdict in `exercise_outcome.rationale`.
 - Do not emit `ta_topic_completion` entries.

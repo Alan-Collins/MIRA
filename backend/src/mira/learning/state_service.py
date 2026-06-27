@@ -290,26 +290,22 @@ class LearningStateService:
         objective_id: int,
         base_events: list[LearningEvidenceEvent],
     ) -> DerivedObjectiveState:
-        """Roll up criterion + holistic evidence, ignoring misconceptions."""
-        criteria = await self._course_repo.list_criteria_for_objective(objective_id)
-        if not criteria:
-            return self.derive_objective(
-                user_id=user_id,
-                course_run_id=course_run_id,
-                objective_id=objective_id,
-                events=base_events,
-            )
+        """Roll up the objective's per-criterion evidence, ignoring misconceptions.
 
+        Every objective defines at least one mastery criterion (enforced at authoring
+        time), so the objective is always scored from its criteria. Evidence not tagged
+        to one of the objective's current criteria (a stale or criterion-less event) is
+        ignored — MIRA never produces a holistic, rubric-less objective verdict.
+        """
+        criteria = await self._course_repo.list_criteria_for_objective(objective_id)
         criterion_ids = {c.id for c in criteria}
         by_criterion: dict[int, list[LearningEvidenceEvent]] = {}
-        holistic_events: list[LearningEvidenceEvent] = []
         for event in base_events:
             if event.criterion_id in criterion_ids:
                 by_criterion.setdefault(event.criterion_id, []).append(event)
-            else:
-                holistic_events.append(event)
 
         criterion_status_by_id: dict[int, str] = {}
+        meaningful_event_ids: list[int] = []
         mastered_ats: list[str] = []
         regressed_ats: list[str] = []
         for criterion_id, crit_events in by_criterion.items():
@@ -322,6 +318,7 @@ class LearningStateService:
             if derived.latest_evidence_event_id is None:
                 continue
             criterion_status_by_id[criterion_id] = derived.current_status
+            meaningful_event_ids.append(derived.latest_evidence_event_id)
             if derived.mastered_at is not None:
                 mastered_ats.append(derived.mastered_at)
             if derived.regressed_at is not None:
@@ -338,27 +335,22 @@ class LearningStateService:
                 regressed_at=derived.regressed_at,
             )
 
-        holistic = self.derive_objective(
-            user_id=user_id,
-            course_run_id=course_run_id,
-            objective_id=objective_id,
-            events=holistic_events,
-        )
-
-        # Statuses across the full rubric: untouched criteria count as not_observed,
-        # plus the holistic signal as a virtual criterion when it has evidence.
+        # Statuses across the full rubric: untouched criteria count as not_observed.
         statuses = [
             criterion_status_by_id.get(c.id, "not_observed") for c in criteria
         ]
-        if holistic.latest_evidence_event_id is not None:
-            statuses.append(holistic.current_status)
-            if holistic.mastered_at is not None:
-                mastered_ats.append(holistic.mastered_at)
-            if holistic.regressed_at is not None:
-                regressed_ats.append(holistic.regressed_at)
 
         status = self._rollup_status(statuses)
-        latest_event_id = max((event.id for event in base_events), default=None)
+        # The objective's latest event is the most recent *meaningful* criterion event
+        # (it set the current state). Failing that, fall back to the most recent
+        # criterion-tagged event so an objective touched only by inconclusive signal
+        # still gets a (not_observed) state row. Criterion-less events are ignored.
+        latest_event_id = max(meaningful_event_ids, default=None)
+        if latest_event_id is None:
+            latest_event_id = max(
+                (e.id for e in base_events if e.criterion_id in criterion_ids),
+                default=None,
+            )
         mastered_at = max(mastered_ats) if status == "mastered" and mastered_ats else None
         regressed_at = (
             max(regressed_ats)
@@ -417,18 +409,16 @@ class LearningStateService:
     ) -> str:
         """Objective roll-up status over an arbitrary event list, without persisting.
 
-        Mirrors the criterion + holistic grouping in ``_derive_base_state`` but only
-        returns the rolled-up status. Used to compute the *previous* roll-up (the
-        events excluding the most recent one) so ``trend`` can be derived uniformly.
+        Mirrors the per-criterion grouping in ``_derive_base_state`` but only returns
+        the rolled-up status. Used to compute the *previous* roll-up (the events
+        excluding the most recent one) so ``trend`` can be derived uniformly. Evidence
+        not tagged to a current criterion is ignored, matching ``_derive_base_state``.
         """
         criterion_ids = {c.id for c in criteria}
         by_criterion: dict[int, list[LearningEvidenceEvent]] = {}
-        holistic_events: list[LearningEvidenceEvent] = []
         for event in base_events:
             if event.criterion_id in criterion_ids:
                 by_criterion.setdefault(event.criterion_id, []).append(event)
-            else:
-                holistic_events.append(event)
         statuses: list[str] = []
         for c in criteria:
             crit_events = by_criterion.get(c.id, [])
@@ -446,14 +436,6 @@ class LearningStateService:
                 if derived.latest_evidence_event_id is not None
                 else "not_observed"
             )
-        holistic = self.derive_objective(
-            user_id=user_id,
-            course_run_id=course_run_id,
-            objective_id=objective_id,
-            events=holistic_events,
-        )
-        if holistic.latest_evidence_event_id is not None:
-            statuses.append(holistic.current_status)
         return self._rollup_status(statuses)
 
     def derive_objective(

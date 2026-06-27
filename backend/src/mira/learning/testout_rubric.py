@@ -74,8 +74,8 @@ async def build_testout_rubric(
             # misconception is linked, but it isn't mastered. Assess the full visible
             # rubric so the checklist isn't empty; callers raise a manager concern.
             return TestoutRubric(criteria=visible, misconceptions=[], fell_back=True)
-        # Legacy objective with no criteria at all: the extractor falls back to
-        # holistic scoring (criterion_uid=null). Not a bug.
+        # Every criterion is hidden from the persona (no visible rubric to probe);
+        # there is nothing for the assessor to surface. Not a bug.
         return TestoutRubric(criteria=[], misconceptions=[], fell_back=False)
     return TestoutRubric(
         criteria=unmastered, misconceptions=misconceptions, fell_back=False

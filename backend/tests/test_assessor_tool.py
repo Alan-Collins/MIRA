@@ -33,17 +33,6 @@ class MockLLM:
         return self._response
 
 
-def _evidence(status: str, confidence: str) -> str:
-    return (
-        '{"exercise_outcome":{"status":"not_applicable","rationale":"test-out"},'
-        '"objective_evidence":[{"objective_slug":"files-io","status":"' + status + '",'
-        '"evidence_kind":"student_statement","evidence_excerpt":"with open(p) as f: ...",'
-        '"interpretation":"Demonstrated some criteria but not all.",'
-        '"confidence":"' + confidence + '"}],'
-        '"freeform_observations":[],"anchors":[],"open_threads":[]}'
-    )
-
-
 @pytest.fixture
 async def repo(tmp_path: Path):
     repo = SqliteRepository(tmp_path / "test.sqlite")
@@ -107,8 +96,13 @@ def _executor(repo, course_repo, objective, response, events: list) -> AssessorT
 
 async def test_non_pass_records_partial_state(repo: SqliteRepository) -> None:
     course_repo, run, objective = await _seed_testout(repo)
+    crit = await course_repo.create_criterion(objective.id, position=0, label="Open files")
     broadcasts: list = []
-    executor = _executor(repo, course_repo, objective, _evidence("partial", "high"), broadcasts)
+    executor = _executor(
+        repo, course_repo, objective,
+        _per_criterion_evidence([(crit.criterion_uid, "partial", "high")]),
+        broadcasts,
+    )
 
     result = json.loads(await executor.execute("submit_for_assessment", {}))
 
@@ -127,8 +121,13 @@ async def test_non_pass_records_partial_state(repo: SqliteRepository) -> None:
 
 async def test_pass_records_mastered_state(repo: SqliteRepository) -> None:
     course_repo, run, objective = await _seed_testout(repo)
+    crit = await course_repo.create_criterion(objective.id, position=0, label="Open files")
     broadcasts: list = []
-    executor = _executor(repo, course_repo, objective, _evidence("mastered", "high"), broadcasts)
+    executor = _executor(
+        repo, course_repo, objective,
+        _per_criterion_evidence([(crit.criterion_uid, "mastered", "high")]),
+        broadcasts,
+    )
 
     result = json.loads(await executor.execute("submit_for_assessment", {}))
 

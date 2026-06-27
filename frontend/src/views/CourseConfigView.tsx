@@ -91,7 +91,6 @@ type CourseObjective = {
 type CoverageEntry = {
   objective: CourseObjective;
   covered: boolean;
-  has_criteria: boolean;
   practice_excluded: boolean;
   status: 'covered' | 'excluded' | 'needs_attention';
   targeting_exercises: Array<{ id: number; title: string; kind: string }>;
@@ -623,7 +622,7 @@ export function CourseConfigView() {
         (o: { label?: string; slug: string }) => o.label || o.slug,
       );
       setPublishError(
-        `Cannot publish: ${slugs.length} objective(s) need an exercise and a mastery criterion, or must be excluded — ${slugs.join(', ')}.`,
+        `Cannot publish: ${slugs.length} objective(s) need an exercise or must be excluded — ${slugs.join(', ')}.`,
       );
       return;
     }
@@ -913,6 +912,10 @@ export function CourseConfigView() {
     const criteria = objectiveCriteria
       .map((c) => ({ label: c.label.trim() }))
       .filter((c) => c.label.length > 0);
+    if (criteria.length === 0) {
+      setError('An objective needs at least one mastery criterion — it is the rubric the objective is graded against.');
+      return;
+    }
     const resp = await fetch(`/courses/${selectedSlug}/objectives`, {
       method: 'POST',
       headers: authHeaders(),
@@ -932,6 +935,10 @@ export function CourseConfigView() {
     const submittedCriteria = editingCriteria
       .map((c) => ({ label: c.label.trim() }))
       .filter((c) => c.label.length > 0);
+    if (submittedCriteria.length === 0) {
+      setError('An objective needs at least one mastery criterion — it is the rubric the objective is graded against.');
+      return;
+    }
     const resp = await fetch(`/courses/${selectedSlug}/objectives/${editingObjective.id}`, {
       method: 'PUT',
       headers: authHeaders(),
@@ -2137,12 +2144,7 @@ export function CourseConfigView() {
                               ? `Covered — ${entry.targeting_exercises.map((e) => e.title).join(', ')}`
                               : entry.status === 'excluded'
                                 ? 'Excluded from practice'
-                                : `Needs attention — ${[
-                                    !entry.covered ? 'add an exercise' : null,
-                                    entry.has_criteria === false ? 'add a mastery criterion' : null,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' and ')}`}
+                                : 'Needs attention'}
                           </span>
                           {entry.status === 'excluded' ? (
                             <button

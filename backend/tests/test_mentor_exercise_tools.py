@@ -518,11 +518,15 @@ async def _seed_learning_context(tmp_path):
         slug="tuple-mutability",
         label="Tuple mutability",
     )
+    criterion = await course_repo.create_criterion(
+        objective.id, position=0, label="States tuples are immutable"
+    )
     await evidence_repo.append_event(
         event_uid="ev-mastered",
         user_id=1,
         course_run_id=run.id,
         objective_id=objective.id,
+        criterion_id=criterion.id,
         exercise_id=None,
         conv_id="pair-learning",
         session_id="session-learning",

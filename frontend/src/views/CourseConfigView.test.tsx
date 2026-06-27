@@ -285,7 +285,6 @@ describe('CourseConfigView', () => {
         {
           objective: { ...OBJECTIVE, id: 31, slug: 'covered', label: 'Covered', module_id: 2 },
           covered: true,
-          has_criteria: true,
           practice_excluded: false,
           status: 'covered' as const,
           targeting_exercises: [{ id: 5, title: 'Lists Drill', kind: 'pair_coding' }],
@@ -293,18 +292,9 @@ describe('CourseConfigView', () => {
         {
           objective: { ...OBJECTIVE, id: 32, slug: 'gap', label: 'Gap', module_id: 2 },
           covered: false,
-          has_criteria: true,
           practice_excluded: false,
           status: 'needs_attention' as const,
           targeting_exercises: [],
-        },
-        {
-          objective: { ...OBJECTIVE, id: 33, slug: 'no-rubric', label: 'No Rubric', module_id: 2 },
-          covered: true,
-          has_criteria: false,
-          practice_excluded: false,
-          status: 'needs_attention' as const,
-          targeting_exercises: [{ id: 6, title: 'Drill', kind: 'pair_coding' }],
         },
       ],
       ready: false,
@@ -335,15 +325,7 @@ describe('CourseConfigView', () => {
 
     // Status chips per objective, scoped to the selected module.
     expect(within(screen.getByTestId('coverage-covered')).getByText(/Covered — Lists Drill/)).toBeInTheDocument();
-    expect(
-      within(screen.getByTestId('coverage-gap')).getByText(/Needs attention — add an exercise/),
-    ).toBeInTheDocument();
-    // Covered but no mastery criterion → blocked, with the criterion-specific reason.
-    expect(
-      within(screen.getByTestId('coverage-no-rubric')).getByText(
-        /Needs attention — add a mastery criterion/,
-      ),
-    ).toBeInTheDocument();
+    expect(within(screen.getByTestId('coverage-gap')).getByText(/Needs attention/)).toBeInTheDocument();
 
     // Exclude the gap objective; reload returns a ready, all-resolved coverage.
     const readyDetail = {
@@ -354,7 +336,6 @@ describe('CourseConfigView', () => {
         objectives: [
           coverage.objectives[0],
           { ...coverage.objectives[1], practice_excluded: true, status: 'excluded' as const },
-          { ...coverage.objectives[2], has_criteria: true, status: 'covered' as const },
         ],
       },
     };
@@ -901,6 +882,8 @@ describe('CourseConfigView', () => {
 
     expect(screen.queryByLabelText(/objective slug/i)).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/objective label/i), 'List Mutation');
+    // An objective requires at least one mastery criterion to save.
+    await userEvent.type(screen.getByLabelText(/^criterion$/i), 'Predicts append result');
     await userEvent.click(screen.getByRole('button', { name: /add objective/i }));
 
     await waitFor(() => {
@@ -945,6 +928,30 @@ describe('CourseConfigView', () => {
         { label: 'Predicts append result' },
       ]);
     });
+  });
+
+  it('Approved Objectives create form blocks saving with no mastery criterion', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+
+    // Fill the label but leave the criterion blank, then try to save.
+    await userEvent.type(screen.getByLabelText(/objective label/i), 'List Mutation');
+    await userEvent.click(screen.getByRole('button', { name: /add objective/i }));
+
+    // No POST is made; an inline error explains the rubric requirement.
+    expect(
+      mockFetch.mock.calls.some(
+        ([u, opts]) =>
+          String(u) === '/courses/cs1-spring/objectives' && (opts as RequestInit)?.method === 'POST',
+      ),
+    ).toBe(false);
+    expect(screen.getByText(/at least one mastery criterion/i)).toBeInTheDocument();
   });
 
   it('Approved Objectives Edit objective edits the description and saves it', async () => {

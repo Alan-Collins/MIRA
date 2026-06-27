@@ -574,6 +574,9 @@ def _seed_structured_objective_fixture(client: TestClient) -> dict[str, int]:
             label="Tuple mutability",
             description="Distinguish mutable and immutable sequence types.",
         )
+        criterion = await course_repo.create_criterion(
+            objective.id, position=0, label="Explains tuple immutability"
+        )
         exercise = await exercise_repo.create(
             kind="pair_coding",
             title="Tuple Sorter",
@@ -619,6 +622,7 @@ def _seed_structured_objective_fixture(client: TestClient) -> dict[str, int]:
             user_id=str(alice.id),
             course_run_id=run.id,
             objective_id=objective.id,
+            criterion_id=criterion.id,
             exercise_id=exercise.id,
             conv_id="pair-structured-a1",
             session_id="alice-session-1",
@@ -650,6 +654,7 @@ def _seed_structured_objective_fixture(client: TestClient) -> dict[str, int]:
             user_id=str(bob.id),
             course_run_id=run.id,
             objective_id=objective.id,
+            criterion_id=criterion.id,
             exercise_id=exercise.id,
             conv_id="pair-structured-b1",
             session_id="bob-session-1",

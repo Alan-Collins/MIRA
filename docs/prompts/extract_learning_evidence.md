@@ -57,8 +57,10 @@ sentence). This rubric is the standard you score against; do not invent your own
   `mastered` on the objective only when every criterion is demonstrated. Your job is the criteria.
 - A criterion the session did not touch needs no item (absence ⇒ not yet observed). Only emit
   `not_observed`/`insufficient_evidence` items when an objective as a whole was targeted but unmet.
-- If an objective has an empty `criteria` list, score it holistically as before with
-  `criterion_uid: null`.
+- **Always score against the listed criteria.** Every objective defines at least one mastery
+  criterion, so always set `criterion_uid` to a listed criterion's uid — never emit an
+  objective-level verdict with `criterion_uid: null`. (The one exception is a misconception, which
+  has its own ledger, below.)
 - **Do not record misconceptions in `objective_evidence`.** Misconceptions have their own ledger
   (see "Misconceptions" below). Score a criterion the student is shaky on as `partial` or
   `struggling` here, and record the specific belief gap as a misconception item.

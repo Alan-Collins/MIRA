@@ -34,11 +34,15 @@ async def test_cli_derives_state_for_one_student(tmp_path: Path, capsys) -> None
             slug="tuple-mutability",
             label="Tuple mutability",
         )
+        criterion = await course_repo.create_criterion(
+            objective.id, position=0, label="States tuples are immutable"
+        )
         await evidence_repo.append_event(
             event_uid="ev-cli",
             user_id=1,
             course_run_id=run.id,
             objective_id=objective.id,
+            criterion_id=criterion.id,
             exercise_id=None,
             conv_id=None,
             session_id=None,

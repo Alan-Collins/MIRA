@@ -42,7 +42,16 @@ def service(
     return LearningStateService(evidence_repo=evidence_repo, course_repo=course_repo)
 
 
-async def _seed_objective(course_repo: CourseRepository, slug: str = "tuples"):
+async def _seed_objective(
+    course_repo: CourseRepository, slug: str = "tuples", *, with_criterion: bool = True
+):
+    """Seed a run + objective, by default with a single mastery criterion.
+
+    Every objective must carry >=1 criterion, and evidence is scored per-criterion.
+    ``_event`` auto-attaches criterion-less calls to this criterion, so the many
+    single-stream tests below exercise the objective roll-up through one criterion.
+    ``with_criterion=False`` lets ``_seed_objective_with_criteria`` add its own.
+    """
     run = await course_repo.create_run(
         run_uid=f"run-{slug}",
         template_id=None,
@@ -56,6 +65,10 @@ async def _seed_objective(course_repo: CourseRepository, slug: str = "tuples"):
         slug=slug,
         label=f"{slug.title()} Objective",
     )
+    if with_criterion:
+        await course_repo.create_criterion(
+            objective.id, position=0, label=f"Demonstrates {slug}"
+        )
     return run, objective
 
 
@@ -70,6 +83,18 @@ async def _event(
     criterion_id: int | None = None,
     resolves_event_uid: str | None = None,
 ):
+    # Default a criterion-less event to the objective's first criterion: every
+    # objective now has a rubric and evidence is scored per criterion. (A
+    # misconception is partitioned out by status, so its criterion tag is moot.)
+    if criterion_id is None and objective_id is not None:
+        async with repo._conn.execute(
+            "SELECT id FROM objective_mastery_criteria"
+            " WHERE objective_id = ? ORDER BY position LIMIT 1",
+            (objective_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is not None:
+            criterion_id = row[0]
     return await repo.append_event(
         event_uid=uid,
         user_id=user_id,
@@ -567,7 +592,7 @@ async def test_learning_brief_prioritizes_current_high_risk_states(
 
 
 async def _seed_objective_with_criteria(course_repo: CourseRepository, *, n: int, slug: str = "recursion"):
-    run, objective = await _seed_objective(course_repo, slug=slug)
+    run, objective = await _seed_objective(course_repo, slug=slug, with_criterion=False)
     criteria = [
         await course_repo.create_criterion(objective.id, position=i, label=f"crit {i}")
         for i in range(n)
@@ -654,24 +679,40 @@ async def test_offrubric_criterionless_event_does_not_create_criterion_state(
     )
 
     states = await service.derive_for_student(user_id=1)
-    assert states[0].current_status == "misconception"  # holistic signal surfaces
+    assert states[0].current_status == "misconception"  # the open misconception surfaces
 
     crit_states = await evidence_repo.list_criterion_states(user_id=1, course_run_id=run.id)
     assert {s.criterion_id for s in crit_states} == {criteria[0].id}
 
 
-async def test_objective_without_criteria_uses_holistic_path(
+async def test_criterionless_objective_event_is_ignored_no_holistic_scoring(
     service: LearningStateService,
     evidence_repo: EvidenceRepository,
     course_repo: CourseRepository,
 ) -> None:
-    """Objectives with no rubric criteria fall back to holistic derivation and
-    persist no criterion states (backward compatible)."""
-    run, objective = await _seed_objective(course_repo)
-    await _event(evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id, status="mastered")
+    """A criterion-less (rubric-less) objective event is ignored — MIRA never
+    produces a holistic objective verdict. Only per-criterion evidence is scored."""
+    run, objective = await _seed_objective(course_repo)  # has one criterion
+    # A raw whole-objective 'mastered' event with no criterion tag (the old holistic
+    # signal). It must not grant the objective any state.
+    await evidence_repo.append_event(
+        event_uid="ev-holistic",
+        user_id=1,
+        course_run_id=run.id,
+        objective_id=objective.id,
+        criterion_id=None,
+        exercise_id=None,
+        conv_id="c",
+        session_id="s",
+        status="mastered",
+        evidence_kind="student_statement",
+        evidence_excerpt="x",
+        interpretation="y",
+        confidence="high",
+    )
 
     states = await service.derive_for_student(user_id=1)
-    assert states[0].current_status == "mastered"
+    assert states == []
     assert await evidence_repo.list_criterion_states(user_id=1, course_run_id=run.id) == []
 
 
