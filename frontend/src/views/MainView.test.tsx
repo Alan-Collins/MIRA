@@ -40,7 +40,8 @@ vi.mock('../lib/convId', () => ({
   getOrCreateConvId: () => 'office_hours-test-id',
   freshConvId: () => 'office_hours-test-id-fresh',
   exerciseWasUpdatedSinceLastSession: (a: unknown, b: unknown) => mockWasUpdated(a, b),
-  getOrCreateMentorConvIdForParent: (parentConvId: string) => mockGetMentorForParent(parentConvId),
+  getOrCreateMentorConvIdForParent: (parentConvId: string) =>
+    Promise.resolve(mockGetMentorForParent(parentConvId)),
 }));
 
 vi.mock('../lib/auth', () => ({
@@ -529,40 +530,56 @@ describe('MainView — browser Back leaves in progress', () => {
   });
 });
 
-describe('MainView — openMentor', () => {
+describe('MainView — Ask mentor (modal)', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
+    mockGetMentorForParent.mockClear();
     vi.resetModules();
   });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
 
-  it('calls window.open with popup=1 and correct conv params', async () => {
+  it('opens the mentor modal and joins keyed by the parent conv_id', async () => {
     const user = userEvent.setup();
-    const mockOpen = vi.fn(() => ({ focus: vi.fn() } as unknown as Window));
-    vi.stubGlobal('open', mockOpen);
     await renderMainView();
     await user.click(screen.getByText('Ask mentor'));
+
+    expect(await screen.findByRole('dialog', { name: 'Mentor chat' })).toBeInTheDocument();
     expect(mockGetMentorForParent).toHaveBeenCalledWith('office_hours-test-id');
-    expect(mockOpen).toHaveBeenCalledWith(
-      expect.stringContaining('popup=1'),
-      expect.any(String),
-      expect.any(String)
+    await waitFor(() =>
+      expect(mockSend).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'join',
+          conv_id: 'mentor-test-id',
+          is_popup: true,
+          parent_conv_id: 'office_hours-test-id',
+        })
+      )
     );
-    expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('mentor-test-id');
-    expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('office_hours-test-id');
   });
 
-  it('alerts the user if window.open returns null (popup blocked)', async () => {
+  it('office hours sends no live code (no editor buffer)', async () => {
     const user = userEvent.setup();
-    vi.stubGlobal('open', vi.fn(() => null));
-    const mockAlert = vi.fn();
-    vi.stubGlobal('alert', mockAlert);
     await renderMainView();
     await user.click(screen.getByText('Ask mentor'));
-    expect(mockAlert).toHaveBeenCalledWith(expect.stringContaining('Popup blocked'));
+    await screen.findByRole('dialog', { name: 'Mentor chat' });
+
+    const join = mockSend.mock.calls
+      .map((c) => c[0] as Record<string, unknown>)
+      .find((m) => m.type === 'join' && m.conv_id === 'mentor-test-id');
+    expect(join?.parent_code).toBeNull();
+    expect(join?.parent_code_language).toBeNull();
+  });
+
+  it('closes the modal when the close button is clicked', async () => {
+    const user = userEvent.setup();
+    await renderMainView();
+    await user.click(screen.getByText('Ask mentor'));
+    await screen.findByRole('dialog', { name: 'Mentor chat' });
+
+    await user.click(screen.getByRole('button', { name: 'Close mentor chat' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Mentor chat' })).toBeNull()
+    );
   });
 });
 

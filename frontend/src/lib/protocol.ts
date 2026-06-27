@@ -11,6 +11,10 @@ export interface JoinMessage {
   exercise_id?: number | null;
   topic_index?: number | null;
   mode?: string | null;
+  // Snapshot of the student's live editor buffer at the moment the mentor popup
+  // opens, so the mentor sees code typed-but-not-yet-submitted. Popup joins only.
+  parent_code?: string | null;
+  parent_code_language?: Language | null;
 }
 
 export interface ClientChatMessage {

@@ -4,7 +4,7 @@ import type { CodeSnapshot, ServerMessage, TerminalLine as TerminalLineData } fr
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { useLeaveOnBack } from '../hooks/useLeaveOnBack';
-import { freshConvId, getOrCreateMentorConvIdForParent } from '../lib/convId';
+import { freshConvId } from '../lib/convId';
 import { snapshotIndexForMessage } from '../lib/codeSnapshots';
 import { getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
@@ -14,6 +14,7 @@ import { NavigatorCodePanel } from '../components/code/NavigatorCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { MentorButton } from '../components/mentor/MentorButton';
+import { MentorModal } from '../components/mentor/MentorModal';
 import { ManagerBanner } from '../components/ManagerBanner';
 import { Tooltip } from '../components/Tooltip';
 import { PanelToggle } from '../components/PanelToggle';
@@ -307,16 +308,7 @@ export function MainView({ routeState }: Props) {
     handleLeave();
   };
 
-  const openMentor = async () => {
-    const supConvId = await getOrCreateMentorConvIdForParent(convId);
-    const url = `${location.pathname}?popup=1&conv=${supConvId}&parent=${convId}`;
-    const popup = window.open(url, supConvId, 'width=480,height=620,resizable=yes,scrollbars=no');
-    if (!popup) {
-      alert('Popup blocked. Please allow popups for this page.');
-      return;
-    }
-    history.appendSystem(`Opened mentor chat (conv: ${supConvId})`);
-  };
+  const [mentorOpen, setMentorOpen] = useState(false);
 
   if (loadState === 'no-exercise') return (
     <div className="no-exercise-view">
@@ -329,6 +321,9 @@ export function MainView({ routeState }: Props) {
   return (
     <>
       <ManagerBanner />
+      {mentorOpen && (
+        <MentorModal parentConvId={convId} liveCode={null} onClose={() => setMentorOpen(false)} />
+      )}
       {showResetModal && (
         <div className="modal-overlay">
           <div className="modal" role="dialog" aria-modal="true">
@@ -399,7 +394,7 @@ export function MainView({ routeState }: Props) {
             onResize={handleVerticalResize}
           />
           <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={handleClearTerminal} style={{ height: termHeight }} />
-          <MentorButton onClick={openMentor} />
+          <MentorButton onClick={() => setMentorOpen(true)} />
         </div>
         <ResizeHandle
           direction="horizontal"

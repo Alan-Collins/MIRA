@@ -5,7 +5,6 @@ import { LoginView } from './views/LoginView';
 import { UserHomeView } from './views/UserHomeView';
 import { ManagerHomeView } from './views/ManagerHomeView';
 import { MainView } from './views/MainView';
-import { MentorView } from './views/MentorView';
 import { MentorStandaloneView } from './views/MentorStandaloneView';
 import { ObjectivesView } from './views/ObjectivesView';
 import { ExerciseHistoryView } from './views/ExerciseHistoryView';
@@ -30,8 +29,6 @@ const ReportingView = lazy(() =>
 );
 
 function getInitialRoute(): AppRoute {
-  const isPopup = new URLSearchParams(window.location.search).get('popup') === '1';
-  if (isPopup) return 'ta-office-hours';
   const token = getToken();
   if (!token) return 'login';
   const role = getUserRole();
@@ -41,12 +38,10 @@ function getInitialRoute(): AppRoute {
 export default function App() {
   const [route, setRoute] = useState<AppRoute>(getInitialRoute);
   const [routeState, setRouteState] = useState<unknown>(undefined);
-  const isPopup = new URLSearchParams(window.location.search).get('popup') === '1';
   // A token in localStorage proves nothing about its validity, so when one is
   // present we block the initial render on a backend check (`/auth/me`) rather
-  // than dropping the user into a page where every request 401s. The popup
-  // flow opens its own WebSocket, which already handles a rejected token.
-  const [validating, setValidating] = useState(() => !isPopup && getToken() !== null);
+  // than dropping the user into a page where every request 401s.
+  const [validating, setValidating] = useState(() => getToken() !== null);
 
   useEffect(() => {
     // Seed the current history entry so Back/Forward restore MIRA routes
@@ -94,7 +89,6 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (isPopup) return <MentorView />;
   if (validating) return <div className="route-loading">Loading…</div>;
 
   switch (route) {

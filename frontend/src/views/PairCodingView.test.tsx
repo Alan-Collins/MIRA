@@ -27,7 +27,8 @@ vi.mock('../lib/convId', () => ({
   getOrCreateConvId: () => 'pair-test-id',
   freshConvId: () => 'pair-test-id-fresh',
   exerciseWasUpdatedSinceLastSession: () => false,
-  getOrCreateMentorConvIdForParent: (parentConvId: string) => mockGetMentorForParent(parentConvId),
+  getOrCreateMentorConvIdForParent: (parentConvId: string) =>
+    Promise.resolve(mockGetMentorForParent(parentConvId)),
 }));
 
 vi.mock('../lib/auth', () => ({
@@ -128,7 +129,7 @@ describe('PairCodingView — browser Back leaves in progress', () => {
   });
 });
 
-describe('PairCodingView — openMentor', () => {
+describe('PairCodingView — Ask mentor (modal)', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -136,22 +137,43 @@ describe('PairCodingView — openMentor', () => {
     vi.resetModules();
   });
 
-  it('opens a popup mentor keyed by the pair parent conv_id', async () => {
+  it('opens the mentor modal keyed by the pair parent conv_id', async () => {
     const user = userEvent.setup();
-    const mockOpen = vi.fn(() => ({ focus: vi.fn() } as unknown as Window));
-    vi.stubGlobal('open', mockOpen);
-
     await renderView();
     await user.click(screen.getByText('Ask mentor'));
 
+    expect(await screen.findByRole('dialog', { name: 'Mentor chat' })).toBeInTheDocument();
     expect(mockGetMentorForParent).toHaveBeenCalledWith('pair-test-id');
-    expect(mockOpen).toHaveBeenCalledWith(
-      expect.stringContaining('popup=1'),
-      expect.any(String),
-      expect.any(String)
+    await waitFor(() =>
+      expect(mockSend).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'join',
+          conv_id: 'mentor-test-id',
+          is_popup: true,
+          parent_conv_id: 'pair-test-id',
+        })
+      )
     );
-    expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('mentor-test-id');
-    expect((mockOpen.mock.calls[0] as unknown[])[0]).toContain('pair-test-id');
+  });
+
+  it('injects the current editor buffer as live code on the join', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage(makeCodeUpdate({ content: 'x = 42', language: 'python' }));
+    mockSend.mockClear();
+
+    await user.click(screen.getByText('Ask mentor'));
+    await screen.findByRole('dialog', { name: 'Mentor chat' });
+
+    const join = await waitFor(() => {
+      const m = mockSend.mock.calls
+        .map((c) => c[0] as Record<string, unknown>)
+        .find((m) => m.type === 'join' && m.conv_id === 'mentor-test-id');
+      expect(m).toBeDefined();
+      return m!;
+    });
+    expect(join.parent_code).toBe('x = 42');
+    expect(join.parent_code_language).toBe('python');
   });
 });
 

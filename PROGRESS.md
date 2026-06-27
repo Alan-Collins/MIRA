@@ -1,5 +1,29 @@
 # Progress
 
+## Move the in-session mentor from a browser popup to an in-app modal ✅
+
+Redesign (2026-06-27): the "Ask mentor" button opened a separate browser window
+(`window.open(?popup=1)`), which let students accumulate stale, detached mentor windows and
+return to the exercise without ever ending the visit. Replaced it with a modal overlaid on the
+exercise view — closing the modal (X / Esc / backdrop) ends the visit and returns to the exercise,
+so there is exactly one mentor session and it can't go stale in the background. Fullscreen on
+phones (`@media max-width: 700px`).
+
+- **New `components/mentor/MentorModal.tsx`** owns the mentor chat (resolves the per-parent mentor
+  conv id lazily, its own WebSocket, join/seed/stream/retry/clear). `MainView`, `PairCodingView`,
+  and `BrokenCodeView` now render it behind a `mentorOpen` state flag instead of `window.open`.
+- **Removed the `?popup=1` flow** entirely (no backward compat): deleted `views/MentorView.tsx`
+  and the popup branch + popup-aware token-validation skip in `App.tsx`.
+- **Live editor code now reaches the mentor.** The join frame carries a `parent_code` /
+  `parent_code_language` snapshot of the student's editor buffer at open time (Pair/Broken pass
+  their `codeValue`; office hours has no editor, sends `null`). Backend stores it per popup conv
+  and renders a `<current_code>` block into `mentor_persona.md`, closing the unsent-code staleness
+  gap. Captured once at open (the student isn't editing while the modal is up), so the cached
+  system prefix stays stable across turns.
+- Backend: `JoinMessage.parent_code/parent_code_language` (capped 50k), threaded through
+  `handler.dispatch` → `chat_service.on_join` → `_render_current_code`. Tests added on both sides;
+  full suites green (backend 1496, frontend 979), tsc clean.
+
 ## Debounce the connection-loss banner so it no longer flashes on connect ✅
 
 Bugfix (2026-06-27): `ConnectionBanner` rendered for any non-`connected` WS status, and

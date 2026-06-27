@@ -19,7 +19,7 @@ vi.mock('../hooks/useWebSocket', () => ({
 vi.mock('../lib/convId', () => ({
   getOrCreateConvId: () => 'broken-code-test-id',
   freshConvId: () => 'broken-code-test-id-fresh',
-  getOrCreateMentorConvIdForParent: () => 'mentor-test-id',
+  getOrCreateMentorConvIdForParent: () => Promise.resolve('mentor-test-id'),
 }));
 
 vi.mock('../lib/auth', () => ({
@@ -418,5 +418,36 @@ describe('BrokenCodeView — phone layout', () => {
     await user.click(screen.getByRole('button', { name: 'Terminal' }));
     expect(container.querySelector('.left-col')!.classList.contains('phone-terminal')).toBe(true);
     expect((container.querySelector('.right-col') as HTMLElement).style.display).toBe('none');
+  });
+});
+
+describe('BrokenCodeView — Ask mentor (modal)', () => {
+  it('opens the mentor modal and injects the current editor buffer', async () => {
+    const user = userEvent.setup();
+    renderView();
+    act(() => {
+      capturedOnMessage({
+        type: 'code_update',
+        filename: 'solution.py',
+        language: 'python',
+        content: 'def sum_to(n):\n    return 0',
+      } as ServerMessage);
+    });
+    mockSend.mockClear();
+
+    await user.click(screen.getByText('Ask mentor'));
+    expect(await screen.findByRole('dialog', { name: 'Mentor chat' })).toBeInTheDocument();
+
+    const join = await waitFor(() => {
+      const m = mockSend.mock.calls
+        .map((c) => c[0] as Record<string, unknown>)
+        .find((m) => m.type === 'join' && m.conv_id === 'mentor-test-id');
+      expect(m).toBeDefined();
+      return m!;
+    });
+    expect(join.is_popup).toBe(true);
+    expect(join.parent_conv_id).toBe('broken-code-test-id');
+    expect(join.parent_code).toBe('def sum_to(n):\n    return 0');
+    expect(join.parent_code_language).toBe('python');
   });
 });
