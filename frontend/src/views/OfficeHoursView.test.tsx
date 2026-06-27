@@ -73,9 +73,9 @@ function makeExerciseResponse(exercise: typeof MOCK_EXERCISE | null = MOCK_EXERC
   return Promise.resolve({ ok: true, json: () => Promise.resolve(exercise) });
 }
 
-async function renderMainView(extraRouteState: Record<string, unknown> = {}) {
+async function renderOfficeHoursView(extraRouteState: Record<string, unknown> = {}) {
   vi.resetModules();
-  const { MainView } = await import('./MainView');
+  const { OfficeHoursView } = await import('./OfficeHoursView');
   const routeState = {
     convId: 'office_hours-test-id',
     exerciseId: 1,
@@ -86,7 +86,7 @@ async function renderMainView(extraRouteState: Record<string, unknown> = {}) {
   if (extraRouteState.exercise === undefined && 'exercise' in extraRouteState) {
     delete (routeState as Record<string, unknown>).exercise;
   }
-  const result = render(<MainView routeState={routeState as never} />);
+  const result = render(<OfficeHoursView routeState={routeState as never} />);
   await waitFor(() => screen.getByRole('textbox'));
   return result;
 }
@@ -95,7 +95,7 @@ function injectMessage(msg: ServerMessage) {
   act(() => capturedOnMessage(msg));
 }
 
-describe('MainView — protocol dispatch', () => {
+describe('OfficeHoursView — protocol dispatch', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -104,7 +104,7 @@ describe('MainView — protocol dispatch', () => {
   });
 
   it('history_snapshot with matching conv_id seeds the chat history', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage(
       makeHistorySnapshot('office_hours-test-id', [
         makeHistoryMessage({ role: 'assistant', content: 'Seeded message' }),
@@ -114,7 +114,7 @@ describe('MainView — protocol dispatch', () => {
   });
 
   it('history_snapshot with non-matching conv_id is ignored', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage(
       makeHistorySnapshot('other-conv', [
         makeHistoryMessage({ role: 'assistant', content: 'Should not appear' }),
@@ -124,45 +124,45 @@ describe('MainView — protocol dispatch', () => {
   });
 
   it('chat_message with matching conv_id appends a peer bubble', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'Hi from peer' }));
     expect(screen.getByText('Hi from peer')).toBeInTheDocument();
   });
 
   it('chat_message with non-matching conv_id is ignored', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage(makeServerChatMessage({ conv_id: 'other-conv', content: 'Ignored message' }));
     expect(screen.queryByText('Ignored message')).toBeNull();
   });
 
   it('terminal_output appends lines to the terminal panel', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage(makeTerminalOutput([{ stream: 'stdout', text: 'Hello stdout' }]));
     expect(screen.getByText('Hello stdout')).toBeInTheDocument();
   });
 
   it('terminal_clear removes all terminal lines', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage(makeTerminalOutput([{ stream: 'stdout', text: 'output line' }]));
     injectMessage(makeTerminalClear());
     expect(screen.queryByText('output line')).toBeNull();
   });
 
   it('code_clear resets the code panel to empty (default filename)', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage(makeCodeUpdate({ filename: 'edited.py' }));
     injectMessage(makeCodeClear());
     expect(screen.queryByText('edited.py')).toBeNull();
   });
 
   it('system message is appended as a system entry in chat', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage(makeSystemMessage('Connection established'));
     expect(screen.getByText('Connection established')).toBeInTheDocument();
   });
 
   it('join is not re-sent when a chat_message arrives and causes a re-render', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     const joinsAfterMount = mockSend.mock.calls.filter((c) => c[0].type === 'join').length;
     injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'Hi' }));
     const joinsAfterMessage = mockSend.mock.calls.filter((c) => c[0].type === 'join').length;
@@ -170,7 +170,7 @@ describe('MainView — protocol dispatch', () => {
   });
 });
 
-describe('MainView — join on open', () => {
+describe('OfficeHoursView — join on open', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -178,14 +178,14 @@ describe('MainView — join on open', () => {
   });
 
   it('sends a join message when WebSocket opens', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     expect(mockSend).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'join', conv_id: 'office_hours-test-id', is_popup: false })
     );
   });
 });
 
-describe('MainView — routeState', () => {
+describe('OfficeHoursView — routeState', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -198,8 +198,8 @@ describe('MainView — routeState', () => {
     topicIndex?: number;
     exercise?: { allow_student_reset?: boolean };
   }) {
-    const { MainView } = await import('./MainView');
-    const result = render(<MainView routeState={routeState as never} />);
+    const { OfficeHoursView } = await import('./OfficeHoursView');
+    const result = render(<OfficeHoursView routeState={routeState as never} />);
     await waitFor(() => screen.getByRole('textbox'));
     return result;
   }
@@ -235,7 +235,7 @@ describe('MainView — routeState', () => {
   });
 });
 
-describe('MainView — handleSend', () => {
+describe('OfficeHoursView — handleSend', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -244,14 +244,14 @@ describe('MainView — handleSend', () => {
 
   it('appends user entry to chat when a message is sent', async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     await user.type(screen.getByRole('textbox'), 'Hello there{Enter}');
     expect(screen.getByText('Hello there')).toBeInTheDocument();
   });
 
   it('sends chat_message over WebSocket when a message is sent', async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     mockSend.mockClear(); // clear the join message
     await user.type(screen.getByRole('textbox'), 'test msg{Enter}');
     expect(mockSend).toHaveBeenCalledWith(
@@ -260,7 +260,7 @@ describe('MainView — handleSend', () => {
   });
 });
 
-describe('MainView — daily-limit retry', () => {
+describe('OfficeHoursView — daily-limit retry', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -269,7 +269,7 @@ describe('MainView — daily-limit retry', () => {
 
   it('shows a retry button after a daily-cap notice and resends the same text once', async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     await user.type(screen.getByRole('textbox'), 'why is i undefined{Enter}');
     expect(screen.getByText('why is i undefined')).toBeInTheDocument();
 
@@ -289,7 +289,7 @@ describe('MainView — daily-limit retry', () => {
 
   it('hides the retry button once a reply arrives', async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     await user.type(screen.getByRole('textbox'), 'hello{Enter}');
     injectMessage({ type: 'rate_limited', reason: 'daily_cap', retry_after_seconds: null } as ServerMessage);
     expect(await screen.findByRole('button', { name: /retry last message/i })).toBeInTheDocument();
@@ -302,7 +302,7 @@ describe('MainView — daily-limit retry', () => {
 
   it('does not show a retry button for a too_fast notice', async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     await user.type(screen.getByRole('textbox'), 'hello{Enter}');
     injectMessage({ type: 'rate_limited', reason: 'too_fast', retry_after_seconds: 2 } as ServerMessage);
     expect(screen.queryByRole('button', { name: /retry last message/i })).not.toBeInTheDocument();
@@ -310,7 +310,7 @@ describe('MainView — daily-limit retry', () => {
 
   it('shows a retry button after a retryable connection-issue notice and resends once', async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     await user.type(screen.getByRole('textbox'), 'why is i undefined{Enter}');
     expect(screen.getByText('why is i undefined')).toBeInTheDocument();
 
@@ -331,14 +331,14 @@ describe('MainView — daily-limit retry', () => {
 
   it('does not show a retry button for a non-retryable system notice', async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     await user.type(screen.getByRole('textbox'), 'hello{Enter}');
     injectMessage({ type: 'system', content: 'History cleared.' } as ServerMessage);
     expect(screen.queryByRole('button', { name: /retry last message/i })).not.toBeInTheDocument();
   });
 });
 
-describe('MainView — handleClearChat', () => {
+describe('OfficeHoursView — handleClearChat', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -348,7 +348,7 @@ describe('MainView — handleClearChat', () => {
   it('sends archive_session with current conv_id when confirmed', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('confirm', () => true);
-    await renderMainView();
+    await renderOfficeHoursView();
     mockFetch.mockReturnValueOnce(makeExerciseResponse());
     injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'some message' }));
     mockSend.mockClear();
@@ -364,7 +364,7 @@ describe('MainView — handleClearChat', () => {
   it('sends join with new conv_id after clearing', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('confirm', () => true);
-    await renderMainView();
+    await renderOfficeHoursView();
     mockFetch.mockReturnValueOnce(makeExerciseResponse());
     mockSend.mockClear();
     await user.click(screen.getByText('Start Again'));
@@ -379,7 +379,7 @@ describe('MainView — handleClearChat', () => {
   it('includes exercise_id and topic_index in every fresh join after Start Again', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('confirm', () => true);
-    await renderMainView({ exerciseId: 42, topicIndex: 2 });
+    await renderOfficeHoursView({ exerciseId: 42, topicIndex: 2 });
     mockFetch.mockReturnValueOnce(makeExerciseResponse());
     mockSend.mockClear();
     await user.click(screen.getByText('Start Again'));
@@ -406,7 +406,7 @@ describe('MainView — handleClearChat', () => {
   it('clears chat panel after confirming Start Again', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('confirm', () => true);
-    await renderMainView();
+    await renderOfficeHoursView();
     mockFetch.mockReturnValueOnce(makeExerciseResponse());
     injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'should be gone' }));
     expect(screen.getByText('should be gone')).toBeInTheDocument();
@@ -420,7 +420,7 @@ describe('MainView — handleClearChat', () => {
   it('does nothing when confirm returns false', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('confirm', () => false);
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'keep this' }));
     mockSend.mockClear();
     await user.click(screen.getByText('Start Again'));
@@ -430,7 +430,7 @@ describe('MainView — handleClearChat', () => {
   });
 });
 
-describe('MainView — Leave Session', () => {
+describe('OfficeHoursView — Leave Session', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -438,13 +438,13 @@ describe('MainView — Leave Session', () => {
   });
 
   it('renders the Leave Session button', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     expect(screen.getByRole('button', { name: /leave session/i })).toBeInTheDocument();
   });
 
   it("clicking Leave Session shows modal with Still in progress and I'm finished options", async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     await user.click(screen.getByRole('button', { name: /leave session/i }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /still in progress/i })).toBeInTheDocument();
@@ -456,7 +456,7 @@ describe('MainView — Leave Session', () => {
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
-    await renderMainView({ exercise: undefined });
+    await renderOfficeHoursView({ exercise: undefined });
     mockSend.mockClear();
     await user.click(screen.getByRole('button', { name: /leave session/i }));
     await user.click(screen.getByRole('button', { name: /still in progress/i }));
@@ -487,8 +487,8 @@ describe('MainView — Leave Session', () => {
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
-    const { MainView } = await import('./MainView');
-    render(<MainView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicIndex: 0, exercise }} />);
+    const { OfficeHoursView } = await import('./OfficeHoursView');
+    render(<OfficeHoursView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicIndex: 0, exercise }} />);
     await waitFor(() => screen.getByRole('textbox'));
     mockSend.mockClear();
     await user.click(screen.getByRole('button', { name: /leave session/i }));
@@ -507,7 +507,7 @@ describe('MainView — Leave Session', () => {
   });
 });
 
-describe('MainView — browser Back leaves in progress', () => {
+describe('OfficeHoursView — browser Back leaves in progress', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -515,7 +515,7 @@ describe('MainView — browser Back leaves in progress', () => {
   });
 
   it('sends end_session in_progress on popstate (no confirmation modal)', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     mockSend.mockClear();
     act(() => window.dispatchEvent(new PopStateEvent('popstate', { state: null })));
     expect(mockSend).toHaveBeenCalledWith(
@@ -530,7 +530,7 @@ describe('MainView — browser Back leaves in progress', () => {
   });
 });
 
-describe('MainView — Ask mentor (modal)', () => {
+describe('OfficeHoursView — Ask mentor (modal)', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -540,7 +540,7 @@ describe('MainView — Ask mentor (modal)', () => {
 
   it('opens the mentor modal and joins keyed by the parent conv_id', async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     await user.click(screen.getByText('Ask mentor'));
 
     expect(await screen.findByRole('dialog', { name: 'Mentor chat' })).toBeInTheDocument();
@@ -559,7 +559,7 @@ describe('MainView — Ask mentor (modal)', () => {
 
   it('office hours sends no live code (no editor buffer)', async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     await user.click(screen.getByText('Ask mentor'));
     await screen.findByRole('dialog', { name: 'Mentor chat' });
 
@@ -572,7 +572,7 @@ describe('MainView — Ask mentor (modal)', () => {
 
   it('closes the modal when the close button is clicked', async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     await user.click(screen.getByText('Ask mentor'));
     await screen.findByRole('dialog', { name: 'Mentor chat' });
 
@@ -583,7 +583,7 @@ describe('MainView — Ask mentor (modal)', () => {
   });
 });
 
-describe('MainView — no active exercise', () => {
+describe('OfficeHoursView — no active exercise', () => {
   beforeEach(() => {
     mockFetch.mockClear();
     vi.resetModules();
@@ -592,15 +592,15 @@ describe('MainView — no active exercise', () => {
   it('shows no-exercise state when API returns null', async () => {
     vi.resetModules();
     mockFetch.mockReturnValueOnce(makeExerciseResponse(null));
-    const { MainView } = await import('./MainView');
-    render(<MainView />);
+    const { OfficeHoursView } = await import('./OfficeHoursView');
+    render(<OfficeHoursView />);
     await waitFor(() =>
       expect(screen.getByText(/no active exercise/i)).toBeInTheDocument()
     );
   });
 });
 
-describe('MainView — exercise_reset modal', () => {
+describe('OfficeHoursView — exercise_reset modal', () => {
   beforeEach(() => {
     mockFetch.mockClear();
     mockSend.mockClear();
@@ -608,7 +608,7 @@ describe('MainView — exercise_reset modal', () => {
   });
 
   it('shows reset modal when exercise_reset WS message is received', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage({ type: 'exercise_reset', message: 'Exercise updated by manager.' });
     await waitFor(() =>
       expect(screen.getByRole('dialog')).toBeInTheDocument()
@@ -616,7 +616,7 @@ describe('MainView — exercise_reset modal', () => {
   });
 
   it('reset modal contains a Start New Session button', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage({ type: 'exercise_reset', message: 'Exercise updated.' });
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /start new session/i })).toBeInTheDocument()
@@ -625,7 +625,7 @@ describe('MainView — exercise_reset modal', () => {
 
   it('clicking Start New Session fetches fresh exercise and sends join with new conv_id', async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage({ type: 'exercise_reset', message: 'Exercise updated.' });
     // Mock the fresh exercise fetch
     mockFetch.mockReturnValueOnce(makeExerciseResponse({ ...MOCK_EXERCISE, updated_at: '2026-02-01T00:00:00Z' }));
@@ -640,7 +640,7 @@ describe('MainView — exercise_reset modal', () => {
   });
 });
 
-describe('MainView — allow_student_reset', () => {
+describe('OfficeHoursView — allow_student_reset', () => {
   beforeEach(() => {
     mockFetch.mockClear();
     mockSend.mockClear();
@@ -649,9 +649,9 @@ describe('MainView — allow_student_reset', () => {
 
   async function renderWithReset(allow_student_reset: boolean) {
     const exercise = { ...MOCK_EXERCISE, allow_student_reset };
-    const { MainView } = await import('./MainView');
+    const { OfficeHoursView } = await import('./OfficeHoursView');
     render(
-      <MainView
+      <OfficeHoursView
         routeState={{
           convId: 'office_hours-test-id',
           exerciseId: exercise.id,
@@ -690,7 +690,7 @@ describe('MainView — allow_student_reset', () => {
   });
 });
 
-describe('MainView — description modal', () => {
+describe('OfficeHoursView — description modal', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -698,9 +698,9 @@ describe('MainView — description modal', () => {
   });
 
   async function renderWithDescription(description: string | null) {
-    const { MainView } = await import('./MainView');
+    const { OfficeHoursView } = await import('./OfficeHoursView');
     const result = render(
-      <MainView routeState={{ convId: 'office_hours-route-id', exercise: { description } } as never} />
+      <OfficeHoursView routeState={{ convId: 'office_hours-route-id', exercise: { description } } as never} />
     );
     await waitFor(() => screen.getByRole('textbox'));
     return result;
@@ -733,7 +733,7 @@ describe('MainView — description modal', () => {
   });
 });
 
-describe('MainView — code history navigation', () => {
+describe('OfficeHoursView — code history navigation', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -741,7 +741,7 @@ describe('MainView — code history navigation', () => {
   });
 
   it('seeds code history from history_snapshot code_history', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage(
       makeHistorySnapshot('office_hours-test-id', [], [
         { language: 'python', content: 'print("v1")', ts: '2024-01-01T00:00:00Z' },
@@ -756,7 +756,7 @@ describe('MainView — code history navigation', () => {
   });
 
   it('advances history index on code_update', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage(makeCodeUpdate({ language: 'python', content: 'x = 1' }));
     // Single snapshot → no nav arrows, just "Current" label
     expect(screen.getByText('Current')).toBeInTheDocument();
@@ -767,7 +767,7 @@ describe('MainView — code history navigation', () => {
 
   it('back navigation updates the displayed snapshot label', async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage(
       makeHistorySnapshot('office_hours-test-id', [], [
         { language: 'python', content: 'print("v1")', ts: '2024-01-01T00:00:00Z' },
@@ -782,7 +782,7 @@ describe('MainView — code history navigation', () => {
   });
 });
 
-describe("MainView — I'm finished button", () => {
+describe("OfficeHoursView — I'm finished button", () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
@@ -791,7 +791,7 @@ describe("MainView — I'm finished button", () => {
 
   it("I'm finished button sends end_session message", async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     mockSend.mockClear();
     await user.click(screen.getByRole('button', { name: /leave session/i }));
     await user.click(screen.getByRole('button', { name: /I'm finished/i }));
@@ -809,7 +809,7 @@ describe("MainView — I'm finished button", () => {
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
-    await renderMainView({ exercise: undefined });
+    await renderOfficeHoursView({ exercise: undefined });
     await user.click(screen.getByRole('button', { name: /leave session/i }));
     await user.click(screen.getByRole('button', { name: /I'm finished/i }));
     window.removeEventListener('mira:navigate', listener);
@@ -832,8 +832,8 @@ describe("MainView — I'm finished button", () => {
     const events: CustomEvent[] = [];
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
-    const { MainView } = await import('./MainView');
-    render(<MainView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicIndex: 0, exercise }} />);
+    const { OfficeHoursView } = await import('./OfficeHoursView');
+    render(<OfficeHoursView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicIndex: 0, exercise }} />);
     await waitFor(() => screen.getByRole('textbox'));
     mockSend.mockClear();
     await user.click(screen.getByRole('button', { name: /leave session/i }));
@@ -845,14 +845,14 @@ describe("MainView — I'm finished button", () => {
   });
 });
 
-describe('MainView — streamed replies (chat_chunk / chat_done)', () => {
+describe('OfficeHoursView — streamed replies (chat_chunk / chat_done)', () => {
   beforeEach(() => {
     mockSend.mockClear();
     mockFetch.mockClear();
   });
 
   it('accumulates chunks into one growing Student bubble and finalizes on chat_done', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage({ type: 'chat_chunk', conv_id: 'office_hours-test-id', sender: 'Student', delta: 'I would ' });
     injectMessage({ type: 'chat_chunk', conv_id: 'office_hours-test-id', sender: 'Student', delta: 'use a loop' });
     expect(screen.getByText('I would use a loop')).toBeInTheDocument();
@@ -864,17 +864,17 @@ describe('MainView — streamed replies (chat_chunk / chat_done)', () => {
   });
 
   it('a reset chunk discards the pending bubble', async () => {
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage({ type: 'chat_chunk', conv_id: 'office_hours-test-id', sender: 'Student', delta: 'preamble text' });
     injectMessage({ type: 'chat_chunk', conv_id: 'office_hours-test-id', sender: 'Student', delta: '', reset: true });
     expect(screen.queryByText('preamble text')).not.toBeInTheDocument();
   });
 });
 
-describe('MainView — message click to code snapshot', () => {
+describe('OfficeHoursView — message click to code snapshot', () => {
   it('clicking a message jumps the code panel to the snapshot as of that message', async () => {
     const user = userEvent.setup();
-    await renderMainView();
+    await renderOfficeHoursView();
     injectMessage(
       makeHistorySnapshot(
         'office_hours-test-id',
@@ -895,7 +895,7 @@ describe('MainView — message click to code snapshot', () => {
   });
 });
 
-describe('MainView — phone layout', () => {
+describe('OfficeHoursView — phone layout', () => {
   const originalMatchMedia = window.matchMedia;
   beforeEach(() => {
     mockSend.mockClear();
@@ -913,7 +913,7 @@ describe('MainView — phone layout', () => {
   });
 
   it('renders a Chat|Code|Terminal toggle and shows the chat panel by default', async () => {
-    const { container } = await renderMainView();
+    const { container } = await renderOfficeHoursView();
     expect(screen.getByRole('button', { name: 'Chat' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Code' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Terminal' })).toBeInTheDocument();
@@ -923,7 +923,7 @@ describe('MainView — phone layout', () => {
 
   it('switches to the code panel when the Code toggle is tapped', async () => {
     const user = userEvent.setup();
-    const { container } = await renderMainView();
+    const { container } = await renderOfficeHoursView();
     await user.click(screen.getByRole('button', { name: 'Code' }));
     const leftCol = container.querySelector('.left-col')!;
     expect(leftCol.classList.contains('hidden')).toBe(false);
@@ -933,7 +933,7 @@ describe('MainView — phone layout', () => {
 
   it('switches to the terminal panel when the Terminal toggle is tapped', async () => {
     const user = userEvent.setup();
-    const { container } = await renderMainView();
+    const { container } = await renderOfficeHoursView();
     await user.click(screen.getByRole('button', { name: 'Terminal' }));
     expect(container.querySelector('.left-col')!.classList.contains('phone-terminal')).toBe(true);
     expect(container.querySelector('.chat-panel')!.classList.contains('hidden')).toBe(true);

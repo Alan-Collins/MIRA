@@ -35,7 +35,7 @@ type Props = {
   routeState?: RouteState;
 };
 
-export function MainView({ routeState }: Props) {
+export function OfficeHoursView({ routeState }: Props) {
   function handleLeave() {
     if (routeState?.exercise?.id != null) {
       navigate('persona-select', { exercise: routeState.exercise });

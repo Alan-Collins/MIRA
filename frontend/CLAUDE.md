@@ -6,7 +6,7 @@ See the root `CLAUDE.md` for the TDD workflow, commit conventions, and architect
 
 `frontend/src/`
 - `App.tsx` — Custom event-based router (`mira:navigate`); no React Router library
-- `views/` — `LoginView`, `UserHomeView`, `ManagerHomeView`, `MainView` (TA office hours), `PairCodingView`, `MentorStandaloneView`, `MentorView` (popup), `ExerciseConfigView`, `UserManagementView`, `SystemConfigView`, `ReportingView`, `SettingsView`, `ExerciseListView` (exercise selector with custom-exercise badge), `PersonaSelectView` (per-topic TA persona chooser), `ModeSelectView` (driver/navigator chooser)
+- `views/` — `LoginView`, `UserHomeView`, `ManagerHomeView`, `OfficeHoursView` (TA office hours), `PairCodingView`, `MentorStandaloneView`, `MentorView` (popup), `ExerciseConfigView`, `UserManagementView`, `SystemConfigView`, `ReportingView`, `SettingsView`, `ExerciseListView` (exercise selector with custom-exercise badge), `PersonaSelectView` (per-topic TA persona chooser), `ModeSelectView` (driver/navigator chooser)
 - `hooks/useWebSocket.ts` — WebSocket with 3 s auto-reconnect; token passed as URL query param
 - `hooks/useChatHistory.ts` — Chat message state; `seedFromHistory`, `appendUniqueSystem`
 - `lib/protocol.ts` — TypeScript discriminated unions mirroring `ws/protocol.py`

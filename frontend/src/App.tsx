@@ -4,7 +4,7 @@ import type { AppRoute } from './lib/navigate';
 import { LoginView } from './views/LoginView';
 import { UserHomeView } from './views/UserHomeView';
 import { ManagerHomeView } from './views/ManagerHomeView';
-import { MainView } from './views/MainView';
+import { OfficeHoursView } from './views/OfficeHoursView';
 import { MentorStandaloneView } from './views/MentorStandaloneView';
 import { ObjectivesView } from './views/ObjectivesView';
 import { ExerciseHistoryView } from './views/ExerciseHistoryView';
@@ -104,8 +104,8 @@ export default function App() {
       return <PersonaSelectView exercise={s.exercise} />;
     }
     case 'ta-office-hours': {
-      const s = routeState as Parameters<typeof MainView>[0]['routeState'];
-      return <MainView routeState={s} />;
+      const s = routeState as Parameters<typeof OfficeHoursView>[0]['routeState'];
+      return <OfficeHoursView routeState={s} />;
     }
     case 'pair-coding': {
       const s = routeState as Parameters<typeof PairCodingView>[0]['routeState'];

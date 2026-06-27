@@ -42,7 +42,7 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
 
   const codeEnabled = language === 'python' || language === 'bash';
   // On phones the code/terminal and chat panels can't sit side by side, so a
-  // segmented toggle switches which single panel is visible (matching MainView).
+  // segmented toggle switches which single panel is visible (matching OfficeHoursView).
   const isPhone = useIsPhone();
   const [activePanel, setActivePanel] = useState<'chat' | 'code' | 'terminal'>('chat');
   const [codeValue, setCodeValue] = useState('');
