@@ -273,6 +273,17 @@ def test_evidence_returns_transcript_and_code_without_ws_access(client: TestClie
     token = _manager_token(client)
     ids = _seed_evidence_fixture(client)
 
+    async def _seed_summary() -> None:
+        await client.app.state.profile_repo.save_session_summary(
+            conv_id="student-complete-1",
+            user_id=str(ids["alice_id"]),
+            persona_name="student",
+            session_id=f"{ids['alice_id']}_student_1",
+            summary_text="# Learning Evidence Debug Summary: alice",
+        )
+
+    asyncio.run(_seed_summary())
+
     resp = client.get(
         "/manager/analytics/evidence/student-complete-1",
         headers={"Authorization": f"Bearer {token}"},
@@ -283,8 +294,8 @@ def test_evidence_returns_transcript_and_code_without_ws_access(client: TestClie
     assert data["conv_id"] == "student-complete-1"
     assert data["user_id"] == "alice"
     assert data["session_kind"] == "student"
-    # No manager-insight summary; raw evidence path returns None.
-    assert data["summary_text"] is None
+    # The stored session summary is surfaced on the evidence payload.
+    assert data["summary_text"] == "# Learning Evidence Debug Summary: alice"
     assert data["highlight_candidates"] == []
     assert [message["role"] for message in data["transcript_messages"]] == ["user", "assistant"]
     assert data["transcript_messages"][1]["content"] == "You reached the expected output."

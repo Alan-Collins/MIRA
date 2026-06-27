@@ -138,3 +138,27 @@ async def test_get_latest_session_summary_for_exercise_returns_none_when_missing
     """Returns None when no summary exists for the exercise."""
     result = await repo.get_latest_session_summary_for_exercise(1, 999)
     assert result is None
+
+
+async def test_get_latest_session_summary_returns_most_recent(db, repo) -> None:
+    """Returns the most recently-inserted summary for the conversation."""
+    await db.execute(
+        "INSERT INTO sessions (conv_id, kind, user_id, created_at)"
+        " VALUES ('sess-a', 'student', 1, '2024-01-01')"
+    )
+    await db.execute(
+        "INSERT INTO session_summaries (conv_id, user_id, persona_name, session_id, summary_text, created_at)"
+        " VALUES ('sess-a', 1, 'TA', 'sid-1', 'First summary', '2024-01-02')"
+    )
+    await db.execute(
+        "INSERT INTO session_summaries (conv_id, user_id, persona_name, session_id, summary_text, created_at)"
+        " VALUES ('sess-a', 1, 'TA', 'sid-2', 'Second summary', '2024-01-03')"
+    )
+    await db.commit()
+
+    assert await repo.get_latest_session_summary("sess-a") == "Second summary"
+
+
+async def test_get_latest_session_summary_returns_none_when_missing(db, repo) -> None:
+    """Returns None when the conversation has no summary."""
+    assert await repo.get_latest_session_summary("nope") is None

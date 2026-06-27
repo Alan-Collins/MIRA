@@ -164,6 +164,16 @@ class ProfileRepository:
             for row in rows
         ]
 
+    async def get_latest_session_summary(self, conv_id: str) -> str | None:
+        """Return the most recent session summary for a conversation, or None."""
+        async with self._conn.execute(
+            "SELECT summary_text FROM session_summaries"
+            " WHERE conv_id = ? ORDER BY id DESC LIMIT 1",
+            (conv_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row is not None else None
+
     async def get_latest_session_summary_for_exercise(
         self, user_id: str, exercise_id: int
     ) -> str | None:

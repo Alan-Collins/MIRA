@@ -3743,3 +3743,23 @@ mastered + one linked misconception → resolution should flip to mastered) are 
 `test_assessor_tool.py` (per-criterion flip + partial-sweep-not-pass), `test_course_routes.py`
 (zero-criteria approval now 422). `cd backend && uv run pytest` → 1424 passed, 27 skipped.
 Prompt edits require a backend restart to take effect.
+
+## ✅ Fix: Session Summary tab empty for all kinds (evidence endpoint)
+
+**Problem.** The Exercise History "Session Summary" tab was empty. Root cause: the evidence
+endpoint (`manager/analytics_service.py::_get_raw_evidence`, used by both the manager and the
+student `/me/conversations/{id}/evidence` routes) hardcoded `"summary_text": None`. The previous
+manager session-insight LLM pipeline that once populated `summary_text` was removed (analytics is
+now derived deterministically), and the field was never re-wired — so on current HEAD no session
+kind showed a summary. (On older commit `2f387f8` pair coding still showed one because an insight
+row existed for it; TA office-hours/test-out had no insight and fell through to None.)
+
+**Fix.** `summary_text` now sourced from the `session_summaries` table — the summarizer's
+deterministic Markdown debug summary, written for every summarized kind (student/pair/broken_code/
+mentor/testout). New `ProfileRepository.get_latest_session_summary(conv_id)`; wired into
+`_get_raw_evidence`. Test-out + TA office-hours already wrote summaries to the table; they now
+surface in the tab.
+
+**Tests.** `test_profile_repository.py` (+2: latest-by-conv, none-when-missing);
+`test_manager_analytics_routes.py::test_evidence_returns_transcript_and_code_without_ws_access`
+updated to seed and assert the stored summary. `uv run pytest` → 1487 passed.

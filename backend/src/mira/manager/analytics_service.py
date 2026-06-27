@@ -715,7 +715,7 @@ class ManagerAnalyticsService:
             ],
             "highlight_candidates": [],
             "evidence_events": [self._learning_event_payload(event) for event in evidence_events],
-            "summary_text": None,
+            "summary_text": await self._profile_repo.get_latest_session_summary(conv_id),
             "links": {
                 "transcript": _evidence_link(session.conv_id, user_id, "transcript"),
                 "summary": _evidence_link(session.conv_id, user_id, "summary"),
