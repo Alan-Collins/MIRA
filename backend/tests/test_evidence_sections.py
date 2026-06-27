@@ -15,7 +15,7 @@ from mira.summarization.summarizer import (
     _evidence_sections,
 )
 
-_PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+_PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 def test_key_set_matches_prompt_declared_sections() -> None:

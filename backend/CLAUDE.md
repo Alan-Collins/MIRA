@@ -13,7 +13,7 @@ See the root `CLAUDE.md` for the TDD workflow, commit conventions, and architect
 - `orchestration/chat_service.py` — Core turn cycle: join/ownership, history fetch, persist, code run/emit, auto-greetings, auto-title, and the summarization pipeline trigger. `_dispatch_llm` resolves a `PersonaHandler` and delegates the turn; it no longer contains per-persona branches.
 - `orchestration/handlers/` — one `PersonaHandler` per kind (`student`, `pair`, `broken_code`, `mentor` popup/standalone, `testout`); each owns its system prompt, tools, LLM call, and reply handling, reaching shared ChatService helpers via `DispatchContext.svc`
 - `orchestration/tools/` — per-domain tool-schema constants + executor classes (`mentor.py`, `manager.py`, `pair.py`); `orchestration/streaming.py` — `ReplyStream`/`JsonReplyStream`; `orchestration/prompt_context.py` — shared system-prompt helpers
-- `personas/` — `student`, `pair_coder`, `mentor`, `mentor_standalone`; `registry.py` maps conv_id prefix → persona kind; `prompt_loader.py` loads and renders `docs/prompts/*.md` templates
+- `personas/` — `student`, `pair_coder`, `mentor`, `mentor_standalone`; `registry.py` maps conv_id prefix → persona kind; `prompt_loader.py` loads and renders `backend/prompts/**/*.md` templates (resolved by flat stem; see `backend/prompts/CLAUDE.md`)
 - `exercise/` — Exercise CRUD routes; `GET /exercises/active-list?kind=` (student-facing, includes user-scoped exercises); `GET /exercises/custom-report` (manager); `Exercise` dataclass with `kind`, `mode`, `competence`, `starter_code`, `allow_student_reset`, `topics` (multi-topic text, `\n---\n` separated), `persona_names` (auto-derived from topics), `created_by_user_id`, `target_user_id`
 - `conversations/` — `GET /conversations` (list by kind), `PATCH /conversations/{conv_id}` (title rename)
 - `manager/` — `config_routes.py` (system config key-value store), `stats_routes.py` (usage summary + per-user detail), `user_routes.py` (role + preferred_name updates), `analytics_routes.py` + `analytics_service.py` (manager analytics surface, computed deterministically from learning-evidence/state tables — no manager-only LLM pass)
@@ -33,7 +33,7 @@ through `app.state` in the lifespan function and inject via a FastAPI dependency
 Touch points (the per-persona turn flow now lives in its own handler class, not a
 branch in `chat_service.py`):
 1. Add the prefix pattern in `personas/registry.py` → `kind_for_conv_id()`
-2. Create a prompt file in `docs/prompts/` (see `docs/prompts/CLAUDE.md`)
+2. Create a prompt file under `backend/prompts/` (see `backend/prompts/CLAUDE.md`)
 3. Add a `Persona` builder (`personas/<kind>.py`) and register it (kind → Persona)
    in `build_default_registry()`
 4. Add a `PersonaHandler` subclass in `orchestration/handlers/<kind>.py` that owns
@@ -47,7 +47,7 @@ branch in `chat_service.py`):
 Task-specific prompt guidance that only applies in some sessions should be a
 `<!--section:KEY-->` block in the prompt file (not always-on prose), with the `KEY` derived at the
 render site from session-stable signals and passed via `loader.render(..., sections=...)`. See
-`docs/prompts/CLAUDE.md` → "Conditional content".
+`backend/prompts/CLAUDE.md` → "Conditional content".
 
 `conv_id` prefix convention (from `registry.py` `kind_for_conv_id()`):
 - `office_hours*` → student persona
@@ -103,5 +103,5 @@ Docs: https://platform.claude.com/docs/en/build-with-claude/structured-outputs
 
 ## Key Conventions
 
-- AI persona configs go in dedicated prompt files (`docs/prompts/`), not inline in code
+- AI persona configs go in dedicated prompt files (`backend/prompts/`), not inline in code
 - Code execution uses Docker (`execution/docker_runner.py`) with a pre-warmed container pool

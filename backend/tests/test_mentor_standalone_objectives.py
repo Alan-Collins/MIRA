@@ -19,7 +19,7 @@ from mira.storage.profile_repository import ProfileRepository
 from mira.storage.sqlite import SCHEMA_PATH
 from mira.summarization.summarizer import Summarizer
 
-PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 @pytest.fixture

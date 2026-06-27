@@ -89,7 +89,7 @@ def test_render_without_focus_leaves_markers_untouched(tmp_path: Path) -> None:
 
 
 def test_pair_persona_prompts_inject_only_configured_focus() -> None:
-    loader = PromptLoader(Path(__file__).resolve().parents[2] / "docs" / "prompts")
+    loader = PromptLoader(Path(__file__).resolve().parents[1] / "prompts")
     for template in ("pair_coder_driver_persona", "pair_coder_nav_persona"):
         rendered = loader.render(
             template,
@@ -167,7 +167,7 @@ def test_declared_sections_lists_section_keys(tmp_path: Path) -> None:
     assert loader.declared_sections("s") == {"alpha", "beta"}
 
 
-_PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+_PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 def test_pair_and_broken_prompts_declare_only_hidden_tests_section() -> None:
@@ -213,7 +213,7 @@ def test_hidden_tests_section_kept_when_selected() -> None:
 
 def test_existing_student_and_mentor_prompts_load() -> None:
     # Smoke-test against the real files shipped with the repo.
-    loader = PromptLoader(Path(__file__).resolve().parents[2] / "docs" / "prompts")
+    loader = PromptLoader(Path(__file__).resolve().parents[1] / "prompts")
     rendered = loader.render("student_persona", topics="* a\n* b")
     assert "* a" in rendered and "{topics}" not in rendered
     rendered = loader.render(

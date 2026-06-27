@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     port: int = Field(default=8765, alias="MIRA_PORT")
     log_level: str = Field(default="INFO", alias="MIRA_LOG_LEVEL")
     log_file: str | None = Field(default=None, alias="MIRA_LOG_FILE")
-    prompts_dir: Path = Field(default=Path("../docs/prompts"), alias="MIRA_PROMPTS_DIR")
+    prompts_dir: Path = Field(default=Path("prompts"), alias="MIRA_PROMPTS_DIR")
     summarisation_sweep_interval_seconds: float = Field(
         default=30.0, alias="MIRA_SUMMARISATION_SWEEP_INTERVAL_SECONDS"
     )

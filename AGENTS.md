@@ -8,7 +8,7 @@ area:
 
 - `backend/AGENTS.md`
 - `frontend/AGENTS.md`
-- `docs/prompts/AGENTS.md`
+- `backend/prompts/AGENTS.md`
 
 If a task spans multiple areas, read each relevant local guide before making changes.
 
@@ -51,7 +51,7 @@ WebSocket message shapes are defined in `backend/src/mira/ws/protocol.py` and mi
 - `backend/src/mira/ws/protocol.py` is the backend source of truth for WebSocket payloads.
 - `frontend/src/lib/protocol.ts` mirrors backend protocol types for the client.
 - `frontend/src/App.tsx` is the top-level frontend router entrypoint.
-- `docs/prompts/` contains persona and pipeline prompt templates used by the backend.
+- `backend/prompts/` contains persona and pipeline prompt templates used by the backend.
 
 ## Running The App
 

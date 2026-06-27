@@ -150,7 +150,7 @@ def _pair_exercise(**overrides: Any) -> Exercise:
 def _make_service(
     llm: Any, exercise: Exercise | None = None, *, evidence_repo: Any | None = None
 ) -> tuple[ChatService, FakeRepo, FakeWS]:
-    prompts_dir = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+    prompts_dir = Path(__file__).resolve().parents[1] / "prompts"
     repo = FakeRepo()
     conn_manager = ConnectionManager()
     service = ChatService(

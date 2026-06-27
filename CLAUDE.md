@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with this repository.
 For subsystem-specific conventions, see `backend/CLAUDE.md`, `frontend/CLAUDE.md`, and
-`docs/prompts/CLAUDE.md`. When working across both sides of the stack in a single task, read
+`backend/prompts/CLAUDE.md`. When working across both sides of the stack in a single task, read
 both relevant files before starting.
 
 ## Working Protocol

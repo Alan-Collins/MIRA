@@ -92,7 +92,7 @@ async def test_active_assignment_prefers_dated_over_undated() -> None:
         async def list_assignments(self, course_run_id):
             return [undated, dated]
 
-    prompts_dir = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+    prompts_dir = Path(__file__).resolve().parents[1] / "prompts"
     service = ChatService(
         repo=AsyncMock(),
         llm=AsyncMock(),

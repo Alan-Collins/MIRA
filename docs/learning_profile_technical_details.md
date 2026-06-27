@@ -363,7 +363,7 @@ ever carries `new`, `improving`, or `stable` — never `declining`/`regression`.
 ## Label definitions — what observation yields each status
 
 These are the rules the **summarizer LLM** applies when scoring a criterion. Source:
-`docs/prompts/extract_learning_evidence.md`. The "evidence floor" depends on the leading
+`backend/prompts/pipeline_workers/extract_learning_evidence.md`. The "evidence floor" depends on the leading
 **verb** of the criterion `label`, which fixes what kind of HUMAN USER demonstration counts.
 
 | Status | What the student showed |

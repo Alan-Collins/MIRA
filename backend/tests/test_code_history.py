@@ -116,7 +116,7 @@ class FakeWS:
 
 
 def _make_service(exercise: Exercise | None = None) -> tuple[ChatService, FakeRepo]:
-    prompts_dir = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+    prompts_dir = Path(__file__).resolve().parents[1] / "prompts"
     repo = FakeRepo()
     llm = AsyncMock()
     llm.complete = AsyncMock(return_value="{}")

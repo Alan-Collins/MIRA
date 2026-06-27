@@ -7,7 +7,7 @@ from pathlib import Path
 
 from mira.personas.prompt_loader import PromptLoader
 
-PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 def test_assessor_prompt_renders_without_name_block() -> None:

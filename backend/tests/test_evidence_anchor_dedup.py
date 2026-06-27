@@ -15,7 +15,7 @@ from mira.storage.sqlite import SqliteRepository
 from mira.summarization.summarizer import LEARNING_EVIDENCE_PIPELINE_NAME, Summarizer
 from .conftest import seed_users
 
-PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 @pytest.fixture

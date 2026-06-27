@@ -172,7 +172,7 @@ class FakeWS:
 
 
 def _make_service(exercise: Exercise | None, llm_reply: str = "{}") -> tuple[ChatService, FakeWS, FakeRunner]:
-    prompts_dir = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+    prompts_dir = Path(__file__).resolve().parents[1] / "prompts"
     repo = FakeRepo()
     runner = FakeRunner()
     conn_manager = ConnectionManager()
@@ -199,7 +199,7 @@ def _make_tool_service(
     runner_result: RunResult | None = None,
     llm: ToolCallingLLM | None = None,
 ) -> tuple[ChatService, FakeWS, FakeRunner, FakeEvidenceRepo, ToolCallingLLM]:
-    prompts_dir = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+    prompts_dir = Path(__file__).resolve().parents[1] / "prompts"
     repo = FakeRepo()
     runner = FakeRunner(runner_result)
     conn_manager = ConnectionManager()

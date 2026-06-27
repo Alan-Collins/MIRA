@@ -100,7 +100,7 @@ class FakeConnManager:
         self.sent.append((conv_id, payload))
 
 
-PROMPTS_DIR = __import__("pathlib").Path(__file__).resolve().parents[2] / "docs" / "prompts"
+PROMPTS_DIR = __import__("pathlib").Path(__file__).resolve().parents[1] / "prompts"
 
 
 def _make_service(repo, llm_mock, conn_manager=None):

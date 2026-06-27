@@ -17,7 +17,7 @@ from mira.storage.base import Message, Session
 from mira.ws.connection_manager import ConnectionManager
 from mira.ws.handler import WSHandler
 
-PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 # ---------------------------------------------------------------------------

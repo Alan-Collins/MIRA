@@ -21,7 +21,7 @@ from mira.personas.prompt_loader import PromptLoader
 from mira.storage.exercise_repository import Exercise
 from mira.ws.protocol import ExerciseCreated
 
-PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 _TA_TOPICS = [
     {

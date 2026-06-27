@@ -1337,7 +1337,7 @@ class ChatService:
             personality = await self._config_repo.get("mentor_personality")
         if personality not in MENTOR_PERSONALITIES:
             personality = DEFAULT_MENTOR_PERSONALITY
-        personalities_dir = self._prompts.prompts_dir / "personalities"
+        personalities_dir = self._prompts.prompts_dir / "mentor" / "personalities"
         path = personalities_dir / f"{personality}.md"
         try:
             return path.read_text(encoding="utf-8")

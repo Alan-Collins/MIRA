@@ -5,6 +5,22 @@
 - AI persona configs live here as dedicated `.md` files — never inline persona instructions in Python code.
 - `PromptLoader` caches each file at first access. **Prompt template changes require a backend restart** — `--reload` only watches `.py` files, so edits here are not picked up by a running server.
 
+### Directory layout
+
+Templates are grouped into subdirectories by role:
+
+- `exercise_personas/` — interactive personas a student talks to in a session
+  (`student`, `pair_coder` driver/nav, `broken_code`, `assessor`).
+- `mentor/` — the mentor personas and authoring guide, plus `mentor/personalities/` (the
+  selectable mentor voices: `warm`, `formal`, `socratic`, `mentor`).
+- `pipeline_workers/` — single-shot background LLM calls (evidence/objective extraction, material
+  indexing, manager-prompt screening, exercise drafting).
+
+`PromptLoader.load(name)` takes the **flat stem** (e.g. `student_persona`) and resolves it to its
+file by searching the tree recursively, so call sites never spell out the subdirectory. Stems must
+therefore be unique across the whole directory. The `mentor/personalities/<key>.md` files are read
+directly by path (`chat_service.py`), not via the loader.
+
 ### Conditional content
 
 The app already knows which task it is about to run before it loads a prompt, so task-specific
@@ -27,14 +43,19 @@ which would defeat conversation-persona caching.
 
 ## Live templates
 
-Conversation personas:
+Conversation personas (`exercise_personas/`, plus `mentor/`):
 - `student_persona.md` — TA office-hours roleplay (AI plays the confused student).
 - `pair_coder_driver_persona.md` / `pair_coder_nav_persona.md` — pair-programming personas.
-- `mentor_persona.md` — in-session popup mentor.
-- `mentor_standalone_persona.md` — dedicated mentor chat with tool access.
+- `broken_code_persona.md` — buggy-starter-code coach (diagnose before fixing).
+- `assessor_persona.md` — test-out assessor persona.
+- `mentor/mentor_persona.md` — in-session popup mentor.
+- `mentor/mentor_standalone_persona.md` — dedicated mentor chat with tool access.
+- `mentor/mentor_exercise_authoring_guide.md` — guidance injected when the mentor drafts exercises.
 
-Pipeline workers (structured output, no caching):
+Pipeline workers (`pipeline_workers/`; structured output, no caching):
 - `extract_learning_evidence.md` — turns a session transcript into per-objective evidence rows.
+- `extract_testout_evidence.md` — evidence extraction for test-out sessions.
 - `extract_course_objectives.md` — proposes candidate course objectives from materials.
 - `index_course_materials.md` — produces per-objective material summaries.
 - `screen_manager_prompt.md` — pre-save safety screen for manager-authored exercise prompts.
+- `draft_exercise.md` — drafts a new exercise from a manager brief.

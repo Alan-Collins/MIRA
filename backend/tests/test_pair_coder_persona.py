@@ -85,7 +85,7 @@ def test_response_output_config_code_has_language_enum():
 
 
 def _prompts_dir() -> Path:
-    return Path(__file__).resolve().parents[2] / "docs" / "prompts"
+    return Path(__file__).resolve().parents[1] / "prompts" / "exercise_personas"
 
 
 def test_driver_prompt_template_exists():

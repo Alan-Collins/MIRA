@@ -18,7 +18,7 @@ from mira.storage.exercise_repository import ExerciseRepository
 from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 from mira.summarization.summarizer import Summarizer
 
-PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 # ---------------------------------------------------------------------------

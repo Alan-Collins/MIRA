@@ -2,11 +2,11 @@
 
 from pathlib import Path
 
-PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 def _read_prompt() -> str:
-    return (PROMPTS_DIR / "extract_learning_evidence.md").read_text(encoding="utf-8")
+    return next(PROMPTS_DIR.glob("**/extract_learning_evidence.md")).read_text(encoding="utf-8")
 
 
 def test_prompt_includes_primary_objectives_label() -> None:

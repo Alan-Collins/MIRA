@@ -12,7 +12,7 @@ def _now_iso() -> str:
 
 
 # Valid AI-mentor personality keys; each maps to a prompt file under
-# docs/prompts/personalities/<key>.md. Used both as the course-wide default
+# prompts/mentor/personalities/<key>.md. Used both as the course-wide default
 # (mentor_personality config key) and the per-student override.
 MENTOR_PERSONALITIES: frozenset[str] = frozenset(
     {"warm", "formal", "socratic", "mentor"}

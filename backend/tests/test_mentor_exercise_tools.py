@@ -17,7 +17,7 @@ from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.sqlite import SqliteRepository
 from mira.ws.connection_manager import ConnectionManager
 
-PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 # ---------------------------------------------------------------------------

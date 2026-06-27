@@ -7,7 +7,7 @@ of the parent objective, and empty labels.
 
 The controlled verb vocabulary and the rationale for each rule are documented for
 managers in ``docs/authoring-learning-objectives.md`` and enforced at draft/score time
-by ``docs/prompts/extract_course_objectives.md`` and ``extract_learning_evidence.md``.
+by ``prompts/pipeline_workers/extract_course_objectives.md`` and ``extract_learning_evidence.md``.
 This module is the deterministic counterpart surfaced in the objective-candidate API so
 managers see the same nudges while reviewing.
 """

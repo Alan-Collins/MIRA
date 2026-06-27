@@ -1,5 +1,27 @@
 # Progress
 
+## Relocate backend prompts out of `docs/` into grouped `backend/prompts/` ✅
+
+Cleanup (2026-06-27): `docs/` had become a dumping ground for both AI prompt templates loaded by
+the backend and actual human documentation. Split the two concerns.
+
+- **Prompts moved** `docs/prompts/` → `backend/prompts/`, grouped into `exercise_personas/`
+  (`student`, `pair_coder` driver/nav, `broken_code`, `assessor`), `mentor/` (`mentor_persona`,
+  `mentor_standalone_persona`, `mentor_exercise_authoring_guide`, + `personalities/` voices), and
+  `pipeline_workers/` (`extract_*`, `index_course_materials`, `screen_manager_prompt`,
+  `draft_exercise`). The dir's `CLAUDE.md`/`AGENTS.md` moved with it.
+- **Loader resolves by flat stem.** `PromptLoader.load("student_persona")` now finds the file via
+  recursive `**/<stem>.md` glob (cached), so no call site spells out a subdirectory; stems must be
+  unique tree-wide (raises on missing/ambiguous). `chat_service` reads `mentor/personalities/<key>.md`
+  by direct path.
+- **Docs flattened.** `docs/documentation/*.md` lifted up into `docs/`, leaving `docs/` as pure
+  human documentation (plan, style-guide, data-retention, learning-profile, authoring guide).
+- **Refactored references:** `config.py` default (`prompts`) + `.env`/`.env.example`
+  (`MIRA_PROMPTS_DIR=prompts`), `chat_service` personalities path, ~20 test `PROMPTS_DIR`
+  constants (`parents[1]/"prompts"`) + direct-read helpers (now glob), and docstrings/guidance in
+  `criterion_lint.py`, `config_repository.py`, `prompt_loader.py`, root/backend `CLAUDE.md` +
+  `AGENTS.md`. Backend `1492 passed`.
+
 ## Surface persona tool calls as in-chat system notices ✅
 
 Transparency feature (2026-06-27): MIRA is open about how it works, but persona tool calls were

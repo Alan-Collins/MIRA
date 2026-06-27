@@ -6,7 +6,7 @@ from pathlib import Path
 
 from mira.personas.prompt_loader import PromptLoader
 
-PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 # A trivial substitution context covering all placeholders in both templates.
 _PERSONALITY = "Be patient and clear."
@@ -60,7 +60,7 @@ def test_mentor_standalone_persona_describes_broken_code_kind() -> None:
     # authoring contract moved to the on-demand authoring guide (Issue 4).
     rendered = _render_standalone()
     assert "broken_code" in rendered
-    guide = (PROMPTS_DIR / "mentor_exercise_authoring_guide.md").read_text(encoding="utf-8")
+    guide = next(PROMPTS_DIR.glob("**/mentor_exercise_authoring_guide.md")).read_text(encoding="utf-8")
     assert "exactly one" in guide
     assert "answer key" in guide
     assert "diagnosis" in guide
@@ -70,7 +70,7 @@ def test_mentor_standalone_persona_describes_inject_a_bug_variant() -> None:
     # Summary mentions the inject-a-bug variant; the step-by-step flow is in the guide.
     rendered = _render_standalone()
     assert "inject" in rendered.lower()
-    guide = (PROMPTS_DIR / "mentor_exercise_authoring_guide.md").read_text(encoding="utf-8")
+    guide = next(PROMPTS_DIR.glob("**/mentor_exercise_authoring_guide.md")).read_text(encoding="utf-8")
     assert "get_exercise_code" in guide
     assert "inject" in guide.lower()
 

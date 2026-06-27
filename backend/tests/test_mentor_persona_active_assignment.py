@@ -2,11 +2,11 @@
 
 from pathlib import Path
 
-PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 def _read_prompt(name: str) -> str:
-    return (PROMPTS_DIR / f"{name}.md").read_text(encoding="utf-8")
+    return next(PROMPTS_DIR.glob(f"**/{name}.md")).read_text(encoding="utf-8")
 
 
 def test_mentor_persona_describes_pre_due_behavior() -> None:

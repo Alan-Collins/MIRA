@@ -15,7 +15,7 @@ from mira.personas.registry import build_default_registry
 from mira.storage.base import Message, Session
 from mira.ws.connection_manager import ConnectionManager
 
-PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 # ---------------------------------------------------------------------------

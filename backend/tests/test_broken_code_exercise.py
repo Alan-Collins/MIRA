@@ -23,7 +23,7 @@ from mira.storage.base import Message, Session
 from mira.storage.exercise_repository import Exercise
 from mira.ws.connection_manager import ConnectionManager
 
-PROMPTS_DIR = Path(__file__).resolve().parents[2] / "docs" / "prompts"
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 def _broken_exercise(**overrides) -> Exercise:
@@ -60,7 +60,7 @@ def test_registry_resolves_broken_code_persona():
 
 
 def test_broken_code_prompt_template_exists_and_covers_protocol():
-    text = (PROMPTS_DIR / "broken_code_persona.md").read_text(encoding="utf-8")
+    text = next(PROMPTS_DIR.glob("**/broken_code_persona.md")).read_text(encoding="utf-8")
     assert "[DIAGNOSIS]" in text
     for placeholder in ("{exercise_description}", "{starter_code}", "{manager_prompt}", "{language}"):
         assert placeholder in text, f"missing placeholder {placeholder}"

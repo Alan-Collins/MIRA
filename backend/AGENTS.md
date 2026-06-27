@@ -10,14 +10,14 @@ workflow. This file covers backend-specific orientation and change patterns.
 - `backend/src/mira/orchestration/chat_service.py` is the core turn cycle for live conversation
   flows.
 - `backend/src/mira/personas/registry.py` maps `conv_id` prefixes to persona kinds.
-- `backend/src/mira/personas/prompt_loader.py` loads prompt templates from `docs/prompts/`.
+- `backend/src/mira/personas/prompt_loader.py` loads prompt templates from `backend/prompts/`.
 - `backend/src/mira/ws/protocol.py` is the backend source of truth for WebSocket message shapes.
 - `backend/src/mira/llm/anthropic_client.py` contains the Anthropic wrapper, cache handling,
   structured-output support, and usage enforcement.
 
 ## Key Conventions
 
-- Keep persona and pipeline prompts in `docs/prompts/`, not inline in Python code.
+- Keep persona and pipeline prompts in `backend/prompts/`, not inline in Python code.
 - When frontend and backend both depend on a WebSocket payload shape, update
   `backend/src/mira/ws/protocol.py` first and then mirror the change in
   `frontend/src/lib/protocol.ts`.
@@ -46,7 +46,7 @@ workflow. This file covers backend-specific orientation and change patterns.
 ### Adding A Conversation Persona
 
 - Add the `conv_id` prefix mapping in `backend/src/mira/personas/registry.py`.
-- Create the corresponding prompt template in `docs/prompts/`.
+- Create the corresponding prompt template in `backend/prompts/` (see `backend/prompts/CLAUDE.md`).
 - Add the handling branch in `backend/src/mira/orchestration/chat_service.py`.
 - Confirm any protocol or frontend surface changes are mirrored where needed.
 

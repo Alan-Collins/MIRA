@@ -1,9 +1,15 @@
-"""Loads and caches ``docs/prompts/*.md`` templates with named placeholders.
+"""Loads and caches ``backend/prompts/**/*.md`` templates with named placeholders.
 
 Templates use ``{name}`` placeholders. Only identifiers matching the regex
 ``[A-Za-z_][A-Za-z0-9_]*`` are substituted; any other brace usage is left
 untouched, so prompt bodies can safely contain code-like snippets without
 needing to double up braces.
+
+Prompts are organised into subdirectories (``exercise_personas/``, ``mentor/``,
+``pipeline_workers/``), but call sites still reference a template by its flat
+stem (e.g. ``student_persona``); :meth:`PromptLoader.load` resolves the stem to
+its file by searching the tree recursively. Stems are therefore required to be
+unique across the whole prompts directory.
 """
 
 from __future__ import annotations
@@ -56,14 +62,36 @@ class PromptLoader:
     def __init__(self, prompts_dir: str | Path) -> None:
         self._dir = Path(prompts_dir)
         self._cache: dict[str, str] = {}
+        self._paths: dict[str, Path] = {}
 
     @property
     def prompts_dir(self) -> Path:
         return self._dir
 
+    def _resolve(self, name: str) -> Path:
+        """Find ``{name}.md`` anywhere under the prompts directory.
+
+        Templates live in grouped subdirectories but are referenced by their
+        flat stem, so resolve by recursive search. Stems must be unique across
+        the tree; an ambiguous or missing stem is a configuration error.
+        """
+        if name not in self._paths:
+            matches = sorted(self._dir.glob(f"**/{name}.md"))
+            if not matches:
+                raise FileNotFoundError(
+                    f"prompt template {name!r} not found under {self._dir}"
+                )
+            if len(matches) > 1:
+                joined = ", ".join(str(p) for p in matches)
+                raise ValueError(
+                    f"ambiguous prompt template {name!r}; matches: {joined}"
+                )
+            self._paths[name] = matches[0]
+        return self._paths[name]
+
     def load(self, name: str) -> str:
         if name not in self._cache:
-            self._cache[name] = (self._dir / f"{name}.md").read_text(encoding="utf-8")
+            self._cache[name] = self._resolve(name).read_text(encoding="utf-8")
         return self._cache[name]
 
     def declared_sections(self, name: str) -> set[str]:
