@@ -1,5 +1,38 @@
 # Progress
 
+## Learning-profile docs accuracy + require ≥1 mastery criterion to publish ✅
+
+Doc review (2026-06-27) of `docs/documentation/the-learning-profile.md` (high-level) vs.
+`learning_profile_technical_details.md` (technical) + the implementation.
+
+- **Doc fix:** the high-level doc's §5 listed a stale `trend` vocabulary
+  (`worsening`/`insufficient-evidence`) that matched neither the code (`_progress_trend` in
+  `learning/state_service.py`) nor the technical doc. Corrected to
+  `new / improving / stable / declining / regression / unknown` with the regression-vs-declining
+  distinction. No other contradictions found; the two docs agree on the roll-up, misconception
+  override, assisted cap, stickiness, and completion-vs-mastery.
+- **Confirmed:** objectives *can* be created with zero mastery criteria (`ObjectiveRequest.criteria`
+  optional; `create_objective` route only writes criteria when supplied). A criterion-less objective
+  falls back to **holistic** LLM scoring (`_rollup_status` → `derive_objective` when
+  `not criteria`), conflating the objective's narrative scope with the assessable signal its
+  criteria are meant to carry.
+- **Gate added (publish-time, per user decision — not creation-time, to preserve the
+  create-then-author flow):** `ObjectiveCoverage` gained `criterion_count` + `has_criteria`;
+  `needs_attention` now also fires for an approved, non-excluded objective with no criterion.
+  `objective_coverage` bulk-counts criteria (`_criterion_counts`). The coverage endpoint exposes
+  `has_criteria` and the publish 409 carries per-objective `needs_exercise`/`needs_criteria`
+  (`error` renamed `objectives_not_ready`). Frontend coverage view shows the specific reason
+  ("add an exercise" / "add a mastery criterion").
+- **Docs:** added the publish requirement to `authoring-learning-objectives.md` ("at least one
+  criterion … objective is scope, criteria are assessable signal").
+- **Tests:** backend `1458 passed, 27 skipped`; frontend `966 passed`, `tsc` clean. New: repo
+  criterion-count/coverage tests, route publish-blocked-on-missing-criteria + excluded-exempt
+  tests, CourseConfigView reason-text test.
+- **Surfaced, untouched:** `docs/documentation/learning_profile.md` shows as a working-tree
+  deletion not made in this session — it is a byte-for-byte duplicate of
+  `learning_profile_technical_details.md` (both added in `b5a1e2c`) and nothing references it.
+  Left unstaged for the user to confirm.
+
 ## Remove `exercise.objective_success_criteria_json` — the deprecated per-exercise free-text criteria ✅
 
 Post-UAT cleanup (2026-06-26). Removed the deprecated `{objective_slug: [free-text criterion]}`
