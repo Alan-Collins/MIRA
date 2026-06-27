@@ -183,28 +183,19 @@ class ObjectiveCoverage:
 
     objective: CourseObjective
     targeting_exercises: list["Exercise"]
-    criterion_count: int = 0
 
     @property
     def covered(self) -> bool:
         return bool(self.targeting_exercises)
 
     @property
-    def has_criteria(self) -> bool:
-        """Whether the objective defines at least one mastery criterion (its rubric)."""
-        return self.criterion_count > 0
-
-    @property
     def needs_attention(self) -> bool:
-        """Approved objective not yet ready to publish: missing a targeting exercise or
-        a mastery criterion, and not deliberately excluded from practice.
+        """Approved objective with no targeting exercise and not deliberately excluded.
 
-        Requiring at least one criterion keeps an objective (the narrative scope a
-        student sees) distinct from its criteria (the assessable signal); an objective
-        with no criterion is narrative only and cannot be graded."""
-        if self.objective.practice_excluded:
-            return False
-        return not self.covered or not self.has_criteria
+        Criterion existence is enforced at authoring time (create / update / import /
+        candidate-approval all require >=1 criterion), so the publish gate only has to
+        check practice coverage here."""
+        return not self.covered and not self.objective.practice_excluded
 
 
 _TEMPLATE_COLS = "id, template_uid, slug, title, description, created_at, updated_at"
@@ -893,28 +884,10 @@ class CourseRepository:
         for ex in exercises:
             for slug in _decode_list(ex.objective_ids_json):
                 by_slug.setdefault(slug, []).append(ex)
-        criterion_counts = await self._criterion_counts([o.id for o in objectives])
         return [
-            ObjectiveCoverage(
-                objective=obj,
-                targeting_exercises=by_slug.get(obj.slug, []),
-                criterion_count=criterion_counts.get(obj.id, 0),
-            )
+            ObjectiveCoverage(objective=obj, targeting_exercises=by_slug.get(obj.slug, []))
             for obj in objectives
         ]
-
-    async def _criterion_counts(self, objective_ids: list[int]) -> dict[int, int]:
-        """Number of mastery criteria per objective id (omits ids with none)."""
-        if not objective_ids:
-            return {}
-        placeholders = ",".join("?" * len(objective_ids))
-        async with self._conn.execute(
-            "SELECT objective_id, COUNT(*) FROM objective_mastery_criteria"
-            f" WHERE objective_id IN ({placeholders}) GROUP BY objective_id",
-            objective_ids,
-        ) as cur:
-            rows = await cur.fetchall()
-        return {row[0]: row[1] for row in rows}
 
     async def update_objective(self, objective_id: int, **fields) -> CourseObjective:
         return await self._update(

@@ -37,7 +37,7 @@ def _create_course_with_objective(client: TestClient, token: str) -> dict:
             "slug": "tuple-mutability",
             "label": "Tuple mutability",
             "description": "Explain tuple immutability.",
-            "success_criteria": "Student predicts tuple assignment raises TypeError.",
+            "criteria": [{"label": "Student predicts tuple assignment raises TypeError"}],
         },
         headers={"Authorization": f"Bearer {token}"},
     ).json()
@@ -131,6 +131,7 @@ def test_create_ta_exercise_requires_approved_objective_links(client: TestClient
             "slug": "candidate-objective",
             "label": "Candidate objective",
             "status": "candidate",
+            "criteria": [{"label": "Student demonstrates the candidate objective"}],
         },
         headers={"Authorization": f"Bearer {token}"},
     ).json()

@@ -59,7 +59,7 @@ def _create_course_with_objective(client: TestClient, token: str) -> dict:
             "slug": "lists-objective",
             "label": "Lists",
             "description": "Lists basics",
-            "success_criteria": "Student can describe lists.",
+            "criteria": [{"label": "Student can describe lists"}],
         },
         headers={"Authorization": f"Bearer {token}"},
     )

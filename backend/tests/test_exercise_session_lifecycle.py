@@ -53,7 +53,7 @@ def _create_course_with_objective(client: TestClient, token: str) -> dict:
             "module_id": module["id"],
             "slug": "recursion-base-case",
             "label": "Recursion base case",
-            "success_criteria": "Student explains base cases.",
+            "criteria": [{"label": "Student explains base cases"}],
         },
         headers={"Authorization": f"Bearer {token}"},
     )

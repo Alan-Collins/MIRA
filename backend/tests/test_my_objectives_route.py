@@ -43,7 +43,7 @@ def _seed_course(client: TestClient, token: str) -> dict:
             "slug": "lists",
             "label": "Lists",
             "description": "Lists basics",
-            "success_criteria": "Student can describe lists.",
+            "criteria": [{"label": "Student can describe lists"}],
         },
         headers={"Authorization": f"Bearer {token}"},
     )

@@ -82,12 +82,16 @@ async def _seed_course(course_repo: CourseRepository, exercise_repo: ExerciseRep
         pre_due_help_policy="hints_only",
         post_due_help_policy="worked_examples",
     )
-    await course_repo.create_objective(
+    objective = await course_repo.create_objective(
         objective_uid="obj-tuple-mutability",
         course_run_id=run.id,
         module_id=module.id,
         slug="tuple-mutability",
         label="Tuple mutability",
+    )
+    # Every objective must carry >=1 mastery criterion (enforced on import too).
+    await course_repo.create_criterion(
+        objective.id, position=0, label="Predicts that a tuple is immutable"
     )
     await exercise_repo.create(
         exercise_uid="ex-tuple-drill",
@@ -148,37 +152,52 @@ async def test_export_package_includes_expected_files_and_excludes_student_data(
 async def test_round_trip_import_preserves_course_content_hidden_tests_and_date_shift(
     course_repo: CourseRepository,
     exercise_repo: ExerciseRepository,
+    tmp_path: Path,
 ) -> None:
     run = await _seed_course(course_repo, exercise_repo)
     exporter = CoursePackageExporter(course_repo=course_repo, exercise_repo=exercise_repo)
-    importer = CoursePackageImporter(course_repo=course_repo, exercise_repo=exercise_repo)
     package = await exporter.build_package(run.slug)
 
-    preview = await importer.preview(
-        package,
-        ImportOptions(target_slug="intro-python-fall", target_title="Intro Python Fall", date_shift_days=7),
-    )
-    result = await importer.execute(
-        package,
-        ImportOptions(target_slug="intro-python-fall", target_title="Intro Python Fall", date_shift_days=7),
-    )
+    # Import into a fresh instance — the real cross-instance transfer scenario.
+    # (Criterion uids are preserved on import, so a same-DB re-import would collide.)
+    from mira.storage.sqlite import SqliteRepository as FreshSqliteRepo
+    fresh_sqlite = FreshSqliteRepo(tmp_path / "fresh.sqlite")
+    await fresh_sqlite.connect()
+    await seed_users(fresh_sqlite._conn, (1, "alice"))
+    try:
+        fresh_course_repo = CourseRepository(fresh_sqlite._conn)
+        fresh_exercise_repo = type(exercise_repo)(fresh_sqlite._conn)
+        importer = CoursePackageImporter(
+            course_repo=fresh_course_repo, exercise_repo=fresh_exercise_repo
+        )
 
-    imported = await course_repo.get_run_by_slug("intro-python-fall")
-    assert imported is not None
-    modules = await course_repo.list_modules(imported.id)
-    assignments = await course_repo.list_assignments(imported.id)
-    exercises = await exercise_repo.list_by_course_run(imported.id)
-    assert preview["valid"] is True
-    assert {"kind": "module", "slug": "week-03"} in preview["creates"]
-    assert result["conflicts"] == []
-    assert modules[0].starts_at == "2027-01-31T00:00:00+00:00"
-    assert assignments[0].solution_body == "Secret solution"
-    assert assignments[0].due_at == "2027-02-08T00:00:00+00:00"
-    assert assignments[0].pre_due_help_policy == "hints_only"
-    assert exercises[0].starter_code == "def solve():\n    pass"
-    assert exercises[0].hidden_tests == "assert solve() == 42"
-    assert exercises[0].before_script == "mkdir data\necho seed > data/in.txt\n"
-    assert exercises[0].objective_ids_json == '["tuple-mutability"]'
+        preview = await importer.preview(
+            package,
+            ImportOptions(target_slug="intro-python-fall", target_title="Intro Python Fall", date_shift_days=7),
+        )
+        result = await importer.execute(
+            package,
+            ImportOptions(target_slug="intro-python-fall", target_title="Intro Python Fall", date_shift_days=7),
+        )
+
+        imported = await fresh_course_repo.get_run_by_slug("intro-python-fall")
+        assert imported is not None
+        modules = await fresh_course_repo.list_modules(imported.id)
+        assignments = await fresh_course_repo.list_assignments(imported.id)
+        exercises = await fresh_exercise_repo.list_by_course_run(imported.id)
+        assert preview["valid"] is True
+        assert {"kind": "module", "slug": "week-03"} in preview["creates"]
+        assert result["conflicts"] == []
+        assert modules[0].starts_at == "2027-01-31T00:00:00+00:00"
+        assert assignments[0].solution_body == "Secret solution"
+        assert assignments[0].due_at == "2027-02-08T00:00:00+00:00"
+        assert assignments[0].pre_due_help_policy == "hints_only"
+        assert exercises[0].starter_code == "def solve():\n    pass"
+        assert exercises[0].hidden_tests == "assert solve() == 42"
+        assert exercises[0].before_script == "mkdir data\necho seed > data/in.txt\n"
+        assert exercises[0].objective_ids_json == '["tuple-mutability"]'
+    finally:
+        await fresh_sqlite.close()
 
 
 async def test_partial_module_import_and_conflict_preview(
@@ -213,6 +232,38 @@ async def test_bad_package_returns_useful_validation_errors(
 
     assert result["valid"] is False
     assert result["errors"] == [{"path": "package", "message": "Package must be a valid ZIP file"}]
+
+
+async def test_import_rejects_objective_with_no_criteria(
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    """A package whose objective carries no mastery criterion is invalid — the
+    rubric-less objective can never be assessed, so import refuses it."""
+    run = await _seed_course(course_repo, exercise_repo)
+    exporter = CoursePackageExporter(course_repo=course_repo, exercise_repo=exercise_repo)
+    importer = CoursePackageImporter(course_repo=course_repo, exercise_repo=exercise_repo)
+    package = await exporter.build_package(run.slug)
+
+    # Strip the criteria from the exported objective and re-zip.
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(package)) as src, zipfile.ZipFile(buf, "w") as dst:
+        for item in src.namelist():
+            data = src.read(item)
+            if item == "course.json":
+                manifest = json.loads(data)
+                for obj in manifest["objectives"]:
+                    obj["criteria"] = []
+                data = json.dumps(manifest).encode("utf-8")
+            dst.writestr(item, data)
+
+    result = await importer.preview(buf.getvalue(), ImportOptions(target_slug="x"))
+
+    assert result["valid"] is False
+    assert any(
+        e["message"] == "Objective must define at least one mastery criterion"
+        for e in result["errors"]
+    )
 
 
 # ---------------------------------------------------------------------------

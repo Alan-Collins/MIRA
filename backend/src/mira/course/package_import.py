@@ -167,6 +167,16 @@ class CoursePackageValidator:
         for obj_index, objective in enumerate(manifest.get("objectives") or []):
             if not isinstance(objective, dict):
                 continue
+            # Every objective must carry at least one mastery criterion — its rubric.
+            valid_criteria = [
+                c for c in (objective.get("criteria") or [])
+                if isinstance(c, dict) and (c.get("label") or "").strip()
+            ]
+            if not valid_criteria:
+                errors.append(_err(
+                    f"objectives[{obj_index}].criteria",
+                    "Objective must define at least one mastery criterion",
+                ))
             for s_index, summary in enumerate(objective.get("summaries") or []):
                 if not isinstance(summary, dict):
                     continue

@@ -500,14 +500,13 @@ def _coverage_entry(
 ) -> dict[str, Any]:
     if c.objective.practice_excluded:
         status = "excluded"
-    elif c.needs_attention:
-        status = "needs_attention"
-    else:
+    elif c.covered:
         status = "covered"
+    else:
+        status = "needs_attention"
     entry: dict[str, Any] = {
         "objective": _dump(c.objective),
         "covered": c.covered,
-        "has_criteria": c.has_criteria,
         "practice_excluded": c.objective.practice_excluded,
         "status": status,
         "targeting_exercises": [
@@ -554,8 +553,7 @@ async def publish_course(
     request: Request,
     _user: User = Depends(require_role("manager")),
 ) -> dict[str, Any]:
-    """Mark a run published. Blocked until every approved objective is covered by an
-    exercise and defines a mastery criterion, or is excluded from practice."""
+    """Mark a run published. Blocked until every approved objective is covered or excluded."""
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
     coverage = await repo.objective_coverage(run.id, exercise_repo=_exercise_repo(request))
@@ -564,15 +562,9 @@ async def publish_course(
         raise HTTPException(
             status_code=409,
             detail={
-                "error": "objectives_not_ready",
+                "error": "objectives_uncovered",
                 "objectives": [
-                    {
-                        "id": c.objective.id,
-                        "slug": c.objective.slug,
-                        "label": c.objective.label,
-                        "needs_exercise": not c.covered,
-                        "needs_criteria": not c.has_criteria,
-                    }
+                    {"id": c.objective.id, "slug": c.objective.slug, "label": c.objective.label}
                     for c in unresolved
                 ],
             },
@@ -934,19 +926,18 @@ async def create_objective(
     run = await _run_or_404(repo, run_slug)
     await _check_module(repo, run.id, body.module_id)
     fields = body.model_dump()
-    new_criteria = fields.pop("criteria", None)
+    new_criteria = _require_criteria(fields.pop("criteria", None))
     objective = await repo.create_objective(
         objective_uid=_uid("objective"),
         course_run_id=run.id,
         **fields,
     )
-    if new_criteria:
-        for position, item in enumerate(new_criteria):
-            await repo.create_criterion(
-                objective.id,
-                position=position,
-                label=item["label"],
-            )
+    for position, item in enumerate(new_criteria):
+        await repo.create_criterion(
+            objective.id,
+            position=position,
+            label=item["label"],
+        )
     return _dump(objective)
 
 
@@ -997,8 +988,28 @@ async def update_objective(
     else:
         updated = objective
     if new_criteria is not None:
-        await _reconcile_criteria(repo, objective_id, new_criteria)
+        await _reconcile_criteria(repo, objective_id, _require_criteria(new_criteria))
     return _dump(updated)
+
+
+_NO_CRITERIA_DETAIL = (
+    "An objective must define at least one mastery criterion. The criteria are the "
+    "objective's rubric — without them MIRA has nothing to grade against."
+)
+
+
+def _require_criteria(criteria: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Validate a criteria payload, raising 422 unless it has >=1 non-blank label.
+
+    The single chokepoint enforcing the "every objective has a rubric" invariant on
+    the create / update / candidate-approval write paths."""
+    valid = [
+        c for c in (criteria or [])
+        if isinstance(c, dict) and (c.get("label") or "").strip()
+    ]
+    if not valid:
+        raise HTTPException(status_code=422, detail=_NO_CRITERIA_DETAIL)
+    return valid
 
 
 async def _reconcile_criteria(
@@ -1146,18 +1157,7 @@ async def approve_objective_candidate(
     # Every learning objective must carry at least one mastery criterion: the
     # criteria are its rubric, and the test-out / roll-up logic assumes a
     # non-mastered objective always exposes a concrete criterion to assess.
-    valid_criteria = [
-        c for c in candidate.criteria
-        if isinstance(c, dict) and (c.get("label") or "").strip()
-    ]
-    if not valid_criteria:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Cannot approve an objective with no mastery criteria. Add at least "
-                "one criterion to the candidate first."
-            ),
-        )
+    _require_criteria(candidate.criteria)
     try:
         objective = await repo.create_objective(
             objective_uid=_uid("objective"),

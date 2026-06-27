@@ -152,13 +152,16 @@ def _create_objective(
     slug: str,
     criteria: list[str] | None = None,
 ) -> dict:
+    # Every objective must carry >=1 mastery criterion; default one so callers that
+    # don't care about criteria still create a valid objective.
+    if criteria is None:
+        criteria = ["Student demonstrates the objective"]
     body: dict = {
         "module_id": module_id,
         "slug": slug,
         "label": slug.replace("-", " ").title(),
+        "criteria": [{"label": label} for label in criteria],
     }
-    if criteria is not None:
-        body["criteria"] = [{"label": label} for label in criteria]
     resp = client.post(
         f"/courses/{course['slug']}/objectives",
         json=body,
@@ -229,10 +232,7 @@ def _insert_targeting_exercise(
 def test_publish_blocked_until_objectives_covered_or_excluded(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)
-    _create_objective(
-        client, headers, course, module_id=None, slug="covered",
-        criteria=["Student writes a for-loop"],
-    )
+    _create_objective(client, headers, course, module_id=None, slug="covered")
     gap = _create_objective(client, headers, course, module_id=None, slug="gap")
 
     # No exercise targets either objective yet → publish blocked, lists both.
@@ -259,63 +259,60 @@ def test_publish_blocked_until_objectives_covered_or_excluded(client: TestClient
     assert body["published_at"]
 
 
-def test_publish_blocked_until_objectives_have_criteria(client: TestClient) -> None:
+def test_create_objective_requires_at_least_one_criterion(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)
-    # Objective is covered by an exercise but defines no mastery criterion: an
-    # objective with no rubric is narrative only and cannot be published.
-    objective = _create_objective(client, headers, course, module_id=None, slug="no-rubric")
-    _insert_targeting_exercise(
-        client, course_run_id=course["id"], slug="ex-no-rubric", objective_slugs=["no-rubric"]
+    # An objective with no rubric is narrative only and is rejected at authoring time.
+    for criteria in ([], [{"label": "   "}]):
+        resp = client.post(
+            f"/courses/{course['slug']}/objectives",
+            json={"module_id": None, "slug": "no-rubric", "label": "No rubric", "criteria": criteria},
+            headers=headers,
+        )
+        assert resp.status_code == 422
+    # Omitting the field entirely is also rejected (not silently zero-criteria).
+    resp = client.post(
+        f"/courses/{course['slug']}/objectives",
+        json={"module_id": None, "slug": "no-rubric", "label": "No rubric"},
+        headers=headers,
     )
+    assert resp.status_code == 422
 
-    resp = client.post(f"/courses/{course['slug']}/publish", headers=headers)
-    assert resp.status_code == 409
-    blocked = {o["slug"] for o in resp.json()["detail"]["objectives"]}
-    assert blocked == {"no-rubric"}
 
-    # Adding a single criterion satisfies the gate.
-    client.put(
+def test_update_objective_rejects_emptying_criteria(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    objective = _create_objective(client, headers, course, module_id=None, slug="obj")
+
+    resp = client.put(
         f"/courses/{course['slug']}/objectives/{objective['id']}",
-        json={"criteria": [{"label": "Student states what a list comprehension does"}]},
+        json={"criteria": []},
         headers=headers,
     )
-    resp = client.post(f"/courses/{course['slug']}/publish", headers=headers)
-    assert resp.status_code == 200
-    assert resp.json()["published"] is True
+    assert resp.status_code == 422
+    # The existing criterion is untouched.
+    crits = client.get(
+        f"/courses/{course['slug']}/objectives/{objective['id']}/criteria", headers=headers
+    ).json()
+    assert len(crits) == 1
 
-
-def test_excluded_objective_without_criteria_does_not_block_publish(client: TestClient) -> None:
-    headers = _manager_headers(client)
-    course = _create_course(client, headers)
-    excluded = _create_objective(client, headers, course, module_id=None, slug="skip")
-    client.put(
-        f"/courses/{course['slug']}/objectives/{excluded['id']}",
-        json={"practice_excluded": True},
+    # An update that does not touch criteria still succeeds.
+    resp = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={"description": "Updated scope"},
         headers=headers,
     )
-
-    resp = client.post(f"/courses/{course['slug']}/publish", headers=headers)
     assert resp.status_code == 200
-    assert resp.json()["published"] is True
 
 
 def test_coverage_endpoint_reports_per_objective_status(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)
-    _create_objective(
-        client, headers, course, module_id=None, slug="covered",
-        criteria=["Student writes a for-loop"],
-    )
+    _create_objective(client, headers, course, module_id=None, slug="covered")
     _create_objective(client, headers, course, module_id=None, slug="gap")
-    # Covered by an exercise but with no mastery criterion → still needs attention.
-    _create_objective(client, headers, course, module_id=None, slug="no-rubric")
     excluded = _create_objective(client, headers, course, module_id=None, slug="excluded")
     _insert_targeting_exercise(
         client, course_run_id=course["id"], slug="ex-covered", objective_slugs=["covered"]
-    )
-    _insert_targeting_exercise(
-        client, course_run_id=course["id"], slug="ex-no-rubric", objective_slugs=["no-rubric"]
     )
     client.put(
         f"/courses/{course['slug']}/objectives/{excluded['id']}",
@@ -330,10 +327,9 @@ def test_coverage_endpoint_reports_per_objective_status(client: TestClient) -> N
     assert status_by_slug == {
         "covered": "covered",
         "gap": "needs_attention",
-        "no-rubric": "needs_attention",
         "excluded": "excluded",
     }
-    assert body["ready"] is False  # "gap" and "no-rubric" still need attention
+    assert body["ready"] is False  # the "gap" objective still needs attention
 
 
 def test_coverage_endpoint_includes_objective_criteria(client: TestClient) -> None:
@@ -427,7 +423,7 @@ def test_manager_can_create_update_and_read_course_records(client: TestClient) -
             "module_id": module["id"],
             "slug": "list-mutation",
             "label": "List mutation",
-            "success_criteria": "Explains append side effects.",
+            "criteria": [{"label": "Explains append side effects"}],
         },
         headers=headers,
     ).json()
@@ -1055,7 +1051,8 @@ def test_manager_can_approve_reject_and_merge_objective_candidates(client: TestC
     )
     manual = client.post(
         f"/courses/{course['slug']}/objectives",
-        json={"module_id": module["id"], "slug": "sequence-model", "label": "Sequence model"},
+        json={"module_id": module["id"], "slug": "sequence-model", "label": "Sequence model",
+              "criteria": [{"label": "Seed criterion"}]},
         headers=headers,
     ).json()
     merged = client.post(
@@ -1288,7 +1285,8 @@ def test_merge_candidate_does_not_auto_merge_criteria(client: TestClient) -> Non
     # Create objective A with its own criteria.
     objective_a = client.post(
         f"/courses/{course['slug']}/objectives",
-        json={"module_id": module["id"], "slug": "sequence-model", "label": "Sequence model"},
+        json={"module_id": module["id"], "slug": "sequence-model", "label": "Sequence model",
+              "criteria": [{"label": "Seed criterion"}]},
         headers=headers,
     ).json()
     seeded = client.put(
@@ -1323,7 +1321,8 @@ def test_objective_update_replaces_criteria_via_endpoint(client: TestClient) -> 
     module = _create_module_with_material(client, headers, course)
     objective = client.post(
         f"/courses/{course['slug']}/objectives",
-        json={"module_id": module["id"], "slug": "tuple", "label": "Tuples"},
+        json={"module_id": module["id"], "slug": "tuple", "label": "Tuples",
+              "criteria": [{"label": "Seed criterion"}]},
         headers=headers,
     ).json()
 
@@ -1394,7 +1393,8 @@ def test_objective_update_partial_reorder_preserves_ids(client: TestClient) -> N
     module = _create_module_with_material(client, headers, course)
     objective = client.post(
         f"/courses/{course['slug']}/objectives",
-        json={"module_id": module["id"], "slug": "tuple", "label": "Tuples"},
+        json={"module_id": module["id"], "slug": "tuple", "label": "Tuples",
+              "criteria": [{"label": "Seed criterion"}]},
         headers=headers,
     ).json()
     seed = client.put(
@@ -1459,6 +1459,7 @@ def _seed_module_with_approved_objective(
             "module_id": module["id"],
             "slug": objective_slug,
             "label": objective_slug.replace("-", " ").title(),
+            "criteria": [{"label": "Seed criterion"}],
         },
         headers=headers,
     ).json()
