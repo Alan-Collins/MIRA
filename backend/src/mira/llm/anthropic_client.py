@@ -368,6 +368,7 @@ class AnthropicClient:
         on_delta: Callable[[str], Awaitable[None]] | None = None,
         on_preamble: Callable[[str], Awaitable[None]] | None = None,
         on_tool_cycle: Callable[[list, list], Awaitable[None]] | None = None,
+        on_tool_use: Callable[[str], Awaitable[None]] | None = None,
     ) -> str:
         """Complete with tool use support, executing tools until a final text response.
 
@@ -381,6 +382,10 @@ class AnthropicClient:
         tool-requesting iteration with both sides serialized as plain dicts, so
         the caller can persist the structured turn. Replaying it on the next turn
         keeps the whole tool exchange in the cached prefix.
+
+        ``on_tool_use(tool_name)`` is invoked once per requested tool *before* it
+        executes, so the caller can surface a "using <tool>" notice while the user
+        waits for the result.
         """
         max_iterations = await self._get_config_int(
             "tool_use_loop_cap", MAX_TOOL_ITERATIONS_DEFAULT
@@ -457,6 +462,10 @@ class AnthropicClient:
             )
             if last_text and on_preamble is not None:
                 await on_preamble(last_text)
+
+            if on_tool_use is not None:
+                for block in tool_use_blocks:
+                    await on_tool_use(block.name)
 
             tool_results = []
             for block in tool_use_blocks:

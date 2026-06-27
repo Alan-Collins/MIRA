@@ -28,6 +28,59 @@ _TOO_LONG_NOTICE = (
 )
 
 
+# User-facing copy for the in-chat notice shown each time a persona invokes a
+# tool ("using <tool_name> to <description>"). MIRA is deliberately open about
+# how it works, so we surface the raw tool name plus a plain-language, second-
+# person description. Keep descriptions short — they render in the small
+# centred system pill. A tool absent from this map shows no notice.
+TOOL_NOTICES: dict[str, str] = {
+    # Pair coding / broken code
+    "run_hidden_tests": "privately check your current code against the exercise's hidden tests",
+    # Mentor (popup + standalone)
+    "get_material_section": "pull up the exact wording from a section of your course material",
+    # Mentor standalone
+    "create_exercise": "build a custom practice exercise for you",
+    "get_exercise_authoring_guide": "review the guidelines for designing an exercise",
+    "set_student_name": "save your preferred name for future sessions",
+    "list_student_exercises": "look up your exercise history",
+    "get_exercise_summary": "review the summary of one of your past sessions",
+    "get_exercise_code": "retrieve the code you wrote in a past exercise",
+    "get_student_learning_brief": "review a brief of your current learning progress",
+    "get_objective_history": "review your progress history on a learning objective",
+    "get_recent_learning_evidence": "review your recent learning activity",
+    "get_objectives_overview": "review the course's objective map and your progress",
+    "get_current_course_context": "check the currently available course materials and assignments",
+    "get_objective_summary": "review how the course materials teach a specific objective",
+    "get_objective_material": "find the course-material sections for a learning objective",
+    "get_assignment_context": "look up the details of a course assignment",
+    "flag_learning_signal": "mark this conversation to be recorded toward your learning profile",
+}
+
+# Tools deliberately surfaced through their own dedicated UI rather than a
+# generic tool-use notice, so they stay out of TOOL_NOTICES on purpose. Listed
+# here so the mapping-completeness test can tell "exempt" from "forgotten".
+NOTICE_EXEMPT_TOOLS: frozenset[str] = frozenset({
+    "unlock_editor",          # drives the EditorUnlocked event + its own UI effect
+    "submit_for_assessment",  # drives the AssessmentStatus (running/done) indicator
+})
+
+
+async def notify_tool_use(svc: "ChatService", conv_id: str, tool_name: str) -> None:
+    """Broadcast the in-chat "using <tool>" notice for a persona's tool call.
+
+    Looks the tool up in :data:`TOOL_NOTICES`; unmapped tools (including the
+    deliberately exempt ones) stay silent rather than leaking a raw name. The
+    notice is live-only — broadcast, never persisted — so it does not replay on
+    resume, matching the existing "Opened mentor chat" notice.
+    """
+    description = TOOL_NOTICES.get(tool_name)
+    if description is None:
+        return
+    await svc._broadcast(
+        conv_id, SystemMessage(content=f"using {tool_name} to {description}")
+    )
+
+
 @dataclass
 class DispatchContext:
     svc: "ChatService"

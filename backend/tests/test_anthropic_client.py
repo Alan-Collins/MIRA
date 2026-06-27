@@ -687,3 +687,36 @@ async def test_complete_with_tools_invokes_on_tool_cycle(client):
     assert tool_results == [
         {"type": "tool_result", "tool_use_id": "tu-9", "content": "the result"}
     ]
+
+
+async def test_complete_with_tools_invokes_on_tool_use_before_execution(client):
+    """on_tool_use fires with each tool name, before that tool actually runs, so a
+    'using <tool>' notice reaches the user during the wait for the result."""
+    svc, mock_api = client
+    tool_response = _make_tool_use_response(
+        "tu-1", "get_objectives_overview", {"course_run_slug": "x"}
+    )
+    text_response = _make_mock_response("done")
+    mock_api.messages.create.side_effect = [tool_response, text_response]
+
+    events: list[str] = []
+
+    async def on_tool_use(name: str) -> None:
+        events.append(f"notice:{name}")
+
+    async def tool_executor(name: str, tool_input: dict) -> str:
+        events.append(f"exec:{name}")
+        return "result"
+
+    await svc.complete_with_tools(
+        system="sys",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[],
+        tool_executor=tool_executor,
+        on_tool_use=on_tool_use,
+    )
+
+    assert events == [
+        "notice:get_objectives_overview",
+        "exec:get_objectives_overview",
+    ]

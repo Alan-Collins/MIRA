@@ -25,6 +25,7 @@ from ..llm.anthropic_client import AnthropicClient
 from ..learning.mentor_tools import truncate_summary_body
 from ..learning.state_service import LearningStateService
 from .handlers import DispatchContext
+from .handlers.base import notify_tool_use
 from .prompt_context import (
     criteria_block,
     has_hidden_tests,
@@ -516,6 +517,7 @@ class ChatService:
                 label=self.usage_label(conv_id, "pair_coder"),
                 on_delta=on_delta,
                 on_preamble=on_preamble,
+                on_tool_use=lambda name: notify_tool_use(self, conv_id, name),
             )
         return await self._llm.complete(
             system=system,

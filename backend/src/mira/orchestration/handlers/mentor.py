@@ -28,6 +28,7 @@ from .base import (
     PersonaHandler,
     finalize_reply,
     notify_too_long,
+    notify_tool_use,
     persist_preamble,
     persist_tool_cycle,
 )
@@ -156,6 +157,7 @@ class MentorPopupHandler(PersonaHandler):
                 on_delta=stream.on_delta,
                 on_preamble=lambda text: persist_preamble(svc, conv_id, stream, text),
                 on_tool_cycle=lambda tu, tr: persist_tool_cycle(svc, conv_id, tu, tr),
+                on_tool_use=lambda name: notify_tool_use(svc, conv_id, name),
             )
         except MaxTokensExceededError:
             await notify_too_long(svc, conv_id, stream)
@@ -239,6 +241,7 @@ class MentorStandaloneHandler(PersonaHandler):
                 on_delta=stream.on_delta,
                 on_preamble=lambda text: persist_preamble(svc, conv_id, stream, text),
                 on_tool_cycle=lambda tu, tr: persist_tool_cycle(svc, conv_id, tu, tr),
+                on_tool_use=lambda name: notify_tool_use(svc, conv_id, name),
             )
         except MaxTokensExceededError:
             await notify_too_long(svc, conv_id, stream)
