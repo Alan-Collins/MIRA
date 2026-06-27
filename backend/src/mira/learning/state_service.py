@@ -56,14 +56,46 @@ def _status_rank(status: str) -> int:
     }.get(status, 0)
 
 
-def _infer_trend(previous: str, current: str) -> str:
-    previous_rank = _status_rank(previous)
+def _progress_trend(previous: str, current: str) -> str:
+    """The direction of the most recent change in derived status.
+
+    A single, uniform rule used for both per-criterion/holistic streams and the
+    objective roll-up, so the same status transition always yields the same trend.
+    ``previous`` is the derived status *before* the latest meaningful event (or the
+    rolled-up status excluding it); ``current`` is the status now. Ranks come from
+    ``_status_rank`` (not_observed/insufficient 0, struggling/misconception 1,
+    partial 2, mastered 3). Vocabulary:
+
+    - ``unknown``    — no meaningful signal yet (``current`` is ``not_observed``).
+    - ``new``        — the first meaningful observation (no prior state to compare).
+    - ``improving``  — ``current`` rank above ``previous``.
+    - ``declining``  — ``current`` rank below ``previous``, without prior mastery.
+    - ``regression`` — ``current`` rank below ``previous`` and ``previous`` was
+                       ``mastered`` (the contradictory-after-mastery case).
+    - ``stable``     — unchanged rank (including re-confirmed mastery).
+    """
     current_rank = _status_rank(current)
+    if current_rank == 0:
+        return "unknown"
+    previous_rank = _status_rank(previous)
+    if previous_rank == 0:
+        return "new"
     if current_rank > previous_rank:
         return "improving"
     if current_rank < previous_rank:
-        return "worsening"
+        return "regression" if previous == "mastered" else "declining"
     return "stable"
+
+
+# Brief/analytics surfacing order: most actionable first.
+TREND_PRIORITY = {
+    "regression": 0,
+    "declining": 1,
+    "stable": 2,
+    "improving": 3,
+    "new": 4,
+    "unknown": 5,
+}
 
 
 _ASSISTED_CONTEXTS = {"mentor_popup", "mentor_standalone"}
@@ -238,10 +270,13 @@ class LearningStateService:
         regressed_at = (
             max(event.created_at for event in open_misconceptions) if regressed else None
         )
+        # Trend is the direction into `misconception`: from prior mastery that is a
+        # `regression`; otherwise it is judged against the pre-misconception status.
+        prev_status = "mastered" if regressed else base.current_status
         return replace(
             base,
             current_status="misconception",
-            trend=self._rollup_trend("misconception", regressed),
+            trend=_progress_trend(prev_status, "misconception"),
             latest_evidence_event_id=latest_event_id,
             regressed_at=regressed_at,
             transitions=[],
@@ -330,7 +365,17 @@ class LearningStateService:
             if status in REGRESSION_STATUSES and regressed_ats
             else None
         )
-        trend = self._rollup_trend(status, bool(regressed_ats))
+        # Trend = direction of the latest event's effect on the *objective* roll-up:
+        # compare the roll-up now against the roll-up excluding the most recent event.
+        prev_events = [e for e in base_events if e.id != latest_event_id]
+        prev_status = self._rolled_status_from_events(
+            criteria=criteria,
+            base_events=prev_events,
+            user_id=user_id,
+            course_run_id=course_run_id,
+            objective_id=objective_id,
+        )
+        trend = _progress_trend(prev_status, status)
         return DerivedObjectiveState(
             user_id=user_id,
             course_run_id=course_run_id,
@@ -361,17 +406,55 @@ class LearningStateService:
             return "struggling"
         return "not_observed"
 
-    @staticmethod
-    def _rollup_trend(status: str, regressed: bool) -> str:
-        if regressed and status in REGRESSION_STATUSES:
-            return "regression"
-        if status in {"mastered", "partial"}:
-            return "improving"
-        if status in REGRESSION_STATUSES:
-            return "worsening"
-        if status == "not_observed":
-            return "insufficient_evidence"
-        return "stable"
+    def _rolled_status_from_events(
+        self,
+        *,
+        criteria: list,
+        base_events: list[LearningEvidenceEvent],
+        user_id: str,
+        course_run_id: int,
+        objective_id: int,
+    ) -> str:
+        """Objective roll-up status over an arbitrary event list, without persisting.
+
+        Mirrors the criterion + holistic grouping in ``_derive_base_state`` but only
+        returns the rolled-up status. Used to compute the *previous* roll-up (the
+        events excluding the most recent one) so ``trend`` can be derived uniformly.
+        """
+        criterion_ids = {c.id for c in criteria}
+        by_criterion: dict[int, list[LearningEvidenceEvent]] = {}
+        holistic_events: list[LearningEvidenceEvent] = []
+        for event in base_events:
+            if event.criterion_id in criterion_ids:
+                by_criterion.setdefault(event.criterion_id, []).append(event)
+            else:
+                holistic_events.append(event)
+        statuses: list[str] = []
+        for c in criteria:
+            crit_events = by_criterion.get(c.id, [])
+            if not crit_events:
+                statuses.append("not_observed")
+                continue
+            derived = self.derive_objective(
+                user_id=user_id,
+                course_run_id=course_run_id,
+                objective_id=objective_id,
+                events=crit_events,
+            )
+            statuses.append(
+                derived.current_status
+                if derived.latest_evidence_event_id is not None
+                else "not_observed"
+            )
+        holistic = self.derive_objective(
+            user_id=user_id,
+            course_run_id=course_run_id,
+            objective_id=objective_id,
+            events=holistic_events,
+        )
+        if holistic.latest_evidence_event_id is not None:
+            statuses.append(holistic.current_status)
+        return self._rollup_status(statuses)
 
     def derive_objective(
         self,
@@ -382,7 +465,7 @@ class LearningStateService:
         events: list[LearningEvidenceEvent],
     ) -> DerivedObjectiveState:
         current_status = "not_observed"
-        trend = "insufficient_evidence"
+        trend = "unknown"
         latest_evidence_event_id: int | None = None
         mastered_at: str | None = None
         regressed_at: str | None = None
@@ -419,13 +502,11 @@ class LearningStateService:
                 if _is_popup_assisted(event):
                     if _status_rank(current_status) < _status_rank("partial"):
                         current_status = "partial"
-                        trend = _infer_trend(previous, "partial")
                         rationale = (
                             "Popup-assisted mastery observed; capped at `partial` "
                             "pending unassisted reinforcement."
                         )
                     else:
-                        trend = "stable"
                         rationale = (
                             "Popup-assisted mastery observed; current state already "
                             "at or above `partial`. No promotion."
@@ -433,12 +514,10 @@ class LearningStateService:
                 else:
                     current_status = "mastered"
                     mastered_at = event.created_at
-                    trend = "improving"
                     rationale = "Direct positive evidence established mastery."
             elif current_status == "mastered" and event.status in REGRESSION_STATUSES:
                 current_status = event.status
                 regressed_at = event.created_at
-                trend = "regression"
                 rationale = "Direct contradictory evidence after mastery marked a regression."
             elif current_status == "mastered":
                 # A weaker, non-contradictory positive (`partial`) does not unseat
@@ -446,13 +525,14 @@ class LearningStateService:
                 # navigator-mode session where the AI authored the code, or a mentor
                 # chat), not evidence the skill was lost. Mastery is sticky; only
                 # REGRESSION_STATUSES regress it.
-                trend = "stable"
                 rationale = "Weaker non-contradictory evidence after mastery; mastery retained."
             else:
                 current_status = event.status
-                trend = _infer_trend(previous, event.status)
                 rationale = "Direct evidence updated the current state."
 
+            # One uniform rule for the whole codebase: the trend is the direction of
+            # this (the latest meaningful) transition. See `_progress_trend`.
+            trend = _progress_trend(previous, current_status)
             latest_evidence_event_id = event.id
             transitions.append(
                 StateTransition(
@@ -495,10 +575,9 @@ class LearningStateService:
                 course_run_id=course_run_id,
             )
         enriched = [await self._state_payload(state) for state in states]
-        priority = {"regression": 0, "worsening": 1, "stable": 2, "improving": 3, "insufficient_evidence": 4}
         enriched.sort(
             key=lambda item: (
-                priority.get(str(item["trend"]), 5),
+                TREND_PRIORITY.get(str(item["trend"]), len(TREND_PRIORITY)),
                 0 if item["current_status"] in {"misconception", "struggling"} else 1,
                 str(item["objective_slug"]),
             )

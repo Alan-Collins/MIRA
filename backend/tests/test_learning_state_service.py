@@ -287,7 +287,8 @@ async def test_popup_assisted_mastered_promotes_from_not_observed_to_partial(
     )
 
     assert derived.current_status == "partial"
-    assert derived.trend == "improving"
+    # First meaningful observation of this objective → `new`, not a direction.
+    assert derived.trend == "new"
 
 
 async def test_guided_mentor_standalone_mastered_caps_at_partial(
@@ -393,7 +394,9 @@ async def test_regression_only_occurs_after_prior_mastery(
     states = await service.derive_for_student(user_id=1)
 
     assert states[0].current_status == "struggling"
-    assert states[0].trend == "improving"
+    # First observation of this objective is `new`, not `improving` — there is no
+    # prior state to have improved from.
+    assert states[0].trend == "new"
     assert states[0].latest_evidence_event_id == struggling.id
     assert states[0].regressed_at is None
 
@@ -472,6 +475,76 @@ async def test_struggling_after_mastered_still_regresses(
     assert states[0].current_status == "struggling"
     assert states[0].trend == "regression"
     assert states[0].regressed_at == struggling.created_at
+
+
+async def test_declining_without_prior_mastery_is_not_regression(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """A drop that never reached mastery is `declining`, reserving `regression`."""
+    run, objective = await _seed_objective(course_repo)
+    await _event(evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id, status="partial")
+    await _event(evidence_repo, uid="ev-2", user_id=1, run_id=run.id, objective_id=objective.id, status="struggling")
+
+    states = await service.derive_for_student(user_id=1)
+
+    assert states[0].current_status == "struggling"
+    assert states[0].trend == "declining"
+    assert states[0].regressed_at is None
+
+
+async def test_reconfirmed_mastery_is_stable(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """Re-demonstrating an already-mastered objective holds at `stable`, not `improving`."""
+    run, objective = await _seed_objective(course_repo)
+    await _event(evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id, status="mastered")
+    await _event(evidence_repo, uid="ev-2", user_id=1, run_id=run.id, objective_id=objective.id, status="mastered")
+
+    states = await service.derive_for_student(user_id=1)
+
+    assert states[0].current_status == "mastered"
+    assert states[0].trend == "stable"
+
+
+async def test_trend_unknown_when_only_insufficient_evidence(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """An objective with criteria touched only by inconclusive signal reads `unknown`."""
+    run, objective, _criteria = await _seed_objective_with_criteria(course_repo, n=1, slug="unknown-obj")
+    await _event(
+        evidence_repo, uid="ev-1", user_id=1, run_id=run.id,
+        objective_id=objective.id, criterion_id=None, status="insufficient_evidence",
+    )
+
+    states = await service.derive_for_student(user_id=1)
+
+    assert len(states) == 1
+    assert states[0].current_status == "not_observed"
+    assert states[0].trend == "unknown"
+
+
+async def test_objective_rollup_first_mastered_criterion_is_new(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """The first criterion observation rolls up to a `new` objective trend."""
+    run, objective, criteria = await _seed_objective_with_criteria(course_repo, n=2, slug="rollup-new")
+    await _event(
+        evidence_repo, uid="ev-1", user_id=1, run_id=run.id,
+        objective_id=objective.id, criterion_id=criteria[0].id, status="mastered",
+    )
+
+    states = await service.derive_for_student(user_id=1)
+
+    assert states[0].current_status == "partial"  # one of two criteria mastered
+    assert states[0].trend == "new"
 
 
 async def test_learning_brief_prioritizes_current_high_risk_states(
