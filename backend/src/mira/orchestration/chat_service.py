@@ -694,6 +694,7 @@ class ChatService:
         self._session_exercise.pop(conv_id, None)
         self._session_topic_index.pop(conv_id, None)
         self._session_mode.pop(conv_id, None)
+        self._session_parent_code.pop(conv_id, None)
         self._session_user.pop(conv_id, None)
         self._session_preferred_name.pop(conv_id, None)
         self._session_is_test.pop(conv_id, None)

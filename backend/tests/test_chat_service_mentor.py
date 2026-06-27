@@ -1235,6 +1235,18 @@ async def test_popup_current_code_empty_when_buffer_is_blank() -> None:
     assert "<current_code/>" in llm.system
 
 
+async def test_clear_session_state_drops_parent_code_snapshot() -> None:
+    service, _, _, _ = await _make_popup_service(
+        parent_code="x = 1",
+        parent_code_language="python",
+    )
+    assert "mentor-popup" in service._session_parent_code
+
+    service.clear_session_state("mentor-popup")
+
+    assert "mentor-popup" not in service._session_parent_code
+
+
 async def test_popup_uses_complete_with_material_section_tool() -> None:
     service, _, _, llm = await _make_popup_service()
 
