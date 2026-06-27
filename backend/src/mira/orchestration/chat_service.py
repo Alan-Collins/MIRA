@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 import json
 import logging
@@ -174,6 +175,10 @@ class ChatService:
         self._session_user: dict[str, UserRef] = {}
         # conv_ids for which the summarization pipeline has already been started.
         self._pipeline_started: set[str] = set()
+        # conv_id → event set when its in-flight pipeline run finishes, so a
+        # parent run can wait for a concurrently-running child popup to settle
+        # before reading its evidence.
+        self._pipeline_done: dict[str, asyncio.Event] = {}
         # conv_id → preferred name fetched at mentor_standalone join time.
         self._session_preferred_name: dict[str, str | None] = {}
         # conv_ids that are manager "test exercise" runs: their pipelines are
@@ -582,6 +587,7 @@ class ChatService:
             logger.debug("summarisation pipeline already in flight for %s, skipping", conv_id)
             return
         self._pipeline_started.add(conv_id)
+        self._pipeline_done[conv_id] = asyncio.Event()
         try:
             kind = kind_for_conv_id(conv_id)
             if kind not in ("student", "pair_coder", "mentor_standalone", "mentor", "broken_code", "testout"):
@@ -655,6 +661,15 @@ class ChatService:
                     for event in existing
                 ]
 
+            # Before summarising an exercise session, summarise any in-session
+            # mentor popups it spawned so the parent input picks up their
+            # mentor_popup evidence. Without this a student who closes the popup
+            # and immediately ends the exercise could have the parent summarised
+            # before the connection-aware sweep reaches the popup (which waits out
+            # a 30s disconnect grace) — losing the popup context entirely.
+            if kind in ("student", "pair_coder", "broken_code"):
+                await self._summarize_child_popups(conv_id, summarizer)
+
             persona_name = self._personas.resolve(conv_id).name
             await self._repo.set_pipeline_status(conv_id, "running")
             try:
@@ -682,6 +697,42 @@ class ChatService:
             # In-flight lock releases on every exit path so subsequent calls
             # can re-fire once new messages accumulate.
             self._pipeline_started.discard(conv_id)
+            done = self._pipeline_done.pop(conv_id, None)
+            if done is not None:
+                done.set()
+
+    async def _summarize_child_popups(
+        self, parent_conv_id: str, summarizer: "Summarizer"
+    ) -> None:
+        """Summarise the parent's in-session mentor popups to completion.
+
+        Runs each eligible child popup's pipeline inline (idempotent under the
+        watermark) so its ``mentor_popup`` evidence is persisted before the
+        parent summary reads it. A child problem must never block the parent, so
+        every step is defensive.
+        """
+        try:
+            children = await self._repo.list_child_popup_conv_ids(parent_conv_id)
+        except Exception:
+            logger.error(
+                "failed to list child popups for %s", parent_conv_id, exc_info=True
+            )
+            return
+        for child in children:
+            try:
+                owner = await self._repo.get_session_owner(child)
+                await self.maybe_run_pipeline(child, owner, summarizer)
+                # If our call was a no-op because another trigger (e.g. the
+                # backstop sweep) is already summarising this popup, wait for that
+                # run to finish so its evidence lands before the parent reads it.
+                done = self._pipeline_done.get(child)
+                if done is not None:
+                    await done.wait()
+            except Exception:
+                logger.error(
+                    "failed to summarise child popup %s of %s",
+                    child, parent_conv_id, exc_info=True,
+                )
 
     def clear_session_state(self, conv_id: str) -> None:
         """Drop per-conversation in-memory context.

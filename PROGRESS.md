@@ -1,5 +1,27 @@
 # Progress
 
+## Guarantee mentor popups are summarised before their parent exercise ✅
+
+Bugfix (2026-06-27): the parent exercise summary loads `mentor_popup` evidence by
+`parent_conv_id`, but that evidence only exists once the popup's own pipeline has run. The popup
+pipeline fired only via the backstop sweep (after a 30s disconnect grace) or `chat_cleared`, so a
+student who closed the mentor and immediately ended the exercise could have the parent summarised
+first — permanently losing the popup context from the exercise summary.
+
+- **Parent summarisation now drives its child popups to completion first.** Chose this over an
+  "immediate trigger on popup close" because close and parent-end are two independent async
+  triggers that still race; driving children from the parent makes ordering a guarantee in one
+  place. `maybe_run_pipeline`, for a `student`/`pair_coder`/`broken_code` parent that's about to
+  summarise, first runs `_summarize_child_popups` — `list_child_popup_conv_ids(parent)` then an
+  inline (awaited, idempotent under the watermark) `maybe_run_pipeline` per popup.
+- **Handles the concurrent case.** Added a `_pipeline_done` map of per-conv `asyncio.Event`s set in
+  the pipeline's `finally`. If a child is already in-flight (e.g. the sweep beat us to it), the
+  parent awaits its completion event rather than skipping, so the evidence is persisted before the
+  parent reads it. Defensive throughout: a child failure never blocks the parent.
+- New repo method `list_child_popup_conv_ids` (real SQLite query + Protocol + test fake). Tests:
+  unit ordering + idempotency in `test_pipeline_trigger.py`, real-repo ordering in
+  `test_maybe_run_pipeline.py`. Full backend suite green (1500).
+
 ## Move the in-session mentor from a browser popup to an in-app modal ✅
 
 Redesign (2026-06-27): the "Ask mentor" button opened a separate browser window

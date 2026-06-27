@@ -574,6 +574,26 @@ class SqliteRepository:
             rows = await cur.fetchall()
         return [(r[0], r[1]) for r in rows]
 
+    async def list_child_popup_conv_ids(self, parent_conv_id: str) -> list[str]:
+        """Return conv_ids of non-archived mentor-popup sessions whose parent is
+        ``parent_conv_id``.
+
+        Used to summarise a student's in-session mentor popups before the parent
+        exercise session, so the parent summary always reflects what the popup
+        mentor helped with (the parent input loads ``mentor_popup`` evidence).
+        """
+        async with self._conn.execute(
+            """
+            SELECT conv_id FROM sessions
+            WHERE parent_conv_id = ?
+              AND kind = 'mentor'
+              AND (archived = 0 OR archived IS NULL)
+            """,
+            (parent_conv_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [r[0] for r in rows]
+
     async def get_user_running_pipeline(self, user_id: str) -> bool:
         """Return True if any session for this user currently has pipeline_status='running'."""
         async with self._conn.execute(

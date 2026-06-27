@@ -422,6 +422,31 @@ async def test_daily_cap_defers_without_advancing_watermark(
     assert await _pipeline_status(repo, conv_id) == "complete"
 
 
+async def test_parent_drives_child_popups_before_itself_real_repo(
+    repo: SqliteRepository,
+) -> None:
+    """Against real SQLite: a parent exercise summary summarises its mentor
+    popups (found via the real parent_conv_id query) before itself."""
+    await repo.ensure_session("office_hours-p", kind="student", user_id=1)
+    await _seed_user_turns(repo, "office_hours-p", 3)
+    # An in-session mentor popup linked to the parent, with one user turn.
+    await repo.ensure_session(
+        "mentor-pop", kind="mentor", parent_conv_id="office_hours-p", user_id=1
+    )
+    await repo.append_message("mentor-pop", "user", "Why a colon here?")
+    await repo.append_message("mentor-pop", "assistant", "It starts a block.")
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("office_hours-p", 1, summarizer)
+
+    order = [c["conv_id"] for c in summarizer.calls]
+    assert order == ["mentor-pop", "office_hours-p"]
+    # Both watermarks advanced, so neither will be re-summarised by the sweep.
+    assert await repo.get_last_summarized_message_id("mentor-pop") > 0
+    assert await repo.get_last_summarized_message_id("office_hours-p") > 0
+
+
 async def _pipeline_status(repo: SqliteRepository, conv_id: str) -> str | None:
     async with repo._conn.execute(
         "SELECT pipeline_status FROM sessions WHERE conv_id = ?", (conv_id,)

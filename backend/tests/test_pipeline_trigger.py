@@ -90,6 +90,12 @@ class FakeRepo:
                 rows.append((conv_id, self._sessions[conv_id].user_id))
         return rows[:limit]
 
+    async def list_child_popup_conv_ids(self, parent_conv_id: str) -> list[str]:
+        return [
+            cid for cid, s in self._sessions.items()
+            if s.parent_conv_id == parent_conv_id and s.kind == "mentor"
+        ]
+
 
 class FakeRunner:
     async def run(self, script, language, args=""):
@@ -360,6 +366,66 @@ async def test_maybe_run_pipeline_skips_mentor_popup_with_zero_user_turns() -> N
     await service.maybe_run_pipeline("mentor-abc", 1, mock_summarizer)
 
     assert len(mock_summarizer.run_pipeline_calls) == 0
+
+
+# ---------------------------------------------------------------------------
+# Test 7b — parent summary drives its child popups first (ordering guarantee)
+# ---------------------------------------------------------------------------
+
+
+async def test_parent_summary_summarises_child_popups_first() -> None:
+    """A parent exercise summary must summarise its mentor popups before itself,
+    so the parent input picks up their mentor_popup evidence."""
+    repo = FakeRepo()
+    service, _ = _make_service(repo)
+    mock_summarizer = MockSummarizer()
+
+    # An eligible in-session mentor popup linked to the parent exercise.
+    repo._sessions["mentor-pop1"] = Session(
+        conv_id="mentor-pop1", kind="mentor",
+        parent_conv_id="office_hours-parent", created_at="t",
+    )
+    repo._messages["mentor-pop1"] = [
+        Message(role="user", content="Why a colon here?", ts="t"),
+        Message(role="assistant", content="It starts a block.", ts="t"),
+    ]
+    # The parent exercise session, eligible on its own (3 user turns).
+    repo._messages["office_hours-parent"] = [
+        Message(role="user", content=f"msg {i}", ts="t") for i in range(3)
+    ]
+
+    await service.maybe_run_pipeline("office_hours-parent", 1, mock_summarizer)
+
+    summarised = [c[0] for c in mock_summarizer.run_pipeline_calls]
+    assert summarised == ["mentor-pop1", "office_hours-parent"]
+
+
+async def test_parent_summary_skips_already_summarised_child_popups() -> None:
+    """Child popups whose watermark is caught up are not re-summarised, but the
+    parent still runs."""
+    repo = FakeRepo()
+    service, _ = _make_service(repo)
+    mock_summarizer = MockSummarizer()
+
+    repo._sessions["mentor-pop1"] = Session(
+        conv_id="mentor-pop1", kind="mentor",
+        parent_conv_id="office_hours-parent", created_at="t",
+    )
+    repo._messages["mentor-pop1"] = [
+        Message(role="user", content="Why a colon here?", ts="t"),
+    ]
+    # Read once to assign ids, then advance the watermark past them so the popup
+    # has no unsummarised work left.
+    msgs = await repo.list_messages("mentor-pop1")
+    await repo.set_last_summarized_message_id("mentor-pop1", max(m.id for m in msgs))
+    repo._messages["office_hours-parent"] = [
+        Message(role="user", content=f"msg {i}", ts="t") for i in range(3)
+    ]
+
+    await service.maybe_run_pipeline("office_hours-parent", 1, mock_summarizer)
+
+    summarised = [c[0] for c in mock_summarizer.run_pipeline_calls]
+    assert summarised == ["office_hours-parent"]
 
 
 # ---------------------------------------------------------------------------
