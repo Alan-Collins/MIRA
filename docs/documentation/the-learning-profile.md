@@ -177,9 +177,11 @@ A criterion's own state is set by the **latest** evidence about it, with two spe
   than silently flipping the state. Regressions are surfaced prominently so they can be
   followed up.
 
-Alongside the state, each objective carries a **trend** (improving / stable / worsening /
-regression / insufficient-evidence) and timestamps for when mastery was first reached or a
-regression occurred. These drive the ordering of what the mentor and analytics surface first.
+Alongside the state, each objective carries a **trend** (new / improving / stable / declining /
+regression / unknown) — the direction of the most recent change — and timestamps for when mastery
+was first reached or a regression occurred. A **regression** (a fall *from* `mastered`) is kept
+distinct from an ordinary **declining** (a fall that never reached mastery) because they are acted
+on differently. These drive the ordering of what the mentor and analytics surface first.
 
 > **Why this matters for authoring.** Because the roll-up is mechanical, the behaviour you get
 > is fully predictable from your criterion set. If students keep landing on `partial` and never
