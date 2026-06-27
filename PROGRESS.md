@@ -1,5 +1,35 @@
 # Progress
 
+## Make criterion-less objectives impossible; remove holistic rubric-less scoring ✅
+
+Follow-up to the publish-gate work (2026-06-27). Decision: an objective is *narrative scope*
+and its criteria are the *assessable signal* — those roles must not merge, and (pre-release, no
+legacy data) MIRA should never score an objective holistically without a rubric. So enforce
+≥1 criterion at every write path and delete the holistic pipeline entirely.
+
+- **Enforcement moved from publish-time to authoring-time.** New `_require_criteria` 422-guards
+  `create_objective` and `update_objective` (reconcile); `package_import` adds a validation error;
+  candidate approval already guarded. Reverted last turn's publish-gate criteria coupling — the
+  publish gate is coverage-only again (`ObjectiveCoverage.needs_attention`), each gate one role.
+  Frontend `CourseConfigView` shows an immediate inline error on save with no criterion (delete-all-
+  then-re-add inside the form is fine; the *save* is blocked).
+- **Holistic scoring removed (3 pieces):** the `if not criteria` fallback and the "holistic virtual
+  criterion" in `state_service._derive_base_state`/`_rolled_status_from_events` (criterion-less
+  events are now ignored; objective `latest_evidence_event_id` tracks the latest *meaningful*
+  criterion event, falling back to the latest criterion-tagged event so an inconclusive-only
+  objective still gets a `not_observed` row); the empty-criteria `criterion_uid:null` clauses in
+  `extract_learning_evidence.md` and `extract_testout_evidence.md`. Misconceptions keep their own
+  objective-level (null-criterion) ledger — unaffected. `testout_rubric` comment corrected (the
+  `not visible` case is now all-hidden criteria, not zero criteria).
+- **Tests:** reducer-test scaffolding migrated off the null-criterion holistic path (`_seed_objective`
+  now seeds one criterion; `_event` auto-attaches criterion-less calls to it; `_seed_objective_with_
+  criteria` opts out). New test: a raw null-criterion objective event yields no state. Fixed every
+  other suite that created 0-criterion objectives via the API or null evidence (assessor, CLI, manager
+  analytics, mentor tools, exercise/session/student-list/issue/debrief route helpers; the same-DB
+  package round-trip moved to a fresh DB). Backend `1458 passed, 27 skipped`; frontend `967 passed`,
+  `tsc` clean; ruff clean on touched files.
+- **Note:** prompt edits need a backend restart to take effect.
+
 ## Learning-profile docs accuracy + require ≥1 mastery criterion to publish ✅
 
 Doc review (2026-06-27) of `docs/documentation/the-learning-profile.md` (high-level) vs.
