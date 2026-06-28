@@ -165,6 +165,21 @@ class ObjectiveMaterialSummary:
 
 
 @dataclass(frozen=True)
+class AssignmentDigest:
+    id: int
+    digest_uid: str
+    assignment_id: int
+    target: str
+    overview: str
+    assessed_objective_slugs: list[str]
+    sections: list[dict]
+    status: str
+    audit_log_id: int | None
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
 class ObjectiveMaterialSpan:
     id: int
     span_uid: str
@@ -307,6 +322,61 @@ def _summary(row: tuple) -> ObjectiveMaterialSummary:
 
 def _span(row: tuple) -> ObjectiveMaterialSpan:
     return ObjectiveMaterialSpan(*row)
+
+
+_DIGEST_COLS = (
+    "id, digest_uid, assignment_id, target, overview,"
+    " assessed_objective_slugs_json, sections_json, status, audit_log_id,"
+    " created_at, updated_at"
+)
+
+
+def _decode_sections(value: str | None) -> list[dict]:
+    if not value:
+        return []
+    decoded = json.loads(value)
+    if not isinstance(decoded, list):
+        return []
+    out: list[dict] = []
+    for item in decoded:
+        if not isinstance(item, dict):
+            continue
+        out.append(
+            {
+                "heading": str(item.get("heading", "")),
+                "treatment": str(item.get("treatment", "verbatim")),
+                "content": str(item.get("content", "")),
+            }
+        )
+    return out
+
+
+def _encode_sections(value: list[dict]) -> str:
+    cleaned = [
+        {
+            "heading": str(item.get("heading", "")),
+            "treatment": str(item.get("treatment", "verbatim")),
+            "content": str(item.get("content", "")),
+        }
+        for item in value
+    ]
+    return json.dumps(cleaned, separators=(",", ":"))
+
+
+def _digest(row: tuple) -> AssignmentDigest:
+    return AssignmentDigest(
+        id=row[0],
+        digest_uid=row[1],
+        assignment_id=row[2],
+        target=row[3],
+        overview=row[4],
+        assessed_objective_slugs=_decode_list(row[5]),
+        sections=_decode_sections(row[6]),
+        status=row[7],
+        audit_log_id=row[8],
+        created_at=row[9],
+        updated_at=row[10],
+    )
 
 
 def _objective(row: tuple) -> CourseObjective:
@@ -1363,6 +1433,105 @@ class CourseRepository:
     async def delete_span(self, span_id: int) -> None:
         await self._conn.execute(
             "DELETE FROM objective_material_spans WHERE id = ?", (span_id,)
+        )
+        await self._conn.commit()
+
+    # -- Assignment digests -------------------------------------------------
+
+    async def create_assignment_digest(
+        self,
+        *,
+        assignment_id: int,
+        target: str,
+        overview: str,
+        assessed_objective_slugs: list[str],
+        sections: list[dict],
+        status: str = "draft",
+        audit_log_id: int | None = None,
+    ) -> AssignmentDigest:
+        """Insert a digest, replacing any existing one for the same (assignment, target)."""
+        await self._conn.execute(
+            "DELETE FROM assignment_digests WHERE assignment_id = ? AND target = ?",
+            (assignment_id, target),
+        )
+        now = _now_iso()
+        digest_uid = f"digest_{uuid4().hex}"
+        async with self._conn.execute(
+            "INSERT INTO assignment_digests"
+            " (digest_uid, assignment_id, target, overview, assessed_objective_slugs_json,"
+            "  sections_json, status, audit_log_id, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (digest_uid, assignment_id, target, overview,
+             _encode_list(assessed_objective_slugs), _encode_sections(sections),
+             status, audit_log_id, now, now),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_assignment_digest_by_id(row_id)
+        assert result is not None
+        return result
+
+    async def get_assignment_digest_by_id(self, digest_id: int) -> AssignmentDigest | None:
+        return await self._fetch_one(
+            f"SELECT {_DIGEST_COLS} FROM assignment_digests WHERE id = ?",
+            (digest_id,),
+            _digest,
+        )
+
+    async def get_assignment_digest(
+        self, assignment_id: int, target: str
+    ) -> AssignmentDigest | None:
+        return await self._fetch_one(
+            f"SELECT {_DIGEST_COLS} FROM assignment_digests"
+            " WHERE assignment_id = ? AND target = ?",
+            (assignment_id, target),
+            _digest,
+        )
+
+    async def get_assignment_digest_by_uid(self, digest_uid: str) -> AssignmentDigest | None:
+        return await self._fetch_one(
+            f"SELECT {_DIGEST_COLS} FROM assignment_digests WHERE digest_uid = ?",
+            (digest_uid,),
+            _digest,
+        )
+
+    async def list_assignment_digests(self, assignment_id: int) -> list[AssignmentDigest]:
+        return await self._fetch_all(
+            f"SELECT {_DIGEST_COLS} FROM assignment_digests"
+            " WHERE assignment_id = ? ORDER BY target",
+            (assignment_id,),
+            _digest,
+        )
+
+    async def update_assignment_digest(
+        self,
+        digest_id: int,
+        *,
+        overview: str | None = None,
+        assessed_objective_slugs: list[str] | None = None,
+        sections: list[dict] | None = None,
+        status: str | None = None,
+    ) -> AssignmentDigest:
+        fields: dict = {}
+        if overview is not None:
+            fields["overview"] = overview
+        if assessed_objective_slugs is not None:
+            fields["assessed_objective_slugs_json"] = _encode_list(assessed_objective_slugs)
+        if sections is not None:
+            fields["sections_json"] = _encode_sections(sections)
+        if status is not None:
+            fields["status"] = status
+        return await self._update(
+            "assignment_digests",
+            digest_id,
+            fields,
+            {"overview", "assessed_objective_slugs_json", "sections_json", "status"},
+            self.get_assignment_digest_by_id,
+        )
+
+    async def delete_assignment_digest(self, digest_id: int) -> None:
+        await self._conn.execute(
+            "DELETE FROM assignment_digests WHERE id = ?", (digest_id,)
         )
         await self._conn.commit()
 
