@@ -56,6 +56,9 @@ Pipeline workers (`pipeline_workers/`; structured output, no caching):
 - `extract_learning_evidence.md` — turns a session transcript into per-objective evidence rows.
 - `extract_testout_evidence.md` — evidence extraction for test-out sessions.
 - `extract_course_objectives.md` — proposes candidate course objectives from materials.
-- `index_course_materials.md` — produces per-objective material summaries.
+- `index_course_materials.md` — produces per-objective material summaries (plus boundary-quote
+  spans the backend resolves to exact material slices).
+- `index_assignment.md` — the assignment section router: per section, keep the instructor's
+  wording verbatim or compress background to a topic summary, and link assessed objectives.
 - `screen_manager_prompt.md` — pre-save safety screen for manager-authored exercise prompts.
 - `draft_exercise.md` — drafts a new exercise from a manager brief.

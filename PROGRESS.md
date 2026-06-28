@@ -15,9 +15,20 @@ Decisions: Area B (material spans) first w/ manager review UI, then Area A
 - ✅ manager span-review UI in summary browser (view + delete).
 - All backend (1495) + CourseConfigView (52) tests green.
 
-### Area A — assignment digest (section router)
-- 📋 not started. Table + `AssignmentDigestService` + `index_assignment.md` prompt
-  + route + `get_assignment_context` rework + manager UI.
+### Area A — assignment digest (section router) ✅ COMPLETE
+- ✅ `assignment_digests` table + repo methods (cascade off assignment).
+- ✅ `assignment_digest_service.py` + `index_assignment.md` (per-section verbatim vs
+  summarize; objective linkage; runs over prompt + gated solution).
+- ✅ wired in server.py; trigger/list/patch/delete routes; digests in course detail.
+- ✅ `get_assignment_context` serves prompt_digest/solution_digest (gated), raw fallback.
+- ✅ manager UI: AssignmentDigestPanel (index, view sections, approve, delete).
+- All backend (1510) + frontend (981) tests green.
+
+## ✅ DONE — both areas shipped 2026-06-28. Next idea (not started):
+digests are served regardless of approval status (parity with material summaries);
+if managers want approval-gating before mentors see a digest, add a status filter in
+`get_assignment_context`. Also consider digesting `get_objective_excerpt`-style spans
+for assignments, and an editable (not just delete) span/section review.
 
 ## Guarantee mentor popups are summarised before their parent exercise ✅
 
