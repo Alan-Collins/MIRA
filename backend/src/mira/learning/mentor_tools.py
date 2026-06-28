@@ -718,19 +718,29 @@ async def get_assignment_context(
         "post_due_help_policy": assignment.post_due_help_policy,
         "withheld_content": withheld,
     }
+    # Serve the section-router digest when one exists (background compressed, task
+    # wording preserved verbatim, assessed objectives linked); fall back to the raw
+    # body otherwise. The digest is a representation change, not a permissions change:
+    # visibility / solution gating below is identical to the verbatim path.
+    prompt_digest = await course_repo.get_assignment_digest(assignment.id, "prompt")
+    solution_digest = await course_repo.get_assignment_digest(assignment.id, "solution")
+
     if visible:
-        payload["prompt_body"] = assignment.prompt_body
+        if prompt_digest is not None:
+            payload["prompt_digest"] = _digest_payload(prompt_digest)
+        else:
+            payload["prompt_body"] = assignment.prompt_body
     else:
-        withheld.append(
-            {
-                "field": "prompt_body",
-                "reason": reason,
-            }
-        )
+        withheld.append({"field": "prompt_body", "reason": reason})
+
     if visible and solution_visible:
-        payload["solution_body"] = assignment.solution_body
+        if solution_digest is not None:
+            payload["solution_digest"] = _digest_payload(solution_digest)
+        else:
+            payload["solution_body"] = assignment.solution_body
     else:
         payload["solution_body"] = None
+        payload["solution_digest"] = None
         withheld.append(
             {
                 "field": "solution_body",
@@ -738,3 +748,11 @@ async def get_assignment_context(
             }
         )
     return payload
+
+
+def _digest_payload(digest: Any) -> dict[str, Any]:
+    return {
+        "overview": digest.overview,
+        "assessed_objective_slugs": digest.assessed_objective_slugs,
+        "sections": digest.sections,
+    }

@@ -15,6 +15,10 @@ from pydantic import BaseModel, Field
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
 from ..course.criterion_lint import lint_criteria
+from ..course.assignment_digest_service import (
+    AssignmentDigestAlreadyRunning,
+    AssignmentDigestService,
+)
 from ..course.material_indexing_service import (
     MaterialIndexingAlreadyRunning,
     MaterialIndexingService,
@@ -80,6 +84,10 @@ def _objective_extraction_service(request: Request) -> ObjectiveExtractionServic
 
 def _material_indexing_service(request: Request) -> MaterialIndexingService:
     return request.app.state.material_indexing_service
+
+
+def _assignment_digest_service(request: Request) -> AssignmentDigestService:
+    return request.app.state.assignment_digest_service
 
 
 def _learning_state_service(request: Request) -> LearningStateService:
@@ -913,6 +921,117 @@ async def get_assignment_debug(
         }
     )
     return data
+
+
+class AssignmentDigestUpdateRequest(BaseModel):
+    overview: str | None = None
+    assessed_objective_slugs: list[Annotated[str, Field(max_length=120)]] | None = None
+    sections: list[dict[str, Any]] | None = None
+    status: str | None = None
+
+
+def _digest_dump(digest: Any) -> dict[str, Any]:
+    return {
+        "digest_uid": digest.digest_uid,
+        "assignment_id": digest.assignment_id,
+        "target": digest.target,
+        "overview": digest.overview,
+        "assessed_objective_slugs": digest.assessed_objective_slugs,
+        "sections": digest.sections,
+        "status": digest.status,
+        "audit_log_id": digest.audit_log_id,
+        "created_at": digest.created_at,
+        "updated_at": digest.updated_at,
+    }
+
+
+async def _assignment_or_404(repo: CourseRepository, course_run_id: int, assignment_slug: str):
+    assignment = await repo.get_assignment_by_slug(course_run_id, assignment_slug)
+    if assignment is None:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    return assignment
+
+
+@router.post("/{run_slug}/assignments/{assignment_slug}/index", status_code=201)
+async def trigger_assignment_indexing(
+    run_slug: str,
+    assignment_slug: str,
+    request: Request,
+    user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    await _assignment_or_404(repo, run.id, assignment_slug)
+    try:
+        created = await _assignment_digest_service(request).index_assignment(
+            course_run_slug=run.slug,
+            assignment_slug=assignment_slug,
+            triggered_by_user_id=user.id,
+        )
+    except AssignmentDigestAlreadyRunning as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"already_running": True, "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return [_digest_dump(d) for d in created]
+
+
+@router.get("/{run_slug}/assignments/{assignment_slug}/digests")
+async def list_assignment_digests(
+    run_slug: str,
+    assignment_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    assignment = await _assignment_or_404(repo, run.id, assignment_slug)
+    return [_digest_dump(d) for d in await repo.list_assignment_digests(assignment.id)]
+
+
+async def _digest_by_uid_or_404(repo: CourseRepository, course_run_id: int, digest_uid: str):
+    digest = await repo.get_assignment_digest_by_uid(digest_uid)
+    if digest is None:
+        raise HTTPException(status_code=404, detail="Assignment digest not found")
+    assignment = await repo.get_assignment(digest.assignment_id)
+    if assignment is None or assignment.course_run_id != course_run_id:
+        raise HTTPException(status_code=404, detail="Assignment digest not found")
+    return digest
+
+
+@router.patch("/{run_slug}/assignment-digests/{digest_uid}")
+async def update_assignment_digest_row(
+    run_slug: str,
+    digest_uid: str,
+    body: AssignmentDigestUpdateRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    digest = await _digest_by_uid_or_404(repo, run.id, digest_uid)
+    fields = body.model_dump(exclude_unset=True)
+    if not fields:
+        raise HTTPException(status_code=422, detail="No fields to update")
+    if "status" in fields and fields["status"] not in ("draft", "approved", "flagged"):
+        raise HTTPException(status_code=422, detail="Invalid status")
+    updated = await repo.update_assignment_digest(digest.id, **fields)
+    return _digest_dump(updated)
+
+
+@router.delete("/{run_slug}/assignment-digests/{digest_uid}", status_code=204)
+async def delete_assignment_digest_row(
+    run_slug: str,
+    digest_uid: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> None:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    digest = await _digest_by_uid_or_404(repo, run.id, digest_uid)
+    await repo.delete_assignment_digest(digest.id)
 
 
 @router.post("/{run_slug}/objectives", status_code=201)

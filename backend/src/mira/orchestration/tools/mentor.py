@@ -412,8 +412,13 @@ GET_MATERIAL_SECTION_TOOL: dict = {
 GET_ASSIGNMENT_CONTEXT_TOOL: dict = {
     "name": "get_assignment_context",
     "description": (
-        "Return assignment context for a course run. Backend withholds locked solutions "
-        "before solution_visible_from and explains withheld fields."
+        "Return assignment context for a course run. When the assignment has been indexed "
+        "you receive a structured digest (`prompt_digest` / `solution_digest`): an overview, "
+        "the objectives it assesses, and per-section content where task and submission "
+        "instructions are preserved verbatim while lengthy background is compressed to a "
+        "topic summary. Otherwise you receive the raw `prompt_body` / `solution_body`. "
+        "Backend withholds locked solutions before solution_visible_from and explains "
+        "withheld fields."
     ),
     "input_schema": {
         "type": "object",

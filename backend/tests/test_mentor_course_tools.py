@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from mira.learning.mentor_tools import (
+    get_assignment_context,
     get_current_course_context,
     get_material_section,
     get_objective_excerpt,
@@ -632,3 +633,90 @@ async def test_get_current_course_context_payload_is_compact(
 
     encoded = json.dumps(result)
     assert len(encoded) < 2000
+
+
+# ---------------------------------------------------------------------------
+# get_assignment_context (digest-aware)
+# ---------------------------------------------------------------------------
+
+
+_NOW = datetime(2026, 5, 13, tzinfo=timezone.utc)
+
+
+async def _make_assignment(repo: CourseRepository, run_id: int, **kw):
+    return await repo.create_assignment(
+        assignment_uid=kw.pop("uid", "asg-1"),
+        course_run_id=run_id,
+        module_id=None,
+        slug=kw.pop("slug", "hw1"),
+        title="Homework 1",
+        prompt_body=kw.pop("prompt_body", "Background prose. Task: implement X."),
+        solution_body=kw.pop("solution_body", "Full solution prose."),
+        **kw,
+    )
+
+
+async def test_get_assignment_context_serves_prompt_digest_when_present(
+    repo: CourseRepository,
+) -> None:
+    run = await _make_run(repo)
+    assignment = await _make_assignment(repo, run.id)
+    await repo.create_assignment_digest(
+        assignment_id=assignment.id, target="prompt",
+        overview="Implement X.", assessed_objective_slugs=["obj-a"],
+        sections=[
+            {"heading": "Background", "treatment": "summarize", "content": "Topics named."},
+            {"heading": "Task", "treatment": "verbatim", "content": "implement X."},
+        ],
+    )
+
+    result = await get_assignment_context(
+        course_repo=repo, course_run_slug=run.slug, assignment_slug="hw1", at=_NOW
+    )
+
+    assert "prompt_body" not in result  # raw body replaced by digest
+    assert result["prompt_digest"]["overview"] == "Implement X."
+    assert result["prompt_digest"]["assessed_objective_slugs"] == ["obj-a"]
+    assert result["prompt_digest"]["sections"][1]["treatment"] == "verbatim"
+
+
+async def test_get_assignment_context_falls_back_to_raw_prompt_without_digest(
+    repo: CourseRepository,
+) -> None:
+    run = await _make_run(repo)
+    await _make_assignment(repo, run.id, prompt_body="Raw verbatim prompt.")
+
+    result = await get_assignment_context(
+        course_repo=repo, course_run_slug=run.slug, assignment_slug="hw1", at=_NOW
+    )
+    assert result["prompt_body"] == "Raw verbatim prompt."
+    assert "prompt_digest" not in result
+
+
+async def test_get_assignment_context_serves_solution_digest_only_when_unlocked(
+    repo: CourseRepository,
+) -> None:
+    run = await _make_run(repo)
+    # Solution locked: visible_from in the future.
+    assignment = await _make_assignment(
+        repo, run.id, solution_visible_from="2099-01-01T00:00:00+00:00"
+    )
+    await repo.create_assignment_digest(
+        assignment_id=assignment.id, target="solution",
+        overview="Solution.", assessed_objective_slugs=[],
+        sections=[{"heading": "Steps", "treatment": "verbatim", "content": "Step 1."}],
+    )
+
+    locked = await get_assignment_context(
+        course_repo=repo, course_run_slug=run.slug, assignment_slug="hw1", at=_NOW
+    )
+    assert locked.get("solution_digest") is None
+    assert locked["solution_body"] is None
+    assert any(w["field"] == "solution_body" for w in locked["withheld_content"])
+
+    # Now past the visibility date.
+    unlocked = await get_assignment_context(
+        course_repo=repo, course_run_slug=run.slug, assignment_slug="hw1",
+        at=datetime(2099, 6, 1, tzinfo=timezone.utc),
+    )
+    assert unlocked["solution_digest"]["sections"][0]["content"] == "Step 1."

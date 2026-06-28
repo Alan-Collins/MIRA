@@ -27,6 +27,7 @@ from .conversations.routes import router as conversations_router
 from .conversations.history_routes import router as exercise_history_router
 from .course.routes import router as course_router
 from .course.routes import template_router as course_template_router
+from .course.assignment_digest_service import AssignmentDigestService
 from .course.material_indexing_service import MaterialIndexingService
 from .course.objective_extraction_service import ObjectiveExtractionService
 from .export.routes import router as export_router
@@ -122,6 +123,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config_repo=config_repo,
     )
     material_indexing_service = MaterialIndexingService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=pipeline_audit_repo,
+        prompt_loader=PromptLoader(settings.prompts_dir),
+        model=settings.model,
+        config_repo=config_repo,
+    )
+    assignment_digest_service = AssignmentDigestService(
         llm=llm,
         course_repo=course_repo,
         audit_repo=pipeline_audit_repo,
@@ -225,6 +234,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.calibration_service = calibration_service
     app.state.objective_extraction_service = objective_extraction_service
     app.state.material_indexing_service = material_indexing_service
+    app.state.assignment_digest_service = assignment_digest_service
     app.state.learning_state_service = learning_state_service
     app.state.summarizer = summarizer
     app.state.runner = runner

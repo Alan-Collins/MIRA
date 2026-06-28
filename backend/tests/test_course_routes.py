@@ -1606,6 +1606,79 @@ def _install_fake_indexing_service(client: TestClient, responses_by_objective: d
     client.app.state.material_indexing_service = FakeIndexingService()
 
 
+def _install_fake_assignment_digest_service(client: TestClient):
+    """Install a fake AssignmentDigestService that persists a prompt + solution digest."""
+    class FakeAssignmentDigestService:
+        async def index_assignment(self, *, course_run_slug, assignment_slug, triggered_by_user_id=None):
+            repo = client.app.state.course_repo
+            run = await repo.get_run_by_slug(course_run_slug)
+            assignment = await repo.get_assignment_by_slug(run.id, assignment_slug)
+            created = []
+            for target in ("prompt", "solution"):
+                created.append(
+                    await repo.create_assignment_digest(
+                        assignment_id=assignment.id,
+                        target=target,
+                        overview=f"{target} overview",
+                        assessed_objective_slugs=[],
+                        sections=[{"heading": "Task", "treatment": "verbatim", "content": "Do it."}],
+                    )
+                )
+            return created
+
+    client.app.state.assignment_digest_service = FakeAssignmentDigestService()
+
+
+def test_manager_can_trigger_and_review_assignment_digests(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    assignment = _create_assignment(client, headers, course, module_id=None, slug="hw1")
+    _install_fake_assignment_digest_service(client)
+
+    triggered = client.post(
+        f"/courses/{course['slug']}/assignments/{assignment['slug']}/index",
+        headers=headers,
+    )
+    assert triggered.status_code == 201
+    digests = triggered.json()
+    assert {d["target"] for d in digests} == {"prompt", "solution"}
+
+    listed = client.get(
+        f"/courses/{course['slug']}/assignments/{assignment['slug']}/digests",
+        headers=headers,
+    )
+    assert listed.status_code == 200
+    prompt = next(d for d in listed.json() if d["target"] == "prompt")
+    assert prompt["sections"][0]["treatment"] == "verbatim"
+
+    approved = client.patch(
+        f"/courses/{course['slug']}/assignment-digests/{prompt['digest_uid']}",
+        json={"status": "approved"},
+        headers=headers,
+    )
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "approved"
+
+    deleted = client.delete(
+        f"/courses/{course['slug']}/assignment-digests/{prompt['digest_uid']}",
+        headers=headers,
+    )
+    assert deleted.status_code == 204
+
+
+def test_assignment_indexing_requires_manager_role(client: TestClient) -> None:
+    user_headers = _user_headers(client)
+    manager_headers = _manager_headers(client)
+    course = _create_course(client, manager_headers)
+    assignment = _create_assignment(client, manager_headers, course, module_id=None, slug="hw1")
+
+    resp = client.post(
+        f"/courses/{course['slug']}/assignments/{assignment['slug']}/index",
+        headers=user_headers,
+    )
+    assert resp.status_code == 403
+
+
 def test_manager_can_trigger_module_indexing(client: TestClient) -> None:
     headers = _manager_headers(client)
     course, module, _objective = _seed_module_with_approved_objective(client, headers)
