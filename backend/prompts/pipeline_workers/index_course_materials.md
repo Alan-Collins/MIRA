@@ -61,6 +61,24 @@ For every summary include these fields:
     material alone. Pick this when in doubt between `supported` and `weak`.
   - `"unsupported"`: the material does not teach this criterion or objective. A passing
     mention in a single sentence without explanation is `unsupported`, not `weak`.
+- `spans` — an array marking the **exact passages** in the material body that carry this
+  criterion's (or objective's) evidence. Each span is an object with `start_quote` and
+  `end_quote`: short **verbatim quotes** (roughly 6–15 words each) copied from the material,
+  one marking where the relevant passage begins and one where it ends. The backend resolves
+  these quotes to character offsets and serves the enclosed slice to the mentor, so they must
+  be quotes that actually appear in the body. Rules:
+  - Quote the material **verbatim** — do not paraphrase, fix typos, or normalise spacing.
+    The backend tolerates minor differences, but the closer to exact, the more reliable.
+  - A passage that is one short paragraph can use the same sentence fragment for both
+    `start_quote` and `end_quote`. A passage spanning several paragraphs should quote the
+    first words of the opening sentence and the last words of the closing sentence.
+  - Emit **one span per distinct passage**. If the evidence for a criterion lives in two
+    separate places in the material, emit two spans. Do not try to bridge unrelated regions
+    with one span.
+  - Choose spans by **what teaches the criterion**, not by where headings happen to fall — a
+    span may be a sub-part of a section, or cross a heading, as the content dictates.
+  - For a `"supported"` or `"weak"` summary, include at least one span. For an
+    `"unsupported"` summary, set `spans` to an empty array `[]` (there is no evidence to mark).
 
 ## Output rules
 
@@ -101,28 +119,51 @@ A correct output (illustrative):
       "summary_body": "The material introduces variable expansion as the substitution Bash performs before running a command, covering both bare-dollar and curly-brace forms, with a section on disambiguating expansion.",
       "source_material_slug": "week-2-environments",
       "source_anchor": "variable-expansion",
-      "support_status": "supported"
+      "support_status": "supported",
+      "spans": [
+        {
+          "start_quote": "Variable expansion is the process by which Bash substitutes",
+          "end_quote": "Use $NAME inside any command"
+        },
+        {
+          "start_quote": "Use curly-brace expansion syntax to expand only",
+          "end_quote": "not treated as part of the variable name"
+        }
+      ]
     },
     {
       "criterion_position": 0,
       "summary_body": "Variable expansion is introduced via $NAME, with multiple runnable examples that echo expanded values inside commands.",
       "source_material_slug": "week-2-environments",
       "source_anchor": "variable-expansion",
-      "support_status": "supported"
+      "support_status": "supported",
+      "spans": [
+        {
+          "start_quote": "Variable expansion is the process by which Bash substitutes",
+          "end_quote": "Use $NAME inside any command"
+        }
+      ]
     },
     {
       "criterion_position": 1,
       "summary_body": "A dedicated subsection walks through the disambiguation case and explains why Bash treats the underscore as part of the variable name without curly-brace expansion syntax.",
       "source_material_slug": "week-2-environments",
       "source_anchor": "disambiguating-expansion",
-      "support_status": "supported"
+      "support_status": "supported",
+      "spans": [
+        {
+          "start_quote": "Use curly-brace expansion syntax to expand only the part",
+          "end_quote": "not treated as part of the variable name"
+        }
+      ]
     },
     {
       "criterion_position": 2,
       "summary_body": "The material does not cover Bash debugger traps. The closest section is the general scripting introduction, but it discusses neither traps nor early-exit debugging workflows.",
       "source_material_slug": "week-2-environments",
       "source_anchor": null,
-      "support_status": "unsupported"
+      "support_status": "unsupported",
+      "spans": []
     }
   ]
 }

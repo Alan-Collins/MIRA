@@ -138,6 +138,8 @@ def _summary_payload(
     source_slug: str = "week-03-notes",
     overall_support: str = "supported",
     criterion_supports: list[str] | None = None,
+    overall_spans: list[dict] | None = None,
+    criterion_spans: list[dict] | None = None,
 ) -> dict:
     supports = criterion_supports or [overall_support] * criteria_count
     summaries = [
@@ -147,6 +149,7 @@ def _summary_payload(
             "source_material_slug": source_slug,
             "source_anchor": "tuples",
             "support_status": overall_support,
+            "spans": overall_spans or [],
         }
     ]
     for i in range(criteria_count):
@@ -157,6 +160,7 @@ def _summary_payload(
                 "source_material_slug": source_slug,
                 "source_anchor": "indexing",
                 "support_status": supports[i],
+                "spans": criterion_spans if i == 0 and criterion_spans else [],
             }
         )
     return {"objective_slug": objective_slug, "summaries": summaries}
@@ -313,6 +317,81 @@ async def test_index_module_persists_summaries_per_criterion(
     assert all(s.source_material_id is not None for s in persisted)
     assert all(s.audit_log_id is not None for s in persisted)
     assert {s.summary_uid for s in created} == {s.summary_uid for s in persisted}
+
+
+async def test_index_module_resolves_and_persists_spans(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    """Boundary quotes on a summary are resolved to indices and stored as spans."""
+    _run, module, material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=1, criteria_per_objective=1
+    )
+    objective = objectives[0]
+    # The body is "# Tuples\nTuples cannot be mutated.\n\n## Indexing\nTuple indexing is zero-based.\n"
+    payload = _summary_payload(
+        objective_slug=objective.slug,
+        criteria_count=1,
+        overall_spans=[
+            {"start_quote": "Tuples cannot be mutated", "end_quote": "cannot be mutated"}
+        ],
+        criterion_spans=[
+            # LLM emits collapsed whitespace / casing; resolver must still anchor it.
+            {"start_quote": "tuple indexing is", "end_quote": "zero-based"}
+        ],
+    )
+    llm = FakeLLM([json.dumps(payload)])
+    service = _service(course_repo=course_repo, audit_repo=audit_repo, llm=llm)
+
+    await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
+
+    summaries = await course_repo.list_summaries_for_objective(objective.id)
+    overall = next(s for s in summaries if s.criterion_id is None)
+    crit = next(s for s in summaries if s.criterion_id is not None)
+
+    overall_spans = await course_repo.list_spans_for_summary(overall.id)
+    assert len(overall_spans) == 1
+    span = overall_spans[0]
+    assert span.source_material_id == material.id
+    assert material.body[span.span_start : span.span_end] == "Tuples cannot be mutated"
+
+    crit_spans = await course_repo.list_spans_for_summary(crit.id)
+    assert len(crit_spans) == 1
+    assert (
+        material.body[crit_spans[0].span_start : crit_spans[0].span_end]
+        == "Tuple indexing is zero-based"
+    )
+
+    all_for_obj = await course_repo.list_spans_for_objective(objective.id)
+    assert len(all_for_obj) == 2
+
+
+async def test_index_module_drops_unresolvable_spans(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    """A span whose quotes don't appear in the body is silently skipped, not fatal."""
+    _run, module, _material, objectives = await _seed_module_with_objectives(
+        course_repo, objective_count=1, criteria_per_objective=1
+    )
+    objective = objectives[0]
+    payload = _summary_payload(
+        objective_slug=objective.slug,
+        criteria_count=1,
+        overall_spans=[
+            {"start_quote": "this text is absent", "end_quote": "also absent entirely"}
+        ],
+    )
+    llm = FakeLLM([json.dumps(payload)])
+    service = _service(course_repo=course_repo, audit_repo=audit_repo, llm=llm)
+
+    created = await service.index_module(
+        course_run_slug="cs1-spring", module_slug=module.slug
+    )
+
+    assert len(created) == 2  # summaries still persisted
+    overall = next(s for s in created if s.criterion_id is None)
+    assert await course_repo.list_spans_for_summary(overall.id) == []
 
 
 async def test_support_status_unsupported_marks_status_flagged(

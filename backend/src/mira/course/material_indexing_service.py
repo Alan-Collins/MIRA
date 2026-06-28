@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 
 from ..llm.anthropic_client import AnthropicClient
 from ..personas.prompt_loader import PromptLoader
+from .span_resolver import resolve_span
 from ..storage.course_repository import (
     CourseMaterial,
     CourseRepository,
@@ -60,6 +61,18 @@ MATERIAL_INDEXING_OUTPUT_CONFIG: dict[str, Any] = {
                                 "type": "string",
                                 "enum": ["supported", "weak", "unsupported"],
                             },
+                            "spans": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "start_quote": {"type": "string", "minLength": 1},
+                                        "end_quote": {"type": "string", "minLength": 1},
+                                    },
+                                    "required": ["start_quote", "end_quote"],
+                                    "additionalProperties": False,
+                                },
+                            },
                         },
                         "required": [
                             "criterion_position",
@@ -67,6 +80,7 @@ MATERIAL_INDEXING_OUTPUT_CONFIG: dict[str, Any] = {
                             "source_material_slug",
                             "source_anchor",
                             "support_status",
+                            "spans",
                         ],
                         "additionalProperties": False,
                     },
@@ -80,12 +94,18 @@ MATERIAL_INDEXING_OUTPUT_CONFIG: dict[str, Any] = {
 }
 
 
+class IndexedSpan(BaseModel):
+    start_quote: str = Field(min_length=1)
+    end_quote: str = Field(min_length=1)
+
+
 class IndexedSummary(BaseModel):
     criterion_position: int | None
     summary_body: str = Field(min_length=1)
     source_material_slug: str = Field(min_length=1)
     source_anchor: str | None = None
     support_status: Literal["supported", "weak", "unsupported"]
+    spans: list[IndexedSpan] = Field(default_factory=list)
 
 
 class IndexedObjective(BaseModel):
@@ -416,8 +436,37 @@ class MaterialIndexingService:
                 status=status,
                 audit_log_id=audit.id,
             )
+            await self._persist_spans(row.id, material, summary.spans)
             created.append(row)
         return created
+
+    async def _persist_spans(
+        self, summary_id: int, material: CourseMaterial, spans: list[IndexedSpan]
+    ) -> None:
+        """Resolve each boundary-quote pair to a body span and persist the resolved ones.
+
+        Quotes that the resolver cannot anchor (LLM cited text not in the body, or an
+        inverted ordering) are dropped silently — a bad span is not worth failing the
+        whole indexing call over, and the audit log retains the raw output.
+        """
+        body = material.body or ""
+        position = 0
+        for span in spans:
+            resolved = resolve_span(body, span.start_quote, span.end_quote)
+            if resolved is None:
+                continue
+            await self._course_repo.create_span(
+                summary_id=summary_id,
+                source_material_id=material.id,
+                start_quote=span.start_quote,
+                end_quote=span.end_quote,
+                span_start=resolved.start,
+                span_end=resolved.end,
+                method=resolved.method,
+                score=resolved.score,
+                position=position,
+            )
+            position += 1
 
     @staticmethod
     def _duration_ms(started: float) -> int:
