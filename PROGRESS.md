@@ -1,5 +1,24 @@
 # Progress
 
+## 🔄 Course material / assignment processing review (2026-06-28)
+
+Decisions: Area B (material spans) first w/ manager review UI, then Area A
+(assignment digest, section-router over prompt+solution). Span repr = quote-anchored
++ resolved indices, fuzzy-matched (LLMs don't reproduce quotes byte-for-byte).
+
+### Area B — objective material spans ✅ COMPLETE
+- ✅ `course/span_resolver.py` — fuzzy quote→span resolver (exact/normalized/fuzzy).
+- ✅ `objective_material_spans` table + repo methods (cascade off summary).
+- ✅ indexing pipeline emits boundary quotes, resolves + persists spans.
+- ✅ `get_objective_excerpt` mentor tool + prompt/notice wiring.
+- ✅ spans exposed on summaries API + delete-span route.
+- ✅ manager span-review UI in summary browser (view + delete).
+- All backend (1495) + CourseConfigView (52) tests green.
+
+### Area A — assignment digest (section router)
+- 📋 not started. Table + `AssignmentDigestService` + `index_assignment.md` prompt
+  + route + `get_assignment_context` rework + manager UI.
+
 ## Guarantee mentor popups are summarised before their parent exercise ✅
 
 Bugfix (2026-06-27): the parent exercise summary loads `mentor_popup` evidence by
