@@ -234,6 +234,89 @@
   font-size: 0.9rem;
 }
 
+.record-row__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.assignment-digest {
+  width: 100%;
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.assignment-digest__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.assignment-digest__card {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.assignment-digest__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.assignment-digest__actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+
+.assignment-digest__overview {
+  margin: 8px 0;
+  font-style: italic;
+  color: var(--text);
+}
+
+.assignment-digest__sections {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.digest-section {
+  border-left: 3px solid var(--border);
+  padding: 4px 10px;
+}
+
+.digest-section--verbatim {
+  border-left-color: #3fb950;
+}
+
+.digest-section--summarize {
+  border-left-color: #d29922;
+}
+
+.digest-section__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.digest-section__content {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  font-size: 0.9rem;
+}
+
 .empty-state-actions {
   display: flex;
   flex-wrap: wrap;

@@ -53,6 +53,25 @@ type CourseMaterial = {
   updated_at: string;
 };
 
+type AssignmentDigestSection = {
+  heading: string;
+  treatment: 'verbatim' | 'summarize';
+  content: string;
+};
+
+type AssignmentDigest = {
+  digest_uid: string;
+  assignment_id: number;
+  target: 'prompt' | 'solution';
+  overview: string;
+  assessed_objective_slugs: string[];
+  sections: AssignmentDigestSection[];
+  status: 'draft' | 'approved' | 'flagged';
+  audit_log_id: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
 type CourseAssignment = {
   id: number;
   assignment_uid: string;
@@ -196,6 +215,7 @@ type CourseDetail = {
   modules: CourseModule[];
   materials: CourseMaterial[];
   assignments: CourseAssignment[];
+  assignment_digests?: Record<string, AssignmentDigest[]>;
   objectives: CourseObjective[];
   objective_candidates?: ObjectiveCandidate[];
   coverage?: CourseCoverage;
@@ -387,6 +407,85 @@ function FieldId({ label, value }: { label: string; value: string | number | nul
   return <span className="course-id">{label}: {value ?? 'none'}</span>;
 }
 
+function AssignmentDigestPanel({
+  assignment,
+  digests,
+  indexing,
+  onIndex,
+  onApprove,
+  onDelete,
+}: {
+  assignment: CourseAssignment;
+  digests: AssignmentDigest[];
+  indexing: boolean;
+  onIndex: () => void;
+  onApprove: (digestUid: string) => void;
+  onDelete: (digestUid: string) => void;
+}) {
+  const hasSolution = Boolean(assignment.solution_body && assignment.solution_body.trim());
+  const rows = Array.isArray(digests) ? digests : [];
+  return (
+    <div className="assignment-digest">
+      <div className="assignment-digest__toolbar">
+        <button type="button" className="btn-secondary btn-sm" disabled={indexing} onClick={onIndex}>
+          {indexing
+            ? 'Indexing…'
+            : rows.length > 0
+              ? 'Re-index for mentor'
+              : 'Index for mentor'}
+        </button>
+        <span className="muted">
+          Builds the mentor-facing digest (background summarised, task wording kept verbatim
+          {hasSolution ? ', plus the solution' : ''}).
+        </span>
+      </div>
+      {rows.length === 0 ? (
+        <p className="empty-state">Not yet indexed — the mentor receives the raw assignment body.</p>
+      ) : (
+        rows.map((digest) => (
+          <div key={digest.digest_uid} className="assignment-digest__card">
+            <div className="assignment-digest__head">
+              <span className={`badge badge--${digest.target === 'prompt' ? 'active' : 'draft'}`}>
+                {digest.target}
+              </span>
+              <span className={`badge badge--${digest.status === 'approved' ? 'finished' : 'in-progress'}`}>
+                {digest.status}
+              </span>
+              {digest.assessed_objective_slugs.length > 0 && (
+                <span className="muted">assesses: {digest.assessed_objective_slugs.join(', ')}</span>
+              )}
+              <span className="assignment-digest__actions">
+                {digest.status !== 'approved' && (
+                  <button type="button" className="btn-secondary btn-sm" onClick={() => onApprove(digest.digest_uid)}>
+                    Approve
+                  </button>
+                )}
+                <button type="button" className="btn-danger btn-sm" onClick={() => onDelete(digest.digest_uid)}>
+                  Delete
+                </button>
+              </span>
+            </div>
+            <p className="assignment-digest__overview">{digest.overview}</p>
+            <ul className="assignment-digest__sections">
+              {digest.sections.map((section, idx) => (
+                <li key={idx} className={`digest-section digest-section--${section.treatment}`}>
+                  <div className="digest-section__head">
+                    <strong>{section.heading || '(untitled)'}</strong>
+                    <span className={`badge badge--${section.treatment === 'verbatim' ? 'finished' : 'draft'}`}>
+                      {section.treatment}
+                    </span>
+                  </div>
+                  <p className="digest-section__content">{section.content}</p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
 function candidateFieldValue(candidate: ObjectiveCandidate, field: CandidateEditableField): string {
   if (field === 'source_material_slugs') return candidate.source_material_slugs.join('\n');
   return String(candidate[field] ?? '');
@@ -523,6 +622,7 @@ export function CourseConfigView() {
   const [materialForm, setMaterialForm] = useState(EMPTY_MATERIAL);
   const [isMaterialDropActive, setIsMaterialDropActive] = useState(false);
   const [assignmentForm, setAssignmentForm] = useState(EMPTY_ASSIGNMENT);
+  const [indexingAssignmentSlugs, setIndexingAssignmentSlugs] = useState<Set<string>>(new Set());
   const [objectiveForm, setObjectiveForm] = useState(EMPTY_OBJECTIVE);
   const [objectiveCriteria, setObjectiveCriteria] = useState<CriterionPayload[]>(EMPTY_OBJECTIVE_CRITERIA);
 
@@ -911,6 +1011,58 @@ export function CourseConfigView() {
       return;
     }
     setAssignmentForm(EMPTY_ASSIGNMENT);
+    await loadDetail(selectedSlug);
+  }
+
+  async function indexAssignment(assignment: CourseAssignment) {
+    if (!selectedSlug) return;
+    setIndexingAssignmentSlugs((prev) => new Set(prev).add(assignment.slug));
+    try {
+      const resp = await fetch(
+        `/courses/${selectedSlug}/assignments/${assignment.slug}/index`,
+        { method: 'POST', headers: authHeaders() },
+      );
+      if (!resp.ok) {
+        setError(`Index assignment failed (${resp.status})`);
+        return;
+      }
+      await loadDetail(selectedSlug);
+    } finally {
+      setIndexingAssignmentSlugs((prev) => {
+        const next = new Set(prev);
+        next.delete(assignment.slug);
+        return next;
+      });
+    }
+  }
+
+  async function patchAssignmentDigest(
+    digestUid: string,
+    body: Partial<Pick<AssignmentDigest, 'status' | 'overview' | 'sections' | 'assessed_objective_slugs'>>,
+  ) {
+    if (!selectedSlug) return;
+    const resp = await fetch(`/courses/${selectedSlug}/assignment-digests/${digestUid}`, {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      setError(`Update digest failed (${resp.status})`);
+      return;
+    }
+    await loadDetail(selectedSlug);
+  }
+
+  async function deleteAssignmentDigest(digestUid: string) {
+    if (!selectedSlug) return;
+    const resp = await fetch(`/courses/${selectedSlug}/assignment-digests/${digestUid}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    if (!resp.ok) {
+      setError(`Delete digest failed (${resp.status})`);
+      return;
+    }
     await loadDetail(selectedSlug);
   }
 
@@ -1569,6 +1721,7 @@ export function CourseConfigView() {
     () => detail?.assignments.filter((a) => a.module_id === selectedModuleId) ?? [],
     [detail, selectedModuleId],
   );
+  const assignmentDigests = detail?.assignment_digests ?? {};
   const moduleObjectives = useMemo(
     () =>
       (detail?.objectives.filter((o) => o.module_id === selectedModuleId) ?? [])
@@ -2301,19 +2454,29 @@ export function CourseConfigView() {
                   <div className="record-list">
                     {moduleAssignments.length === 0 && <p className="empty-state">No assignments in this module yet.</p>}
                     {moduleAssignments.map((a) => (
-                      <div key={a.id} className="record-row">
-                        <strong>{a.title}</strong>
-                        <FieldId label="slug" value={a.slug} />
-                        <FieldId label="id" value={a.id} />
-                        <span>solution: {a.solution_visible_from || 'locked'}</span>
-                        <button
-                          type="button"
-                          className="record-delete-btn"
-                          aria-label={`Delete assignment ${a.title}`}
-                          onClick={() => requestDelete({ kind: 'assignment', id: a.id, label: a.title })}
-                        >
-                          ×
-                        </button>
+                      <div key={a.id} className="record-row record-row--edit-stacked">
+                        <div className="record-row__header">
+                          <strong>{a.title}</strong>
+                          <FieldId label="slug" value={a.slug} />
+                          <FieldId label="id" value={a.id} />
+                          <span>solution: {a.solution_visible_from || 'locked'}</span>
+                          <button
+                            type="button"
+                            className="record-delete-btn"
+                            aria-label={`Delete assignment ${a.title}`}
+                            onClick={() => requestDelete({ kind: 'assignment', id: a.id, label: a.title })}
+                          >
+                            ×
+                          </button>
+                        </div>
+                        <AssignmentDigestPanel
+                          assignment={a}
+                          digests={assignmentDigests[a.slug] ?? []}
+                          indexing={indexingAssignmentSlugs.has(a.slug)}
+                          onIndex={() => indexAssignment(a)}
+                          onApprove={(uid) => patchAssignmentDigest(uid, { status: 'approved' })}
+                          onDelete={(uid) => deleteAssignmentDigest(uid)}
+                        />
                       </div>
                     ))}
                   </div>

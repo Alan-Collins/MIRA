@@ -1551,6 +1551,56 @@ describe('CourseConfigView', () => {
     expect(within(dialog).queryByText(/Tuples cannot be modified/)).not.toBeInTheDocument();
   });
 
+  it('Assignments tab indexes an assignment and renders its digest sections', async () => {
+    const assignment = {
+      id: 7, assignment_uid: 'asg7', course_run_id: 1, module_id: MODULE_1.id,
+      slug: 'ispcr', title: 'In-silico PCR', prompt_body: 'Background... Task: do it.',
+      solution_body: null, status: 'available', release_at: null, due_at: null,
+      solution_visible_from: null, pre_due_help_policy: '', post_due_help_policy: '',
+      archived_at: null, created_at: '', updated_at: '',
+    };
+    const digests = [
+      {
+        digest_uid: 'digest_p', assignment_id: 7, target: 'prompt',
+        overview: 'Overview: in-silico PCR task.', assessed_objective_slugs: ['sequence-alignment'],
+        sections: [
+          { heading: 'Background', treatment: 'summarize', content: 'PCR topics named.' },
+          { heading: 'Task', treatment: 'verbatim', content: 'Implement isPCR with BLASTN.' },
+        ],
+        status: 'draft', audit_log_id: 1, created_at: '', updated_at: '',
+      },
+    ];
+    const detailBefore = { ...FULL_DETAIL, assignments: [assignment], assignment_digests: {} };
+    const detailAfter = { ...FULL_DETAIL, assignments: [assignment], assignment_digests: { ispcr: digests } };
+
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(detailBefore));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse(digests, true, 201)); // POST index
+    mockFetch.mockReturnValueOnce(makeResponse(detailAfter)); // loadDetail refresh
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /assignments/i }));
+
+    await screen.findByText('In-silico PCR');
+    expect(screen.getByText(/Not yet indexed/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /index for mentor/i }));
+
+    await screen.findByText('Overview: in-silico PCR task.');
+    expect(screen.getByText('PCR topics named.')).toBeInTheDocument();
+    expect(screen.getByText('Implement isPCR with BLASTN.')).toBeInTheDocument();
+    expect(screen.getByText(/assesses: sequence-alignment/)).toBeInTheDocument();
+
+    const indexCall = mockFetch.mock.calls.find(
+      ([url, opts]) =>
+        String(url) === '/courses/cs1-spring/assignments/ispcr/index' &&
+        (opts as RequestInit | undefined)?.method === 'POST',
+    );
+    expect(indexCall).toBeTruthy();
+  });
+
   it('empty state offers a Create button and an Import link', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([]));
 

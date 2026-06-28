@@ -450,11 +450,17 @@ async def get_course(
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
     coverage = await repo.objective_coverage(run.id, exercise_repo=_exercise_repo(request))
+    assignments = await repo.list_assignments(run.id)
+    assignment_digests = {
+        a.slug: [_digest_dump(d) for d in await repo.list_assignment_digests(a.id)]
+        for a in assignments
+    }
     return {
         "run": _dump(run),
         "modules": [_dump(item) for item in await repo.list_modules(run.id)],
         "materials": [_dump(item) for item in await repo.list_materials(run.id)],
-        "assignments": [_dump(item) for item in await repo.list_assignments(run.id)],
+        "assignments": [_dump(item) for item in assignments],
+        "assignment_digests": assignment_digests,
         "objectives": [_dump(item) for item in await repo.list_objectives(run.id)],
         "objective_candidates": [
             _dump_candidate(item)
