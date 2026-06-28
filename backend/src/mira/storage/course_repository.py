@@ -165,6 +165,23 @@ class ObjectiveMaterialSummary:
 
 
 @dataclass(frozen=True)
+class ObjectiveMaterialSpan:
+    id: int
+    span_uid: str
+    summary_id: int
+    source_material_id: int
+    start_quote: str
+    end_quote: str
+    span_start: int
+    span_end: int
+    method: str
+    score: float
+    position: int
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
 class VisibilityPreviewItem:
     record: CourseMaterial | CourseAssignment
     visible: bool
@@ -278,8 +295,18 @@ def _criterion(row: tuple) -> MasteryCriterion:
     )
 
 
+_SPAN_COLS = (
+    "id, span_uid, summary_id, source_material_id, start_quote, end_quote,"
+    " span_start, span_end, method, score, position, created_at, updated_at"
+)
+
+
 def _summary(row: tuple) -> ObjectiveMaterialSummary:
     return ObjectiveMaterialSummary(*row)
+
+
+def _span(row: tuple) -> ObjectiveMaterialSpan:
+    return ObjectiveMaterialSpan(*row)
 
 
 def _objective(row: tuple) -> CourseObjective:
@@ -1273,6 +1300,69 @@ class CourseRepository:
     async def delete_summary(self, summary_id: int) -> None:
         await self._conn.execute(
             "DELETE FROM objective_material_summaries WHERE id = ?", (summary_id,)
+        )
+        await self._conn.commit()
+
+    # -- Objective material spans -------------------------------------------
+
+    async def create_span(
+        self,
+        *,
+        summary_id: int,
+        source_material_id: int,
+        start_quote: str,
+        end_quote: str,
+        span_start: int,
+        span_end: int,
+        method: str,
+        score: float,
+        position: int = 0,
+    ) -> ObjectiveMaterialSpan:
+        now = _now_iso()
+        span_uid = f"span_{uuid4().hex}"
+        async with self._conn.execute(
+            "INSERT INTO objective_material_spans"
+            " (span_uid, summary_id, source_material_id, start_quote, end_quote,"
+            "  span_start, span_end, method, score, position, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (span_uid, summary_id, source_material_id, start_quote, end_quote,
+             span_start, span_end, method, score, position, now, now),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_span(row_id)
+        assert result is not None
+        return result
+
+    async def get_span(self, span_id: int) -> ObjectiveMaterialSpan | None:
+        return await self._fetch_one(
+            f"SELECT {_SPAN_COLS} FROM objective_material_spans WHERE id = ?",
+            (span_id,),
+            _span,
+        )
+
+    async def list_spans_for_summary(self, summary_id: int) -> list[ObjectiveMaterialSpan]:
+        return await self._fetch_all(
+            f"SELECT {_SPAN_COLS} FROM objective_material_spans"
+            " WHERE summary_id = ? ORDER BY position, id",
+            (summary_id,),
+            _span,
+        )
+
+    async def list_spans_for_objective(self, objective_id: int) -> list[ObjectiveMaterialSpan]:
+        cols = ", ".join(f"sp.{c.strip()}" for c in _SPAN_COLS.split(","))
+        return await self._fetch_all(
+            f"SELECT {cols}"
+            " FROM objective_material_spans sp"
+            " JOIN objective_material_summaries s ON s.id = sp.summary_id"
+            " WHERE s.objective_id = ? ORDER BY sp.summary_id, sp.position, sp.id",
+            (objective_id,),
+            _span,
+        )
+
+    async def delete_span(self, span_id: int) -> None:
+        await self._conn.execute(
+            "DELETE FROM objective_material_spans WHERE id = ?", (span_id,)
         )
         await self._conn.commit()
 

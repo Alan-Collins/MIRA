@@ -472,6 +472,32 @@ CREATE INDEX IF NOT EXISTS idx_obj_material_summaries_criterion
 CREATE INDEX IF NOT EXISTS idx_obj_material_summaries_status
     ON objective_material_summaries(status);
 
+-- Precise character spans into a material body that carry an objective's (or
+-- criterion's) evidence, resolved from LLM-emitted boundary quotes. Decouples
+-- retrieval granularity from the material's own heading structure: one summary may
+-- own several spans, possibly disjoint. Cascades off the owning summary, so a
+-- reindex (delete + recreate summaries) clears stale spans automatically.
+CREATE TABLE IF NOT EXISTS objective_material_spans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    span_uid TEXT NOT NULL UNIQUE,
+    summary_id INTEGER NOT NULL,
+    source_material_id INTEGER NOT NULL,
+    start_quote TEXT NOT NULL,
+    end_quote TEXT NOT NULL,
+    span_start INTEGER NOT NULL,
+    span_end INTEGER NOT NULL,
+    method TEXT NOT NULL,
+    score REAL NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (summary_id) REFERENCES objective_material_summaries(id) ON DELETE CASCADE,
+    FOREIGN KEY (source_material_id) REFERENCES course_materials(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_obj_material_spans_summary
+    ON objective_material_spans(summary_id);
+
 CREATE TABLE IF NOT EXISTS user_exercise_state (
     user_id        INTEGER NOT NULL REFERENCES users(id),
     exercise_id    INTEGER NOT NULL,
