@@ -11,6 +11,7 @@ from pathlib import Path
 from mira.learning.mentor_tools import (
     get_current_course_context,
     get_material_section,
+    get_objective_excerpt,
     get_objective_material,
     get_objective_summary,
 )
@@ -215,6 +216,140 @@ async def test_get_objective_summary_truncates_long_summary_bodies(
 
     body = result["summaries"][0]["summary_body"]
     assert len(body) <= 600
+
+
+# ---------------------------------------------------------------------------
+# get_objective_excerpt
+# ---------------------------------------------------------------------------
+
+
+_EXCERPT_BODY = (
+    "# Shell\n\n"
+    "The shell looks up commands using $PATH, a colon-separated list of directories.\n\n"
+    "## Editing PATH\n\n"
+    "Prepend a directory with export PATH=/new:$PATH so it takes precedence."
+)
+
+
+async def _span_summary(
+    repo: CourseRepository,
+    objective_id: int,
+    material_id: int,
+    body: str,
+    *,
+    criterion_id: int | None,
+    start_quote: str,
+    end_quote: str,
+):
+    from mira.course.span_resolver import resolve_span
+
+    summary = await repo.create_summary(
+        objective_id=objective_id,
+        criterion_id=criterion_id,
+        summary_body="x",
+        source_material_id=material_id,
+        support_status="supported",
+        status="approved",
+    )
+    resolved = resolve_span(body, start_quote, end_quote)
+    assert resolved is not None
+    await repo.create_span(
+        summary_id=summary.id,
+        source_material_id=material_id,
+        start_quote=start_quote,
+        end_quote=end_quote,
+        span_start=resolved.start,
+        span_end=resolved.end,
+        method=resolved.method,
+        score=resolved.score,
+    )
+    return summary
+
+
+async def test_get_objective_excerpt_returns_exact_slices(repo: CourseRepository) -> None:
+    run = await _make_run(repo)
+    objective = await _make_objective(repo, run.id)
+    material = await _make_material(repo, run.id, body=_EXCERPT_BODY)
+    c0 = await repo.create_criterion(objective.id, position=0, label="Knows lookup")
+    await _span_summary(
+        repo, objective.id, material.id, _EXCERPT_BODY,
+        criterion_id=None,
+        start_quote="The shell looks up commands",
+        end_quote="colon-separated list of directories",
+    )
+    await _span_summary(
+        repo, objective.id, material.id, _EXCERPT_BODY,
+        criterion_id=c0.id,
+        start_quote="Prepend a directory",
+        end_quote="so it takes precedence",
+    )
+
+    result = await get_objective_excerpt(
+        course_repo=repo, course_run_slug=run.slug, objective_slug=objective.slug
+    )
+
+    assert result["objective_slug"] == objective.slug
+    texts = [e["text"] for e in result["excerpts"]]
+    assert "The shell looks up commands using $PATH, a colon-separated list of directories" in texts
+    assert "Prepend a directory with export PATH=/new:$PATH so it takes precedence" in texts
+    assert all(e["source_material_slug"] == "shell-notes" for e in result["excerpts"])
+
+
+async def test_get_objective_excerpt_filters_hidden_criteria(repo: CourseRepository) -> None:
+    run = await _make_run(repo)
+    objective = await _make_objective(repo, run.id)
+    material = await _make_material(repo, run.id, body=_EXCERPT_BODY)
+    hidden = await repo.create_criterion(
+        objective.id, position=0, label="Hidden", visible_to_persona=False
+    )
+    await _span_summary(
+        repo, objective.id, material.id, _EXCERPT_BODY,
+        criterion_id=hidden.id,
+        start_quote="Prepend a directory",
+        end_quote="so it takes precedence",
+    )
+
+    result = await get_objective_excerpt(
+        course_repo=repo, course_run_slug=run.slug, objective_slug=objective.slug
+    )
+    assert result["excerpts"] == []
+
+
+async def test_get_objective_excerpt_criterion_index_filters(repo: CourseRepository) -> None:
+    run = await _make_run(repo)
+    objective = await _make_objective(repo, run.id)
+    material = await _make_material(repo, run.id, body=_EXCERPT_BODY)
+    c0 = await repo.create_criterion(objective.id, position=0, label="Lookup")
+    c1 = await repo.create_criterion(objective.id, position=1, label="Editing")
+    await _span_summary(
+        repo, objective.id, material.id, _EXCERPT_BODY,
+        criterion_id=c0.id,
+        start_quote="The shell looks up commands",
+        end_quote="colon-separated list of directories",
+    )
+    await _span_summary(
+        repo, objective.id, material.id, _EXCERPT_BODY,
+        criterion_id=c1.id,
+        start_quote="Prepend a directory",
+        end_quote="so it takes precedence",
+    )
+
+    result = await get_objective_excerpt(
+        course_repo=repo, course_run_slug=run.slug, objective_slug=objective.slug,
+        criterion_index=1,
+    )
+    positions = {e["criterion_position"] for e in result["excerpts"]}
+    assert positions == {1}
+
+
+async def test_get_objective_excerpt_unknown_objective_returns_error(
+    repo: CourseRepository,
+) -> None:
+    run = await _make_run(repo)
+    result = await get_objective_excerpt(
+        course_repo=repo, course_run_slug=run.slug, objective_slug="nope"
+    )
+    assert result["error"] == "objective_not_found"
 
 
 # ---------------------------------------------------------------------------

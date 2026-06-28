@@ -538,6 +538,88 @@ async def get_objective_material(
     }
 
 
+async def get_objective_excerpt(
+    *,
+    course_repo: CourseRepository,
+    course_run_slug: str,
+    objective_slug: str,
+    criterion_index: int | None = None,
+) -> dict[str, Any]:
+    """Return the exact material slices indexed for an objective (or one criterion).
+
+    Unlike ``get_material_section`` (a char-window around an anchor) this returns the
+    precise, possibly-disjoint passages the indexing pipeline marked as carrying the
+    objective's evidence — decoupled from the material's heading structure. Hidden
+    criteria's spans are withheld, mirroring ``get_objective_summary``.
+    """
+    run = await course_repo.get_run_by_slug(course_run_slug)
+    if run is None:
+        return {"error": "course_run_not_found", "course_run_slug": course_run_slug}
+    objective = await course_repo.get_objective_by_slug(run.id, objective_slug)
+    if objective is None:
+        return {"error": "objective_not_found", "objective_slug": objective_slug}
+
+    criteria = await course_repo.list_criteria_for_objective(objective.id)
+    visible_criteria = [c for c in criteria if c.visible_to_persona]
+    visible_criterion_ids = {c.id for c in visible_criteria}
+    position_by_criterion_id = {c.id: c.position for c in visible_criteria}
+
+    target_criterion_id: int | None = None
+    if criterion_index is not None:
+        crit = next((c for c in visible_criteria if c.position == criterion_index), None)
+        if crit is None:
+            return {
+                "error": "criterion_not_found",
+                "objective_slug": objective_slug,
+                "criterion_index": criterion_index,
+            }
+        target_criterion_id = crit.id
+
+    summaries = {s.id: s for s in await course_repo.list_summaries_for_objective(objective.id)}
+    spans = await course_repo.list_spans_for_objective(objective.id)
+
+    material_cache: dict[int, Any] = {}
+    excerpts: list[dict[str, Any]] = []
+    for span in spans:
+        summary = summaries.get(span.summary_id)
+        if summary is None:
+            continue
+        if summary.criterion_id is not None and summary.criterion_id not in visible_criterion_ids:
+            continue
+        if target_criterion_id is not None and summary.criterion_id not in (
+            None, target_criterion_id
+        ):
+            continue
+        if span.source_material_id not in material_cache:
+            material_cache[span.source_material_id] = await course_repo.get_material(
+                span.source_material_id
+            )
+        material = material_cache[span.source_material_id]
+        if material is None:
+            continue
+        body = material.body or ""
+        raw = body[span.span_start : span.span_end]
+        text = _truncate_to_sentence(raw, _SECTION_EXCERPT_CAP)
+        excerpts.append(
+            {
+                "criterion_position": (
+                    position_by_criterion_id.get(summary.criterion_id)
+                    if summary.criterion_id is not None
+                    else None
+                ),
+                "source_material_slug": material.slug,
+                "text": text,
+                "truncated": len(text) < len(raw),
+            }
+        )
+
+    return {
+        "objective_slug": objective.slug,
+        "criterion_index": criterion_index,
+        "excerpts": excerpts,
+    }
+
+
 def _slugify_heading(text: str) -> str:
     """Best-effort slug used to match markdown headings to anchor strings."""
     lowered = text.strip().lower()

@@ -31,7 +31,8 @@ CREATING CUSTOM EXERCISES
 You have access to learning-history and course-context tools:
 `get_student_learning_brief`, `get_objective_history`, `get_recent_learning_evidence`,
 `get_objectives_overview`, `get_current_course_context`, `get_objective_summary`,
-`get_objective_material`, `get_material_section`, and `get_assignment_context`.
+`get_objective_material`, `get_objective_excerpt`, `get_material_section`, and
+`get_assignment_context`.
 
 Start from the short current learning brief in the system prompt, then retrieve details only
 when they are relevant to the student's message. Do not ask the student to restate recent
@@ -59,8 +60,12 @@ soon as you have enough to help; do not call every tool every turn.
 3. **`get_objective_material(objective_slug, criterion_index?)`** — pointers to source
    material when you want to direct the student to a section without reading it into your
    own context.
-4. **`get_material_section(material_slug, anchor)`** — the original material excerpt for
-   cases where you need exact wording.
+4. **`get_objective_excerpt(objective_slug, criterion_index?)`** — the exact material passages
+   the index marked as teaching this objective. Prefer this over `get_material_section` when you
+   want the material's own wording for a topic: it is already scoped to the objective, so you
+   need not guess an anchor.
+5. **`get_material_section(material_slug, anchor)`** — the original material excerpt by anchor,
+   for exact wording outside any indexed objective (e.g. a material with no objectives).
 
 Material bodies and assignment prompts no longer appear in `get_current_course_context`
 results. That is intentional. Drill in only when a specific topic is in play.

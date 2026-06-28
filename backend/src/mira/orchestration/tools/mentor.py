@@ -28,6 +28,7 @@ from ...learning.mentor_tools import (
     get_assignment_context,
     get_current_course_context,
     get_material_section,
+    get_objective_excerpt,
     get_objective_history,
     get_objective_material,
     get_objective_summary,
@@ -367,6 +368,30 @@ GET_OBJECTIVE_MATERIAL_TOOL: dict = {
     },
 }
 
+GET_OBJECTIVE_EXCERPT_TOOL: dict = {
+    "name": "get_objective_excerpt",
+    "description": (
+        "Return the exact course-material passages indexed for an objective (or one "
+        "criterion) — the precise slices the curriculum index marked as teaching it, "
+        "which may be sub-parts of a section or cross headings. Prefer this over "
+        "get_material_section when you want the material's own wording for a topic: it "
+        "is already scoped to the objective, so you don't have to guess an anchor. Use "
+        "get_objective_summary first if you only need the gist rather than exact wording."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "course_run_slug": {"type": "string"},
+            "objective_slug": {"type": "string"},
+            "criterion_index": {
+                "type": "integer",
+                "description": "Optional 0-based criterion position to filter excerpts.",
+            },
+        },
+        "required": ["course_run_slug", "objective_slug"],
+    },
+}
+
 GET_MATERIAL_SECTION_TOOL: dict = {
     "name": "get_material_section",
     "description": (
@@ -458,6 +483,7 @@ MENTOR_STANDALONE_TOOLS: list[dict] = [
     GET_CURRENT_COURSE_CONTEXT_TOOL,
     GET_OBJECTIVE_SUMMARY_TOOL,
     GET_OBJECTIVE_MATERIAL_TOOL,
+    GET_OBJECTIVE_EXCERPT_TOOL,
     GET_MATERIAL_SECTION_TOOL,
     GET_ASSIGNMENT_CONTEXT_TOOL,
     FLAG_LEARNING_SIGNAL_TOOL,
@@ -642,6 +668,7 @@ class MentorStandaloneToolExecutor:
             "get_current_course_context": self._get_current_course_context,
             "get_objective_summary": self._get_objective_summary,
             "get_objective_material": self._get_objective_material,
+            "get_objective_excerpt": self._get_objective_excerpt,
             "get_material_section": self._get_material_section,
             "get_assignment_context": self._get_assignment_context,
             "get_exercise_authoring_guide": self._get_exercise_authoring_guide,
@@ -993,6 +1020,22 @@ class MentorStandaloneToolExecutor:
                     int(criterion_index)
                     if criterion_index is not None
                     else None
+                ),
+            ),
+        )
+
+    async def _get_objective_excerpt(self, tool_input: dict) -> str:
+        if self._course_repo is None:
+            return "Error: tool not available."
+        criterion_index = tool_input.get("criterion_index")
+        return await self._json_or_error(
+            "Failed to get objective excerpt",
+            lambda: get_objective_excerpt(
+                course_repo=self._course_repo,
+                course_run_slug=self._course_run_slug(tool_input),
+                objective_slug=str(tool_input.get("objective_slug", "")),
+                criterion_index=(
+                    int(criterion_index) if criterion_index is not None else None
                 ),
             ),
         )

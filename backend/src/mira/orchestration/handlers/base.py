@@ -52,6 +52,7 @@ TOOL_NOTICES: dict[str, str] = {
     "get_current_course_context": "check the currently available course materials and assignments",
     "get_objective_summary": "review how the course materials teach a specific objective",
     "get_objective_material": "find the course-material sections for a learning objective",
+    "get_objective_excerpt": "pull up the exact course-material passages for a learning objective",
     "get_assignment_context": "look up the details of a course assignment",
     "flag_learning_signal": "mark this conversation to be recorded toward your learning profile",
 }
