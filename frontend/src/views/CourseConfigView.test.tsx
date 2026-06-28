@@ -1492,6 +1492,65 @@ describe('CourseConfigView', () => {
     expect(within(dialog).getByText(/2026-05-10/)).toBeInTheDocument();
   });
 
+  it('Summary detail modal shows indexed spans and deletes one on demand', async () => {
+    const objWithCriteria = { ...OBJECTIVE };
+    const criterion = { id: 100, criterion_uid: 'c1', objective_id: OBJECTIVE.id, position: 0, label: 'Crit A' };
+    const summary_full = {
+      id: 1, summary_uid: 'sum_xyz', objective_id: OBJECTIVE.id, criterion_id: null,
+      summary_body: 'detail body', source_material_id: MATERIAL.id,
+      source_material_slug: 'lists-notes', source_anchor: 'anchor-1',
+      support_status: 'supported', status: 'draft', audit_log_id: null,
+      spans: [
+        {
+          span_uid: 'span_aaa', source_material_slug: 'lists-notes',
+          start_quote: 'Tuples cannot', end_quote: 'assignment',
+          span_start: 0, span_end: 44, method: 'exact', score: 1.0,
+          excerpt: 'Tuples cannot be modified by item assignment',
+        },
+      ],
+      created_at: '2026-05-10T10:00:00+00:00', updated_at: '2026-05-11T10:00:00+00:00',
+    };
+    const moduleSummaries = {
+      module: MODULE_1,
+      objectives: [{ id: OBJECTIVE.id, slug: OBJECTIVE.slug, label: OBJECTIVE.label, status: 'approved', criteria: [criterion], summaries: [summary_full] }],
+    };
+    const moduleSummariesAfter = {
+      module: MODULE_1,
+      objectives: [{ id: OBJECTIVE.id, slug: OBJECTIVE.slug, label: OBJECTIVE.label, status: 'approved', criteria: [criterion], summaries: [{ ...summary_full, spans: [] }] }],
+    };
+
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, objectives: [objWithCriteria] }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse(moduleSummaries));
+    mockFetch.mockReturnValueOnce(makeResponse({}, true, 204)); // DELETE span
+    mockFetch.mockReturnValueOnce(makeResponse(moduleSummariesAfter)); // refresh
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /summary browser/i }));
+
+    await screen.findByText('detail body');
+    await userEvent.click(screen.getByRole('button', { name: /view details/i }));
+
+    const dialog = await screen.findByRole('dialog', { name: /summary details/i });
+    expect(within(dialog).getByText(/Tuples cannot be modified by item assignment/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/exact · 1\.00/)).toBeInTheDocument();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: /^delete$/i }));
+
+    await waitFor(() => {
+      const del = mockFetch.mock.calls.find(
+        ([url, opts]) =>
+          String(url) === '/courses/cs1-spring/summaries/sum_xyz/spans/span_aaa' &&
+          (opts as RequestInit | undefined)?.method === 'DELETE',
+      );
+      expect(del).toBeTruthy();
+    });
+    expect(within(dialog).queryByText(/Tuples cannot be modified/)).not.toBeInTheDocument();
+  });
+
   it('empty state offers a Create button and an Import link', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([]));
 

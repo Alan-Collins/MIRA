@@ -148,6 +148,18 @@ type MasteryCriterion = {
   updated_at: string;
 };
 
+type MaterialSummarySpan = {
+  span_uid: string;
+  source_material_slug: string | null;
+  start_quote: string;
+  end_quote: string;
+  span_start: number;
+  span_end: number;
+  method: string;
+  score: number;
+  excerpt: string;
+};
+
 type MaterialSummary = {
   id: number;
   summary_uid: string;
@@ -160,6 +172,7 @@ type MaterialSummary = {
   support_status: 'supported' | 'weak' | 'unsupported';
   status: 'draft' | 'approved' | 'flagged';
   audit_log_id: number | null;
+  spans?: MaterialSummarySpan[];
   created_at: string;
   updated_at: string;
 };
@@ -1167,6 +1180,31 @@ export function CourseConfigView() {
       setError(`Delete summary failed (${resp.status})`);
       return;
     }
+    await loadModuleSummaries(module);
+  }
+
+  async function deleteSpan(summaryUid: string, spanUid: string, module: CourseModule) {
+    if (!selectedSlug) return;
+    const resp = await fetch(
+      `/courses/${selectedSlug}/summaries/${summaryUid}/spans/${spanUid}`,
+      { method: 'DELETE', headers: authHeaders() },
+    );
+    if (!resp.ok) {
+      setError(`Delete span failed (${resp.status})`);
+      return;
+    }
+    // Drop it from the open detail modal immediately, then refresh the list.
+    setSummaryDetail((prev) =>
+      prev && prev.summary.summary_uid === summaryUid
+        ? {
+            ...prev,
+            summary: {
+              ...prev.summary,
+              spans: (prev.summary.spans ?? []).filter((s) => s.span_uid !== spanUid),
+            },
+          }
+        : prev,
+    );
     await loadModuleSummaries(module);
   }
 
@@ -2742,6 +2780,52 @@ export function CourseConfigView() {
                 <dt>Updated at</dt>
                 <dd>{summaryDetail.summary.updated_at}</dd>
               </dl>
+              <div className="summary-detail-spans">
+                <h3>
+                  Indexed material spans
+                  {' '}
+                  <span className="muted">
+                    ({(summaryDetail.summary.spans ?? []).length})
+                  </span>
+                </h3>
+                <p className="muted">
+                  Exact passages the mentor receives for this objective via{' '}
+                  <code>get_objective_excerpt</code>. Delete a span the indexer anchored to
+                  the wrong place; re-index the objective to regenerate.
+                </p>
+                {(summaryDetail.summary.spans ?? []).length === 0 ? (
+                  <p className="empty-state">No spans recorded for this summary.</p>
+                ) : (
+                  <ul className="span-list">
+                    {(summaryDetail.summary.spans ?? []).map((span) => (
+                      <li key={span.span_uid} className="span-row">
+                        <div className="span-row__meta">
+                          <code>{span.source_material_slug ?? '—'}</code>
+                          <span className={`badge badge--${span.method === 'fuzzy' ? 'draft' : 'active'}`}>
+                            {span.method} · {span.score.toFixed(2)}
+                          </span>
+                          {selectedModule && (
+                            <button
+                              type="button"
+                              className="btn-danger btn-sm"
+                              onClick={() =>
+                                deleteSpan(
+                                  summaryDetail.summary.summary_uid,
+                                  span.span_uid,
+                                  selectedModule,
+                                )
+                              }
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                        <blockquote className="span-row__excerpt">{span.excerpt}</blockquote>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
               <div className="modal-actions">
                 <button
                   type="button"
