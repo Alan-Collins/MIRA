@@ -186,6 +186,15 @@ class CoursePackageValidator:
                         f"objectives[{obj_index}].summaries[{s_index}].source_material_slug",
                         f"source_material_slug {mat_slug!r} is not present in this package",
                     ))
+                for sp_index, span in enumerate(summary.get("spans") or []):
+                    if not isinstance(span, dict):
+                        continue
+                    span_slug = span.get("source_material_slug")
+                    if span_slug and span_slug not in seen_material_slugs:
+                        errors.append(_err(
+                            f"objectives[{obj_index}].summaries[{s_index}].spans[{sp_index}].source_material_slug",
+                            f"source_material_slug {span_slug!r} is not present in this package",
+                        ))
 
 
 class CoursePackageImporter:
@@ -383,6 +392,18 @@ class CoursePackageImporter:
                 post_due_help_policy=assignment.get("post_due_help_policy") or "",
                 archived_at=_shift_dt(assignment.get("archived_at"), options.date_shift_days),
             )
+            for digest in assignment.get("digests") or []:
+                target = digest.get("target")
+                if target not in ("prompt", "solution"):
+                    continue
+                await self._course_repo.create_assignment_digest(
+                    assignment_id=created_assignment.id,
+                    target=target,
+                    overview=digest.get("overview") or "",
+                    assessed_objective_slugs=list(digest.get("assessed_objective_slugs") or []),
+                    sections=list(digest.get("sections") or []),
+                    status=digest.get("status") or "draft",
+                )
             created.append({"kind": "assignment", "slug": created_assignment.slug})
 
         material_by_slug = {m.slug: m for m in await self._course_repo.list_materials(run.id)}
@@ -401,6 +422,10 @@ class CoursePackageImporter:
                 source=objective.get("source") or "imported",
                 status=objective.get("status") or "approved",
             )
+            if objective.get("practice_excluded"):
+                await self._course_repo.update_objective(
+                    created_objective.id, practice_excluded=True
+                )
             created.append({"kind": "objective", "slug": created_objective.slug})
 
             # Import criteria
@@ -433,7 +458,7 @@ class CoursePackageImporter:
                     if crit_pos is not None and crit_pos in criteria_by_position
                     else None
                 )
-                await self._course_repo.create_summary(
+                created_summary = await self._course_repo.create_summary(
                     objective_id=created_objective.id,
                     criterion_id=criterion_id,
                     summary_body=s.get("summary_body") or "",
@@ -442,6 +467,22 @@ class CoursePackageImporter:
                     support_status=s.get("support_status") or "weak",
                     status=s.get("status") or "draft",
                 )
+                # Spans carry absolute offsets into the material body, which is
+                # imported verbatim — so the stored indices stay valid without
+                # re-resolving the boundary quotes.
+                for span in s.get("spans") or []:
+                    span_mat = material_by_slug.get(span.get("source_material_slug")) or mat
+                    await self._course_repo.create_span(
+                        summary_id=created_summary.id,
+                        source_material_id=span_mat.id,
+                        start_quote=span.get("start_quote") or "",
+                        end_quote=span.get("end_quote") or "",
+                        span_start=int(span.get("span_start") or 0),
+                        span_end=int(span.get("span_end") or 0),
+                        method=span.get("method") or "exact",
+                        score=float(span.get("score") or 1.0),
+                        position=int(span.get("position") or 0),
+                    )
 
         for exercise in manifest.get("exercises") or []:
             module_slug = exercise.get("module_slug")

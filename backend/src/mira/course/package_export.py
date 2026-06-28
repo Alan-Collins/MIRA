@@ -65,6 +65,43 @@ class CoursePackageExporter:
                 await self._serialize_objective(objective, module_slug_by_id)
             )
 
+        serialized_assignments = []
+        for assignment in assignments:
+            digests = await self._course_repo.list_assignment_digests(assignment.id)
+            serialized_assignments.append(
+                {
+                    **_clean_record(
+                        assignment,
+                        drop={
+                            "id",
+                            "course_run_id",
+                            "module_id",
+                            "prompt_body",
+                            "solution_body",
+                            "created_at",
+                            "updated_at",
+                        },
+                    ),
+                    "module_slug": module_slug_by_id.get(assignment.module_id),
+                    "prompt_path": _file_path("assignments", assignment.slug, "md"),
+                    "solution_path": (
+                        _file_path("assignments", f"{assignment.slug}.solution", "md")
+                        if assignment.solution_body is not None
+                        else None
+                    ),
+                    "digests": [
+                        {
+                            "target": d.target,
+                            "overview": d.overview,
+                            "assessed_objective_slugs": d.assessed_objective_slugs,
+                            "sections": d.sections,
+                            "status": d.status,
+                        }
+                        for d in digests
+                    ],
+                }
+            )
+
         # exercise.id -> [(filename, host_path), ...] for files that exist on disk.
         data_files_by_exercise: dict[int, list[tuple[str, str]]] = {}
         if self._file_store is not None:
@@ -97,30 +134,7 @@ class CoursePackageExporter:
                 }
                 for material in materials
             ],
-            "assignments": [
-                {
-                    **_clean_record(
-                        assignment,
-                        drop={
-                            "id",
-                            "course_run_id",
-                            "module_id",
-                            "prompt_body",
-                            "solution_body",
-                            "created_at",
-                            "updated_at",
-                        },
-                    ),
-                    "module_slug": module_slug_by_id.get(assignment.module_id),
-                    "prompt_path": _file_path("assignments", assignment.slug, "md"),
-                    "solution_path": (
-                        _file_path("assignments", f"{assignment.slug}.solution", "md")
-                        if assignment.solution_body is not None
-                        else None
-                    ),
-                }
-                for assignment in assignments
-            ],
+            "assignments": serialized_assignments,
             "objectives": serialized_objectives,
             "exercises": [
                 {
@@ -209,11 +223,46 @@ class CoursePackageExporter:
         summaries = await self._course_repo.list_summaries_for_objective(objective.id)
         criteria_by_id = {c.id: c for c in criteria}
         materials_by_id: dict = {}
+
+        async def _material_slug(material_id: int) -> str | None:
+            if material_id not in materials_by_id:
+                mat = await self._course_repo.get_material(material_id)
+                if mat is None:
+                    return None
+                materials_by_id[material_id] = mat
+            return materials_by_id[material_id].slug
+
+        serialized_summaries = []
         for s in summaries:
-            if s.source_material_id not in materials_by_id:
-                mat = await self._course_repo.get_material(s.source_material_id)
-                if mat is not None:
-                    materials_by_id[mat.id] = mat
+            spans = await self._course_repo.list_spans_for_summary(s.id)
+            serialized_summaries.append(
+                {
+                    "summary_uid": s.summary_uid,
+                    "criterion_position": (
+                        criteria_by_id[s.criterion_id].position
+                        if s.criterion_id and s.criterion_id in criteria_by_id
+                        else None
+                    ),
+                    "summary_body": s.summary_body,
+                    "source_material_slug": await _material_slug(s.source_material_id),
+                    "source_anchor": s.source_anchor,
+                    "support_status": s.support_status,
+                    "status": s.status,
+                    "spans": [
+                        {
+                            "start_quote": sp.start_quote,
+                            "end_quote": sp.end_quote,
+                            "span_start": sp.span_start,
+                            "span_end": sp.span_end,
+                            "method": sp.method,
+                            "score": sp.score,
+                            "position": sp.position,
+                            "source_material_slug": await _material_slug(sp.source_material_id),
+                        }
+                        for sp in spans
+                    ],
+                }
+            )
         return {
             **_clean_record(objective, drop={"id", "course_run_id", "module_id", "created_at", "updated_at"}),
             "module_slug": module_slug_by_id.get(objective.module_id),
@@ -226,24 +275,5 @@ class CoursePackageExporter:
                 }
                 for c in criteria
             ],
-            "summaries": [
-                {
-                    "summary_uid": s.summary_uid,
-                    "criterion_position": (
-                        criteria_by_id[s.criterion_id].position
-                        if s.criterion_id and s.criterion_id in criteria_by_id
-                        else None
-                    ),
-                    "summary_body": s.summary_body,
-                    "source_material_slug": (
-                        materials_by_id[s.source_material_id].slug
-                        if s.source_material_id in materials_by_id
-                        else None
-                    ),
-                    "source_anchor": s.source_anchor,
-                    "support_status": s.support_status,
-                    "status": s.status,
-                }
-                for s in summaries
-            ],
+            "summaries": serialized_summaries,
         }

@@ -499,3 +499,141 @@ async def test_course_package_round_trips_exercise_data_files_and_overrides(
         assert dst_store.path_for(imported_ex.id, "data.bin").read_bytes() == blob
     finally:
         await fresh_sqlite.close()
+
+
+# ---------------------------------------------------------------------------
+# Spans, assignment digests, and practice_excluded round-trip
+# ---------------------------------------------------------------------------
+
+
+async def _seed_course_with_derived_rows(
+    course_repo: CourseRepository, exercise_repo: ExerciseRepository
+):
+    """A run with a span on a summary, an assignment digest, and an excluded objective."""
+    run = await course_repo.create_run(
+        run_uid="run-derived", template_id=None, slug="derived", title="Derived Course",
+    )
+    mat = await course_repo.create_material(
+        material_uid="mat-d", course_run_id=run.id, module_id=None,
+        slug="notes", title="Notes", content_type="markdown",
+        body="Tuples cannot be modified by item assignment. Lists can.",
+    )
+    obj = await course_repo.create_objective(
+        objective_uid="obj-d", course_run_id=run.id, module_id=None,
+        slug="immutability", label="Immutability",
+    )
+    await course_repo.create_criterion(obj.id, position=0, label="Knows tuples are immutable")
+    summary = await course_repo.create_summary(
+        objective_id=obj.id, criterion_id=None, summary_body="Covers immutability",
+        source_material_id=mat.id, support_status="supported", status="approved",
+    )
+    start = mat.body.index("Tuples")
+    end = mat.body.index("assignment.") + len("assignment")
+    await course_repo.create_span(
+        summary_id=summary.id, source_material_id=mat.id,
+        start_quote="Tuples cannot be modified", end_quote="by item assignment",
+        span_start=start, span_end=end, method="exact", score=1.0,
+    )
+    # A second, practice-excluded objective.
+    excluded = await course_repo.create_objective(
+        objective_uid="obj-x", course_run_id=run.id, module_id=None,
+        slug="terminal-workflow", label="Interactive terminal workflow",
+    )
+    await course_repo.create_criterion(excluded.id, position=0, label="Uses an interactive REPL")
+    await course_repo.update_objective(excluded.id, practice_excluded=True)
+    # An assignment with a prompt digest.
+    assignment = await course_repo.create_assignment(
+        assignment_uid="asg-d", course_run_id=run.id, module_id=None,
+        slug="hw1", title="HW1", prompt_body="Background. Task: do X.",
+        solution_body="Solution prose.",
+    )
+    await course_repo.create_assignment_digest(
+        assignment_id=assignment.id, target="prompt",
+        overview="Do X.", assessed_objective_slugs=["immutability"],
+        sections=[
+            {"heading": "Background", "treatment": "summarize", "content": "Topics named."},
+            {"heading": "Task", "treatment": "verbatim", "content": "Task: do X."},
+        ],
+        status="approved",
+    )
+    return run, obj, mat, summary, assignment
+
+
+async def test_export_includes_spans_digests_and_practice_excluded(
+    course_repo: CourseRepository, exercise_repo: ExerciseRepository,
+) -> None:
+    run, obj, mat, summary, assignment = await _seed_course_with_derived_rows(
+        course_repo, exercise_repo
+    )
+    package = await CoursePackageExporter(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+    ).build_package(run.slug)
+    with zipfile.ZipFile(io.BytesIO(package)) as zf:
+        manifest = json.loads(zf.read("course.json"))
+
+    exported_obj = next(o for o in manifest["objectives"] if o["slug"] == "immutability")
+    exported_summary = exported_obj["summaries"][0]
+    assert len(exported_summary["spans"]) == 1
+    span = exported_summary["spans"][0]
+    assert span["start_quote"] == "Tuples cannot be modified"
+    assert span["source_material_slug"] == "notes"
+    assert span["method"] == "exact"
+
+    excluded = next(o for o in manifest["objectives"] if o["slug"] == "terminal-workflow")
+    assert excluded["practice_excluded"] is True
+
+    exported_asg = next(a for a in manifest["assignments"] if a["slug"] == "hw1")
+    assert len(exported_asg["digests"]) == 1
+    digest = exported_asg["digests"][0]
+    assert digest["target"] == "prompt"
+    assert digest["assessed_objective_slugs"] == ["immutability"]
+    assert digest["sections"][1]["treatment"] == "verbatim"
+    assert digest["status"] == "approved"
+
+
+async def test_round_trip_restores_spans_digests_and_practice_excluded(
+    course_repo: CourseRepository, exercise_repo: ExerciseRepository, tmp_path: Path,
+) -> None:
+    run, obj, mat, summary, assignment = await _seed_course_with_derived_rows(
+        course_repo, exercise_repo
+    )
+    package = await CoursePackageExporter(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+    ).build_package(run.slug)
+
+    fresh = SqliteRepository(tmp_path / "fresh.sqlite")
+    await fresh.connect()
+    await seed_users(fresh._conn, (1, "alice"))
+    try:
+        fresh_course = CourseRepository(fresh._conn)
+        fresh_exercise = ExerciseRepository(fresh._conn)
+        result = await CoursePackageImporter(
+            course_repo=fresh_course, exercise_repo=fresh_exercise,
+        ).execute(package, ImportOptions(target_slug="derived-imported"))
+        assert result["valid"] is True
+        assert result["errors"] == []
+
+        imported_run = await fresh_course.get_run_by_slug("derived-imported")
+        objectives = {o.slug: o for o in await fresh_course.list_objectives(imported_run.id)}
+
+        # practice_excluded restored
+        assert objectives["terminal-workflow"].practice_excluded is True
+        assert objectives["immutability"].practice_excluded is False
+
+        # spans restored, pointing at the same verbatim slice
+        summaries = await fresh_course.list_summaries_for_objective(objectives["immutability"].id)
+        spans = await fresh_course.list_spans_for_summary(summaries[0].id)
+        assert len(spans) == 1
+        imported_mat = await fresh_course.get_material_by_slug(imported_run.id, "notes")
+        assert imported_mat.body[spans[0].span_start : spans[0].span_end] == "Tuples cannot be modified by item assignment"
+
+        # digest restored
+        imported_asg = await fresh_course.get_assignment_by_slug(imported_run.id, "hw1")
+        digest = await fresh_course.get_assignment_digest(imported_asg.id, "prompt")
+        assert digest is not None
+        assert digest.overview == "Do X."
+        assert digest.assessed_objective_slugs == ["immutability"]
+        assert digest.sections[1]["content"] == "Task: do X."
+        assert digest.status == "approved"
+    finally:
+        await fresh.close()

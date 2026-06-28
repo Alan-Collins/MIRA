@@ -261,10 +261,14 @@ try to generate practice for it.
   *propose* objectives + mastery criteria for you to approve/reject/merge. A good way to bootstrap
   objectives from existing notes. (See `authoring-learning-objectives.md` for how to write the
   criteria well — they are the rubric everything downstream reads.)
-- **Course packages.** A whole course run — materials, assignments, modules, objectives — can be
-  exported and re-imported (e.g. to seed next term's run), with optional date-shifting. Material
-  **summaries travel with the package**; the newer **spans and assignment digests do not** yet, so
-  after importing a run, re-index its modules and assignments to regenerate them.
+- **Course packages.** A whole course run — modules, materials (bodies), assignments (prompt +
+  solution), objectives and criteria, **material summaries and their spans**, **assignment
+  digests**, the `practice_excluded` flag, and exercises (with their files) — exports and
+  re-imports as a self-contained ZIP, with optional date-shifting. The intent is that **importing a
+  run reproduces it completely**: the only things you should need to touch afterwards are the
+  run-specific bits — module and assignment **dates** (use the import's date-shift, then fine-tune),
+  and **re-publishing** the run once you've reviewed coverage. (Student data — sessions, progress,
+  evidence — is deliberately *not* exported; an imported run starts clean and unpublished.)
 - **Audit trail.** Every indexing LLM call (material, objective extraction, assignment digest) is
   logged with its prompt, raw output, and any validation warnings, viewable from the relevant
   review screens — useful when a summary or digest looks off and you want to see what the model was
