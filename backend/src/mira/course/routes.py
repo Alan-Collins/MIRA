@@ -1280,9 +1280,43 @@ def _summary_dict(summary, *, material_slug: str | None = None) -> dict[str, Any
     return data
 
 
+async def _span_dicts(repo: CourseRepository, summary) -> list[dict[str, Any]]:
+    """Resolved spans for a summary, each carrying the body slice it points at.
+
+    Lets the manager span-review UI show the exact excerpt (plus the match method /
+    score) the mentor would receive, without the frontend re-slicing material bodies.
+    """
+    spans = await repo.list_spans_for_summary(summary.id)
+    out: list[dict[str, Any]] = []
+    material_cache: dict[int, Any] = {}
+    for span in spans:
+        if span.source_material_id not in material_cache:
+            material_cache[span.source_material_id] = await repo.get_material(
+                span.source_material_id
+            )
+        material = material_cache[span.source_material_id]
+        body = material.body if material else ""
+        out.append(
+            {
+                "span_uid": span.span_uid,
+                "source_material_slug": material.slug if material else None,
+                "start_quote": span.start_quote,
+                "end_quote": span.end_quote,
+                "span_start": span.span_start,
+                "span_end": span.span_end,
+                "method": span.method,
+                "score": span.score,
+                "excerpt": (body or "")[span.span_start : span.span_end],
+            }
+        )
+    return out
+
+
 async def _attach_material_slug(repo: CourseRepository, summary) -> dict[str, Any]:
     material = await repo.get_material(summary.source_material_id)
-    return _summary_dict(summary, material_slug=material.slug if material else None)
+    data = _summary_dict(summary, material_slug=material.slug if material else None)
+    data["spans"] = await _span_dicts(repo, summary)
+    return data
 
 
 @router.post("/{run_slug}/modules/{module_slug}/material-indexing", status_code=201)
@@ -1461,6 +1495,29 @@ async def delete_summary_row(
     run = await _run_or_404(repo, run_slug)
     summary = await _summary_by_uid_or_404(repo, run.id, summary_uid)
     await repo.delete_summary(summary.id)
+
+
+@router.delete(
+    "/{run_slug}/summaries/{summary_uid}/spans/{span_uid}", status_code=204
+)
+async def delete_summary_span(
+    run_slug: str,
+    summary_uid: str,
+    span_uid: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> None:
+    """Drop a single resolved span the indexer anchored wrongly (manager review)."""
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    summary = await _summary_by_uid_or_404(repo, run.id, summary_uid)
+    span = next(
+        (s for s in await repo.list_spans_for_summary(summary.id) if s.span_uid == span_uid),
+        None,
+    )
+    if span is None:
+        raise HTTPException(status_code=404, detail="Span not found")
+    await repo.delete_span(span.id)
 
 
 @router.get("/{run_slug}/debug/visibility")

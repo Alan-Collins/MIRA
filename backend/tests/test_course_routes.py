@@ -1527,18 +1527,28 @@ def _install_fake_indexing_service(client: TestClient, responses_by_objective: d
                         if item.get("support_status") == "unsupported"
                         else "draft"
                     )
-                    created.append(
-                        await repo.create_summary(
-                            objective_id=objective.id,
-                            criterion_id=criterion_id,
-                            summary_body=item["body"],
-                            source_material_id=material.id,
-                            source_anchor=item.get("source_anchor"),
-                            support_status=item.get("support_status", "supported"),
-                            status=status,
-                            audit_log_id=audit.id,
-                        )
+                    summary = await repo.create_summary(
+                        objective_id=objective.id,
+                        criterion_id=criterion_id,
+                        summary_body=item["body"],
+                        source_material_id=material.id,
+                        source_anchor=item.get("source_anchor"),
+                        support_status=item.get("support_status", "supported"),
+                        status=status,
+                        audit_log_id=audit.id,
                     )
+                    for sp in item.get("spans", []):
+                        await repo.create_span(
+                            summary_id=summary.id,
+                            source_material_id=material.id,
+                            start_quote=sp["start_quote"],
+                            end_quote=sp["end_quote"],
+                            span_start=sp["span_start"],
+                            span_end=sp["span_end"],
+                            method=sp.get("method", "exact"),
+                            score=sp.get("score", 1.0),
+                        )
+                    created.append(summary)
             return created
 
         async def reindex_objective(self, *, course_run_slug: str, objective_slug: str):
@@ -1696,6 +1706,89 @@ def test_manager_can_list_summaries_by_module(client: TestClient) -> None:
     assert obj["slug"] == objective["slug"]
     assert len(obj["summaries"]) >= 2
     assert all("summary_body" in s for s in obj["summaries"])
+
+
+_SPAN_BODY = "Tuples cannot be modified by item assignment."
+
+
+def test_module_summaries_include_resolved_spans(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, module, objective = _seed_module_with_approved_objective(client, headers)
+    start = _SPAN_BODY.index("Tuples")
+    end = _SPAN_BODY.index("assignment.") + len("assignment")
+    _install_fake_indexing_service(client, responses_by_objective={
+        objective["slug"]: [
+            {
+                "criterion_position": None, "body": "Overall.", "support_status": "supported",
+                "spans": [{
+                    "start_quote": "Tuples cannot be modified",
+                    "end_quote": "by item assignment",
+                    "span_start": start, "span_end": end,
+                    "method": "exact", "score": 1.0,
+                }],
+            },
+        ],
+    })
+    client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=headers,
+    )
+
+    resp = client.get(
+        f"/courses/{course['slug']}/modules/{module['slug']}/summaries",
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    summaries = resp.json()["objectives"][0]["summaries"]
+    overall = next(s for s in summaries if s["criterion_id"] is None)
+    assert len(overall["spans"]) == 1
+    span = overall["spans"][0]
+    assert span["excerpt"] == "Tuples cannot be modified by item assignment"
+    assert span["method"] == "exact"
+    assert span["source_material_slug"] == "week-03-data-structures-notes"
+    assert "span_uid" in span
+
+
+def test_manager_can_delete_a_span(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, module, objective = _seed_module_with_approved_objective(client, headers)
+    start = _SPAN_BODY.index("Tuples")
+    end = _SPAN_BODY.index("assignment.") + len("assignment")
+    _install_fake_indexing_service(client, responses_by_objective={
+        objective["slug"]: [
+            {
+                "criterion_position": None, "body": "Overall.", "support_status": "supported",
+                "spans": [{
+                    "start_quote": "Tuples cannot be modified",
+                    "end_quote": "by item assignment",
+                    "span_start": start, "span_end": end,
+                }],
+            },
+        ],
+    })
+    client.post(
+        f"/courses/{course['slug']}/modules/{module['slug']}/material-indexing",
+        headers=headers,
+    )
+    summaries = client.get(
+        f"/courses/{course['slug']}/modules/{module['slug']}/summaries",
+        headers=headers,
+    ).json()["objectives"][0]["summaries"]
+    overall = next(s for s in summaries if s["criterion_id"] is None)
+    span_uid = overall["spans"][0]["span_uid"]
+
+    deleted = client.delete(
+        f"/courses/{course['slug']}/summaries/{overall['summary_uid']}/spans/{span_uid}",
+        headers=headers,
+    )
+    assert deleted.status_code == 204
+
+    after = client.get(
+        f"/courses/{course['slug']}/modules/{module['slug']}/summaries",
+        headers=headers,
+    ).json()["objectives"][0]["summaries"]
+    overall_after = next(s for s in after if s["criterion_id"] is None)
+    assert overall_after["spans"] == []
 
 
 def test_manager_can_list_summaries_for_objective(client: TestClient) -> None:
