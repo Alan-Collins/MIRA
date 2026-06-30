@@ -130,6 +130,29 @@ def test_clean_criterion_is_not_catalog() -> None:
     )
 
 
+def test_each_in_iteration_or_trace_context_is_not_catalog() -> None:
+    # "each method call" / "each nested list" describe iteration, not an enumerated set.
+    assert "catalog" not in _codes(
+        "Student traces `x.strip().split()` step by step, stating the return type "
+        "after each method call."
+    )
+    assert "catalog" not in _codes(
+        "Student writes a for loop that unpacks each nested list into named variables."
+    )
+
+
+def test_clausal_commas_are_not_catalog() -> None:
+    # Commas introducing subordinate clauses ("after ...", "because ...") are not a list.
+    assert "catalog" not in _codes(
+        "Student predicts that code after the loop body executes only once, after all "
+        "iterations are complete, because it is not indented."
+    )
+    assert "catalog" not in _codes(
+        "Student predicts that an empty list or zero evaluates as falsy, causing a while "
+        "condition to become False, and that a non-empty value is truthy."
+    )
+
+
 def test_objective_with_too_many_criteria_is_flagged() -> None:
     criteria = [{"label": f"Student writes example number {i}."} for i in range(6)]
     codes = {w["code"] for w in lint_objective("Big objective", criteria)}

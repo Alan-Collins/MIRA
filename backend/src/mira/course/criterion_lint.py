@@ -100,23 +100,45 @@ def _is_compound(text: str) -> bool:
 MAX_CRITERIA = 5
 
 
+# Words that introduce a subordinate clause after a comma — these commas are punctuation,
+# not list separators ("executes only once, *after* all iterations, *because* it is …").
+_CLAUSE_CONNECTIVES: frozenset[str] = frozenset(
+    {
+        "because", "so", "causing", "which", "after", "before", "since", "when",
+        "while", "unless", "though", "although", "given", "including", "rather",
+        "even", "as", "that", "where", "whereas", "until", "once",
+    }
+)
+
+
+def _is_list_item(segment: str) -> bool:
+    """True when a comma-delimited segment looks like an enumerated item, not a clause."""
+    seg = re.sub(r"^(?:and|or)\s+", "", segment.strip())  # keep Oxford-comma "and X" items
+    head_word = re.match(r"[a-z]+", seg)
+    if head_word is None:
+        return bool(seg)  # bare symbols (e.g. an operator like "/") count as items
+    return head_word.group(0) not in _CLAUSE_CONNECTIVES
+
+
 def _is_catalog(text: str) -> bool:
     """True when one verb is gated against a *list* of artifacts.
 
     Catches the umbrella criterion ("writes a string, int, float, list, and dict literal")
-    and "for each <class>" constructions that the compound check misses, since those carry
-    only a single verb. Example clauses (``e.g.`` / ``such as``) and parenthetical lists are
-    excluded — comma-separated items there are illustrations, not separate graded behaviors.
+    and the "two properties of each class" enumeration that the compound check misses, since
+    those carry only a single verb. Excluded so they do not false-positive: example clauses
+    (``e.g.`` / ``such as``), parenthetical lists, subordinate clauses joined by commas
+    ("..., because ..."), and "each" used for iteration/tracing ("after each step") rather
+    than enumeration over a set ("of each class").
     """
     low = text.lower()
-    if re.search(r"\b(?:each|every)\b", low):
+    if re.search(r"\bof (?:each|every)\b", low):
         return True
     # Drop example clauses (they legitimately contain comma-separated lists).
     head = re.split(r"e\.g\.|i\.e\.|such as|for example", low, maxsplit=1)[0]
     # Drop parenthetical / bracketed spans (also illustrative, e.g. "str(value)").
     head = re.sub(r"\([^)]*\)|\[[^\]]*\]", "", head)
-    segments = [seg for seg in head.split(",") if seg.strip()]
-    return len(segments) >= 3
+    items = [seg for seg in head.split(",") if seg.strip() and _is_list_item(seg)]
+    return len(items) >= 3
 
 
 def _content_words(text: str) -> set[str]:
