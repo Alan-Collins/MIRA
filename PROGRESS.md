@@ -15,6 +15,11 @@ C (linter), D (manager inputs). Sequenced A+C first (cheapest, testable, needed 
   necessary-and-sufficient criteria; must be exercise-elicitable).
 - ✅ New Step 5 (self-check & repair): atomicity split, un-catalog list criteria, cross-objective
   distinctness, no-umbrella check. ("five steps" → "six steps".)
+- ✅ Refinement after re-test on `out_new.json`: granularity worked great (5→10 concept-separable
+  LOs, no umbrella), but a new "writes X **and** predicts Y" bundling pattern emerged. Added Step-5
+  point to **collapse action+outcome pairs** to the outcome verb (not split); deduped a repeated
+  rollup sentence in Step 4. Dropped the proposed lint suppression (distinguishes+justifies is not
+  reliably a false positive — combined run had a genuine distinguishes+explains compound).
 
 ### Track C — `course/criterion_lint.py` extensions ✅
 - ✅ `catalog` rule (per-criterion): one verb gated against ≥3 top-level comma artifacts or a

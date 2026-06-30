@@ -101,8 +101,7 @@ and sufficient* — a student who demonstrates all of them has met the objective
 them is genuinely required. Do not write a criterion you cannot imagine a single exercise
 eliciting.
 
-Each criterion is later scored *on its own* against a session transcript, and the objective is
-only `mastered` when **every** one of its criteria is demonstrated. So each criterion must be:
+Each criterion is later scored *on its own* against a session transcript, so each one must be:
 
 - **Phrased `Student <verb> <specific concept/artifact> <explicit condition>`, leading with one
   verb from the controlled vocabulary below.** The verb fixes what counts as evidence when the
@@ -142,20 +141,25 @@ There is no separate criterion description; put everything that should be graded
 Before you emit, re-read every objective and criterion you drafted and apply these repairs.
 Restating the rules is not enough — actively find and fix violations:
 
-1. **Atomicity — split bundled criteria.** For each criterion: if deleting its first clause
-   still leaves a gradeable behavior, you have bundled trivial setup with the real assessment —
-   keep only the assessable clause (e.g. "writes a dict literal and retrieves a value by key" →
-   keep the retrieval, or make two criteria). If two different verbs appear, it is two criteria —
-   split them ("retrieves an element and states its class" → two).
-2. **Atomicity — un-catalog list criteria.** If one verb is applied to a *list* of artifacts,
-   operators, or classes ("writes a string, int, float, list, and dict literal"; "states two
-   properties of each class"), it is un-masterable as a single gate. Either split into one
-   criterion per artifact or keep the single most representative one. Do not gate several
-   behaviors as one.
-3. **Cross-objective distinctness.** No fact may be gated by criteria in two different
+1. **Atomicity — split or trim bundled criteria.** If a criterion joins two behaviors that are
+   *each* worth gating, split them into separate criteria ("retrieves an element and states its
+   class" → two). If one clause is merely trivial setup for the other, drop it and keep only the
+   assessable clause.
+2. **Atomicity — collapse action+outcome pairs.** A criterion that pairs an *action* verb
+   (writes/reads) with an *outcome* verb (predicts/explains/traces) on the *same* expression is
+   **not** two gates — the action is just the precondition of the outcome. Collapse it to the
+   outcome verb, because predicting or explaining an expression's result already implies producing
+   it: "writes `frog[0]` and predicts the character returned" → "predicts the character returned
+   by a single index such as `frog[0]`". Writing trivial code rarely deserves its own gate.
+3. **Atomicity — un-catalog list criteria.** If one verb is applied to a *list* of artifacts,
+   operators, or classes ("writes a string, int, float, list, and dict literal"; "writes
+   expressions using +, -, *, /, //, ** and predicts each result"; "states two properties of each
+   class"), it is un-masterable as a single gate. Either split into one criterion per artifact or
+   keep the single most representative one. Do not gate several behaviors as one.
+4. **Cross-objective distinctness.** No fact may be gated by criteria in two different
    objectives. If the same fact (e.g. "indexing with a float raises `TypeError`") appears under
    two objectives, keep it in the one it most belongs to and remove the duplicate.
-4. **No umbrella objectives.** If an objective's criteria mostly re-cover concepts that more
+5. **No umbrella objectives.** If an objective's criteria mostly re-cover concepts that more
    specific objectives already assess, delete the umbrella objective and keep the specific ones
    (see the granularity rule in Step 2).
 
