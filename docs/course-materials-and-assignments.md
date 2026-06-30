@@ -181,10 +181,8 @@ chat) has the full toolset above plus exercise authoring.
 
 ### What students see directly
 
-Students do **not** browse your raw materials in MIRA. Material content reaches them *through the
-mentor's* explanations and through exercises. Assignments are the exception: students can open a
-**date-gated assignment view** (the same `get_assignment_context` data) — they see the prompt once
-it is released, and never the solution until the solution-visible date.
+Students do **not** browse your raw materials or assignments in MIRA. Material content reaches
+them *through the mentor's* explanations and through exercises.
 
 ### Availability controls
 
