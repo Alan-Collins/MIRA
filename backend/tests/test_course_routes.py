@@ -1238,6 +1238,22 @@ def test_list_candidates_includes_advisory_criterion_warnings(client: TestClient
     # Parallel to criteria: the concrete one is clean, the vague one is flagged.
     assert warnings[0] == []
     assert "internal_state_verb" in {w["code"] for w in warnings[1]}
+    # Objective-level advisory warnings are present and clean for a 2-criterion set.
+    assert cand["objective_warnings"] == []
+
+
+def test_list_candidates_flags_objective_with_too_many_criteria(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    criteria = [{"label": f"Student writes example number {i}."} for i in range(6)]
+    course, module, _candidate = _seed_candidate_with_criteria(client, headers, criteria)
+
+    listed = client.get(
+        f"/courses/{course['slug']}/objective-candidates?module_id={module['id']}",
+        headers=headers,
+    )
+    assert listed.status_code == 200
+    cand = listed.json()[0]
+    assert "too_many_criteria" in {w["code"] for w in cand["objective_warnings"]}
 
 
 def test_approve_candidate_with_no_criteria_is_rejected(client: TestClient) -> None:

@@ -2,8 +2,15 @@
 
 Heuristic, **non-blocking** checks that flag criteria likely to grade unreliably when
 the learning-evidence extractor reads them back: internal-state verbs, compound
-(two-behavior) criteria, a leading verb outside the controlled vocabulary, paraphrases
-of the parent objective, and empty labels.
+(two-behavior) criteria, catalog criteria (one verb gated against many artifacts), a
+leading verb outside the controlled vocabulary, paraphrases of the parent objective, and
+empty labels. ``lint_objective`` adds a set-size check (an objective carrying more than
+the documented 2-5 criteria is an over-gating / umbrella smell).
+
+Cross-objective overlap (the same fact gated under two objectives) is deliberately *not*
+checked here: the offending criteria in real extractions overlap conceptually but not
+lexically, so a text heuristic both misses them and over-fires on shared error names.
+That judgement belongs to the LLM reconciliation pass, not this deterministic net.
 
 The controlled verb vocabulary and the rationale for each rule are documented for
 managers in ``docs/authoring-learning-objectives.md`` and enforced at draft/score time
@@ -88,6 +95,30 @@ def _is_compound(text: str) -> bool:
     return False
 
 
+# An objective should carry 2-5 mastery criteria (docs/authoring-learning-objectives.md);
+# more than this is an over-gating / umbrella smell.
+MAX_CRITERIA = 5
+
+
+def _is_catalog(text: str) -> bool:
+    """True when one verb is gated against a *list* of artifacts.
+
+    Catches the umbrella criterion ("writes a string, int, float, list, and dict literal")
+    and "for each <class>" constructions that the compound check misses, since those carry
+    only a single verb. Example clauses (``e.g.`` / ``such as``) and parenthetical lists are
+    excluded — comma-separated items there are illustrations, not separate graded behaviors.
+    """
+    low = text.lower()
+    if re.search(r"\b(?:each|every)\b", low):
+        return True
+    # Drop example clauses (they legitimately contain comma-separated lists).
+    head = re.split(r"e\.g\.|i\.e\.|such as|for example", low, maxsplit=1)[0]
+    # Drop parenthetical / bracketed spans (also illustrative, e.g. "str(value)").
+    head = re.sub(r"\([^)]*\)|\[[^\]]*\]", "", head)
+    segments = [seg for seg in head.split(",") if seg.strip()]
+    return len(segments) >= 3
+
+
 def _content_words(text: str) -> set[str]:
     return {t for t in _tokens(text) if t not in _STOPWORDS and len(t) > 2}
 
@@ -153,6 +184,18 @@ def lint_criterion(label: str, objective_label: str | None = None) -> list[dict[
             }
         )
 
+    if _is_catalog(text):
+        warnings.append(
+            {
+                "code": "catalog",
+                "message": (
+                    "Applies one verb to several artifacts (a list, or a 'for each' "
+                    "construction); split into one criterion per artifact or keep the "
+                    "single most representative one, so the criterion is masterable."
+                ),
+            }
+        )
+
     if objective_label and _is_paraphrase(text, objective_label, verb):
         warnings.append(
             {
@@ -164,6 +207,31 @@ def lint_criterion(label: str, objective_label: str | None = None) -> list[dict[
             }
         )
 
+    return warnings
+
+
+def lint_objective(
+    objective_label: str | None, criteria: list[Any] | None
+) -> list[dict[str, str]]:
+    """Return advisory objective-level warnings (empty list = clean).
+
+    Per-criterion text quality is handled by ``lint_criterion``; this covers properties of
+    the criterion *set* — currently just an over-gating / umbrella smell when an objective
+    carries more than the documented 2-5 criteria.
+    """
+    warnings: list[dict[str, str]] = []
+    count = len(criteria or [])
+    if count > MAX_CRITERIA:
+        warnings.append(
+            {
+                "code": "too_many_criteria",
+                "message": (
+                    f"Has {count} mastery criteria; aim for 2-{MAX_CRITERIA}. Every "
+                    "criterion is an independent gate, so an over-long set is harder to "
+                    "fully master and is often a sign the objective should be split."
+                ),
+            }
+        )
     return warnings
 
 

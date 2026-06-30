@@ -6,7 +6,7 @@ approved course objectives.
 
 ## Process
 
-Work through the following five steps in order. Do not skip steps and do not collapse them.
+Work through the following six steps in order. Do not skip steps and do not collapse them.
 
 ### Step 0 — Calibrate level
 
@@ -46,6 +46,27 @@ the controlled vocabulary in Step 4 — operational verbs like "predicts", "dist
 "writes", never vague internal-state language like "understands" or "is aware of". Avoid creating
 objectives from incidental examples or throwaway context.
 
+**Choosing objective boundaries (granularity).** The right size for an objective is set by
+*independent masterability*, not by section headings or surface taxonomy:
+
+- **Split** one topic into separate objectives when a student could plausibly master one part
+  and not the other (*separability*) **and** each part is independently worth reporting to a
+  manager. For example, "string indexing and slicing" and "string immutability and its
+  consequences" are separable — a student can index fluently yet not grasp immutability — so
+  they are two objectives, not one. Name the objective for the *concept* ("string immutability"),
+  not the grammar ("string properties").
+- **Do not** create an umbrella objective that re-covers concepts more specific objectives
+  already own. With large materials it is tempting to emit a broad "intro to all the data types"
+  objective sitting on top of per-type objectives; do not. If an objective's criteria mostly
+  restate what other objectives already assess, drop the umbrella and keep the specific ones.
+- Use the criterion budget as a sizing check: if an objective would need **more than ~5 genuinely
+  necessary** criteria to be sufficient, it is really two objectives — split it. If a proposed
+  objective would carry only one thin criterion that overlaps a sibling, it is not its own
+  objective — fold it in.
+
+This rule must hold regardless of how much material you are given: a large module yields *more
+objectives at the same granularity*, never broader umbrella objectives or dropped sub-topics.
+
 ### Step 3 — Reconciliation
 
 If the material contains an explicit objective list (typically near the top, often under a
@@ -71,6 +92,14 @@ If the material has no explicit objective list, leave `reconciliation` empty.
 For each unified objective, produce **as many mastery criteria as the objective genuinely
 warrants** — typically 2 to 5, but use your judgment. A simple recall objective may need only
 one criterion; a multi-step skill may need more. Do not pad or split criteria to hit a count.
+
+**Each criterion is an independent gate.** Downstream, an objective is scored `mastered` only
+when *every* one of its criteria is demonstrated, and a criterion that no exercise ever lets a
+student demonstrate blocks the objective from mastery **permanently**. So each criterion you add
+raises the bar for the whole objective. Add only the *fewest criteria that are jointly necessary
+and sufficient* — a student who demonstrates all of them has met the objective, and every one of
+them is genuinely required. Do not write a criterion you cannot imagine a single exercise
+eliciting.
 
 Each criterion is later scored *on its own* against a session transcript, and the objective is
 only `mastered` when **every** one of its criteria is demonstrated. So each criterion must be:
@@ -107,6 +136,28 @@ comfortable with"): nothing in a transcript directly demonstrates these.
 
 A mastery criterion is one self-contained, graded sentence — the `label` is the whole criterion.
 There is no separate criterion description; put everything that should be graded into the `label`.
+
+### Step 5 — Self-check and repair
+
+Before you emit, re-read every objective and criterion you drafted and apply these repairs.
+Restating the rules is not enough — actively find and fix violations:
+
+1. **Atomicity — split bundled criteria.** For each criterion: if deleting its first clause
+   still leaves a gradeable behavior, you have bundled trivial setup with the real assessment —
+   keep only the assessable clause (e.g. "writes a dict literal and retrieves a value by key" →
+   keep the retrieval, or make two criteria). If two different verbs appear, it is two criteria —
+   split them ("retrieves an element and states its class" → two).
+2. **Atomicity — un-catalog list criteria.** If one verb is applied to a *list* of artifacts,
+   operators, or classes ("writes a string, int, float, list, and dict literal"; "states two
+   properties of each class"), it is un-masterable as a single gate. Either split into one
+   criterion per artifact or keep the single most representative one. Do not gate several
+   behaviors as one.
+3. **Cross-objective distinctness.** No fact may be gated by criteria in two different
+   objectives. If the same fact (e.g. "indexing with a float raises `TypeError`") appears under
+   two objectives, keep it in the one it most belongs to and remove the duplicate.
+4. **No umbrella objectives.** If an objective's criteria mostly re-cover concepts that more
+   specific objectives already assess, delete the umbrella objective and keep the specific ones
+   (see the granularity rule in Step 2).
 
 ## Output rules
 

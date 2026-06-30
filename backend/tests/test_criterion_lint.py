@@ -5,7 +5,7 @@ unreliably (internal-state verbs, compound criteria, missing controlled verb,
 paraphrases of the objective, empty labels). See docs/authoring-learning-objectives.md.
 """
 
-from mira.course.criterion_lint import lint_criteria, lint_criterion
+from mira.course.criterion_lint import lint_criteria, lint_criterion, lint_objective
 
 
 def _codes(label: str, objective_label: str | None = None) -> set[str]:
@@ -96,3 +96,46 @@ def test_lint_criteria_tolerates_missing_label() -> None:
     assert lint_criteria([{"description": "x"}], "obj") == [
         [{"code": "empty", "message": "Criterion label is empty."}]
     ]
+
+
+def test_catalog_many_artifacts_under_one_verb_is_flagged() -> None:
+    # One verb ("writes") gated against five separate artifacts — an un-masterable list.
+    codes = _codes(
+        "Student writes a string literal, an integer literal, a float literal, "
+        "a list literal, and a dict literal using correct Python syntax."
+    )
+    assert "catalog" in codes
+
+
+def test_catalog_each_construction_is_flagged() -> None:
+    codes = _codes(
+        "Student states at least two key properties of each class "
+        "(e.g., str is ordered and immutable; list is ordered and mutable)."
+    )
+    assert "catalog" in codes
+
+
+def test_parenthetical_example_list_is_not_catalog() -> None:
+    # Comma-separated items inside an e.g. clause are examples, not a catalog gate.
+    codes = _codes(
+        "Student writes a compound condition using and and or with parenthetical "
+        "grouping to control precedence, e.g., pid == 100 and (a == b or a == c)."
+    )
+    assert "catalog" not in codes
+
+
+def test_clean_criterion_is_not_catalog() -> None:
+    assert "catalog" not in _codes(
+        "Student predicts that `t[0] = 1` on a tuple raises TypeError."
+    )
+
+
+def test_objective_with_too_many_criteria_is_flagged() -> None:
+    criteria = [{"label": f"Student writes example number {i}."} for i in range(6)]
+    codes = {w["code"] for w in lint_objective("Big objective", criteria)}
+    assert "too_many_criteria" in codes
+
+
+def test_objective_within_criteria_budget_is_clean() -> None:
+    criteria = [{"label": f"Student writes example number {i}."} for i in range(4)]
+    assert lint_objective("Fine objective", criteria) == []

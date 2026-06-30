@@ -1,5 +1,43 @@
 # Progress
 
+## 🔄 LO/MC extraction quality improvements (2026-06-30)
+
+Investigation of `extract_course_objectives.md` quality on real course material
+(`.scratch/test_materials/`). Findings: pervasive **compound criteria**, **bundled
+setup+assessment**, and at module scale **umbrella mega-LOs**, **cross-LO overlap**, and
+**silent coverage loss**. Plan tracks: A (prompt), B (per-material extract + reconcile worker),
+C (linter), D (manager inputs). Sequenced A+C first (cheapest, testable, needed regardless).
+
+### Track A — `extract_course_objectives.md` prompt rework ✅
+- ✅ Step 2: two-way granularity rubric (split on independent masterability; **no umbrella LOs**;
+  criterion budget as a sizing check; granularity invariant to material size).
+- ✅ Step 4: gate/orphan economics (every criterion is a permanent gate; fewest jointly
+  necessary-and-sufficient criteria; must be exercise-elicitable).
+- ✅ New Step 5 (self-check & repair): atomicity split, un-catalog list criteria, cross-objective
+  distinctness, no-umbrella check. ("five steps" → "six steps".)
+
+### Track C — `course/criterion_lint.py` extensions ✅
+- ✅ `catalog` rule (per-criterion): one verb gated against ≥3 top-level comma artifacts or a
+  "each/every" construction; excludes e.g./such-as/parenthetical example lists. Catches the
+  umbrella `MC1`/`MC3` the existing compound check misses (single verb).
+- ✅ `lint_objective()` + `too_many_criteria` (>5) over-gating smell; wired into `_dump_candidate`
+  as `objective_warnings` (advisory, non-blocking, surfaced in candidate-review API).
+- ✅ Tests: `test_criterion_lint.py` (21), `test_course_routes.py` objective_warnings cases.
+- **C2 (cross-objective overlap) deliberately NOT in the linter** — real overlaps are conceptual
+  not lexical (Jaccard ≈ 0.14), so reassigned to the Track B reconciler.
+- Full backend suite green except an unrelated docker-runner flake (passes in isolation).
+
+### Remaining (to discuss later)
+- **Track B** — per-material extraction + `reconcile_course_objectives` worker (merge dupes,
+  demote umbrellas, enforce distinctness, level-calibrate; maps to existing `reconciliation`
+  array). Owns C2 conceptual-overlap dedup + a coverage ledger (make dropped concepts visible).
+- **D1 (declared level)** — user skeptical: an isolated level label gives the LLM little vs its
+  in-context "understanding" of the material; unclear effect. Likely drop.
+- **D2 (must-cover seed LOs/MCs)** — wanted. Interface idea: LO fields with addable child MC
+  fields, **plus unparented MCs in blank LOs** so a manager can require an MC (e.g. "explain why
+  `+=` works on immutable str") and let the extractor choose its best-fit LO. Schema's
+  `added_by_llm`/`instructor_objective_unsupported` reconciliation already supports comparison.
+
 ## 🔄 Course material / assignment processing review (2026-06-28)
 
 Decisions: Area B (material spans) first w/ manager review UI, then Area A

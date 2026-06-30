@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
-from ..course.criterion_lint import lint_criteria
+from ..course.criterion_lint import lint_criteria, lint_objective
 from ..course.assignment_digest_service import (
     AssignmentDigestAlreadyRunning,
     AssignmentDigestService,
@@ -122,6 +122,7 @@ def _dump_candidate(candidate: Any) -> dict[str, Any]:
     """
     data = _dump(candidate)
     data["criterion_warnings"] = lint_criteria(candidate.criteria, candidate.label)
+    data["objective_warnings"] = lint_objective(candidate.label, candidate.criteria)
     return data
 
 
