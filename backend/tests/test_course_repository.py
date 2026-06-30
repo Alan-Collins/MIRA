@@ -587,3 +587,94 @@ async def test_count_module_children_only_counts_scoped_rows(
         "objectives": 1,
         "exercises": 1,
     }
+
+
+# ---------------------------------------------------------------------------
+# Objective seeds (manager must-cover LO/MC inputs to extraction)
+# ---------------------------------------------------------------------------
+
+
+async def _seed_run_and_module(repo: CourseRepository, *, suffix: str = ""):
+    run = await repo.create_run(
+        run_uid=f"seedrun{suffix}", template_id=None,
+        slug=f"seed-run{suffix}", title="Seed Run",
+    )
+    module = await repo.create_module(
+        module_uid=f"seedmod{suffix}", course_run_id=run.id,
+        slug=f"seed-module{suffix}", title="Module",
+    )
+    return run, module
+
+
+async def test_create_and_list_objective_seeds(repo: CourseRepository) -> None:
+    run, module = await _seed_run_and_module(repo)
+    obj_seed = await repo.create_objective_seed(
+        seed_uid="seed-obj-1", course_run_id=run.id, module_id=module.id,
+        kind="objective", label="String immutability", description="Why strings can't change",
+        position=0,
+    )
+    # A full-LO child criterion links to its objective seed.
+    await repo.create_objective_seed(
+        seed_uid="seed-crit-1", course_run_id=run.id, module_id=module.id,
+        kind="criterion", label="Student explains why += on a str makes a new object.",
+        parent_seed_uid="seed-obj-1", position=0,
+    )
+    # An unparented MC has no parent.
+    await repo.create_objective_seed(
+        seed_uid="seed-crit-2", course_run_id=run.id, module_id=module.id,
+        kind="criterion", label="Student predicts that frog[6/2] raises a TypeError.",
+        position=1,
+    )
+
+    seeds = await repo.list_objective_seeds(module_id=module.id)
+    assert [s.seed_uid for s in seeds] == ["seed-obj-1", "seed-crit-1", "seed-crit-2"]
+    assert obj_seed.kind == "objective"
+    assert obj_seed.description == "Why strings can't change"
+    child = next(s for s in seeds if s.seed_uid == "seed-crit-1")
+    assert child.kind == "criterion"
+    assert child.parent_seed_uid == "seed-obj-1"
+    unparented = next(s for s in seeds if s.seed_uid == "seed-crit-2")
+    assert unparented.parent_seed_uid is None
+
+
+async def test_list_objective_seeds_is_scoped_to_module(repo: CourseRepository) -> None:
+    run, module_a = await _seed_run_and_module(repo, suffix="-a")
+    module_b = await repo.create_module(
+        module_uid="seedmod-b", course_run_id=run.id, slug="seed-module-b", title="Module B",
+    )
+    await repo.create_objective_seed(
+        seed_uid="seed-a", course_run_id=run.id, module_id=module_a.id,
+        kind="objective", label="A",
+    )
+    await repo.create_objective_seed(
+        seed_uid="seed-b", course_run_id=run.id, module_id=module_b.id,
+        kind="objective", label="B",
+    )
+    assert [s.seed_uid for s in await repo.list_objective_seeds(module_id=module_a.id)] == ["seed-a"]
+    assert [s.seed_uid for s in await repo.list_objective_seeds(module_id=module_b.id)] == ["seed-b"]
+
+
+async def test_list_objective_seeds_orders_by_position(repo: CourseRepository) -> None:
+    run, module = await _seed_run_and_module(repo)
+    await repo.create_objective_seed(
+        seed_uid="seed-late", course_run_id=run.id, module_id=module.id,
+        kind="criterion", label="late", position=5,
+    )
+    await repo.create_objective_seed(
+        seed_uid="seed-early", course_run_id=run.id, module_id=module.id,
+        kind="criterion", label="early", position=1,
+    )
+    assert [s.seed_uid for s in await repo.list_objective_seeds(module_id=module.id)] == [
+        "seed-early", "seed-late",
+    ]
+
+
+async def test_delete_objective_seed(repo: CourseRepository) -> None:
+    run, module = await _seed_run_and_module(repo)
+    seed = await repo.create_objective_seed(
+        seed_uid="seed-del", course_run_id=run.id, module_id=module.id,
+        kind="objective", label="Doomed",
+    )
+    await repo.delete_objective_seed(seed.id)
+    assert await repo.list_objective_seeds(module_id=module.id) == []
+    assert await repo.get_objective_seed(seed.id) is None

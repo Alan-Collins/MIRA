@@ -137,6 +137,21 @@ class ObjectiveExtractionCandidate:
 
 
 @dataclass(frozen=True)
+class ObjectiveSeed:
+    id: int
+    seed_uid: str
+    course_run_id: int
+    module_id: int
+    kind: str  # 'objective' | 'criterion'
+    label: str
+    description: str | None
+    parent_seed_uid: str | None  # links a criterion seed to its objective seed; NULL = unparented
+    position: int
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
 class MasteryCriterion:
     id: int
     criterion_uid: str
@@ -427,6 +442,28 @@ def _decode_criteria(value: str | None) -> list[dict]:
 def _encode_criteria(value: list[dict]) -> str:
     cleaned = [{"label": str(item.get("label", ""))} for item in value]
     return json.dumps(cleaned, separators=(",", ":"))
+
+
+_SEED_COLS = (
+    "id, seed_uid, course_run_id, module_id, kind, label, description,"
+    " parent_seed_uid, position, created_at, updated_at"
+)
+
+
+def _objective_seed(row: tuple) -> ObjectiveSeed:
+    return ObjectiveSeed(
+        id=row[0],
+        seed_uid=row[1],
+        course_run_id=row[2],
+        module_id=row[3],
+        kind=row[4],
+        label=row[5],
+        description=row[6],
+        parent_seed_uid=row[7],
+        position=row[8],
+        created_at=row[9],
+        updated_at=row[10],
+    )
 
 
 def _candidate(row: tuple) -> ObjectiveExtractionCandidate:
@@ -1434,6 +1471,64 @@ class CourseRepository:
         await self._conn.execute(
             "DELETE FROM objective_material_spans WHERE id = ?", (span_id,)
         )
+        await self._conn.commit()
+
+    # -- Objective seeds (manager must-cover inputs to extraction) -----------
+
+    async def create_objective_seed(
+        self,
+        *,
+        seed_uid: str,
+        course_run_id: int,
+        module_id: int,
+        kind: str,
+        label: str,
+        description: str | None = None,
+        parent_seed_uid: str | None = None,
+        position: int = 0,
+    ) -> ObjectiveSeed:
+        now = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO objective_seeds"
+            " (seed_uid, course_run_id, module_id, kind, label, description,"
+            " parent_seed_uid, position, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                seed_uid,
+                course_run_id,
+                module_id,
+                kind,
+                label,
+                description,
+                parent_seed_uid,
+                position,
+                now,
+                now,
+            ),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_objective_seed(row_id)
+        assert result is not None
+        return result
+
+    async def get_objective_seed(self, seed_id: int) -> ObjectiveSeed | None:
+        return await self._fetch_one(
+            f"SELECT {_SEED_COLS} FROM objective_seeds WHERE id = ?",
+            (seed_id,),
+            _objective_seed,
+        )
+
+    async def list_objective_seeds(self, *, module_id: int) -> list[ObjectiveSeed]:
+        return await self._fetch_all(
+            f"SELECT {_SEED_COLS} FROM objective_seeds"
+            " WHERE module_id = ? ORDER BY position, id",
+            (module_id,),
+            _objective_seed,
+        )
+
+    async def delete_objective_seed(self, seed_id: int) -> None:
+        await self._conn.execute("DELETE FROM objective_seeds WHERE id = ?", (seed_id,))
         await self._conn.commit()
 
     # -- Assignment digests -------------------------------------------------

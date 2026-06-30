@@ -498,6 +498,29 @@ CREATE TABLE IF NOT EXISTS objective_material_spans (
 CREATE INDEX IF NOT EXISTS idx_obj_material_spans_summary
     ON objective_material_spans(summary_id);
 
+-- Manager-authored "must-cover" seeds fed into objective extraction. A seed is either an
+-- objective (optionally with child criterion seeds, linked via parent_seed_uid) or an
+-- unparented criterion (parent_seed_uid NULL) the extractor must place under a best-fit
+-- objective. Scoped to a module so re-running extraction reuses them.
+CREATE TABLE IF NOT EXISTS objective_seeds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    seed_uid TEXT NOT NULL UNIQUE,
+    course_run_id INTEGER NOT NULL,
+    module_id INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('objective', 'criterion')),
+    label TEXT NOT NULL,
+    description TEXT,
+    parent_seed_uid TEXT,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (course_run_id) REFERENCES course_runs(id) ON DELETE CASCADE,
+    FOREIGN KEY (module_id) REFERENCES course_modules(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_objective_seeds_module
+    ON objective_seeds(module_id);
+
 -- Section-router digests of an assignment's prompt (and, gated, its solution). Each
 -- digest decides per section whether to preserve the instructor's wording verbatim
 -- (task / submission instructions) or compress it to a topic summary (lengthy
