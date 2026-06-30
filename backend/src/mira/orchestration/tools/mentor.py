@@ -709,6 +709,42 @@ class MentorStandaloneToolExecutor:
             logger.error("%s: %s", label, exc)
             return f"Error: {exc}"
 
+    async def _validate_objective_references(
+        self, objective_references: Any, run_slug: str
+    ) -> str | None:
+        """Reject exercises that target unknown or practice-excluded objectives.
+
+        ``create_exercise`` serializes whatever objective slugs the model supplies, so
+        without this nothing stops it from targeting an objective the manager removed from
+        practice (``practice_excluded``) or one that does not exist. Fails open when no
+        course context is available (no repo / unresolved run): we cannot validate, and the
+        common standalone path always resolves a default course run slug.
+        """
+        if not isinstance(objective_references, list) or not objective_references:
+            return None
+        if self._course_repo is None or not run_slug:
+            return None
+        run = await self._course_repo.get_run_by_slug(run_slug)
+        if run is None:
+            return None
+        seen: set[str] = set()
+        for ref in objective_references:
+            if not isinstance(ref, dict):
+                continue
+            slug = str(ref.get("objective_slug") or "").strip()
+            if not slug or slug in seen:
+                continue
+            seen.add(slug)
+            objective = await self._course_repo.get_objective_by_slug(run.id, slug)
+            if objective is None:
+                return f"Error: objective '{slug}' was not found in this course run."
+            if objective.practice_excluded:
+                return (
+                    f"Error: objective '{slug}' is excluded from practice and cannot be "
+                    "targeted by an exercise."
+                )
+        return None
+
     async def _create_exercise(self, tool_input: dict) -> str:
         conv_id = self._conv_id
         user_id = self._user_id
@@ -790,6 +826,11 @@ class MentorStandaloneToolExecutor:
                 if integrity_error is not None:
                     return integrity_error
             objective_ids_json = objective_references_to_storage(objective_references)
+            reference_error = await self._validate_objective_references(
+                objective_references, self._course_run_slug(tool_input)
+            )
+            if reference_error is not None:
+                return reference_error
             criteria_fields: dict[str, Any] = {}
             if objective_references:
                 criteria_fields["objective_ids_json"] = objective_ids_json

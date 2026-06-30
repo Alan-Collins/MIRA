@@ -47,6 +47,12 @@ def test_mentor_standalone_persona_describes_tool_chain() -> None:
     assert "get_current_course_context" in rendered
 
 
+def test_mentor_standalone_persona_prefers_own_knowledge() -> None:
+    rendered = _render_standalone()
+    assert "your own knowledge" in rendered
+    assert "course-specificity is load-bearing" in rendered
+
+
 def test_mentor_standalone_persona_includes_mastery_criteria_guidance() -> None:
     rendered = _render_standalone()
     assert "Never quote them verbatim" in rendered

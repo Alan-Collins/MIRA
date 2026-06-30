@@ -3899,3 +3899,28 @@ surface in the tab.
 **Tests.** `test_profile_repository.py` (+2: latest-by-conv, none-when-missing);
 `test_manager_analytics_routes.py::test_evidence_returns_transcript_and_code_without_ws_access`
 updated to seed and assert the stored summary. `uv run pytest` → 1487 passed.
+
+## ✅ Mentor material-retrieval restraint + exercise exclusion guard (2026-06-29)
+
+**Context.** Review of how the mentor reaches course materials and targets objectives surfaced
+two issues. (1) The standalone mentor over-retrieves: its prompt frames course-lookup tools as
+*the* way to answer course questions, with no instruction to prefer its own Sonnet knowledge, so
+it would burn tokens fetching material for topics it already knows. (2) `create_exercise`
+serialized whatever objective slugs the model supplied with no validation — it could target a
+`practice_excluded` (or nonexistent) objective.
+
+**Changes.**
+- `prompts/mentor/mentor_standalone_persona.md` — "Course-content lookup" now leads with a
+  "default to your own knowledge; retrieve only when course-specificity is load-bearing"
+  principle (4 triggers), ahead of the existing drill-in ladder. Popup mentor unchanged (already
+  restrained). Prompt edits need a backend restart to take effect.
+- `orchestration/tools/mentor.py` — new `MentorStandaloneToolExecutor._validate_objective_references`
+  called in `_create_exercise`: rejects unknown / `practice_excluded` objective slugs (uniform
+  across `ta_office_hours` and code kinds). Fails open when no course run resolves.
+
+**Deferred (intentional).** No new material→section discovery tool (earlier "option 1/2") —
+prefer the mentor's own knowledge and revisit only if live testing shows weak answers.
+
+**Tests.** `test_mentor_persona_prompt.py` (+own-knowledge assertion);
+`test_mentor_exercise_tools.py` (+3: rejects excluded, rejects unknown, allows valid).
+`cd backend && uv run pytest` → 1516 passed, 27 skipped.

@@ -693,3 +693,156 @@ async def test_get_assignment_context_tool_ignores_future_at(tmp_path) -> None:
         assert "Secret solution" not in llm.tool_result
     finally:
         await real_repo.close()
+
+
+# ---------------------------------------------------------------------------
+# create_exercise objective-reference validation
+# ---------------------------------------------------------------------------
+
+
+def _make_service_with_course_and_exercise(
+    real_repo, course_repo, evidence_repo, state_service, exercise_repo, llm
+) -> tuple[ChatService, FakeWS]:
+    conn_manager = ConnectionManager()
+    service = ChatService(
+        repo=real_repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=conn_manager,
+        exercise_repo=exercise_repo,
+        profile_repo=FakeProfileRepoWithExercises(),
+        course_repo=course_repo,
+        evidence_repo=evidence_repo,
+        learning_state_service=state_service,
+    )
+    ws = FakeWS()
+    return service, ws
+
+
+async def test_create_exercise_rejects_practice_excluded_objective(tmp_path) -> None:
+    real_repo, course_repo, evidence_repo, state_service, run, _objective = (
+        await _seed_learning_context(tmp_path)
+    )
+    excluded = await course_repo.create_objective(
+        objective_uid="obj-excluded",
+        course_run_id=run.id,
+        module_id=None,
+        slug="legacy-topic",
+        label="Legacy topic",
+    )
+    await course_repo.update_objective(excluded.id, practice_excluded=True)
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "pair_coding",
+            "title": "Legacy practice",
+            "objective_references": [{"objective_slug": "legacy-topic"}],
+        },
+    )
+    service, ws = _make_service_with_course_and_exercise(
+        real_repo, course_repo, evidence_repo, state_service, exercise_repo, llm
+    )
+    service._conns.register("mentor-standalone-excluded", ws)
+
+    try:
+        await service.on_join(
+            conv_id="mentor-standalone-excluded",
+            is_popup=False,
+            parent_conv_id=None,
+            user=UserRef(id=1, username="alice"),
+            ws=ws,
+        )
+        await service.on_chat_message(
+            conv_id="mentor-standalone-excluded",
+            content="make an exercise",
+            user=UserRef(id=1, username="alice"),
+        )
+
+        assert llm.tool_result is not None
+        assert "excluded" in llm.tool_result.lower()
+        assert "legacy-topic" in llm.tool_result
+        assert len(exercise_repo.created) == 0
+    finally:
+        await real_repo.close()
+
+
+async def test_create_exercise_rejects_unknown_objective(tmp_path) -> None:
+    real_repo, course_repo, evidence_repo, state_service, _run, _objective = (
+        await _seed_learning_context(tmp_path)
+    )
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "pair_coding",
+            "title": "Mystery practice",
+            "objective_references": [{"objective_slug": "no-such-objective"}],
+        },
+    )
+    service, ws = _make_service_with_course_and_exercise(
+        real_repo, course_repo, evidence_repo, state_service, exercise_repo, llm
+    )
+    service._conns.register("mentor-standalone-unknown", ws)
+
+    try:
+        await service.on_join(
+            conv_id="mentor-standalone-unknown",
+            is_popup=False,
+            parent_conv_id=None,
+            user=UserRef(id=1, username="alice"),
+            ws=ws,
+        )
+        await service.on_chat_message(
+            conv_id="mentor-standalone-unknown",
+            content="make an exercise",
+            user=UserRef(id=1, username="alice"),
+        )
+
+        assert llm.tool_result is not None
+        assert "not" in llm.tool_result.lower() and "found" in llm.tool_result.lower()
+        assert "no-such-objective" in llm.tool_result
+        assert len(exercise_repo.created) == 0
+    finally:
+        await real_repo.close()
+
+
+async def test_create_exercise_allows_valid_non_excluded_objective(tmp_path) -> None:
+    real_repo, course_repo, evidence_repo, state_service, _run, _objective = (
+        await _seed_learning_context(tmp_path)
+    )
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "pair_coding",
+            "title": "Tuple practice",
+            "objective_references": [{"objective_slug": "tuple-mutability"}],
+        },
+    )
+    service, ws = _make_service_with_course_and_exercise(
+        real_repo, course_repo, evidence_repo, state_service, exercise_repo, llm
+    )
+    service._conns.register("mentor-standalone-valid", ws)
+
+    try:
+        await service.on_join(
+            conv_id="mentor-standalone-valid",
+            is_popup=False,
+            parent_conv_id=None,
+            user=UserRef(id=1, username="alice"),
+            ws=ws,
+        )
+        await service.on_chat_message(
+            conv_id="mentor-standalone-valid",
+            content="make an exercise",
+            user=UserRef(id=1, username="alice"),
+        )
+
+        assert llm.tool_result == "Exercise created with ID 1."
+        assert len(exercise_repo.created) == 1
+        assert exercise_repo.created[0]["objective_ids_json"] == '["tuple-mutability"]'
+    finally:
+        await real_repo.close()
