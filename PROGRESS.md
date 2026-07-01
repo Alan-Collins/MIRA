@@ -13,13 +13,22 @@ Backend build so seeds are testable on `.scratch/manual_testing/run_objective_ex
   (objectives[].criteria as strings; top-level criteria = unparented); assigns seed_ids and injects
   a canonical `seeds` block. Sample set at `.scratch/test_materials/seeds_2_python_types.json`
   (8 seeds: 2 full-LO incl. 1 sloppy, 1 bare LO, 3 unparented incl. reword/split, 2 unsupported).
-- 📋 REMAINING backend slice: service↔repo wiring — `extract_for_module` should load stored seeds
-  into `input_json` and persist objective-level seed_origin on candidates (needs a candidate column
-  or json field). Not needed for harness testing.
+- ✅ Harness test run (`seeded_out.json`) assessed: all 8 seeds handled correctly — must-cover,
+  placement of unparented MCs, 1→2 split with shared seed_id, reword, and seed_unsupported at BOTH
+  the LO level (unified_slug set) and unparented-MC level (unified_slug null). Nits found: the model
+  swapped the manager's `s`→`frog` and mis-set `rewritten:false`; emitted an empty seed_origin on a
+  non-seeded LO; one 3-part sloppy seed only partially atomized (linter catches it).
+- ✅ Prompt fix (a): preserve the manager's own identifiers/examples; set `rewritten:true` whenever
+  the emitted label differs from the original in any way.
+- ✅ Service↔repo wiring (b): `extract_for_module` loads `objective_seeds`, builds the canonical
+  seeds block into `input_json`, and normalizes parsed output — any `seed_origin` with an empty or
+  unknown `seed_id` is dropped (validation; no crash today but guards the revert UI). Criterion
+  provenance persists via `criteria_json`. Full suite green (1561).
+- 📋 REMAINING: objective-level `seed_origin` persistence (needs a candidate column — no ALTER
+  migration mechanism exists; add with the frontend slice or a migration helper).
 - 📋 Then frontend: seed-entry form (reuse `CriterionEditor`) + review-UI diff/revert (reuse the
   expandable criterion-warning badge + `ReconciliationBadge` patterns; explicit "Revert to my
   wording" button backed by `update_objective_candidate`).
-- NEXT ACTION: run the harness with the sample seeds on `2_python_types.md` and assess.
 
 ## 🔄 LO/MC extraction quality improvements (2026-06-30)
 
