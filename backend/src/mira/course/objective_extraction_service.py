@@ -160,6 +160,65 @@ class ExtractedObjectives(BaseModel):
     reconciliation: list[ReconciliationFinding] = Field(default_factory=list)
 
 
+def _build_seeds_block(seeds: list[Any]) -> tuple[dict[str, Any] | None, set[str]]:
+    """Assemble the flat ObjectiveSeed rows into the canonical `seeds` prompt block.
+
+    Returns the block (or None when there are no seeds) and the set of valid seed_uids so
+    the caller can reject any `seed_origin` the model invents.
+    """
+    if not seeds:
+        return None, set()
+
+    by_kind = {"objective": [], "criterion": []}
+    for seed in seeds:
+        by_kind.get(seed.kind, []).append(seed)
+
+    objectives_block = []
+    for obj in by_kind["objective"]:
+        children = [
+            {"seed_id": c.seed_uid, "label": c.label}
+            for c in by_kind["criterion"]
+            if c.parent_seed_uid == obj.seed_uid
+        ]
+        objectives_block.append(
+            {
+                "seed_id": obj.seed_uid,
+                "label": obj.label,
+                "description": obj.description,
+                "criteria": children,
+            }
+        )
+    unparented = [
+        {"seed_id": c.seed_uid, "label": c.label}
+        for c in by_kind["criterion"]
+        if c.parent_seed_uid is None
+    ]
+    block = {"objectives": objectives_block, "criteria": unparented}
+    valid_ids = {seed.seed_uid for seed in seeds}
+    return block, valid_ids
+
+
+def _normalize_seed_origins(extracted: ExtractedObjectives, valid_seed_ids: set[str]) -> None:
+    """Drop any `seed_origin` whose `seed_id` is empty or not a real seed.
+
+    The model sometimes stamps an empty seed_origin on LLM-authored items, or could invent a
+    seed_id; either way the provenance is meaningless, so we null it rather than store or surface
+    a dangling reference the revert UI could not resolve.
+    """
+
+    def _keep(origin: SeedOrigin | None) -> SeedOrigin | None:
+        if origin is None:
+            return None
+        if not origin.seed_id or origin.seed_id not in valid_seed_ids:
+            return None
+        return origin
+
+    for objective in extracted.objectives:
+        objective.seed_origin = _keep(objective.seed_origin)
+        for criterion in objective.criteria:
+            criterion.seed_origin = _keep(criterion.seed_origin)
+
+
 class ObjectiveExtractionService:
     def __init__(
         self,
@@ -210,11 +269,15 @@ class ObjectiveExtractionService:
             if not materials:
                 raise ValueError(f"Module has no materials: {module_slug}")
 
+            seeds = await self._course_repo.list_objective_seeds(module_id=module.id)
+            seeds_block, valid_seed_ids = _build_seeds_block(seeds)
             input_json = {
                 "course_run": asdict(run),
                 "module": asdict(module),
                 "materials": [asdict(material) for material in materials],
             }
+            if seeds_block is not None:
+                input_json["seeds"] = seeds_block
             rendered_prompt = self._prompts.render(
                 "extract_course_objectives",
                 input_json=json.dumps(input_json, indent=2, sort_keys=True),
@@ -240,6 +303,7 @@ class ObjectiveExtractionService:
                 self._drop_unknown_source_slugs(
                     extracted, {material.slug for material in materials}
                 )
+                _normalize_seed_origins(extracted, valid_seed_ids)
             except ValidationError as exc:
                 await self._write_audit(
                     status="failed",

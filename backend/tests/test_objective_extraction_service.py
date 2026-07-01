@@ -568,6 +568,110 @@ async def test_reconciliation_field_persisted_on_audit(
     assert logs[0].parsed_output_json["reconciliation"] == findings
 
 
+async def test_extract_for_module_injects_seeds_and_preserves_valid_seed_origin(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    run, module, _material = await _seed_module(course_repo)
+    await course_repo.create_objective_seed(
+        seed_uid="seed-obj-x", course_run_id=run.id, module_id=module.id,
+        kind="objective", label="Tuple immutability", position=0,
+    )
+    await course_repo.create_objective_seed(
+        seed_uid="seed-crit-x", course_run_id=run.id, module_id=module.id,
+        kind="criterion", label="Student predicts t[0] = 1 raises TypeError.", position=1,
+    )
+    payload = {
+        "objectives": [
+            {
+                "slug": "tuple-mutability",
+                "label": "Tuple mutability",
+                "description": None,
+                "criteria": [
+                    {
+                        "label": "Student predicts that t[0] = 1 raises a TypeError.",
+                        "seed_origin": {
+                            "seed_id": "seed-crit-x",
+                            "original_label": "Student predicts t[0] = 1 raises TypeError.",
+                            "rewritten": True,
+                            "reason": "Conformed phrasing.",
+                        },
+                    }
+                ],
+                "source_material_slugs": ["week-03-data-structures-notes"],
+                "rationale": None,
+            }
+        ]
+    }
+    llm = FakeLLM(json.dumps(payload))
+    service = ObjectiveExtractionService(
+        llm=llm, course_repo=course_repo, audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR), model="claude-test",
+    )
+
+    await service.extract_for_module(
+        course_run_slug="cs1-spring", module_slug="week-03"
+    )
+
+    # Seeds were rendered into the prompt input.
+    system = llm.calls[0]["system"]
+    assert "Tuple immutability" in system
+    assert "seed-crit-x" in system
+    # A valid seed_id survives normalization and persists on the candidate.
+    listed = await course_repo.list_objective_candidates(course_run_id=run.id)
+    assert listed[0].criteria[0]["seed_origin"]["seed_id"] == "seed-crit-x"
+
+
+async def test_extract_for_module_nulls_unknown_and_empty_seed_ids(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    """A seed_id the model invents (or an empty one on an LLM-authored item) is dropped."""
+    await _seed_module(course_repo)  # no seeds created -> valid set is empty
+    payload = {
+        "objectives": [
+            {
+                "slug": "tuple-mutability",
+                "label": "Tuple mutability",
+                "description": None,
+                "criteria": [
+                    {
+                        "label": "Student predicts t[0] = 1 raises TypeError.",
+                        "seed_origin": {
+                            "seed_id": "totally-made-up",
+                            "original_label": "x",
+                            "rewritten": False,
+                            "reason": None,
+                        },
+                    }
+                ],
+                "source_material_slugs": ["week-03-data-structures-notes"],
+                "rationale": None,
+                "seed_origin": {
+                    "seed_id": "",
+                    "original_label": None,
+                    "rewritten": False,
+                    "reason": None,
+                },
+            }
+        ]
+    }
+    llm = FakeLLM(json.dumps(payload))
+    service = ObjectiveExtractionService(
+        llm=llm, course_repo=course_repo, audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR), model="claude-test",
+    )
+
+    candidates = await service.extract_for_module(
+        course_run_slug="cs1-spring", module_slug="week-03"
+    )
+    listed = await course_repo.list_objective_candidates(
+        course_run_id=candidates[0].course_run_id
+    )
+    # Both the bogus criterion seed_origin and the empty objective one are gone.
+    assert "seed_origin" not in listed[0].criteria[0]
+
+
 def test_output_config_accepts_seed_origin_and_seed_unsupported() -> None:
     payload = {
         "objectives": [
@@ -616,7 +720,11 @@ async def test_candidate_persists_criterion_seed_origin(
     audit_repo: PipelineAuditRepository,
 ) -> None:
     """Criterion-level seed provenance survives the round-trip through candidate storage."""
-    await _seed_module(course_repo)
+    run, module, _material = await _seed_module(course_repo)
+    await course_repo.create_objective_seed(
+        seed_uid="seed_1a", course_run_id=run.id, module_id=module.id,
+        kind="criterion", label="understand += on strings",
+    )
     payload = {
         "objectives": [
             {

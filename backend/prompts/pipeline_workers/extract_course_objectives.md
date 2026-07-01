@@ -107,12 +107,17 @@ rules:
    distinct behaviors.
 2. **You may conform a seed** to the authoring rules (Steps 4–5): reword it to lead with a
    controlled verb and be atomic, and **split** one compound seed into several criteria. You may
-   reword and split; you may **not** merge or drop.
+   reword and split; you may **not** merge or drop. **Preserve the manager's own wording and
+   identifiers** — in particular, keep the seed's own variable names and examples; do **not**
+   substitute ones drawn from the material (keep the manager's `s`; do not swap in the material's
+   `frog`).
 3. **Stamp provenance.** On every objective or criterion that comes from a seed, set `seed_origin`
    to `{ "seed_id": <the seed's id>, "original_label": <the manager's exact original text>,
-   "rewritten": <true if you changed the wording or split it, else false>, "reason": <short why,
-   or null> }`. When you split one seeded criterion into several, stamp the **same** `seed_id` on
-   each resulting criterion with `"rewritten": true`.
+   "rewritten": <see below>, "reason": <short why, or null> }`. Set `rewritten` to **`true`
+   whenever the emitted label differs from `original_label` in any way** — a changed variable name,
+   added backticks, a split — and to `false` **only** when the label is character-for-character
+   identical to the manager's original. When you split one seeded criterion into several, stamp the
+   **same** `seed_id` on each resulting criterion with `"rewritten": true`.
 4. **Place unparented criteria.** For each `seeds.criteria` item, add it as a criterion under the
    existing objective it best fits; create a new objective only if none fits.
 5. **Merge seeds with your own draft.** If a seed duplicates an objective you already drafted,
