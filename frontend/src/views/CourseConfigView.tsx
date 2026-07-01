@@ -122,7 +122,15 @@ type CourseCoverage = {
   published_at: string | null;
 };
 
-type CriterionPayload = { label: string };
+// Provenance stamped on an objective/criterion that came from a manager seed.
+type SeedOrigin = {
+  seed_id: string;
+  original_label: string | null;
+  rewritten: boolean;
+  reason: string | null;
+};
+
+type CriterionPayload = { label: string; seed_origin?: SeedOrigin | null };
 
 type CriterionWarning = { code: string; message: string };
 
@@ -146,10 +154,11 @@ type ObjectiveCandidate = {
   audit_log_id: number | null;
   created_at: string;
   updated_at: string;
+  seed_origin?: SeedOrigin | null;
 };
 
 type ReconciliationFinding = {
-  kind: 'instructor_objective_unsupported' | 'added_by_llm' | 'merged';
+  kind: 'instructor_objective_unsupported' | 'added_by_llm' | 'merged' | 'seed_unsupported';
   instructor_label: string | null;
   unified_slug: string | null;
   note: string;
@@ -533,6 +542,7 @@ const RECONCILIATION_BADGE_TEXT: Record<ReconciliationFinding['kind'], string> =
   added_by_llm: 'Added by LLM',
   instructor_objective_unsupported: 'Instructor: support weak',
   merged: 'Merged',
+  seed_unsupported: 'Seed: unsupported by material',
 };
 
 function ReconciliationBadge({ finding }: { finding: ReconciliationFinding }) {
@@ -596,6 +606,230 @@ function CriterionEditor({
   );
 }
 
+type SeedObjectiveDraft = { label: string; description: string; criteria: string[] };
+type SeedsDraft = { objectives: SeedObjectiveDraft[]; criteria: string[] };
+const EMPTY_SEEDS_DRAFT: SeedsDraft = { objectives: [], criteria: [] };
+
+type SeedsResponse = {
+  objectives: Array<{ label: string; description: string | null; criteria: Array<{ label: string }> }>;
+  criteria: Array<{ label: string }>;
+};
+
+function seedsToDraft(data: SeedsResponse): SeedsDraft {
+  return {
+    objectives: data.objectives.map((o) => ({
+      label: o.label,
+      description: o.description ?? '',
+      criteria: o.criteria.map((c) => c.label),
+    })),
+    criteria: data.criteria.map((c) => c.label),
+  };
+}
+
+function draftToSeedsBody(draft: SeedsDraft) {
+  return {
+    objectives: draft.objectives
+      .filter((o) => o.label.trim())
+      .map((o) => ({
+        label: o.label.trim(),
+        description: o.description.trim() || null,
+        criteria: o.criteria.map((c) => c.trim()).filter(Boolean),
+      })),
+    criteria: draft.criteria.map((c) => c.trim()).filter(Boolean),
+  };
+}
+
+function StringListEditor({
+  label,
+  items,
+  placeholder,
+  onChange,
+}: {
+  label: string;
+  items: string[];
+  placeholder?: string;
+  onChange: (next: string[]) => void;
+}) {
+  return (
+    <div className="seed-list">
+      {items.map((item, index) => (
+        <div key={index} className="seed-list__row">
+          <input
+            aria-label={`${label} ${index + 1}`}
+            value={item}
+            placeholder={placeholder}
+            onChange={(e) => onChange(items.map((v, j) => (j === index ? e.target.value : v)))}
+          />
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            aria-label={`Remove ${label} ${index + 1}`}
+            onClick={() => onChange(items.filter((_, j) => j !== index))}
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+      <button type="button" className="btn-secondary btn-sm" onClick={() => onChange([...items, ''])}>
+        Add {label}
+      </button>
+    </div>
+  );
+}
+
+function SeedEditor({
+  draft,
+  onChange,
+  onSave,
+  onReload,
+  onOpen,
+  saving,
+  message,
+}: {
+  draft: SeedsDraft;
+  onChange: (next: SeedsDraft) => void;
+  onSave: () => void;
+  onReload: () => void;
+  onOpen: () => void;
+  saving: boolean;
+  message: string | null;
+}) {
+  function setObjective(index: number, patch: Partial<SeedObjectiveDraft>) {
+    onChange({
+      ...draft,
+      objectives: draft.objectives.map((o, j) => (j === index ? { ...o, ...patch } : o)),
+    });
+  }
+  return (
+    <details
+      className="seed-editor"
+      onToggle={(e) => {
+        if ((e.currentTarget as HTMLDetailsElement).open) onOpen();
+      }}
+    >
+      <summary>Must-cover seeds (optional)</summary>
+      <p className="seed-editor__hint">
+        Objectives and criteria the extractor <strong>must include</strong>. Leave an objective's
+        criteria empty to let the extractor author them; add unparented criteria for it to place.
+        The extractor may reword or split a seed to fit the rubric, and flags anything the material
+        doesn't teach.
+      </p>
+      {draft.objectives.map((obj, index) => (
+        <div key={index} className="seed-editor__objective">
+          <div className="seed-editor__objective-head">
+            <label>
+              Objective
+              <input
+                aria-label={`Seed objective ${index + 1} label`}
+                value={obj.label}
+                onChange={(e) => setObjective(index, { label: e.target.value })}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              aria-label={`Remove seed objective ${index + 1}`}
+              onClick={() =>
+                onChange({ ...draft, objectives: draft.objectives.filter((_, j) => j !== index) })
+              }
+            >
+              Remove objective
+            </button>
+          </div>
+          <label>
+            Description (optional)
+            <input
+              aria-label={`Seed objective ${index + 1} description`}
+              value={obj.description}
+              onChange={(e) => setObjective(index, { description: e.target.value })}
+            />
+          </label>
+          <StringListEditor
+            label="criterion"
+            items={obj.criteria}
+            placeholder="Leave empty for the extractor to author criteria"
+            onChange={(criteria) => setObjective(index, { criteria })}
+          />
+        </div>
+      ))}
+      <button
+        type="button"
+        className="btn-secondary btn-sm"
+        onClick={() =>
+          onChange({
+            ...draft,
+            objectives: [...draft.objectives, { label: '', description: '', criteria: [] }],
+          })
+        }
+      >
+        Add seed objective
+      </button>
+      <div className="seed-editor__unparented">
+        <span className="criterion-editor__header">Unparented criteria</span>
+        <StringListEditor
+          label="unparented criterion"
+          items={draft.criteria}
+          onChange={(criteria) => onChange({ ...draft, criteria })}
+        />
+      </div>
+      <div className="seed-editor__actions">
+        <button type="button" className="btn-primary btn-sm" disabled={saving} onClick={onSave}>
+          {saving ? 'Saving…' : 'Save seeds'}
+        </button>
+        <button type="button" className="btn-secondary btn-sm" disabled={saving} onClick={onReload}>
+          Reload
+        </button>
+        {message && <span className="seed-editor__message">{message}</span>}
+      </div>
+    </details>
+  );
+}
+
+function SeedProvenance({
+  origin,
+  expanded,
+  onToggle,
+  onRevert,
+}: {
+  origin: SeedOrigin;
+  expanded: boolean;
+  onToggle: () => void;
+  onRevert?: () => void;
+}) {
+  const canRevert = origin.rewritten && !!origin.original_label && !!onRevert;
+  return (
+    <span className="seed-provenance">
+      <button
+        type="button"
+        className={`seed-chip${origin.rewritten ? ' seed-chip--edited' : ''}`}
+        aria-expanded={expanded}
+        aria-label={origin.rewritten ? 'Seeded — edited from your wording' : 'Seeded'}
+        onClick={onToggle}
+      >
+        {origin.rewritten ? 'seeded · edited' : 'seeded'}
+      </button>
+      {expanded && (
+        <div className="seed-provenance__detail">
+          {origin.rewritten && origin.original_label ? (
+            <>
+              <p className="seed-provenance__label">Your wording:</p>
+              <p className="seed-provenance__orig">{origin.original_label}</p>
+              {origin.reason && <p className="seed-provenance__reason">{origin.reason}</p>}
+              {canRevert && (
+                <button type="button" className="btn-secondary btn-sm" onClick={onRevert}>
+                  Revert to my wording
+                </button>
+              )}
+            </>
+          ) : (
+            <p className="seed-provenance__reason">Used exactly as you wrote it.</p>
+          )}
+        </div>
+      )}
+    </span>
+  );
+}
+
 export function CourseConfigView() {
   const [courses, setCourses] = useState<CourseRun[]>([]);
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
@@ -644,6 +878,11 @@ export function CourseConfigView() {
   const [expandedCriterionWarnings, setExpandedCriterionWarnings] = useState<Set<string>>(
     () => new Set(),
   );
+  // Which seed-provenance chips are expanded, keyed `${candidateId}:obj` / `${candidateId}:crit:${i}`.
+  const [expandedSeedProvenance, setExpandedSeedProvenance] = useState<Set<string>>(() => new Set());
+  const [seedsDraft, setSeedsDraft] = useState<SeedsDraft>(EMPTY_SEEDS_DRAFT);
+  const [seedsSaving, setSeedsSaving] = useState(false);
+  const [seedsMessage, setSeedsMessage] = useState<string | null>(null);
 
   const [debugAt, setDebugAt] = useState('2026-05-10T12:00:00+00:00');
   const [debug, setDebug] = useState<DebugVisibility | null>(null);
@@ -702,6 +941,13 @@ export function CourseConfigView() {
     }
     loadDetail(selectedSlug);
   }, [selectedSlug]);
+
+  // Reset the (lazily loaded) seed draft when the module or tab changes so stale seeds
+  // from another module never show. Seeds are fetched when the manager expands the panel.
+  useEffect(() => {
+    setSeedsDraft(EMPTY_SEEDS_DRAFT);
+    setSeedsMessage(null);
+  }, [selectedModuleId, activeTab]);
 
   async function loadCourses() {
     setLoading(true);
@@ -1520,6 +1766,63 @@ export function CourseConfigView() {
     });
   }
 
+  function toggleSeedProvenance(key: string) {
+    setExpandedSeedProvenance((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  async function loadSeeds(slug: string, moduleId: number) {
+    try {
+      const resp = await fetch(`/courses/${slug}/modules/${moduleId}/objective-seeds`, {
+        headers: authHeaders(),
+      });
+      if (!resp?.ok) return;
+      setSeedsMessage(null);
+      setSeedsDraft(seedsToDraft((await resp.json()) as SeedsResponse));
+    } catch {
+      // Advisory panel — a failed seeds load should never break the candidates view.
+    }
+  }
+
+  async function saveSeeds() {
+    if (!selectedSlug || !selectedModuleId) return;
+    setSeedsSaving(true);
+    setSeedsMessage(null);
+    try {
+      const resp = await fetch(
+        `/courses/${selectedSlug}/modules/${selectedModuleId}/objective-seeds`,
+        { method: 'PUT', headers: authHeaders(), body: JSON.stringify(draftToSeedsBody(seedsDraft)) },
+      );
+      if (!resp.ok) {
+        setSeedsMessage(`Save failed (${resp.status})`);
+        return;
+      }
+      setSeedsDraft(seedsToDraft((await resp.json()) as SeedsResponse));
+      setSeedsMessage('Seeds saved.');
+    } finally {
+      setSeedsSaving(false);
+    }
+  }
+
+  async function revertObjectiveToSeed(candidate: ObjectiveCandidate) {
+    const original = candidate.seed_origin?.original_label;
+    if (candidate.status !== 'pending' || !original) return;
+    await saveCandidatePatch(candidate, { label: original });
+  }
+
+  async function revertCriterionToSeed(candidate: ObjectiveCandidate, index: number) {
+    const original = candidate.criteria[index]?.seed_origin?.original_label;
+    if (candidate.status !== 'pending' || !original) return;
+    const criteria = candidate.criteria.map((c, j) =>
+      j === index ? { ...c, label: original } : c,
+    );
+    await saveCandidatePatch(candidate, { criteria });
+  }
+
   async function saveCandidateCriterionEdit(candidate: ObjectiveCandidate) {
     if (!candidateCriterionEdit || candidateCriterionEdit.candidateId !== candidate.id) return;
     const label = candidateCriterionDraft.label.trim();
@@ -1914,6 +2217,14 @@ export function CourseConfigView() {
                     >
                       ⚠ {warnings.length}
                     </button>
+                  )}
+                  {criterion.seed_origin && (
+                    <SeedProvenance
+                      origin={criterion.seed_origin}
+                      expanded={expandedSeedProvenance.has(`${candidate.id}:crit:${index}`)}
+                      onToggle={() => toggleSeedProvenance(`${candidate.id}:crit:${index}`)}
+                      onRevert={canEdit ? () => revertCriterionToSeed(candidate, index) : undefined}
+                    />
                   )}
                 </div>
                 {warnings.length > 0 && warningsExpanded && (
@@ -2589,12 +2900,37 @@ export function CourseConfigView() {
                       </button>
                     </div>
                   </div>
+                  <SeedEditor
+                    draft={seedsDraft}
+                    onChange={setSeedsDraft}
+                    onSave={saveSeeds}
+                    onReload={() =>
+                      selectedSlug && selectedModuleId && loadSeeds(selectedSlug, selectedModuleId)
+                    }
+                    onOpen={() =>
+                      selectedSlug && selectedModuleId && loadSeeds(selectedSlug, selectedModuleId)
+                    }
+                    saving={seedsSaving}
+                    message={seedsMessage}
+                  />
                   <div className="record-list">
                     {moduleCandidates.length === 0 && <p className="empty-state">No candidates yet. Extract objectives from the Materials tab.</p>}
                     {moduleCandidates.map((candidate) => (
                       <div key={candidate.id} className="record-row objective-candidate-row">
                         <div className="candidate-main">
                           {renderCandidateField(candidate, 'label')}
+                          {candidate.seed_origin && (
+                            <SeedProvenance
+                              origin={candidate.seed_origin}
+                              expanded={expandedSeedProvenance.has(`${candidate.id}:obj`)}
+                              onToggle={() => toggleSeedProvenance(`${candidate.id}:obj`)}
+                              onRevert={
+                                candidate.status === 'pending'
+                                  ? () => revertObjectiveToSeed(candidate)
+                                  : undefined
+                              }
+                            />
+                          )}
                           {renderCandidateField(candidate, 'slug')}
                           <FieldId label="status" value={candidate.status} />
                           {renderCandidateField(candidate, 'description')}

@@ -1733,4 +1733,112 @@ describe('CourseConfigView', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/unsupported material file type/i);
     expect(screen.getByLabelText(/material body/i)).toHaveValue('');
   });
+
+  it('lazily loads and saves must-cover seeds from the candidates tab', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+
+    // Expanding the seed panel triggers the GET (nothing is fetched on tab open).
+    mockFetch.mockReturnValueOnce(
+      makeResponse({
+        objectives: [
+          {
+            label: 'String immutability',
+            description: null,
+            criteria: [{ label: 'predicts s[0]=x raises TypeError' }],
+          },
+        ],
+        criteria: [{ label: 'predicts 6/2 is a float' }],
+      }),
+    );
+    const details = screen.getByText(/must-cover seeds/i).closest('details') as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText(/seed objective 1 label/i)).toHaveValue('String immutability'),
+    );
+    expect(screen.getByLabelText(/^criterion 1$/i)).toHaveValue('predicts s[0]=x raises TypeError');
+    expect(screen.getByLabelText(/^unparented criterion 1$/i)).toHaveValue('predicts 6/2 is a float');
+
+    const objInput = screen.getByLabelText(/seed objective 1 label/i);
+    await userEvent.clear(objInput);
+    await userEvent.type(objInput, 'String immutability edited');
+    mockFetch.mockReturnValueOnce(makeResponse({ objectives: [], criteria: [] }));
+    await userEvent.click(screen.getByRole('button', { name: /save seeds/i }));
+
+    const call = expectFetch(/\/courses\/cs1-spring\/modules\/2\/objective-seeds$/, {
+      method: 'PUT',
+    });
+    expect(fetchBody(call)).toEqual({
+      objectives: [
+        {
+          label: 'String immutability edited',
+          description: null,
+          criteria: ['predicts s[0]=x raises TypeError'],
+        },
+      ],
+      criteria: ['predicts 6/2 is a float'],
+    });
+    await waitFor(() => expect(screen.getByText('Seeds saved.')).toBeInTheDocument());
+  });
+
+  it('shows seed provenance and reverts a rewritten criterion to the manager wording', async () => {
+    const seededCandidate = {
+      ...CANDIDATE,
+      id: 55,
+      label: 'String immutability',
+      seed_origin: {
+        seed_id: 'seed_obj_1',
+        original_label: 'String immutability',
+        rewritten: false,
+        reason: null,
+      },
+      criteria: [
+        {
+          label: 'Student predicts that `s[0] = "b"` raises a TypeError.',
+          seed_origin: {
+            seed_id: 'seed_obj_1_c1',
+            original_label: 'predicts s[0]=b raises TypeError',
+            rewritten: true,
+            reason: 'Added backtick formatting.',
+          },
+        },
+      ],
+    };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ ...FULL_DETAIL, objective_candidates: [seededCandidate] }),
+    );
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+
+    // Objective chip (unedited) and criterion chip (edited) both render.
+    expect(screen.getByRole('button', { name: 'Seeded' })).toBeInTheDocument();
+    const editedChip = screen.getByRole('button', { name: /edited from your wording/i });
+    await userEvent.click(editedChip);
+    expect(screen.getByText('predicts s[0]=b raises TypeError')).toBeInTheDocument();
+    expect(screen.getByText('Added backtick formatting.')).toBeInTheDocument();
+
+    mockFetch.mockReturnValueOnce(
+      makeResponse({
+        ...seededCandidate,
+        criteria: [{ ...seededCandidate.criteria[0], label: 'predicts s[0]=b raises TypeError' }],
+      }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: /revert to my wording/i }));
+
+    const call = expectFetch('/courses/cs1-spring/objective-candidates/55', { method: 'PUT' });
+    expect(fetchBody(call).criteria[0].label).toBe('predicts s[0]=b raises TypeError');
+  });
 });
