@@ -359,6 +359,11 @@ class ObjectiveExtractionService:
                         source_material_slugs=objective.source_material_slugs,
                         rationale=objective.rationale,
                         audit_log_id=audit.id,
+                        seed_origin=(
+                            objective.seed_origin.model_dump()
+                            if objective.seed_origin is not None
+                            else None
+                        ),
                     )
                 )
             return candidates

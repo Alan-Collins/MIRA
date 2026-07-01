@@ -227,6 +227,7 @@ CREATE TABLE IF NOT EXISTS objective_extraction_candidates (
     description TEXT,
     criteria_json TEXT NOT NULL DEFAULT '[]',
     rationale TEXT,
+    seed_origin_json TEXT,
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'approved', 'rejected', 'merged')),
     approved_objective_id INTEGER,

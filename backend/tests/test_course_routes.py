@@ -2024,3 +2024,83 @@ def test_manager_can_delete_summary(client: TestClient) -> None:
     ).json()
     remaining = [s for o in by_module["objectives"] for s in o["summaries"]]
     assert all(s["summary_uid"] != target_uid for s in remaining)
+
+
+# ---------------------------------------------------------------------------
+# Objective seeds (manager must-cover inputs) — module-scoped GET/PUT
+# ---------------------------------------------------------------------------
+
+
+def test_set_and_get_objective_seeds_roundtrip(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module_with_material(client, headers, course)
+
+    body = {
+        "objectives": [
+            {
+                "label": "String immutability",
+                "description": "why strings can't change",
+                "criteria": [
+                    "Student predicts that s[0] = 'b' raises a TypeError.",
+                    "Student explains why s += t makes a new string.",
+                ],
+            },
+            {"label": "Dictionaries"},
+        ],
+        "criteria": ["Student predicts that 6/2 returns a float."],
+    }
+    put = client.put(
+        f"/courses/{course['slug']}/modules/{module['id']}/objective-seeds",
+        json=body,
+        headers=headers,
+    )
+    assert put.status_code == 200
+    data = put.json()
+    # Full LO keeps its two child criteria; bare LO has none; the unparented MC is top-level.
+    assert [o["label"] for o in data["objectives"]] == ["String immutability", "Dictionaries"]
+    assert len(data["objectives"][0]["criteria"]) == 2
+    assert data["objectives"][1]["criteria"] == []
+    assert [c["label"] for c in data["criteria"]] == ["Student predicts that 6/2 returns a float."]
+
+    got = client.get(
+        f"/courses/{course['slug']}/modules/{module['id']}/objective-seeds",
+        headers=headers,
+    )
+    assert got.status_code == 200
+    assert got.json() == data
+
+
+def test_put_objective_seeds_replaces_previous_set(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module_with_material(client, headers, course)
+    url = f"/courses/{course['slug']}/modules/{module['id']}/objective-seeds"
+
+    client.put(url, json={"objectives": [{"label": "First"}], "criteria": []}, headers=headers)
+    second = client.put(
+        url, json={"objectives": [{"label": "Second"}], "criteria": []}, headers=headers
+    )
+    assert [o["label"] for o in second.json()["objectives"]] == ["Second"]
+
+
+def test_objective_seeds_require_manager(client: TestClient) -> None:
+    manager = _manager_headers(client)
+    course = _create_course(client, manager)
+    module = _create_module_with_material(client, manager, course)
+    user = _user_headers(client)
+    resp = client.get(
+        f"/courses/{course['slug']}/modules/{module['id']}/objective-seeds",
+        headers=user,
+    )
+    assert resp.status_code == 403
+
+
+def test_objective_seeds_unknown_module_is_404(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    resp = client.get(
+        f"/courses/{course['slug']}/modules/999999/objective-seeds",
+        headers=headers,
+    )
+    assert resp.status_code == 404

@@ -134,6 +134,7 @@ class ObjectiveExtractionCandidate:
     audit_log_id: int | None
     created_at: str
     updated_at: str
+    seed_origin: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -267,7 +268,7 @@ _OBJECTIVE_COLS = (
 _CANDIDATE_COLS = (
     "id, candidate_uid, course_run_id, module_id, material_id, slug, label,"
     " description, criteria_json, rationale, status, approved_objective_id,"
-    " source_material_slugs_json, audit_log_id, created_at, updated_at"
+    " source_material_slugs_json, audit_log_id, created_at, updated_at, seed_origin_json"
 )
 _CRITERION_COLS = (
     "id, criterion_uid, objective_id, position, label,"
@@ -492,6 +493,7 @@ def _candidate(row: tuple) -> ObjectiveExtractionCandidate:
         audit_log_id=row[13],
         created_at=row[14],
         updated_at=row[15],
+        seed_origin=json.loads(row[16]) if row[16] else None,
     )
 
 
@@ -1073,14 +1075,15 @@ class CourseRepository:
         status: str = "pending",
         approved_objective_id: int | None = None,
         audit_log_id: int | None = None,
+        seed_origin: dict | None = None,
     ) -> ObjectiveExtractionCandidate:
         now = _now_iso()
         async with self._conn.execute(
             "INSERT INTO objective_extraction_candidates"
             " (candidate_uid, course_run_id, module_id, material_id, slug, label,"
             " description, criteria_json, rationale, status, approved_objective_id,"
-            " source_material_slugs_json, audit_log_id, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " source_material_slugs_json, audit_log_id, created_at, updated_at, seed_origin_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 candidate_uid,
                 course_run_id,
@@ -1097,6 +1100,7 @@ class CourseRepository:
                 audit_log_id,
                 now,
                 now,
+                json.dumps(seed_origin) if seed_origin is not None else None,
             ),
         ) as cur:
             row_id = cur.lastrowid
@@ -1538,6 +1542,40 @@ class CourseRepository:
     async def delete_objective_seed(self, seed_id: int) -> None:
         await self._conn.execute("DELETE FROM objective_seeds WHERE id = ?", (seed_id,))
         await self._conn.commit()
+
+    async def replace_objective_seeds(
+        self, *, course_run_id: int, module_id: int, rows: list[dict]
+    ) -> list[ObjectiveSeed]:
+        """Replace all of a module's seeds with the provided flat rows in one transaction.
+
+        Each row needs ``seed_uid``, ``kind``, ``label`` and may carry ``description``,
+        ``parent_seed_uid`` and ``position`` (the caller assigns uids / linkage / order).
+        """
+        now = _now_iso()
+        await self._conn.execute(
+            "DELETE FROM objective_seeds WHERE module_id = ?", (module_id,)
+        )
+        for row in rows:
+            await self._conn.execute(
+                "INSERT INTO objective_seeds"
+                " (seed_uid, course_run_id, module_id, kind, label, description,"
+                " parent_seed_uid, position, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    row["seed_uid"],
+                    course_run_id,
+                    module_id,
+                    row["kind"],
+                    row["label"],
+                    row.get("description"),
+                    row.get("parent_seed_uid"),
+                    row.get("position", 0),
+                    now,
+                    now,
+                ),
+            )
+        await self._conn.commit()
+        return await self.list_objective_seeds(module_id=module_id)
 
     # -- Assignment digests -------------------------------------------------
 

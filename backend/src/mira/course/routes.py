@@ -715,6 +715,127 @@ async def trigger_objective_extraction(
     return [_dump(candidate) for candidate in candidates]
 
 
+class ObjectiveSeedInput(BaseModel):
+    label: Annotated[str, Field(min_length=1, max_length=1000)]
+    description: Annotated[str | None, Field(max_length=2000)] = None
+    criteria: list[Annotated[str, Field(min_length=1, max_length=1000)]] = Field(
+        default_factory=list
+    )
+
+
+class ObjectiveSeedsRequest(BaseModel):
+    objectives: list[ObjectiveSeedInput] = Field(default_factory=list)
+    criteria: list[Annotated[str, Field(min_length=1, max_length=1000)]] = Field(
+        default_factory=list
+    )
+
+
+def _seeds_request_to_rows(body: ObjectiveSeedsRequest) -> list[dict[str, Any]]:
+    """Flatten the nested UI seed shape into repository rows with unique uids + order."""
+    rows: list[dict[str, Any]] = []
+    position = 0
+    for objective in body.objectives:
+        obj_uid = _uid("seed")
+        rows.append(
+            {
+                "seed_uid": obj_uid,
+                "kind": "objective",
+                "label": objective.label,
+                "description": objective.description,
+                "parent_seed_uid": None,
+                "position": position,
+            }
+        )
+        position += 1
+        for criterion in objective.criteria:
+            rows.append(
+                {
+                    "seed_uid": _uid("seed"),
+                    "kind": "criterion",
+                    "label": criterion,
+                    "parent_seed_uid": obj_uid,
+                    "position": position,
+                }
+            )
+            position += 1
+    for criterion in body.criteria:
+        rows.append(
+            {
+                "seed_uid": _uid("seed"),
+                "kind": "criterion",
+                "label": criterion,
+                "parent_seed_uid": None,
+                "position": position,
+            }
+        )
+        position += 1
+    return rows
+
+
+def _seeds_to_nested(seeds: list[Any]) -> dict[str, Any]:
+    """Reshape stored flat seeds back into the nested UI form for GET responses."""
+    objectives: list[dict[str, Any]] = []
+    by_uid: dict[str, dict[str, Any]] = {}
+    for seed in seeds:
+        if seed.kind == "objective":
+            entry = {
+                "seed_uid": seed.seed_uid,
+                "label": seed.label,
+                "description": seed.description,
+                "criteria": [],
+            }
+            by_uid[seed.seed_uid] = entry
+            objectives.append(entry)
+    unparented: list[dict[str, Any]] = []
+    for seed in seeds:
+        if seed.kind != "criterion":
+            continue
+        item = {"seed_uid": seed.seed_uid, "label": seed.label}
+        parent = by_uid.get(seed.parent_seed_uid) if seed.parent_seed_uid else None
+        if parent is not None:
+            parent["criteria"].append(item)
+        else:
+            unparented.append(item)
+    return {"objectives": objectives, "criteria": unparented}
+
+
+@router.get("/{run_slug}/modules/{module_id}/objective-seeds")
+async def get_objective_seeds(
+    run_slug: str,
+    module_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await repo.get_module(module_id)
+    if module is None or module.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Module not found")
+    seeds = await repo.list_objective_seeds(module_id=module_id)
+    return _seeds_to_nested(seeds)
+
+
+@router.put("/{run_slug}/modules/{module_id}/objective-seeds")
+async def set_objective_seeds(
+    run_slug: str,
+    module_id: int,
+    body: ObjectiveSeedsRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await repo.get_module(module_id)
+    if module is None or module.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Module not found")
+    seeds = await repo.replace_objective_seeds(
+        course_run_id=run.id,
+        module_id=module_id,
+        rows=_seeds_request_to_rows(body),
+    )
+    return _seeds_to_nested(seeds)
+
+
 @router.post("/{run_slug}/materials", status_code=201)
 async def create_material(
     run_slug: str,
