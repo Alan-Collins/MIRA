@@ -1,5 +1,26 @@
 # Progress
 
+## 🔄 D2 — manager must-cover seed LOs/MCs (2026-06-30)
+
+Backend build so seeds are testable on `.scratch/manual_testing/run_objective_extraction_once.py`.
+- ✅ Slice 1: `objective_seeds` table + CourseRepository CRUD (module-scoped; kind objective|criterion;
+  parent_seed_uid links full-LO children; NULL = unparented MC).
+- ✅ Slices 3-4: output schema + Pydantic models gain optional `seed_origin` on objectives/criteria
+  and a `seed_unsupported` reconciliation kind; criterion seed_origin persists through candidate
+  storage. Prompt Step 3 gained the "Manager seeds" contract (must-cover; reword/split not
+  merge/drop; stamp seed_origin; place unparented MCs; flag unsupported).
+- ✅ Harness (`.scratch`, gitignored): `--seeds <file>` with documented hand-written format
+  (objectives[].criteria as strings; top-level criteria = unparented); assigns seed_ids and injects
+  a canonical `seeds` block. Sample set at `.scratch/test_materials/seeds_2_python_types.json`
+  (8 seeds: 2 full-LO incl. 1 sloppy, 1 bare LO, 3 unparented incl. reword/split, 2 unsupported).
+- 📋 REMAINING backend slice: service↔repo wiring — `extract_for_module` should load stored seeds
+  into `input_json` and persist objective-level seed_origin on candidates (needs a candidate column
+  or json field). Not needed for harness testing.
+- 📋 Then frontend: seed-entry form (reuse `CriterionEditor`) + review-UI diff/revert (reuse the
+  expandable criterion-warning badge + `ReconciliationBadge` patterns; explicit "Revert to my
+  wording" button backed by `update_objective_candidate`).
+- NEXT ACTION: run the harness with the sample seeds on `2_python_types.md` and assess.
+
 ## 🔄 LO/MC extraction quality improvements (2026-06-30)
 
 Investigation of `extract_course_objectives.md` quality on real course material
