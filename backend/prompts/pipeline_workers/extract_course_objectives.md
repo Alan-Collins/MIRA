@@ -87,6 +87,44 @@ list and record the comparison in the `reconciliation` array:
 
 If the material has no explicit objective list, leave `reconciliation` empty.
 
+#### Manager seeds (required objectives and criteria)
+
+The input JSON may contain a `seeds` block — objectives and/or criteria the **manager has
+mandated**. It has two parts:
+
+- `seeds.objectives` — each has a `seed_id`, a `label`, an optional `description`, and a
+  `criteria` list. An **empty** `criteria` list means the manager wants this objective but left
+  you to author its mastery criteria (per Step 4). A **non-empty** list is the manager's own
+  criteria.
+- `seeds.criteria` — **unparented** required criteria, each a `seed_id` and a `label`, with no
+  objective. You must place each under the objective it best fits.
+
+Seeds are authoritative and **outrank** any objective list found in the material body. Apply these
+rules:
+
+1. **Must-cover.** Every seeded objective and every seeded criterion **must appear** in your
+   output. Never drop a seed, and never merge two seeds into one — the manager asked for that many
+   distinct behaviors.
+2. **You may conform a seed** to the authoring rules (Steps 4–5): reword it to lead with a
+   controlled verb and be atomic, and **split** one compound seed into several criteria. You may
+   reword and split; you may **not** merge or drop.
+3. **Stamp provenance.** On every objective or criterion that comes from a seed, set `seed_origin`
+   to `{ "seed_id": <the seed's id>, "original_label": <the manager's exact original text>,
+   "rewritten": <true if you changed the wording or split it, else false>, "reason": <short why,
+   or null> }`. When you split one seeded criterion into several, stamp the **same** `seed_id` on
+   each resulting criterion with `"rewritten": true`.
+4. **Place unparented criteria.** For each `seeds.criteria` item, add it as a criterion under the
+   existing objective it best fits; create a new objective only if none fits.
+5. **Merge seeds with your own draft.** If a seed duplicates an objective you already drafted,
+   unify them into one objective and keep the `seed_origin` on it — do not emit both.
+6. **Unsupported seeds.** If the material does not actually teach a seed, still include it (the
+   manager requires it), but emit a `reconciliation` finding with `kind: "seed_unsupported"`,
+   `instructor_label` set to the seed's label, `unified_slug` set to where you placed it (or
+   `null`), and a `note` explaining what the material is missing. Do not fabricate material support
+   in the `rationale`.
+
+If there is no `seeds` block, ignore this subsection.
+
 ### Step 4 — Criteria
 
 For each unified objective, produce **as many mastery criteria as the objective genuinely

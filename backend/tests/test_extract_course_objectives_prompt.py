@@ -42,3 +42,14 @@ def test_prompt_contains_worked_example(rendered_prompt: str) -> None:
     assert "example" in body
     assert "added_by_llm" in body
     assert "instructor_objective_unsupported" in body
+
+
+def test_prompt_describes_manager_seed_handling(rendered_prompt: str) -> None:
+    body = rendered_prompt.lower()
+    # The seed contract: the input block, provenance stamping, and the unsupported finding.
+    assert "seeds" in body
+    assert "seed_origin" in body
+    assert "seed_unsupported" in body
+    # Must-cover + conform (reword/split, not merge/drop).
+    assert "must appear" in body
+    assert "split" in body

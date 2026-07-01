@@ -424,6 +424,14 @@ def _encode_list(value: list[str]) -> str:
     return json.dumps(value, separators=(",", ":"), sort_keys=True)
 
 
+def _criterion_entry(item: dict) -> dict:
+    """Keep the criterion label plus optional manager-seed provenance, dropping the rest."""
+    entry: dict = {"label": str(item.get("label", ""))}
+    if item.get("seed_origin") is not None:
+        entry["seed_origin"] = item["seed_origin"]
+    return entry
+
+
 def _decode_criteria(value: str | None) -> list[dict]:
     if not value:
         return []
@@ -433,14 +441,14 @@ def _decode_criteria(value: str | None) -> list[dict]:
     out: list[dict] = []
     for item in decoded:
         if isinstance(item, dict):
-            out.append({"label": str(item.get("label", ""))})
+            out.append(_criterion_entry(item))
         else:
             out.append({"label": str(item)})
     return out
 
 
 def _encode_criteria(value: list[dict]) -> str:
-    cleaned = [{"label": str(item.get("label", ""))} for item in value]
+    cleaned = [_criterion_entry(item) for item in value]
     return json.dumps(cleaned, separators=(",", ":"))
 
 

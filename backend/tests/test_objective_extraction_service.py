@@ -568,6 +568,96 @@ async def test_reconciliation_field_persisted_on_audit(
     assert logs[0].parsed_output_json["reconciliation"] == findings
 
 
+def test_output_config_accepts_seed_origin_and_seed_unsupported() -> None:
+    payload = {
+        "objectives": [
+            {
+                "slug": "string-immutability",
+                "label": "String immutability",
+                "description": "d",
+                "criteria": [
+                    {
+                        "label": "Student explains why s += t makes a new string object.",
+                        "seed_origin": {
+                            "seed_id": "seed_1a",
+                            "original_label": "understand += on strings",
+                            "rewritten": True,
+                            "reason": "Reworded to lead with 'explains'.",
+                        },
+                    }
+                ],
+                "source_material_slugs": [],
+                "rationale": None,
+                "seed_origin": {
+                    "seed_id": "seed_1",
+                    "original_label": "String immutability",
+                    "rewritten": False,
+                    "reason": None,
+                },
+            }
+        ],
+        "reconciliation": [
+            {
+                "kind": "seed_unsupported",
+                "instructor_label": "List comprehensions",
+                "unified_slug": None,
+                "note": "The material never teaches comprehensions.",
+            }
+        ],
+    }
+    parsed = ExtractedObjectives.model_validate(payload)
+    assert parsed.objectives[0].seed_origin.seed_id == "seed_1"
+    assert parsed.objectives[0].criteria[0].seed_origin.rewritten is True
+    assert parsed.reconciliation[0].kind == "seed_unsupported"
+
+
+async def test_candidate_persists_criterion_seed_origin(
+    course_repo: CourseRepository,
+    audit_repo: PipelineAuditRepository,
+) -> None:
+    """Criterion-level seed provenance survives the round-trip through candidate storage."""
+    await _seed_module(course_repo)
+    payload = {
+        "objectives": [
+            {
+                "slug": "string-immutability",
+                "label": "String immutability",
+                "description": None,
+                "criteria": [
+                    {
+                        "label": "Student explains why s += t makes a new string object.",
+                        "seed_origin": {
+                            "seed_id": "seed_1a",
+                            "original_label": "understand += on strings",
+                            "rewritten": True,
+                            "reason": "Reworded to lead with 'explains'.",
+                        },
+                    }
+                ],
+                "source_material_slugs": [],
+                "rationale": None,
+            }
+        ]
+    }
+    llm = FakeLLM(json.dumps(payload))
+    service = ObjectiveExtractionService(
+        llm=llm,
+        course_repo=course_repo,
+        audit_repo=audit_repo,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        model="claude-test",
+    )
+
+    candidates = await service.extract_for_module(
+        course_run_slug="cs1-spring", module_slug="week-03"
+    )
+    listed = await course_repo.list_objective_candidates(
+        course_run_id=candidates[0].course_run_id
+    )
+    assert listed[0].criteria[0]["seed_origin"]["seed_id"] == "seed_1a"
+    assert listed[0].criteria[0]["seed_origin"]["rewritten"] is True
+
+
 async def test_candidate_persists_criteria_as_objects(
     course_repo: CourseRepository,
     audit_repo: PipelineAuditRepository,

@@ -31,6 +31,22 @@ class ObjectiveExtractionAlreadyRunning(RuntimeError):
     """Raised when the same module extraction pipeline is already in flight."""
 
 
+# Provenance stamped on any objective or criterion that originates from a manager seed.
+# Optional (omitted for LLM-generated items). `seed_id` points back to the input seed; a seed
+# split into several criteria stamps the same `seed_id` on each with `rewritten: true`.
+_SEED_ORIGIN_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "seed_id": {"type": "string"},
+        "original_label": {"type": ["string", "null"]},
+        "rewritten": {"type": "boolean"},
+        "reason": {"type": ["string", "null"]},
+    },
+    "required": ["seed_id", "original_label", "rewritten", "reason"],
+    "additionalProperties": False,
+}
+
+
 OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
     "format": {
         "type": "json_schema",
@@ -51,6 +67,7 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
                                     "type": "object",
                                     "properties": {
                                         "label": {"type": "string"},
+                                        "seed_origin": _SEED_ORIGIN_SCHEMA,
                                     },
                                     "required": ["label"],
                                     "additionalProperties": False,
@@ -61,6 +78,7 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
                                 "items": {"type": "string"},
                             },
                             "rationale": {"type": ["string", "null"]},
+                            "seed_origin": _SEED_ORIGIN_SCHEMA,
                         },
                         "required": [
                             "slug",
@@ -84,6 +102,7 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
                                     "instructor_objective_unsupported",
                                     "added_by_llm",
                                     "merged",
+                                    "seed_unsupported",
                                 ],
                             },
                             "instructor_label": {"type": ["string", "null"]},
@@ -102,8 +121,16 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
 }
 
 
+class SeedOrigin(BaseModel):
+    seed_id: str = ""
+    original_label: str | None = None
+    rewritten: bool = False
+    reason: str | None = None
+
+
 class ExtractedCriterion(BaseModel):
     label: str = ""
+    seed_origin: SeedOrigin | None = None
 
 
 class ExtractedObjective(BaseModel):
@@ -113,10 +140,16 @@ class ExtractedObjective(BaseModel):
     criteria: list[ExtractedCriterion] = Field(default_factory=list)
     source_material_slugs: list[str] = Field(default_factory=list)
     rationale: str | None = None
+    seed_origin: SeedOrigin | None = None
 
 
 class ReconciliationFinding(BaseModel):
-    kind: Literal["instructor_objective_unsupported", "added_by_llm", "merged"]
+    kind: Literal[
+        "instructor_objective_unsupported",
+        "added_by_llm",
+        "merged",
+        "seed_unsupported",
+    ]
     instructor_label: str | None = None
     unified_slug: str | None = None
     note: str = ""
