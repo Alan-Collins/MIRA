@@ -49,7 +49,7 @@ class Settings(BaseSettings):
         ),
         alias="MIRA_ALLOWED_ORIGINS",
     )
-    model: str = Field(default="claude-sonnet-4-6", alias="MIRA_MODEL")
+    model: str = Field(default="claude-sonnet-5", alias="MIRA_MODEL")
     db_path: Path = Field(default=Path("mira.sqlite"), alias="MIRA_DB_PATH")
     host: str = Field(default="localhost", alias="MIRA_HOST")
     port: int = Field(default=8765, alias="MIRA_PORT")
