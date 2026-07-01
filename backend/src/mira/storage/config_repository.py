@@ -21,13 +21,13 @@ DEFAULT_MENTOR_PERSONALITY = "socratic"
 
 
 CONFIG_DEFAULTS: dict[str, str] = {
-    "mentor_model": "claude-sonnet-5",
-    "student_model": "claude-sonnet-5",
-    "pair_coder_model": "claude-sonnet-5",
-    "broken_code_model": "claude-sonnet-5",
-    "summarizer_model": "claude-sonnet-5",
-    "objective_extraction_model": "claude-sonnet-5",
-    "material_indexing_model": "claude-sonnet-5",
+    "mentor_model": "claude-sonnet-4-6",
+    "student_model": "claude-sonnet-4-6",
+    "pair_coder_model": "claude-sonnet-4-6",
+    "broken_code_model": "claude-sonnet-4-6",
+    "summarizer_model": "claude-sonnet-4-6",
+    "objective_extraction_model": "claude-sonnet-4-6",
+    "material_indexing_model": "claude-sonnet-4-6",
     "max_tokens": "8096",
     "mentor_personality": DEFAULT_MENTOR_PERSONALITY,
     "ws_min_message_interval": "3.0",
