@@ -24,11 +24,19 @@ Backend build so seeds are testable on `.scratch/manual_testing/run_objective_ex
   seeds block into `input_json`, and normalizes parsed output — any `seed_origin` with an empty or
   unknown `seed_id` is dropped (validation; no crash today but guards the revert UI). Criterion
   provenance persists via `criteria_json`. Full suite green (1561).
-- 📋 REMAINING: objective-level `seed_origin` persistence (needs a candidate column — no ALTER
-  migration mechanism exists; add with the frontend slice or a migration helper).
-- 📋 Then frontend: seed-entry form (reuse `CriterionEditor`) + review-UI diff/revert (reuse the
-  expandable criterion-warning badge + `ReconciliationBadge` patterns; explicit "Revert to my
-  wording" button backed by `update_objective_candidate`).
+- ✅ Objective-level `seed_origin` persistence: added `seed_origin_json` column to
+  `objective_extraction_candidates` (fresh DB, no migration per pre-release policy); service
+  persists it; candidate dump surfaces it.
+- ✅ Seed CRUD: `replace_objective_seeds` repo method + GET/PUT
+  `/courses/{run}/modules/{id}/objective-seeds` (nested LO+MC + unparented shape), manager-only.
+- ✅ Frontend (CourseConfigView): collapsible "Must-cover seeds" editor on the candidates tab
+  (lazy-loads on expand to avoid fetch-order coupling in tests); PUT save. Candidate provenance:
+  "seeded" chip + "seeded · edited" expandable diff (original wording + reason) + "Revert to my
+  wording" button (uses the existing candidate edit path). `seed_unsupported` findings render in
+  the existing findings surface.
+- ✅ Tests: backend seed routes (4) + service seed_origin persistence; frontend seed editor +
+  provenance/revert (2). Full suites green: backend 1538 passed/27 skipped, frontend 983 passed.
+- D2 COMPLETE (backend + frontend). Next: manager end-to-end test in the running app.
 
 ## 🔄 LO/MC extraction quality improvements (2026-06-30)
 
