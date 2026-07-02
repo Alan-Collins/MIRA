@@ -179,16 +179,25 @@ they correct it.
   realistic bug — an off-by-one, a wrong boundary or comparison, a mutated default argument, swapped
   arguments, a wrong variable. Never a syntax error, and never more than one bug. Everything else
   must be correct. The bug must be one the targeted criteria make a student well-placed to find.
+  **Prefer building the program around a function** (e.g. `def total_score(scores): …`) rather than a
+  bare top-level script, so the hidden tests can call it with several inputs — a script that only
+  leaves a top-level variable is far harder to test.
 - `hidden_tests` (required, private): functional checks that **fail** on the buggy `starter_code`
-  and **pass** once the bug is fixed. They are concatenated with the student's code and run as
-  Python, so reference the program's names directly. If they would already pass on the buggy code,
-  the bug is undetectable — make sure they pin the broken behaviour.
+  and **pass** once the bug is fixed. They are concatenated after the student's code and run as
+  Python. They must **exercise the student's code** — call the function or read the variables the
+  program defines — and must **never re-declare the program's logic themselves.** A test that
+  recomputes the answer in its own loop (e.g. redefining `scores` and re-summing it) passes no matter
+  what the student did, so the bug becomes undetectable. If the starter is a top-level script, assert
+  on the final state it leaves (`assert total == 36`) and do **not** reassign those names. Confirm the
+  tests would FAIL on the buggy code and PASS once fixed.
 - The private answer key, authored as three parts (each in the student's diagnosis terms):
   - `intended_behavior` — what the program is supposed to do.
   - `the_bug` — the planted bug.
   - `the_fix` — the correction.
 - `description` (optional, visible): set the scene (inputs, context) **without** revealing the bug
-  or the program's purpose — stating the intent is the student's first task.
+  or the program's purpose — stating the intent is the student's first task. Name *what domain* the
+  data is but not *what the program does with it*: "this program processes a list of scores" is fine;
+  "this program sums a list of scores and prints the total" leaks the intent.
 - Do not set `mode`, `focus`, or `ta_topics` for this kind.
 <!--/section:kind_broken_code-->
 
