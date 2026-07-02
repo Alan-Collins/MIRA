@@ -14,9 +14,22 @@ persona prompts, exercise designs, input fields, and manager-facing docs.
 - ✅ Wrote design notes in `.scratch/test_exercises/notes/`: `00_principles.md` (verb→evidence-floor
   map + drafter-improvement hypotheses), one per type (`ta_office_hours`, `pair_coding`,
   `broken_code`), and `testing_checklist.md` for reviewing each result.
-- 📋 Next: user runs `draft_exercise_once.py` and shares outputs; assess against the checklist,
-  refine hypotheses (H1: drafter lacks the verb→floor contract; H2: mode/focus⇄verb mismatches;
-  H3: completion drifts to "tests pass"; H4: over-scoping), then propose prompt/doc/model changes.
+- ✅ Assessed tests 1–2 (both pair_coding, 3 `predicts` slicing MCs) — see
+  `.scratch/test_exercises/notes/test_findings.md`. Key findings: (a) subject hint steers prereq
+  level well, but drafter doesn't infer level from MCs by default; (b) **H1 confirmed** — test 2
+  regressed on predict-evidence (auto-printed answers + attempt-then-check pacing) because the
+  drafter framed `predicts` MCs as a `writes` task; (c) **integrity bug** — the `every_other`
+  step-slice hidden test asserts a WRONG value in *both* runs (correct student code fails) →
+  motivates a drafting-time integrity runner for pair_coding; (d) confirmed the **target language
+  is NOT passed to the drafter** (infers it; enum python|bash only).
+- ✅ Verb⇄type coverage analysis (`.scratch/test_exercises/notes/verbs_and_types_coverage.md`): six
+  verbs are sound; the gap is type coverage — **`predicts/traces` has no purpose-built home**.
+  Proposed a new "Predict the output" gated type (reuses broken_code's lock-until-gate mechanic);
+  lesser gap for `distinguishes/chooses`.
+- 📋 Next: continue running tests across kinds/verbs; then decide the change set — likely
+  (1) teach draft_exercise.md the verb→floor contract, (2) pair_coding integrity runner,
+  (3) first-class course-level/language inputs, (4) evaluate the new prediction exercise type,
+  (5) manager-facing authoring/generation docs.
 
 ## ✅ D2 — manager must-cover seed LOs/MCs (2026-06-30)
 
