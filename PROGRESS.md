@@ -1,6 +1,24 @@
 # Progress
 
-## 🔄 D2 — manager must-cover seed LOs/MCs (2026-06-30)
+## 🔄 Exercise-generation quality — testing round (2026-07-02)
+
+Testing the auto exercise-generation utility (`draft_exercise.md` via
+`.scratch/manual_testing/draft_exercise_once.py`) to drive improvements to the drafter prompt,
+persona prompts, exercise designs, input fields, and manager-facing docs.
+- ✅ Read the system end-to-end: learning-profile derivation, LO/MC authoring contract, the three
+  exercise persona prompts, `draft_exercise.md` + `ExerciseDrafter`, and `extract_learning_evidence.md`
+  (the transcript→profile link).
+- ✅ Agreed framing with user: **primary lens = evidence elicitation** (does the exercise force the
+  HUMAN USER to demonstrate each MC at its verb-floor); multi-LO targeting OK; drafter gets MC
+  **labels only** (intended).
+- ✅ Wrote design notes in `.scratch/test_exercises/notes/`: `00_principles.md` (verb→evidence-floor
+  map + drafter-improvement hypotheses), one per type (`ta_office_hours`, `pair_coding`,
+  `broken_code`), and `testing_checklist.md` for reviewing each result.
+- 📋 Next: user runs `draft_exercise_once.py` and shares outputs; assess against the checklist,
+  refine hypotheses (H1: drafter lacks the verb→floor contract; H2: mode/focus⇄verb mismatches;
+  H3: completion drifts to "tests pass"; H4: over-scoping), then propose prompt/doc/model changes.
+
+## ✅ D2 — manager must-cover seed LOs/MCs (2026-06-30)
 
 Backend build so seeds are testable on `.scratch/manual_testing/run_objective_extraction_once.py`.
 - ✅ Slice 1: `objective_seeds` table + CourseRepository CRUD (module-scoped; kind objective|criterion;
