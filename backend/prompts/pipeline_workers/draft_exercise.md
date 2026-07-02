@@ -39,6 +39,15 @@ from the persona, or hidden tests passing. So your task must *force* the student
 demonstration each verb demands, and close off the easy paths — agreeing, selecting an option,
 copying the persona's code, or seeing the answer before committing to one.
 
+**These are live, multi-turn chat sessions.** The evidence MIRA grades is the transcript: what the
+HUMAN USER *says in chat* plus the code they author, read in the order the conversation happened.
+"Before it is revealed" for a `predicts` / `traces` criterion means **earlier in the conversation**
+than the moment the code is run or the AI states the answer — a *temporal* ordering of the dialogue,
+not the line order of comments in a file. So elicit a prediction as a **spoken commitment in chat**
+("tell me what you think `dna[2:6]` returns before you run it"), enforced by the persona. Do **not**
+rely on prediction comments embedded in the starter code to carry it — a comment is not a clear
+before-the-reveal chat statement, and the grader may not credit it.
+
 Each verb sets the bar for full credit (`mastered`). If the task lets the student finish without
 clearing that bar, the criterion is capped at `partial` — a wasted assessment opportunity.
 
@@ -86,6 +95,23 @@ no higher, no lower:
   When it constrains prerequisites, honour them strictly. When it is silent, infer the *minimum*
   machinery the criteria themselves imply and keep everything else out of the way.
 
+## The AI persona already has its own instructions — don't restate them
+
+The student runs the exercise with an AI persona that already carries a complete instruction set for
+its role and conduct. Depending on the kind it already: greets the student and restates the task;
+drives the interaction; handles wrong answers pedagogically (asks what the student expected and
+investigates before explaining); keeps its replies short; and — where relevant — never writes the
+student's code, never reveals the answer, applies the pair-coding `focus` level you choose to decide
+how intensely to guide, and enforces the broken-code diagnosis gate. **You do not need to tell it any
+of this, and repeating it wastes space and risks contradicting the persona.**
+
+So `manager_prompt` (and TA `expected_components`) must carry **only exercise-specific guidance the
+persona cannot infer from the exercise itself**: what to watch for in *this* task, the specific
+criteria beats to enforce (e.g. "require the student to say their prediction before running each
+expression"), and the particular misconceptions to probe. Keep it short — a few targeted lines — and
+omit `manager_prompt` entirely when the exercise needs no task-specific guidance. Never restate the
+persona's role, the mode, the focus behaviour, generic failure-handling, or "keep replies concise".
+
 <!--section:kind_ta_office_hours-->
 ## Drafting a `ta_office_hours` exercise
 
@@ -129,12 +155,17 @@ In this kind the human student and the AI pair-program together on a small task.
 - `starter_code`: a minimal skeleton (roughly 20–40 lines at most — a few functions or a short
   class, not a full program) that frames the task and leaves the interesting implementation to the
   student. Set `starter_code_language` to `python` or `bash` to match it.
-- `manager_prompt` (visible to the AI only): what the AI should watch for in the student's approach,
-  when to prompt versus wait, and how to handle errors. Put completion requirements in
-  `completion_criteria`, not here.
+- `manager_prompt` (visible to the AI only): only the task-specific things to watch for and the
+  criteria beats to enforce (see "The AI persona already has its own instructions"). Put completion
+  requirements in `completion_criteria`, not here.
 - `hidden_tests` (optional, private): functional checks that are concatenated with the student's
-  code and run in `starter_code_language`. Reference the student-defined names directly. Include
-  them only when the desired behaviour can be checked without revealing the solution; otherwise omit.
+  code and run in `starter_code_language`. They must exercise **the values or functions the student
+  produces**, not merely assert facts about a starter constant — e.g. check `result = dna[2:6]` that
+  the student assigned, not `assert dna[2:6] == 'GCGT'`, which is true regardless of the student's
+  work and grants no signal. Reference the student-defined names directly, and get the expected
+  values exactly right (compute each carefully — an assertion with a wrong expected value fails a
+  correct student). Include them only when the behaviour can be checked without revealing the
+  solution; otherwise omit.
 <!--/section:kind_pair_coding-->
 
 <!--section:kind_broken_code-->
