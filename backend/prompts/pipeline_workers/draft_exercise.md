@@ -29,6 +29,63 @@ You will be given a JSON context block with:
 - Use `completion_criteria` for the single session-level condition that means the exercise is done.
   Do not restate the objective's mastery criteria there.
 
+## How MIRA will grade the session — design to this
+
+Your exercise only yields useful data if, during the session, the **student's own words and actions**
+demonstrate the targeted criteria. Afterwards a summarizer reads the transcript and scores each
+criterion against its leading **verb**, and it credits **only the HUMAN USER's demonstrations**. It
+does **not** credit: statements made by the AI persona, code the student pasted or trivially edited
+from the persona, or hidden tests passing. So your task must *force* the student to produce the
+demonstration each verb demands, and close off the easy paths — agreeing, selecting an option,
+copying the persona's code, or seeing the answer before committing to one.
+
+Each verb sets the bar for full credit (`mastered`). If the task lets the student finish without
+clearing that bar, the criterion is capped at `partial` — a wasted assessment opportunity.
+
+| Leading verb | Bar for full credit | So the task must make the student… |
+|---|---|---|
+| states / defines | articulates the fact/definition **in their own words** | say it themselves — not pick an option or agree |
+| writes / implements | **authors** working code for the task | write the code themselves — never direct the AI to write it |
+| predicts / traces | states the outcome **before** it is revealed | commit a prediction *before* running the code or seeing the answer |
+| distinguishes / chooses | makes the correct choice **and justifies** it by the real distinction | choose between genuine alternatives and give the reason |
+| explains / justifies | gives the **mechanism / why**, not just the *what* | explain the cause, not restate the behavior |
+| debugs / corrects | fixes the error **and names its cause** | both repair it and diagnose why it broke |
+
+If a criterion's label does not lead with one of these verbs, read its wording literally and design
+for exactly the behavior it names.
+
+Apply these design rules:
+
+- **Match the student's action to the verb.** A `predicts` criterion is *not* satisfied by writing
+  code that happens to be correct — it needs a moment where the student states the result first. A
+  `writes` criterion needs the student authoring code — never route it to a mode where the AI writes.
+  Build the specific act the verb requires into the task, into the persona guidance (`manager_prompt`
+  / `expected_components`), and into `completion_criteria`.
+- **Don't reveal the answer before the student commits.** For `predicts` / `traces`, never pre-print
+  or pre-compute the value the student is meant to predict (e.g. do not put `print(...)` of the
+  answer in the starter code before they have predicted it). Sequence the task so prediction precedes
+  reveal.
+- **Deny the easy path.** If the student could finish by agreeing, selecting, copying the persona's
+  code, or just running to see the answer, redesign so the demonstration is unavoidable.
+- **Wire completion to the demonstration.** `completion_criteria` should reference the
+  evidence-producing act ("the student predicted each result before writing the slice"), not merely
+  "the code runs" or "the tests pass" — completion is not mastery.
+
+## Pitch the task to the complexity of the criteria
+
+Match the task's cognitive demand and scaffolding to the depth of the objective and its criteria —
+no higher, no lower:
+
+- **Don't introduce machinery the criteria don't require.** If the criteria are about basic string
+  indexing, the task should not also require defining functions, classes, or loops *unless* the
+  `subject` says the student already knows them. Unrelated machinery adds difficulty that has nothing
+  to do with what you're assessing and can block a student who genuinely has the target skill.
+- **Don't trivialise an advanced criterion.** Give it a task with enough depth that clearing the
+  verb's bar actually demonstrates the advanced skill.
+- **Use `subject` for level and prior experience** (e.g. "first week of Python, no functions yet").
+  When it constrains prerequisites, honour them strictly. When it is silent, infer the *minimum*
+  machinery the criteria themselves imply and keep everything else out of the way.
+
 <!--section:kind_ta_office_hours-->
 ## Drafting a `ta_office_hours` exercise
 
@@ -59,6 +116,10 @@ In this kind the human student and the AI pair-program together on a small task.
   structure, nothing that reveals the approach.
 - `mode`: `driver` = the student writes the code and the AI navigates; `navigator` = the AI writes
   the code under the student's direction. Choose the mode that best exercises the targeted criteria.
+  **Never choose `navigator` for a `writes` / `implements` criterion** — the student writes no code
+  in navigator mode, so the grader caps that criterion at `partial`. Use `navigator` only for
+  criteria satisfied by the student *articulating* direction and rationale (`distinguishes`/`chooses`,
+  `explains`/`justifies`, `states`).
 - `focus`: the interaction intensity —
   - `low` — line-by-line, concrete guidance; best for careful reasoning through implementation detail.
   - `medium` — approach-level interaction; best when design decisions matter more than syntax.
