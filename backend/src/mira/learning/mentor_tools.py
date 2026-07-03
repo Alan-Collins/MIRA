@@ -109,8 +109,7 @@ class ObjectiveEntry:
     Shared between the mentor ``get_objectives_overview`` tool and the student-facing
     objectives view. Carries ``module_id`` so the latter can group by module, a
     derived code ``language`` for test-out, and the per-criterion states (``criteria``)
-    that both surfaces render — the student view exposing only visible criteria and the
-    mentor view exposing all. The rendered ``objective`` dict exposes only the
+    that both surfaces render. The rendered ``objective`` dict exposes only the
     objective's label/slug/description, never criterion-level grading text.
     """
 
@@ -125,12 +124,8 @@ class ObjectiveEntry:
     def module_id(self) -> int | None:
         return self.objective.module_id
 
-    def criteria_payload(self, *, include_hidden: bool) -> list[dict[str, Any]]:
-        """Per-criterion ``label`` + ``student_state`` (rubric descriptions withheld).
-
-        ``include_hidden=False`` (student view) drops ``visible_to_persona == false``
-        criteria; the mentor passes ``True`` to see the full rubric's progress.
-        """
+    def criteria_payload(self) -> list[dict[str, Any]]:
+        """Per-criterion ``label`` + ``student_state`` (rubric descriptions withheld)."""
         return [
             {
                 "label": cs.criterion.label,
@@ -139,7 +134,6 @@ class ObjectiveEntry:
                 "pending_unassisted": cs.pending_unassisted,
             }
             for cs in self.criteria
-            if include_hidden or cs.criterion.visible_to_persona
         ]
 
     def render(self) -> dict[str, Any]:
@@ -263,15 +257,12 @@ async def get_objectives_overview(
     )
     # Opted-out objectives are dropped from the mentor's recommendations, exactly
     # like manager-excluded ones; the student still sees them (marked) in My Skills.
-    # Unlike the student view, the mentor sees every criterion (including hidden
-    # ones) with its state, since the mentor is a teaching aid rather than a persona
-    # that could leak the assessor's rubric.
     rendered = []
     for entry in entries:
         if entry.opted_out:
             continue
         payload = entry.render()
-        payload["criteria"] = entry.criteria_payload(include_hidden=True)
+        payload["criteria"] = entry.criteria_payload()
         rendered.append(payload)
     rendered.sort(
         key=lambda e: (
@@ -424,9 +415,7 @@ async def get_objective_summary(
         return {"error": "objective_not_found", "objective_slug": objective_slug}
 
     criteria = await course_repo.list_criteria_for_objective(objective.id)
-    visible_criteria = [c for c in criteria if c.visible_to_persona]
-    visible_criterion_ids = {c.id for c in visible_criteria}
-    criteria_by_id = {c.id: c for c in visible_criteria}
+    criteria_by_id = {c.id: c for c in criteria}
 
     summaries = await course_repo.list_summaries_for_objective(objective.id)
     # Resolve materials we touch.
@@ -438,16 +427,14 @@ async def get_objective_summary(
         if material is not None:
             material_slugs[summary.source_material_id] = material.slug
 
-    visible_summaries: list[dict[str, Any]] = []
+    summary_digests: list[dict[str, Any]] = []
     for summary in summaries:
-        if summary.criterion_id is not None and summary.criterion_id not in visible_criterion_ids:
-            continue
         criterion_position = (
             criteria_by_id[summary.criterion_id].position
-            if summary.criterion_id is not None
+            if summary.criterion_id is not None and summary.criterion_id in criteria_by_id
             else None
         )
-        visible_summaries.append(
+        summary_digests.append(
             {
                 "criterion_position": criterion_position,
                 "summary_body": _truncate_to_sentence(
@@ -470,9 +457,9 @@ async def get_objective_summary(
                 "position": c.position,
                 "label": c.label,
             }
-            for c in visible_criteria
+            for c in criteria
         ],
-        "summaries": visible_summaries,
+        "summaries": summary_digests,
     }
 
 
@@ -492,9 +479,7 @@ async def get_objective_material(
         return {"error": "objective_not_found", "objective_slug": objective_slug}
 
     criteria = await course_repo.list_criteria_for_objective(objective.id)
-    visible_criteria = [c for c in criteria if c.visible_to_persona]
-    visible_criterion_ids = {c.id for c in visible_criteria}
-    criteria_by_position = {c.position: c for c in visible_criteria}
+    criteria_by_position = {c.position: c for c in criteria}
 
     target_criterion_id: int | None = None
     if criterion_index is not None:
@@ -518,15 +503,13 @@ async def get_objective_material(
 
     pointers: list[dict[str, Any]] = []
     for summary in summaries:
-        if summary.criterion_id is not None and summary.criterion_id not in visible_criterion_ids:
-            continue
         if target_criterion_id is not None and summary.criterion_id not in (None, target_criterion_id):
             continue
         pointers.append(
             {
                 "criterion_position": (
                     next(
-                        (c.position for c in visible_criteria if c.id == summary.criterion_id),
+                        (c.position for c in criteria if c.id == summary.criterion_id),
                         None,
                     )
                     if summary.criterion_id is not None
@@ -555,8 +538,7 @@ async def get_objective_excerpt(
 
     Unlike ``get_material_section`` (a char-window around an anchor) this returns the
     precise, possibly-disjoint passages the indexing pipeline marked as carrying the
-    objective's evidence — decoupled from the material's heading structure. Hidden
-    criteria's spans are withheld, mirroring ``get_objective_summary``.
+    objective's evidence — decoupled from the material's heading structure.
     """
     run = await course_repo.get_run_by_slug(course_run_slug)
     if run is None:
@@ -566,13 +548,11 @@ async def get_objective_excerpt(
         return {"error": "objective_not_found", "objective_slug": objective_slug}
 
     criteria = await course_repo.list_criteria_for_objective(objective.id)
-    visible_criteria = [c for c in criteria if c.visible_to_persona]
-    visible_criterion_ids = {c.id for c in visible_criteria}
-    position_by_criterion_id = {c.id: c.position for c in visible_criteria}
+    position_by_criterion_id = {c.id: c.position for c in criteria}
 
     target_criterion_id: int | None = None
     if criterion_index is not None:
-        crit = next((c for c in visible_criteria if c.position == criterion_index), None)
+        crit = next((c for c in criteria if c.position == criterion_index), None)
         if crit is None:
             return {
                 "error": "criterion_not_found",
@@ -589,8 +569,6 @@ async def get_objective_excerpt(
     for span in spans:
         summary = summaries.get(span.summary_id)
         if summary is None:
-            continue
-        if summary.criterion_id is not None and summary.criterion_id not in visible_criterion_ids:
             continue
         if target_criterion_id is not None and summary.criterion_id not in (
             None, target_criterion_id

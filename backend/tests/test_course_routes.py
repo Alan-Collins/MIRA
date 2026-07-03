@@ -355,7 +355,8 @@ def test_coverage_endpoint_includes_objective_criteria(client: TestClient) -> No
     ]
     assert [c["position"] for c in entry["criteria"]] == [0, 1]
     assert "criterion_uid" in entry["criteria"][0]
-    assert "visible_to_persona" in entry["criteria"][0]
+    # visible_to_persona was removed — it must not surface in the criterion payload.
+    assert "visible_to_persona" not in entry["criteria"][0]
 
 
 def test_update_objective_sets_practice_excluded(client: TestClient) -> None:

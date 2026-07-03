@@ -166,15 +166,6 @@ this part of the course — and let the criteria define exactly how that's demon
 the objective's depth to the material's level (intro / intermediate / advanced) and keep the
 criteria at that same level.
 
-### Hidden criteria
-
-A criterion can be marked hidden from the live personas (an assessor's private checklist).
-Hidden criteria **still count toward scoring and still gate mastery** — so a student can be
-blocked by a criterion they can't see. Use them sparingly, and make sure an exercise actually
-surfaces each one.
-
----
-
 ## Pitfall checklist
 
 1. **The *understands* trap** — an unassessable internal state. Use an observable verb.

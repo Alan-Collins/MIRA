@@ -435,12 +435,13 @@ class CoursePackageImporter:
                 # Old packages predate the verb field — default it by inferring from the
                 # label (falling back to ``literal``).
                 verb = crit.get("verb") or infer_verb(crit.get("label") or "")
+                # ``visible_to_persona`` was retired; old packages may still carry it —
+                # ignore the field rather than failing the import.
                 c = await self._course_repo.create_criterion(
                     created_objective.id,
                     position=int(crit["position"]),
                     label=crit["label"],
                     verb=verb,
-                    visible_to_persona=bool(crit.get("visible_to_persona", True)),
                 )
                 # Preserve the original criterion_uid by updating directly
                 await self._course_repo._conn.execute(

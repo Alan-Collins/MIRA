@@ -184,16 +184,16 @@ async def test_objectives_overview_includes_all_criteria_and_active_notes(
         objective_uid="obj-mc", course_run_id=run.id, module_id=None,
         slug="lists", label="Lists",
     )
-    visible = await course_repo.create_criterion(obj.id, position=0, label="Append")
-    hidden = await course_repo.create_criterion(
-        obj.id, position=1, label="Hidden checklist", visible_to_persona=False
+    first = await course_repo.create_criterion(obj.id, position=0, label="Append")
+    second = await course_repo.create_criterion(
+        obj.id, position=1, label="Second checklist"
     )
     await evidence_repo.upsert_criterion_state(
-        user_id=USER, course_run_id=run.id, objective_id=obj.id, criterion_id=visible.id,
+        user_id=USER, course_run_id=run.id, objective_id=obj.id, criterion_id=first.id,
         current_status="mastered", trend="stable", latest_evidence_event_id=None,
     )
     await evidence_repo.upsert_criterion_state(
-        user_id=USER, course_run_id=run.id, objective_id=obj.id, criterion_id=hidden.id,
+        user_id=USER, course_run_id=run.id, objective_id=obj.id, criterion_id=second.id,
         current_status="struggling", trend="declining", latest_evidence_event_id=None,
     )
     # A course-run-level anchor (note) and an objective-scoped misconception
@@ -220,9 +220,9 @@ async def test_objectives_overview_includes_all_criteria_and_active_notes(
     )
 
     entry = next(o for o in result["objectives"] if o["objective"]["slug"] == "lists")
-    # All criteria, including hidden, with their states (mentor is a teaching aid).
+    # All criteria with their states (mentor is a teaching aid).
     states = {c["label"]: c["student_state"] for c in entry["criteria"]}
-    assert states == {"Append": "mastered", "Hidden checklist": "struggling"}
+    assert states == {"Append": "mastered", "Second checklist": "struggling"}
 
     notes = result["learning_notes"]
     bodies = {n["body"] for n in notes}

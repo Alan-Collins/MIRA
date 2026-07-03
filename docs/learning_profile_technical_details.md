@@ -180,10 +180,10 @@ not tagged to a current criterion is ignored, never holistically scored. See
 ### Supporting catalog tables (the rubric definition, not student data)
 
 - `course_objectives` — id, slug, label, description, module_id, `practice_excluded`, status.
-- `objective_mastery_criteria` — id, objective_id, `position`, `label`, `verb`,
-  `visible_to_persona` (0/1; hidden criteria are the assessor's secret rubric and are
-  withheld from the student-facing view). `verb` is a structured enum chosen at authoring
-  time (`states_defines`, `writes_implements`, `predicts_traces`, `identifies_locates`,
+- `objective_mastery_criteria` — id, objective_id, `position`, `label`, `verb`. All
+  criteria are visible everywhere (My Skills, live personas, test-out assessor). `verb` is
+  a structured enum chosen at authoring time (`states_defines`, `writes_implements`,
+  `predicts_traces`, `identifies_locates`,
   `interprets`, `distinguishes_chooses`, `explains_justifies`, `debugs_corrects`, or the
   `literal` fallback); it fixes the evidence floor the grader applies and is passed to every
   consumer (grader context, drafter, mentor `create_exercise` fit check) rather than being
@@ -232,9 +232,8 @@ Prioritised summary the **mentor** reads (also previewed at course setup). Sorte
 
 ### 3b. Objectives overview / My Skills — `mentor_tools.get_objectives_overview` and `objectives_view.get_student_objectives_view`
 
-The objective map for a run. The mentor variant sees **all** criteria; the student "My
-Skills" variant groups by module and exposes **only visible** criteria (hidden rubric
-withheld).
+The objective map for a run. Both variants expose every criterion's label + state; the
+student "My Skills" variant groups by module and the mentor variant is flat.
 
 ```jsonc
 {
@@ -255,7 +254,7 @@ withheld).
           "can_test_out": true,            // student view: false once mastered
           "language": "python",            // derived code language for a coded test-out, or null
           "opted_out": false,              // student dismissed this objective
-          "criteria": [                    // visible criteria only in student view
+          "criteria": [                    // every criterion's label + state
             { "label": "Writes a for-loop", "position": 1, "student_state": "mastered" }
           ]
         }
@@ -263,7 +262,7 @@ withheld).
     }
   ],
   // mentor variant only (flat, not grouped):
-  "objectives": [ /* same objective shape, criteria include hidden ones */ ],
+  "objectives": [ /* same objective shape */ ],
   "learning_notes": [                      // mentor variant only
     { "kind": "anchor", "body": "knows Rust", "objective_slug": null },
     { "kind": "misconception", "body": "...", "objective_slug": "loops-basics" }

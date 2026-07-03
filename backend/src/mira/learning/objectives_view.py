@@ -37,9 +37,9 @@ def _render_entry(entry: ObjectiveEntry) -> dict[str, Any]:
     # student switch). Derived from the objective's targeting exercises.
     payload["language"] = entry.language
     payload["opted_out"] = entry.opted_out
-    # Per-criterion breakdown: visible criteria only, labels + states, never the
-    # rubric descriptions (the assessor's hidden checklist).
-    payload["criteria"] = entry.criteria_payload(include_hidden=False)
+    # Per-criterion breakdown: labels + states, never the rubric descriptions
+    # (the assessor's hidden checklist).
+    payload["criteria"] = entry.criteria_payload()
     return payload
 
 

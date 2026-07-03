@@ -1285,25 +1285,18 @@ class ChatService:
                 continue
 
             criteria = await self._course_repo.list_criteria_for_objective(objective.id)
-            visible_criteria = [criterion for criterion in criteria if criterion.visible_to_persona]
-            visible_criterion_ids = {criterion.id for criterion in visible_criteria}
-            criteria_by_id = {criterion.id: criterion for criterion in visible_criteria}
+            criteria_by_id = {criterion.id: criterion for criterion in criteria}
 
             criteria_xml = "".join(
                 f'    <criterion position="{criterion.position}">'
                 f"{_xml_escape(criterion.label)}</criterion>\n"
-                for criterion in visible_criteria
+                for criterion in criteria
             )
 
             summaries = await self._course_repo.list_summaries_for_objective(objective.id)
             summaries_xml_parts: list[str] = []
             material_slugs: dict[int, str] = {}
             for summary in summaries:
-                if (
-                    summary.criterion_id is not None
-                    and summary.criterion_id not in visible_criterion_ids
-                ):
-                    continue
                 if summary.source_material_id not in material_slugs:
                     material = await self._course_repo.get_material(summary.source_material_id)
                     if material is not None:

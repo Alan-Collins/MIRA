@@ -444,7 +444,6 @@ CREATE TABLE IF NOT EXISTS objective_mastery_criteria (
     position INTEGER NOT NULL,
     label TEXT NOT NULL,
     verb TEXT NOT NULL DEFAULT 'literal',
-    visible_to_persona INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE (objective_id, position),

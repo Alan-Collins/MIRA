@@ -43,7 +43,7 @@ async def test_block_excludes_mastered_includes_unmastered_and_misconception(con
     )
     await course_repo.create_criterion(objective.id, position=1, label="Slice ranges")
     await course_repo.create_criterion(
-        objective.id, position=2, label="Private hidden check", visible_to_persona=False
+        objective.id, position=2, label="Third check"
     )
     await evidence_repo.upsert_criterion_state(
         user_id=USER, course_run_id=run_id, objective_id=objective.id,
@@ -63,7 +63,7 @@ async def test_block_excludes_mastered_includes_unmastered_and_misconception(con
         course_repo=course_repo, evidence_repo=evidence_repo,
     )
 
-    assert "Slice ranges" in block          # unmastered visible criterion
+    assert "Slice ranges" in block          # unmastered criterion
+    assert "Third check" in block            # unmastered criterion (all criteria are visible)
     assert "Append elements" not in block    # already mastered -> excluded
-    assert "Private hidden check" not in block  # hidden from persona
     assert "Believes lists are immutable." in block  # misconception to probe

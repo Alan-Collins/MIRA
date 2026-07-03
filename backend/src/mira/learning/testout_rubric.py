@@ -30,13 +30,12 @@ if TYPE_CHECKING:
 class TestoutRubric:
     """The items a test-out session must assess for one objective.
 
-    ``criteria`` are unmastered, ``visible_to_persona`` criteria in position order.
-    ``misconceptions`` are open misconception *events* linked to the objective (the
-    source-of-truth ledger); read each one's ``interpretation`` for the belief gap.
-    ``fell_back`` is True only in the bug case where nothing blocks mastery: the
-    objective is not mastered yet exposes no unmastered criterion and no open
-    misconception. Callers then assess the full visible rubric and raise a manager
-    concern.
+    ``criteria`` are unmastered criteria in position order. ``misconceptions`` are open
+    misconception *events* linked to the objective (the source-of-truth ledger); read
+    each one's ``interpretation`` for the belief gap. ``fell_back`` is True only in the
+    bug case where nothing blocks mastery: the objective is not mastered yet exposes no
+    unmastered criterion and no open misconception. Callers then assess the full rubric
+    and raise a manager concern.
     """
 
     criteria: list["MasteryCriterion"]
@@ -53,7 +52,6 @@ async def build_testout_rubric(
 ) -> TestoutRubric:
     """Return the unmastered criteria + linked misconceptions blocking ``objective``."""
     all_criteria = await course_repo.list_criteria_for_objective(objective.id)
-    visible = [c for c in all_criteria if c.visible_to_persona]
     states = await evidence_repo.list_criterion_states(
         user_id=str(user_id),
         course_run_id=objective.course_run_id,
@@ -61,7 +59,7 @@ async def build_testout_rubric(
     )
     status_by_criterion = {s.criterion_id: s.current_status for s in states}
     unmastered = [
-        c for c in visible if status_by_criterion.get(c.id) != "mastered"
+        c for c in all_criteria if status_by_criterion.get(c.id) != "mastered"
     ]
     misconceptions = await evidence_repo.list_open_misconceptions(
         user_id=str(user_id),
@@ -69,13 +67,13 @@ async def build_testout_rubric(
         objective_id=objective.id,
     )
     if not unmastered and not misconceptions:
-        if visible:
+        if all_criteria:
             # Bug: the objective has criteria yet none are unmastered and no
-            # misconception is linked, but it isn't mastered. Assess the full visible
+            # misconception is linked, but it isn't mastered. Assess the full
             # rubric so the checklist isn't empty; callers raise a manager concern.
-            return TestoutRubric(criteria=visible, misconceptions=[], fell_back=True)
-        # Every criterion is hidden from the persona (no visible rubric to probe);
-        # there is nothing for the assessor to surface. Not a bug.
+            return TestoutRubric(criteria=all_criteria, misconceptions=[], fell_back=True)
+        # The objective has no criteria to probe; there is nothing for the assessor
+        # to surface. Not a bug.
         return TestoutRubric(criteria=[], misconceptions=[], fell_back=False)
     return TestoutRubric(
         criteria=unmastered, misconceptions=misconceptions, fell_back=False

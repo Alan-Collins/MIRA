@@ -103,20 +103,19 @@ async def test_rubric_excludes_resolved_misconception(conn) -> None:
     assert rubric.fell_back is True
 
 
-async def test_rubric_excludes_hidden_criteria(conn) -> None:
+async def test_rubric_includes_all_unmastered_criteria(conn) -> None:
     course_repo, run_id, objective = await _seed_objective(conn)
     evidence_repo = EvidenceRepository(conn)
-    await course_repo.create_criterion(objective.id, position=0, label="Visible")
-    await course_repo.create_criterion(
-        objective.id, position=1, label="Hidden", visible_to_persona=False
-    )
+    await course_repo.create_criterion(objective.id, position=0, label="First")
+    await course_repo.create_criterion(objective.id, position=1, label="Second")
 
     rubric = await build_testout_rubric(
         user_id=USER, objective=objective,
         course_repo=course_repo, evidence_repo=evidence_repo,
     )
 
-    assert [crit.label for crit in rubric.criteria] == ["Visible"]
+    # Every unmastered criterion is assessed (the visible_to_persona filter was removed).
+    assert [crit.label for crit in rubric.criteria] == ["First", "Second"]
     assert rubric.fell_back is False
 
 

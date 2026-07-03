@@ -161,7 +161,6 @@ class MasteryCriterion:
     position: int
     label: str
     verb: str
-    visible_to_persona: bool
     created_at: str
     updated_at: str
 
@@ -274,7 +273,7 @@ _CANDIDATE_COLS = (
 )
 _CRITERION_COLS = (
     "id, criterion_uid, objective_id, position, label,"
-    " verb, visible_to_persona, created_at, updated_at"
+    " verb, created_at, updated_at"
 )
 _SUMMARY_COLS = (
     "id, summary_uid, objective_id, criterion_id, summary_body, source_material_id,"
@@ -323,9 +322,8 @@ def _criterion(row: tuple) -> MasteryCriterion:
         position=row[3],
         label=row[4],
         verb=row[5],
-        visible_to_persona=bool(row[6]),
-        created_at=row[7],
-        updated_at=row[8],
+        created_at=row[6],
+        updated_at=row[7],
     )
 
 
@@ -1230,17 +1228,16 @@ class CourseRepository:
         position: int,
         label: str,
         verb: str = DEFAULT_VERB,
-        visible_to_persona: bool = True,
     ) -> MasteryCriterion:
         now = _now_iso()
         criterion_uid = f"crit_{uuid4().hex}"
         async with self._conn.execute(
             "INSERT INTO objective_mastery_criteria"
             " (criterion_uid, objective_id, position, label, verb,"
-            "  visible_to_persona, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "  created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
             (criterion_uid, objective_id, position, label, normalize_verb(verb),
-             int(visible_to_persona), now, now),
+             now, now),
         ) as cur:
             row_id = cur.lastrowid
         await self._conn.commit()
@@ -1277,7 +1274,6 @@ class CourseRepository:
         label: str | None = None,
         position: int | None = None,
         verb: str | None = None,
-        visible_to_persona: bool | None = None,
     ) -> MasteryCriterion:
         fields: dict = {}
         if label is not None:
@@ -1286,13 +1282,11 @@ class CourseRepository:
             fields["position"] = position
         if verb is not None:
             fields["verb"] = normalize_verb(verb)
-        if visible_to_persona is not None:
-            fields["visible_to_persona"] = int(visible_to_persona)
         return await self._update(
             "objective_mastery_criteria",
             criterion_id,
             fields,
-            {"label", "position", "verb", "visible_to_persona"},
+            {"label", "position", "verb"},
             self.get_criterion,
         )
 

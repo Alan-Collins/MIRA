@@ -86,13 +86,13 @@ async def test_update_criterion_partial_update_only_changes_given_fields(repo: C
     run_id = await _make_run(repo)
     obj_id = await _make_objective(repo, run_id)
     c = await repo.create_criterion(
-        obj_id, position=0, label="Original", visible_to_persona=False
+        obj_id, position=0, label="Original", verb="states_defines"
     )
 
     updated = await repo.update_criterion(c.id, label="Changed")
 
     assert updated.label == "Changed"
-    assert updated.visible_to_persona is False  # untouched
+    assert updated.verb == "states_defines"  # untouched
     assert updated.position == 0  # untouched
 
 
@@ -153,21 +153,6 @@ async def test_delete_criterion_cascades_summary_criterion_to_null(repo: CourseR
     fetched = await repo.get_summary(summary.id)
     assert fetched is not None
     assert fetched.criterion_id is None
-
-
-async def test_visible_to_persona_default_true_and_settable_false(repo: CourseRepository) -> None:
-    run_id = await _make_run(repo)
-    obj_id = await _make_objective(repo, run_id)
-
-    c_default = await repo.create_criterion(obj_id, position=0, label="Default visibility")
-    c_hidden = await repo.create_criterion(obj_id, position=1, label="Hidden from persona", visible_to_persona=False)
-
-    assert c_default.visible_to_persona is True
-    assert c_hidden.visible_to_persona is False
-
-    # Can flip it back
-    updated = await repo.update_criterion(c_hidden.id, visible_to_persona=True)
-    assert updated.visible_to_persona is True
 
 
 async def test_get_criterion_by_uid(repo: CourseRepository) -> None:

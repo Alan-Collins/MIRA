@@ -152,16 +152,16 @@ async def test_student_objectives_view_includes_visible_criterion_breakdown(
     await course_repo.create_criterion(
         obj.id, position=1, label="Slice"
     )
-    hidden = await course_repo.create_criterion(
-        obj.id, position=2, label="Hidden checklist",
-        visible_to_persona=False,
+    formerly_hidden = await course_repo.create_criterion(
+        obj.id, position=2, label="Third check",
     )
     await evidence_repo.upsert_criterion_state(
         user_id=USER, course_run_id=run.id, objective_id=obj.id, criterion_id=c1.id,
         current_status="mastered", trend="stable", latest_evidence_event_id=None,
     )
     await evidence_repo.upsert_criterion_state(
-        user_id=USER, course_run_id=run.id, objective_id=obj.id, criterion_id=hidden.id,
+        user_id=USER, course_run_id=run.id, objective_id=obj.id,
+        criterion_id=formerly_hidden.id,
         current_status="misconception", trend="declining", latest_evidence_event_id=None,
     )
 
@@ -173,14 +173,14 @@ async def test_student_objectives_view_includes_visible_criterion_breakdown(
 
     entry = result["modules"][0]["objectives"][0]
     criteria = entry["criteria"]
-    # Hidden criterion omitted; visible criteria ordered by position.
-    assert [c["label"] for c in criteria] == ["Append", "Slice"]
+    # All criteria surface (the visible_to_persona feature was removed), ordered by position.
+    assert [c["label"] for c in criteria] == ["Append", "Slice", "Third check"]
     states = {c["label"]: c["student_state"] for c in criteria}
-    assert states == {"Append": "mastered", "Slice": "not_observed"}
-    # The student view never exposes a criterion description field, and hidden
-    # (persona-invisible) criteria never leak to students.
+    assert states == {
+        "Append": "mastered", "Slice": "not_observed", "Third check": "misconception",
+    }
+    # The student view never exposes a criterion description field (the rubric text).
     assert all("description" not in c for c in criteria)
-    assert "Hidden checklist" not in str(result)
 
 
 async def test_student_objectives_view_unknown_run_returns_error(

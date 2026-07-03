@@ -452,6 +452,55 @@ async def test_import_defaults_verb_by_inference_for_old_package(
         await fresh_sqlite.close()
 
 
+async def test_import_ignores_legacy_visible_to_persona_field(
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+    tmp_path: Path,
+) -> None:
+    """The ``visible_to_persona`` flag was retired. A package exported while it still
+    existed must import cleanly, with the field ignored rather than 500ing."""
+    run, obj, _criteria, _mat = await _seed_course_with_criteria(course_repo, exercise_repo)
+    exporter = CoursePackageExporter(course_repo=course_repo, exercise_repo=exercise_repo)
+    package = await exporter.build_package(run.slug)
+
+    # Simulate an old export: re-add the retired visible_to_persona field to criteria.
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(package)) as src, zipfile.ZipFile(buf, "w") as dst:
+        for item in src.namelist():
+            data = src.read(item)
+            if item == "course.json":
+                manifest = json.loads(data)
+                for o in manifest["objectives"]:
+                    for i, crit in enumerate(o["criteria"]):
+                        crit["visible_to_persona"] = i % 2 == 0
+                data = json.dumps(manifest).encode("utf-8")
+            dst.writestr(item, data)
+
+    from mira.storage.sqlite import SqliteRepository as FreshSqliteRepo
+    fresh_sqlite = FreshSqliteRepo(tmp_path / "legacy-vis.sqlite")
+    await fresh_sqlite.connect()
+    await seed_users(fresh_sqlite._conn, (1, "alice"))
+    try:
+        fresh_course_repo = CourseRepository(fresh_sqlite._conn)
+        fresh_exercise_repo = type(exercise_repo)(fresh_sqlite._conn)
+        importer = CoursePackageImporter(
+            course_repo=fresh_course_repo, exercise_repo=fresh_exercise_repo
+        )
+        result = await importer.execute(
+            buf.getvalue(), ImportOptions(target_slug="legacy-vis-imported")
+        )
+        assert result["valid"] is True
+        assert result["errors"] == []
+        imported_run = await fresh_course_repo.get_run_by_slug("legacy-vis-imported")
+        imported_obj = (await fresh_course_repo.list_objectives(imported_run.id))[0]
+        imported_criteria = await fresh_course_repo.list_criteria_for_objective(imported_obj.id)
+        # Both criteria import; the legacy visibility flag has no effect and is not stored.
+        assert len(imported_criteria) == 2
+        assert not any(hasattr(c, "visible_to_persona") for c in imported_criteria)
+    finally:
+        await fresh_sqlite.close()
+
+
 async def test_import_handles_missing_source_material_slug(
     course_repo: CourseRepository,
     exercise_repo: ExerciseRepository,

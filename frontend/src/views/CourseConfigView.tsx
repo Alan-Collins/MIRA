@@ -173,7 +173,6 @@ type MasteryCriterion = {
   position: number;
   label: string;
   verb: Verb;
-  visible_to_persona: boolean;
   created_at: string;
   updated_at: string;
 };

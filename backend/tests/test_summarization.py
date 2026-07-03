@@ -322,7 +322,7 @@ async def _seed_exercise_with_criteria(conn):
         objective.id, position=0, label="Identifies the base case"
     )
     crit_b = await course_repo.create_criterion(
-        objective.id, position=1, label="Explains termination", visible_to_persona=False
+        objective.id, position=1, label="Explains termination"
     )
     exercise = await ExerciseRepository(conn).create(
         kind="pair_coding",
@@ -376,7 +376,7 @@ async def test_run_pipeline_resolves_criterion_uid_on_evidence(
 
     events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
     by_crit = {e.criterion_id: e.status for e in events}
-    # Both visible and hidden (visible_to_persona=False) criteria resolve.
+    # Both criteria resolve.
     assert by_crit == {crit_a.id: "mastered", crit_b.id: "partial"}
 
 

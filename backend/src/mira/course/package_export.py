@@ -272,7 +272,6 @@ class CoursePackageExporter:
                     "position": c.position,
                     "label": c.label,
                     "verb": c.verb,
-                    "visible_to_persona": c.visible_to_persona,
                 }
                 for c in criteria
             ],

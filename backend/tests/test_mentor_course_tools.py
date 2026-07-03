@@ -136,20 +136,18 @@ async def test_get_objective_summary_returns_objective_criteria_and_summaries(
     assert overall[0]["source_material_slug"] == "shell-notes"
 
 
-async def test_get_objective_summary_filters_hidden_criteria(
+async def test_get_objective_summary_includes_all_criteria(
     repo: CourseRepository,
 ) -> None:
     run = await _make_run(repo)
     objective = await _make_objective(repo, run.id)
     material = await _make_material(repo, run.id)
-    c_visible = await repo.create_criterion(objective.id, position=0, label="Visible")
-    c_hidden = await repo.create_criterion(
-        objective.id, position=1, label="Hidden", visible_to_persona=False
-    )
+    c_first = await repo.create_criterion(objective.id, position=0, label="First")
+    c_second = await repo.create_criterion(objective.id, position=1, label="Second")
     await repo.create_summary(
         objective_id=objective.id,
-        criterion_id=c_visible.id,
-        summary_body="Visible summary",
+        criterion_id=c_first.id,
+        summary_body="First summary",
         source_material_id=material.id,
         source_anchor=None,
         support_status="supported",
@@ -157,8 +155,8 @@ async def test_get_objective_summary_filters_hidden_criteria(
     )
     await repo.create_summary(
         objective_id=objective.id,
-        criterion_id=c_hidden.id,
-        summary_body="Hidden summary should NOT appear",
+        criterion_id=c_second.id,
+        summary_body="Second summary",
         source_material_id=material.id,
         source_anchor=None,
         support_status="supported",
@@ -171,12 +169,12 @@ async def test_get_objective_summary_filters_hidden_criteria(
         objective_slug=objective.slug,
     )
 
+    # The visible_to_persona filter was removed — every criterion and its summary surface.
     labels = [c["label"] for c in result["criteria"]]
-    assert "Visible" in labels
-    assert "Hidden" not in labels
+    assert labels == ["First", "Second"]
     bodies = [s["summary_body"] for s in result["summaries"]]
-    assert "Visible summary" in bodies
-    assert "Hidden summary should NOT appear" not in bodies
+    assert "First summary" in bodies
+    assert "Second summary" in bodies
 
 
 async def test_get_objective_summary_unknown_slug_returns_error(
@@ -296,16 +294,14 @@ async def test_get_objective_excerpt_returns_exact_slices(repo: CourseRepository
     assert all(e["source_material_slug"] == "shell-notes" for e in result["excerpts"])
 
 
-async def test_get_objective_excerpt_filters_hidden_criteria(repo: CourseRepository) -> None:
+async def test_get_objective_excerpt_includes_all_criteria(repo: CourseRepository) -> None:
     run = await _make_run(repo)
     objective = await _make_objective(repo, run.id)
     material = await _make_material(repo, run.id, body=_EXCERPT_BODY)
-    hidden = await repo.create_criterion(
-        objective.id, position=0, label="Hidden", visible_to_persona=False
-    )
+    crit = await repo.create_criterion(objective.id, position=0, label="Path editing")
     await _span_summary(
         repo, objective.id, material.id, _EXCERPT_BODY,
-        criterion_id=hidden.id,
+        criterion_id=crit.id,
         start_quote="Prepend a directory",
         end_quote="so it takes precedence",
     )
@@ -313,7 +309,8 @@ async def test_get_objective_excerpt_filters_hidden_criteria(repo: CourseReposit
     result = await get_objective_excerpt(
         course_repo=repo, course_run_slug=run.slug, objective_slug=objective.slug
     )
-    assert result["excerpts"] == []
+    # The visible_to_persona filter was removed — the criterion's excerpt surfaces.
+    assert [e["criterion_position"] for e in result["excerpts"]] == [0]
 
 
 async def test_get_objective_excerpt_criterion_index_filters(repo: CourseRepository) -> None:
