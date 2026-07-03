@@ -82,6 +82,8 @@ async def _event(
     status: str,
     criterion_id: int | None = None,
     resolves_event_uid: str | None = None,
+    confidence: str = "high",
+    source_json=None,
 ):
     # Default a criterion-less event to the objective's first criterion: every
     # objective now has a rubric and evidence is scored per criterion. (A
@@ -108,8 +110,9 @@ async def _event(
         evidence_kind="student_statement",
         evidence_excerpt=f"evidence {status}",
         interpretation=f"interpreted as {status}",
-        confidence="high",
+        confidence=confidence,
         resolves_event_uid=resolves_event_uid,
+        source_json=source_json,
     )
 
 
@@ -119,6 +122,7 @@ def _learning_event(
     status: str,
     source_json=_SOURCE_JSON_UNSET,
     created_at: str = "2026-01-01T00:00:00",
+    confidence: str = "medium",
 ) -> LearningEvidenceEvent:
     return LearningEvidenceEvent(
         id=event_id,
@@ -134,7 +138,7 @@ def _learning_event(
         evidence_kind="student_statement",
         evidence_excerpt=f"evidence {status}",
         interpretation=f"interpreted as {status}",
-        confidence="medium",
+        confidence=confidence,
         source_json={} if source_json is _SOURCE_JSON_UNSET else source_json,
         created_at=created_at,
     )
@@ -259,6 +263,8 @@ async def test_popup_assisted_misconception_downgrades_from_mastered(
             status="misconception",
             source_json={"assistance_context": "mentor_popup"},
             created_at="2026-01-02T00:00:00",
+            # High confidence clears the regression veto so mastery is unseated.
+            confidence="high",
         ),
     ]
 
@@ -519,6 +525,143 @@ async def test_declining_without_prior_mastery_is_not_regression(
     assert states[0].regressed_at is None
 
 
+@pytest.mark.parametrize("weak_confidence", ["low", "medium"])
+async def test_regression_veto_below_confidence_floor_retains_mastery(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+    weak_confidence: str,
+) -> None:
+    """A low-/medium-confidence `struggling` does not regress an established mastery.
+
+    (A `misconception` never rides this criterion-stream path — it is partitioned to
+    the objective-level ledger overlay, which the veto deliberately leaves unchanged.)
+    """
+    run, objective = await _seed_objective(course_repo)
+    mastered = await _event(
+        evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id,
+        status="mastered",
+    )
+    await _event(
+        evidence_repo, uid="ev-2", user_id=1, run_id=run.id, objective_id=objective.id,
+        status="struggling", confidence=weak_confidence,
+    )
+
+    states = await service.derive_for_student(user_id=1)
+
+    assert states[0].current_status == "mastered"
+    assert states[0].trend == "stable"
+    assert states[0].mastered_at == mastered.created_at
+    assert states[0].regressed_at is None
+
+
+async def test_regression_veto_records_explicit_transition_rationale(
+    service: LearningStateService,
+) -> None:
+    """The vetoed transition is still recorded with an explicit rationale (debug panel)."""
+    events = [
+        _learning_event(event_id=1, status="mastered", created_at="2026-01-01T00:00:00"),
+        # Below-high confidence on the contradiction (default is "medium").
+        _learning_event(event_id=2, status="struggling", created_at="2026-01-02T00:00:00"),
+    ]
+
+    derived = service.derive_objective(
+        user_id=1, course_run_id=1, objective_id=10, events=events
+    )
+
+    assert derived.current_status == "mastered"
+    veto = derived.transitions[-1]
+    assert veto.to_status == "mastered"
+    assert "confidence floor" in veto.rationale.lower()
+
+
+async def test_high_confidence_misconception_still_regresses_mastery(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """High-confidence contradictory evidence still regresses an established mastery."""
+    run, objective = await _seed_objective(course_repo)
+    await _event(
+        evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id,
+        status="mastered",
+    )
+    struggling = await _event(
+        evidence_repo, uid="ev-2", user_id=1, run_id=run.id, objective_id=objective.id,
+        status="struggling", confidence="high",
+    )
+
+    states = await service.derive_for_student(user_id=1)
+
+    assert states[0].current_status == "struggling"
+    assert states[0].trend == "regression"
+    assert states[0].regressed_at == struggling.created_at
+
+
+async def test_confidence_ignored_below_mastery(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """Below mastery, the latest meaningful event wins regardless of confidence."""
+    run, objective = await _seed_objective(course_repo)
+    await _event(evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id, status="partial")
+    await _event(
+        evidence_repo, uid="ev-2", user_id=1, run_id=run.id, objective_id=objective.id,
+        status="struggling", confidence="low",
+    )
+
+    states = await service.derive_for_student(user_id=1)
+
+    assert states[0].current_status == "struggling"
+
+
+async def test_capped_assisted_partial_sets_pending_unassisted_flag(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """A mentor-assisted mastery capped at partial flags criterion + objective state."""
+    run, objective = await _seed_objective(course_repo)
+    await _event(
+        evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id,
+        status="mastered", source_json={"assistance_context": "mentor_popup"},
+    )
+
+    states = await service.derive_for_student(user_id=1)
+
+    assert states[0].current_status == "partial"
+    assert states[0].pending_unassisted is True
+    crit_states = await evidence_repo.list_criterion_states(user_id=1, course_run_id=run.id)
+    assert len(crit_states) == 1
+    assert crit_states[0].current_status == "partial"
+    assert crit_states[0].pending_unassisted is True
+
+
+async def test_unassisted_mastery_clears_pending_unassisted_flag(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """A later unassisted mastery both promotes and clears the pending flag."""
+    run, objective = await _seed_objective(course_repo)
+    await _event(
+        evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=objective.id,
+        status="mastered", source_json={"assistance_context": "mentor_popup"},
+    )
+    await _event(
+        evidence_repo, uid="ev-2", user_id=1, run_id=run.id, objective_id=objective.id,
+        status="mastered", source_json=None,
+    )
+
+    states = await service.derive_for_student(user_id=1)
+
+    assert states[0].current_status == "mastered"
+    assert states[0].pending_unassisted is False
+    crit_states = await evidence_repo.list_criterion_states(user_id=1, course_run_id=run.id)
+    assert crit_states[0].pending_unassisted is False
+
+
 async def test_reconfirmed_mastery_is_stable(
     service: LearningStateService,
     evidence_repo: EvidenceRepository,
@@ -589,6 +732,24 @@ async def test_learning_brief_prioritizes_current_high_risk_states(
     assert "Tuples Objective: struggling (regression)" in text
     assert "Lists Objective: mastered" in text
     assert text.index("Tuples Objective") < text.index("Lists Objective")
+
+
+async def test_learning_brief_renders_pending_unassisted_note(
+    service: LearningStateService,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> None:
+    """A capped-assisted partial surfaces the unassisted-demo prompt in the brief."""
+    run, tuples = await _seed_objective(course_repo, "tuples")
+    await _event(
+        evidence_repo, uid="ev-1", user_id=1, run_id=run.id, objective_id=tuples.id,
+        status="mastered", source_json={"assistance_context": "mentor_standalone"},
+    )
+    await service.derive_for_student(user_id=1)
+
+    text = await service.format_learning_brief(user_id=1)
+
+    assert "needs an unassisted demonstration" in text
 
 
 async def _seed_objective_with_criteria(course_repo: CourseRepository, *, n: int, slug: str = "recursion"):

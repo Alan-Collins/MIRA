@@ -158,6 +158,14 @@
 
 .objective-card__criterion-label { color: var(--text); }
 
+.objective-card__criterion-hint {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.78rem;
+  color: var(--accent, var(--text-muted));
+  font-style: italic;
+}
+
 .objective-card__actions {
   display: flex;
   gap: 0.5rem;

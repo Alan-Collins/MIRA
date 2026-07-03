@@ -39,6 +39,10 @@ class DerivedObjectiveState:
     mastered_at: str | None
     regressed_at: str | None
     transitions: list[StateTransition]
+    # True when the current `partial` state rests on a mentor-assisted mastery
+    # demonstration that was capped pending an unassisted re-demonstration. Only
+    # meaningful while `current_status == "partial"`. See `derive_objective`.
+    pending_unassisted: bool = False
 
 
 def _now_iso() -> str:
@@ -183,6 +187,7 @@ class LearningStateService:
                 latest_evidence_event_id=derived.latest_evidence_event_id,
                 mastered_at=derived.mastered_at,
                 regressed_at=derived.regressed_at,
+                pending_unassisted=derived.pending_unassisted,
             )
             states.append(state)
         return states
@@ -256,6 +261,11 @@ class LearningStateService:
         latest_event_id: int | None,
         has_ledger_events: bool,
     ) -> DerivedObjectiveState:
+        # Scope note: the regression veto and the `pending_unassisted` flag are
+        # criterion-derivation concerns (see `derive_objective`). The
+        # misconception-ledger overlay is a separate tracked workstream
+        # (`.scratch/misconceptions_handling.md`) and is deliberately left
+        # unchanged here — `replace` carries the base's derived fields through.
         if not open_misconceptions:
             if not has_ledger_events:
                 return base
@@ -308,6 +318,7 @@ class LearningStateService:
         meaningful_event_ids: list[int] = []
         mastered_ats: list[str] = []
         regressed_ats: list[str] = []
+        pending_unassisted_any = False
         for criterion_id, crit_events in by_criterion.items():
             derived = self.derive_objective(
                 user_id=user_id,
@@ -323,6 +334,7 @@ class LearningStateService:
                 mastered_ats.append(derived.mastered_at)
             if derived.regressed_at is not None:
                 regressed_ats.append(derived.regressed_at)
+            pending_unassisted_any = pending_unassisted_any or derived.pending_unassisted
             await self._evidence_repo.upsert_criterion_state(
                 user_id=user_id,
                 course_run_id=course_run_id,
@@ -333,6 +345,7 @@ class LearningStateService:
                 latest_evidence_event_id=derived.latest_evidence_event_id,
                 mastered_at=derived.mastered_at,
                 regressed_at=derived.regressed_at,
+                pending_unassisted=derived.pending_unassisted,
             )
 
         # Statuses across the full rubric: untouched criteria count as not_observed.
@@ -378,6 +391,9 @@ class LearningStateService:
             mastered_at=mastered_at,
             regressed_at=regressed_at,
             transitions=[],
+            # The objective carries the flag when >=1 criterion does; a pending
+            # criterion is `partial`, so the roll-up is `partial` too (guarded).
+            pending_unassisted=pending_unassisted_any and status == "partial",
         )
 
     @staticmethod
@@ -451,6 +467,7 @@ class LearningStateService:
         latest_evidence_event_id: int | None = None
         mastered_at: str | None = None
         regressed_at: str | None = None
+        pending_unassisted = False
         transitions: list[StateTransition] = []
 
         for event in sorted(events, key=lambda item: (item.created_at, item.id)):
@@ -493,14 +510,37 @@ class LearningStateService:
                             "Popup-assisted mastery observed; current state already "
                             "at or above `partial`. No promotion."
                         )
+                    # Flag the capped state so consumers can prompt a solo re-demo.
+                    # Only meaningful while it holds at `partial`; a later mastered
+                    # (below) clears it, and any plain non-assisted update resets it.
+                    pending_unassisted = current_status == "partial"
                 else:
                     current_status = "mastered"
                     mastered_at = event.created_at
+                    pending_unassisted = False
                     rationale = "Direct positive evidence established mastery."
             elif current_status == "mastered" and event.status in REGRESSION_STATUSES:
-                current_status = event.status
-                regressed_at = event.created_at
-                rationale = "Direct contradictory evidence after mastery marked a regression."
+                # Regression veto: mastery is the loudest signal in the system, so a
+                # single low-/medium-confidence contradiction is not enough to unseat
+                # it. Only `high`-confidence contradictory evidence regresses an
+                # established mastery; weaker contradictions are retained in the ledger
+                # (untouched) but do not move derived state. Below-mastery streams are
+                # unaffected — the latest meaningful event still wins there regardless
+                # of confidence (this branch only fires from `mastered`).
+                if event.confidence == "high":
+                    current_status = event.status
+                    regressed_at = event.created_at
+                    pending_unassisted = False
+                    rationale = (
+                        "Direct high-confidence contradictory evidence after mastery "
+                        "marked a regression."
+                    )
+                else:
+                    rationale = (
+                        f"Contradiction below confidence floor ({event.confidence}) — "
+                        "mastery retained. Only high-confidence contradictory evidence "
+                        "regresses established mastery."
+                    )
             elif current_status == "mastered":
                 # A weaker, non-contradictory positive (`partial`) does not unseat
                 # established mastery — it is an incomplete demonstration (e.g. a
@@ -510,6 +550,7 @@ class LearningStateService:
                 rationale = "Weaker non-contradictory evidence after mastery; mastery retained."
             else:
                 current_status = event.status
+                pending_unassisted = False
                 rationale = "Direct evidence updated the current state."
 
             # One uniform rule for the whole codebase: the trend is the direction of
@@ -537,6 +578,8 @@ class LearningStateService:
             mastered_at=mastered_at,
             regressed_at=regressed_at,
             transitions=transitions,
+            # The flag only describes a *capped* state; guard it to `partial`.
+            pending_unassisted=pending_unassisted and current_status == "partial",
         )
 
     async def learning_brief(
@@ -631,8 +674,13 @@ class LearningStateService:
         lines = ["Current learning brief:"]
         for state in states:
             label = state.get("objective_label") or state.get("objective_slug") or state["objective_id"]
+            pending = (
+                " — demonstrated with mentor help; needs an unassisted demonstration"
+                if state.get("pending_unassisted")
+                else ""
+            )
             lines.append(
-                f"- {label}: {state['current_status']} ({state['trend']}); "
+                f"- {label}: {state['current_status']} ({state['trend']}){pending}; "
                 f"latest evidence event {state['latest_evidence_event_id']}"
             )
         omitted = brief.get("omitted_state_count", 0)

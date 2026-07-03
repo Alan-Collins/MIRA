@@ -54,8 +54,12 @@ mentor/assessor tools) write these after a session; everything else is derived f
   "evidence_excerpt": "...",      // verbatim snippet of student work that justifies status
   "interpretation": "...",        // grader's natural-language reasoning; for a misconception
                                   //   this is the description of the wrong belief
-  "confidence": "high",           // low | medium | high. STORED ONLY — the state machine
-                                  //   does NOT use confidence when deriving status.
+  "confidence": "high",           // low | medium | high, set from observable evidence
+                                  //   properties (verbatim/self-sufficient = high). Used by
+                                  //   ONE derivation rule: the regression veto — a
+                                  //   struggling/misconception only regresses an already-
+                                  //   `mastered` stream when confidence == high (below
+                                  //   mastery, confidence is ignored). See "regression veto".
 
   // ---- misconception ledger linkage ----
   "resolves_event_uid": "ev_x9",  // when status == misconception_resolved, the event_uid of
@@ -135,6 +139,8 @@ are caches, fully reproducible from Layer 1.
   "latest_evidence_event_id": 412,// the event that set the current state
   "mastered_at": "2026-06-20T...",// first/most-recent time mastery was reached (NULL if not)
   "regressed_at": null,           // set when misconception/struggling followed mastery
+  "pending_unassisted": false,    // true when this `partial` was a mentor-assisted mastery
+                                  //   capped pending an unassisted re-demonstration
   "updated_at": "2026-06-21T..."
 }
 ```
@@ -159,6 +165,8 @@ not tagged to a current criterion is ignored, never holistically scored. See
   "mastered_at": null,            // only non-null when current_status == mastered
   "regressed_at": null,           // non-null only on a misconception/struggling state
                                   //   that followed prior mastery (a regression)
+  "pending_unassisted": false,    // true when >=1 criterion is a capped mentor-assisted
+                                  //   mastery pending an unassisted re-demonstration
   "updated_at": "2026-06-21T..."
 }
 ```
@@ -206,6 +214,8 @@ Prioritised summary the **mentor** reads (also previewed at course setup). Sorte
       "mastered_at": null,
       "regressed_at": null,            // only set on a misconception/struggling state
                                        //   that followed prior mastery
+      "pending_unassisted": false,     // capped mentor-assisted mastery, if true; rendered in
+                                       //   format_learning_brief as "needs an unassisted demonstration"
       "updated_at": "...",
       "objective_slug": "loops-basics",      // joined from course_objectives
       "objective_label": "Basic loops",
@@ -317,8 +327,28 @@ from_status→to_status + rationale produced by the state machine).
 ignored; popup-assisted `mastered` is capped at `partial`. Once a stream reaches
 `mastered`, mastery is **sticky** — only contradictory evidence (`misconception` or
 `struggling`, the `REGRESSION_STATUSES`) regresses it, while a later `partial` is retained
-as confirmation (trend `stable`). Below `mastered`, the latest meaningful event wins.
-Confidence is ignored.
+as confirmation (trend `stable`). Below `mastered`, the latest meaningful event wins
+regardless of confidence.
+
+**Regression veto (confidence floor on regressions).** Mastery is the loudest signal in the
+system, so a *single* low-/medium-confidence contradiction is not allowed to unseat it. When a
+`struggling`/`misconception` event lands on an already-`mastered` stream, it regresses the
+stream **only when its `confidence == "high"`**; a weaker contradiction is retained in the
+ledger (untouched) but does not move derived state — a transition is still recorded with an
+explicit "contradiction below confidence floor — mastery retained" rationale (this feeds the
+manager debug panel). Confidence changes derivation **only here**: below mastery it is ignored,
+and the objective-level misconception-ledger overlay (`_apply_misconception_override`) is
+unaffected — an open misconception still forces the objective to `misconception` regardless of
+confidence (a separate tracked workstream, `.scratch/misconceptions_handling.md`).
+
+**`pending_unassisted` (guided-mastery cap flag).** When a criterion's current `partial` was
+set by a mentor-assisted `mastered` demonstration capped by `_is_popup_assisted`, the derived
+criterion state carries `pending_unassisted = true`; an unassisted `mastered` (which promotes
+to `mastered`) or any plain non-assisted update clears it. An objective carries the flag when
+≥1 of its criteria does. It is surfaced to the student (My Skills row: "shown with help —
+demonstrate it solo to lock it in"), the mentor (learning brief note "needs an unassisted
+demonstration"; `pending_unassisted` per criterion in `get_objectives_overview`), and prompts
+the play of offering an unassisted rep (targeted exercise / test-out).
 
 ---
 
@@ -384,7 +414,10 @@ These are the rules the **summarizer LLM** applies when scoring a criterion. Sou
 Guided demonstrations: in a `mentor_standalone` chat (or a `mentor_popup`), a `mastered`-level
 demonstration that was *scaffolded* by the AI in the same exchange is flagged `guided: true`
 by the LLM. MIRA records it but **caps it at `partial`** in derivation until the student shows
-it unassisted (`_is_popup_assisted` / `assistance_context`).
+it unassisted (`_is_popup_assisted` / `assistance_context`). The capped state is not silent: the
+derived criterion/objective carries `pending_unassisted = true` (see "`pending_unassisted`"
+above), which surfaces to the student and mentor as an explicit prompt to re-demonstrate the
+skill solo, and is cleared by the next unassisted `mastered`.
 
 ---
 
@@ -399,7 +432,7 @@ code fields are deterministic bookkeeping.
 
 | Field | Written by | Notes |
 |---|---|---|
-| `status`, `evidence_kind`, `evidence_excerpt`, `interpretation`, `confidence` | **LLM** | The judgement itself. `confidence` is recorded but unused by derivation. |
+| `status`, `evidence_kind`, `evidence_excerpt`, `interpretation`, `confidence` | **LLM** | The judgement itself. `confidence` is used by derivation only for the regression veto (a low-/medium-confidence `struggling`/`misconception` cannot regress an already-`mastered` stream); ignored below mastery. |
 | `objective_slug` (→ resolved to `objective_id`) | **LLM** picks slug; **code** resolves to `objective_id` | LLM must use an exact slug from the supplied objective lists. |
 | `criterion_uid` (→ resolved to `criterion_id`) | **LLM** picks uid; **code** resolves to `criterion_id` | Always a real criterion for `objective_evidence`; `null` only for a misconception. A `null`-criterion `objective_evidence` row is ignored by the roll-up. |
 | `guided` (→ `source_json.assistance_context`) | **LLM** sets `guided`; **code** maps it | Code combines `guided` + `session_kind` into `mentor_popup`/`mentor_standalone` (`_assistance_context`). |

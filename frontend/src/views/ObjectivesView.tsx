@@ -19,6 +19,7 @@ type CriterionItem = {
   label: string;
   position: number;
   student_state: string;
+  pending_unassisted?: boolean;
 };
 
 type ObjectiveItem = {
@@ -245,7 +246,14 @@ export function ObjectivesView() {
                                 .sort((a, b) => a.position - b.position)
                                 .map((c) => (
                                   <li key={c.label}>
-                                    <span className="objective-card__criterion-label">{c.label}</span>
+                                    <span className="objective-card__criterion-label">
+                                      {c.label}
+                                      {c.pending_unassisted && (
+                                        <span className="objective-card__criterion-hint">
+                                          Shown with help — demonstrate it solo to lock it in
+                                        </span>
+                                      )}
+                                    </span>
                                     <span className={`badge ${stateClass(c.student_state)}`}>
                                       {CRITERION_STATE_LABEL[c.student_state] ?? c.student_state}
                                     </span>

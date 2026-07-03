@@ -234,6 +234,45 @@ async def test_objectives_overview_includes_all_criteria_and_active_notes(
     assert anchor["objective_slug"] is None
 
 
+async def test_objectives_overview_carries_pending_unassisted_per_criterion(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    """The mentor overview flags a criterion capped pending an unassisted demo."""
+    course_repo = CourseRepository(sqlite_repo._conn)
+    exercise_repo = ExerciseRepository(sqlite_repo._conn)
+    evidence_repo = EvidenceRepository(sqlite_repo._conn)
+    profile_repo = ProfileRepository(sqlite_repo._conn)
+
+    run = await course_repo.create_run(
+        run_uid="run-pu", template_id=None, slug="pu-run", title="PU Run"
+    )
+    obj = await course_repo.create_objective(
+        objective_uid="obj-pu", course_run_id=run.id, module_id=None,
+        slug="lists", label="Lists",
+    )
+    capped = await course_repo.create_criterion(obj.id, position=0, label="Append")
+    solid = await course_repo.create_criterion(obj.id, position=1, label="Slice")
+    await evidence_repo.upsert_criterion_state(
+        user_id=USER, course_run_id=run.id, objective_id=obj.id, criterion_id=capped.id,
+        current_status="partial", trend="new", latest_evidence_event_id=None,
+        pending_unassisted=True,
+    )
+    await evidence_repo.upsert_criterion_state(
+        user_id=USER, course_run_id=run.id, objective_id=obj.id, criterion_id=solid.id,
+        current_status="mastered", trend="stable", latest_evidence_event_id=None,
+    )
+
+    result = await get_objectives_overview(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+        evidence_repo=evidence_repo, profile_repo=profile_repo,
+        user_id=USER, course_run_slug="pu-run", at=NOW,
+    )
+
+    entry = next(o for o in result["objectives"] if o["objective"]["slug"] == "lists")
+    pending = {c["label"]: c["pending_unassisted"] for c in entry["criteria"]}
+    assert pending == {"Append": True, "Slice": False}
+
+
 async def test_objectives_overview_unknown_run_returns_error(
     sqlite_repo: SqliteRepository,
 ) -> None:

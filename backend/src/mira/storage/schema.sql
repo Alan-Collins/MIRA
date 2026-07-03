@@ -297,6 +297,10 @@ CREATE TABLE IF NOT EXISTS student_objective_states (
     latest_evidence_event_id INTEGER,
     mastered_at TEXT,
     regressed_at TEXT,
+    -- 1 when the objective's current (partial) state rests on a mentor-assisted
+    -- mastery demonstration that was capped pending an unassisted re-demonstration
+    -- (true when >=1 of its criteria carries the flag). Derived, cache-only.
+    pending_unassisted INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, course_run_id, objective_id),
     FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
@@ -318,6 +322,10 @@ CREATE TABLE IF NOT EXISTS student_criterion_states (
     latest_evidence_event_id INTEGER,
     mastered_at TEXT,
     regressed_at TEXT,
+    -- 1 when this criterion's current (partial) state was set by a mentor-assisted
+    -- mastery demonstration capped pending an unassisted re-demonstration. Cleared
+    -- once the student demonstrates it unassisted. Derived, cache-only.
+    pending_unassisted INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, course_run_id, criterion_id),
     FOREIGN KEY (course_run_id) REFERENCES course_runs(id),

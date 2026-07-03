@@ -42,6 +42,26 @@ You will receive two objective lists:
 - `insufficient_evidence` means the session touched the objective but did not show enough HUMAN
   USER evidence to judge understanding.
 
+### Confidence (`confidence` field)
+
+Set `confidence` from **observable properties of the evidence itself**, not from how certain you
+feel about the topic. It is how directly the `evidence_excerpt` establishes (or violates) the
+criterion:
+
+- `high` — the `evidence_excerpt` is verbatim HUMAN USER content that on its own satisfies (or
+  clearly violates) the criterion; attribution is unambiguous and no interpretation is needed.
+- `medium` — the judgement needs modest interpretation: a paraphrase, combining multiple turns,
+  or surrounding context to attribute or understand the excerpt — but a careful second reader
+  would still agree.
+- `low` — inferred from thin or ambiguous signal: a fragmentary excerpt, a possible echo of the
+  AI PERSONA, or reading between the lines.
+
+Confidence never substitutes for the verb's floor: a high-confidence *weak* demonstration is
+still `partial`, not `mastered`. Confidence records how solid the excerpt is; the verb standard
+records what the excerpt has to show. (Downstream, a `struggling`/`misconception` only regresses
+an already-`mastered` criterion when its confidence is `high`, so calibrate contradictions
+carefully.)
+
 ### Score against the criterion rubric
 
 Each objective carries a `criteria` list — the instructor's mastery rubric, each entry a

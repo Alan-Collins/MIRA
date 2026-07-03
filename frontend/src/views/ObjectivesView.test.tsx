@@ -39,6 +39,7 @@ function makeResponse(optoutEnabled = false, filesOptedOut = false) {
             criteria: [
               { label: 'Open files', position: 0, student_state: 'mastered' },
               { label: 'Handle errors', position: 1, student_state: 'not_observed' },
+              { label: 'Write files', position: 2, student_state: 'partial', pending_unassisted: true },
             ],
           },
         ],
@@ -100,6 +101,20 @@ describe('ObjectivesView', () => {
     // The not-observed criterion is flagged distinctly from the mastered one.
     const handleRow = screen.getByText('Handle errors').closest('li') as HTMLElement;
     expect(within(handleRow).getByText(/not observed/i)).toBeInTheDocument();
+  });
+
+  it('shows an encouraging hint on a criterion capped pending an unassisted demo', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
+    await renderView();
+
+    await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: /criteria/i }));
+
+    const writeRow = screen.getByText('Write files').closest('li') as HTMLElement;
+    expect(within(writeRow).getByText(/demonstrate it solo to lock it in/i)).toBeInTheDocument();
+    // Criteria without the flag do not get the hint.
+    const openRow = screen.getByText('Open files').closest('li') as HTMLElement;
+    expect(within(openRow).queryByText(/demonstrate it solo/i)).not.toBeInTheDocument();
   });
 
   it('mastered objectives do not offer a test-out button', async () => {

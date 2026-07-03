@@ -97,6 +97,9 @@ class CriterionState:
 
     criterion: "Any"
     student_state: str
+    # True when the current `partial` was a mentor-assisted mastery capped pending
+    # an unassisted re-demonstration (see LearningStateService.derive_objective).
+    pending_unassisted: bool = False
 
 
 @dataclass(frozen=True)
@@ -133,6 +136,7 @@ class ObjectiveEntry:
                 "label": cs.criterion.label,
                 "position": cs.criterion.position,
                 "student_state": cs.student_state,
+                "pending_unassisted": cs.pending_unassisted,
             }
             for cs in self.criteria
             if include_hidden or cs.criterion.visible_to_persona
@@ -175,6 +179,7 @@ async def build_objective_entries(
         user_id=user_id, course_run_id=run.id
     )
     status_by_criterion = {cs.criterion_id: cs.current_status for cs in criterion_states}
+    pending_by_criterion = {cs.criterion_id: cs.pending_unassisted for cs in criterion_states}
     completed_exercise_ids = {
         ex["id"] for ex in await profile_repo.list_exercises_with_sessions(user_id)
     }
@@ -201,6 +206,7 @@ async def build_objective_entries(
             CriterionState(
                 criterion=crit,
                 student_state=status_by_criterion.get(crit.id, "not_observed"),
+                pending_unassisted=pending_by_criterion.get(crit.id, False),
             )
             for crit in await course_repo.list_criteria_for_objective(obj.id)
         )

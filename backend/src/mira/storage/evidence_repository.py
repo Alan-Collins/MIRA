@@ -57,6 +57,7 @@ class StudentObjectiveState:
     mastered_at: str | None
     regressed_at: str | None
     updated_at: str
+    pending_unassisted: bool = False
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,7 @@ class StudentCriterionState:
     mastered_at: str | None
     regressed_at: str | None
     updated_at: str
+    pending_unassisted: bool = False
 
 
 @dataclass(frozen=True)
@@ -116,11 +118,13 @@ _EVENT_COLS = (
 )
 _STATE_COLS = (
     "user_id, course_run_id, objective_id, current_status, trend,"
-    " latest_evidence_event_id, mastered_at, regressed_at, updated_at"
+    " latest_evidence_event_id, mastered_at, regressed_at, updated_at,"
+    " pending_unassisted"
 )
 _CRITERION_STATE_COLS = (
     "user_id, course_run_id, objective_id, criterion_id, current_status, trend,"
-    " latest_evidence_event_id, mastered_at, regressed_at, updated_at"
+    " latest_evidence_event_id, mastered_at, regressed_at, updated_at,"
+    " pending_unassisted"
 )
 _NOTE_COLS = (
     "id, note_uid, user_id, course_run_id, module_id, objective_id, criterion_id,"
@@ -156,11 +160,15 @@ def _row_to_event(row: tuple) -> LearningEvidenceEvent:
 
 
 def _row_to_state(row: tuple) -> StudentObjectiveState:
-    return StudentObjectiveState(*row)
+    values = list(row)
+    values[-1] = bool(values[-1])  # pending_unassisted: SQLite 0/1 -> bool
+    return StudentObjectiveState(*values)
 
 
 def _row_to_criterion_state(row: tuple) -> StudentCriterionState:
-    return StudentCriterionState(*row)
+    values = list(row)
+    values[-1] = bool(values[-1])  # pending_unassisted: SQLite 0/1 -> bool
+    return StudentCriterionState(*values)
 
 
 def _row_to_note(row: tuple) -> StudentLearningNote:
@@ -345,19 +353,22 @@ class EvidenceRepository:
         latest_evidence_event_id: int | None,
         mastered_at: str | None = None,
         regressed_at: str | None = None,
+        pending_unassisted: bool = False,
     ) -> StudentObjectiveState:
         now = _now_iso()
         await self._conn.execute(
             "INSERT INTO student_objective_states"
             " (user_id, course_run_id, objective_id, current_status, trend,"
-            " latest_evidence_event_id, mastered_at, regressed_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " latest_evidence_event_id, mastered_at, regressed_at,"
+            " pending_unassisted, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(user_id, course_run_id, objective_id) DO UPDATE SET"
             " current_status = excluded.current_status,"
             " trend = excluded.trend,"
             " latest_evidence_event_id = excluded.latest_evidence_event_id,"
             " mastered_at = excluded.mastered_at,"
             " regressed_at = excluded.regressed_at,"
+            " pending_unassisted = excluded.pending_unassisted,"
             " updated_at = excluded.updated_at",
             (
                 user_id,
@@ -368,6 +379,7 @@ class EvidenceRepository:
                 latest_evidence_event_id,
                 mastered_at,
                 regressed_at,
+                1 if pending_unassisted else 0,
                 now,
             ),
         )
@@ -426,13 +438,15 @@ class EvidenceRepository:
         latest_evidence_event_id: int | None,
         mastered_at: str | None = None,
         regressed_at: str | None = None,
+        pending_unassisted: bool = False,
     ) -> StudentCriterionState:
         now = _now_iso()
         await self._conn.execute(
             "INSERT INTO student_criterion_states"
             " (user_id, course_run_id, objective_id, criterion_id, current_status, trend,"
-            " latest_evidence_event_id, mastered_at, regressed_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " latest_evidence_event_id, mastered_at, regressed_at,"
+            " pending_unassisted, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(user_id, course_run_id, criterion_id) DO UPDATE SET"
             " objective_id = excluded.objective_id,"
             " current_status = excluded.current_status,"
@@ -440,6 +454,7 @@ class EvidenceRepository:
             " latest_evidence_event_id = excluded.latest_evidence_event_id,"
             " mastered_at = excluded.mastered_at,"
             " regressed_at = excluded.regressed_at,"
+            " pending_unassisted = excluded.pending_unassisted,"
             " updated_at = excluded.updated_at",
             (
                 user_id,
@@ -451,6 +466,7 @@ class EvidenceRepository:
                 latest_evidence_event_id,
                 mastered_at,
                 regressed_at,
+                1 if pending_unassisted else 0,
                 now,
             ),
         )
