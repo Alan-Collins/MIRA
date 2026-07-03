@@ -148,6 +148,9 @@ requires all of them. So:
 - **Every criterion must be exercisable.** For each one, be able to name an exercise (existing
   or planned) where a student would naturally demonstrate it. A criterion no exercise ever
   reaches is a permanent mastery blocker. *(This is the highest-leverage, least-obvious rule.)*
+  MIRA helps you catch these late: at publish time the readiness surface **warns** (it does not
+  block) on any covered objective with a criterion no active exercise targets, so you can add the
+  criterion to an exercise's target list or revise the rubric before students hit the wall.
 - **Keep it to 2–5 criteria.** More criteria make a strictly harder objective. Don't pad or
   split to hit a number; a simple recall objective may warrant only one — but it must have at
   least one. An objective with **no** criterion is pure narrative with nothing to grade against,
@@ -172,7 +175,8 @@ criteria at that same level.
 2. **The *and/or* trap** — a compound criterion that grades ambiguously. Split it.
 3. **The *over-decomposition* trap** — so many fine criteria that some always go untouched and
    the objective never reaches `mastered`. Consolidate.
-4. **The *orphan* trap** — a criterion no exercise touches. Permanent blocker. Cover it or cut it.
+4. **The *orphan* trap** — a criterion no exercise touches. Permanent blocker. Cover it or cut
+   it. The publish-readiness surface flags these as a (non-blocking) warning per objective.
 5. **The *paraphrase* trap** — a criterion that restates the objective. Make it concrete.
 6. **The *completion* trap** — a criterion met by passing tests alone. It won't score
    `mastered`. Require visible reasoning, or treat it as completion, not mastery.

@@ -206,6 +206,7 @@ def _insert_targeting_exercise(
     slug: str,
     objective_slugs: list[str],
     status: str = "available",
+    criteria_uids_by_slug: dict[str, list[str]] | None = None,
 ) -> None:
     import json
 
@@ -215,13 +216,14 @@ def _insert_targeting_exercise(
         con.execute(
             "INSERT INTO exercises"
             " (exercise_uid, slug, course_run_id, module_id, kind, title,"
-            " ta_topics_json, status, objective_ids_json,"
+            " ta_topics_json, status, objective_ids_json, objective_criteria_uids_json,"
             " created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 f"ex-{slug}", slug, course_run_id, None, "pair_coding",
                 slug.replace("-", " ").title(), "[]", status,
-                json.dumps(objective_slugs), now, now,
+                json.dumps(objective_slugs), json.dumps(criteria_uids_by_slug or {}),
+                now, now,
             ),
         )
         con.commit()
@@ -357,6 +359,113 @@ def test_coverage_endpoint_includes_objective_criteria(client: TestClient) -> No
     assert "criterion_uid" in entry["criteria"][0]
     # visible_to_persona was removed — it must not surface in the criterion payload.
     assert "visible_to_persona" not in entry["criteria"][0]
+
+
+def _approve_tuple_candidate(client: TestClient, headers: dict[str, str]):
+    """Seed + approve the two-criterion tuple candidate; return (course, criterion_uids)."""
+    criteria = [
+        {"label": "Identify tuple type"},
+        {"label": "Predict TypeError"},
+    ]
+    course, _module, candidate = _seed_candidate_with_criteria(client, headers, criteria)
+    client.post(
+        f"/courses/{course['slug']}/objective-candidates/{candidate['id']}/approve",
+        headers=headers,
+    )
+    entry = next(
+        e
+        for e in client.get(f"/courses/{course['slug']}/coverage", headers=headers).json()[
+            "objectives"
+        ]
+        if e["objective"]["slug"] == "tuple-mutability"
+    )
+    uids = [c["criterion_uid"] for c in entry["criteria"]]
+    return course, uids
+
+
+def test_coverage_flags_criteria_targeted_by_no_exercise(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, uids = _approve_tuple_candidate(client, headers)
+    # An exercise that targets only the first criterion leaves the second untargeted.
+    _insert_targeting_exercise(
+        client,
+        course_run_id=course["id"],
+        slug="ex-partial",
+        objective_slugs=["tuple-mutability"],
+        criteria_uids_by_slug={"tuple-mutability": [uids[0]]},
+    )
+
+    body = client.get(f"/courses/{course['slug']}/coverage", headers=headers).json()
+    entry = next(e for e in body["objectives"] if e["objective"]["slug"] == "tuple-mutability")
+    assert entry["status"] == "covered"
+    assert entry["untargeted_criteria"] == [
+        {"criterion_uid": uids[1], "label": "Predict TypeError"}
+    ]
+    assert body["criteria_gap_count"] == 1
+
+
+def test_coverage_no_criteria_gap_when_exercise_targets_whole_objective(
+    client: TestClient,
+) -> None:
+    headers = _manager_headers(client)
+    course, _uids = _approve_tuple_candidate(client, headers)
+    # No criteria subset ⇒ the exercise targets every criterion; no gap reported.
+    _insert_targeting_exercise(
+        client,
+        course_run_id=course["id"],
+        slug="ex-whole",
+        objective_slugs=["tuple-mutability"],
+    )
+
+    body = client.get(f"/courses/{course['slug']}/coverage", headers=headers).json()
+    entry = next(e for e in body["objectives"] if e["objective"]["slug"] == "tuple-mutability")
+    assert entry["untargeted_criteria"] == []
+    assert body["criteria_gap_count"] == 0
+
+
+def test_coverage_criteria_gap_ignores_archived_exercises(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, uids = _approve_tuple_candidate(client, headers)
+    # Active exercise targets the first criterion; an archived one targets the second.
+    _insert_targeting_exercise(
+        client,
+        course_run_id=course["id"],
+        slug="ex-active",
+        objective_slugs=["tuple-mutability"],
+        criteria_uids_by_slug={"tuple-mutability": [uids[0]]},
+    )
+    _insert_targeting_exercise(
+        client,
+        course_run_id=course["id"],
+        slug="ex-archived",
+        objective_slugs=["tuple-mutability"],
+        status="archived",
+        criteria_uids_by_slug={"tuple-mutability": [uids[1]]},
+    )
+
+    body = client.get(f"/courses/{course['slug']}/coverage", headers=headers).json()
+    entry = next(e for e in body["objectives"] if e["objective"]["slug"] == "tuple-mutability")
+    # The archived exercise's coverage of the second criterion does not count.
+    assert entry["untargeted_criteria"] == [
+        {"criterion_uid": uids[1], "label": "Predict TypeError"}
+    ]
+
+
+def test_publish_succeeds_despite_criteria_gap_warning(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course, uids = _approve_tuple_candidate(client, headers)
+    _insert_targeting_exercise(
+        client,
+        course_run_id=course["id"],
+        slug="ex-partial",
+        objective_slugs=["tuple-mutability"],
+        criteria_uids_by_slug={"tuple-mutability": [uids[0]]},
+    )
+    # The objective is covered (>=1 exercise), so publish is not blocked by the
+    # criterion-level gap — it is a warning only.
+    resp = client.post(f"/courses/{course['slug']}/publish", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json()["published"] is True
 
 
 def test_update_objective_sets_practice_excluded(client: TestClient) -> None:

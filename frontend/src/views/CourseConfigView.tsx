@@ -114,11 +114,16 @@ type CoverageEntry = {
   practice_excluded: boolean;
   status: 'covered' | 'excluded' | 'needs_attention';
   targeting_exercises: Array<{ id: number; title: string; kind: string }>;
+  // Criteria of a covered objective targeted by no active exercise (a mastery
+  // blocker surfaced as a non-blocking warning). Absent on payloads without criteria.
+  untargeted_criteria?: Array<{ criterion_uid: string; label: string }>;
 };
 
 type CourseCoverage = {
   objectives: CoverageEntry[];
   ready: boolean;
+  // Number of covered objectives with >=1 untargeted criterion (warning summary).
+  criteria_gap_count?: number;
   published: boolean;
   published_at: string | null;
 };
@@ -2395,6 +2400,15 @@ export function CourseConfigView() {
                 {showDebugPanel ? 'Hide debug' : 'More…'}
               </button>
             </div>
+            {coverage && (coverage.criteria_gap_count ?? 0) > 0 && (
+              <p className="warning-message" data-testid="criteria-gap-summary">
+                {coverage.criteria_gap_count} objective
+                {coverage.criteria_gap_count === 1 ? ' has' : 's have'} a mastery criterion
+                no exercise targets. Students can never fully master{' '}
+                {coverage.criteria_gap_count === 1 ? 'it' : 'them'} — add the criterion to an
+                exercise or revise the rubric. See the Publish readiness tab.
+              </p>
+            )}
             {publishError && <p className="error-message" role="alert">{publishError}</p>}
           </section>
         )}
@@ -2710,6 +2724,17 @@ export function CourseConfigView() {
                               Exclude from practice
                             </button>
                           ) : null}
+                          {entry.untargeted_criteria && entry.untargeted_criteria.length > 0 && (
+                            <p
+                              className="warning-message"
+                              data-testid="criteria-gap-warning"
+                            >
+                              No exercise targets:{' '}
+                              {entry.untargeted_criteria.map((c) => c.label).join(', ')}. This
+                              criterion can never be mastered — add it to an exercise's targets
+                              or revise the rubric.
+                            </p>
+                          )}
                         </div>
                       ))}
                     </div>

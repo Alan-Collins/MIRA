@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import datetime, timezone
 import base64
+import json
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
@@ -476,12 +477,9 @@ async def get_course(
             _dump_candidate(item)
             for item in await repo.list_objective_candidates(course_run_id=run.id)
         ],
-        "coverage": {
-            "objectives": await _coverage_entries_with_criteria(repo, coverage),
-            "ready": not any(c.needs_attention for c in coverage),
-            "published": run.published,
-            "published_at": run.published_at,
-        },
+        "coverage": _coverage_payload(
+            await _coverage_entries_with_criteria(repo, coverage), coverage, run
+        ),
     }
 
 
@@ -519,6 +517,37 @@ async def course_run_delete_impact(
     return await repo.count_run_children(run.id)
 
 
+def _untargeted_criteria(
+    c: ObjectiveCoverage, criteria: list[Any]
+) -> list[dict[str, Any]]:
+    """Criteria of a covered objective targeted by none of its active exercises.
+
+    Union over the targeting exercises: an exercise with no criteria subset for this
+    objective targets *all* of its criteria; a subset targets only the listed uids.
+    A permanent mastery blocker (the "orphan criterion" trap) — surfaced as a
+    publish-time warning, not a block.
+    """
+    if not c.covered or not criteria:
+        return []
+    targeted: set[str] = set()
+    for ex in c.targeting_exercises:
+        try:
+            by_slug = json.loads(ex.objective_criteria_uids_json or "{}")
+        except (ValueError, TypeError):
+            by_slug = {}
+        selected = by_slug.get(c.objective.slug) if isinstance(by_slug, dict) else None
+        if selected:
+            targeted.update(str(uid) for uid in selected)
+        else:
+            # No subset ⇒ this exercise targets every criterion; nothing is orphaned.
+            return []
+    return [
+        {"criterion_uid": crit.criterion_uid, "label": crit.label}
+        for crit in criteria
+        if crit.criterion_uid not in targeted
+    ]
+
+
 def _coverage_entry(
     c: ObjectiveCoverage, criteria: list[Any] | None = None
 ) -> dict[str, Any]:
@@ -541,6 +570,7 @@ def _coverage_entry(
     # mastery criteria inline (D4a). Included only where the caller supplied them.
     if criteria is not None:
         entry["criteria"] = [_dump(crit) for crit in criteria]
+        entry["untargeted_criteria"] = _untargeted_criteria(c, criteria)
     return entry
 
 
@@ -554,6 +584,26 @@ async def _coverage_entries_with_criteria(
     ]
 
 
+def _coverage_payload(
+    entries: list[dict[str, Any]],
+    coverage: list[ObjectiveCoverage],
+    run: Any,
+) -> dict[str, Any]:
+    """The coverage/publish-readiness payload shared by GET course and GET coverage.
+
+    ``criteria_gap_count`` is the number of covered objectives with a criterion no
+    active exercise targets — a non-blocking warning so the UI can badge the surface
+    without walking every entry.
+    """
+    return {
+        "objectives": entries,
+        "ready": not any(c.needs_attention for c in coverage),
+        "criteria_gap_count": sum(1 for e in entries if e.get("untargeted_criteria")),
+        "published": run.published,
+        "published_at": run.published_at,
+    }
+
+
 @router.get("/{run_slug}/coverage")
 async def course_coverage(
     run_slug: str,
@@ -563,12 +613,9 @@ async def course_coverage(
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
     coverage = await repo.objective_coverage(run.id, exercise_repo=_exercise_repo(request))
-    return {
-        "objectives": await _coverage_entries_with_criteria(repo, coverage),
-        "ready": not any(c.needs_attention for c in coverage),
-        "published": run.published,
-        "published_at": run.published_at,
-    }
+    return _coverage_payload(
+        await _coverage_entries_with_criteria(repo, coverage), coverage, run
+    )
 
 
 @router.post("/{run_slug}/publish")

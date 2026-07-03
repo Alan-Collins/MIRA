@@ -355,6 +355,47 @@ describe('CourseConfigView', () => {
     expect(screen.getByRole('button', { name: /^publish$/i })).toBeEnabled();
   });
 
+  it('warns when a covered objective has criteria no exercise targets', async () => {
+    const coverage = {
+      objectives: [
+        {
+          objective: { ...OBJECTIVE, id: 41, slug: 'covered', label: 'Covered', module_id: 2 },
+          covered: true,
+          practice_excluded: false,
+          status: 'covered' as const,
+          targeting_exercises: [{ id: 7, title: 'Lists Drill', kind: 'pair_coding' }],
+          untargeted_criteria: [{ criterion_uid: 'crit_b', label: 'Predict TypeError' }],
+        },
+      ],
+      ready: true,
+      criteria_gap_count: 1,
+      published: false,
+      published_at: null,
+    };
+    const detail = { ...FULL_DETAIL, coverage };
+
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(detail));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 2'));
+
+    // Summary count sits near the publish action even before opening the tab.
+    expect(screen.getByTestId('criteria-gap-summary')).toHaveTextContent(/1/);
+
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /publish readiness/i }));
+
+    // The objective is still "covered" (publish not blocked) but carries a warning
+    // naming the untargeted criterion.
+    const row = screen.getByTestId('coverage-covered');
+    expect(within(row).getByText(/Covered — Lists Drill/)).toBeInTheDocument();
+    expect(within(row).getByTestId('criteria-gap-warning')).toHaveTextContent(
+      /No exercise targets:\s*Predict TypeError/,
+    );
+  });
+
   it('flags a module with unresolved objectives with a readiness indicator in the sidebar', async () => {
     const coverage = {
       objectives: [
