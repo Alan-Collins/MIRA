@@ -291,8 +291,9 @@ class ExerciseDrafter:
         """Render the prompt, call the LLM, validate, and return the draft fields.
 
         Takes already-resolved objective dicts (``slug``/``label``/``description``
-        plus a ``criteria`` list of ``label``/``description``), so it works without
-        a course repository — used directly by the manual prompt-testing script.
+        plus a ``criteria`` list of ``label`` only — a criterion is one self-contained
+        sentence carried in its label, with no separate description), so it works
+        without a course repository — used directly by the manual prompt-testing script.
         """
         if kind not in SUPPORTED_KINDS:
             raise DraftError(f"unsupported exercise kind: {kind}")
@@ -309,6 +310,7 @@ class ExerciseDrafter:
             DRAFT_PROMPT,
             sections={f"kind_{kind}"},
             input_json=json.dumps(input_json, indent=2, sort_keys=True),
+            verb_evidence_standards=self._loader.load("verb_evidence_standards"),
         )
         try:
             raw = await self._llm.complete(

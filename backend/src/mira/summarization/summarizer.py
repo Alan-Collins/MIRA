@@ -527,6 +527,7 @@ class Summarizer:
             template,
             sections=None if is_testout else _evidence_sections(input_json),
             input_json=json.dumps(input_json, indent=2, sort_keys=True),
+            verb_evidence_standards=self._loader.load("verb_evidence_standards"),
         )
         model = await self._resolve_model()
         raw_output: str | None = None

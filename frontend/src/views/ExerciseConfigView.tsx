@@ -1308,6 +1308,13 @@ export function ExerciseConfigView() {
                   <span className="label-header">Hidden tests <HelpIcon text="Private functional checks for pair coding. Concatenated with the student's current code into a single script and run in the same language as the starter code (no separate test file). Reference student-defined names directly (e.g. `assert solve(5) == 25`). Plain `assert` statements are the simplest form; unittest works only if you call unittest.main() yourself. Students never see these." /></span>
                   <textarea value={metaForm.hidden_tests} onChange={(e) => setMetaForm((f) => ({ ...f, hidden_tests: e.target.value }))} placeholder="Private tests, not starter code" />
                 </label>
+                {activeTab === 'pair_coding' && pairForm.mode === 'navigator' && metaForm.hidden_tests.trim() && (
+                  <p className="alert alert--warning" role="alert">
+                    In navigator mode the AI writes the code, so hidden tests only grade the AI's own
+                    work — even a clean pass says nothing about the student. Consider removing them;
+                    navigator evidence is what the student articulates, not whether the code passes.
+                  </p>
+                )}
                 {metaForm.hidden_tests && (
                   <div className="hidden-tests-debug">
                     <span className="label-header">

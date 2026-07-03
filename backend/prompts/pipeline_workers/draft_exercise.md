@@ -11,9 +11,10 @@ You will be given a JSON context block with:
 - `kind` — the exercise kind you are drafting (exactly one of `ta_office_hours`, `pair_coding`,
   `broken_code`); kind-specific instructions for it appear below.
 - `objectives` — the learning objectives to target, each with a `slug`, `label`, `description`, and
-  the selected `criteria` (mastery criteria: `label` + `description`). The exercise must give the
-  student a genuine opportunity to demonstrate **these specific criteria**. Do not invent objectives
-  or criteria beyond those given.
+  the selected `criteria`. Each criterion is a single self-contained sentence carried entirely in its
+  `label` (there is no separate description — the label is the whole criterion). The exercise must
+  give the student a genuine opportunity to demonstrate **these specific criteria**. Do not invent
+  objectives or criteria beyond those given.
 - `subject` — an optional subject/context hint from the manager (e.g. "use a bioinformatics
   example"). When present, honour it in the exercise's scenario and examples; when absent, choose a
   clear, broadly accessible context yourself.
@@ -49,16 +50,23 @@ rely on prediction comments embedded in the starter code to carry it — a comme
 before-the-reveal chat statement, and the grader may not credit it.
 
 Each verb sets the bar for full credit (`mastered`). If the task lets the student finish without
-clearing that bar, the criterion is capped at `partial` — a wasted assessment opportunity.
+clearing that bar, the criterion is capped at `partial` — a wasted assessment opportunity. The
+standard MIRA applies for each verb class:
 
-| Leading verb | Bar for full credit | So the task must make the student… |
-|---|---|---|
-| states / defines | articulates the fact/definition **in their own words** | say it themselves — not pick an option or agree |
-| writes / implements | **authors** working code for the task | write the code themselves — never direct the AI to write it |
-| predicts / traces | states the outcome **before** it is revealed | commit a prediction *before* running the code or seeing the answer |
-| distinguishes / chooses | makes the correct choice **and justifies** it by the real distinction | choose between genuine alternatives and give the reason |
-| explains / justifies | gives the **mechanism / why**, not just the *what* | explain the cause, not restate the behavior |
-| debugs / corrects | fixes the error **and names its cause** | both repair it and diagnose why it broke |
+{verb_evidence_standards}
+
+So, concretely, design the task so the student is *forced* to produce each verb's demonstration:
+
+| Leading verb | So the task must make the student… |
+|---|---|
+| states / defines | say it themselves — not pick an option or agree |
+| writes / implements | author the code themselves (including when modifying/extending existing code) — never direct the AI to write it |
+| predicts / traces | commit a prediction *before* running the code or seeing the answer |
+| identifies / locates | single out the specific element in the provided artifact themselves, unaided |
+| interprets | read the output/error/data in their own words *before* the AI explains it |
+| distinguishes / chooses | choose between genuine alternatives and give the reason |
+| explains / justifies | explain the cause, not restate the behavior |
+| debugs / corrects | both repair it and diagnose why it broke |
 
 If a criterion's label does not lead with one of these verbs, read its wording literally and design
 for exactly the behavior it names.
@@ -145,13 +153,19 @@ In this kind the human student and the AI pair-program together on a small task.
   **Never choose `navigator` for a `writes` / `implements` criterion** — the student writes no code
   in navigator mode, so the grader caps that criterion at `partial`. Use `navigator` only for
   criteria satisfied by the student *articulating* direction and rationale (`distinguishes`/`chooses`,
-  `explains`/`justifies`, `states`).
-- `focus`: the interaction intensity —
-  - `low` — line-by-line, concrete guidance; best for careful reasoning through implementation detail.
-  - `medium` — approach-level interaction; best when design decisions matter more than syntax.
-  - `high` — big-picture, minimal hand-holding; best when the concept, not the implementation, is
-    the focus.
-  Pick the level that fits the criteria and difficulty.
+  `explains`/`justifies`, `states`), and as an early-course on-ramp for students not yet fluent enough
+  to type code — the student directs a live artifact in plain English, so it elicits design
+  articulation grounded in that artifact.
+- `focus`: the interaction intensity. **Its effect depends on the mode.**
+  - In **driver** mode (the student writes): `low` = line-by-line concrete guidance; `medium` =
+    approach-level; `high` = big-picture, minimal hand-holding. Here the dial runs the usual way —
+    the more *independent* demonstration you want, the *higher* the focus, since low focus risks the
+    student echoing the AI.
+  - In **navigator** mode (the AI writes) the dial is **inverted**: `low` focus makes the AI
+    deliberately incompetent and reliant on the student, which *maximizes* what the student must
+    articulate and decide — so **`low` is the high-signal setting for navigator**. `high` focus makes
+    the AI competent and proactive, which lets the student coast. Prefer `low` (or `medium`) for a
+    navigator draft whose point is to elicit the student's direction and rationale.
 - `starter_code`: a minimal skeleton (roughly 20–40 lines at most — a few functions or a short
   class, not a full program) that frames the task and leaves the interesting implementation to the
   student. Set `starter_code_language` to `python` or `bash` to match it.
@@ -166,6 +180,10 @@ In this kind the human student and the AI pair-program together on a small task.
   values exactly right (compute each carefully — an assertion with a wrong expected value fails a
   correct student). Include them only when the behaviour can be checked without revealing the
   solution; otherwise omit.
+  **In `navigator` mode, omit `hidden_tests` (return `null`).** The AI writes the code, so hidden
+  tests would only check the AI's own work — even a clean pass is the AI grading itself and yields no
+  signal about the student. Navigator evidence is what the student *articulates*, not whether the
+  code passes.
 <!--/section:kind_pair_coding-->
 
 <!--section:kind_broken_code-->

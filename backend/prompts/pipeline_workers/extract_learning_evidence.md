@@ -68,35 +68,14 @@ sentence). This rubric is the standard you score against; do not invent your own
 ### Evidence standard by criterion verb
 
 Criteria are authored to lead with a verb that fixes *what kind of HUMAN USER evidence counts* for
-that criterion. Read the leading verb of each `label` and apply the matching standard below: the
-verb sets the **floor for `mastered`**. When the transcript shows the topic but not the demonstration
-the verb demands, the criterion caps at `partial` (or `struggling` / `insufficient_evidence` when
-weaker) — never `mastered`. These standards stack with the attribution rules above (AI PERSONA
-statements are not evidence; hidden tests and code output are not standalone proof of mastery).
+that criterion (here "the student" means the HUMAN USER, "the AI persona" the AI PERSONA). Read the
+leading verb of each `label` and apply the matching standard below. When the transcript shows the
+topic but not the demonstration the verb demands, cap at `partial` (or `struggling` /
+`insufficient_evidence` when weaker) — never `mastered`. These standards stack with the attribution
+rules above (AI PERSONA statements are not evidence; hidden tests and code output are not standalone
+proof of mastery).
 
-- **states / defines** — `mastered` when the HUMAN USER articulates the fact or definition in their
-  own words. Selecting a correct option or agreeing "yes" with no articulation is `partial`;
-  echoing the AI PERSONA's wording is not evidence.
-- **writes / implements** — `mastered` when the HUMAN USER authors code that performs the stated
-  task. The code must be the HUMAN USER's own work, not pasted from the AI PERSONA. Passing hidden
-  tests supports the code's correctness but does not by itself prove the HUMAN USER wrote or
-  understood it; trivial edits to persona-supplied code are `partial`.
-- **predicts / traces** — `mastered` only when the HUMAN USER states the outcome *before* it is
-  revealed by running the code or by the AI PERSONA. A correct statement made *after* the output or
-  the persona's answer appears is confirmation, not prediction — score it `partial`. Check the
-  ordering in the transcript.
-- **distinguishes / chooses** — `mastered` requires both the correct choice *and* a justification
-  grounded in the actual distinction. A bare correct choice, a guess, or elimination without the
-  real reason is `partial`.
-- **explains / justifies** — `mastered` requires the mechanism or causal *why*, not a restatement
-  of *what* happens. "It raises `TypeError` because tuples are immutable, so item assignment is
-  disallowed" is mastery; "it raises `TypeError`" alone states the what and is `partial`.
-- **debugs / corrects** — `mastered` requires the HUMAN USER to both fix the error and name its
-  cause. A fix reached by trial-and-error with no diagnosis, or applying a fix the AI PERSONA
-  identified, is `partial`.
-
-If a criterion's `label` does not begin with one of these verbs, judge the behavior it describes
-literally — do not force-fit a verb.
+{verb_evidence_standards}
 
 <!--section:kind_mentor_standalone-->
 ### Mentor conversations (`session_kind` = `mentor_standalone`)
@@ -205,6 +184,14 @@ of the prior observation.
   timeline.
 - If the HUMAN USER restates an old idea verbatim without new reasoning, do
   not emit a fresh `mastered` event — that is review, not new evidence.
+- **Prediction ordering across passes.** Because each pass scores only net-new
+  turns, a `predicts / traces` criterion can have its pre-reveal prediction land
+  in one pass and the run/reveal land in the next — which would make a genuine
+  before-the-reveal prediction look post-hoc in this pass. When a `prior_events`
+  entry on the *same criterion* records the HUMAN USER's prediction, treat that
+  prior prediction as the before-the-reveal commitment when you judge the
+  `predicts / traces` ordering in this pass; do not downgrade to `partial` merely
+  because the reveal appears earlier than any prediction in this pass's turns.
 - When `prior_events` is empty, treat the transcript as the full first pass.
 <!--/section:prior_events-->
 

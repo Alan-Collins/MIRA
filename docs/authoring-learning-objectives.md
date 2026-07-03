@@ -48,16 +48,31 @@ For example: *"Student predicts that `t[0] = 1` on a tuple raises `TypeError`."*
 ### 1. Lead with a verb from the controlled vocabulary
 
 The leading verb tells MIRA **what kind of evidence counts** for that criterion. Use one of
-these six (pick the one whose depth matches what you actually want):
+these eight (pick the one whose depth matches what you actually want):
 
 | Verb | The student must… | Typical level |
 |------|-------------------|---------------|
 | **states / defines** | recall a fact or definition **in their own words** | intro recall |
 | **writes / implements** | produce working code for a stated task | intro–intermediate |
 | **predicts / traces** | say what code will do **before** running it, correctly | any |
+| **identifies / locates** | single out the right element **in a provided artifact**, unaided | intro–intermediate |
+| **interprets** | read output/data/an error they did not produce and say what it means | any |
 | **distinguishes / chooses** | pick between options **and justify** the choice | intermediate |
 | **explains / justifies** | give the mechanism or the **why**, not just the what | intermediate–advanced |
 | **debugs / corrects** | find and fix an error, **naming the cause** | any |
+
+A few notes on the newer and easily-confused verbs:
+
+- **`identifies / locates`** is recognition *within an artifact you give them* ("identifies the base
+  case in this recursive function"). It is distinct from **`states`** (recall with no artifact in
+  front of them) and from **`explains`** (which needs the mechanism, not just the pointer). Good for
+  office-hours code snippets, broken-code diagnosis, and pair-coding review beats.
+- **`interprets`** is reading an artifact the student did *not* author — a traceback, a data table, a
+  BLAST hit list — and saying what it means in their own words. It pairs naturally with error
+  material and output-analysis tasks.
+- **`writes / implements` also covers modifying, extending, and refactoring** working code to a new
+  requirement — the student still authors the diff, so it is the same evidence act. Don't drop to a
+  literal "extends…" verb for those; use `writes / implements`.
 
 The verb is what scales across levels. "Predict the output of this `if`" (intro) and "predict
 whether this object survives a garbage-collection cycle" (advanced) are the *same* assessment
@@ -74,7 +89,7 @@ trailing "accept answers that…" note — when you want to widen what counts.
 comfortable with*. Nothing in a transcript directly demonstrates an internal state, so MIRA
 would have to guess, which is exactly the unreliability you want to avoid.
 
-**Need an assessment act the six don't cover?** (e.g. *proves* a theorem, *designs* a schema,
+**Need an assessment act the eight don't cover?** (e.g. *proves* a theorem, *designs* a schema,
 *analyses* complexity.) You don't have to force it into the table. MIRA judges a verb outside the
 controlled set **literally**, by its ordinary meaning — which is reliable *only if you spell out
 the bar in the criterion itself*. So write the evidence standard into the text rather than leaning
@@ -176,14 +191,23 @@ you intended and one that doesn't:
   correctness but don't, alone, prove the student wrote or understood it.
 - **predicts / traces** — the prediction must come **before** the output is revealed. A correct
   statement made *after* seeing the result is confirmation, scored *partial*.
+- **identifies / locates** — the student singles out the correct element **unprompted and unaided**.
+  Picking correctly only after the persona narrowed the field, or naming the region but not the
+  element, is *partial*.
+- **interprets** — an own-words reading of the artifact **before** the persona glosses it. Restating
+  fragments of the output without its meaning, or reading it correctly only after the persona
+  explained part of it, is *partial*.
 - **distinguishes / chooses** — the correct choice **plus** a justification grounded in the
   real distinction. A bare choice or a guess is *partial*.
 - **explains / justifies** — the **why**/mechanism, not a restatement of the **what**. "Raises
   `TypeError`" alone is *partial*; "raises `TypeError` because tuples are immutable" is mastery.
 - **debugs / corrects** — fix the error **and** name its cause. A trial-and-error fix, or
   applying a fix the persona pointed out, is *partial*.
+- **any other verb (the literal fallback)** — MIRA reads the label literally: *mastered* when the
+  student produces exactly the named behavior as written, *partial* when they engaged with it but
+  did not fully produce it. This is why an off-vocabulary verb must spell its own bar into the text.
 
-This is also why the verb matters so much: it's a shared contract. The same six verbs mean the
+This is also why the verb matters so much: it's a shared contract. The same verbs mean the
 same thing when you *write* a criterion and when MIRA *grades* it.
 
 ---

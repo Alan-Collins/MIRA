@@ -15,6 +15,11 @@ Templates are grouped into subdirectories by role:
   selectable mentor voices: `warm`, `formal`, `socratic`, `mentor`).
 - `pipeline_workers/` — single-shot background LLM calls (evidence/objective extraction, material
   indexing, manager-prompt screening, exercise drafting).
+- `shared/` — consumer-neutral fragments injected into several prompts via a `{name}` placeholder
+  so a shared standard has one source of truth (e.g. `verb_evidence_standards.md`, the verb →
+  evidence-floor table injected into both `extract_learning_evidence.md` and `draft_exercise.md`).
+  Each call site loads the fragment (`loader.load("verb_evidence_standards")`) and passes it as a
+  render variable.
 
 `PromptLoader.load(name)` takes the **flat stem** (e.g. `student_persona`) and resolves it to its
 file by searching the tree recursively, so call sites never spell out the subdirectory. Stems must

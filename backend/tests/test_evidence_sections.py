@@ -68,7 +68,11 @@ def test_general_prompt_renders_without_residual_section_markers() -> None:
     loader = PromptLoader(_PROMPTS_DIR)
     for sections in (set(), set(EVIDENCE_SECTION_KEYS), {"ta_completion"}):
         rendered = loader.render(
-            GENERAL_EVIDENCE_PROMPT, sections=sections, input_json="{}"
+            GENERAL_EVIDENCE_PROMPT,
+            sections=sections,
+            input_json="{}",
+            verb_evidence_standards=loader.load("verb_evidence_standards"),
         )
         assert "<!--section:" not in rendered and "<!--/section:" not in rendered
         assert "{input_json}" not in rendered
+        assert "{verb_evidence_standards}" not in rendered

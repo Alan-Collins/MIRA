@@ -398,6 +398,37 @@ describe('ExerciseConfigView — create form', () => {
     });
   });
 
+  it('warns (non-blocking) when a navigator pair-coding exercise has hidden tests', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/exercises?kind=pair_coding') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+
+    // Driver (default) + hidden tests: no warning.
+    await user.type(screen.getByLabelText(/hidden tests/i), 'assert solve() == 42');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Switch to navigator: the warning appears.
+    await user.selectOptions(
+      screen.getByDisplayValue('Driver (User writes code)'),
+      'navigator',
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(/navigator mode/i);
+
+    // Clearing the hidden tests removes the warning (non-blocking, purely advisory).
+    await user.clear(screen.getByLabelText(/hidden tests/i));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('saves pair-coding hidden tests separately from starter code', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {

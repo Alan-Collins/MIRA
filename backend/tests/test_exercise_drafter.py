@@ -241,7 +241,7 @@ async def test_draft_from_context_works_without_course_repo(loader: PromptLoader
                 "slug": "x",
                 "label": "X",
                 "description": "d",
-                "criteria": [{"label": "c1", "description": "cd"}],
+                "criteria": [{"label": "c1"}],
             }
         ],
         subject=None,

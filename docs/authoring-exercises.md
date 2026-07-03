@@ -38,14 +38,18 @@ exercise to that verb:
 | Verb | Student earns full credit by… | Your exercise must make them… |
 |------|-------------------------------|-------------------------------|
 | **states / defines** | putting it in their own words | say it themselves — not pick or agree |
-| **writes / implements** | authoring working code | write the code themselves |
+| **writes / implements** | authoring working code (incl. modifying/extending existing code) | write the code themselves |
 | **predicts / traces** | stating the result **before** it's revealed | commit a prediction *before* running or seeing it |
+| **identifies / locates** | singling out the right element in a given artifact, unaided | point to the specific element themselves |
+| **interprets** | reading output/data/an error they didn't produce, in their own words | read it themselves *before* the AI explains it |
 | **distinguishes / chooses** | choosing correctly **and** justifying it | choose between real alternatives and give the reason |
 | **explains / justifies** | giving the **why** / mechanism | explain the cause, not restate the behavior |
 | **debugs / corrects** | fixing the error **and** naming the cause | both repair it and diagnose why it broke |
 
-If the exercise lets a student finish without clearing the bar, the criterion is capped at *partial* —
-a wasted opportunity.
+Any verb outside this set is read **literally**: full credit when the student produces exactly the
+named behavior, *partial* when they engaged with it but didn't fully produce it — so an off-vocabulary
+criterion has to spell its own bar into the label. If the exercise lets a student finish without
+clearing the bar, the criterion is capped at *partial* — a wasted opportunity.
 
 ---
 
@@ -74,20 +78,27 @@ Two settings decide how much evidence you get:
   - **driver**: the student writes, the AI guides. Required for `writes / implements`; also good for
     `debugs / corrects` and for `predicts` (a predict-before-run beat).
   - **navigator**: the AI writes, the student directs in plain English. The student writes no code, so
-    **a `writes / implements` criterion can only reach *partial* in navigator mode.** Use navigator
-    only for criteria met by the student *articulating* direction and rationale (`distinguishes`,
-    `explains`, `states`).
+    **a `writes / implements` criterion can only reach *partial* in navigator mode.** Navigator has
+    two good uses: (a) an **early-course on-ramp** for students not yet fluent enough to type code,
+    and (b) a **design-articulation exercise** — directing a live artifact in plain English elicits
+    `distinguishes`, `explains`, and `states` grounded in that artifact.
 - **Focus** — how intensely the AI guides: `low` (concrete, line-level nudges), `medium`
   (approach-level, asks the student to justify choices), `high` (big-picture, minimal hand-holding).
-  The more you need *independent* demonstration, the higher the focus — low focus risks the student
-  echoing the AI.
+  **What focus does depends on the mode:**
+  - In **driver** mode the more you need *independent* demonstration, the **higher** the focus — low
+    focus risks the student echoing the AI.
+  - In **navigator** mode the dial is **inverted**: `low` focus makes the AI deliberately incompetent
+    and reliant on the student, which *maximizes* what the student has to articulate and decide — so
+    **`low` is the high-signal setting for navigator**, and `high` lets the student coast while a
+    competent AI drives. For a navigator exercise, reach for `low` (or `medium`).
 
 - **Design well:** state the goal only in the description (no approach). Give a small skeleton, not a
   full program. Put the evidence beats in the manager instructions: have the AI *elicit* predictions
   and justifications and **not** hand over the answer. For a `predicts` criterion, require the student
   to **say their prediction in chat before running** — this is a live conversation, so "before" means
   earlier in the chat, not a comment placed above a line. Wire completion to that spoken act, not to
-  "tests pass."
+  "tests pass." **In navigator mode, don't add hidden tests** — the AI wrote the code, so the tests
+  would only grade the AI's own work, not the student.
 
 ### 3. Broken code (diagnose, then fix)
 
