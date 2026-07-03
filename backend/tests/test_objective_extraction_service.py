@@ -137,8 +137,8 @@ async def test_extraction_passes_output_config_writes_audit_and_candidates(
     assert "internal curriculum analysis" in llm.calls[0]["system"]
     assert candidates[0].slug == "tuple-mutability"
     assert candidates[0].criteria == [
-        {"label": "Criterion 1"},
-        {"label": "Criterion 2"},
+        {"label": "Criterion 1", "verb": "literal"},
+        {"label": "Criterion 2", "verb": "literal"},
     ]
     assert candidates[0].source_material_slugs == ["week-03-data-structures-notes"]
 
@@ -409,6 +409,30 @@ def test_any_criterion_count_accepted() -> None:
     whole extraction. The manager curates count on review."""
     for n in (0, 1, 2, 5, 10, 20):
         ExtractedObjectives.model_validate({"objectives": [_objective_json(criteria_count=n)]})
+
+
+def test_criterion_verb_recovers_when_bad_or_missing() -> None:
+    """A missing or invalid verb never discards the extraction — it recovers to an
+    inferred value (falling back to ``literal``)."""
+    payload = {
+        "objectives": [
+            {
+                "slug": "obj",
+                "label": "An objective",
+                "description": None,
+                "criteria": [
+                    {"label": "Student writes a loop", "verb": "writes_implements"},
+                    {"label": "Student predicts the output"},  # missing verb → infer
+                    {"label": "Something vague", "verb": "not_a_real_verb"},  # invalid → infer→literal
+                ],
+                "source_material_slugs": [],
+                "rationale": None,
+            }
+        ]
+    }
+    parsed = ExtractedObjectives.model_validate(payload)
+    verbs = [c.verb for c in parsed.objectives[0].criteria]
+    assert verbs == ["writes_implements", "predicts_traces", "literal"]
 
 
 def test_output_config_uses_anthropic_compatible_minitems() -> None:
@@ -787,7 +811,9 @@ async def test_candidate_persists_criteria_as_objects(
 
     # Re-read so we see what's actually persisted, not just what was returned.
     listed = await course_repo.list_objective_candidates(course_run_id=candidates[0].course_run_id)
+    # Each persisted criterion carries a verb (inferred → literal here, since "Criterion N"
+    # has no leading vocabulary verb).
     assert listed[0].criteria == [
-        {"label": "Criterion 1"},
-        {"label": "Criterion 2"},
+        {"label": "Criterion 1", "verb": "literal"},
+        {"label": "Criterion 2", "verb": "literal"},
     ]

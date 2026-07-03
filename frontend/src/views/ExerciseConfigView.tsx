@@ -4,6 +4,7 @@ import { navigate } from '../lib/navigate';
 import { HelpIcon } from '../components/HelpIcon';
 import { ExerciseDataFilesSection } from '../components/ExerciseDataFilesSection';
 import { ObjectivePicker, type PickableObjective } from '../components/ObjectivePicker';
+import { verbFitWarnings } from '../lib/verbFit';
 import { DraftExerciseModal } from '../components/DraftExerciseModal';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
 import {
@@ -291,6 +292,7 @@ type CoverageCriterion = {
   criterion_uid: string;
   label: string;
   position: number;
+  verb?: string;
 };
 
 type CoverageEntry = {
@@ -896,6 +898,17 @@ export function ExerciseConfigView() {
     return sel;
   }, [metaForm.objective_references]);
 
+  // Advisory verb × kind/mode misfit warnings for the selected target criteria.
+  const verbWarnings = useMemo(
+    () => verbFitWarnings(
+      activeTab,
+      activeTab === 'pair_coding' ? pairForm.mode : null,
+      metaForm.objective_references,
+      pickableObjectives,
+    ),
+    [activeTab, pairForm.mode, metaForm.objective_references, pickableObjectives],
+  );
+
   // ---- Multi-mode (TA) per-topic picker selection + handlers ----------------
   function taSelection(topic: TaTopic): Record<string, string[]> {
     const sel: Record<string, string[]> = {};
@@ -1120,6 +1133,9 @@ export function ExerciseConfigView() {
                         setExcludeConfirm({ objective: obj, apply: () => toggleObjective(obj, true) })
                       }
                     />
+                    {verbWarnings.map((w, i) => (
+                      <p key={i} className="alert alert--warning" role="alert">{w}</p>
+                    ))}
                   </div>
                 </>
               )}

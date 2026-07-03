@@ -1,26 +1,31 @@
 """Unit tests for the advisory mastery-criterion linter.
 
 The linter is heuristic and non-blocking: it flags criterion text likely to grade
-unreliably (internal-state verbs, compound criteria, missing controlled verb,
+unreliably (internal-state verbs, compound criteria, verb-field/label mismatches,
 paraphrases of the objective, empty labels). See docs/authoring-learning-objectives.md.
 """
 
 from mira.course.criterion_lint import lint_criteria, lint_criterion, lint_objective
 
 
-def _codes(label: str, objective_label: str | None = None) -> set[str]:
-    return {w["code"] for w in lint_criterion(label, objective_label)}
+def _codes(
+    label: str, objective_label: str | None = None, verb: str | None = None
+) -> set[str]:
+    return {w["code"] for w in lint_criterion(label, objective_label, verb)}
 
 
 def test_clean_criterion_has_no_warnings() -> None:
     assert lint_criterion(
         "Student predicts that `t[0] = 1` on a tuple raises TypeError.",
         "Choose tuples vs lists appropriately",
+        "predicts_traces",
     ) == []
 
 
 def test_clean_writes_criterion_has_no_warnings() -> None:
-    assert lint_criterion("Student writes a tuple literal such as `p = (3, 4)`.") == []
+    assert lint_criterion(
+        "Student writes a tuple literal such as `p = (3, 4)`.", verb="writes_implements"
+    ) == []
 
 
 def test_internal_state_verb_is_flagged() -> None:
@@ -32,14 +37,32 @@ def test_internal_state_verb_after_auxiliary_is_flagged() -> None:
     assert "internal_state_verb" in _codes("Student is aware of tuple immutability.")
 
 
-def test_unrecognized_leading_verb_is_flagged() -> None:
-    codes = _codes("Student lists the directories in the current PATH.")
-    assert "unrecognized_verb" in codes
+def test_literal_verb_but_label_reads_like_vocabulary_verb_is_flagged() -> None:
+    # verb=literal but the label leads with a vocabulary verb ("lists" → identifies_locates).
+    codes = _codes("Student lists the directories in the current PATH.", verb="literal")
+    assert "verb_label_mismatch" in codes
     assert "internal_state_verb" not in codes
 
 
+def test_matching_verb_field_does_not_flag_mismatch() -> None:
+    # Same label, but the author correctly picked the class → no mismatch warning.
+    codes = _codes(
+        "Student lists the directories in the current PATH.", verb="identifies_locates"
+    )
+    assert "verb_label_mismatch" not in codes
+
+
+def test_literal_verb_with_no_concrete_bar_is_flagged() -> None:
+    # verb=literal, no vocabulary lead and no concrete bar → the label carries no bar.
+    codes = _codes("Student grapples with recursion thoroughly.", verb="literal")
+    assert "literal_no_bar" in codes
+
+
 def test_controlled_verb_after_auxiliary_is_accepted() -> None:
-    assert _codes("Student can predict the output of the loop before running it.") == set()
+    assert _codes(
+        "Student can predict the output of the loop before running it.",
+        verb="predicts_traces",
+    ) == set()
 
 
 def test_compound_criterion_with_second_verb_is_flagged() -> None:
@@ -81,8 +104,8 @@ def test_empty_label_is_flagged_and_short_circuits() -> None:
 
 def test_lint_criteria_returns_parallel_list() -> None:
     criteria = [
-        {"label": "Student writes a tuple literal such as `p = (3, 4)`."},
-        {"label": "Student understands tuples."},
+        {"label": "Student writes a tuple literal such as `p = (3, 4)`.", "verb": "writes_implements"},
+        {"label": "Student understands tuples.", "verb": "literal"},
     ]
     result = lint_criteria(criteria, "Use tuples")
     assert len(result) == 2

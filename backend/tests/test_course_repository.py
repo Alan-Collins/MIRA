@@ -297,9 +297,40 @@ async def test_objective_candidate_persists_criteria_as_objects(
         criteria=criteria,
     )
 
-    assert candidate.criteria == criteria
+    # Stored candidate criteria are normalized to carry a verb (inferred from the label,
+    # defaulting to ``literal`` when the leading verb is unknown).
+    expected = [
+        {"label": "First criterion", "verb": "literal"},
+        {"label": "Second criterion", "verb": "literal"},
+    ]
+    assert candidate.criteria == expected
     listed = await repo.list_objective_candidates(course_run_id=run.id)
-    assert listed[0].criteria == criteria
+    assert listed[0].criteria == expected
+
+
+async def test_mastery_criterion_verb_roundtrip(repo: CourseRepository) -> None:
+    run = await repo.create_run(run_uid="run-v", template_id=None, slug="verb-run", title="V")
+    objective = await repo.create_objective(
+        objective_uid="obj-v", course_run_id=run.id, module_id=None, slug="obj", label="Objective"
+    )
+    # Default verb is the literal fallback.
+    default = await repo.create_criterion(objective.id, position=0, label="Some criterion")
+    assert default.verb == "literal"
+    # Explicit verb round-trips.
+    explicit = await repo.create_criterion(
+        objective.id, position=1, label="Writes a loop", verb="writes_implements"
+    )
+    assert explicit.verb == "writes_implements"
+    # An unknown verb is coerced to the literal fallback rather than stored raw.
+    coerced = await repo.create_criterion(
+        objective.id, position=2, label="Does a thing", verb="bogus_verb"
+    )
+    assert coerced.verb == "literal"
+    # update_criterion changes the verb.
+    updated = await repo.update_criterion(explicit.id, verb="debugs_corrects")
+    assert updated.verb == "debugs_corrects"
+    fetched = await repo.get_criterion(explicit.id)
+    assert fetched is not None and fetched.verb == "debugs_corrects"
 
 
 async def test_delete_run_cascades_modules_materials_assignments_objectives(

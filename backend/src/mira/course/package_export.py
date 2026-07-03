@@ -271,6 +271,7 @@ class CoursePackageExporter:
                     "criterion_uid": c.criterion_uid,
                     "position": c.position,
                     "label": c.label,
+                    "verb": c.verb,
                     "visible_to_persona": c.visible_to_persona,
                 }
                 for c in criteria

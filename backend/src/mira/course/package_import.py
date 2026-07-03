@@ -11,6 +11,7 @@ import zipfile
 from typing import Any
 from uuid import uuid4
 
+from mira.course.verbs import infer_verb
 from mira.exercise.file_service import ExerciseFileStore
 from mira.storage.course_repository import CourseRepository
 from mira.storage.exercise_repository import ExerciseRepository
@@ -431,10 +432,14 @@ class CoursePackageImporter:
             # Import criteria
             criteria_by_position: dict[int, object] = {}
             for crit in objective.get("criteria") or []:
+                # Old packages predate the verb field — default it by inferring from the
+                # label (falling back to ``literal``).
+                verb = crit.get("verb") or infer_verb(crit.get("label") or "")
                 c = await self._course_repo.create_criterion(
                     created_objective.id,
                     position=int(crit["position"]),
                     label=crit["label"],
+                    verb=verb,
                     visible_to_persona=bool(crit.get("visible_to_persona", True)),
                 )
                 # Preserve the original criterion_uid by updating directly

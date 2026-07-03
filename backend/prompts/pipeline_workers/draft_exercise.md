@@ -12,9 +12,10 @@ You will be given a JSON context block with:
   `broken_code`); kind-specific instructions for it appear below.
 - `objectives` — the learning objectives to target, each with a `slug`, `label`, `description`, and
   the selected `criteria`. Each criterion is a single self-contained sentence carried entirely in its
-  `label` (there is no separate description — the label is the whole criterion). The exercise must
-  give the student a genuine opportunity to demonstrate **these specific criteria**. Do not invent
-  objectives or criteria beyond those given.
+  `label` (there is no separate description — the label is the whole criterion) plus a structured
+  **`verb`** field naming its evidence class. **Design each criterion's task off its `verb` field**,
+  not off the wording of the label. The exercise must give the student a genuine opportunity to
+  demonstrate **these specific criteria**. Do not invent objectives or criteria beyond those given.
 - `subject` — an optional subject/context hint from the manager (e.g. "use a bioinformatics
   example"). When present, honour it in the exercise's scenario and examples; when absent, choose a
   clear, broadly accessible context yourself.
@@ -34,7 +35,7 @@ You will be given a JSON context block with:
 
 Your exercise only yields useful data if, during the session, the **student's own words and actions**
 demonstrate the targeted criteria. Afterwards a summarizer reads the transcript and scores each
-criterion against its leading **verb**, and it credits **only the HUMAN USER's demonstrations**. It
+criterion against its **`verb`** field, and it credits **only the HUMAN USER's demonstrations**. It
 does **not** credit: statements made by the AI persona, code the student pasted or trivially edited
 from the persona, or hidden tests passing. So your task must *force* the student to produce the
 demonstration each verb demands, and close off the easy paths — agreeing, selecting an option,
@@ -57,19 +58,19 @@ standard MIRA applies for each verb class:
 
 So, concretely, design the task so the student is *forced* to produce each verb's demonstration:
 
-| Leading verb | So the task must make the student… |
+| `verb` field | So the task must make the student… |
 |---|---|
-| states / defines | say it themselves — not pick an option or agree |
-| writes / implements | author the code themselves (including when modifying/extending existing code) — never direct the AI to write it |
-| predicts / traces | commit a prediction *before* running the code or seeing the answer |
-| identifies / locates | single out the specific element in the provided artifact themselves, unaided |
-| interprets | read the output/error/data in their own words *before* the AI explains it |
-| distinguishes / chooses | choose between genuine alternatives and give the reason |
-| explains / justifies | explain the cause, not restate the behavior |
-| debugs / corrects | both repair it and diagnose why it broke |
+| `states_defines` | say it themselves — not pick an option or agree |
+| `writes_implements` | author the code themselves (including when modifying/extending existing code) — never direct the AI to write it |
+| `predicts_traces` | commit a prediction *before* running the code or seeing the answer |
+| `identifies_locates` | single out the specific element in the provided artifact themselves, unaided |
+| `interprets` | read the output/error/data in their own words *before* the AI explains it |
+| `distinguishes_chooses` | choose between genuine alternatives and give the reason |
+| `explains_justifies` | explain the cause, not restate the behavior |
+| `debugs_corrects` | both repair it and diagnose why it broke |
 
-If a criterion's label does not lead with one of these verbs, read its wording literally and design
-for exactly the behavior it names.
+If a criterion's `verb` is `literal`, read its label literally and design for exactly the behavior
+the label names.
 
 Apply these design rules:
 
@@ -150,10 +151,10 @@ In this kind the human student and the AI pair-program together on a small task.
   structure, nothing that reveals the approach.
 - `mode`: `driver` = the student writes the code and the AI navigates; `navigator` = the AI writes
   the code under the student's direction. Choose the mode that best exercises the targeted criteria.
-  **Never choose `navigator` for a `writes` / `implements` criterion** — the student writes no code
+  **Never choose `navigator` for a `writes_implements` criterion** — the student writes no code
   in navigator mode, so the grader caps that criterion at `partial`. Use `navigator` only for
-  criteria satisfied by the student *articulating* direction and rationale (`distinguishes`/`chooses`,
-  `explains`/`justifies`, `states`), and as an early-course on-ramp for students not yet fluent enough
+  criteria satisfied by the student *articulating* direction and rationale (`distinguishes_chooses`,
+  `explains_justifies`, `states_defines`), and as an early-course on-ramp for students not yet fluent enough
   to type code — the student directs a live artifact in plain English, so it elicits design
   articulation grounded in that artifact.
 - `focus`: the interaction intensity. **Its effect depends on the mode.**

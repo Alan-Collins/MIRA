@@ -846,3 +846,133 @@ async def test_create_exercise_allows_valid_non_excluded_objective(tmp_path) -> 
         assert exercise_repo.created[0]["objective_ids_json"] == '["tuple-mutability"]'
     finally:
         await real_repo.close()
+
+
+async def _add_objective_with_verb(course_repo, run, slug, verb):
+    objective = await course_repo.create_objective(
+        objective_uid=f"obj-{slug}",
+        course_run_id=run.id,
+        module_id=None,
+        slug=slug,
+        label=slug.replace("-", " ").title(),
+    )
+    await course_repo.create_criterion(
+        objective.id, position=0, label=f"Criterion for {slug}", verb=verb
+    )
+    return objective
+
+
+async def _run_create_exercise(service, ws, conv_id):
+    await service.on_join(
+        conv_id=conv_id,
+        is_popup=False,
+        parent_conv_id=None,
+        user=UserRef(id=1, username="alice"),
+        ws=ws,
+    )
+    await service.on_chat_message(
+        conv_id=conv_id,
+        content="make an exercise",
+        user=UserRef(id=1, username="alice"),
+    )
+
+
+async def test_create_exercise_rejects_navigator_targeting_writes_criterion(tmp_path) -> None:
+    real_repo, course_repo, evidence_repo, state_service, run, _objective = (
+        await _seed_learning_context(tmp_path)
+    )
+    await _add_objective_with_verb(course_repo, run, "loops-impl", "writes_implements")
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "pair_coding",
+            "mode": "navigator",
+            "title": "Nav loops",
+            "objective_references": [{"objective_slug": "loops-impl"}],
+        },
+    )
+    service, ws = _make_service_with_course_and_exercise(
+        real_repo, course_repo, evidence_repo, state_service, exercise_repo, llm
+    )
+    service._conns.register("mentor-standalone-nav", ws)
+    try:
+        await _run_create_exercise(service, ws, "mentor-standalone-nav")
+        assert llm.tool_result is not None
+        assert "navigator" in llm.tool_result.lower()
+        assert len(exercise_repo.created) == 0
+    finally:
+        await real_repo.close()
+
+
+async def test_create_exercise_rejects_ta_office_hours_targeting_writes_criterion(tmp_path) -> None:
+    real_repo, course_repo, evidence_repo, state_service, run, _objective = (
+        await _seed_learning_context(tmp_path)
+    )
+    await _add_objective_with_verb(course_repo, run, "loops-impl", "writes_implements")
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "ta_office_hours",
+            "title": "Talk loops",
+            "ta_topics": [
+                {
+                    "uid": "t1",
+                    "question": "How do loops work?",
+                    "expected_components": [
+                        {"objective_slug": "loops-impl", "component": "the loop body"}
+                    ],
+                }
+            ],
+            "objective_references": [{"objective_slug": "loops-impl"}],
+        },
+    )
+    service, ws = _make_service_with_course_and_exercise(
+        real_repo, course_repo, evidence_repo, state_service, exercise_repo, llm
+    )
+    service._conns.register("mentor-standalone-ta-writes", ws)
+    try:
+        await _run_create_exercise(service, ws, "mentor-standalone-ta-writes")
+        assert llm.tool_result is not None
+        assert "talk-only" in llm.tool_result.lower() or "office-hours" in llm.tool_result.lower()
+        assert len(exercise_repo.created) == 0
+    finally:
+        await real_repo.close()
+
+
+async def test_create_exercise_warns_predicts_in_ta_office_hours_but_creates(tmp_path) -> None:
+    real_repo, course_repo, evidence_repo, state_service, run, _objective = (
+        await _seed_learning_context(tmp_path)
+    )
+    await _add_objective_with_verb(course_repo, run, "trace-obj", "predicts_traces")
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "ta_office_hours",
+            "title": "Predict outputs",
+            "ta_topics": [
+                {
+                    "uid": "t1",
+                    "question": "What does this print?",
+                    "expected_components": [
+                        {"objective_slug": "trace-obj", "component": "the output"}
+                    ],
+                }
+            ],
+            "objective_references": [{"objective_slug": "trace-obj"}],
+        },
+    )
+    service, ws = _make_service_with_course_and_exercise(
+        real_repo, course_repo, evidence_repo, state_service, exercise_repo, llm
+    )
+    service._conns.register("mentor-standalone-ta-predict", ws)
+    try:
+        await _run_create_exercise(service, ws, "mentor-standalone-ta-predict")
+        assert llm.tool_result is not None
+        assert "Exercise created" in llm.tool_result
+        assert "predicts/traces" in llm.tool_result
+        assert len(exercise_repo.created) == 1
+    finally:
+        await real_repo.close()

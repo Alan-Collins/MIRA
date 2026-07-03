@@ -164,14 +164,23 @@ Each criterion is later scored *on its own* against a session transcript, so eac
   behaviour of X under condition Y."
 
 **Controlled verb vocabulary** — choose the verb whose evidence standard matches the depth of the
-demonstration:
+demonstration. Emit it as the criterion's structured **`verb`** field (one of the slugs below);
+the `label` stays the human-readable sentence and should still *read* as if it leads with that
+verb, but grading follows the field, not the prose:
 
-- **states / defines** — recalls a fact or definition in their own words (recall).
-- **writes / implements** — produces working code for a stated task.
-- **predicts / traces** — says what code will do *before* running it, correctly.
-- **distinguishes / chooses** — selects between options *and* justifies the choice.
-- **explains / justifies** — gives the mechanism or the *why*, not just the *what*.
-- **debugs / corrects** — finds and fixes an error, naming the cause.
+- **`states_defines`** — recalls a fact or definition in their own words (recall).
+- **`writes_implements`** — produces working code for a stated task (also covers
+  modifying / extending / refactoring existing code).
+- **`predicts_traces`** — says what code will do *before* running it, correctly.
+- **`identifies_locates`** — singles out the correct element *within a provided artifact*
+  (e.g. names the base case in a given function).
+- **`interprets`** — reads output / data / an error the student did not produce and states
+  what it means (e.g. reads a traceback or a results table).
+- **`distinguishes_chooses`** — selects between options *and* justifies the choice.
+- **`explains_justifies`** — gives the mechanism or the *why*, not just the *what*.
+- **`debugs_corrects`** — finds and fixes an error, naming the cause.
+- **`literal`** — fallback when no vocabulary verb fits; the label itself carries the bar and
+  is graded by its ordinary meaning. Prefer a real vocabulary verb whenever one fits.
 
 Never lead with an internal-state verb ("understands", "is aware of", "appreciates", "is
 comfortable with"): nothing in a transcript directly demonstrates these.
@@ -243,10 +252,10 @@ material):
       "label": "Variables and aliases",
       "description": "Distinguish variables from aliases and use both in interactive Bash.",
       "criteria": [
-        {"label": "Student writes a variable assignment such as name=value."},
-        {"label": "Student prints a variable's value with echo $name."},
-        {"label": "Student invokes a defined alias without a dollar prefix."},
-        {"label": "Student removes a variable with unset."}
+        {"label": "Student writes a variable assignment such as name=value.", "verb": "writes_implements"},
+        {"label": "Student prints a variable's value with echo $name.", "verb": "writes_implements"},
+        {"label": "Student invokes a defined alias without a dollar prefix.", "verb": "writes_implements"},
+        {"label": "Student removes a variable with unset.", "verb": "writes_implements"}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Material demonstrates variable creation, alias creation, and removal."
@@ -256,8 +265,8 @@ material):
       "label": "Variable expansion",
       "description": "Use variable expansion in commands and explain how Bash substitutes values.",
       "criteria": [
-        {"label": "Student writes $NAME to expand a variable inside a command."},
-        {"label": "Student predicts whether expansion happens before or after command parsing."}
+        {"label": "Student writes $NAME to expand a variable inside a command.", "verb": "writes_implements"},
+        {"label": "Student predicts whether expansion happens before or after command parsing.", "verb": "predicts_traces"}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Material defines expansion and gives runnable echo examples."
@@ -267,9 +276,9 @@ material):
       "label": "The $PATH variable",
       "description": "Inspect and modify $PATH to control where Bash looks for executables.",
       "criteria": [
-        {"label": "Student lists the directories contained in the current $PATH."},
-        {"label": "Student appends a new directory to $PATH (e.g. PATH=\"$PATH:/new/dir\")."},
-        {"label": "Student predicts that a binary in a newly-added $PATH directory becomes runnable by name."}
+        {"label": "Student lists the directories contained in the current $PATH.", "verb": "identifies_locates"},
+        {"label": "Student appends a new directory to $PATH (e.g. PATH=\"$PATH:/new/dir\").", "verb": "writes_implements"},
+        {"label": "Student predicts that a binary in a newly-added $PATH directory becomes runnable by name.", "verb": "predicts_traces"}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Material has a dedicated $PATH section with worked examples."
@@ -279,9 +288,9 @@ material):
       "label": "Using a debugger",
       "description": "Use a Bash debugger to step through script execution.",
       "criteria": [
-        {"label": "Student runs a debugger against a target script."},
-        {"label": "Student sets a breakpoint in a target script."},
-        {"label": "Student inspects a variable's value at a breakpoint."}
+        {"label": "Student runs a debugger against a target script.", "verb": "writes_implements"},
+        {"label": "Student sets a breakpoint in a target script.", "verb": "writes_implements"},
+        {"label": "Student inspects a variable's value at a breakpoint.", "verb": "interprets"}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Listed in the instructor objectives but flagged below."

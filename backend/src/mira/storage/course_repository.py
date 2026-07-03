@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import aiosqlite
 
+from mira.course.verbs import DEFAULT_VERB, infer_verb, normalize_verb
 from mira.course.visibility import assignment_solution_visible, is_window_visible
 
 if TYPE_CHECKING:
@@ -159,6 +160,7 @@ class MasteryCriterion:
     objective_id: int
     position: int
     label: str
+    verb: str
     visible_to_persona: bool
     created_at: str
     updated_at: str
@@ -272,7 +274,7 @@ _CANDIDATE_COLS = (
 )
 _CRITERION_COLS = (
     "id, criterion_uid, objective_id, position, label,"
-    " visible_to_persona, created_at, updated_at"
+    " verb, visible_to_persona, created_at, updated_at"
 )
 _SUMMARY_COLS = (
     "id, summary_uid, objective_id, criterion_id, summary_body, source_material_id,"
@@ -320,9 +322,10 @@ def _criterion(row: tuple) -> MasteryCriterion:
         objective_id=row[2],
         position=row[3],
         label=row[4],
-        visible_to_persona=bool(row[5]),
-        created_at=row[6],
-        updated_at=row[7],
+        verb=row[5],
+        visible_to_persona=bool(row[6]),
+        created_at=row[7],
+        updated_at=row[8],
     )
 
 
@@ -426,8 +429,16 @@ def _encode_list(value: list[str]) -> str:
 
 
 def _criterion_entry(item: dict) -> dict:
-    """Keep the criterion label plus optional manager-seed provenance, dropping the rest."""
-    entry: dict = {"label": str(item.get("label", ""))}
+    """Keep the criterion label + verb plus optional manager-seed provenance.
+
+    The verb is normalized to a canonical value; when absent it is inferred from the label
+    (best-effort, defaulting to ``literal``) so a stored candidate criterion always carries
+    a usable verb.
+    """
+    label = str(item.get("label", ""))
+    raw_verb = item.get("verb")
+    verb = normalize_verb(raw_verb) if raw_verb else infer_verb(label)
+    entry: dict = {"label": label, "verb": verb}
     if item.get("seed_origin") is not None:
         entry["seed_origin"] = item["seed_origin"]
     return entry
@@ -1218,16 +1229,17 @@ class CourseRepository:
         *,
         position: int,
         label: str,
+        verb: str = DEFAULT_VERB,
         visible_to_persona: bool = True,
     ) -> MasteryCriterion:
         now = _now_iso()
         criterion_uid = f"crit_{uuid4().hex}"
         async with self._conn.execute(
             "INSERT INTO objective_mastery_criteria"
-            " (criterion_uid, objective_id, position, label,"
+            " (criterion_uid, objective_id, position, label, verb,"
             "  visible_to_persona, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (criterion_uid, objective_id, position, label,
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (criterion_uid, objective_id, position, label, normalize_verb(verb),
              int(visible_to_persona), now, now),
         ) as cur:
             row_id = cur.lastrowid
@@ -1264,6 +1276,7 @@ class CourseRepository:
         *,
         label: str | None = None,
         position: int | None = None,
+        verb: str | None = None,
         visible_to_persona: bool | None = None,
     ) -> MasteryCriterion:
         fields: dict = {}
@@ -1271,13 +1284,15 @@ class CourseRepository:
             fields["label"] = label
         if position is not None:
             fields["position"] = position
+        if verb is not None:
+            fields["verb"] = normalize_verb(verb)
         if visible_to_persona is not None:
             fields["visible_to_persona"] = int(visible_to_persona)
         return await self._update(
             "objective_mastery_criteria",
             criterion_id,
             fields,
-            {"label", "position", "visible_to_persona"},
+            {"label", "position", "verb", "visible_to_persona"},
             self.get_criterion,
         )
 

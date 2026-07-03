@@ -452,6 +452,21 @@ async def test_exercise_criterion_selection_scopes_criteria_in_context(
     assert crit_b.criterion_uid not in system
 
 
+async def test_objective_context_includes_criterion_verb(make_summarizer, conn) -> None:
+    """The grader's objective context carries each criterion's structured verb so it can
+    apply the right evidence standard without re-deriving the class from label prose."""
+    objective = (await _seed_exercise_with_criteria(conn))[0]
+    # Give the objective's first criterion an explicit non-default verb.
+    crit = (await CourseRepository(conn).list_criteria_for_objective(objective.id))[0]
+    await CourseRepository(conn).update_criterion(crit.id, verb="identifies_locates")
+    summarizer, llm = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    system = llm.calls[0]["system"]
+    assert "identifies_locates" in system
+
+
 async def test_run_pipeline_misconception_recorded_as_event_not_note(
     make_summarizer, conn
 ) -> None:

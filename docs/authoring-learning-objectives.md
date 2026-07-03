@@ -45,10 +45,15 @@ Use this shape:
 
 For example: *"Student predicts that `t[0] = 1` on a tuple raises `TypeError`."*
 
-### 1. Lead with a verb from the controlled vocabulary
+### 1. Choose a verb from the controlled vocabulary
 
-The leading verb tells MIRA **what kind of evidence counts** for that criterion. Use one of
-these eight (pick the one whose depth matches what you actually want):
+The verb tells MIRA **what kind of evidence counts** for that criterion. It is a **structured
+field you pick when authoring** (a dropdown next to each criterion), *not* something MIRA guesses
+from the wording at grade time. Your label should still *read* naturally as if it led with that
+verb — *"Student predicts…"* for a `predicts / traces` criterion — but grading follows the field
+you chose, so a label like *"Given a tuple, the student predicts the error"* still grades as
+`predicts / traces` when that is the field. Pick one of these eight (pick the one whose depth
+matches what you actually want):
 
 | Verb | The student must… | Typical level |
 |------|-------------------|---------------|
@@ -99,9 +104,13 @@ on the verb to carry it:
 - Self-contained (the bar is in the text): *"Student proves the theorem, justifying each step
   from the stated axioms with no gaps."*
 
-This is the same "embed the bar" rule as rule 3 below — it just matters more when the verb isn't
-one MIRA already has a fixed standard for. The candidate-review screen will flag an unrecognised
-verb as an advisory nudge, not an error; a well-specified criterion is fine to keep.
+To get the literal reading, set the verb field to **`literal`** (the last dropdown option). This is
+the same "embed the bar" rule as rule 3 below — it just matters more when the verb isn't one MIRA
+already has a fixed standard for. The candidate-review screen surfaces two advisory nudges here (not
+errors): a **verb/label mismatch** — the field is `literal` but the label reads like a vocabulary
+verb, so you probably meant to pick that class — and a **`literal` criterion with no embedded bar**,
+where the label names no concrete behavior for MIRA to grade literally. A well-specified `literal`
+criterion is fine to keep.
 
 ### 2. Make it atomic — one observable behavior
 
@@ -181,7 +190,7 @@ surfaces each one.
 
 ## How MIRA reads your criteria back
 
-When MIRA grades a session it reads each criterion's **leading verb** and applies a fixed
+When MIRA grades a session it reads each criterion's **verb field** and applies a fixed
 evidence standard. Knowing these makes the difference between a criterion that grades the way
 you intended and one that doesn't:
 
@@ -209,6 +218,15 @@ you intended and one that doesn't:
 
 This is also why the verb matters so much: it's a shared contract. The same verbs mean the
 same thing when you *write* a criterion and when MIRA *grades* it.
+
+**The verb also constrains which exercises can demonstrate it.** A criterion can only reach
+mastery in a session where the student actually performs its evidence act, so MIRA warns when an
+exercise targets a criterion its shape can never satisfy. A `writes / implements` criterion can't
+be shown in a talk-only TA office-hours session, and can't be shown in a **navigator**-mode pair
+exercise (the AI writes the code there, not the student); a `debugs / corrects` criterion likewise
+needs a coding or broken-code exercise, not office hours. The manager exercise form flags these as
+non-blocking warnings when you pick target criteria, and the mentor's `create_exercise` tool
+rejects the hard misfits outright. Match the exercise kind/mode to the verb.
 
 ---
 

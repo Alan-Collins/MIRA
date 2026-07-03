@@ -296,8 +296,12 @@ async def _seed_course_with_criteria(
         slug="loops",
         label="Understands loops",
     )
-    c0 = await course_repo.create_criterion(obj.id, position=0, label="Can write a for loop")
-    c1 = await course_repo.create_criterion(obj.id, position=1, label="Can write a while loop")
+    c0 = await course_repo.create_criterion(
+        obj.id, position=0, label="Can write a for loop", verb="writes_implements"
+    )
+    c1 = await course_repo.create_criterion(
+        obj.id, position=1, label="Can write a while loop", verb="writes_implements"
+    )
     await course_repo.create_summary(
         objective_id=obj.id,
         criterion_id=c0.id,
@@ -334,6 +338,7 @@ async def test_export_includes_criteria_and_summaries(
     exported_obj = next(o for o in manifest["objectives"] if o["slug"] == obj.slug)
     assert len(exported_obj["criteria"]) == 2
     assert exported_obj["criteria"][0]["label"] == "Can write a for loop"
+    assert exported_obj["criteria"][0]["verb"] == "writes_implements"
     assert exported_obj["criteria"][1]["label"] == "Can write a while loop"
 
     assert len(exported_obj["summaries"]) == 2
@@ -385,6 +390,8 @@ async def test_import_round_trips_criteria_and_summaries(
         assert imported_criteria[1].label == "Can write a while loop"
         assert imported_criteria[0].criterion_uid == criteria[0].criterion_uid
         assert imported_criteria[1].criterion_uid == criteria[1].criterion_uid
+        assert imported_criteria[0].verb == "writes_implements"
+        assert imported_criteria[1].verb == "writes_implements"
 
         imported_summaries = await fresh_course_repo.list_summaries_for_objective(imported_obj.id)
         assert len(imported_summaries) == 2
@@ -396,6 +403,51 @@ async def test_import_round_trips_criteria_and_summaries(
         # criterion_uid is preserved so linkage is intact
         linked_crit = await fresh_course_repo.get_criterion(criterion_specific.criterion_id)
         assert linked_crit.criterion_uid == criteria[0].criterion_uid
+    finally:
+        await fresh_sqlite.close()
+
+
+async def test_import_defaults_verb_by_inference_for_old_package(
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+    tmp_path: Path,
+) -> None:
+    """A package exported before the verb field (no ``verb`` on criteria) imports with a
+    verb inferred from the label rather than failing."""
+    run, obj, _criteria, _mat = await _seed_course_with_criteria(course_repo, exercise_repo)
+    exporter = CoursePackageExporter(course_repo=course_repo, exercise_repo=exercise_repo)
+    package = await exporter.build_package(run.slug)
+
+    # Simulate an old export: drop the verb field from every criterion.
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(package)) as src, zipfile.ZipFile(buf, "w") as dst:
+        for item in src.namelist():
+            data = src.read(item)
+            if item == "course.json":
+                manifest = json.loads(data)
+                for o in manifest["objectives"]:
+                    for crit in o["criteria"]:
+                        crit.pop("verb", None)
+                data = json.dumps(manifest).encode("utf-8")
+            dst.writestr(item, data)
+
+    from mira.storage.sqlite import SqliteRepository as FreshSqliteRepo
+    fresh_sqlite = FreshSqliteRepo(tmp_path / "old-pkg.sqlite")
+    await fresh_sqlite.connect()
+    await seed_users(fresh_sqlite._conn, (1, "alice"))
+    try:
+        fresh_course_repo = CourseRepository(fresh_sqlite._conn)
+        fresh_exercise_repo = type(exercise_repo)(fresh_sqlite._conn)
+        importer = CoursePackageImporter(
+            course_repo=fresh_course_repo, exercise_repo=fresh_exercise_repo
+        )
+        result = await importer.execute(buf.getvalue(), ImportOptions(target_slug="old-pkg-imported"))
+        assert result["valid"] is True
+        imported_run = await fresh_course_repo.get_run_by_slug("old-pkg-imported")
+        imported_obj = (await fresh_course_repo.list_objectives(imported_run.id))[0]
+        imported_criteria = await fresh_course_repo.list_criteria_for_objective(imported_obj.id)
+        # "Can write a for loop" → inferred writes_implements.
+        assert imported_criteria[0].verb == "writes_implements"
     finally:
         await fresh_sqlite.close()
 

@@ -745,6 +745,70 @@ class MentorStandaloneToolExecutor:
                 )
         return None
 
+    async def _validate_verb_fit(
+        self, objective_references: Any, kind: str, mode: str | None, run_slug: str
+    ) -> tuple[str | None, str | None]:
+        """Check the targeted criteria's verbs against the exercise kind/mode.
+
+        Some verb classes cannot be demonstrated in some exercise shapes, so the grader
+        would permanently cap those criteria at ``partial``. Returns ``(error, warning)``:
+        a non-null ``error`` must block creation; a non-null ``warning`` is advisory and is
+        relayed to the mentor alongside a successful creation. Fails open when there is no
+        course context to resolve criteria against.
+        """
+        if not isinstance(objective_references, list) or not objective_references:
+            return None, None
+        if self._course_repo is None or not run_slug:
+            return None, None
+        run = await self._course_repo.get_run_by_slug(run_slug)
+        if run is None:
+            return None, None
+
+        # Collect the distinct verbs across every targeted objective's criteria.
+        verbs: set[str] = set()
+        seen: set[str] = set()
+        for ref in objective_references:
+            if not isinstance(ref, dict):
+                continue
+            slug = str(ref.get("objective_slug") or "").strip()
+            if not slug or slug in seen:
+                continue
+            seen.add(slug)
+            objective = await self._course_repo.get_objective_by_slug(run.id, slug)
+            if objective is None:
+                continue
+            for crit in await self._course_repo.list_criteria_for_objective(objective.id):
+                verbs.add(crit.verb)
+
+        if kind == "pair_coding" and mode == "navigator" and "writes_implements" in verbs:
+            return (
+                "Error: this exercise targets a writes/implements criterion, but a "
+                "navigator-mode pair exercise has the AI write the code — the student "
+                "authors nothing, so that criterion can never reach mastery. Use driver "
+                "mode, or target it with a different exercise.",
+                None,
+            )
+        if kind == "ta_office_hours":
+            blocking = verbs & {"writes_implements", "debugs_corrects"}
+            if blocking:
+                names = ", ".join(sorted(blocking))
+                return (
+                    f"Error: this exercise targets a {names} criterion, which requires the "
+                    "student to author or fix code. A TA office-hours session is talk-only, "
+                    "so that criterion can never reach mastery here. Use a pair_coding or "
+                    "broken_code exercise for it.",
+                    None,
+                )
+            if "predicts_traces" in verbs:
+                return (
+                    None,
+                    "Note: this exercise targets a predicts/traces criterion in a "
+                    "talk-only TA office-hours session. That can work, but make sure the "
+                    "student commits a prediction before the answer is revealed, or the "
+                    "criterion will cap at partial.",
+                )
+        return None, None
+
     async def _create_exercise(self, tool_input: dict) -> str:
         conv_id = self._conv_id
         user_id = self._user_id
@@ -826,11 +890,17 @@ class MentorStandaloneToolExecutor:
                 if integrity_error is not None:
                     return integrity_error
             objective_ids_json = objective_references_to_storage(objective_references)
+            run_slug = self._course_run_slug(tool_input)
             reference_error = await self._validate_objective_references(
-                objective_references, self._course_run_slug(tool_input)
+                objective_references, run_slug
             )
             if reference_error is not None:
                 return reference_error
+            verb_error, verb_warning = await self._validate_verb_fit(
+                objective_references, kind, tool_input.get("mode"), run_slug
+            )
+            if verb_error is not None:
+                return verb_error
             criteria_fields: dict[str, Any] = {}
             if objective_references:
                 criteria_fields["objective_ids_json"] = objective_ids_json
@@ -864,7 +934,10 @@ class MentorStandaloneToolExecutor:
                     kind=exercise.kind,
                 ),
             )
-            return f"Exercise created with ID {exercise.id}."
+            message = f"Exercise created with ID {exercise.id}."
+            if verb_warning is not None:
+                message = f"{message} {verb_warning}"
+            return message
         except Exception as exc:
             logger.error("Failed to create exercise via tool: %s", exc)
             return f"Error: failed to create exercise — {exc}"

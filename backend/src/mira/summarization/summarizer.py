@@ -1063,7 +1063,7 @@ class Summarizer:
                 evidence_repo=self._evidence_repo,
             )
             testout_criteria = [
-                {"criterion_uid": c.criterion_uid, "label": c.label}
+                {"criterion_uid": c.criterion_uid, "label": c.label, "verb": c.verb}
                 for c in rubric.criteria
             ]
             testout_misconceptions = [
@@ -1336,6 +1336,7 @@ class Summarizer:
                 {
                     "criterion_uid": c.criterion_uid,
                     "label": c.label,
+                    "verb": c.verb,
                 }
                 for c in (criteria or [])
             ],

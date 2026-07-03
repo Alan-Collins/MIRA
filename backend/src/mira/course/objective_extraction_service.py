@@ -9,9 +9,10 @@ import json
 from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 from typing import TYPE_CHECKING
 
+from ..course.verbs import VERB_CLASSES, infer_verb, normalize_verb
 from ..llm.anthropic_client import AnthropicClient
 from ..personas.prompt_loader import PromptLoader
 from ..storage.course_repository import CourseRepository, ObjectiveExtractionCandidate
@@ -67,9 +68,13 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
                                     "type": "object",
                                     "properties": {
                                         "label": {"type": "string"},
+                                        "verb": {
+                                            "type": "string",
+                                            "enum": list(VERB_CLASSES),
+                                        },
                                         "seed_origin": _SEED_ORIGIN_SCHEMA,
                                     },
-                                    "required": ["label"],
+                                    "required": ["label", "verb"],
                                     "additionalProperties": False,
                                 },
                             },
@@ -130,7 +135,18 @@ class SeedOrigin(BaseModel):
 
 class ExtractedCriterion(BaseModel):
     label: str = ""
+    verb: str = ""
     seed_origin: SeedOrigin | None = None
+
+    @model_validator(mode="after")
+    def _recover_verb(self) -> "ExtractedCriterion":
+        # Never discard an extraction over a bad/missing verb: coerce a recognised value
+        # through, otherwise infer from the label (falling back to ``literal``).
+        if self.verb in VERB_CLASSES:
+            self.verb = normalize_verb(self.verb)
+        else:
+            self.verb = infer_verb(self.label)
+        return self
 
 
 class ExtractedObjective(BaseModel):

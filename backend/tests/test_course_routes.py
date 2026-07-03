@@ -1117,9 +1117,10 @@ def test_manager_can_edit_pending_objective_candidate_before_approval(client: Te
     assert updated.json()["description"] == "Use tuple syntax and immutability rules."
     assert updated.json()["rationale"] == "The revised material emphasizes tuple syntax."
     assert updated.json()["source_material_slugs"] == ["tuples-notes", "sequence-lab"]
+    # Verb is inferred from the label when the payload omits it.
     assert updated.json()["criteria"] == [
-        {"label": "Create tuple literals"},
-        {"label": "Predict tuple assignment failure"},
+        {"label": "Create tuple literals", "verb": "writes_implements"},
+        {"label": "Predict tuple assignment failure", "verb": "predicts_traces"},
     ]
     assert listed.json()[0]["label"] == "Tuple concepts"
     assert debug.json()["candidate"]["criteria"][0]["label"] == "Create tuple literals"
@@ -1136,6 +1137,8 @@ def test_manager_can_edit_pending_objective_candidate_before_approval(client: Te
     assert objective["slug"] == "tuple-concepts"
     assert objective["label"] == "Tuple concepts"
     assert rows[0]["label"] == "Create tuple literals"
+    # Approval carries the criterion verb through to the persisted mastery criterion.
+    assert rows[0]["verb"] == "writes_implements"
 
 
 def test_manager_cannot_edit_non_pending_objective_candidate(client: TestClient) -> None:

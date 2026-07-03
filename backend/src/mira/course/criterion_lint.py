@@ -2,10 +2,17 @@
 
 Heuristic, **non-blocking** checks that flag criteria likely to grade unreliably when
 the learning-evidence extractor reads them back: internal-state verbs, compound
-(two-behavior) criteria, catalog criteria (one verb gated against many artifacts), a
-leading verb outside the controlled vocabulary, paraphrases of the parent objective, and
-empty labels. ``lint_objective`` adds a set-size check (an objective carrying more than
-the documented 2-5 criteria is an over-gating / umbrella smell).
+(two-behavior) criteria, catalog criteria (one verb gated against many artifacts),
+verb-field / label mismatches, paraphrases of the parent objective, and empty labels.
+``lint_objective`` adds a set-size check (an objective carrying more than the documented
+2-5 criteria is an over-gating / umbrella smell).
+
+The **verb is now a structured field** chosen at authoring time (see ``course/verbs.py``),
+not sniffed from the label prose. So instead of flagging an unrecognised *leading* verb,
+this module flags the field/label mismatches that matter: a criterion whose verb is the
+``literal`` fallback while its label actually reads like a vocabulary verb (the author
+probably meant to pick that class), and a ``literal`` criterion whose label carries no
+concrete, checkable bar.
 
 Cross-objective overlap (the same fact gated under two objectives) is deliberately *not*
 checked here: the offending criteria in real extractions overlap conceptually but not
@@ -24,13 +31,21 @@ from __future__ import annotations
 import re
 from typing import Any
 
-# The six controlled verbs (and their common inflections). Keep in sync with the
-# vocabulary table in docs/authoring-learning-objectives.md.
+from .verbs import LITERAL_VERB, infer_verb, normalize_verb
+
+# Vocabulary verb tokens used to spot a *second* verb when detecting compound criteria.
+# Deliberately curated (not the full inference token map) to exclude noun-like tokens such
+# as "list" / "read" / "add" that would false-positive on objects ("returns a list").
+# The authoritative verb→class mapping lives in ``course/verbs.py``; this set only feeds the
+# structural compound/catalog heuristics.
 CONTROLLED_VERBS: frozenset[str] = frozenset(
     {
         "states", "state", "defines", "define",
         "writes", "write", "implements", "implement",
+        "modifies", "modify", "extends", "refactors", "refactor",
         "predicts", "predict", "traces", "trace",
+        "identifies", "identify", "locates", "locate",
+        "interprets", "interpret",
         "distinguishes", "distinguish", "chooses", "choose",
         "explains", "explain", "justifies", "justify",
         "debugs", "debug", "corrects", "correct",
@@ -163,37 +178,59 @@ def _is_paraphrase(text: str, objective_label: str, verb: str) -> bool:
     return crit <= obj
 
 
-def lint_criterion(label: str, objective_label: str | None = None) -> list[dict[str, str]]:
-    """Return advisory warnings for a single criterion label (empty list = clean)."""
+def lint_criterion(
+    label: str, objective_label: str | None = None, verb: str | None = None
+) -> list[dict[str, str]]:
+    """Return advisory warnings for a single criterion label (empty list = clean).
+
+    ``verb`` is the structured verb class chosen at authoring time; when omitted it is
+    treated as the ``literal`` fallback (so a pre-verb candidate still lints sensibly).
+    """
     text = (label or "").strip()
     if not text:
         return [{"code": "empty", "message": "Criterion label is empty."}]
 
     warnings: list[dict[str, str]] = []
-    verb = _leading_verb(text)
+    lead = _leading_verb(text)
+    verb = normalize_verb(verb)
 
-    if verb in INTERNAL_STATE_VERBS:
+    if lead in INTERNAL_STATE_VERBS:
         warnings.append(
             {
                 "code": "internal_state_verb",
                 "message": (
-                    f'Leads with the internal-state verb "{verb}", which a transcript '
-                    "cannot directly show. Use an observable verb (predicts, writes, "
-                    "explains, distinguishes, debugs, states)."
+                    f'Leads with the internal-state verb "{lead}", which a transcript '
+                    "cannot directly show. Rephrase around an observable behavior and set a "
+                    "verb class that matches it (states, writes, predicts, identifies, "
+                    "interprets, distinguishes, explains, debugs)."
                 ),
             }
         )
-    elif verb not in CONTROLLED_VERBS:
-        warnings.append(
-            {
-                "code": "unrecognized_verb",
-                "message": (
-                    f'Does not lead with a controlled vocabulary verb (found "{verb}"). '
-                    "Consider states/defines, writes/implements, predicts/traces, "
-                    "distinguishes/chooses, explains/justifies, or debugs/corrects."
-                ),
-            }
-        )
+    elif verb == LITERAL_VERB:
+        # The verb field is the literal fallback. Two smells worth surfacing:
+        inferred = infer_verb(text)
+        if inferred != LITERAL_VERB:
+            warnings.append(
+                {
+                    "code": "verb_label_mismatch",
+                    "message": (
+                        f'Verb is set to "literal" but the label reads like a '
+                        f'"{inferred}" criterion. Pick that verb class so the right '
+                        "evidence standard applies, or reword the label if literal is intended."
+                    ),
+                }
+            )
+        elif not _has_concrete(text):
+            warnings.append(
+                {
+                    "code": "literal_no_bar",
+                    "message": (
+                        'Verb is "literal", so the label itself must carry the bar, but it '
+                        "names no concrete, checkable behavior. Add a concrete condition or "
+                        "choose a vocabulary verb."
+                    ),
+                }
+            )
 
     if _is_compound(text):
         warnings.append(
@@ -218,7 +255,7 @@ def lint_criterion(label: str, objective_label: str | None = None) -> list[dict[
             }
         )
 
-    if objective_label and _is_paraphrase(text, objective_label, verb):
+    if objective_label and _is_paraphrase(text, objective_label, lead):
         warnings.append(
             {
                 "code": "paraphrase",
@@ -265,7 +302,9 @@ def lint_criteria(
     for crit in criteria or []:
         if isinstance(crit, dict):
             label = crit.get("label")
+            verb = crit.get("verb")
         else:
             label = getattr(crit, "label", None)
-        out.append(lint_criterion(label or "", objective_label))
+            verb = getattr(crit, "verb", None)
+        out.append(lint_criterion(label or "", objective_label, verb))
     return out

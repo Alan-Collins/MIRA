@@ -13,6 +13,7 @@ export type PickableCriterion = {
   criterion_uid: string;
   label: string;
   position: number;
+  verb?: string;
 };
 
 export type PickableObjective = {

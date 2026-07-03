@@ -7,6 +7,7 @@ import { formatDateTime, isoToLocalInput, localInputToIso } from '../lib/datetim
 import { navigate } from '../lib/navigate';
 import { NotebookParseError, ipynbToMarkdown } from '../lib/notebook';
 import { slugify } from '../lib/slugify';
+import { VERB_OPTIONS, inferVerb, normalizeVerb, type Verb } from '../lib/verbs';
 
 type CourseRun = {
   id: number;
@@ -130,7 +131,7 @@ type SeedOrigin = {
   reason: string | null;
 };
 
-type CriterionPayload = { label: string; seed_origin?: SeedOrigin | null };
+type CriterionPayload = { label: string; verb?: Verb; seed_origin?: SeedOrigin | null };
 
 type CriterionWarning = { code: string; message: string };
 
@@ -171,6 +172,7 @@ type MasteryCriterion = {
   objective_id: number;
   position: number;
   label: string;
+  verb: Verb;
   visible_to_persona: boolean;
   created_at: string;
   updated_at: string;
@@ -565,11 +567,23 @@ function CriterionEditor({
   onChange: (next: CriterionPayload[]) => void;
 }) {
   function setLabel(index: number, label: string) {
-    onChange(criteria.map((c, i) => (i === index ? { ...c, label } : c)));
+    onChange(
+      criteria.map((c, i) => {
+        if (i !== index) return c;
+        // Pre-fill the verb from the label by inference, but only while the author has
+        // not overridden it — i.e. the current verb still matches the old label's guess.
+        const current = normalizeVerb(c.verb);
+        const auto = current === inferVerb(c.label);
+        return { ...c, label, verb: auto ? inferVerb(label) : current };
+      }),
+    );
+  }
+  function setVerb(index: number, verb: Verb) {
+    onChange(criteria.map((c, i) => (i === index ? { ...c, verb } : c)));
   }
   function addRow() {
     if (criteria.length >= 10) return;
-    onChange([...criteria, { label: '' }]);
+    onChange([...criteria, { label: '', verb: 'literal' }]);
   }
   function removeRow(index: number) {
     onChange(criteria.filter((_, i) => i !== index));
@@ -591,6 +605,14 @@ function CriterionEditor({
           <label>
             Criterion
             <input value={c.label} onChange={(e) => setLabel(index, e.target.value)} />
+          </label>
+          <label className="criterion-editor__verb">
+            Verb
+            <select value={normalizeVerb(c.verb)} onChange={(e) => setVerb(index, e.target.value as Verb)}>
+              {VERB_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
           </label>
           <div className="criterion-editor__row-actions">
             <button type="button" className="btn-secondary btn-sm" aria-label="Move criterion up" disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
@@ -1082,7 +1104,7 @@ export function CourseConfigView() {
         if (rows.length === 0) {
           setEditingCriteria([{ label: '' }]);
         } else {
-          setEditingCriteria(rows.map((r) => ({ label: r.label })));
+          setEditingCriteria(rows.map((r) => ({ label: r.label, verb: normalizeVerb(r.verb) })));
         }
         return;
       }
@@ -1321,7 +1343,7 @@ export function CourseConfigView() {
       return;
     }
     const criteria = objectiveCriteria
-      .map((c) => ({ label: c.label.trim() }))
+      .map((c) => ({ label: c.label.trim(), verb: normalizeVerb(c.verb) }))
       .filter((c) => c.label.length > 0);
     if (criteria.length === 0) {
       setError('An objective needs at least one mastery criterion — it is the rubric the objective is graded against.');
@@ -1344,7 +1366,7 @@ export function CourseConfigView() {
   async function saveObjective() {
     if (!selectedSlug || !editingObjective) return;
     const submittedCriteria = editingCriteria
-      .map((c) => ({ label: c.label.trim() }))
+      .map((c) => ({ label: c.label.trim(), verb: normalizeVerb(c.verb) }))
       .filter((c) => c.label.length > 0);
     if (submittedCriteria.length === 0) {
       setError('An objective needs at least one mastery criterion — it is the rubric the objective is graded against.');
@@ -1749,6 +1771,7 @@ export function CourseConfigView() {
     setCandidateCriterionEdit({ candidateId: candidate.id, index, isNew });
     setCandidateCriterionDraft({
       label: criterion.label,
+      verb: normalizeVerb(criterion.verb ?? (criterion.label ? inferVerb(criterion.label) : undefined)),
     });
   }
 
@@ -1830,12 +1853,17 @@ export function CourseConfigView() {
       setError('Criterion label must not be blank.');
       return;
     }
-    const cleaned = { label };
+    const verb = normalizeVerb(candidateCriterionDraft.verb);
     const criteria = candidate.criteria.slice();
     if (candidateCriterionEdit.index >= criteria.length) {
-      criteria.push(cleaned);
+      criteria.push({ label, verb });
     } else {
-      criteria[candidateCriterionEdit.index] = cleaned;
+      // Preserve any seed provenance on the edited criterion; update label + verb.
+      criteria[candidateCriterionEdit.index] = {
+        ...criteria[candidateCriterionEdit.index],
+        label,
+        verb,
+      };
     }
     const updated = await saveCandidatePatch(candidate, { criteria });
     if (updated) cancelCandidateCriterionEdit();
@@ -2152,8 +2180,26 @@ export function CourseConfigView() {
               aria-label={`Criterion ${number} label`}
               value={candidateCriterionDraft.label}
               onChange={(event) =>
-                setCandidateCriterionDraft((draft) => ({ ...draft, label: event.target.value }))}
+                setCandidateCriterionDraft((draft) => {
+                  const label = event.target.value;
+                  // Keep the verb in sync with the label by inference until overridden.
+                  const auto = normalizeVerb(draft.verb) === inferVerb(draft.label);
+                  return { ...draft, label, verb: auto ? inferVerb(label) : normalizeVerb(draft.verb) };
+                })}
             />
+          </label>
+          <label>
+            Criterion {number} verb
+            <select
+              aria-label={`Criterion ${number} verb`}
+              value={normalizeVerb(candidateCriterionDraft.verb)}
+              onChange={(event) =>
+                setCandidateCriterionDraft((draft) => ({ ...draft, verb: event.target.value as Verb }))}
+            >
+              {VERB_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
           </label>
         </div>
         <div className="candidate-inline-actions">

@@ -172,9 +172,14 @@ not tagged to a current criterion is ignored, never holistically scored. See
 ### Supporting catalog tables (the rubric definition, not student data)
 
 - `course_objectives` — id, slug, label, description, module_id, `practice_excluded`, status.
-- `objective_mastery_criteria` — id, objective_id, `position`, `label`,
+- `objective_mastery_criteria` — id, objective_id, `position`, `label`, `verb`,
   `visible_to_persona` (0/1; hidden criteria are the assessor's secret rubric and are
-  withheld from the student-facing view).
+  withheld from the student-facing view). `verb` is a structured enum chosen at authoring
+  time (`states_defines`, `writes_implements`, `predicts_traces`, `identifies_locates`,
+  `interprets`, `distinguishes_chooses`, `explains_justifies`, `debugs_corrects`, or the
+  `literal` fallback); it fixes the evidence floor the grader applies and is passed to every
+  consumer (grader context, drafter, mentor `create_exercise` fit check) rather than being
+  re-derived from the label prose. The single source of truth is `mira.course.verbs`.
 
 ---
 

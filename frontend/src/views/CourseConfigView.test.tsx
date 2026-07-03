@@ -925,7 +925,7 @@ describe('CourseConfigView', () => {
       expect(post).toBeTruthy();
       const body = JSON.parse(String((post![1] as RequestInit).body));
       expect(body.criteria).toEqual([
-        { label: 'Predicts append result' },
+        { label: 'Predicts append result', verb: 'predicts_traces' },
       ]);
     });
   });
@@ -1223,10 +1223,10 @@ describe('CourseConfigView', () => {
 
   it('edits, deletes, and adds candidate criteria', async () => {
     const editedCriteria = [
-      { label: 'predict append mutation' },
+      { label: 'predict append mutation', verb: 'predicts_traces' },
     ];
     const addedCriteria = [
-      { label: 'create list literal' },
+      { label: 'create list literal', verb: 'writes_implements' },
     ];
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));

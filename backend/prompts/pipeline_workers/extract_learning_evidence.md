@@ -67,10 +67,13 @@ sentence). This rubric is the standard you score against; do not invent your own
 
 ### Evidence standard by criterion verb
 
-Criteria are authored to lead with a verb that fixes *what kind of HUMAN USER evidence counts* for
-that criterion (here "the student" means the HUMAN USER, "the AI persona" the AI PERSONA). Read the
-leading verb of each `label` and apply the matching standard below. When the transcript shows the
-topic but not the demonstration the verb demands, cap at `partial` (or `struggling` /
+Each criterion carries a structured **`verb`** field that fixes *what kind of HUMAN USER evidence
+counts* for that criterion (here "the student" means the HUMAN USER, "the AI persona" the AI
+PERSONA). **Apply that verb class's standard from the list below** — do not re-derive the class
+from the label's wording. For `verb: literal`, judge the label's wording literally, by its ordinary
+meaning: `mastered` when the student produces exactly the named behavior, `partial` when they
+engaged with the named behavior but did not fully produce it. When the transcript shows the topic
+but not the demonstration the verb demands, cap at `partial` (or `struggling` /
 `insufficient_evidence` when weaker) — never `mastered`. These standards stack with the attribution
 rules above (AI PERSONA statements are not evidence; hidden tests and code output are not standalone
 proof of mastery).

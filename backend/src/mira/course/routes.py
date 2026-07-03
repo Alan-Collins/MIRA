@@ -10,11 +10,12 @@ from uuid import uuid4
 
 import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
 from ..course.criterion_lint import lint_criteria, lint_objective
+from ..course.verbs import DEFAULT_VERB, normalize_verb
 from ..course.assignment_digest_service import (
     AssignmentDigestAlreadyRunning,
     AssignmentDigestService,
@@ -247,6 +248,14 @@ class AssignmentUpdateRequest(BaseModel):
 
 class CriterionPayload(BaseModel):
     label: Annotated[str, Field(min_length=1, max_length=400)]
+    verb: str = DEFAULT_VERB
+
+    @field_validator("verb", mode="before")
+    @classmethod
+    def _normalize_verb(cls, value: Any) -> str:
+        # Coerce any unrecognised / missing verb to the canonical fallback rather than
+        # rejecting the whole payload.
+        return normalize_verb(value if isinstance(value, str) else None)
 
 
 class ObjectiveRequest(BaseModel):
@@ -1184,6 +1193,7 @@ async def create_objective(
             objective.id,
             position=position,
             label=item["label"],
+            verb=item.get("verb", DEFAULT_VERB),
         )
     return _dump(objective)
 
@@ -1269,9 +1279,16 @@ async def _reconcile_criteria(
     existing_set = set(existing_by_label.keys())
 
     if existing_set == payload_set and len(payload_labels) == len(payload_set):
-        # Same labels in possibly different order — reorder without delete-and-recreate.
+        # Same labels in possibly different order — reorder without delete-and-recreate
+        # (preserves criterion_uids that evidence rows reference). A verb-only edit on an
+        # otherwise-unchanged label lands here, so update any verb that changed.
         ordered_ids = [existing_by_label[label].id for label in payload_labels]
         await repo.reorder_criteria(objective_id, ordered_ids)
+        for item in payload:
+            current = existing_by_label[item["label"]]
+            new_verb = normalize_verb(item.get("verb"))
+            if new_verb != current.verb:
+                await repo.update_criterion(current.id, verb=new_verb)
         return
 
     for criterion in existing:
@@ -1281,6 +1298,7 @@ async def _reconcile_criteria(
             objective_id,
             position=position,
             label=item["label"],
+            verb=item.get("verb", DEFAULT_VERB),
         )
 
 
@@ -1425,10 +1443,12 @@ async def approve_objective_candidate(
         label = criterion.get("label") if isinstance(criterion, dict) else None
         if not label:
             continue
+        verb = criterion.get("verb") if isinstance(criterion, dict) else None
         await repo.create_criterion(
             objective.id,
             position=position,
             label=label,
+            verb=verb or DEFAULT_VERB,
         )
     updated = await repo.update_objective_candidate(
         candidate.id,

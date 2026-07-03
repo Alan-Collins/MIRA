@@ -1013,6 +1013,7 @@ _POPUP_CRITERION = MasteryCriterion(
     objective_id=_POPUP_OBJECTIVE.id,
     position=0,
     label="Identifies the base case before the recursive call",
+    verb="identifies_locates",
     visible_to_persona=True,
     created_at="t",
     updated_at="t",

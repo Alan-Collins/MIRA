@@ -842,6 +842,10 @@
   gap: 4px;
 }
 
+.criterion-editor__verb select {
+  width: 100%;
+}
+
 .indexing-status {
   font-size: 11px;
   color: var(--text-muted);
