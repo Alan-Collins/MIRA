@@ -26,10 +26,15 @@ persona prompts, exercise designs, input fields, and manager-facing docs.
   verbs are sound; the gap is type coverage — **`predicts/traces` has no purpose-built home**.
   Proposed a new "Predict the output" gated type (reuses broken_code's lock-until-gate mechanic);
   lesser gap for `distinguishes/chooses`.
-- 📋 Next: continue running tests across kinds/verbs; then decide the change set — likely
-  (1) teach draft_exercise.md the verb→floor contract, (2) pair_coding integrity runner,
-  (3) first-class course-level/language inputs, (4) evaluate the new prediction exercise type,
-  (5) manager-facing authoring/generation docs.
+- ✅ Prompt hardening shipped across all three kinds (commits on `dev`): verb→evidence contract +
+  complexity calibration; chat-ordered prediction + persona digest; broken_code function-starter /
+  student-code hidden tests / no intent-leak; student_persona "the student = the human TA" fix.
+  Validated via reruns (pair ×2, broken_code, TA office hours).
+- ✅ Hand-off specs for a fresh session written to `.scratch/test_exercises/notes/`:
+  `spec_integrity_runner.md`, `spec_level_language_inputs.md`, `spec_predict_output_exercise.md`.
+- ✅ First draft of manager docs at `docs/authoring-exercises.md` (uncommitted — awaiting user review).
+- 📋 Next (fresh sessions): (1) integrity runner, (2) level/language inputs, (3) predict_output
+  exercise type — each per its spec. Then finalize the manager doc after review.
 
 ## ✅ D2 — manager must-cover seed LOs/MCs (2026-06-30)
 
