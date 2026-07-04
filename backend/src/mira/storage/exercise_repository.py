@@ -52,6 +52,10 @@ class Exercise:
     completion_criterion_uids_json: str = "[]"
     completion_criteria: str | None = None
     hidden_tests: str | None = None
+    # predict_run kind only: JSON list of ordered prediction items, each
+    # {item_uid, language, code, question}. The runner is the answer key — no
+    # expected output is stored. "[]" for every other kind.
+    prediction_items_json: str = "[]"
     before_script: str | None = None
     run_mem_limit_mb: int | None = None
     run_timeout_s: int | None = None
@@ -81,7 +85,8 @@ _SELECT_COLS = (
     " mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
     " created_by_user_id, target_user_id, before_script,"
     " run_mem_limit_mb, run_timeout_s, is_test_draft, test_draft_source_id,"
-    " objective_criteria_uids_json, completion_criterion_uids_json"
+    " objective_criteria_uids_json, completion_criterion_uids_json,"
+    " prediction_items_json"
 )
 
 
@@ -126,6 +131,9 @@ def _row_to_exercise(row: tuple) -> Exercise:
         completion_criterion_uids_json=(
             row[34] if len(row) > 34 and row[34] is not None else "[]"
         ),
+        prediction_items_json=(
+            row[35] if len(row) > 35 and row[35] is not None else "[]"
+        ),
     )
 
 
@@ -161,6 +169,7 @@ class ExerciseRepository:
         completion_criterion_uids_json: str = "[]",
         completion_criteria: str | None = None,
         hidden_tests: str | None = None,
+        prediction_items_json: str = "[]",
         before_script: str | None = None,
         run_mem_limit_mb: int | None = None,
         run_timeout_s: int | None = None,
@@ -174,16 +183,16 @@ class ExerciseRepository:
             "  manager_prompt, topics, ta_topics_json, status, available_from, available_until,"
             "  archived_at, objective_ids_json,"
             "  objective_criteria_uids_json, completion_criterion_uids_json,"
-            "  completion_criteria, hidden_tests, created_at, updated_at,"
+            "  completion_criteria, hidden_tests, prediction_items_json, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
             "  before_script, run_mem_limit_mb, run_timeout_s, is_test_draft, test_draft_source_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 exercise_uid, slug, course_run_id, module_id, kind, title, description,
                 manager_prompt, topics, ta_topics_json, status, available_from, available_until,
                 archived_at, objective_ids_json,
                 objective_criteria_uids_json, completion_criterion_uids_json,
-                completion_criteria, hidden_tests, now, now, mode,
+                completion_criteria, hidden_tests, prediction_items_json, now, now, mode,
                 focus, starter_code, starter_code_language, int(allow_student_reset),
                 persona_names, before_script, run_mem_limit_mb, run_timeout_s,
                 int(is_test_draft), test_draft_source_id,
@@ -310,7 +319,7 @@ class ExerciseRepository:
             "objective_ids_json",
             "objective_criteria_uids_json",
             "completion_criterion_uids_json",
-            "completion_criteria", "hidden_tests", "before_script",
+            "completion_criteria", "hidden_tests", "prediction_items_json", "before_script",
             "run_mem_limit_mb", "run_timeout_s",
             "is_test_draft", "test_draft_source_id",
         }

@@ -523,3 +523,35 @@ async def test_exercise_visibility_preview_returns_hidden_reasons(repo: Exercise
     assert by_id[before.id].reason == "before_available_from"
     assert by_id[archived.id].visible is False
     assert by_id[archived.id].reason == "archived"
+
+
+# ---------------------------------------------------------------------------
+# predict_run prediction items
+# ---------------------------------------------------------------------------
+
+async def test_prediction_items_round_trip(repo: ExerciseRepository):
+    items = [
+        {"item_uid": "a1", "language": "python", "code": "print(1 + 1)", "question": "What prints?"},
+        {"item_uid": "b2", "language": "bash", "code": "echo hi", "question": ""},
+    ]
+    ex = await repo.create(
+        kind="predict_run",
+        title="Trace it",
+        prediction_items_json=json.dumps(items),
+    )
+    fetched = await repo.get(ex.id)
+    assert fetched is not None
+    assert json.loads(fetched.prediction_items_json) == items
+
+
+async def test_prediction_items_default_empty(repo: ExerciseRepository):
+    ex = await repo.create(kind="ta_office_hours", title="No items")
+    assert ex.prediction_items_json == "[]"
+
+
+async def test_update_prediction_items(repo: ExerciseRepository):
+    ex = await repo.create(kind="predict_run", title="Trace it")
+    updated = await repo.update(
+        ex.id, prediction_items_json=json.dumps([{"item_uid": "x", "language": "python", "code": "pass", "question": ""}])
+    )
+    assert json.loads(updated.prediction_items_json)[0]["item_uid"] == "x"

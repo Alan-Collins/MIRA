@@ -77,6 +77,10 @@ CREATE TABLE IF NOT EXISTS exercises (
     completion_criterion_uids_json TEXT NOT NULL DEFAULT '[]',
     completion_criteria TEXT,
     hidden_tests   TEXT,
+    -- predict_run kind only: an ordered list of prediction items the student
+    -- works through, each {item_uid, language, code, question}. The runner is the
+    -- answer key — no expected output is stored. Empty for every other kind.
+    prediction_items_json TEXT NOT NULL DEFAULT '[]',
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL,
     mode           TEXT,
