@@ -23,6 +23,7 @@ from ..execution.types import is_setup_failure, strip_setup_marker
 from ..tasks import spawn
 from ..course.objective_extraction_service import ObjectiveExtractionService
 from ..llm.anthropic_client import AnthropicClient
+from ..predict_run import prediction_item_uid, run_output_item_uid
 from ..learning.mentor_tools import truncate_summary_body
 from ..learning.state_service import LearningStateService
 from .handlers import DispatchContext
@@ -79,23 +80,12 @@ from ..ws.protocol import (
 
 _DRIVER_CODE_RE = re.compile(r'```(\w+)\n(.*?)```', re.DOTALL)
 
-# predict_run transcript markers. The student's pre-reveal commitment for item N
-# rides in a `[PREDICTION item-N] …` user message; the runner's reveal for item N
-# rides in a `[RUN OUTPUT item-N]` user message. Both are the deterministic,
-# refresh-safe source of truth for which items have been predicted/run (like the
-# broken-code EDITOR_UNLOCKED breadcrumb), and both are visible to the grader.
-_PREDICTION_MARKER_RE = re.compile(r"^\[PREDICTION item-([^\]]+)\]")
-_RUN_OUTPUT_MARKER_RE = re.compile(r"^\[RUN OUTPUT item-([^\]]+)\]")
-
-
-def _prediction_item_uid(content: str) -> str | None:
-    m = _PREDICTION_MARKER_RE.match(content or "")
-    return m.group(1) if m else None
-
-
-def _run_output_item_uid(content: str) -> str | None:
-    m = _RUN_OUTPUT_MARKER_RE.match(content or "")
-    return m.group(1) if m else None
+# predict_run transcript markers (like the broken-code EDITOR_UNLOCKED breadcrumb):
+# the deterministic, refresh-safe source of truth for which items have been
+# predicted/run, defined once in `mira.predict_run` so the summarizer reuses the
+# exact same matcher when it scores predict-run completion.
+_prediction_item_uid = prediction_item_uid
+_run_output_item_uid = run_output_item_uid
 
 
 def _predict_run_items(exercise: Exercise | None) -> list[dict]:

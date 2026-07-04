@@ -580,6 +580,142 @@ async def test_pair_coding_outcome_capped_to_in_progress_when_hidden_tests_fail(
     assert events[0].source_json["exercise_outcome"]["status"] == "in_progress"
 
 
+_PR_ITEMS = [
+    {"item_uid": "i1", "language": "python", "code": "print(2 + 2)", "question": "What prints?"},
+    {"item_uid": "i2", "language": "python", "code": "print([1, 2][3])", "question": ""},
+]
+
+
+async def _seed_predict_run_exercise(conn):
+    """A predict_run exercise (two items) on a criteria-bearing objective."""
+    course_repo = CourseRepository(conn)
+    run = await course_repo.create_run(
+        run_uid="run_pr", template_id=None, slug="pr-course", title="PR Course"
+    )
+    module = await course_repo.create_module(
+        module_uid="mod_pr", course_run_id=run.id, slug="pr", title="Predict Run"
+    )
+    objective = await course_repo.create_objective(
+        objective_uid="obj_pr",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug="recursion-base-case",
+        label="Recursion base cases",
+        status="approved",
+    )
+    crit = await course_repo.create_criterion(
+        objective.id, position=0, label="Predicts the output"
+    )
+    exercise = await ExerciseRepository(conn).create(
+        kind="predict_run",
+        title="Predict then run",
+        course_run_id=run.id,
+        module_id=module.id,
+        objective_ids_json='["recursion-base-case"]',
+        prediction_items_json=json.dumps(_PR_ITEMS),
+    )
+    await conn.execute(
+        "UPDATE sessions SET kind = 'predict_run', exercise_id = ? WHERE conv_id = 'conv-1'",
+        (exercise.id,),
+    )
+    await conn.commit()
+    return objective, crit, exercise.id
+
+
+def _pr_run_messages(*ran_uids: str) -> list[Message]:
+    msgs = [Message(role="assistant", content="Ready to predict?", ts="t0")]
+    for i, uid in enumerate(ran_uids):
+        msgs.append(Message(role="user", content=f"[PREDICTION item-{uid}] my guess", ts=f"tp{i}"))
+        msgs.append(Message(role="user", content=f"[RUN OUTPUT item-{uid}]\nactual output", ts=f"tr{i}"))
+    return msgs
+
+
+_PR_RESPONSE_IN_PROGRESS = json.dumps(
+    {
+        "exercise_outcome": {"status": "in_progress", "rationale": "llm verdict"},
+        "objective_evidence": [
+            {
+                "objective_slug": "recursion-base-case",
+                "status": "partial",
+                "evidence_kind": "student_statement",
+                "evidence_excerpt": "excerpt",
+                "interpretation": "interp",
+                "confidence": "medium",
+            }
+        ],
+        "freeform_observations": [],
+        "anchors": [],
+        "open_threads": [],
+    }
+)
+
+
+async def test_predict_run_all_items_run_completes_over_llm_in_progress(
+    make_summarizer, conn
+) -> None:
+    """Every prediction item has a `[RUN OUTPUT item-N]` reveal ⇒ completed,
+    deterministically, even though the LLM said in_progress."""
+    await _seed_predict_run_exercise(conn)
+    summarizer, _ = make_summarizer([_PR_RESPONSE_IN_PROGRESS], full=True)
+
+    await summarizer.run_pipeline(
+        "conv-1", "alice", "predict_run", _pr_run_messages("i1", "i2")
+    )
+
+    assert await _stored_outcome(conn) == "completed"
+
+
+async def test_predict_run_one_item_unrun_stays_in_progress(
+    make_summarizer, conn
+) -> None:
+    """A missing `[RUN OUTPUT]` for any item caps the outcome at in_progress,
+    even when the LLM claimed completed."""
+    await _seed_predict_run_exercise(conn)
+    response = _PR_RESPONSE_IN_PROGRESS.replace('"in_progress"', '"completed"')
+    summarizer, _ = make_summarizer([response], full=True)
+
+    # Only i1 was run; i2 has no reveal.
+    await summarizer.run_pipeline("conv-1", "alice", "predict_run", _pr_run_messages("i1"))
+
+    assert await _stored_outcome(conn) == "in_progress"
+
+
+async def test_predict_run_linked_completion_criteria_take_precedence(
+    make_summarizer, conn
+) -> None:
+    """When completion criteria are linked, the session-06 criterion rule wins:
+    all items run (would be `completed`) but an unmet criterion forces in_progress."""
+    _objective, crit, _exercise_id = await _seed_predict_run_exercise(conn)
+    await _link_completion_criteria(conn, [crit.criterion_uid])
+    # Criterion only observed as `struggling` (rank 1 < partial) — not met.
+    response = json.dumps(
+        {
+            "exercise_outcome": {"status": "completed", "rationale": "llm"},
+            "objective_evidence": [
+                {
+                    "objective_slug": "recursion-base-case",
+                    "criterion_uid": crit.criterion_uid,
+                    "status": "struggling",
+                    "evidence_kind": "student_statement",
+                    "evidence_excerpt": "excerpt",
+                    "interpretation": "interp",
+                    "confidence": "high",
+                }
+            ],
+            "freeform_observations": [],
+            "anchors": [],
+            "open_threads": [],
+        }
+    )
+    summarizer, _ = make_summarizer([response], full=True)
+
+    await summarizer.run_pipeline(
+        "conv-1", "alice", "predict_run", _pr_run_messages("i1", "i2")
+    )
+
+    assert await _stored_outcome(conn) == "in_progress"
+
+
 async def test_pair_coding_outcome_completed_when_hidden_tests_pass(
     make_summarizer, conn
 ) -> None:

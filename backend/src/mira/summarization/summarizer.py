@@ -16,6 +16,7 @@ from mira.learning.state_service import _status_rank
 from mira.learning.testout_rubric import build_testout_rubric
 from mira.llm.anthropic_client import AnthropicClient
 from mira.personas.prompt_loader import PromptLoader
+from mira.predict_run import run_output_item_uid
 from mira.storage.base import Message
 from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository, HiddenTestRun
@@ -564,6 +565,7 @@ class Summarizer:
             self._validate_objective_slugs(extracted, input_json)
             self._normalize_ta_topic_completion(extracted, input_json)
             self._normalize_exercise_outcome_by_kind(extracted, input_json)
+            self._normalize_predict_run_completion(extracted, input_json, messages)
         except ValidationError as exc:
             await self._write_learning_evidence_audit(
                 status="failed",
@@ -1513,6 +1515,55 @@ class Summarizer:
                 rationale=(
                     "Hidden tests have not passed, so the exercise task is not yet "
                     "complete (mastery of objectives is tracked separately)."
+                ),
+            )
+
+    @staticmethod
+    def _normalize_predict_run_completion(
+        extracted: ExtractedLearningEvidence,
+        input_json: dict,
+        messages: list[Message],
+    ) -> None:
+        """Deterministic completion for a predict_run session.
+
+        The exercise is ``completed`` iff **every** configured prediction item was
+        actually run — each has a matching ``[RUN OUTPUT item-<uid>]`` reveal in the
+        transcript (the same deterministic breadcrumb the live session uses). Any
+        item without a reveal caps the outcome at ``in_progress``, regardless of the
+        LLM's narrative verdict.
+
+        Applied *before* ``_apply_criterion_linked_completion``: when the exercise
+        links completion criteria, that later override stays authoritative (matching
+        session-06 ordering, so the criterion-linked rule wins). No-ops for any other
+        session kind or when the exercise configures no prediction items.
+        """
+        if input_json.get("session_kind") != "predict_run":
+            return
+        exercise = input_json.get("exercise") or {}
+        item_uids = {
+            str(item.get("item_uid", ""))
+            for item in exercise.get("prediction_items") or []
+            if isinstance(item, dict)
+        }
+        item_uids.discard("")
+        if not item_uids:
+            return
+        ran_uids = {
+            run_output_item_uid(msg.content) for msg in messages if msg.role == "user"
+        }
+        ran_uids.discard(None)
+        unrun = item_uids - ran_uids
+        if not unrun:
+            extracted.exercise_outcome = ExtractedExerciseOutcome(
+                status="completed",
+                rationale="Every prediction item was predicted and run.",
+            )
+        else:
+            extracted.exercise_outcome = ExtractedExerciseOutcome(
+                status="in_progress",
+                rationale=(
+                    f"{len(unrun)} of {len(item_uids)} prediction items have not yet "
+                    "been run (mastery of objectives is tracked separately)."
                 ),
             )
 
