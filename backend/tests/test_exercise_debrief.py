@@ -923,6 +923,145 @@ def test_student_list_includes_debrief_summary(client: TestClient):
     assert item["debrief"]["latest_event_id"] > 0
 
 
+def _seed_misconception_event(
+    client: TestClient,
+    *,
+    exercise_id: int,
+    refs: dict,
+    user_id: str = "regular",
+    conv_id: str = "office_hours-misc-1",
+) -> None:
+    """Seed a single misconception event on a TA topic (no completion signal)."""
+    loop = asyncio.get_event_loop()
+    conv_repo = client.app.state.conv_repo
+    evidence_repo = client.app.state.evidence_repo
+    user_repo = client.app.state.user_repo
+    actor_uid = loop.run_until_complete(user_repo.get_by_username(user_id)).id
+    loop.run_until_complete(conv_repo.ensure_session(conv_id, kind="student", user_id=actor_uid))
+    loop.run_until_complete(conv_repo.set_session_exercise(conv_id, exercise_id))
+    loop.run_until_complete(conv_repo.set_session_topic(conv_id, "t1"))
+    loop.run_until_complete(
+        evidence_repo.append_event(
+            event_uid=f"{conv_id}-m1",
+            user_id=actor_uid,
+            course_run_id=refs["course"]["id"],
+            objective_id=refs["objective"]["id"],
+            exercise_id=exercise_id,
+            conv_id=conv_id,
+            session_id="s1",
+            status="misconception",
+            evidence_kind="student_statement",
+            evidence_excerpt="thinks append and extend are the same",
+            interpretation="mixed up append and extend",
+            confidence="medium",
+            source_json={"objective_slug": "lists-objective", "session_kind": "student"},
+        )
+    )
+
+
+def test_student_list_misconception_raises_review_badge(client: TestClient):
+    """Note 31: a misconception on a topic raises needs_review AND the badge."""
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    ex_id = _make_ta_exercise(client, mgr, refs)
+    user = _user_token(client)
+    _seed_misconception_event(client, exercise_id=ex_id, refs=refs)
+
+    resp = client.get(
+        "/exercises/student-list?kind=ta_office_hours",
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    item = next(i for i in resp.json()["active"] if i["exercise"]["id"] == ex_id)
+    assert item["debrief"]["needs_review"] is True
+    assert item["debrief"]["show_review_badge"] is True
+    assert item["debrief"]["flagged_count"] == 1
+
+
+def test_student_list_show_review_badge_true_when_flagged(client: TestClient):
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    ex_id = _make_ta_exercise(client, mgr, refs)
+    user = _user_token(client)
+    _seed_debrief_events(client, exercise_id=ex_id, refs=refs)
+
+    resp = client.get(
+        "/exercises/student-list?kind=ta_office_hours",
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    item = next(i for i in resp.json()["active"] if i["exercise"]["id"] == ex_id)
+    assert item["debrief"]["show_review_badge"] is True
+
+
+def test_review_flag_clear_hides_badge_until_new_evidence(client: TestClient):
+    """Note 21/23: dismissing clears the badge server-side; new evidence re-raises."""
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    ex_id = _make_ta_exercise(client, mgr, refs)
+    user = _user_token(client)
+    _seed_debrief_events(client, exercise_id=ex_id, refs=refs)
+
+    def badge_shown() -> bool:
+        resp = client.get(
+            "/exercises/student-list?kind=ta_office_hours",
+            headers={"Authorization": f"Bearer {user}"},
+        )
+        item = next(i for i in resp.json()["active"] if i["exercise"]["id"] == ex_id)
+        return item["debrief"]["show_review_badge"]
+
+    assert badge_shown() is True
+
+    clear = client.post(
+        f"/exercises/{ex_id}/review-flag/clear",
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert clear.status_code == 204
+    # needs_review is still true, but the badge is cleared (no newer evidence).
+    resp = client.get(
+        "/exercises/student-list?kind=ta_office_hours",
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    item = next(i for i in resp.json()["active"] if i["exercise"]["id"] == ex_id)
+    assert item["debrief"]["needs_review"] is True
+    assert item["debrief"]["show_review_badge"] is False
+
+    # New evidence (larger event id) re-raises the badge.
+    _seed_debrief_events(
+        client, exercise_id=ex_id, refs=refs, conv_id="office_hours-deb-2"
+    )
+    assert badge_shown() is True
+
+
+def test_share_with_mentor_clears_review_badge(client: TestClient):
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    ex_id = _make_ta_exercise(client, mgr, refs)
+    user = _user_token(client)
+    _seed_debrief_events(client, exercise_id=ex_id, refs=refs)
+
+    share = client.post(
+        f"/exercises/{ex_id}/share-with-mentor",
+        json={"topic_uid": "t1"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert share.status_code == 204
+
+    resp = client.get(
+        "/exercises/student-list?kind=ta_office_hours",
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    item = next(i for i in resp.json()["active"] if i["exercise"]["id"] == ex_id)
+    assert item["debrief"]["show_review_badge"] is False
+
+
+def test_review_flag_clear_404_for_unknown_exercise(client: TestClient):
+    user = _user_token(client)
+    resp = client.post(
+        "/exercises/9999/review-flag/clear",
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 404
+
+
 def test_student_list_debrief_null_without_events(client: TestClient):
     mgr = _manager_token(client)
     refs = _create_course_with_objective(client, mgr)

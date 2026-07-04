@@ -29,12 +29,13 @@ class UserExerciseState:
     pinned: bool
     display_title: str | None
     manual_status: str | None
+    review_flag_cleared_event_id: int
     updated_at: str
 
 
 _SELECT_COLS = (
     "user_id, exercise_id, topic_uid, status, archived_at, pinned,"
-    " display_title, manual_status, updated_at"
+    " display_title, manual_status, review_flag_cleared_event_id, updated_at"
 )
 
 _UNSET: Final = object()
@@ -50,7 +51,8 @@ def _row_to_state(row: tuple) -> UserExerciseState:
         pinned=bool(row[5]),
         display_title=row[6],
         manual_status=row[7],
-        updated_at=row[8],
+        review_flag_cleared_event_id=row[8],
+        updated_at=row[9],
     )
 
 
@@ -136,6 +138,28 @@ class UserExerciseStateRepository:
             "   pinned = excluded.pinned,"
             "   updated_at = excluded.updated_at",
             (user_id, exercise_id, int(pinned), now),
+        )
+        await self._conn.commit()
+
+    async def clear_review_flag(
+        self, user_id: str, exercise_id: int, *, event_id: int
+    ) -> None:
+        """Record that the student has cleared the "Review suggested" flag through
+        ``event_id`` for this exercise (parent row). Monotonic: never lowers a
+        previously-recorded watermark, so a later smaller id cannot un-clear a
+        flag the student already dismissed at a higher id.
+        """
+        now = _now_iso()
+        await self._conn.execute(
+            "INSERT INTO user_exercise_state"
+            " (user_id, exercise_id, topic_uid, status, archived_at, pinned,"
+            "  display_title, manual_status, review_flag_cleared_event_id, updated_at)"
+            " VALUES (?, ?, '', 'not_started', NULL, 0, NULL, NULL, ?, ?)"
+            " ON CONFLICT(user_id, exercise_id, topic_uid) DO UPDATE SET"
+            "   review_flag_cleared_event_id ="
+            "     MAX(user_exercise_state.review_flag_cleared_event_id, excluded.review_flag_cleared_event_id),"
+            "   updated_at = excluded.updated_at",
+            (user_id, exercise_id, event_id, now),
         )
         await self._conn.commit()
 

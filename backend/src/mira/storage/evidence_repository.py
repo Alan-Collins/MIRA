@@ -285,6 +285,47 @@ class EvidenceRepository:
             rows = await cur.fetchall()
         return [_row_to_event(row) for row in rows]
 
+    async def max_event_id(
+        self, *, user_id: str, exercise_id: int
+    ) -> int | None:
+        """Highest evidence event id recorded for this user × exercise, or None.
+
+        Used to snapshot the current review watermark when the student clears the
+        "Review suggested" flag.
+        """
+        async with self._conn.execute(
+            "SELECT MAX(id) FROM learning_evidence_events"
+            " WHERE user_id = ? AND exercise_id = ?",
+            (user_id, exercise_id),
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row is not None else None
+
+    async def list_popup_assisted_parent_conv_ids(
+        self, *, user_id: str, exercise_id: int
+    ) -> set[str]:
+        """Parent conversation ids (topic sessions) for which mentor-popup evidence
+        exists for this user × exercise.
+
+        A popup evidence event carries ``assistance_context = 'mentor_popup'`` and
+        lives on the child popup conversation; its parent (the topic session) is
+        resolved via ``sessions.parent_conv_id``. The exercise is matched on the
+        *parent* session, since popup child sessions do not carry an exercise id.
+        One batched query for the whole exercise (debrief hot path).
+        """
+        async with self._conn.execute(
+            "SELECT DISTINCT p.conv_id"
+            " FROM learning_evidence_events e"
+            " JOIN sessions s ON s.conv_id = e.conv_id"
+            " JOIN sessions p ON p.conv_id = s.parent_conv_id"
+            " WHERE e.user_id = ?"
+            "   AND p.exercise_id = ?"
+            "   AND json_extract(e.source_json, '$.assistance_context') = 'mentor_popup'",
+            (user_id, exercise_id),
+        ) as cur:
+            rows = await cur.fetchall()
+        return {row[0] for row in rows if row[0] is not None}
+
     async def list_recent_events(
         self,
         *,

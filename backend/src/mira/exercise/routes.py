@@ -638,7 +638,10 @@ def _evidence_repo(request: Request):
 
 
 async def _debrief_summary_for(
-    request: Request, exercise: Exercise, user_id: str
+    request: Request,
+    exercise: Exercise,
+    user_id: str,
+    cleared_event_id: int = 0,
 ) -> DebriefSummaryResponse | None:
     if exercise.kind != "ta_office_hours":
         return None
@@ -652,10 +655,34 @@ async def _debrief_summary_for(
     )
     if debrief is None:
         return None
+    # Whole review-flag policy lives here so the client ships no logic: show the
+    # badge only when there is something to review AND newer evidence exists than
+    # the student has already cleared (dismiss / mentor review).
+    show_review_badge = (
+        debrief.needs_review and debrief.latest_event_id > cleared_event_id
+    )
     return DebriefSummaryResponse(
         needs_review=debrief.needs_review,
         flagged_count=sum(len(topic.flagged) for topic in debrief.topics),
         latest_event_id=debrief.latest_event_id,
+        show_review_badge=show_review_badge,
+    )
+
+
+async def _clear_review_flag(request: Request, exercise_id: int, user_id: str) -> None:
+    """Snapshot the current evidence watermark as "seen" for this student × exercise.
+
+    Reused by the explicit dismiss endpoint and by starting a mentor review, so the
+    "Review suggested" badge clears only on those deliberate actions (note 21). A
+    no-op when the student has no evidence yet.
+    """
+    latest = await _evidence_repo(request).max_event_id(
+        user_id=user_id, exercise_id=exercise_id
+    )
+    if latest is None:
+        return
+    await _user_state_repo(request).clear_review_flag(
+        user_id, exercise_id, event_id=latest
     )
 
 
@@ -706,6 +733,9 @@ class DebriefSummaryResponse(BaseModel):
     needs_review: bool
     flagged_count: int
     latest_event_id: int
+    # Server-computed badge decision; the client renders the "Review suggested"
+    # badge purely from this (no localStorage seen-state policy).
+    show_review_badge: bool = False
 
 
 class StudentExerciseListItem(BaseModel):
@@ -816,7 +846,14 @@ async def get_student_list(
                 archived_at=archived_at,
                 manager_archived=manager_archived,
                 student_archived=student_archived,
-                debrief=await _debrief_summary_for(request, ex, user.id),
+                debrief=await _debrief_summary_for(
+                    request,
+                    ex,
+                    user.id,
+                    cleared_event_id=(
+                        parent.review_flag_cleared_event_id if parent is not None else 0
+                    ),
+                ),
                 module_title=meta[0] if meta else None,
                 module_position=meta[1] if meta else None,
             )
@@ -1825,6 +1862,21 @@ async def share_exercise_with_mentor(
         topic_uid=topic_uid,
         conv_id=body.conv_id,
     )
+    # Starting a mentor review is a deliberate "I've seen the flag" action.
+    await _clear_review_flag(request, exercise_id, user.id)
+
+
+@router.post("/{exercise_id}/review-flag/clear", status_code=204)
+async def clear_review_flag(
+    exercise_id: int,
+    request: Request,
+    user: User = Depends(require_auth),
+) -> None:
+    """Dismiss the "Review suggested" flag for this student × exercise by recording
+    the current evidence watermark. Newer evidence (a larger event id) re-raises it.
+    """
+    await _resolve_student_archive_target(request, exercise_id, user.id)
+    await _clear_review_flag(request, exercise_id, user.id)
 
 
 def _issue_report_payload(report) -> dict:

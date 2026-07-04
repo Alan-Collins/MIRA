@@ -74,6 +74,57 @@ async def test_set_status_inserts_parent_row(
     assert state.pinned is False
 
 
+async def test_new_row_defaults_review_flag_cleared_to_zero(
+    state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
+):
+    ex_id = await _make_exercise(exercise_repo)
+    await state_repo.set_status(1, ex_id, status="in_progress")
+    state = await state_repo.get_state(1, ex_id)
+    assert state is not None
+    assert state.review_flag_cleared_event_id == 0
+
+
+async def test_clear_review_flag_records_event_id_on_fresh_row(
+    state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
+):
+    ex_id = await _make_exercise(exercise_repo)
+    await state_repo.clear_review_flag(1, ex_id, event_id=42)
+    state = await state_repo.get_state(1, ex_id)
+    assert state is not None
+    assert state.review_flag_cleared_event_id == 42
+
+
+async def test_clear_review_flag_is_monotonic(
+    state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
+):
+    ex_id = await _make_exercise(exercise_repo)
+    await state_repo.clear_review_flag(1, ex_id, event_id=42)
+    # A later, smaller id must not lower the watermark.
+    await state_repo.clear_review_flag(1, ex_id, event_id=10)
+    state = await state_repo.get_state(1, ex_id)
+    assert state is not None
+    assert state.review_flag_cleared_event_id == 42
+    # A larger id advances it.
+    await state_repo.clear_review_flag(1, ex_id, event_id=50)
+    state = await state_repo.get_state(1, ex_id)
+    assert state is not None
+    assert state.review_flag_cleared_event_id == 50
+
+
+async def test_clear_review_flag_preserves_status_and_pinned(
+    state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
+):
+    ex_id = await _make_exercise(exercise_repo)
+    await state_repo.set_status(1, ex_id, status="finished")
+    await state_repo.set_pinned(1, ex_id, pinned=True)
+    await state_repo.clear_review_flag(1, ex_id, event_id=7)
+    state = await state_repo.get_state(1, ex_id)
+    assert state is not None
+    assert state.status == "finished"
+    assert state.pinned is True
+    assert state.review_flag_cleared_event_id == 7
+
+
 async def test_set_status_updates_existing_row(
     state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
 ):

@@ -574,6 +574,10 @@ CREATE TABLE IF NOT EXISTS user_exercise_state (
     pinned         INTEGER NOT NULL DEFAULT 0,
     display_title  TEXT,
     manual_status  TEXT CHECK (manual_status IS NULL OR manual_status IN ('not_started', 'in_progress', 'finished')),
+    -- Highest learning-evidence event id whose "Review suggested" flag the student
+    -- has cleared (via dismiss or by opening a mentor review) for this exercise.
+    -- The badge shows only when a newer event id exists. Parent row (topic_uid='').
+    review_flag_cleared_event_id INTEGER NOT NULL DEFAULT 0,
     updated_at     TEXT    NOT NULL,
     PRIMARY KEY (user_id, exercise_id, topic_uid),
     FOREIGN KEY (exercise_id) REFERENCES exercises(id) ON DELETE CASCADE
