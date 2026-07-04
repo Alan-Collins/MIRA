@@ -930,6 +930,22 @@ describe('ExerciseListView — Session debrief', () => {
     expect(screen.getByText(/not analyzed yet/i)).toBeInTheDocument();
   });
 
+  it('renders the "did not independently complete" line when the topic marks it', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem()], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    mockFetch.mockClear();
+    const assistedDebrief = {
+      ...DEBRIEF,
+      topics: [{ ...DEBRIEF.topics[0], not_independently_completed: true }],
+    };
+    mockFetch.mockReturnValueOnce(makeResponse(assistedDebrief));
+    await user.click(screen.getByRole('button', { name: /^review suggested$/i }));
+    await waitFor(() => screen.getByRole('dialog'));
+    expect(screen.getByText(/did not independently complete the exercise objectives/i)).toBeInTheDocument();
+  });
+
   it('opens the debrief from the card menu', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));

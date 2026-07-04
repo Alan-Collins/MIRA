@@ -23,6 +23,7 @@ export type DebriefTopic = {
   covered_components: number;
   total_components: number;
   flagged: DebriefFlaggedItem[];
+  not_independently_completed: boolean;
 };
 
 export type Debrief = {

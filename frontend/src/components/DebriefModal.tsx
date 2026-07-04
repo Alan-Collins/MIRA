@@ -33,6 +33,11 @@ export function DebriefModal({ debrief, message, onClose, onDiscuss, onClear }: 
                 {topic.covered_components} of {topic.total_components} key ideas covered
               </p>
             )}
+            {topic.not_independently_completed && (
+              <p className="debrief-topic__assisted">
+                Did not independently complete the exercise objectives (mentor help was used).
+              </p>
+            )}
             {topic.assessed && topic.flagged.length === 0 && (
               <p className="debrief-topic__clear">Nothing flagged — nice work.</p>
             )}

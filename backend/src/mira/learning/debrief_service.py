@@ -47,6 +47,10 @@ class DebriefTopic(BaseModel):
     covered_components: int = 0
     total_components: int = 0
     flagged: list[DebriefFlaggedItem] = Field(default_factory=list)
+    # True when the topic's completion criteria were not all met AND the student
+    # leaned on the popup mentor during the session — i.e. they did not
+    # independently complete the objectives. Deterministic (no LLM pass).
+    not_independently_completed: bool = False
 
 
 class ExerciseDebrief(BaseModel):
@@ -313,6 +317,13 @@ async def build_exercise_debrief(
     sessions = await conv_repo.list_sessions_for_exercise_user(user_id, exercise.id)
     topic_by_conv: dict[str, str | None] = {s.conv_id: s.topic_uid for s in sessions}
 
+    # Parent (topic-session) conversations during which the student leaned on the
+    # popup mentor. One batched query; drives the "did not independently complete"
+    # marker below.
+    popup_assisted_convs = await evidence_repo.list_popup_assisted_parent_conv_ids(
+        user_id=user_id, exercise_id=exercise.id
+    )
+
     debrief_topics: list[DebriefTopic] = []
     needs_review = False
     for topic_uid, question in topics:
@@ -332,6 +343,15 @@ async def build_exercise_debrief(
             include_materials=include_materials,
         )
         needs_review = needs_review or bool(flagged)
+        covered = sum(
+            1 for event in assessment.values() if event.status == "addressed"
+        )
+        total = len(assessment)
+        # "Did not independently complete": completion criteria exist and were not
+        # all met, and the popup mentor was used during this topic's session.
+        not_independently_completed = (
+            total > 0 and covered < total and conv_id in popup_assisted_convs
+        )
         debrief_topics.append(
             DebriefTopic(
                 topic_uid=topic_uid,
@@ -341,11 +361,10 @@ async def build_exercise_debrief(
                 assessed_at=max(
                     (event.created_at for event in conv_events), default=None
                 ),
-                covered_components=sum(
-                    1 for event in assessment.values() if event.status == "addressed"
-                ),
-                total_components=len(assessment),
+                covered_components=covered,
+                total_components=total,
                 flagged=flagged,
+                not_independently_completed=not_independently_completed,
             )
         )
 

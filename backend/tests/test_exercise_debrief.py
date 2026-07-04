@@ -653,6 +653,163 @@ async def test_debrief_misconception_only_conversation_counts_as_assessed(
 
 
 # ---------------------------------------------------------------------------
+# service: independence marker (mentor popup help + unmet completion)
+# ---------------------------------------------------------------------------
+
+
+async def _seed_popup_evidence(
+    sqlite_repo: SqliteRepository,
+    evidence_repo: EvidenceRepository,
+    *,
+    parent_conv_id: str,
+    objective,
+    run_id: int,
+    popup_conv_id: str = "mentor-popup-1",
+    user_id: int = 1,
+):
+    """A mentor-popup child session of ``parent_conv_id`` with one popup-tagged
+    evidence event (assistance_context=mentor_popup)."""
+    await sqlite_repo.ensure_session(
+        popup_conv_id, kind="mentor", parent_conv_id=parent_conv_id, user_id=user_id
+    )
+    await evidence_repo.append_event(
+        event_uid=f"{popup_conv_id}-ev",
+        user_id=user_id,
+        course_run_id=run_id,
+        objective_id=objective.id,
+        exercise_id=None,  # popup child sessions carry no exercise id
+        conv_id=popup_conv_id,
+        session_id="popup-s1",
+        status="partial",
+        evidence_kind="student_statement",
+        evidence_excerpt="student was walked through it",
+        interpretation="assisted by popup mentor",
+        confidence="medium",
+        source_json={
+            "objective_slug": objective.slug,
+            "session_kind": "mentor",
+            "assistance_context": "mentor_popup",
+        },
+    )
+
+
+async def test_debrief_marks_not_independently_completed_when_popup_used_and_unmet(
+    sqlite_repo, course_repo, evidence_repo
+):
+    run, objectives = await _seed_course(course_repo, slugs=["lists"])
+    exercise = await _ta_exercise(
+        sqlite_repo,
+        course_run_id=run.id,
+        topics=[
+            _topic(
+                "t1",
+                components=[
+                    {"objective_slug": "lists", "component": "idea one"},
+                    {"objective_slug": "lists", "component": "idea two"},
+                ],
+            )
+        ],
+    )
+    await _seed_session(sqlite_repo, "office_hours-1", topic_uid="t1")
+    # Only one of two components addressed → completion unmet.
+    await _completion_event(
+        evidence_repo, uid="c1", objective=objectives["lists"], run_id=run.id,
+        conv_id="office_hours-1", session_id="s1", topic_uid="t1",
+        component="idea one", status="addressed",
+    )
+    await _completion_event(
+        evidence_repo, uid="c2", objective=objectives["lists"], run_id=run.id,
+        conv_id="office_hours-1", session_id="s1", topic_uid="t1",
+        component="idea two", status="not_known",
+    )
+    await _seed_popup_evidence(
+        sqlite_repo, evidence_repo,
+        parent_conv_id="office_hours-1", objective=objectives["lists"], run_id=run.id,
+    )
+
+    debrief = await build_exercise_debrief(
+        evidence_repo=evidence_repo,
+        course_repo=course_repo,
+        conv_repo=sqlite_repo,
+        exercise=exercise,
+        user_id=1,
+    )
+    topic = debrief.topics[0]
+    assert topic.not_independently_completed is True
+
+
+async def test_debrief_no_independence_marker_when_completion_met(
+    sqlite_repo, course_repo, evidence_repo
+):
+    run, objectives = await _seed_course(course_repo, slugs=["lists"])
+    exercise = await _ta_exercise(
+        sqlite_repo,
+        course_run_id=run.id,
+        topics=[_topic("t1", components=[{"objective_slug": "lists", "component": "idea one"}])],
+    )
+    await _seed_session(sqlite_repo, "office_hours-1", topic_uid="t1")
+    await _completion_event(
+        evidence_repo, uid="c1", objective=objectives["lists"], run_id=run.id,
+        conv_id="office_hours-1", session_id="s1", topic_uid="t1",
+        component="idea one", status="addressed",
+    )
+    await _seed_popup_evidence(
+        sqlite_repo, evidence_repo,
+        parent_conv_id="office_hours-1", objective=objectives["lists"], run_id=run.id,
+    )
+
+    debrief = await build_exercise_debrief(
+        evidence_repo=evidence_repo,
+        course_repo=course_repo,
+        conv_repo=sqlite_repo,
+        exercise=exercise,
+        user_id=1,
+    )
+    # Fully covered → independent, even though popup help was used.
+    assert debrief.topics[0].not_independently_completed is False
+
+
+async def test_debrief_no_independence_marker_without_popup(
+    sqlite_repo, course_repo, evidence_repo
+):
+    run, objectives = await _seed_course(course_repo, slugs=["lists"])
+    exercise = await _ta_exercise(
+        sqlite_repo,
+        course_run_id=run.id,
+        topics=[
+            _topic(
+                "t1",
+                components=[
+                    {"objective_slug": "lists", "component": "idea one"},
+                    {"objective_slug": "lists", "component": "idea two"},
+                ],
+            )
+        ],
+    )
+    await _seed_session(sqlite_repo, "office_hours-1", topic_uid="t1")
+    await _completion_event(
+        evidence_repo, uid="c1", objective=objectives["lists"], run_id=run.id,
+        conv_id="office_hours-1", session_id="s1", topic_uid="t1",
+        component="idea one", status="addressed",
+    )
+    await _completion_event(
+        evidence_repo, uid="c2", objective=objectives["lists"], run_id=run.id,
+        conv_id="office_hours-1", session_id="s1", topic_uid="t1",
+        component="idea two", status="not_known",
+    )
+
+    debrief = await build_exercise_debrief(
+        evidence_repo=evidence_repo,
+        course_repo=course_repo,
+        conv_repo=sqlite_repo,
+        exercise=exercise,
+        user_id=1,
+    )
+    # Unmet but no popup help → not marked (the marker is specifically about help).
+    assert debrief.topics[0].not_independently_completed is False
+
+
+# ---------------------------------------------------------------------------
 # service: material pointers
 # ---------------------------------------------------------------------------
 

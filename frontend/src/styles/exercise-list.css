@@ -280,6 +280,13 @@
   color: var(--peer-text);
 }
 
+.debrief-topic__assisted {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 .debrief-topic__flags {
   list-style: none;
   margin: 0;
