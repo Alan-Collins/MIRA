@@ -88,6 +88,30 @@
   overflow-y: auto;
 }
 
+/* ─── Phone section switcher (note 49) ──────────────────────────────────── */
+/* Thin bar hosting the Topics / <current topic> toggle, directly under the
+   header. Mirrors `.phone-panel-bar` used in the exercise and mentor views. */
+.help-phone-bar {
+  display: flex;
+  justify-content: center;
+  padding: 6px;
+  background: var(--surface2);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+/* On phones only one panel is mounted at a time (topics OR content); give it the
+   full width and drop the desktop sidebar chrome. Desktop layout is unchanged. */
+@media (max-width: 700px) {
+  .help-sidebar {
+    width: 100%;
+    border-right: none;
+  }
+  .help-main {
+    padding: 20px 18px;
+  }
+}
+
 /* ─── Rendered markdown content (shared by page and modal) ──────────────── */
 .help-content {
   max-width: 720px;

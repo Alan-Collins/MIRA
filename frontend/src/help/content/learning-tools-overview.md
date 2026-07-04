@@ -45,5 +45,5 @@ to build you a custom exercise.
 
 The mentor is the only part of MIRA that can see your progress. Check in with it regularly
 to make sure you get the most out of the software. See
-(What the AI can do)[#what-the-ai-can-do] for a description of what the mentor is capable of
+[What the AI can do](#what-the-ai-can-do) for a description of what the mentor is capable of
 to get an idea of how it can help you.

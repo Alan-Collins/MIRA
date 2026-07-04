@@ -46,6 +46,17 @@ describe('renderMarkdown', () => {
     expect(result).toContain('href="mira://evidence?conv_id=1&amp;user_id=2&amp;tab=transcript"');
   });
 
+  it('assigns a slugified id to headings so in-page anchors resolve', () => {
+    const result = renderMarkdown('## What the AI can do');
+    expect(result).toContain('id="what-the-ai-can-do"');
+  });
+
+  it('slugs headings that contain inline markdown', () => {
+    const result = renderMarkdown('### Some *fancy* Heading!');
+    expect(result).toContain('id="some-fancy-heading"');
+    expect(result).toContain('<em>fancy</em>');
+  });
+
   it('returns a string (never throws) for empty input', () => {
     expect(() => renderMarkdown('')).not.toThrow();
     expect(typeof renderMarkdown('')).toBe('string');
