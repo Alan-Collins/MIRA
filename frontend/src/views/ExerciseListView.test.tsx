@@ -782,10 +782,10 @@ describe('ExerciseListView — custom exercises', () => {
 
 
 describe('ExerciseListView — Session debrief', () => {
-  function debriefItem(latest_event_id = 42) {
+  function debriefItem(show_review_badge = true, latest_event_id = 42) {
     return {
       ...item(EX_1),
-      debrief: { needs_review: true, flagged_count: 2, latest_event_id },
+      debrief: { needs_review: true, flagged_count: 2, latest_event_id, show_review_badge },
     };
   }
 
@@ -848,7 +848,7 @@ describe('ExerciseListView — Session debrief', () => {
     localStorage.clear();
   });
 
-  it('shows a Review suggested badge when the debrief has unseen flagged items', async () => {
+  it('shows a Review suggested badge when the server sets show_review_badge', async () => {
     mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem()], archived: [] }));
     await renderView('ta_office_hours');
     await waitFor(() => screen.getByText('Intro Python'));
@@ -862,20 +862,31 @@ describe('ExerciseListView — Session debrief', () => {
     expect(screen.queryByRole('button', { name: /^review suggested$/i })).not.toBeInTheDocument();
   });
 
-  it('shows no badge when the latest debrief has already been seen', async () => {
-    localStorage.setItem('mira:debrief-seen:1', '42');
-    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem(42)], archived: [] }));
+  it('shows no badge when show_review_badge is false even if needs_review is true', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem(false)], archived: [] }));
     await renderView('ta_office_hours');
     await waitFor(() => screen.getByText('Intro Python'));
     expect(screen.queryByRole('button', { name: /^review suggested$/i })).not.toBeInTheDocument();
   });
 
-  it('re-shows the badge when a newer assessment lands after viewing', async () => {
-    localStorage.setItem('mira:debrief-seen:1', '42');
-    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem(50)], archived: [] }));
+  it('dismissing the badge posts to the clear endpoint and refreshes', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem()], archived: [] }));
     await renderView('ta_office_hours');
     await waitFor(() => screen.getByText('Intro Python'));
-    expect(screen.getByRole('button', { name: /^review suggested$/i })).toBeInTheDocument();
+    mockFetch.mockClear();
+    // clear endpoint response, then the refreshed (now-cleared) list.
+    mockFetch.mockReturnValueOnce(statusResponse(204));
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem(false)], archived: [] }));
+    await user.click(screen.getByRole('button', { name: /dismiss review flag for/i }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^review suggested$/i })).not.toBeInTheDocument(),
+    );
+    const clearCall = mockFetch.mock.calls.find(
+      (args) => (args[0] as string).includes('/exercises/1/review-flag/clear'),
+    );
+    expect(clearCall).toBeDefined();
+    expect((clearCall?.[1] as RequestInit).method).toBe('POST');
   });
 
   it('clicking the badge opens the debrief modal without navigating to the exercise', async () => {
@@ -941,7 +952,7 @@ describe('ExerciseListView — Session debrief', () => {
     expect(screen.queryByRole('menuitem', { name: /session debrief/i })).not.toBeInTheDocument();
   });
 
-  it('records the latest event id as seen when the modal opens, clearing the badge', async () => {
+  it('opening the debrief modal does not clear the badge (only an explicit dismiss does)', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem()], archived: [] }));
     await renderView('ta_office_hours');
@@ -950,9 +961,34 @@ describe('ExerciseListView — Session debrief', () => {
     mockFetch.mockReturnValueOnce(makeResponse(DEBRIEF));
     await user.click(screen.getByRole('button', { name: /^review suggested$/i }));
     await waitFor(() => screen.getByRole('dialog'));
-    expect(localStorage.getItem('mira:debrief-seen:1')).toBe('42');
+    // Opening the modal must not hit the clear endpoint.
+    expect(
+      mockFetch.mock.calls.find((args) => (args[0] as string).includes('/review-flag/clear')),
+    ).toBeUndefined();
     await user.click(screen.getByRole('button', { name: /^close$/i }));
-    expect(screen.queryByRole('button', { name: /^review suggested$/i })).not.toBeInTheDocument();
+    // Badge remains — the list was never refreshed to a cleared state.
+    expect(screen.getByRole('button', { name: /^review suggested$/i })).toBeInTheDocument();
+  });
+
+  it('dismisses the review flag from inside the modal', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem()], archived: [] }));
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValueOnce(makeResponse(DEBRIEF));
+    await user.click(screen.getByRole('button', { name: /^review suggested$/i }));
+    await waitFor(() => screen.getByRole('dialog'));
+    mockFetch.mockReturnValueOnce(statusResponse(204));
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [debriefItem(false)], archived: [] }));
+    await user.click(screen.getByRole('button', { name: /^dismiss review flag$/i }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^review suggested$/i })).not.toBeInTheDocument(),
+    );
+    const clearCall = mockFetch.mock.calls.find(
+      (args) => (args[0] as string).includes('/exercises/1/review-flag/clear'),
+    );
+    expect(clearCall).toBeDefined();
   });
 
   it('shows a pipeline-running message when the debrief is empty and analysis is in flight', async () => {

@@ -6,7 +6,7 @@ import { navigate } from '../lib/navigate';
 import { launchExercise } from '../lib/launchExercise';
 import { HelpButton } from '../components/HelpButton';
 import { DebriefModal } from '../components/DebriefModal';
-import { loadDebrief, type Debrief } from '../lib/debrief';
+import { clearReviewFlag, loadDebrief, type Debrief } from '../lib/debrief';
 import { type ExerciseGroup, groupExercisesByModule } from '../lib/exerciseGrouping';
 import { loadCollapseState, saveCollapseState } from '../lib/collapseState';
 import '../styles/exercise-list.css';
@@ -37,6 +37,7 @@ type DebriefSummary = {
   needs_review: boolean;
   flagged_count: number;
   latest_event_id: number;
+  show_review_badge: boolean;
 };
 
 type ListItem = {
@@ -78,17 +79,6 @@ function StateBadge({ state }: { state: ProgressState }) {
 
 function collapseStorageKey(kind: string): string {
   return `mira:exlist-collapsed:${kind}`;
-}
-
-function debriefSeenKey(exerciseId: number): string {
-  return `mira:debrief-seen:${exerciseId}`;
-}
-
-function hasUnseenDebrief(item: ListItem): boolean {
-  const summary = item.debrief;
-  if (!summary || !summary.needs_review) return false;
-  const seen = Number(localStorage.getItem(debriefSeenKey(item.exercise.id)) ?? '0');
-  return summary.latest_event_id > seen;
 }
 
 function displayTitle(item: ListItem): string {
@@ -278,6 +268,10 @@ export function ExerciseListView({ kind }: Props) {
     setDebriefMessage(message);
   }
 
+  async function dismissReviewFlag(item: ListItem) {
+    if (await clearReviewFlag(item.exercise.id)) await refresh();
+  }
+
   async function downloadTranscript(item: ListItem) {
     const token = getToken();
     if (!token) return;
@@ -436,17 +430,31 @@ export function ExerciseListView({ kind }: Props) {
           {archived && item.manager_archived && (
             <span className="exercise-badge--course-archived">Course archived</span>
           )}
-          {!archived && hasUnseenDebrief(item) && (
-            <button
-              type="button"
-              className="exercise-badge--debrief"
-              onClick={(e) => {
-                e.stopPropagation();
-                void openDebrief(item);
-              }}
-            >
-              Review suggested
-            </button>
+          {!archived && item.debrief?.show_review_badge && (
+            <span className="exercise-badge--debrief-group">
+              <button
+                type="button"
+                className="exercise-badge--debrief"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void openDebrief(item);
+                }}
+              >
+                Review suggested
+              </button>
+              <button
+                type="button"
+                className="exercise-badge--debrief-dismiss"
+                aria-label={`Dismiss review flag for ${title}`}
+                title="Dismiss"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void dismissReviewFlag(item);
+                }}
+              >
+                ✕
+              </button>
+            </span>
           )}
           {item.exercise.created_by_user_id && (
             <span className="exercise-badge--custom">✦ Custom</span>
@@ -601,6 +609,15 @@ export function ExerciseListView({ kind }: Props) {
           debrief={debriefData}
           message={debriefMessage}
           onClose={() => setDebriefTarget(null)}
+          onClear={
+            debriefTarget.debrief?.show_review_badge
+              ? () => {
+                  const target = debriefTarget;
+                  setDebriefTarget(null);
+                  void dismissReviewFlag(target);
+                }
+              : undefined
+          }
         />
       )}
 

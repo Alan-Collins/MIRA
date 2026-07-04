@@ -34,15 +34,11 @@ export type Debrief = {
 
 export type DebriefLoad = { data: Debrief | null; message: string | null };
 
-function debriefSeenKey(exerciseId: number): string {
-  return `mira:debrief-seen:${exerciseId}`;
-}
-
 /**
  * Fetch the post-session debrief for an exercise. On 204 (no debrief yet) it
  * checks the pipeline status to choose between the "still analyzing" and the
- * "nothing yet" message. Records the latest event id as seen on success so the
- * "Review suggested" badge clears.
+ * "nothing yet" message. The "Review suggested" badge is server-driven
+ * (`show_review_badge`); loading the debrief has no seen-state side effect.
  */
 export async function loadDebrief(exerciseId: number): Promise<DebriefLoad> {
   const token = getToken();
@@ -72,10 +68,28 @@ export async function loadDebrief(exerciseId: number): Promise<DebriefLoad> {
       return { data: null, message: 'Could not load the debrief.' };
     }
     const data = (await resp.json()) as Debrief;
-    localStorage.setItem(debriefSeenKey(exerciseId), String(data.latest_event_id));
     return { data, message: null };
   } catch {
     return { data: null, message: 'Could not load the debrief.' };
+  }
+}
+
+/**
+ * Dismiss the "Review suggested" flag for an exercise. The server records the
+ * current evidence watermark; newer evidence re-raises the badge later. Returns
+ * true on success so the caller can refresh the list.
+ */
+export async function clearReviewFlag(exerciseId: number): Promise<boolean> {
+  const token = getToken();
+  if (!token) return false;
+  try {
+    const resp = await fetch(`/exercises/${exerciseId}/review-flag/clear`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    return resp.ok;
+  } catch {
+    return false;
   }
 }
 

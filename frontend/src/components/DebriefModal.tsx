@@ -6,6 +6,8 @@ type Props = {
   onClose: () => void;
   /** When provided, renders a "Discuss with my mentor" button (only once data is loaded). */
   onDiscuss?: () => void;
+  /** When provided, renders a "Dismiss review flag" button that clears the badge. */
+  onClear?: () => void;
 };
 
 /**
@@ -13,7 +15,7 @@ type Props = {
  * `debrief.topics`, so callers pass an already-filtered debrief (e.g. a single
  * topic for a persona card, or all topics for the parent exercise card).
  */
-export function DebriefModal({ debrief, message, onClose, onDiscuss }: Props) {
+export function DebriefModal({ debrief, message, onClose, onDiscuss, onClear }: Props) {
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal modal--debrief" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
@@ -72,6 +74,11 @@ export function DebriefModal({ debrief, message, onClose, onDiscuss }: Props) {
           <button className="btn-secondary" onClick={onClose}>
             Close
           </button>
+          {debrief && onClear && (
+            <button className="btn-secondary" onClick={onClear}>
+              Dismiss review flag
+            </button>
+          )}
           {debrief && onDiscuss && (
             <button className="btn-primary" onClick={onDiscuss}>
               Discuss with my mentor

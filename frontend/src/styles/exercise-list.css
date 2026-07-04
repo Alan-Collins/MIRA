@@ -229,6 +229,28 @@
   background: color-mix(in srgb, #d29922 24%, transparent);
 }
 
+.exercise-badge--debrief-group {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.exercise-badge--debrief-dismiss {
+  font-size: 10px;
+  line-height: 1;
+  color: #d29922;
+  background: color-mix(in srgb, #d29922 12%, transparent);
+  border: 1px solid color-mix(in srgb, #d29922 35%, transparent);
+  border-radius: 4px;
+  padding: 1px 5px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.exercise-badge--debrief-dismiss:hover {
+  background: color-mix(in srgb, #d29922 24%, transparent);
+}
+
 .modal--debrief {
   max-width: 560px;
   max-height: 80vh;
