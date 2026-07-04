@@ -83,7 +83,11 @@ can review a non-pass with the student. Quote the strongest HUMAN USER excerpt f
   line summary of the overall verdict in `exercise_outcome.rationale`.
 - Do not emit `ta_topic_completion` entries.
 - `freeform_observations`, `anchors`, and `open_threads` may capture notable moments but are
-  optional.
+  optional. An `anchor` must be a **durable, reusable teaching lever** — background knowledge the
+  learner brings, an analogy or framing that landed, or a recurring strength a future mentor can
+  build on — never a restatement of objective evidence (what they got right or wrong) and never
+  exercise-local trivia. BAD: `"correctly said 0 is False in Python"` (objective evidence). GOOD:
+  `"used a Java example to reason about Python truthiness — Java analogies land well for them"`.
 
 Output JSON must match the configured schema.
 

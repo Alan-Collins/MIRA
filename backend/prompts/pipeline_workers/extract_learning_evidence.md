@@ -216,9 +216,23 @@ sessions that are still open. Each entry has an `id`, an `objective_slug` (or `n
 These are recorded as durable notes a mentor can teach from later, so keep them general and
 reusable, not exercise-trivia.
 
-- `anchors` — stable facts about the learner that help future teaching: other programming
-  languages or tools they already know, analogies that landed, recurring strengths or framings.
-  Course-run-level, rarely tied to one objective.
+- `anchors` — a **durable, reusable teaching lever**: background knowledge the learner brings
+  (other programming languages or tools they already know), analogies or framings that landed, or a
+  recurring strength a future mentor can build on. An anchor stays useful across many sessions and
+  is course-run-level, rarely tied to one objective. It is **never** a restatement of what the
+  student got right or wrong this session (that is objective evidence), and **never** exercise-local
+  trivia (a fact about this specific snippet, dataset, or problem). Ask: *"Would this still help a
+  mentor teach them three exercises from now?"* If not, it is not an anchor — omit it.
+
+  Worked example:
+  - BAD: `"student correctly stated that 0 is False and all other ints are True in Python"` — this
+    is objective evidence about this session's topic (it belongs in `objective_evidence`), not a
+    durable lever; it tells a future mentor nothing reusable.
+  - Why: it restates a correct demonstration and is tied to the exercise's concept, so it will be
+    stale the moment the student moves on.
+  - GOOD: `"student reached for a Java example to reason about Python truthiness — Java analogies
+    land well for them"` — a stable fact about how this learner best absorbs new ideas, useful in
+    any future session.
 - `open_threads` — questions left unresolved or topics the student wanted to return to.
 - `freeform_observations` — anything notable that is neither objective evidence nor the above.
 
