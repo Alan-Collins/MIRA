@@ -78,7 +78,7 @@ clearing the bar, the criterion is capped at *partial* — a wasted opportunity.
 
 ---
 
-## The three exercise types, and what each is best for
+## The four exercise types, and what each is best for
 
 ### 1. TA office hours (the student teaches)
 
@@ -140,6 +140,28 @@ written diagnosis makes this a strong evidence generator.
   **without revealing the intent or the bug** — stating the intent is the student's first task. Build
   the program around a **function** so hidden tests can call it with several inputs.
 
+### 4. Predict & run (predict the output, then reveal it)
+
+The student works through an ordered list of short code snippets. For **each** snippet they must
+**commit a written prediction of what it will do — in chat, before running it** — and only then does
+the Run button unlock and the runner reveal the real output. The before-the-reveal ordering is a
+**structural guarantee** (Run is locked until the prediction exists), not something the persona has to
+police, so this is the type purpose-built for `predicts / traces`.
+
+- **Best for:** `predicts / traces` (purpose-built — a correct prediction that precedes the run is
+  exactly its mastered-floor evidence). Secondary: `explains / justifies` and `interprets`, mined from
+  the post-run reconciliation ("you expected `X` but it printed `Y` — what produces `Y`?").
+- **Poor for:** `writes / implements` (the student authors no code — snippets are read-only) and
+  anything needing sustained articulation.
+- **Design well:** author **3–6** snippets, escalating from a gentle warm-up to the ones that matter —
+  where a *plausible-but-wrong mental model predicts the wrong output* (the exclusive slice bound, the
+  aliased-list mutation, integer vs. float division, a truthiness surprise). Each snippet must be
+  **short, self-contained, and deterministic** (same output every run — no randomness, clock, network,
+  or input), and must not depend on another snippet. **You never supply the expected output — the
+  runner is the answer key**, so a wrong expected value can't sneak in; just keep each snippet
+  deterministic. Wrong predictions are the *point*, not failures: they surface the richest
+  misconceptions in the system.
+
 ---
 
 ## How many objectives and criteria should one exercise target?
@@ -152,12 +174,15 @@ written diagnosis makes this a strong evidence generator.
   exercise can't actually elicit.
 - Pick the type whose strengths match the verbs. A `writes` criterion belongs in pair-coding
   (driver) or the fix step of broken-code, never in office hours; an `explains` criterion shines in
-  office hours; `debugs` belongs in broken-code.
+  office hours; `debugs` belongs in broken-code; a `predicts / traces` criterion belongs in predict &
+  run.
 
-> **A note on `predicts / traces`:** these criteria are best served today by **broken-code** (tracing
-> to find the bug) or a **pair-coding (driver)** task whose instructions require the student to state
-> each prediction in chat *before* running. Take care that the exercise never reveals the result
-> before the student commits.
+> **A note on `predicts / traces`:** reach for **predict & run** first — it is purpose-built for these
+> criteria, and it makes the before-the-reveal ordering a structural guarantee (Run stays locked until
+> the student commits a prediction) instead of relying on the persona to enforce it. Broken-code
+> (tracing to find the bug) and a pair-coding (driver) task whose instructions demand a spoken
+> prediction before each run also elicit `predicts`, but there the ordering is only as reliable as the
+> persona and the student's discipline.
 
 ---
 
