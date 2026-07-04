@@ -12,6 +12,7 @@ from .base import DispatchContext, PersonaHandler
 from .broken_code import BrokenCodeHandler
 from .mentor import MentorPopupHandler, MentorStandaloneHandler
 from .pair import PairCoderHandler
+from .predict_run import PredictRunHandler
 from .student import StudentHandler
 
 __all__ = [
@@ -26,6 +27,7 @@ def build_persona_handlers() -> dict[str, PersonaHandler]:
         "student": StudentHandler(),
         "pair_coder": PairCoderHandler(),
         "broken_code": BrokenCodeHandler(),
+        "predict_run": PredictRunHandler(),
         "mentor": MentorPopupHandler(),
         "mentor_standalone": MentorStandaloneHandler(),
         "testout": AssessorHandler(),

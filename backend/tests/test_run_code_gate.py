@@ -78,6 +78,16 @@ async def test_run_code_allowed_in_pair_coder_session():
     )
 
 
+async def test_run_code_allowed_in_predict_run_session():
+    """run_code frames in predict_run sessions must be forwarded to on_run_code."""
+    handler, on_run_code = _make_handler()
+    ws = FakeWS()
+
+    await handler.dispatch(ws, {**RUN_CODE_FRAME, "conv_id": "predict-run-alice"}, user=UserRef(id=1, username="alice"))
+
+    on_run_code.assert_called_once()
+
+
 async def test_run_code_sends_system_message_on_rejection():
     """A SystemMessage must be sent back to the client when run_code is rejected."""
     handler, _ = _make_handler()

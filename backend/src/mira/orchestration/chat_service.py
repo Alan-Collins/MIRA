@@ -79,6 +79,51 @@ from ..ws.protocol import (
 
 _DRIVER_CODE_RE = re.compile(r'```(\w+)\n(.*?)```', re.DOTALL)
 
+# predict_run transcript markers. The student's pre-reveal commitment for item N
+# rides in a `[PREDICTION item-N] …` user message; the runner's reveal for item N
+# rides in a `[RUN OUTPUT item-N]` user message. Both are the deterministic,
+# refresh-safe source of truth for which items have been predicted/run (like the
+# broken-code EDITOR_UNLOCKED breadcrumb), and both are visible to the grader.
+_PREDICTION_MARKER_RE = re.compile(r"^\[PREDICTION item-([^\]]+)\]")
+_RUN_OUTPUT_MARKER_RE = re.compile(r"^\[RUN OUTPUT item-([^\]]+)\]")
+
+
+def _prediction_item_uid(content: str) -> str | None:
+    m = _PREDICTION_MARKER_RE.match(content or "")
+    return m.group(1) if m else None
+
+
+def _run_output_item_uid(content: str) -> str | None:
+    m = _RUN_OUTPUT_MARKER_RE.match(content or "")
+    return m.group(1) if m else None
+
+
+def _predict_run_items(exercise: Exercise | None) -> list[dict]:
+    """Decode the exercise's ordered prediction items (empty for other kinds)."""
+    if exercise is None:
+        return []
+    try:
+        data = json.loads(exercise.prediction_items_json or "[]")
+    except (TypeError, json.JSONDecodeError):
+        return []
+    return [it for it in data if isinstance(it, dict)] if isinstance(data, list) else []
+
+
+def _format_prediction_items(items: list[dict]) -> str:
+    """Render the item list for the persona's cached system prompt."""
+    if not items:
+        return "_no snippets configured_"
+    blocks: list[str] = []
+    for i, it in enumerate(items, 1):
+        lang = it.get("language") or "python"
+        code = it.get("code") or ""
+        question = it.get("question") or "What will this output/do when run?"
+        blocks.append(
+            f"### Item {i} (id: {it.get('item_uid', '')}, language: {lang})\n"
+            f"Question: {question}\n```{lang}\n{code}\n```"
+        )
+    return "\n\n".join(blocks)
+
 
 logger = logging.getLogger(__name__)
 
@@ -250,6 +295,14 @@ class ChatService:
             self._session_mode[conv_id] = mode
             if exercise is not None:
                 await self._repo.set_session_exercise(conv_id, exercise.id)
+        elif kind == "predict_run" and self._exercise_repo is not None:
+            exercise = (
+                await self._exercise_repo.get(exercise_id)
+                if exercise_id is not None else None
+            )
+            self._session_exercise[conv_id] = exercise
+            if exercise is not None:
+                await self._repo.set_session_exercise(conv_id, exercise.id)
         if kind == "mentor_standalone" and user is not None:
             preferred_name = None
             if self._user_repo is not None:
@@ -324,6 +377,10 @@ class ChatService:
         )
         await ws.send_json(snapshot.model_dump())
 
+        if kind == "predict_run":
+            state = await self._build_predict_run_state(conv_id)
+            await ws.send_json(state.model_dump())
+
         if kind == "student" and not stored:
             spawn(self._send_auto_greeting(conv_id))
 
@@ -332,6 +389,9 @@ class ChatService:
 
         if kind == "broken_code" and not stored:
             spawn(self._send_auto_broken_code_greeting(conv_id))
+
+        if kind == "predict_run" and not stored:
+            spawn(self._send_auto_predict_run_greeting(conv_id))
 
         if kind == "testout" and not stored:
             spawn(self._send_auto_assessor_greeting(conv_id))
@@ -452,6 +512,18 @@ class ChatService:
             return
         user_id = user.id if user is not None else None
         kind = kind_for_conv_id(conv_id)
+        prediction_uid = _prediction_item_uid(content) if kind == "predict_run" else None
+        if prediction_uid is not None:
+            # Deterministic ordering gate: a prediction is only accepted for the
+            # current (first not-yet-run) item, and never persisted otherwise, so a
+            # non-UI client can't commit predictions out of order or after the run.
+            _, _, _, current, _ = await self._predict_run_progress(conv_id)
+            if current is None or prediction_uid != current:
+                await self._broadcast(
+                    conv_id,
+                    SystemMessage(content="That snippet isn't the active one — predict the current snippet."),
+                )
+                return
         user_message = await self._repo.append_message(conv_id, "user", content)
         # A [CODE CHANGE] message rides the student's edited code along with the
         # chat turn. Persist it as the current snapshot so tools like
@@ -463,6 +535,10 @@ class ChatService:
             self._code_state[conv_id] = (language, code)
             await self._repo.save_code_snapshot(conv_id, language, code)
         await self._record_progress(conv_id, user_id, "in_progress")
+        if prediction_uid is not None:
+            # The prediction now exists, so the server unlocks Run for this item.
+            # Broadcast before the (slower) LLM ack so the button enables promptly.
+            await self._broadcast_predict_run_state(conv_id)
         history = [
             _history_entry(m)
             for m in await self._repo.list_messages(conv_id)
@@ -590,7 +666,7 @@ class ChatService:
         self._pipeline_done[conv_id] = asyncio.Event()
         try:
             kind = kind_for_conv_id(conv_id)
-            if kind not in ("student", "pair_coder", "mentor_standalone", "mentor", "broken_code", "testout"):
+            if kind not in ("student", "pair_coder", "mentor_standalone", "mentor", "broken_code", "predict_run", "testout"):
                 logger.debug("summarisation pipeline skipped: unsupported kind=%s for %s", kind, conv_id)
                 return
             # Manager "test exercise" runs never feed summarization/analytics:
@@ -667,7 +743,7 @@ class ChatService:
             # and immediately ends the exercise could have the parent summarised
             # before the connection-aware sweep reaches the popup (which waits out
             # a 30s disconnect grace) — losing the popup context entirely.
-            if kind in ("student", "pair_coder", "broken_code"):
+            if kind in ("student", "pair_coder", "broken_code", "predict_run"):
                 await self._summarize_child_popups(conv_id, summarizer)
 
             persona_name = self._personas.resolve(conv_id).name
@@ -752,6 +828,11 @@ class ChatService:
 
     async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "", user: UserRef | None = None) -> None:
         if not await self._require_owner(conv_id, user):
+            return
+        if kind_for_conv_id(conv_id) == "predict_run":
+            # The runner is the answer key: ignore any client-supplied code and run
+            # the current item's stored snippet verbatim, gated on a prediction.
+            await self._handle_predict_run_run(conv_id, user)
             return
         # Broken-code sessions stay locked until the coach unlocks the editor;
         # reject run requests until then so a non-UI client cannot bypass the gate.
@@ -1123,6 +1204,181 @@ class ChatService:
             conv_id,
             ServerChatMessage(conv_id=conv_id, sender="Debugging Coach", content=reply),
         )
+
+    # ---- Predict-then-run --------------------------------------------------
+
+    async def _predict_run_progress(
+        self, conv_id: str
+    ) -> tuple[list[dict], set[str], set[str], str | None, bool]:
+        """Derive predict-run state from the transcript (the source of truth).
+
+        Returns (items, predicted_uids, ran_uids, current_uid, complete). The
+        current item is the first not-yet-run item in authoring order; complete is
+        True once every item has been run."""
+        exercise = self._session_exercise.get(conv_id)
+        items = _predict_run_items(exercise)
+        predicted: set[str] = set()
+        ran: set[str] = set()
+        for m in await self._repo.list_messages(conv_id):
+            if m.role != "user":
+                continue
+            uid = _prediction_item_uid(m.content)
+            if uid is not None:
+                predicted.add(uid)
+            run_uid = _run_output_item_uid(m.content)
+            if run_uid is not None:
+                ran.add(run_uid)
+        order = [str(it.get("item_uid", "")) for it in items]
+        current = next((u for u in order if u not in ran), None)
+        complete = bool(items) and current is None
+        return items, predicted, ran, current, complete
+
+    async def _build_predict_run_state(self, conv_id: str):
+        from ..ws.protocol import PredictRunItem, PredictRunState
+
+        items, predicted, ran, current, complete = await self._predict_run_progress(conv_id)
+        order = [str(it.get("item_uid", "")) for it in items]
+        return PredictRunState(
+            conv_id=conv_id,
+            items=[
+                PredictRunItem(
+                    item_uid=str(it.get("item_uid", "")),
+                    language=(it.get("language") or "python"),
+                    code=(it.get("code") or ""),
+                    question=(it.get("question") or ""),
+                )
+                for it in items
+            ],
+            predicted_uids=[u for u in order if u in predicted],
+            ran_uids=[u for u in order if u in ran],
+            current_uid=current,
+            complete=complete,
+        )
+
+    async def _broadcast_predict_run_state(self, conv_id: str) -> None:
+        state = await self._build_predict_run_state(conv_id)
+        await self._broadcast(conv_id, state)
+
+    def _render_predict_run_system(self, conv_id: str) -> str:
+        exercise = self._session_exercise.get(conv_id)
+        manager_block = ""
+        if exercise is not None:
+            combined = "\n\n".join(
+                part for part in [
+                    exercise.manager_prompt or "",
+                    criteria_block(exercise),
+                ] if part
+            )
+            manager_block = manager_prompt_block(combined)
+        return self._prompts.render(
+            "predict_run_persona",
+            exercise_description=(exercise.description or "") if exercise else "",
+            prediction_items=_format_prediction_items(_predict_run_items(exercise)),
+            manager_prompt=manager_block,
+        )
+
+    async def _send_auto_predict_run_greeting(self, conv_id: str) -> None:
+        greeting = "Hi."
+        if not await self._claim_auto_greeting(conv_id, greeting):
+            return
+        system = self._render_predict_run_system(conv_id)
+        try:
+            reply = await self._llm.complete(
+                system=system,
+                messages=[{"role": "user", "content": greeting}],
+                model=await self._model_for("predict_run_model"),
+                cache=True,
+                user_id=self._session_uid(conv_id),
+                label=self.usage_label(conv_id, "predict_run"),
+            )
+        except MaxTokensExceededError:
+            logger.warning("predict-run auto-greeting truncated for %s; skipping", conv_id)
+            return
+        await self._repo.append_message(conv_id, "assistant", reply)
+        await self._broadcast(
+            conv_id,
+            ServerChatMessage(conv_id=conv_id, sender="Prediction Coach", content=reply),
+        )
+
+    @staticmethod
+    def _format_run_output(result) -> str:
+        parts = [p for p in (result.stdout, result.stderr) if p]
+        text = "\n".join(parts).strip() or "(no output)"
+        return text[:2000]
+
+    async def _handle_predict_run_run(self, conv_id: str, user: UserRef | None) -> None:
+        """Run the current predict-run item's stored snippet, then hand the reveal
+        to the persona for reconciliation. Server-authoritative gate: the item must
+        exist and already carry a prediction."""
+        user_id = user.id if user is not None else None
+        items, predicted, ran, current, _ = await self._predict_run_progress(conv_id)
+        if current is None:
+            await self._broadcast(
+                conv_id, SystemMessage(content="You've run every snippet in this exercise.")
+            )
+            return
+        if current not in predicted:
+            await self._broadcast(
+                conv_id,
+                SystemMessage(content="Commit a prediction for this snippet before running it."),
+            )
+            return
+        item = next((it for it in items if str(it.get("item_uid", "")) == current), None)
+        if item is None:
+            return
+        language = item.get("language") or "python"
+        code = item.get("code") or ""
+        exercise = self._session_exercise.get(conv_id)
+        run_kwargs = await build_run_kwargs(exercise, self._file_store)
+        result = await self._runner.run(code, language, "", **run_kwargs)
+        if result.exit_code != 0 and "code runner busy" in result.stderr:
+            await self._broadcast(
+                conv_id,
+                SystemMessage(content="The code runner is currently busy. Please try again in a moment."),
+            )
+            return
+        if is_setup_failure(result):
+            logger.warning(
+                "before_script failed for predict_run %s (exercise %s): %s",
+                conv_id,
+                exercise.id if exercise is not None else "?",
+                strip_setup_marker(result.stderr).strip(),
+            )
+            await self._broadcast(
+                conv_id,
+                SystemMessage(
+                    content="This exercise's setup failed to run. "
+                    "Please report this to your instructor."
+                ),
+            )
+            return
+        interpreter = "python3" if language == "python" else "bash"
+        filename = "solution.py" if language == "python" else "solution.sh"
+        lines = [TerminalLine(stream="stdin", text=f"{interpreter} {filename}".rstrip())]
+        if result.stdout:
+            lines.append(TerminalLine(stream="stdout", text=result.stdout))
+        if result.stderr:
+            lines.append(TerminalLine(stream="stderr", text=result.stderr))
+        await self._broadcast(conv_id, TerminalOutput(lines=lines))
+        # The reveal: persist as a user turn so it is part of the transcript (after
+        # the prediction) for both the persona's reconciliation and the grader.
+        await self._repo.append_message(
+            conv_id, "user", f"[RUN OUTPUT item-{current}]\n{self._format_run_output(result)}"
+        )
+        await self._record_progress(conv_id, user_id, "in_progress")
+        await self._broadcast_predict_run_state(conv_id)
+        history = [_history_entry(m) for m in await self._repo.list_messages(conv_id)]
+        try:
+            await self._dispatch_llm(
+                conv_id=conv_id, kind="predict_run", history=history, user_id=user_id
+            )
+        except DailyCapExceededError:
+            await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
+        except APIError:
+            logger.exception("predict_run reconciliation LLM call failed for %s", conv_id)
+            await self._broadcast(
+                conv_id, SystemMessage(content=_CONNECTION_ISSUE_NOTICE, retryable=False)
+            )
 
     async def _send_auto_assessor_greeting(self, conv_id: str) -> None:
         """Seed a hidden opening turn so the assessor introduces the test-out

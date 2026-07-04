@@ -111,7 +111,7 @@ class WSHandler:
             return None
 
         if isinstance(msg, RunCodeRequest):
-            if kind_for_conv_id(msg.conv_id) not in ("pair_coder", "broken_code"):
+            if kind_for_conv_id(msg.conv_id) not in ("pair_coder", "broken_code", "predict_run"):
                 await ws.send_json(
                     SystemMessage(content="Code execution is not available in this session type.").model_dump()
                 )

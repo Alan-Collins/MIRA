@@ -222,6 +222,32 @@ class EditorUnlocked(BaseModel):
     conv_id: str
 
 
+class PredictRunItem(BaseModel):
+    """One predict-then-run snippet the student works through, in order."""
+
+    item_uid: str
+    language: Language
+    code: str
+    question: str = ""
+
+
+class PredictRunState(BaseModel):
+    """Predict-then-run only: the full ordered item list plus deterministic,
+    server-authoritative progress. Sent on join and after every prediction and
+    run so the client always knows which snippet is current, whether Run is
+    unlocked (``current_uid`` in ``predicted_uids``), and whether the exercise is
+    complete. ``current_uid`` is the first not-yet-run item, or ``None`` when all
+    items have been run."""
+
+    type: Literal["predict_run_state"] = "predict_run_state"
+    conv_id: str
+    items: list[PredictRunItem]
+    predicted_uids: list[str] = []
+    ran_uids: list[str] = []
+    current_uid: str | None = None
+    complete: bool = False
+
+
 class AssessmentStatus(BaseModel):
     """Test-out only: signals that an independent assessment is being graded so
     the client can show an "assessing" indicator and the student knows to wait.
@@ -250,6 +276,7 @@ ServerMessage = Annotated[
         ConversationTitleUpdated,
         RateLimitedMessage,
         EditorUnlocked,
+        PredictRunState,
         AssessmentStatus,
     ],
     Field(discriminator="type"),

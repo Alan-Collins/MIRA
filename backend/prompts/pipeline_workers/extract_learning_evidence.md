@@ -119,6 +119,39 @@ what the mentor just told them.
 - `guided` is ignored for non-mentor session kinds; leave it `false` there.
 <!--/section:kind_mentor_standalone-->
 
+<!--section:kind_predict_run-->
+### Predict-then-run sessions (`session_kind` = `predict_run`)
+
+The student worked through the ordered snippets in `exercise.prediction_items` (each with an
+`item_uid`, `language`, `code`, and `question`), one at a time. The transcript records, per item,
+the student's **written prediction before the reveal** as a `[PREDICTION item-N]` HUMAN USER
+message, and the runner's actual output as a `[RUN OUTPUT item-N]` message that always appears
+**after** that prediction. The ordering is structurally guaranteed — Run was locked until the
+prediction was committed — so you can trust that a `[PREDICTION item-N]` genuinely preceded its
+reveal.
+
+- **`predicts / traces` is the primary evidence here.** A `[PREDICTION item-N]` whose stated
+  outcome matches the following `[RUN OUTPUT item-N]` is a correct pre-reveal commitment — award
+  `mastered` on a matched `predicts / traces` criterion (its floor is exactly this ordering). A
+  prediction that misses, or a vague non-answer ("not sure"), caps that item at `partial` or lower.
+  The coach never reveals or confirms outcomes, so nothing in the transcript short-circuits the
+  ordering.
+- **Match snippets to criteria.** Use each item's `code`/`question` to decide which targeted
+  criterion it exercises; score that criterion from the student's prediction and reconciliation.
+- **Post-run reconciliation is candidate `explains / justifies` evidence.** When the student, after
+  the reveal, explains *why* the code produced that output (the mechanism, not a restatement of the
+  output), score any matched `explains` / `interprets` criterion from that — but only from the
+  student's own words, not the coach's.
+- **Wrong predictions are the richest misconception source.** A confidently wrong prediction backed
+  by faulty reasoning is a misconception — record it in the misconception ledger with the specific
+  wrong belief, and score the criterion `partial`/`struggling` accordingly. A wrong prediction the
+  student then correctly reconciles on their own is growth: you may still note the initial gap, but
+  credit the corrected reasoning.
+- Completion is deterministic (every item predicted and run) and is handled outside your verdict;
+  reconciliation quality is *evidence*, not a completion gate. Still give your best
+  `exercise_outcome`.
+<!--/section:kind_predict_run-->
+
 Exercise outcome:
 - Completion and mastery are separate. A student may complete the exercise while still showing a
   misconception, or demonstrate mastery without meeting completion criteria.

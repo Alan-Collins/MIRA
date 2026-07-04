@@ -81,6 +81,19 @@ _SCENARIO_DESCRIPTIONS: dict[str, str] = {
         "evidence. Hidden-test passes are functional signals only; a sound "
         "diagnosis in the student's words is required for mastery."
     ),
+    "predict_run": (
+        "The HUMAN USER is a student working through short code snippets, one at a "
+        "time. For each snippet they commit a written prediction of its output "
+        "BEFORE running it (a `[PREDICTION item-N]` message), then run it and see the "
+        "real output (a `[RUN OUTPUT item-N]` message). The AI PERSONA is a prediction "
+        "coach that never states or hints the outcome pre-run and never confirms or "
+        "denies a prediction pre-run — persona statements are never USER evidence. A "
+        "correct `[PREDICTION item-N]` that appears BEFORE its matching "
+        "`[RUN OUTPUT item-N]` is the pre-reveal commitment `predicts / traces` "
+        "requires; the student's post-run reconciliation of what they expected versus "
+        "what happened is candidate `explains` evidence, and a confidently wrong "
+        "prediction with faulty reasoning is a misconception candidate."
+    ),
     "mentor": (
         "The HUMAN USER is a student mid-exercise who paused to ask the AI PERSONA "
         "for clarification. The AI PERSONA is a constrained mentor whose role is "
@@ -109,6 +122,7 @@ GENERAL_EVIDENCE_PROMPT = "extract_learning_evidence"
 EVIDENCE_SECTION_KEYS = frozenset(
     {
         "kind_mentor_standalone",
+        "kind_predict_run",
         "ta_completion",
         "popup_evidence",
         "prior_events",
@@ -124,6 +138,8 @@ def _evidence_sections(input_json: dict) -> set[str]:
     sections: set[str] = set()
     if input_json.get("session_kind") == "mentor_standalone":
         sections.add("kind_mentor_standalone")
+    if input_json.get("session_kind") == "predict_run":
+        sections.add("kind_predict_run")
     if input_json.get("ta_topics"):
         sections.add("ta_completion")
     if input_json.get("mentor_popup_evidence"):
@@ -1412,6 +1428,10 @@ class Summarizer:
             "objective_slugs": Summarizer._decode_json_list(exercise.objective_ids_json),
             "completion_criteria": exercise.completion_criteria,
             "has_hidden_tests": bool(exercise.hidden_tests),
+            # predict_run only: the ordered snippets the student predicted and ran,
+            # so the grader can match each `[PREDICTION item-N]`/`[RUN OUTPUT item-N]`
+            # pair in the transcript to the snippet (and the criterion) it exercises.
+            "prediction_items": Summarizer._decode_json_array(exercise.prediction_items_json),
         }
 
     @staticmethod
