@@ -14,6 +14,7 @@ import { CourseConfigView } from './views/CourseConfigView';
 import { CoursePackagesView } from './views/CoursePackagesView';
 import { PairCodingView } from './views/PairCodingView';
 import { BrokenCodeView } from './views/BrokenCodeView';
+import { PredictRunView } from './views/PredictRunView';
 import { UserManagementView } from './views/UserManagementView';
 import { SettingsView } from './views/SettingsView';
 import { SystemConfigView } from './views/SystemConfigView';
@@ -96,7 +97,7 @@ export default function App() {
     case 'user-home': return <UserHomeView />;
     case 'manager-home': return <ManagerHomeView />;
     case 'exercise-list': {
-      const s = routeState as { kind: 'ta_office_hours' | 'pair_coding' };
+      const s = routeState as { kind: 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run' };
       return <ExerciseListView kind={s?.kind ?? 'ta_office_hours'} />;
     }
     case 'persona-select': {
@@ -114,6 +115,10 @@ export default function App() {
     case 'broken-code': {
       const s = routeState as Parameters<typeof BrokenCodeView>[0]['routeState'];
       return <BrokenCodeView routeState={s} />;
+    }
+    case 'predict-run': {
+      const s = routeState as Parameters<typeof PredictRunView>[0]['routeState'];
+      return <PredictRunView routeState={s} />;
     }
     case 'exercise-config': return <ExerciseConfigView />;
     case 'course-config': return <CourseConfigView />;

@@ -5,12 +5,13 @@ import { ObjectivePicker, type PickableObjective } from './ObjectivePicker';
 // an optional subject hint; submitting calls the backend drafter, whose result
 // populates the creation form. The kind is fixed to the form's active tab.
 
-export type DraftKind = 'ta_office_hours' | 'pair_coding' | 'broken_code';
+export type DraftKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run';
 
 const KIND_LABELS: Record<DraftKind, string> = {
   ta_office_hours: 'TA office hours',
   pair_coding: 'pair coding',
   broken_code: 'broken code',
+  predict_run: 'predict & run',
 };
 
 type Props = {

@@ -2,7 +2,7 @@ import { getToken, getUsername } from './auth';
 
 export type ExerciseRef = { id: number; updated_at: string };
 
-type Kind = 'ta_office_hours' | 'pair_coding' | 'broken_code';
+type Kind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run';
 
 function userKey(base: string): string {
   const u = getUsername();
@@ -13,6 +13,7 @@ const STORAGE_KEYS: Record<Kind, string> = {
   ta_office_hours: 'mira:sessions:ta_office_hours',
   pair_coding: 'mira:sessions:pair_coding',
   broken_code: 'mira:sessions:broken_code',
+  predict_run: 'mira:sessions:predict_run',
 };
 
 const PERSONA_SESSIONS_KEY = 'mira:sessions:persona';
@@ -46,7 +47,7 @@ function saveMap(kind: Kind, map: Record<string, string>): void {
 // Server-side conv_id generation
 // ---------------------------------------------------------------------------
 
-type ConvKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'mentor_standalone' | 'mentor';
+type ConvKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run' | 'mentor_standalone' | 'mentor';
 
 async function createConversation(kind: ConvKind, parentConvId?: string): Promise<string> {
   const token = getToken();

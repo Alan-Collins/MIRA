@@ -5,6 +5,7 @@ export type AppRoute =
   | 'ta-office-hours'
   | 'pair-coding'
   | 'broken-code'
+  | 'predict-run'
   | 'exercise-list'
   | 'persona-select'
   | 'exercise-config'

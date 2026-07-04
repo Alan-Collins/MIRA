@@ -1,0 +1,29 @@
+/* Predict-then-run exercise: read-only snippet panel + item authoring rows */
+
+.predict-run-code {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.predict-run-code__header {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted, var(--text));
+}
+
+/* Authoring: per-snippet meta row (index + language) */
+.predict-item__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.predict-item__meta label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}

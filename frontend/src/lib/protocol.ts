@@ -198,6 +198,28 @@ export interface AssessmentStatus {
   state: 'running' | 'done';
 }
 
+/** One predict-then-run snippet the student works through, in order. */
+export interface PredictRunItem {
+  item_uid: string;
+  language: Language;
+  code: string;
+  question: string;
+}
+
+/** Predict-then-run only: the ordered item list plus deterministic,
+ *  server-authoritative progress. `current_uid` is the first not-yet-run item
+ *  (null when all are run); Run is unlocked when `current_uid` is in
+ *  `predicted_uids`. Sent on join and after each prediction and run. */
+export interface PredictRunState {
+  type: 'predict_run_state';
+  conv_id: string;
+  items: PredictRunItem[];
+  predicted_uids: string[];
+  ran_uids: string[];
+  current_uid: string | null;
+  complete: boolean;
+}
+
 export type ServerMessage =
   | HistorySnapshot
   | ServerChatMessage
@@ -214,4 +236,5 @@ export type ServerMessage =
   | RateLimitedMessage
   | ConversationTitleUpdated
   | EditorUnlocked
+  | PredictRunState
   | AssessmentStatus;

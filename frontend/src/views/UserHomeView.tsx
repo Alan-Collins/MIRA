@@ -9,7 +9,7 @@ const IMPERSONATING_KEY = 'mira:impersonating';
 export function UserHomeView() {
   const [impersonating] = useState(() => sessionStorage.getItem(IMPERSONATING_KEY) === 'true');
   // Default to 1 during loading so cards don't flash grey before data loads
-  const [counts, setCounts] = useState<Record<string, number>>({ ta_office_hours: 1, pair_coding: 1, broken_code: 1 });
+  const [counts, setCounts] = useState<Record<string, number>>({ ta_office_hours: 1, pair_coding: 1, broken_code: 1, predict_run: 1 });
 
   useEffect(() => {
     authedFetch('/exercises/counts')
@@ -85,6 +85,17 @@ export function UserHomeView() {
               <h3>Broken Code</h3>
             </div>
             <p>Diagnose and fix a planted bug: state what the code should do, what's wrong, and how to fix it.</p>
+          </div>
+
+          <div
+            className={cardClass('predict_run')}
+            role="button"
+            onClick={() => navigate('exercise-list', { kind: 'predict_run' })}
+          >
+            <div className="card__title-row">
+              <h3>Predict &amp; Run</h3>
+            </div>
+            <p>Predict what each code snippet does before you run it, then reconcile any surprises.</p>
           </div>
 
           <div

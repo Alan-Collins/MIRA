@@ -31,6 +31,14 @@ export async function launchExercise(exercise: LaunchableExercise): Promise<void
     navigate('broken-code', { exerciseId: exercise.id, convId, exercise });
     return;
   }
+  if (exercise.kind === 'predict_run') {
+    const convId = await getOrCreateConvId('predict_run', {
+      id: exercise.id,
+      updated_at: exercise.updated_at as string,
+    });
+    navigate('predict-run', { exerciseId: exercise.id, convId, exercise });
+    return;
+  }
   const mode = (exercise.mode as string | null) ?? 'driver';
   const convId = await getOrCreateConvIdForPair(exercise.id, mode, exercise.updated_at as string);
   navigate('pair-coding', { exerciseId: exercise.id, mode, convId, exercise });

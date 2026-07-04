@@ -44,8 +44,16 @@ type Exercise = {
   completion_criterion_uids?: string[];
   completion_criteria: string | null;
   hidden_tests?: string | null;
+  prediction_items?: PredictionItemDraft[];
   run_mem_limit_mb?: number | null;
   run_timeout_s?: number | null;
+};
+
+type PredictionItemDraft = {
+  item_uid?: string;
+  language: string;
+  code: string;
+  question: string;
 };
 
 type CourseRun = {
@@ -116,7 +124,11 @@ type MetaFormState = {
   hidden_tests: string;
 };
 
-type TabKind = 'ta_office_hours' | 'pair_coding' | 'broken_code';
+type TabKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run';
+
+function makePredictionItem(): PredictionItemDraft {
+  return { language: 'python', code: '', question: '' };
+}
 
 type TaFormState = {
   title: string;
@@ -251,6 +263,7 @@ type FormSnapshot = {
   // for backward compatibility with snapshots written before this feature.
   draftSelection?: Record<string, string[]>;
   draftSubject?: string;
+  predictionItems?: PredictionItemDraft[];
 };
 
 function readFormSnapshot(): FormSnapshot | null {
@@ -330,6 +343,9 @@ export function ExerciseConfigView() {
   const [editingId, setEditingId] = useState<number | null>(restored?.editingId ?? null);
   const [taForm, setTaForm] = useState<TaFormState>(() => restored?.taForm ?? emptyTaForm());
   const [pairForm, setPairForm] = useState<PairFormState>(restored?.pairForm ?? EMPTY_PAIR_FORM);
+  // predict_run only: the ordered snippet items (reuses pairForm for title /
+  // description / manager_prompt / allow_student_reset).
+  const [predictionItems, setPredictionItems] = useState<PredictionItemDraft[]>(restored?.predictionItems ?? [makePredictionItem()]);
   const [metaForm, setMetaForm] = useState<MetaFormState>(
     restored?.metaForm ? { ...EMPTY_META_FORM, ...restored.metaForm } : EMPTY_META_FORM,
   );
@@ -407,8 +423,8 @@ export function ExerciseConfigView() {
   // back restores the form exactly as left. Cleared on save/cancel/delete.
   useEffect(() => {
     if (!showForm) return;
-    writeFormSnapshot({ activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject });
-  }, [showForm, activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject]);
+    writeFormSnapshot({ activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject, predictionItems });
+  }, [showForm, activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject, predictionItems]);
 
   async function loadTestSessions(exerciseId: number) {
     setTestSessions(await listTestSessions(exerciseId));
@@ -478,6 +494,7 @@ export function ExerciseConfigView() {
     setEditingId(null);
     setTaForm(emptyTaForm());
     setPairForm(EMPTY_PAIR_FORM);
+    setPredictionItems([makePredictionItem()]);
     setMetaForm(EMPTY_META_FORM);
     setHiddenTestsCandidate('');
     setHiddenTestsResult(null);
@@ -523,6 +540,16 @@ export function ExerciseConfigView() {
         run_timeout_s: ex.run_timeout_s != null ? String(ex.run_timeout_s) : '',
         allow_student_reset: ex.allow_student_reset ?? true,
       });
+      setPredictionItems(
+        ex.prediction_items?.length
+          ? ex.prediction_items.map((it) => ({
+              item_uid: it.item_uid,
+              language: it.language || 'python',
+              code: it.code || '',
+              question: it.question || '',
+            }))
+          : [makePredictionItem()]
+      );
     }
     setMetaForm({
       slug: ex.slug ?? '',
@@ -577,6 +604,24 @@ export function ExerciseConfigView() {
       completion_criterion_uids: metaForm.completion_criterion_uids,
       completion_criteria: metaForm.completion_criteria || null,
     };
+    if (activeTab === 'predict_run') {
+      return {
+        kind: activeTab,
+        title: pairForm.title,
+        description: pairForm.description || null,
+        manager_prompt: pairForm.manager_prompt || null,
+        allow_student_reset: pairForm.allow_student_reset,
+        prediction_items: predictionItems
+          .filter((it) => it.code.trim() !== '')
+          .map((it) => ({
+            ...(it.item_uid ? { item_uid: it.item_uid } : {}),
+            language: it.language,
+            code: it.code,
+            question: it.question || '',
+          })),
+        ...schedule,
+      };
+    }
     return activeTab === 'ta_office_hours'
       ? {
           kind: activeTab,
@@ -749,6 +794,33 @@ export function ExerciseConfigView() {
           : f.ta_topics,
       }));
       setMetaForm((f) => ({ ...f, objective_references: refs }));
+    } else if (activeTab === 'predict_run') {
+      const rawItems = Array.isArray(draft.prediction_items) ? draft.prediction_items : [];
+      setPairForm((f) => ({
+        ...f,
+        title: s(draft.title) || f.title,
+        description: s(draft.description),
+        manager_prompt: s(draft.manager_prompt),
+      }));
+      setPredictionItems(
+        rawItems.length
+          ? rawItems.map((it) => {
+              const item = it as { language?: unknown; code?: unknown; question?: unknown };
+              const lang = s(item.language);
+              return {
+                language: lang === 'bash' ? 'bash' : 'python',
+                code: s(item.code),
+                question: s(item.question),
+              };
+            })
+          : [makePredictionItem()]
+      );
+      setMetaForm((f) => ({
+        ...f,
+        objective_references: refs,
+        completion_criterion_uids: sa(draft.completion_criterion_uids),
+        completion_criteria: s(draft.completion_criteria),
+      }));
     } else if (activeTab === 'pair_coding') {
       setPairForm((f) => ({
         ...f,
@@ -798,7 +870,7 @@ export function ExerciseConfigView() {
       setTestDraftId(draftId);
       // Snapshot the form now so it is restored when the manager returns.
       writeFormSnapshot({
-        activeTab, editingId, testDraftId: draftId, taForm, pairForm, metaForm,
+        activeTab, editingId, testDraftId: draftId, taForm, pairForm, metaForm, predictionItems,
       });
       if (activeTab === 'ta_office_hours') {
         // One topic per test session: route through the persona picker.
@@ -820,6 +892,11 @@ export function ExerciseConfigView() {
         navigate('broken-code', {
           exerciseId: draftId, convId: session.conv_id,
           exercise: { id: draftId, kind: 'broken_code', title: pairForm.title, updated_at: '' },
+        });
+      } else if (activeTab === 'predict_run') {
+        navigate('predict-run', {
+          exerciseId: draftId, convId: session.conv_id,
+          exercise: { id: draftId, kind: 'predict_run', title: pairForm.title, updated_at: '' },
         });
       } else {
         navigate('pair-coding', {
@@ -1095,6 +1172,12 @@ export function ExerciseConfigView() {
           >
             Broken Code
           </button>
+          <button
+            className={`tab-btn ${activeTab === 'predict_run' ? 'tab-btn--active' : ''}`}
+            onClick={() => setActiveTab('predict_run')}
+          >
+            Predict &amp; Run
+          </button>
         </div>
 
         <div className="toolbar">
@@ -1324,6 +1407,88 @@ export function ExerciseConfigView() {
                   Description
                   <textarea value={pairForm.description} onChange={(e) => setPairForm((f) => ({ ...f, description: e.target.value }))} />
                 </label>
+                {activeTab === 'predict_run' && (
+                  <>
+                    <div className="topics-field">
+                      <span className="topics-field__label">
+                        Prediction snippets
+                        <HelpIcon text="Ordered code snippets the student predicts and then runs. 3–6 short, self-contained, deterministic snippets work best. No expected output is stored — the runner is the answer key." />
+                      </span>
+                      {predictionItems.map((item, i) => (
+                        <div key={i} className="topics-field__row topics-field__row--stacked">
+                          <div className="predict-item__meta">
+                            <strong>Snippet {i + 1}</strong>
+                            <label>
+                              Language
+                              <select
+                                value={item.language}
+                                onChange={(e) => setPredictionItems((items) => items.map((it, j) => j === i ? { ...it, language: e.target.value } : it))}
+                              >
+                                <option value="python">Python</option>
+                                <option value="bash">Bash</option>
+                              </select>
+                            </label>
+                          </div>
+                          <label>
+                            Code
+                            <textarea
+                              value={item.code}
+                              placeholder="A short, deterministic, self-contained snippet"
+                              onChange={(e) => setPredictionItems((items) => items.map((it, j) => j === i ? { ...it, code: e.target.value } : it))}
+                            />
+                          </label>
+                          <label>
+                            Prompt (optional)
+                            <input
+                              type="text"
+                              value={item.question}
+                              placeholder="What will this output/do when run?"
+                              onChange={(e) => setPredictionItems((items) => items.map((it, j) => j === i ? { ...it, question: e.target.value } : it))}
+                            />
+                          </label>
+                          <div className="topics-field__row-controls">
+                            <button
+                              type="button"
+                              aria-label="Move snippet up"
+                              disabled={i === 0}
+                              onClick={() => setPredictionItems((items) => {
+                                const next = [...items];
+                                [next[i - 1], next[i]] = [next[i], next[i - 1]];
+                                return next;
+                              })}
+                            >↑</button>
+                            <button
+                              type="button"
+                              aria-label="Move snippet down"
+                              disabled={i === predictionItems.length - 1}
+                              onClick={() => setPredictionItems((items) => {
+                                const next = [...items];
+                                [next[i], next[i + 1]] = [next[i + 1], next[i]];
+                                return next;
+                              })}
+                            >↓</button>
+                            <button
+                              type="button"
+                              aria-label="Remove snippet"
+                              disabled={predictionItems.length === 1}
+                              onClick={() => setPredictionItems((items) => items.filter((_, j) => j !== i))}
+                            >Remove</button>
+                          </div>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        onClick={() => setPredictionItems((items) => [...items, makePredictionItem()])}
+                      >Add Snippet</button>
+                    </div>
+                    <label>
+                      <span className="label-header">Manager prompt <HelpIcon text="Optional guidance for the prediction coach — the specific misconceptions to probe on a miss. The persona already enforces predict-before-run and never reveals outcomes; don't restate that." /></span>
+                      <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
+                    </label>
+                  </>
+                )}
+                {activeTab !== 'predict_run' && (<>
                 {activeTab === 'pair_coding' && (
                   <>
                     <label>
@@ -1443,6 +1608,7 @@ export function ExerciseConfigView() {
                     )}
                   </div>
                 )}
+                </>)}
                 <label className="checkbox-label">
                   <input
                     type="checkbox"
