@@ -40,6 +40,7 @@ _KIND_MAP: dict[str, tuple[str, str]] = {
     "ta_office_hours": ("student", "office_hours"),
     "pair_coding": ("pair_coder", "pair"),
     "broken_code": ("broken_code", "broken-code"),
+    "predict_run": ("predict_run", "predict-run"),
 }
 
 
@@ -80,6 +81,72 @@ class TaTopic(BaseModel):
 class StudentTaTopic(BaseModel):
     uid: str
     question: str
+
+
+class PredictionItem(BaseModel):
+    """One predict_run snippet. ``item_uid`` is assigned server-side on save; an
+    incoming item may omit it (new item) or carry an existing one (edit)."""
+
+    item_uid: str | None = None
+    language: Literal["python", "bash"] = "python"
+    code: Annotated[str, Field(max_length=32000)]
+    question: Annotated[str, Field(max_length=2000)] = ""
+
+
+def _prediction_items_to_storage(items: list[PredictionItem] | None) -> str:
+    """Serialize predict_run items, assigning a stable uid to any that lack one
+    (and de-duplicating collisions), so transcript/grader references stay valid."""
+    if not items:
+        return "[]"
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in items:
+        uid = (item.item_uid or "").strip()
+        while not uid or uid in seen:
+            uid = secrets.token_hex(4)
+        seen.add(uid)
+        out.append({
+            "item_uid": uid,
+            "language": item.language,
+            "code": item.code,
+            "question": item.question or "",
+        })
+    return json.dumps(out, separators=(",", ":"))
+
+
+def _prediction_items_from_exercise(ex: Exercise) -> list[PredictionItem]:
+    try:
+        data = json.loads(ex.prediction_items_json or "[]")
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, list):
+        return []
+    items: list[PredictionItem] = []
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        items.append(PredictionItem(
+            item_uid=entry.get("item_uid"),
+            language=entry.get("language") if entry.get("language") in ("python", "bash") else "python",
+            code=entry.get("code") or "",
+            question=entry.get("question") or "",
+        ))
+    return items
+
+
+def _validate_prediction_items(items: list[PredictionItem] | None) -> None:
+    """Enforce the predict_run authoring floor: at least one item, each runnable."""
+    if not items:
+        raise HTTPException(
+            status_code=422,
+            detail="Predict-then-run exercises require at least one prediction item.",
+        )
+    for i, item in enumerate(items, 1):
+        if not (item.code or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail=f"Prediction item {i} has empty code.",
+            )
 
 
 def _references_to_storage(
@@ -337,6 +404,7 @@ class ExerciseResponse(BaseModel):
     completion_criterion_uids: list[str] = Field(default_factory=list)
     completion_criteria: str | None = None
     hidden_tests: str | None = None
+    prediction_items: list[PredictionItem] = Field(default_factory=list)
     before_script: str | None = None
     run_mem_limit_mb: int | None = None
     run_timeout_s: int | None = None
@@ -373,6 +441,7 @@ class ExerciseResponse(BaseModel):
             completion_criterion_uids=_completion_uids_from_exercise(ex),
             completion_criteria=ex.completion_criteria,
             hidden_tests=ex.hidden_tests,
+            prediction_items=_prediction_items_from_exercise(ex),
             before_script=ex.before_script,
             run_mem_limit_mb=ex.run_mem_limit_mb,
             run_timeout_s=ex.run_timeout_s,
@@ -482,6 +551,7 @@ class CreateExerciseRequest(BaseModel):
     completion_criterion_uids: list[str] = Field(default_factory=list)
     completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
     hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
+    prediction_items: list[PredictionItem] = Field(default_factory=list)
     before_script: Annotated[str | None, Field(max_length=32000)] = None
     run_mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
     run_timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
@@ -513,6 +583,7 @@ class UpdateExerciseRequest(BaseModel):
     completion_criterion_uids: list[str] | None = None
     completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
     hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
+    prediction_items: list[PredictionItem] | None = None
     before_script: Annotated[str | None, Field(max_length=32000)] = None
     run_mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
     run_timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
@@ -884,6 +955,8 @@ async def create_exercise(
                 status_code=422,
                 detail="Broken-code exercises require hidden_tests asserting the expected behavior.",
             )
+    if body.kind == "predict_run":
+        _validate_prediction_items(body.prediction_items)
     topics = body.topics
     ta_topics_json = "[]"
     persona_names = _assign_persona_names(body.topics)
@@ -936,6 +1009,7 @@ async def create_exercise(
         completion_criterion_uids_json=completion_criterion_uids_json,
         completion_criteria=body.completion_criteria,
         hidden_tests=body.hidden_tests,
+        prediction_items_json=_prediction_items_to_storage(body.prediction_items),
         before_script=body.before_script,
         run_mem_limit_mb=body.run_mem_limit_mb,
         run_timeout_s=body.run_timeout_s,
@@ -1001,6 +1075,13 @@ async def update_exercise(
                 status_code=422,
                 detail="Broken-code exercises require hidden_tests asserting the expected behavior.",
             )
+    if existing.kind == "predict_run" and "prediction_items" in fields:
+        _validate_prediction_items(body.prediction_items)
+    # Convert the parsed items to storage JSON and drop the raw field (repo.update
+    # only accepts prediction_items_json).
+    if "prediction_items" in fields:
+        fields["prediction_items_json"] = _prediction_items_to_storage(body.prediction_items)
+        fields.pop("prediction_items", None)
     next_title = fields.get("title")
     if next_title is not None and await repo.title_exists_for_kind(
         kind=next_kind, title=next_title, exclude_id=exercise_id
@@ -1134,6 +1215,7 @@ async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
         completion_criterion_uids_json=completion_criterion_uids_json,
         completion_criteria=body.completion_criteria,
         hidden_tests=body.hidden_tests,
+        prediction_items_json=_prediction_items_to_storage(body.prediction_items),
         before_script=body.before_script,
         run_mem_limit_mb=body.run_mem_limit_mb,
         run_timeout_s=body.run_timeout_s,

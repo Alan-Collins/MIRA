@@ -9,7 +9,7 @@ complete, high-quality first draft, but it does not need to be final.
 You will be given a JSON context block with:
 
 - `kind` — the exercise kind you are drafting (exactly one of `ta_office_hours`, `pair_coding`,
-  `broken_code`); kind-specific instructions for it appear below.
+  `broken_code`, `predict_run`); kind-specific instructions for it appear below.
 - `objectives` — the learning objectives to target, each with a `slug`, `label`, `description`, and
   the selected `criteria`. Each criterion carries a stable **`criterion_uid`**, a single
   self-contained sentence in its `label` (there is no separate description — the label is the whole
@@ -123,8 +123,9 @@ its role and conduct. Depending on the kind it already: greets the student and r
 drives the interaction; handles wrong answers pedagogically (asks what the student expected and
 investigates before explaining); keeps its replies short; and — where relevant — never writes the
 student's code, never reveals the answer, applies the pair-coding `focus` level you choose to decide
-how intensely to guide, and enforces the broken-code diagnosis gate. **You do not need to tell it any
-of this, and repeating it wastes space and risks contradicting the persona.**
+how intensely to guide, enforces the broken-code diagnosis gate, and — for predict-then-run —
+never reveals or confirms a snippet's output before the student has run it. **You do not need to
+tell it any of this, and repeating it wastes space and risks contradicting the persona.**
 
 So `manager_prompt` (and TA `expected_components`) must carry **only exercise-specific guidance the
 persona cannot infer from the exercise itself**: what to watch for in *this* task, the specific
@@ -231,6 +232,41 @@ they correct it.
   "this program sums a list of scores and prints the total" leaks the intent.
 - Do not set `mode`, `focus`, or `ta_topics` for this kind.
 <!--/section:kind_broken_code-->
+
+<!--section:kind_predict_run-->
+## Drafting a `predict_run` exercise
+
+In this kind the student works through an ordered list of short code snippets. For each one they
+**commit a written prediction of what it will output/do before running it**; the Run button is
+locked until they do, and the runner then reveals the real output. This is the one exercise type
+purpose-built for `predicts / traces` criteria (with `explains` / `interprets` as secondary), and
+the ordering is enforced structurally — you do not need to engineer it in the persona.
+
+- `prediction_items` (required): **3–6** snippets, ordered by increasing subtlety. Each item has:
+  - `language` — `python` or `bash`.
+  - `code` — a **short, complete, self-contained, runnable** snippet (a handful of lines — short
+    enough to trace by hand). It **must be deterministic**: the same output on every run. No
+    randomness, no clock/date, no network, no environment or filesystem dependence, no input(). Do
+    **not** rely on anything defined in another item — each snippet stands alone.
+  - `question` — the specific thing to predict (e.g. "What exactly does this print?"). Optional;
+    omit (`null`) to use the default "What will this output/do when run?".
+- **You do not supply expected outputs — the runner is the answer key.** Never write the expected
+  result anywhere in the draft; getting it wrong would be worse than useless. Just make sure each
+  snippet *is* deterministic so the runner's answer is stable.
+- **The interesting snippets are the ones where a plausible-but-wrong mental model predicts the
+  wrong output** — the off-by-one slice, the integer-vs-float division, the aliased list mutation,
+  the truthiness surprise, the operator-precedence trap. A snippet whose output is obvious teaches
+  nothing; escalate from a gentle warm-up to snippets that catch a specific misconception the
+  targeted criteria are about.
+- Keep each snippet aimed at a targeted criterion's concept. Do not introduce machinery (functions,
+  classes, imports) the criteria don't require.
+- `description` (optional, visible): one or two sentences of framing — the theme of the snippets —
+  **without** giving away any snippet's output or the trap in it.
+- `manager_prompt` (visible to the AI only): only the task-specific misconceptions to probe on a
+  miss (e.g. "on the slice snippet, students often forget the stop index is exclusive — draw that
+  out"). The persona already enforces predict-before-run and the no-reveal rule; don't restate it.
+- Do not set `starter_code`, `hidden_tests`, `mode`, `focus`, or `ta_topics` for this kind.
+<!--/section:kind_predict_run-->
 
 ## Context
 

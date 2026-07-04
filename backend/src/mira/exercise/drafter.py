@@ -38,10 +38,11 @@ DRAFT_SECTION_KEYS = frozenset(
         "kind_ta_office_hours",
         "kind_pair_coding",
         "kind_broken_code",
+        "kind_predict_run",
     }
 )
 
-SUPPORTED_KINDS = frozenset({"ta_office_hours", "pair_coding", "broken_code"})
+SUPPORTED_KINDS = frozenset({"ta_office_hours", "pair_coding", "broken_code", "predict_run"})
 
 _DRAFT_MAX_TOKENS = 8192
 
@@ -96,10 +97,26 @@ class _BrokenDraft(BaseModel):
     completion_criterion_uids: list[str] = Field(default_factory=list)
 
 
+class _PredictionItemDraft(BaseModel):
+    language: str
+    code: str
+    question: str | None = None
+
+
+class _PredictRunDraft(BaseModel):
+    title: str
+    description: str | None = None
+    prediction_items: list[_PredictionItemDraft]
+    manager_prompt: str | None = None
+    completion_criteria: str | None = None
+    completion_criterion_uids: list[str] = Field(default_factory=list)
+
+
 _KIND_MODELS: dict[str, type[BaseModel]] = {
     "ta_office_hours": _TaDraft,
     "pair_coding": _PairDraft,
     "broken_code": _BrokenDraft,
+    "predict_run": _PredictRunDraft,
 }
 
 
@@ -219,6 +236,44 @@ _OUTPUT_CONFIGS: dict[str, dict] = {
                     "intended_behavior",
                     "the_bug",
                     "the_fix",
+                    "completion_criteria",
+                    "completion_criterion_uids",
+                ],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "predict_run": {
+        "format": {
+            "type": "json_schema",
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "minLength": 1},
+                    "description": _nullable_str(),
+                    "prediction_items": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "language": {"type": "string", "enum": ["python", "bash"]},
+                                "code": {"type": "string", "minLength": 1},
+                                "question": _nullable_str(),
+                            },
+                            "required": ["language", "code", "question"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "manager_prompt": _nullable_str(),
+                    "completion_criteria": _nullable_str(),
+                    "completion_criterion_uids": _uid_array(),
+                },
+                "required": [
+                    "title",
+                    "description",
+                    "prediction_items",
+                    "manager_prompt",
                     "completion_criteria",
                     "completion_criterion_uids",
                 ],
