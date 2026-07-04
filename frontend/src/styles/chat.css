@@ -56,7 +56,12 @@
   border-radius: var(--radius);
   font-size: 13.5px;
   line-height: 1.55;
+  /* Keep the bubble inside its row on narrow/mobile viewports; break long
+     unbreakable tokens (URLs, identifiers) rather than widening the row. */
+  max-width: 100%;
+  min-width: 0;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .msg-row.user .msg-bubble {
@@ -116,6 +121,8 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 10px 13px;
+  /* Code blocks scroll horizontally within the bubble instead of widening it. */
+  max-width: 100%;
   overflow-x: auto;
   margin: 6px 0;
   font-variant-ligatures: none;

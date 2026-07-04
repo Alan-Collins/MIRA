@@ -42,6 +42,10 @@
 
 .code-scroll {
   flex: 1;
+  /* min-height:0 lets this flex child shrink below its content height so the
+     read-only source view (e.g. in the transcript viewer) actually scrolls
+     instead of expanding and being clipped by the panel's overflow:hidden. */
+  min-height: 0;
   overflow: auto;
   padding: 0;
 }
