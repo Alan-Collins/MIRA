@@ -8,6 +8,7 @@ import { HelpButton } from '../components/HelpButton';
 import { DebriefModal } from '../components/DebriefModal';
 import { loadDebrief, type Debrief } from '../lib/debrief';
 import { type ExerciseGroup, groupExercisesByModule } from '../lib/exerciseGrouping';
+import { loadCollapseState, saveCollapseState } from '../lib/collapseState';
 import '../styles/exercise-list.css';
 
 type Exercise = {
@@ -79,14 +80,6 @@ function collapseStorageKey(kind: string): string {
   return `mira:exlist-collapsed:${kind}`;
 }
 
-function loadCollapsed(kind: string): Record<string, boolean> {
-  try {
-    return JSON.parse(localStorage.getItem(collapseStorageKey(kind)) || '{}');
-  } catch {
-    return {};
-  }
-}
-
 function debriefSeenKey(exerciseId: number): string {
   return `mira:debrief-seen:${exerciseId}`;
 }
@@ -135,7 +128,7 @@ export function ExerciseListView({ kind }: Props) {
   // Collapse state for the Active/Archived areas and their module rows, persisted
   // as one JSON map per kind. Defaults: Active expanded, Archived collapsed,
   // module rows expanded.
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => loadCollapsed(kind));
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => loadCollapseState(collapseStorageKey(kind)));
 
   const isCollapsed = useCallback(
     (subKey: string, defaultCollapsed: boolean): boolean =>
@@ -148,7 +141,7 @@ export function ExerciseListView({ kind }: Props) {
       setCollapsed((prev) => {
         const current = subKey in prev ? prev[subKey] : defaultCollapsed;
         const next = { ...prev, [subKey]: !current };
-        localStorage.setItem(collapseStorageKey(kind), JSON.stringify(next));
+        saveCollapseState(collapseStorageKey(kind), next);
         return next;
       });
     },

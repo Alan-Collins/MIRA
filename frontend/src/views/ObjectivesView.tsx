@@ -3,10 +3,15 @@ import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { createTestoutConvId } from '../lib/convId';
 import { launchExerciseById } from '../lib/launchExercise';
+import { loadCollapseState, saveCollapseState } from '../lib/collapseState';
 import { TopBar } from '../components/TopBar';
 import { HelpButton } from '../components/HelpButton';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
+
+// Module collapse state persists per course-level module slug (not per user),
+// mirroring the exercise list. Sections default to collapsed until expanded.
+const COLLAPSE_KEY = 'mira:objectives-collapsed';
 
 type TargetingExercise = {
   exercise_id: number;
@@ -74,7 +79,8 @@ export function ObjectivesView() {
   const [data, setData] = useState<ObjectivesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<Record<string, boolean>>({});
+  // Per-module collapse map ({ [sectionKey]: collapsed }); absent ⇒ collapsed.
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => loadCollapseState(COLLAPSE_KEY));
   // Per-objective criterion-breakdown expansion, keyed by objective slug.
   const [criteriaOpen, setCriteriaOpen] = useState<Record<string, boolean>>({});
   const [launching, setLaunching] = useState<number | null>(null);
@@ -86,11 +92,6 @@ export function ObjectivesView() {
       const r = await fetch(`${API_BASE}/me/objectives`, { headers: authHeaders() });
       const d: ObjectivesResponse = await r.json();
       setData(d);
-      if (initial) {
-        const openState: Record<string, boolean> = {};
-        d.modules?.forEach((s, i) => { openState[s.module?.slug ?? `__general_${i}`] = i === 0; });
-        setOpen(openState);
-      }
     } catch {
       setError('Could not load your objectives.');
     } finally {
@@ -147,6 +148,27 @@ export function ObjectivesView() {
     return s.module?.slug ?? `__general_${i}`;
   }
 
+  function isOpen(key: string): boolean {
+    // Absent from the map ⇒ collapsed (default on first ever visit).
+    return collapsed[key] === false;
+  }
+
+  function persistCollapsed(next: Record<string, boolean>) {
+    saveCollapseState(COLLAPSE_KEY, next);
+    setCollapsed(next);
+  }
+
+  function toggleSection(key: string) {
+    const current = collapsed[key] ?? true;
+    persistCollapsed({ ...collapsed, [key]: !current });
+  }
+
+  function setAllSections(sectionsCollapsed: boolean) {
+    const next = { ...collapsed };
+    data?.modules?.forEach((s, i) => { next[sectionKey(s, i)] = sectionsCollapsed; });
+    persistCollapsed(next);
+  }
+
   return (
     <div className="objectives-view">
       <TopBar logoLabel="MIRA">
@@ -168,9 +190,16 @@ export function ObjectivesView() {
           <p>No course objectives are available yet.</p>
         )}
 
+        {data && data.modules && data.modules.length > 0 && (
+          <div className="objectives-controls">
+            <button className="btn-secondary btn-sm" onClick={() => setAllSections(false)}>Expand all</button>
+            <button className="btn-secondary btn-sm" onClick={() => setAllSections(true)}>Collapse all</button>
+          </div>
+        )}
+
         {data?.modules?.map((section, i) => {
           const key = sectionKey(section, i);
-          const isOpen = open[key] ?? false;
+          const open = isOpen(key);
           const moduleId = section.module?.id;
           const allOptedOut = section.objectives.length > 0 && section.objectives.every((o) => o.opted_out);
           return (
@@ -178,10 +207,10 @@ export function ObjectivesView() {
               <div className="objectives-module__bar">
                 <button
                   className="objectives-module__header"
-                  aria-expanded={isOpen}
-                  onClick={() => setOpen((o) => ({ ...o, [key]: !o[key] }))}
+                  aria-expanded={open}
+                  onClick={() => toggleSection(key)}
                 >
-                  <span className="objectives-module__caret">{isOpen ? '▾' : '▸'}</span>
+                  <span className="objectives-module__caret">{open ? '▾' : '▸'}</span>
                   {section.module?.title ?? 'General'}
                   <span className="objectives-module__count">{section.objectives.length}</span>
                 </button>
@@ -194,7 +223,7 @@ export function ObjectivesView() {
                   </button>
                 )}
               </div>
-              {isOpen && (
+              {open && (
                 <ul className="objectives-list">
                   {section.objectives.map((item) => (
                     <li className={`objective-card${item.opted_out ? ' objective-card--opted-out' : ''}`} key={item.objective.slug}>

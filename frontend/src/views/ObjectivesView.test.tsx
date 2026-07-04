@@ -64,6 +64,8 @@ function makeResponse(optoutEnabled = false, filesOptedOut = false) {
 
 const RESPONSE = makeResponse();
 
+const COLLAPSE_KEY = 'mira:objectives-collapsed';
+
 async function renderView() {
   vi.resetModules();
   const { ObjectivesView } = await import('./ObjectivesView');
@@ -72,20 +74,64 @@ async function renderView() {
 
 describe('ObjectivesView', () => {
   beforeEach(() => {
+    localStorage.clear();
     mockFetch.mockReset();
     mockNavigate.mockReset();
     mockCreateTestout.mockReset();
     mockLaunchById.mockReset();
+    // Most tests exercise the newest module's contents; keep Week 2 expanded so
+    // they don't each have to click it open. Collapse behavior is covered
+    // separately below.
+    localStorage.setItem(COLLAPSE_KEY, JSON.stringify({ 'week-02': false }));
   });
 
-  it('renders module sections with the newest expanded and a test-out button', async () => {
+  it('renders module sections and a test-out button for the expanded module', async () => {
     mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
     await renderView();
 
     await waitFor(() => expect(screen.getByText('Week 2')).toBeInTheDocument());
-    // Newest section (Week 2) is expanded, so its objective is visible.
     expect(screen.getByText('File IO')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /test out/i })).toBeInTheDocument();
+  });
+
+  it('collapses all module sections by default on first visit', async () => {
+    localStorage.clear();
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
+    await renderView();
+
+    await waitFor(() => expect(screen.getByText('Week 2')).toBeInTheDocument());
+    // Headers are shown but their objectives are hidden until expanded.
+    expect(screen.queryByText('File IO')).not.toBeInTheDocument();
+    expect(screen.queryByText('Lists')).not.toBeInTheDocument();
+  });
+
+  it('persists a module\'s expanded state across visits', async () => {
+    localStorage.clear();
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
+    const first = await renderView();
+
+    await waitFor(() => expect(screen.getByText('Week 2')).toBeInTheDocument());
+    await userEvent.click(screen.getByText('Week 2'));
+    expect(screen.getByText('File IO')).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '{}')).toMatchObject({ 'week-02': false });
+
+    // Re-mount: the expanded state is restored from storage without clicking.
+    first.unmount();
+    await renderView();
+    await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+  });
+
+  it('collapses and expands every section via the header controls', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
+    await renderView();
+
+    await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: /collapse all/i }));
+    expect(screen.queryByText('File IO')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /expand all/i }));
+    expect(screen.getByText('File IO')).toBeInTheDocument();
+    expect(screen.getByText('Lists')).toBeInTheDocument();
   });
 
   it('shows a per-criterion breakdown with state pills when expanded', async () => {

@@ -19,6 +19,13 @@
   margin-bottom: 1.5rem;
 }
 
+.objectives-controls {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin-bottom: 1rem;
+}
+
 .objectives-module {
   border: 1px solid var(--border);
   border-radius: 8px;
