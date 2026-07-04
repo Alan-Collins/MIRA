@@ -1438,3 +1438,66 @@ def test_draft_exercise_propagates_draft_error(client: TestClient):
     finally:
         client.app.state.exercise_drafter = original
     assert resp.status_code == 502
+
+
+# ---------------------------------------------------------------------------
+# predict_run — prediction items round-trip and validation
+# ---------------------------------------------------------------------------
+
+def test_create_predict_run_exercise_assigns_item_uids(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={
+            "kind": "predict_run",
+            "title": "Trace These",
+            "description": "Predict each snippet.",
+            "prediction_items": [
+                {"language": "python", "code": "print(2 + 2)", "question": "What prints?"},
+                {"language": "python", "code": "print([1, 2][0])"},
+            ],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    items = data["prediction_items"]
+    assert len(items) == 2
+    assert all(it["item_uid"] for it in items)
+    assert items[0]["item_uid"] != items[1]["item_uid"]
+    assert items[0]["code"] == "print(2 + 2)"
+
+
+def test_create_predict_run_rejects_no_items(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={"kind": "predict_run", "title": "Empty", "prediction_items": []},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_update_predict_run_items_round_trip(client: TestClient):
+    token = _manager_token(client)
+    created = client.post(
+        "/exercises",
+        json={
+            "kind": "predict_run",
+            "title": "Trace v1",
+            "prediction_items": [{"language": "python", "code": "print(1)"}],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    resp = client.put(
+        f"/exercises/{created['id']}",
+        json={"prediction_items": [
+            {"language": "bash", "code": "echo hi", "question": "output?"},
+            {"language": "python", "code": "print(9)"},
+        ]},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["prediction_items"]
+    assert [it["language"] for it in items] == ["bash", "python"]
+    assert all(it["item_uid"] for it in items)
