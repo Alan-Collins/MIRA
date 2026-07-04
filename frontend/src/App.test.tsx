@@ -32,6 +32,7 @@ describe('App startup auth gating', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     localStorage.clear();
+    window.location.hash = '';
   });
 
   it('renders the login view when no token is stored, without validating', async () => {
@@ -75,6 +76,7 @@ describe('App browser history navigation', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     localStorage.clear();
+    window.location.hash = '';
     window.history.replaceState(null, '');
   });
 
@@ -132,5 +134,72 @@ describe('App browser history navigation', () => {
       window.history.forward();
     });
     expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+  });
+
+  it('updates the address-bar hash when navigating', async () => {
+    await renderLoggedIn();
+    dispatchNavigate('help', { section: 'pair-coding' });
+    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/help/pair-coding');
+  });
+
+  it('normalizes the seeded entry hash on mount', async () => {
+    await renderLoggedIn();
+    expect(window.location.hash).toBe('#/home');
+  });
+});
+
+describe('App hash deep-linking', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    localStorage.clear();
+    window.location.hash = '';
+    window.history.replaceState(null, '');
+  });
+
+  async function renderAt(hash: string, role: 'user' | 'manager' = 'user') {
+    window.location.hash = hash;
+    localStorage.setItem('mira:token', 'good-token');
+    localStorage.setItem('mira:role', role);
+    routeFetch(200);
+    return renderApp();
+  }
+
+  it('opens a reconstructable route from the hash on load', async () => {
+    await renderAt('#/help/faq');
+    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+    expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('help');
+  });
+
+  it('falls a live-session deep link back to its exercise list', async () => {
+    await renderAt('#/pair-coding');
+    // No in-memory launch state → lands on the pair-coding exercise list.
+    await waitFor(() => {
+      expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('exercise-list');
+    });
+  });
+
+  it('sends a student deep-linking to a manager-only route back home', async () => {
+    await renderAt('#/reporting', 'user');
+    await waitFor(() => {
+      expect(screen.getByText(/Choose a learning tool/i)).toBeInTheDocument();
+    });
+    expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('user-home');
+  });
+
+  it('lands an unauthenticated deep link on login, then resumes after login', async () => {
+    window.location.hash = '#/help/faq';
+    routeFetch(200);
+    await renderApp();
+    // No token → login view.
+    expect(await screen.findByLabelText(/username/i)).toBeInTheDocument();
+
+    // Simulate a successful login navigating to the plain home route.
+    localStorage.setItem('mira:role', 'user');
+    act(() => {
+      window.dispatchEvent(new CustomEvent('mira:navigate', { detail: { route: 'user-home' } }));
+    });
+    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/help/faq');
   });
 });

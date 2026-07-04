@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { getToken, getUserRole, validateToken } from './lib/auth';
 import type { AppRoute } from './lib/navigate';
+import { routeToHash, parseHash, deepLinkFallback, type ParsedRoute } from './lib/routeUrl';
 import { LoginView } from './views/LoginView';
 import { UserHomeView } from './views/UserHomeView';
 import { ManagerHomeView } from './views/ManagerHomeView';
@@ -29,38 +30,106 @@ const ReportingView = lazy(() =>
   import('./views/ReportingView').then((m) => ({ default: m.ReportingView })),
 );
 
-function getInitialRoute(): AppRoute {
+// Routes only reachable from the manager home. A student deep-linking to one
+// falls back to their own home rather than loading a page they can't use.
+const MANAGER_ONLY: ReadonlySet<AppRoute> = new Set<AppRoute>([
+  'manager-home',
+  'reporting',
+  'user-management',
+  'system-config',
+  'exercise-config',
+  'course-config',
+  'course-packages',
+  'issue-reports',
+]);
+
+/**
+ * Resolve a parsed hash into the route we should actually show for `role`,
+ * applying cold-deep-link fallbacks, the manager-only guard, and home
+ * normalization (login/home hashes always land on the role's real home).
+ */
+function resolveTarget(parsed: ParsedRoute | null, role: 'user' | 'manager' | null): ParsedRoute {
+  const home: AppRoute = role === 'manager' ? 'manager-home' : 'user-home';
+  if (!parsed) return { route: home };
+  const t = deepLinkFallback(parsed);
+  if (t.route === 'login' || t.route === 'user-home' || t.route === 'manager-home') {
+    return { route: home };
+  }
+  if (MANAGER_ONLY.has(t.route) && role !== 'manager') return { route: home };
+  return t;
+}
+
+interface Startup extends ParsedRoute {
+  /** Intended deep-link hash to resume after login, or null. */
+  pendingHash: string | null;
+}
+
+function getStartup(): Startup {
+  const parsed = parseHash(window.location.hash);
+  const intendedHash = parsed ? window.location.hash : null;
   const token = getToken();
-  if (!token) return 'login';
-  const role = getUserRole();
-  return role === 'manager' ? 'manager-home' : 'user-home';
+  if (!token) return { route: 'login', state: undefined, pendingHash: intendedHash };
+  const t = resolveTarget(parsed, getUserRole());
+  return { route: t.route, state: t.state, pendingHash: intendedHash };
 }
 
 export default function App() {
-  const [route, setRoute] = useState<AppRoute>(getInitialRoute);
-  const [routeState, setRouteState] = useState<unknown>(undefined);
+  const [startup] = useState(getStartup);
+  const [route, setRoute] = useState<AppRoute>(startup.route);
+  const [routeState, setRouteState] = useState<unknown>(startup.state);
+  // Intended deep-link hash captured on mount. Consulted when a login completes
+  // (unauthenticated or invalid-token deep-link) so the user resumes where they
+  // were headed. Cleared once a valid session is confirmed.
+  const pendingHashRef = useRef<string | null>(startup.pendingHash);
   // A token in localStorage proves nothing about its validity, so when one is
   // present we block the initial render on a backend check (`/auth/me`) rather
   // than dropping the user into a page where every request 401s.
   const [validating, setValidating] = useState(() => getToken() !== null);
 
   useEffect(() => {
-    // Seed the current history entry so Back/Forward restore MIRA routes
-    // instead of leaving the app on the first Back press. Uses the initial
-    // route/state captured on mount; the effect intentionally runs once.
-    window.history.replaceState({ miraRoute: route, miraState: routeState ?? null }, '');
+    // Seed the current history entry so Back/Forward restore MIRA routes instead
+    // of leaving the app on the first Back press, and normalize the address-bar
+    // hash so the seeded entry is itself a shareable URL.
+    window.history.replaceState(
+      { miraRoute: route, miraState: routeState ?? null },
+      '',
+      routeToHash(route, routeState),
+    );
 
     function handleNavigate(e: Event) {
       const detail = (e as CustomEvent).detail as { route: AppRoute; state?: unknown };
-      window.history.pushState({ miraRoute: detail.route, miraState: detail.state ?? null }, '');
-      setRoute(detail.route);
-      setRouteState(detail.state);
+      let next: ParsedRoute = { route: detail.route, state: detail.state };
+      // A login just completed: resume the intended deep link instead of the
+      // plain home route LoginView navigates to.
+      if (
+        pendingHashRef.current &&
+        (detail.route === 'user-home' || detail.route === 'manager-home')
+      ) {
+        next = resolveTarget(parseHash(pendingHashRef.current), getUserRole());
+        pendingHashRef.current = null;
+      }
+      window.history.pushState(
+        { miraRoute: next.route, miraState: next.state ?? null },
+        '',
+        routeToHash(next.route, next.state),
+      );
+      setRoute(next.route);
+      setRouteState(next.state);
     }
     function handlePopState(e: PopStateEvent) {
       const st = e.state as { miraRoute?: AppRoute; miraState?: unknown } | null;
-      if (!st || !st.miraRoute) return;
-      setRoute(st.miraRoute);
-      setRouteState(st.miraState ?? undefined);
+      if (st && st.miraRoute) {
+        // Rich in-memory state is the source of truth for restored entries.
+        setRoute(st.miraRoute);
+        setRouteState(st.miraState ?? undefined);
+        return;
+      }
+      // A stateless entry (e.g. a hand-edited URL): reconstruct from the hash.
+      const parsed = parseHash(window.location.hash);
+      if (!parsed) return;
+      const target = resolveTarget(parsed, getUserRole());
+      setRoute(target.route);
+      setRouteState(target.state);
     }
     window.addEventListener('mira:navigate', handleNavigate);
     window.addEventListener('popstate', handlePopState);
@@ -76,10 +145,13 @@ export default function App() {
     let cancelled = false;
     validateToken().then((valid) => {
       if (cancelled) return;
-      if (!valid) {
+      if (valid) {
+        // Session confirmed — we're already at the resolved deep link.
+        pendingHashRef.current = null;
+      } else {
         setRoute('login');
         setRouteState(undefined);
-        window.history.replaceState({ miraRoute: 'login', miraState: null }, '');
+        window.history.replaceState({ miraRoute: 'login', miraState: null }, '', routeToHash('login'));
       }
       setValidating(false);
     });

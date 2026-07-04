@@ -1,0 +1,111 @@
+import { describe, it, expect } from 'vitest';
+import { routeToHash, parseHash, deepLinkFallback } from './routeUrl';
+import type { AppRoute } from './navigate';
+
+describe('routeToHash', () => {
+  it('serializes a plain route', () => {
+    expect(routeToHash('settings')).toBe('#/settings');
+    expect(routeToHash('user-home')).toBe('#/home');
+    expect(routeToHash('exercise-history')).toBe('#/history');
+  });
+
+  it('encodes the help section as a param', () => {
+    expect(routeToHash('help', { section: 'pair-coding' })).toBe('#/help/pair-coding');
+    expect(routeToHash('help')).toBe('#/help');
+  });
+
+  it('encodes the exercise-list kind as a param', () => {
+    expect(routeToHash('exercise-list', { kind: 'pair_coding' })).toBe('#/exercises/pair_coding');
+    expect(routeToHash('exercise-list')).toBe('#/exercises');
+  });
+
+  it('encodes the mentor conversation id as a param', () => {
+    expect(routeToHash('mentor-standalone', { convId: 'abc-123' })).toBe('#/mentor/abc-123');
+    expect(routeToHash('mentor-standalone')).toBe('#/mentor');
+  });
+
+  it('URL-encodes param values that contain reserved characters', () => {
+    expect(routeToHash('mentor-standalone', { convId: 'a/b c' })).toBe('#/mentor/a%2Fb%20c');
+  });
+});
+
+describe('parseHash', () => {
+  it('returns null for an empty or bare hash', () => {
+    expect(parseHash('')).toBeNull();
+    expect(parseHash('#')).toBeNull();
+    expect(parseHash('#/')).toBeNull();
+  });
+
+  it('returns null for an unknown segment', () => {
+    expect(parseHash('#/nonsense')).toBeNull();
+  });
+
+  it('parses a plain route', () => {
+    expect(parseHash('#/settings')).toEqual({ route: 'settings' });
+    expect(parseHash('#/home')).toEqual({ route: 'user-home' });
+  });
+
+  it('parses the help section', () => {
+    expect(parseHash('#/help/pair-coding')).toEqual({ route: 'help', state: { section: 'pair-coding' } });
+    expect(parseHash('#/help')).toEqual({ route: 'help' });
+  });
+
+  it('parses a valid exercise-list kind and drops an invalid one', () => {
+    expect(parseHash('#/exercises/broken_code')).toEqual({
+      route: 'exercise-list',
+      state: { kind: 'broken_code' },
+    });
+    expect(parseHash('#/exercises/bogus')).toEqual({ route: 'exercise-list' });
+  });
+
+  it('parses and decodes the mentor conversation id', () => {
+    expect(parseHash('#/mentor/abc-123')).toEqual({
+      route: 'mentor-standalone',
+      state: { convId: 'abc-123' },
+    });
+    expect(parseHash('#/mentor/a%2Fb%20c')).toEqual({
+      route: 'mentor-standalone',
+      state: { convId: 'a/b c' },
+    });
+  });
+});
+
+describe('round-trip', () => {
+  const cases: [AppRoute, unknown][] = [
+    ['settings', undefined],
+    ['user-home', undefined],
+    ['reporting', undefined],
+    ['help', { section: 'faq' }],
+    ['exercise-list', { kind: 'ta_office_hours' }],
+    ['mentor-standalone', { convId: 'conv-99' }],
+  ];
+  it.each(cases)('routeToHash → parseHash preserves %s', (route, state) => {
+    const parsed = parseHash(routeToHash(route, state));
+    expect(parsed).toEqual(state === undefined ? { route } : { route, state });
+  });
+});
+
+describe('deepLinkFallback', () => {
+  it('falls a cold pair-coding link back to its exercise list', () => {
+    expect(deepLinkFallback({ route: 'pair-coding' })).toEqual({
+      route: 'exercise-list',
+      state: { kind: 'pair_coding' },
+    });
+  });
+
+  it('falls persona-select back to the TA office hours list', () => {
+    expect(deepLinkFallback({ route: 'persona-select' })).toEqual({
+      route: 'exercise-list',
+      state: { kind: 'ta_office_hours' },
+    });
+  });
+
+  it('falls testout back to the user home', () => {
+    expect(deepLinkFallback({ route: 'testout' })).toEqual({ route: 'user-home' });
+  });
+
+  it('leaves a reconstructable route untouched', () => {
+    const parsed = { route: 'help' as AppRoute, state: { section: 'faq' } };
+    expect(deepLinkFallback(parsed)).toBe(parsed);
+  });
+});
