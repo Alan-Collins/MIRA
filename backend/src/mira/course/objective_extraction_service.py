@@ -297,6 +297,7 @@ class ObjectiveExtractionService:
             rendered_prompt = self._prompts.render(
                 "extract_course_objectives",
                 input_json=json.dumps(input_json, indent=2, sort_keys=True),
+                verb_evidence_standards=self._prompts.load("verb_evidence_standards"),
             )
             model = await self._resolve_model()
             raw_output: str | None = None

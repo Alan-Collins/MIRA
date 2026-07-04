@@ -67,6 +67,25 @@ objectives from incidental examples or throwaway context.
 This rule must hold regardless of how much material you are given: a large module yields *more
 objectives at the same granularity*, never broader umbrella objectives or dropped sub-topics.
 
+**Error and output material.** When the material demonstrates an error, a traceback, or notable
+program output — and *especially* when it names reading error messages or output as a skill —
+treat that as an assessable act, not incidental context. If fixing the error is in scope, draft a
+`debugs_corrects` criterion (fix **and** name the cause). If the skill is reading the message or
+output rather than fixing it, draft an `interprets` criterion. Do not let a demonstrated traceback
+pass through covered only by `predicts`/`explains` criteria when the material treats reading it as
+the point.
+
+**Synthesis within the material, not canon-import.** You may author criteria that *combine* facts
+the material teaches into a deeper probe — the strongest discriminators are apparent-paradox probes.
+If the material teaches that strings are immutable *and* shows `s += t` working, "Student explains
+why `s += t` succeeds on an immutable `str`, citing the creation of a new object" is a better
+criterion than restating either fact alone. Transferring a taught concept to a novel instance (new
+variable names, new values, the same concept) is likewise fine. What you must **not** do is
+*canon-import*: never gate knowledge the material neither states nor demonstrates just because the
+wider subject canon includes it (no "Student explains string interning" merely because Python does
+it). Requirements beyond what the material teaches are the manager's call, made through **seeds**
+(Step 3). Keep the rule that a `rationale` must never claim material support that isn't there.
+
 ### Step 3 — Reconciliation
 
 If the material contains an explicit objective list (typically near the top, often under a
@@ -163,24 +182,31 @@ Each criterion is later scored *on its own* against a session transcript, so eac
   writes the syntax for X." Advanced material gets criteria like "student predicts the
   behaviour of X under condition Y."
 
-**Controlled verb vocabulary** — choose the verb whose evidence standard matches the depth of the
-demonstration. Emit it as the criterion's structured **`verb`** field (one of the slugs below);
-the `label` stays the human-readable sentence and should still *read* as if it leads with that
-verb, but grading follows the field, not the prose:
+**Controlled verb vocabulary.** Every criterion carries a structured **`verb`** field — one of the
+slugs below — that fixes what counts as evidence when the criterion is later scored. Choose the verb
+whose evidence standard matches the depth of demonstration the material supports. The `label` stays
+the human-readable sentence and must still *read* as if it leads with that verb (the lead-verb check
+in Step 5 enforces this), but grading follows the field, not the prose. The verb classes and the
+evidence floor each one sets are:
 
-- **`states_defines`** — recalls a fact or definition in their own words (recall).
-- **`writes_implements`** — produces working code for a stated task (also covers
-  modifying / extending / refactoring existing code).
-- **`predicts_traces`** — says what code will do *before* running it, correctly.
-- **`identifies_locates`** — singles out the correct element *within a provided artifact*
-  (e.g. names the base case in a given function).
-- **`interprets`** — reads output / data / an error the student did not produce and states
-  what it means (e.g. reads a traceback or a results table).
-- **`distinguishes_chooses`** — selects between options *and* justifies the choice.
-- **`explains_justifies`** — gives the mechanism or the *why*, not just the *what*.
-- **`debugs_corrects`** — finds and fixes an error, naming the cause.
-- **`literal`** — fallback when no vocabulary verb fits; the label itself carries the bar and
-  is graded by its ordinary meaning. Prefer a real vocabulary verb whenever one fits.
+{verb_evidence_standards}
+
+Emit exactly one of these slugs in the `verb` field: `states_defines`, `writes_implements`,
+`predicts_traces`, `identifies_locates`, `interprets`, `distinguishes_chooses`,
+`explains_justifies`, `debugs_corrects`, `literal`. Prefer a real vocabulary verb whenever one
+fits; use `literal` only when none does, and then make the label itself carry the bar.
+
+**Choosing a verb at extraction time.** Two classes are easy to miss because they need a *provided
+artifact*, not code the student writes from scratch — reach for them when the material supplies one:
+
+- `identifies_locates` — recognition *within a provided artifact*. The material shows a piece of
+  code or data and mastery is singling out the right element in it (naming the base case in a given
+  function, pointing to the line that mutates a list). Not recall (`states_defines`) and not the
+  mechanism (`explains_justifies`) — just the correct pointer.
+- `interprets` — reading output the student did **not** produce (a traceback, a results table, a
+  REPL echo, a tool's output) and saying what it means. Reach for it whenever the material
+  demonstrates an error message or program output as something the reader is expected to read (see
+  the error/output rule in Step 2).
 
 Never lead with an internal-state verb ("understands", "is aware of", "appreciates", "is
 comfortable with"): nothing in a transcript directly demonstrates these.
@@ -202,7 +228,10 @@ Restating the rules is not enough — actively find and fix violations:
    **not** two gates — the action is just the precondition of the outcome. Collapse it to the
    outcome verb, because predicting or explaining an expression's result already implies producing
    it: "writes `frog[0]` and predicts the character returned" → "predicts the character returned
-   by a single index such as `frog[0]`". Writing trivial code rarely deserves its own gate.
+   by a single index such as `frog[0]`". Writing trivial code rarely deserves its own gate. But do
+   **not** let this drain a *doing* objective's only writes criterion — if collapsing was the last
+   writes gate on a use/write/create objective, keep a distinct writes criterion on another artifact
+   (see rule 6).
 3. **Atomicity — un-catalog list criteria.** If one verb is applied to a *list* of artifacts,
    operators, or classes ("writes a string, int, float, list, and dict literal"; "writes
    expressions using +, -, *, /, //, ** and predicts each result"; "states two properties of each
@@ -214,6 +243,24 @@ Restating the rules is not enough — actively find and fix violations:
 5. **No umbrella objectives.** If an objective's criteria mostly re-cover concepts that more
    specific objectives already assess, delete the umbrella objective and keep the specific ones
    (see the granularity rule in Step 2).
+6. **Verb coverage — the criteria must exercise the objective's own operative verb.** Read the
+   objective's label and description for what they promise the student can *do*, and make sure at
+   least one criterion demonstrates that act, not just a downstream proxy. An objective that says
+   **use / write / create / build / modify** X needs ≥1 `writes_implements` criterion — a student
+   must not be able to master a *doing* objective by only *predicting* its results. An objective
+   that says **explain / justify** needs ≥1 `explains_justifies`; **choose / compare** needs ≥1
+   `distinguishes_chooses`; and so on. This is the counterweight to the action+outcome collapse
+   rule (2): that rule removes a *redundant* writes gate that merely sets up a prediction on the
+   same expression, but it must never leave a doing objective with zero writes criteria.
+7. **Lead-verb check — repair vocabulary drift in labels.** Read the first verb of every criterion
+   `label`. It must be the plain-language form of that criterion's `verb` class (`writes_implements`
+   → "writes"/"implements", `predicts_traces` → "predicts"/"traces", `states_defines` →
+   "states"/"defines", etc.), or — for a `literal` criterion — a deliberately literal verb whose bar
+   is spelled into the label. Repair any label that leads with a non-vocabulary verb ("adds",
+   "uses", "retrieves", "gets", "handles") by rephrasing to the controlled verb whose standard
+   matches: "adds a key-value pair to a dict" → "writes a statement that adds a key-value pair to a
+   dict" (`writes_implements`); "uses slicing to extract a substring" → "writes a slice expression
+   that extracts a substring" (`writes_implements`).
 
 ## Output rules
 
@@ -253,9 +300,9 @@ material):
       "description": "Distinguish variables from aliases and use both in interactive Bash.",
       "criteria": [
         {"label": "Student writes a variable assignment such as name=value.", "verb": "writes_implements"},
-        {"label": "Student prints a variable's value with echo $name.", "verb": "writes_implements"},
-        {"label": "Student invokes a defined alias without a dollar prefix.", "verb": "writes_implements"},
-        {"label": "Student removes a variable with unset.", "verb": "writes_implements"}
+        {"label": "Student writes echo $name to print a variable's value.", "verb": "writes_implements"},
+        {"label": "Student distinguishes a variable from an alias by when each needs a $ prefix to reference it.", "verb": "distinguishes_chooses"},
+        {"label": "Student writes unset name to remove a variable.", "verb": "writes_implements"}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Material demonstrates variable creation, alias creation, and removal."
@@ -266,7 +313,8 @@ material):
       "description": "Use variable expansion in commands and explain how Bash substitutes values.",
       "criteria": [
         {"label": "Student writes $NAME to expand a variable inside a command.", "verb": "writes_implements"},
-        {"label": "Student predicts whether expansion happens before or after command parsing.", "verb": "predicts_traces"}
+        {"label": "Student predicts whether expansion happens before or after command parsing.", "verb": "predicts_traces"},
+        {"label": "Student explains how Bash substitutes a variable's value during expansion.", "verb": "explains_justifies"}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Material defines expansion and gives runnable echo examples."
@@ -276,8 +324,8 @@ material):
       "label": "The $PATH variable",
       "description": "Inspect and modify $PATH to control where Bash looks for executables.",
       "criteria": [
-        {"label": "Student lists the directories contained in the current $PATH.", "verb": "identifies_locates"},
-        {"label": "Student appends a new directory to $PATH (e.g. PATH=\"$PATH:/new/dir\").", "verb": "writes_implements"},
+        {"label": "Student identifies the directories contained in the current $PATH.", "verb": "identifies_locates"},
+        {"label": "Student writes PATH=\"$PATH:/new/dir\" to append a directory to $PATH.", "verb": "writes_implements"},
         {"label": "Student predicts that a binary in a newly-added $PATH directory becomes runnable by name.", "verb": "predicts_traces"}
       ],
       "source_material_slugs": ["week-02-environments"],
@@ -288,9 +336,9 @@ material):
       "label": "Using a debugger",
       "description": "Use a Bash debugger to step through script execution.",
       "criteria": [
-        {"label": "Student runs a debugger against a target script.", "verb": "writes_implements"},
-        {"label": "Student sets a breakpoint in a target script.", "verb": "writes_implements"},
-        {"label": "Student inspects a variable's value at a breakpoint.", "verb": "interprets"}
+        {"label": "Student writes the command that launches a debugger against a target script.", "verb": "writes_implements"},
+        {"label": "Student writes a breakpoint at a chosen line in a target script.", "verb": "writes_implements"},
+        {"label": "Student interprets a variable's value shown at a breakpoint.", "verb": "interprets"}
       ],
       "source_material_slugs": ["week-02-environments"],
       "rationale": "Listed in the instructor objectives but flagged below."
