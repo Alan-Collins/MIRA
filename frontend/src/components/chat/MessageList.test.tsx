@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MessageList } from './MessageList';
@@ -79,29 +79,62 @@ describe('MessageList — message click', () => {
 });
 
 describe('MessageList auto-scroll', () => {
-  it('sets scrollTop to scrollHeight on initial mount', () => {
-    const { container } = render(<MessageList entries={[chatEntry('1', 'hi')]} />);
-    const el = container.querySelector('.chat-messages') as HTMLElement;
-    Object.defineProperty(el, 'scrollHeight', { value: 500, configurable: true });
-    // scrollTop assignment happens in useEffect — check the assignment was wired up
-    // After render the effect runs synchronously in testing-library, scrollTop will be 0
-    // because JSDOM layout is 0. We verify the assignment attempt by overriding scrollHeight
-    // and re-rendering to trigger the effect.
-    expect(el).toBeInTheDocument();
+  let scrollIntoView: ReturnType<typeof vi.fn>;
+  let originalScrollIntoView: typeof Element.prototype.scrollIntoView;
+
+  beforeEach(() => {
+    originalScrollIntoView = Element.prototype.scrollIntoView;
+    scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
   });
 
-  it('sets scrollTop to scrollHeight after entries array changes', () => {
+  afterEach(() => {
+    Element.prototype.scrollIntoView = originalScrollIntoView;
+  });
+
+  // On the first population of the list (mount or history load) we want to land
+  // at the latest message, matching the previous jump-to-bottom behavior.
+  it('jumps to the bottom on initial history load', () => {
     const { rerender, container } = render(<MessageList entries={[]} />);
     const el = container.querySelector('.chat-messages') as HTMLElement;
-    let capturedScrollTop = 0;
+    let scrollTop = 0;
     Object.defineProperty(el, 'scrollHeight', { value: 800, configurable: true });
     Object.defineProperty(el, 'scrollTop', {
-      get: () => capturedScrollTop,
-      set: (v: number) => { capturedScrollTop = v; },
+      get: () => scrollTop,
+      set: (v: number) => { scrollTop = v; },
       configurable: true,
     });
-    rerender(<MessageList entries={[chatEntry('1', 'new message')]} />);
-    expect(capturedScrollTop).toBe(800);
+    rerender(<MessageList entries={[chatEntry('1', 'a'), chatEntry('2', 'b')]} />);
+    expect(scrollTop).toBe(800);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  // Appending a message (a user send, or the start of a peer reply) should bring
+  // the top of that new message to the top of the viewport.
+  it('scrolls a newly appended message to the top of the viewport', () => {
+    const { rerender } = render(<MessageList entries={[chatEntry('1', 'a')]} />);
+    scrollIntoView.mockClear();
+    rerender(<MessageList entries={[chatEntry('1', 'a'), chatEntry('2', 'b')]} />);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+  });
+
+  // A streaming delta grows the last entry's text but does not add an entry — the
+  // view must not be dragged around while the reader is reading.
+  it('does not scroll when the last message grows (streaming delta)', () => {
+    const { rerender, container } = render(
+      <MessageList entries={[chatEntry('1', 'a'), chatEntry('2', 'hel')]} />,
+    );
+    const el = container.querySelector('.chat-messages') as HTMLElement;
+    let scrollTopSets = 0;
+    Object.defineProperty(el, 'scrollTop', {
+      get: () => 0,
+      set: () => { scrollTopSets += 1; },
+      configurable: true,
+    });
+    scrollIntoView.mockClear();
+    rerender(<MessageList entries={[chatEntry('1', 'a'), chatEntry('2', 'hello world')]} />);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(scrollTopSets).toBe(0);
   });
 });
 

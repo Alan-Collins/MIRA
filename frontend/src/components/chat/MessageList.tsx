@@ -18,10 +18,31 @@ export function MessageList({
   onEvidenceLinkClick,
 }: MessageListProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const prevLenRef = useRef(0);
 
   useEffect(() => {
     const el = ref.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const prevLen = prevLenRef.current;
+    const len = entries.length;
+    prevLenRef.current = len;
+
+    if (prevLen === 0) {
+      // First population — initial mount or a resumed session's history load.
+      // Land at the latest message.
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    if (len > prevLen) {
+      // A new message was appended: a student send, or the start of a peer
+      // reply. Bring the top of the first new row to the top of the viewport
+      // so a long reply reads from its beginning.
+      const rows = el.querySelectorAll<HTMLElement>('.msg-row, .msg-system');
+      rows[prevLen]?.scrollIntoView?.({ block: 'start' });
+    }
+    // len <= prevLen: a streaming delta grew the last entry's text (or it was
+    // trimmed on retry). Leave the scroll position alone — don't chase the
+    // stream or fight a reader who scrolled up.
   }, [entries]);
 
   // The reply is being generated whenever the user spoke last; any peer reply
