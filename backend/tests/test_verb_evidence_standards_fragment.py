@@ -5,7 +5,7 @@ truth for the verb → evidence-floor standards. It is injected via the
 ``{verb_evidence_standards}`` placeholder into the two pipeline-worker prompts that
 grade/design against those floors. The human-facing docs restate the vocabulary by
 hand, so a cheap drift test asserts every verb class the fragment names also appears
-in both docs.
+in all three docs (the two authoring guides and the learning-profile reference).
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ DOCS_DIR = BACKEND_DIR.parent / "docs"
 FRAGMENT_STEM = "verb_evidence_standards"
 LO_DOC = DOCS_DIR / "authoring-learning-objectives.md"
 EX_DOC = DOCS_DIR / "authoring-exercises.md"
+PROFILE_DOC = DOCS_DIR / "learning_profile_technical_details.md"
 
 
 def _fragment_text() -> str:
@@ -56,12 +57,11 @@ def test_fragment_defines_literal_fallback_partial_rung() -> None:
     assert "partial" in text.lower()
 
 
-def test_fragment_verbs_appear_in_both_docs() -> None:
-    lo = LO_DOC.read_text(encoding="utf-8")
-    ex = EX_DOC.read_text(encoding="utf-8")
+def test_fragment_verbs_appear_in_all_docs() -> None:
+    docs = {doc: doc.read_text(encoding="utf-8") for doc in (LO_DOC, EX_DOC, PROFILE_DOC)}
     for label in _fragment_verb_labels():
-        assert label in lo, f"{label!r} missing from {LO_DOC.name}"
-        assert label in ex, f"{label!r} missing from {EX_DOC.name}"
+        for doc, text in docs.items():
+            assert label in text, f"{label!r} missing from {doc.name}"
 
 
 def test_extract_learning_evidence_renders_fragment_no_unresolved_placeholder() -> None:
