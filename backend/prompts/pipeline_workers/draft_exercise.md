@@ -11,11 +11,12 @@ You will be given a JSON context block with:
 - `kind` — the exercise kind you are drafting (exactly one of `ta_office_hours`, `pair_coding`,
   `broken_code`); kind-specific instructions for it appear below.
 - `objectives` — the learning objectives to target, each with a `slug`, `label`, `description`, and
-  the selected `criteria`. Each criterion is a single self-contained sentence carried entirely in its
-  `label` (there is no separate description — the label is the whole criterion) plus a structured
-  **`verb`** field naming its evidence class. **Design each criterion's task off its `verb` field**,
-  not off the wording of the label. The exercise must give the student a genuine opportunity to
-  demonstrate **these specific criteria**. Do not invent objectives or criteria beyond those given.
+  the selected `criteria`. Each criterion carries a stable **`criterion_uid`**, a single
+  self-contained sentence in its `label` (there is no separate description — the label is the whole
+  criterion), and a structured **`verb`** field naming its evidence class. **Design each criterion's
+  task off its `verb` field**, not off the wording of the label. The exercise must give the student a
+  genuine opportunity to demonstrate **these specific criteria**. Do not invent objectives or criteria
+  beyond those given, and never invent a `criterion_uid` — only ever reference the uids given.
 - `subject` — an optional subject/context hint from the manager (e.g. "use a bioinformatics
   example"). When present, honour it in the exercise's scenario and examples; when absent, choose a
   clear, broadly accessible context yourself.
@@ -28,8 +29,19 @@ You will be given a JSON context block with:
 - Pitch the difficulty so a motivated student can complete it in a single focused session.
 - Keep the writing concrete and unambiguous. Never reveal the answer in student-visible fields.
 - Write a clear, specific `title` (not "Practice Exercise").
-- Use `completion_criteria` for the single session-level condition that means the exercise is done.
-  Do not restate the objective's mastery criteria there.
+- Use `completion_criteria` for the single session-level condition that means the exercise is done,
+  phrased as the evidence-producing demonstration (see "Wire completion to the demonstration"). Do
+  not restate the objective's mastery criteria there, and never phrase it as "tests pass".
+- Use `completion_criterion_uids` to name the criteria whose demonstration *defines* completion — a
+  small subset (typically the **1–2 core criteria**) chosen from the given `criterion_uid`s.
+  Completion is then computed deterministically: the exercise is complete once **every** listed
+  criterion reaches at least partial demonstration. Two rules follow:
+  - **Every listed criterion MUST be genuinely demonstrable in this drafted task.** Never list a
+    criterion the task cannot actually force the student to demonstrate — that would make the
+    exercise impossible to complete.
+  - **More listed criteria = a higher completion bar.** Keep the list to the core of the task; leave
+    a criterion out of the completion set (while still targeting it) if it is peripheral. Return an
+    empty list only when no single criterion cleanly defines "done".
 
 ## How MIRA will grade the session — design to this
 

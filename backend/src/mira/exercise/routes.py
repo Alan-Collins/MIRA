@@ -99,6 +99,99 @@ def _references_to_storage(
     )
 
 
+def _completion_uids_from_exercise(ex: Exercise) -> list[str]:
+    try:
+        uids = json.loads(ex.completion_criterion_uids_json or "[]")
+    except json.JSONDecodeError:
+        return []
+    return [str(uid) for uid in uids] if isinstance(uids, list) else []
+
+
+async def _targeted_criterion_uids(
+    *,
+    course_repo: CourseRepository,
+    course_run_id: int | None,
+    refs: list[ObjectiveReference] | None,
+) -> set[str]:
+    """The set of criterion uids the exercise's objective references target.
+
+    A reference with a non-empty ``criterion_uids`` targets exactly those; one with
+    an empty list targets the whole objective rubric (all of its criteria).
+    """
+    allowed: set[str] = set()
+    for ref in refs or []:
+        slug = ref.objective_slug.strip()
+        if not slug:
+            continue
+        if ref.criterion_uids:
+            allowed.update(ref.criterion_uids)
+        elif course_run_id is not None:
+            objective = await course_repo.get_objective_by_slug(course_run_id, slug)
+            if objective is not None:
+                for crit in await course_repo.list_criteria_for_objective(objective.id):
+                    allowed.add(crit.criterion_uid)
+    return allowed
+
+
+def _dedupe_uids(completion_uids: list[str]) -> list[str]:
+    deduped: list[str] = []
+    for uid in completion_uids:
+        uid = uid.strip()
+        if uid and uid not in deduped:
+            deduped.append(uid)
+    return deduped
+
+
+async def _validate_completion_subset(
+    *,
+    course_repo: CourseRepository,
+    course_run_id: int | None,
+    refs: list[ObjectiveReference] | None,
+    completion_uids: list[str],
+) -> str:
+    """Validate manager-supplied completion criteria and return the storage JSON.
+
+    Raises 422 when a completion uid is not among the exercise's targeted criteria.
+    """
+    deduped = _dedupe_uids(completion_uids)
+    if not deduped:
+        return "[]"
+    allowed = await _targeted_criterion_uids(
+        course_repo=course_repo, course_run_id=course_run_id, refs=refs
+    )
+    invalid = [uid for uid in deduped if uid not in allowed]
+    if invalid:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "completion_criterion_uids must be a subset of the exercise's targeted "
+                f"criteria; not targeted: {', '.join(invalid)}"
+            ),
+        )
+    return json.dumps(deduped, separators=(",", ":"))
+
+
+async def _prune_completion_subset(
+    *,
+    course_repo: CourseRepository,
+    course_run_id: int | None,
+    refs: list[ObjectiveReference] | None,
+    completion_uids: list[str],
+) -> str:
+    """Reconcile stored completion criteria after the targeted set changed.
+
+    Silently drops uids no longer targeted (rather than erroring) so narrowing the
+    targeted criteria in an update doesn't require resending completion criteria.
+    """
+    deduped = _dedupe_uids(completion_uids)
+    if not deduped:
+        return "[]"
+    allowed = await _targeted_criterion_uids(
+        course_repo=course_repo, course_run_id=course_run_id, refs=refs
+    )
+    return json.dumps([uid for uid in deduped if uid in allowed], separators=(",", ":"))
+
+
 def _references_from_exercise(ex: Exercise) -> list[ObjectiveReference]:
     try:
         slugs = json.loads(ex.objective_ids_json or "[]")
@@ -239,6 +332,9 @@ class ExerciseResponse(BaseModel):
     available_until: str | None = None
     archived_at: str | None = None
     objective_references: list[ObjectiveReference] = Field(default_factory=list)
+    # Subset of the targeted criteria (by uid) whose demonstration defines
+    # completion. Empty ⇒ legacy free-text completion.
+    completion_criterion_uids: list[str] = Field(default_factory=list)
     completion_criteria: str | None = None
     hidden_tests: str | None = None
     before_script: str | None = None
@@ -274,6 +370,7 @@ class ExerciseResponse(BaseModel):
             available_until=ex.available_until,
             archived_at=ex.archived_at,
             objective_references=_references_from_exercise(ex),
+            completion_criterion_uids=_completion_uids_from_exercise(ex),
             completion_criteria=ex.completion_criteria,
             hidden_tests=ex.hidden_tests,
             before_script=ex.before_script,
@@ -382,6 +479,7 @@ class CreateExerciseRequest(BaseModel):
     available_until: str | None = None
     archived_at: str | None = None
     objective_references: list[ObjectiveReference] = Field(default_factory=list)
+    completion_criterion_uids: list[str] = Field(default_factory=list)
     completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
     hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
     before_script: Annotated[str | None, Field(max_length=32000)] = None
@@ -412,6 +510,7 @@ class UpdateExerciseRequest(BaseModel):
     available_until: str | None = None
     archived_at: str | None = None
     objective_references: list[ObjectiveReference] | None = None
+    completion_criterion_uids: list[str] | None = None
     completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
     hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
     before_script: Annotated[str | None, Field(max_length=32000)] = None
@@ -797,12 +896,20 @@ async def create_exercise(
             topics=body.ta_topics,
         )
         objective_criteria_uids_json = "{}"
+        # TA office-hours completion is topic-based, not criterion-linked.
+        completion_criterion_uids_json = "[]"
         ta_topics_json = _ta_topics_to_storage(body.ta_topics)
         persona_names = _assign_persona_names_for_ta_topics(ta_topics_json)
         topics = None
     else:
         objective_ids_json, objective_criteria_uids_json = (
             _references_to_storage(body.objective_references)
+        )
+        completion_criterion_uids_json = await _validate_completion_subset(
+            course_repo=_course_repo(request),
+            course_run_id=body.course_run_id,
+            refs=body.objective_references,
+            completion_uids=body.completion_criterion_uids,
         )
     ex = await repo.create(
         kind=body.kind,
@@ -826,6 +933,7 @@ async def create_exercise(
         archived_at=body.archived_at,
         objective_ids_json=objective_ids_json,
         objective_criteria_uids_json=objective_criteria_uids_json,
+        completion_criterion_uids_json=completion_criterion_uids_json,
         completion_criteria=body.completion_criteria,
         hidden_tests=body.hidden_tests,
         before_script=body.before_script,
@@ -918,14 +1026,39 @@ async def update_exercise(
             fields["topics"] = None
         fields.pop("ta_topics", None)
         fields.pop("objective_references", None)
-    elif "objective_references" in fields:
-        refs = body.objective_references
-        objective_ids_json, objective_criteria_uids_json = (
-            _references_to_storage(refs)
+        fields.pop("completion_criterion_uids", None)
+    else:
+        refs_changed = "objective_references" in fields
+        next_refs = (
+            body.objective_references
+            if refs_changed
+            else _references_from_exercise(existing)
         )
-        fields["objective_ids_json"] = objective_ids_json
-        fields["objective_criteria_uids_json"] = objective_criteria_uids_json
-        fields.pop("objective_references", None)
+        next_run_id = fields.get("course_run_id", existing.course_run_id)
+        if refs_changed:
+            objective_ids_json, objective_criteria_uids_json = (
+                _references_to_storage(body.objective_references)
+            )
+            fields["objective_ids_json"] = objective_ids_json
+            fields["objective_criteria_uids_json"] = objective_criteria_uids_json
+            fields.pop("objective_references", None)
+        if "completion_criterion_uids" in fields:
+            # Manager supplied a completion selection — validate it strictly.
+            fields["completion_criterion_uids_json"] = await _validate_completion_subset(
+                course_repo=_course_repo(request),
+                course_run_id=next_run_id,
+                refs=next_refs,
+                completion_uids=fields.pop("completion_criterion_uids") or [],
+            )
+        elif refs_changed:
+            # Targeted set changed without a fresh completion selection — reconcile
+            # the stored selection so it stays a subset (drop de-targeted uids).
+            fields["completion_criterion_uids_json"] = await _prune_completion_subset(
+                course_repo=_course_repo(request),
+                course_run_id=next_run_id,
+                refs=next_refs,
+                completion_uids=_completion_uids_from_exercise(existing),
+            )
     if "topics" in fields and existing.kind != "ta_office_hours":
         fields["persona_names"] = _assign_persona_names(fields["topics"])
     ex = await repo.update(exercise_id, **fields)
@@ -964,12 +1097,19 @@ async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
             topics=body.ta_topics,
         )
         objective_criteria_uids_json = "{}"
+        completion_criterion_uids_json = "[]"
         ta_topics_json = _ta_topics_to_storage(body.ta_topics)
         persona_names = _assign_persona_names_for_ta_topics(ta_topics_json)
         topics = None
     else:
         objective_ids_json, objective_criteria_uids_json = (
             _references_to_storage(body.objective_references)
+        )
+        completion_criterion_uids_json = await _validate_completion_subset(
+            course_repo=_course_repo(request),
+            course_run_id=body.course_run_id,
+            refs=body.objective_references,
+            completion_uids=body.completion_criterion_uids,
         )
     return dict(
         title=body.title or "Test draft",
@@ -991,6 +1131,7 @@ async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
         archived_at=body.archived_at,
         objective_ids_json=objective_ids_json,
         objective_criteria_uids_json=objective_criteria_uids_json,
+        completion_criterion_uids_json=completion_criterion_uids_json,
         completion_criteria=body.completion_criteria,
         hidden_tests=body.hidden_tests,
         before_script=body.before_script,

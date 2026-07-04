@@ -124,6 +124,11 @@ Exercise outcome:
   misconception, or demonstrate mastery without meeting completion criteria.
 - Use hidden test pass/fail status and completion criteria only for `exercise_outcome`, not as
   standalone evidence of mastery.
+- Still give your best `exercise_outcome` verdict from the transcript. Note, however, that for some
+  exercises completion is recomputed downstream from the criterion evidence you extract (an exercise
+  may define completion as "every named mastery criterion reached at least partial"), so your verdict
+  can be overridden there. Score each criterion accurately regardless — that scoring is what drives
+  the deterministic completion for those exercises.
 
 <!--section:ta_completion-->
 TA office-hours completion:

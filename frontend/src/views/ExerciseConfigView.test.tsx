@@ -398,6 +398,45 @@ describe('ExerciseConfigView — create form', () => {
     });
   });
 
+  it('ticking a completion criterion sends it in completion_criterion_uids', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises' && opts?.method === 'POST') {
+        return makeResponse({ id: 3, kind: 'pair_coding', title: 'Tuple Drill' }, true, 201);
+      }
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/exercises?kind=pair_coding') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(await screen.findByRole('button', { name: /tuples \(1\)/i }));
+    // Target one criterion (auto-links the objective) so it becomes eligible for completion.
+    await user.click(screen.getByRole('button', { name: /2 criteria/i }));
+    await user.click(screen.getByRole('checkbox', { name: /predict typeerror/i }));
+    // The completion-criteria picker now lists that criterion; tick it (2nd match).
+    await waitFor(() => screen.getByText(/more ticks = higher bar/i));
+    const boxes = screen.getAllByRole('checkbox', { name: /predict typeerror/i });
+    await user.click(boxes[boxes.length - 1]);
+    await user.type(screen.getByLabelText(/title/i), 'Tuple Drill');
+    await user.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find((args) =>
+        args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(postCall).toBeDefined();
+      const body = JSON.parse(postCall![1].body as string);
+      expect(body.completion_criterion_uids).toEqual(['crit-typeerror']);
+    });
+  });
+
   it('warns (non-blocking) when a navigator pair-coding exercise has hidden tests', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string) => {

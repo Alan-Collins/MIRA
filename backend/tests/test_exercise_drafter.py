@@ -205,6 +205,38 @@ async def test_criterion_subset_filters_injected_criteria(
     assert "Contrasts with lists" not in system
 
 
+async def test_draft_proposes_completion_criterion_uids(
+    course_repo: CourseRepository, loader: PromptLoader
+) -> None:
+    run_id = await _seed_objective(course_repo)
+    objective = await course_repo.get_objective_by_slug(run_id, "tuple-mutability")
+    crit = (await course_repo.list_criteria_for_objective(objective.id))[0]
+    response = json.dumps(
+        {
+            "title": "Build a frequency counter",
+            "description": "Count occurrences.",
+            "mode": "driver",
+            "focus": "medium",
+            "starter_code": "def count(items):\n    pass\n",
+            "starter_code_language": "python",
+            "manager_prompt": "Watch for dict.get misuse.",
+            "completion_criteria": "Student authors the counter.",
+            "completion_criterion_uids": [crit.criterion_uid],
+            "hidden_tests": None,
+        }
+    )
+    llm = FakeLLM(response)
+    drafter = ExerciseDrafter(llm=llm, loader=loader, course_repo=course_repo, model="m")
+
+    result = await drafter.draft(
+        kind="pair_coding", course_run_id=run_id, objective_slugs=["tuple-mutability"]
+    )
+
+    assert result["completion_criterion_uids"] == [crit.criterion_uid]
+    # The criterion_uid is fed to the drafter so it can reference it.
+    assert crit.criterion_uid in llm.calls[0]["system"]
+
+
 async def test_unknown_objective_raises(
     course_repo: CourseRepository, loader: PromptLoader
 ) -> None:

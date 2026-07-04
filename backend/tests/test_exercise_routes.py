@@ -489,6 +489,51 @@ def test_student_ta_exercise_response_omits_expected_components(client: TestClie
     assert "expected_components" not in json.dumps(item)
 
 
+def test_completion_criterion_uids_subset_validation(client: TestClient):
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    coverage = client.get(
+        f"/courses/{refs['course']['slug']}/coverage",
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()
+    crit_uid = coverage["objectives"][0]["criteria"][0]["criterion_uid"]
+
+    # A completion criterion that IS among the targeted (whole-rubric) criteria saves.
+    ok = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Linked Completion",
+            "status": "available",
+            "course_run_id": refs["course"]["id"],
+            "objective_references": [
+                {"objective_slug": "tuple-mutability", "criterion_uids": []}
+            ],
+            "completion_criterion_uids": [crit_uid],
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    assert ok.status_code == 201, ok.text
+    assert ok.json()["completion_criterion_uids"] == [crit_uid]
+
+    # A completion criterion outside the targeted set is rejected.
+    bad = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Bad Completion",
+            "status": "available",
+            "course_run_id": refs["course"]["id"],
+            "objective_references": [
+                {"objective_slug": "tuple-mutability", "criterion_uids": []}
+            ],
+            "completion_criterion_uids": ["not-a-real-uid"],
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    assert bad.status_code == 422, bad.text
+
+
 def test_student_pair_coding_response_omits_grading_rubric(client: TestClient):
     """pair_coding student payloads must not expose the grading rubric
     (objective success criteria / completion criteria) — consistent with the

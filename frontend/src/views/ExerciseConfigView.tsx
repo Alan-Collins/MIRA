@@ -41,6 +41,7 @@ type Exercise = {
   available_until: string | null;
   archived_at: string | null;
   objective_references: ObjectiveReference[];
+  completion_criterion_uids?: string[];
   completion_criteria: string | null;
   hidden_tests?: string | null;
   run_mem_limit_mb?: number | null;
@@ -108,6 +109,9 @@ type MetaFormState = {
   available_until: string;
   archived_at: string;
   objective_references: ObjectiveReferenceDraft[];
+  // Subset of the targeted criteria (by uid) whose demonstration defines
+  // completion. Empty ⇒ legacy free-text completion.
+  completion_criterion_uids: string[];
   completion_criteria: string;
   hidden_tests: string;
 };
@@ -221,6 +225,7 @@ const EMPTY_META_FORM: MetaFormState = {
   available_until: '',
   archived_at: '',
   objective_references: [],
+  completion_criterion_uids: [],
   completion_criteria: '',
   hidden_tests: '',
 };
@@ -325,7 +330,9 @@ export function ExerciseConfigView() {
   const [editingId, setEditingId] = useState<number | null>(restored?.editingId ?? null);
   const [taForm, setTaForm] = useState<TaFormState>(() => restored?.taForm ?? emptyTaForm());
   const [pairForm, setPairForm] = useState<PairFormState>(restored?.pairForm ?? EMPTY_PAIR_FORM);
-  const [metaForm, setMetaForm] = useState<MetaFormState>(restored?.metaForm ?? EMPTY_META_FORM);
+  const [metaForm, setMetaForm] = useState<MetaFormState>(
+    restored?.metaForm ? { ...EMPTY_META_FORM, ...restored.metaForm } : EMPTY_META_FORM,
+  );
   // Manager "test exercise" state for the open form.
   const [testDraftId, setTestDraftId] = useState<number | null>(restored?.testDraftId ?? null);
   const [testSessions, setTestSessions] = useState<TestSessionItem[]>([]);
@@ -529,6 +536,7 @@ export function ExerciseConfigView() {
         objective_slug: ref.objective_slug,
         criterion_uids: ref.criterion_uids ?? [],
       })),
+      completion_criterion_uids: ex.completion_criterion_uids ?? [],
       completion_criteria: ex.completion_criteria ?? '',
       hidden_tests: ex.hidden_tests ?? '',
     });
@@ -566,6 +574,7 @@ export function ExerciseConfigView() {
         // (empty = the whole rubric).
         criterion_uids: ref.criterion_uids,
       })),
+      completion_criterion_uids: metaForm.completion_criterion_uids,
       completion_criteria: metaForm.completion_criteria || null,
     };
     return activeTab === 'ta_office_hours'
@@ -716,6 +725,8 @@ export function ExerciseConfigView() {
       ([slug, uids]) => ({ objective_slug: slug, criterion_uids: uids }),
     );
     const s = (v: unknown): string => (typeof v === 'string' ? v : '');
+    const sa = (v: unknown): string[] =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
     if (activeTab === 'ta_office_hours') {
       const topics = Array.isArray(draft.ta_topics) ? draft.ta_topics : [];
       setTaForm((f) => ({
@@ -752,6 +763,7 @@ export function ExerciseConfigView() {
       setMetaForm((f) => ({
         ...f,
         objective_references: refs,
+        completion_criterion_uids: sa(draft.completion_criterion_uids),
         completion_criteria: s(draft.completion_criteria),
         hidden_tests: s(draft.hidden_tests),
       }));
@@ -766,7 +778,12 @@ export function ExerciseConfigView() {
         the_bug: s(draft.the_bug),
         the_fix: s(draft.the_fix),
       }));
-      setMetaForm((f) => ({ ...f, objective_references: refs, hidden_tests: s(draft.hidden_tests) }));
+      setMetaForm((f) => ({
+        ...f,
+        objective_references: refs,
+        completion_criterion_uids: sa(draft.completion_criterion_uids),
+        hidden_tests: s(draft.hidden_tests),
+      }));
     }
   }
 
@@ -888,6 +905,50 @@ export function ExerciseConfigView() {
         ),
       };
     });
+  }
+
+  // The distinct mastery criteria this exercise targets (a whole-rubric link
+  // targets all of the objective's criteria). Drives the completion-criteria
+  // picker and the subset invariant on completion_criterion_uids.
+  const targetedCriteria = useMemo<{ uid: string; label: string; objectiveLabel: string }[]>(() => {
+    const bySlug = new Map(pickableObjectives.map((o) => [o.slug, o]));
+    const out: { uid: string; label: string; objectiveLabel: string }[] = [];
+    for (const ref of metaForm.objective_references) {
+      const obj = bySlug.get(ref.objective_slug);
+      if (!obj) continue;
+      const crits = obj.criteria ?? [];
+      const selected = ref.criterion_uids.length
+        ? crits.filter((c) => ref.criterion_uids.includes(c.criterion_uid))
+        : crits;
+      for (const c of selected) {
+        out.push({ uid: c.criterion_uid, label: c.label, objectiveLabel: obj.label });
+      }
+    }
+    return out;
+  }, [metaForm.objective_references, pickableObjectives]);
+
+  // Keep completion_criterion_uids a subset of the targeted criteria: drop any
+  // uid no longer targeted (e.g. after un-ticking a criterion). Skipped until
+  // coverage has loaded so an edit-open selection isn't wiped before its
+  // objectives arrive.
+  useEffect(() => {
+    if (pickableObjectives.length === 0) return;
+    const targeted = new Set(targetedCriteria.map((c) => c.uid));
+    setMetaForm((f) => {
+      const pruned = f.completion_criterion_uids.filter((uid) => targeted.has(uid));
+      return pruned.length === f.completion_criterion_uids.length
+        ? f
+        : { ...f, completion_criterion_uids: pruned };
+    });
+  }, [targetedCriteria, pickableObjectives.length]);
+
+  function toggleCompletionCriterion(uid: string, checked: boolean) {
+    setMetaForm((f) => ({
+      ...f,
+      completion_criterion_uids: checked
+        ? [...f.completion_criterion_uids, uid]
+        : f.completion_criterion_uids.filter((u) => u !== uid),
+    }));
   }
 
   // ---- Criteria-mode (pair/broken) picker selection -------------------------
@@ -1137,6 +1198,27 @@ export function ExerciseConfigView() {
                       <p key={i} className="alert alert--warning" role="alert">{w}</p>
                     ))}
                   </div>
+                  {targetedCriteria.length > 0 && (
+                    <div className="objectives-field">
+                      <span className="topics-field__label">
+                        Completion criteria
+                        <HelpIcon text="Tick the mastery criteria whose demonstration defines completion. The exercise is complete once every ticked criterion reaches at least partial. Leave all unticked to fall back to the free-text task framing above." />
+                      </span>
+                      <p className="exercise-card__meta">
+                        Every ticked criterion must reach at least <em>partial</em> — more ticks = higher bar.
+                      </p>
+                      {targetedCriteria.map((c) => (
+                        <label key={c.uid} className="checkbox-label">
+                          <input
+                            type="checkbox"
+                            checked={metaForm.completion_criterion_uids.includes(c.uid)}
+                            onChange={(e) => toggleCompletionCriterion(c.uid, e.target.checked)}
+                          />
+                          <span>{c.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
             </section>

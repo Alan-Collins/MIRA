@@ -521,6 +521,10 @@ class CoursePackageImporter:
                     separators=(",", ":"),
                     sort_keys=True,
                 ),
+                completion_criterion_uids_json=json.dumps(
+                    exercise.get("completion_criterion_uids") or [],
+                    separators=(",", ":"),
+                ),
                 completion_criteria=exercise.get("completion_criteria"),
                 hidden_tests=_read_text(zf, exercise.get("hidden_tests_path"), []),
                 before_script=_read_text(zf, exercise.get("before_script_path"), []),

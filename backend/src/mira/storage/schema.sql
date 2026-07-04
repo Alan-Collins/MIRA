@@ -69,6 +69,12 @@ CREATE TABLE IF NOT EXISTS exercises (
     -- objective's criteria are in scope. Drives which criteria the summarizer
     -- scores for this exercise.
     objective_criteria_uids_json TEXT NOT NULL DEFAULT '{}',
+    -- Subset of the exercise's targeted mastery criteria (flat list of
+    -- criterion_uids) whose demonstration defines completion. Empty ⇒ legacy
+    -- free-text completion (completion_criteria); non-empty ⇒ the exercise is
+    -- complete when every listed criterion reaches ≥ `partial` in this
+    -- exercise's sessions (computed deterministically, not by the LLM).
+    completion_criterion_uids_json TEXT NOT NULL DEFAULT '[]',
     completion_criteria TEXT,
     hidden_tests   TEXT,
     created_at     TEXT NOT NULL,

@@ -30,6 +30,31 @@ though it "completes."
 **Completion is not mastery.** A student can finish an exercise (tests pass, task done) while still
 showing a gap. The two are scored separately. Design for the demonstration, not just the finish.
 
+### Wiring completion to mastery criteria
+
+By default, completion is a free-text note (**Task framing for the persona**) that the summarizer
+judges loosely — which invites the "tests-pass" trap. You can instead **wire completion directly to
+the mastery criteria the exercise targets**: tick the specific criteria that define "done" in the
+exercise form. When you do, MIRA stops asking the LLM whether the exercise is complete and computes
+it deterministically from the same evidence it extracts:
+
+> The exercise is **complete** once **every ticked criterion** reaches at least *partial*
+> demonstration in the student's sessions on this exercise (across passes and repeat sessions).
+> `mastered` counts; a `misconception` or `struggling` does not.
+
+Two consequences to design around:
+
+- **More ticked criteria = a higher completion bar.** Each criterion you add is one more thing the
+  student must demonstrate before the exercise counts as done. Tick only the **core** criteria the
+  task genuinely forces — usually one or two. Leave a peripheral criterion targeted (so it's still
+  scored) but *unticked* (so it doesn't gate completion).
+- **Only tick criteria the exercise actually forces.** If the task can't make the student demonstrate
+  a criterion, ticking it makes the exercise impossible to complete. This is the structural fix for
+  the tests-pass trap: completion is now literally "the student demonstrated the thing," not "the
+  code ran."
+
+Leaving every criterion unticked keeps the legacy free-text behavior.
+
 ### The verb sets the bar
 
 Each MC leads with a verb that fixes what counts as evidence. Match the student's *action* in the
@@ -178,7 +203,9 @@ not a final one. Check:
 4. **The echo trap** — low-focus pairing or an over-helpful persona hands the student the reasoning;
    they echo it and score *partial*. Raise the focus or tighten the instructions.
 5. **The tests-pass trap** — completion or hidden tests standing in for mastery. Require visible
-   reasoning.
+   reasoning — and for a structural fix, **wire completion to the mastery criteria** (tick the core
+   criteria that define "done") so completion *is* the demonstration rather than "the code ran". See
+   *Wiring completion to mastery criteria* above.
 6. **The wrong-test trap** — hidden tests that assert facts about a starter constant, or that
    recompute the answer themselves, so they pass regardless of the student's work. Test the student's
    code.

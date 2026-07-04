@@ -68,6 +68,7 @@ class _TaDraft(BaseModel):
     ta_topics: list[_TaTopicDraft]
     manager_prompt: str | None = None
     completion_criteria: str | None = None
+    completion_criterion_uids: list[str] = Field(default_factory=list)
 
 
 class _PairDraft(BaseModel):
@@ -79,6 +80,7 @@ class _PairDraft(BaseModel):
     starter_code_language: str
     manager_prompt: str
     completion_criteria: str | None = None
+    completion_criterion_uids: list[str] = Field(default_factory=list)
     hidden_tests: str | None = None
 
 
@@ -91,6 +93,7 @@ class _BrokenDraft(BaseModel):
     the_bug: str
     the_fix: str
     completion_criteria: str | None = None
+    completion_criterion_uids: list[str] = Field(default_factory=list)
 
 
 _KIND_MODELS: dict[str, type[BaseModel]] = {
@@ -102,6 +105,13 @@ _KIND_MODELS: dict[str, type[BaseModel]] = {
 
 def _nullable_str() -> dict:
     return {"type": ["string", "null"]}
+
+
+def _uid_array() -> dict:
+    # A (possibly empty) list of criterion_uids the drafter selects as the
+    # exercise's completion definition. No ``minItems`` — Anthropic structured
+    # output forbids ``minItems > 1`` and an empty list is a valid choice.
+    return {"type": "array", "items": {"type": "string"}}
 
 
 _OUTPUT_CONFIGS: dict[str, dict] = {
@@ -139,8 +149,15 @@ _OUTPUT_CONFIGS: dict[str, dict] = {
                     },
                     "manager_prompt": _nullable_str(),
                     "completion_criteria": _nullable_str(),
+                    "completion_criterion_uids": _uid_array(),
                 },
-                "required": ["title", "ta_topics", "manager_prompt", "completion_criteria"],
+                "required": [
+                    "title",
+                    "ta_topics",
+                    "manager_prompt",
+                    "completion_criteria",
+                    "completion_criterion_uids",
+                ],
                 "additionalProperties": False,
             },
         }
@@ -159,6 +176,7 @@ _OUTPUT_CONFIGS: dict[str, dict] = {
                     "starter_code_language": {"type": "string", "enum": ["python", "bash"]},
                     "manager_prompt": {"type": "string", "minLength": 1},
                     "completion_criteria": _nullable_str(),
+                    "completion_criterion_uids": _uid_array(),
                     "hidden_tests": _nullable_str(),
                 },
                 "required": [
@@ -170,6 +188,7 @@ _OUTPUT_CONFIGS: dict[str, dict] = {
                     "starter_code_language",
                     "manager_prompt",
                     "completion_criteria",
+                    "completion_criterion_uids",
                     "hidden_tests",
                 ],
                 "additionalProperties": False,
@@ -190,6 +209,7 @@ _OUTPUT_CONFIGS: dict[str, dict] = {
                     "the_bug": {"type": "string", "minLength": 1},
                     "the_fix": {"type": "string", "minLength": 1},
                     "completion_criteria": _nullable_str(),
+                    "completion_criterion_uids": _uid_array(),
                 },
                 "required": [
                     "title",
@@ -200,6 +220,7 @@ _OUTPUT_CONFIGS: dict[str, dict] = {
                     "the_bug",
                     "the_fix",
                     "completion_criteria",
+                    "completion_criterion_uids",
                 ],
                 "additionalProperties": False,
             },
@@ -274,7 +295,8 @@ class ExerciseDrafter:
                     "label": objective.label,
                     "description": objective.description,
                     "criteria": [
-                        {"label": c.label, "verb": c.verb} for c in selected
+                        {"criterion_uid": c.criterion_uid, "label": c.label, "verb": c.verb}
+                        for c in selected
                     ],
                 }
             )
@@ -291,9 +313,10 @@ class ExerciseDrafter:
         """Render the prompt, call the LLM, validate, and return the draft fields.
 
         Takes already-resolved objective dicts (``slug``/``label``/``description``
-        plus a ``criteria`` list of ``label`` only — a criterion is one self-contained
-        sentence carried in its label, with no separate description), so it works
-        without a course repository — used directly by the manual prompt-testing script.
+        plus a ``criteria`` list of ``{criterion_uid, label, verb}`` — a criterion is
+        one self-contained sentence carried in its label, with no separate
+        description), so it works without a course repository — used directly by the
+        manual prompt-testing script.
         """
         if kind not in SUPPORTED_KINDS:
             raise DraftError(f"unsupported exercise kind: {kind}")

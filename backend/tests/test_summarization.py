@@ -380,6 +380,180 @@ async def test_run_pipeline_resolves_criterion_uid_on_evidence(
     assert by_crit == {crit_a.id: "mastered", crit_b.id: "partial"}
 
 
+def _evidence_response(outcome_status: str, items: list[dict]) -> str:
+    return json.dumps(
+        {
+            "exercise_outcome": {"status": outcome_status, "rationale": "llm verdict"},
+            "objective_evidence": [
+                {
+                    "objective_slug": "recursion-base-case",
+                    "criterion_uid": item["uid"],
+                    "status": item["status"],
+                    "evidence_kind": "student_statement",
+                    "evidence_excerpt": "excerpt",
+                    "interpretation": "interp",
+                    "confidence": "high",
+                }
+                for item in items
+            ],
+            "freeform_observations": [],
+            "anchors": [],
+            "open_threads": [],
+        }
+    )
+
+
+async def _link_completion_criteria(conn, uids: list[str]) -> None:
+    await conn.execute(
+        "UPDATE exercises SET completion_criterion_uids_json = ? WHERE id ="
+        " (SELECT exercise_id FROM sessions WHERE conv_id = 'conv-1')",
+        (json.dumps(uids),),
+    )
+    await conn.commit()
+
+
+async def _stored_outcome(conn) -> str | None:
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    for event in events:
+        outcome = event.source_json.get("exercise_outcome") if isinstance(event.source_json, dict) else None
+        if isinstance(outcome, dict):
+            return outcome.get("status")
+    return None
+
+
+async def test_criterion_linked_completion_all_partial_completes(
+    make_summarizer, conn
+) -> None:
+    """Every selected criterion at ≥ partial ⇒ completed, deterministically —
+    even when the LLM claimed the exercise was still in progress."""
+    _, crit_a, crit_b = await _seed_exercise_with_criteria(conn)
+    await _link_completion_criteria(conn, [crit_a.criterion_uid, crit_b.criterion_uid])
+    response = _evidence_response(
+        "in_progress",
+        [
+            {"uid": crit_a.criterion_uid, "status": "partial"},
+            {"uid": crit_b.criterion_uid, "status": "mastered"},
+        ],
+    )
+    summarizer, _ = make_summarizer([response], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    assert await _stored_outcome(conn) == "completed"
+
+
+async def test_criterion_linked_completion_one_below_partial_incomplete(
+    make_summarizer, conn
+) -> None:
+    _, crit_a, crit_b = await _seed_exercise_with_criteria(conn)
+    await _link_completion_criteria(conn, [crit_a.criterion_uid, crit_b.criterion_uid])
+    # crit_b only observed as `struggling` (rank 1 < partial) — not met.
+    response = _evidence_response(
+        "completed",
+        [
+            {"uid": crit_a.criterion_uid, "status": "mastered"},
+            {"uid": crit_b.criterion_uid, "status": "struggling"},
+        ],
+    )
+    summarizer, _ = make_summarizer([response], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    assert await _stored_outcome(conn) == "in_progress"
+
+
+async def test_criterion_linked_completion_misconception_does_not_count(
+    make_summarizer, conn
+) -> None:
+    _, crit_a, crit_b = await _seed_exercise_with_criteria(conn)
+    await _link_completion_criteria(conn, [crit_a.criterion_uid, crit_b.criterion_uid])
+    response = json.dumps(
+        {
+            "exercise_outcome": {"status": "completed", "rationale": "llm"},
+            "objective_evidence": [
+                {
+                    "objective_slug": "recursion-base-case",
+                    "criterion_uid": crit_a.criterion_uid,
+                    "status": "mastered",
+                    "evidence_kind": "student_statement",
+                    "evidence_excerpt": "excerpt",
+                    "interpretation": "interp",
+                    "confidence": "high",
+                }
+            ],
+            # crit_b appears only as a misconception (rank 1) — does not satisfy completion.
+            "misconceptions": [
+                {
+                    "objective_slug": "recursion-base-case",
+                    "criterion_uid": crit_b.criterion_uid,
+                    "evidence_kind": "student_statement",
+                    "evidence_excerpt": "wrong",
+                    "interpretation": "held a wrong belief",
+                    "confidence": "high",
+                }
+            ],
+            "freeform_observations": [],
+            "anchors": [],
+            "open_threads": [],
+        }
+    )
+    summarizer, _ = make_summarizer([response], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    assert await _stored_outcome(conn) == "in_progress"
+
+
+async def test_criterion_linked_completion_accumulates_across_passes(
+    make_summarizer, conn
+) -> None:
+    """Evidence from an earlier pass counts toward completion in a later pass."""
+    _, crit_a, crit_b = await _seed_exercise_with_criteria(conn)
+    await _link_completion_criteria(conn, [crit_a.criterion_uid, crit_b.criterion_uid])
+
+    first = _evidence_response(
+        "in_progress", [{"uid": crit_a.criterion_uid, "status": "mastered"}]
+    )
+    summarizer, _ = make_summarizer([first], full=True)
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+    assert await _stored_outcome(conn) == "in_progress"
+
+    # A second pass supplies the remaining criterion; prior evidence still counts.
+    second = _evidence_response(
+        "in_progress", [{"uid": crit_b.criterion_uid, "status": "partial"}]
+    )
+    summarizer2, _ = make_summarizer([second], full=True)
+    await summarizer2.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    latest = (await EvidenceRepository(conn).list_events(conv_id="conv-1"))[-1]
+    assert latest.source_json["exercise_outcome"]["status"] == "completed"
+
+
+async def test_legacy_exercise_without_linked_criteria_keeps_llm_outcome(
+    make_summarizer, conn
+) -> None:
+    """With no completion criteria linked, the LLM's verdict is untouched by the
+    deterministic path (here it stays `completed` because hidden tests pass)."""
+    exercise_id = await _seed_evidence_exercise(conn)
+    await EvidenceRepository(conn).create_hidden_test_run(
+        run_uid="htr-pass2",
+        conv_id="conv-1",
+        exercise_id=exercise_id,
+        user_id="alice",
+        code_snapshot="def f(n): return n",
+        test_code="assert f(0) == 0",
+        stdout="ok",
+        stderr="",
+        exit_code=0,
+        status="passed",
+    )
+    summarizer, _ = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    assert await _stored_outcome(conn) == "completed"
+
+
 async def test_pair_coding_outcome_capped_to_in_progress_when_hidden_tests_fail(
     make_summarizer, conn
 ) -> None:

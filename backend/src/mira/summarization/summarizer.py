@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from mira.learning.mentor_tools import _module_started
+from mira.learning.state_service import _status_rank
 from mira.learning.testout_rubric import build_testout_rubric
 from mira.llm.anthropic_client import AnthropicClient
 from mira.personas.prompt_loader import PromptLoader
@@ -647,6 +648,20 @@ class Summarizer:
             crit = criterion_cache[uid]
             return crit.id if crit is not None and crit.objective_id == objective.id else None
 
+        # Criterion-linked completion: when the exercise names a subset of its
+        # targeted criteria as its completion definition, MIRA (not the LLM)
+        # decides the outcome, deterministically. Done here — before the events
+        # are persisted — so every event emitted this pass carries the
+        # authoritative outcome in ``source_json.exercise_outcome``.
+        await self._apply_criterion_linked_completion(
+            exercise=exercise,
+            user_id=user_id,
+            extracted=extracted,
+            objective_by_slug=objective_by_slug,
+            resolve_criterion_id=_resolve_criterion_id,
+            criterion_cache=criterion_cache,
+        )
+
         for item in extracted.objective_evidence:
             objective = objective_by_slug.get(item.objective_slug)
             criterion_id = await _resolve_criterion_id(item.criterion_uid, objective)
@@ -740,6 +755,83 @@ class Summarizer:
                     )
                 )
         return events
+
+    async def _apply_criterion_linked_completion(
+        self,
+        *,
+        exercise,
+        user_id: str,
+        extracted: ExtractedLearningEvidence,
+        objective_by_slug: dict,
+        resolve_criterion_id,
+        criterion_cache: dict[str, object],
+    ) -> None:
+        """Override ``exercise_outcome`` deterministically for criterion-linked exercises.
+
+        When the exercise names a non-empty subset of its targeted criteria as the
+        completion definition, the exercise is ``completed`` iff **every** selected
+        criterion has at least one evidence event — across all of this user's
+        sessions/passes on this exercise, plus the evidence being extracted this
+        pass — whose status ranks ≥ ``partial``. ``misconception`` (rank 1) does not
+        count; ``mastered`` (rank 3) does. Otherwise the outcome is ``in_progress``.
+
+        No-ops for exercises with an empty selection (legacy free-text completion),
+        for sessions with no exercise (test-out, flagged mentor), or when the course
+        repository is unavailable to resolve criteria. The LLM's own narrative
+        verdict is still recorded in the audit log; only the persisted/authoritative
+        outcome is replaced here.
+        """
+        if exercise is None or self._course_repo is None or self._evidence_repo is None:
+            return
+        selected_uids = self._decode_json_list(
+            getattr(exercise, "completion_criterion_uids_json", None)
+        )
+        if not selected_uids:
+            return
+        selected_ids: set[int] = set()
+        for uid in selected_uids:
+            if uid not in criterion_cache:
+                criterion_cache[uid] = await self._course_repo.get_criterion_by_uid(uid)
+            crit = criterion_cache[uid]
+            if crit is not None:
+                selected_ids.add(crit.id)
+        if not selected_ids:
+            return
+
+        partial_rank = _status_rank("partial")
+        met: set[int] = set()
+        # Events already persisted for this exercise (all of this user's prior
+        # sessions/passes), matching how the debrief queries by (user, exercise).
+        prior = await self._evidence_repo.list_events(
+            user_id=user_id, exercise_id=exercise.id
+        )
+        for event in prior:
+            if event.criterion_id in selected_ids and _status_rank(event.status) >= partial_rank:
+                met.add(event.criterion_id)
+        # This pass's not-yet-persisted evidence.
+        for item in extracted.objective_evidence:
+            objective = objective_by_slug.get(item.objective_slug)
+            criterion_id = await resolve_criterion_id(item.criterion_uid, objective)
+            if criterion_id in selected_ids and _status_rank(item.status) >= partial_rank:
+                met.add(criterion_id)
+
+        remaining = len(selected_ids - met)
+        if remaining == 0:
+            extracted.exercise_outcome = ExtractedExerciseOutcome(
+                status="completed",
+                rationale=(
+                    "Every criterion selected as this exercise's completion definition "
+                    "reached at least partial demonstration in the student's sessions."
+                ),
+            )
+        else:
+            extracted.exercise_outcome = ExtractedExerciseOutcome(
+                status="in_progress",
+                rationale=(
+                    f"{remaining} of {len(selected_ids)} completion-defining criteria "
+                    "have not yet reached partial demonstration."
+                ),
+            )
 
     async def _persist_misconceptions(
         self,

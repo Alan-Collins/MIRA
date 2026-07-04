@@ -405,6 +405,27 @@ async def test_create_persists_scheduled_exercise_fields(repo: ExerciseRepositor
     assert fetched.hidden_tests == "assert solve() == 42"
 
 
+async def test_completion_criterion_uids_round_trip(repo: ExerciseRepository):
+    ex = await repo.create(
+        kind="pair_coding",
+        title="Slice Practice",
+        objective_ids_json='["slicing"]',
+        completion_criterion_uids_json='["crit-a","crit-b"]',
+    )
+    fetched = await repo.get(ex.id)
+    assert fetched is not None
+    assert fetched.completion_criterion_uids_json == '["crit-a","crit-b"]'
+
+    # Defaults to an empty list when unset (legacy exercises).
+    legacy = await repo.create(kind="pair_coding", title="Legacy Ex")
+    legacy_fetched = await repo.get(legacy.id)
+    assert legacy_fetched is not None
+    assert legacy_fetched.completion_criterion_uids_json == "[]"
+
+    updated = await repo.update(ex.id, completion_criterion_uids_json='["crit-a"]')
+    assert updated.completion_criterion_uids_json == '["crit-a"]'
+
+
 async def _insert_module(
     repo: ExerciseRepository,
     *,
