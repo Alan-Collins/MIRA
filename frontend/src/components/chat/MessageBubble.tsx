@@ -32,6 +32,13 @@ export function MessageBubble({
     .filter(Boolean)
     .join(' ');
 
+  function handleRowClick() {
+    // A click that ends a text selection (e.g. selecting suggested code to copy)
+    // should not be treated as a navigation click.
+    if (window.getSelection()?.toString()) return;
+    onClick?.();
+  }
+
   function handleBubbleClick(event: React.MouseEvent<HTMLDivElement>) {
     if (!onEvidenceLinkClick) return;
     const target = event.target;
@@ -47,7 +54,7 @@ export function MessageBubble({
   }
 
   return (
-    <div className={classes} onClick={onClick}>
+    <div className={classes} onClick={onClick ? handleRowClick : undefined}>
       <div className="msg-label">{senderName}</div>
       <div
         className="msg-bubble"

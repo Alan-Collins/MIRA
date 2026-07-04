@@ -57,6 +57,18 @@ describe('MessageBubble', () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 
+  it('does not fire onClick when text is selected, so a copy gesture is preserved', async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+    const getSelection = vi
+      .spyOn(window, 'getSelection')
+      .mockReturnValue({ toString: () => 'some selected text' } as unknown as Selection);
+    render(<MessageBubble role="peer" senderName="TA" text="hi" ts={TS} onClick={onClick} />);
+    await user.click(screen.getByText('TA'));
+    expect(onClick).not.toHaveBeenCalled();
+    getSelection.mockRestore();
+  });
+
   it('applies selected class to msg-row when selected=true', () => {
     const { container } = render(
       <MessageBubble role="peer" senderName="TA" text="hi" ts={TS} selected={true} />,
