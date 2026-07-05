@@ -589,7 +589,8 @@ CREATE INDEX IF NOT EXISTS idx_user_exercise_state_user
 CREATE TABLE IF NOT EXISTS issue_reports (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id     INTEGER NOT NULL REFERENCES users(id),
-    exercise_id INTEGER NOT NULL,
+    -- Nullable: conversation-scoped reports (e.g. a mentor chat) have no exercise.
+    exercise_id INTEGER,
     conv_id     TEXT,
     topic_uid   TEXT,
     title       TEXT NOT NULL,

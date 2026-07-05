@@ -359,12 +359,12 @@ class SqliteRepository:
         async with self._conn.execute(
             """
             SELECT s.conv_id, s.conversation_title, s.created_at,
-                   MAX(m.ts) AS last_message_at
+                   MAX(m.ts) AS last_message_at, s.starred
             FROM sessions s
             LEFT JOIN messages m ON m.conv_id = s.conv_id
             WHERE s.kind = ? AND s.user_id = ? AND (s.archived = 0 OR s.archived IS NULL)
             GROUP BY s.conv_id
-            ORDER BY last_message_at DESC NULLS LAST, s.created_at DESC
+            ORDER BY s.starred DESC, last_message_at DESC NULLS LAST, s.created_at DESC
             """,
             (kind, user_id),
         ) as cur:
@@ -375,6 +375,7 @@ class SqliteRepository:
                 title=r[1],
                 created_at=r[2],
                 last_message_at=r[3],
+                starred=bool(r[4]),
             )
             for r in rows
         ]

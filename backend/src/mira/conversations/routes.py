@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import secrets
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_auth
 from ..auth.models import User
@@ -69,6 +69,7 @@ class ConversationMetaResponse(BaseModel):
     title: str | None
     created_at: str
     last_message_at: str | None
+    starred: bool = False
 
 
 class PatchTitleRequest(BaseModel):
@@ -94,6 +95,7 @@ async def list_conversations(
             title=item.title,
             created_at=item.created_at,
             last_message_at=item.last_message_at,
+            starred=item.starred,
         )
         for item in items
     ]
@@ -123,6 +125,50 @@ async def set_conversation_starred(
     if not found:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return StarResponse(conv_id=conv_id, starred=body.starred)
+
+
+class ConversationIssueReportRequest(BaseModel):
+    title: Annotated[str, Field(max_length=200)]
+    description: Annotated[str | None, Field(max_length=4000)] = None
+
+
+@router.post("/{conv_id}/issue-reports", status_code=201)
+async def create_conversation_issue_report(
+    conv_id: str,
+    body: ConversationIssueReportRequest,
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> dict:
+    """File an issue report scoped to a conversation the caller owns.
+
+    Unlike the exercise-scoped route, this path covers conversations that have no
+    exercise (e.g. mentor chats): ``exercise_id`` is taken from the session (NULL
+    for mentor conversations). The manager inbox reads both.
+    """
+    repo = request.app.state.conv_repo
+    session = await repo.get_session(conv_id)
+    if session is None or session.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="Issue title is required")
+    description = (
+        body.description.strip() if body.description and body.description.strip() else None
+    )
+    report = await request.app.state.issue_report_repo.create(
+        user_id=current_user.id,
+        exercise_id=session.exercise_id,
+        conv_id=conv_id,
+        topic_uid=session.topic_uid,
+        title=title,
+        description=description,
+    )
+    return {
+        "id": report.id,
+        "conv_id": report.conv_id,
+        "exercise_id": report.exercise_id,
+        "title": report.title,
+    }
 
 
 @router.delete("/{conv_id}", status_code=204)

@@ -40,6 +40,7 @@ class ConversationMeta:
     title: str | None
     created_at: str
     last_message_at: str | None
+    starred: bool = False
 
 
 @dataclass(frozen=True)

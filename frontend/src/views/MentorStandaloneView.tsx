@@ -32,6 +32,10 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
   const [activeConvId, setActiveConvId] = useState<string | null>(initialConvId ?? null);
   const [nextIndex, setNextIndex] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<string | null>(null);
+  const [reportTitle, setReportTitle] = useState('');
+  const [reportDescription, setReportDescription] = useState('');
+  const [reportError, setReportError] = useState<string | null>(null);
   const [pipelineRunning, setPipelineRunning] = useState(false);
   const [pendingShares, setPendingShares] = useState<PendingShare[]>([]);
   const [reviewQueueOpen, setReviewQueueOpen] = useState(false);
@@ -265,6 +269,59 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
     setDeleteTarget(null);
   }
 
+  // Starred conversations sort to the top; within each group keep the existing
+  // recency order the server returned.
+  function sortStarredFirst(list: ConversationMeta[]): ConversationMeta[] {
+    return [...list].sort((a, b) => Number(Boolean(b.starred)) - Number(Boolean(a.starred)));
+  }
+
+  async function handleToggleStar(convId: string, starred: boolean) {
+    setConversations((prev) =>
+      sortStarredFirst(prev.map((c) => (c.conv_id === convId ? { ...c, starred } : c))),
+    );
+    const token = getToken();
+    if (!token) return;
+    try {
+      const resp = await fetch(`${API_BASE}/conversations/${convId}/starred`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ starred }),
+      });
+      if (!resp.ok) throw new Error(String(resp.status));
+    } catch {
+      // Revert on failure.
+      setConversations((prev) =>
+        sortStarredFirst(prev.map((c) => (c.conv_id === convId ? { ...c, starred: !starred } : c))),
+      );
+    }
+  }
+
+  function handleOpenReport(convId: string) {
+    setReportTarget(convId);
+    setReportTitle('');
+    setReportDescription('');
+    setReportError(null);
+  }
+
+  async function handleSendReport() {
+    if (!reportTarget) return;
+    const token = getToken();
+    if (!token) return;
+    const body: Record<string, string> = { title: reportTitle.trim() };
+    if (reportDescription.trim()) body.description = reportDescription.trim();
+    try {
+      const resp = await fetch(`${API_BASE}/conversations/${reportTarget}/issue-reports`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!resp.ok) throw new Error(String(resp.status));
+      setReportTarget(null);
+    } catch {
+      setReportError('Report could not be sent.');
+    }
+  }
+
   // Launch an exercise the mentor linked (chat link or the exercise_created
   // banner). On a 404 (deleted / not owned) surface a plain notice rather than
   // navigating nowhere.
@@ -348,6 +405,42 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
           </div>
         </div>
       )}
+      {reportTarget && (
+        <div className="modal-overlay" onClick={() => setReportTarget(null)}>
+          <div className="modal" role="dialog" aria-modal="true" aria-label="Report an issue" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Report an issue</h3>
+            </div>
+            <label className="form-field">
+              <span>Title</span>
+              <input
+                value={reportTitle}
+                onChange={(e) => { setReportTitle(e.target.value); setReportError(null); }}
+                required
+              />
+            </label>
+            <label className="form-field">
+              <span>Description</span>
+              <textarea
+                value={reportDescription}
+                onChange={(e) => setReportDescription(e.target.value)}
+                rows={5}
+              />
+            </label>
+            {reportError && <p className="alert alert--error">{reportError}</p>}
+            <div className="modal-actions">
+              <button className="btn-secondary" onClick={() => setReportTarget(null)}>Cancel</button>
+              <button
+                className="btn-primary"
+                onClick={() => { void handleSendReport(); }}
+                disabled={reportTitle.trim().length === 0}
+              >
+                Send
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className={`mentor-standalone-body${isPhone ? (activePanel === 'history' ? ' phone-show-history' : ' phone-show-chat') : ''}`}>
         <ConversationSidebar
           conversations={conversations}
@@ -356,6 +449,8 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
           onNew={handleNew}
           onRename={handleRename}
           onDelete={setDeleteTarget}
+          onToggleStar={handleToggleStar}
+          onReport={handleOpenReport}
           newButtonDisabled={pipelineRunning}
           newButtonTooltip={pipelineRunning ? PIPELINE_TOOLTIP : undefined}
           reviewQueueCount={pendingShares.length}

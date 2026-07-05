@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ServerMessage } from '../lib/protocol';
 import { MentorStandaloneView } from './MentorStandaloneView';
@@ -346,12 +346,16 @@ describe('MentorStandaloneView — rename', () => {
   });
 });
 
+async function openRowMenu(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: /conversation actions/i }));
+}
+
 describe('MentorStandaloneView — delete conversation', () => {
-  it('clicking trash button opens a confirmation dialog', async () => {
+  it('the row menu Delete item opens a confirmation dialog', async () => {
     const user = userEvent.setup();
     await renderView();
-    const deleteBtn = screen.getByRole('button', { name: /delete conversation/i });
-    await user.click(deleteBtn);
+    await openRowMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: /delete conversation/i }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText(/cannot be undone/i)).toBeInTheDocument();
   });
@@ -359,8 +363,8 @@ describe('MentorStandaloneView — delete conversation', () => {
   it('confirming delete calls DELETE /conversations/{conv_id} and removes conversation', async () => {
     const user = userEvent.setup();
     await renderView();
-    const deleteBtn = screen.getByRole('button', { name: /delete conversation/i });
-    await user.click(deleteBtn);
+    await openRowMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: /delete conversation/i }));
     mockFetch.mockReturnValueOnce(Promise.resolve({ ok: true, json: () => Promise.resolve(null) }));
     await user.click(screen.getByRole('button', { name: /^delete$/i }));
     await waitFor(() =>
@@ -375,8 +379,8 @@ describe('MentorStandaloneView — delete conversation', () => {
   it('cancelling delete closes dialog without calling DELETE', async () => {
     const user = userEvent.setup();
     await renderView();
-    const deleteBtn = screen.getByRole('button', { name: /delete conversation/i });
-    await user.click(deleteBtn);
+    await openRowMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: /delete conversation/i }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /cancel/i }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -384,6 +388,49 @@ describe('MentorStandaloneView — delete conversation', () => {
       (args) => (args[1] as RequestInit)?.method === 'DELETE'
     );
     expect(deleteCalls).toHaveLength(0);
+  });
+});
+
+describe('MentorStandaloneView — conversation menu', () => {
+  it('Star item PUTs /conversations/{conv_id}/starred', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    await openRowMenu(user);
+    mockFetch.mockReturnValueOnce(Promise.resolve({ ok: true, json: () => Promise.resolve({ starred: true }) }));
+    await user.click(screen.getByRole('menuitem', { name: /^star$/i }));
+    await waitFor(() =>
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringContaining('/conversations/mentor-standalone-aaa/starred'),
+        expect.objectContaining({ method: 'PUT' }),
+      ),
+    );
+  });
+
+  it('Report an issue submits a conversation-scoped issue report', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    await openRowMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: /report an issue/i }));
+    const dialog = await screen.findByRole('dialog', { name: /report an issue/i });
+    await user.type(within(dialog).getByRole('textbox', { name: /title/i }), 'Bad hint');
+    mockFetch.mockReturnValueOnce(Promise.resolve({ ok: true, json: () => Promise.resolve({ id: 1 }) }));
+    await user.click(within(dialog).getByRole('button', { name: /send/i }));
+    await waitFor(() =>
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringContaining('/conversations/mentor-standalone-aaa/issue-reports'),
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    );
+  });
+
+  it('Copy conversation ID writes the conv id to the clipboard', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    await renderView();
+    await openRowMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: /copy conversation id/i }));
+    expect(writeText).toHaveBeenCalledWith('mentor-standalone-aaa');
   });
 });
 

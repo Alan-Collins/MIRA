@@ -17,7 +17,7 @@ class IssueReport:
     id: int
     user_id: str
     username: str | None
-    exercise_id: int
+    exercise_id: int | None
     exercise_title: str | None
     conv_id: str | None
     topic_uid: str | None
@@ -57,7 +57,7 @@ class IssueReportRepository:
         self,
         *,
         user_id: str,
-        exercise_id: int,
+        exercise_id: int | None,
         conv_id: str | None,
         topic_uid: str | None,
         title: str,

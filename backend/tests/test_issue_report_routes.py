@@ -254,6 +254,67 @@ def test_issue_report_rejects_topic_uid_that_mismatches_session(client: TestClie
     assert resp.status_code == 422
 
 
+def test_conversation_scoped_issue_report_for_mentor_chat(client: TestClient):
+    """A mentor conversation (no exercise) can be reported; inbox shows exercise_id None."""
+    mgr = _manager_token(client)
+    user = _user_token(client)
+    repo = client.app.state.repo
+
+    async def seed() -> None:
+        uid = await _uid(repo, "regular")
+        await repo.ensure_session("mentor-standalone-rep", "mentor_standalone", user_id=uid)
+        await repo.append_message("mentor-standalone-rep", "user", "Hi mentor")
+
+    asyncio.run(seed())
+
+    resp = client.post(
+        "/conversations/mentor-standalone-rep/issue-reports",
+        json={"title": "Mentor gave a wrong hint", "description": "It said X."},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 201
+    assert resp.json()["conv_id"] == "mentor-standalone-rep"
+    assert resp.json()["exercise_id"] is None
+
+    inbox = client.get(
+        "/manager/issue-reports",
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()
+    report = next(r for r in inbox if r["conv_id"] == "mentor-standalone-rep")
+    assert report["exercise_id"] is None
+    assert report["exercise_title"] is None
+    assert report["title"] == "Mentor gave a wrong hint"
+
+
+def test_conversation_scoped_issue_report_rejects_foreign_conv(client: TestClient):
+    _manager_token(client)
+    alice = _user_token(client, username="alice")
+    bob = _user_token(client, username="bob")
+    repo = client.app.state.repo
+
+    async def seed() -> None:
+        uid = await _uid(repo, "alice")
+        await repo.ensure_session("mentor-standalone-alice", "mentor_standalone", user_id=uid)
+
+    asyncio.run(seed())
+
+    resp = client.post(
+        "/conversations/mentor-standalone-alice/issue-reports",
+        json={"title": "hijack"},
+        headers={"Authorization": f"Bearer {bob}"},
+    )
+    assert resp.status_code == 404
+    assert alice
+
+
+def test_conversation_scoped_issue_report_requires_auth(client: TestClient):
+    resp = client.post(
+        "/conversations/whatever/issue-reports",
+        json={"title": "no auth"},
+    )
+    assert resp.status_code == 401
+
+
 def test_issue_report_requires_student_auth_and_manager_auth(client: TestClient):
     mgr = _manager_token(client)
     ex_id = _make_pair(client, mgr)

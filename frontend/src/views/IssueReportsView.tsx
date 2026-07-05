@@ -9,7 +9,7 @@ type IssueReport = {
   id: number;
   user_id: string;
   username: string;
-  exercise_id: number;
+  exercise_id: number | null;
   exercise_title: string | null;
   conv_id: string | null;
   topic_uid: string | null;

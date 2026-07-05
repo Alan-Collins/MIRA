@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Tooltip } from '../Tooltip';
+import { CardMenu, type CardMenuItem } from '../CardMenu';
 
 export type ConversationMeta = {
   conv_id: string;
   title: string | null;
   created_at: string;
   last_message_at: string | null;
+  starred?: boolean;
 };
 
 type Props = {
@@ -15,6 +17,10 @@ type Props = {
   onNew: () => void;
   onRename: (convId: string, title: string) => void;
   onDelete?: (convId: string) => void;
+  /** Toggle the star on a conversation; receives the desired next state. */
+  onToggleStar?: (convId: string, starred: boolean) => void;
+  /** Open the "report an issue" flow for a conversation. */
+  onReport?: (convId: string) => void;
   newButtonDisabled?: boolean;
   newButtonTooltip?: string;
   /** Pending shares count; when > 0 a "Review queue (N)" button is shown. */
@@ -31,9 +37,14 @@ function relativeDate(iso: string | null): string {
   return `${days} days ago`;
 }
 
-export function ConversationSidebar({ conversations, activeConvId, onSelect, onNew, onRename, onDelete, newButtonDisabled, newButtonTooltip, reviewQueueCount = 0, onOpenReviewQueue }: Props) {
+export function ConversationSidebar({ conversations, activeConvId, onSelect, onNew, onRename, onDelete, onToggleStar, onReport, newButtonDisabled, newButtonTooltip, reviewQueueCount = 0, onOpenReviewQueue }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copiedTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+  }, []);
 
   function handleTitleClick(conv: ConversationMeta) {
     if (conv.conv_id === activeConvId) {
@@ -49,6 +60,35 @@ export function ConversationSidebar({ conversations, activeConvId, onSelect, onN
     if (editValue.trim() !== '') {
       onRename(convId, editValue);
     }
+  }
+
+  async function handleCopyId(convId: string) {
+    try {
+      await navigator.clipboard?.writeText(convId);
+    } catch {
+      return; // clipboard blocked — leave the row unchanged
+    }
+    setCopiedId(convId);
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+    copiedTimer.current = window.setTimeout(() => setCopiedId(null), 1500);
+  }
+
+  function menuItemsFor(conv: ConversationMeta): CardMenuItem[] {
+    const items: CardMenuItem[] = [];
+    if (onToggleStar) {
+      items.push({
+        label: conv.starred ? 'Unstar' : 'Star',
+        onClick: () => onToggleStar(conv.conv_id, !conv.starred),
+      });
+    }
+    if (onReport) {
+      items.push({ label: 'Report an issue', onClick: () => onReport(conv.conv_id) });
+    }
+    items.push({ label: 'Copy conversation ID', onClick: () => { void handleCopyId(conv.conv_id); } });
+    if (onDelete) {
+      items.push({ label: 'Delete conversation', onClick: () => onDelete(conv.conv_id) });
+    }
+    return items;
   }
 
   return (
@@ -96,21 +136,14 @@ export function ConversationSidebar({ conversations, activeConvId, onSelect, onN
                   onClick={() => handleTitleClick(conv)}
                 >
                   <span className="conv-sidebar__title">
+                    {conv.starred && <span className="conv-sidebar__star" aria-label="Starred">★ </span>}
                     {conv.title || `Conversation ${i + 1}`}
                   </span>
                   <span className="conv-sidebar__date">
-                    {relativeDate(conv.last_message_at ?? conv.created_at)}
+                    {copiedId === conv.conv_id ? 'ID copied' : relativeDate(conv.last_message_at ?? conv.created_at)}
                   </span>
                 </button>
-                {onDelete && (
-                  <button
-                    className="conv-sidebar__delete-btn"
-                    aria-label="Delete conversation"
-                    onClick={(e) => { e.stopPropagation(); onDelete(conv.conv_id); }}
-                  >
-                    🗑
-                  </button>
-                )}
+                <CardMenu items={menuItemsFor(conv)} ariaLabel="Conversation actions" />
               </div>
             )}
           </li>

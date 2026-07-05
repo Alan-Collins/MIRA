@@ -178,6 +178,53 @@ def test_list_conversations_sorted_by_last_message_desc(client: TestClient):
     assert conv_ids.index("mentor-standalone-new") < conv_ids.index("mentor-standalone-old")
 
 
+def test_list_conversations_includes_starred_field(client: TestClient):
+    _seed_session(client, "mentor-standalone-star0", user_id="alice")
+    token = _user_token(client, "alice")
+    resp = client.get(
+        "/conversations?kind=mentor_standalone",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    item = next(c for c in resp.json() if c["conv_id"] == "mentor-standalone-star0")
+    assert item["starred"] is False
+
+
+def test_list_conversations_starred_sort_to_top(client: TestClient):
+    import asyncio
+    from mira.storage.sqlite import SqliteRepository
+
+    db_path = os.environ["MIRA_DB_PATH"]
+    _ensure_user(client, "alice")
+
+    async def _setup():
+        repo = SqliteRepository(db_path)
+        await repo.connect()
+        uid = await _uid(repo, "alice")
+        # "old" has the newest message, "star" is older but starred.
+        await repo.ensure_session("mentor-standalone-star", kind="mentor_standalone", parent_conv_id=None, user_id=uid)
+        await repo.append_message("mentor-standalone-star", "user", "first")
+        import asyncio as _asyncio
+        await _asyncio.sleep(0.01)
+        await repo.ensure_session("mentor-standalone-recent", kind="mentor_standalone", parent_conv_id=None, user_id=uid)
+        await repo.append_message("mentor-standalone-recent", "user", "second")
+        await repo.set_session_starred("mentor-standalone-star", uid, True)
+        await repo.close()
+
+    asyncio.get_event_loop().run_until_complete(_setup())
+
+    token = _user_token(client, "alice")
+    resp = client.get(
+        "/conversations?kind=mentor_standalone",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    data = resp.json()
+    conv_ids = [c["conv_id"] for c in data]
+    # Starred sorts above the more-recent unstarred one.
+    assert conv_ids.index("mentor-standalone-star") < conv_ids.index("mentor-standalone-recent")
+    starred = next(c for c in data if c["conv_id"] == "mentor-standalone-star")
+    assert starred["starred"] is True
+
+
 # ---------------------------------------------------------------------------
 # PATCH /conversations/{conv_id}
 # ---------------------------------------------------------------------------
