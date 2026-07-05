@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { authedFetch, getUserRole, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
+import { CardMenu, type CardMenuItem } from '../components/CardMenu';
 import { groupByCalendarDay } from '../lib/historyGrouping';
 
 type HistoryEntry = {
@@ -60,6 +61,7 @@ function HistoryList({
   onToggleDay,
   onOpen,
   onToggleStar,
+  onReport,
   showStars,
 }: {
   entries: HistoryEntry[];
@@ -67,8 +69,35 @@ function HistoryList({
   onToggleDay: (key: string) => void;
   onOpen: (convId: string) => void;
   onToggleStar?: (entry: HistoryEntry) => void;
+  onReport?: (entry: HistoryEntry) => void;
   showStars: boolean;
 }) {
+  const [copiedConvId, setCopiedConvId] = useState<string | null>(null);
+  const copiedTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+  }, []);
+
+  async function copySessionId(convId: string) {
+    try {
+      await navigator.clipboard?.writeText(convId);
+    } catch {
+      return;
+    }
+    setCopiedConvId(convId);
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+    copiedTimer.current = window.setTimeout(() => setCopiedConvId(null), 1500);
+  }
+
+  function menuItemsFor(entry: HistoryEntry): CardMenuItem[] {
+    const items: CardMenuItem[] = [];
+    if (onReport) {
+      items.push({ label: 'Report a problem', onClick: () => onReport(entry) });
+    }
+    items.push({ label: 'Copy session ID', onClick: () => { void copySessionId(entry.conv_id); } });
+    return items;
+  }
+
   const groups = useMemo(() => groupByCalendarDay(entries), [entries]);
   if (groups.length === 0) {
     return <p className="exercise-history__empty">No completed exercises yet.</p>;
@@ -102,7 +131,9 @@ function HistoryList({
                       {entry.archived && (
                         <span className="badge badge--archived">Discarded</span>
                       )}
-                      <span className="exercise-history__row-time">{timeLabel(entry.created_at)}</span>
+                      <span className="exercise-history__row-time">
+                        {copiedConvId === entry.conv_id ? 'ID copied' : timeLabel(entry.created_at)}
+                      </span>
                     </button>
                     {showStars && onToggleStar && (
                       <button
@@ -115,6 +146,7 @@ function HistoryList({
                         {entry.starred ? '★' : '☆'}
                       </button>
                     )}
+                    <CardMenu items={menuItemsFor(entry)} ariaLabel="Session actions" />
                   </li>
                 ))}
               </ul>
@@ -137,6 +169,10 @@ function StudentExerciseHistory() {
   const [onlyStarred, setOnlyStarred] = useState(false);
   const [openDays, setOpenDays] = useState<Record<string, boolean>>({});
   const [viewerConv, setViewerConv] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<HistoryEntry | null>(null);
+  const [reportTitle, setReportTitle] = useState('');
+  const [reportDescription, setReportDescription] = useState('');
+  const [reportError, setReportError] = useState<string | null>(null);
   const username = getUsername() ?? '';
 
   useEffect(() => {
@@ -172,6 +208,33 @@ function StudentExerciseHistory() {
     }
   }
 
+  function openReport(entry: HistoryEntry) {
+    setReportTarget(entry);
+    setReportTitle('');
+    setReportDescription('');
+    setReportError(null);
+  }
+
+  async function sendReport() {
+    if (!reportTarget) return;
+    const body: Record<string, string> = { title: reportTitle.trim() };
+    if (reportDescription.trim()) body.description = reportDescription.trim();
+    try {
+      const resp = await authedFetch(
+        `/conversations/${encodeURIComponent(reportTarget.conv_id)}/issue-reports`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+      if (!resp.ok) throw new Error(String(resp.status));
+      setReportTarget(null);
+    } catch {
+      setReportError('Report could not be sent.');
+    }
+  }
+
   const visible = onlyStarred ? entries.filter((e) => e.starred) : entries;
 
   return (
@@ -201,6 +264,7 @@ function StudentExerciseHistory() {
             onToggleDay={toggleDay}
             onOpen={setViewerConv}
             onToggleStar={toggleStar}
+            onReport={openReport}
             showStars
           />
         )}
@@ -213,6 +277,42 @@ function StudentExerciseHistory() {
           source="self"
           onClose={() => setViewerConv(null)}
         />
+      )}
+      {reportTarget && (
+        <div className="modal-overlay" onClick={() => setReportTarget(null)}>
+          <div className="modal" role="dialog" aria-modal="true" aria-label="Report a problem" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Report a problem</h3>
+            </div>
+            <label className="form-field">
+              <span>Title</span>
+              <input
+                value={reportTitle}
+                onChange={(e) => { setReportTitle(e.target.value); setReportError(null); }}
+                required
+              />
+            </label>
+            <label className="form-field">
+              <span>Description</span>
+              <textarea
+                value={reportDescription}
+                onChange={(e) => setReportDescription(e.target.value)}
+                rows={5}
+              />
+            </label>
+            {reportError && <p className="alert alert--error">{reportError}</p>}
+            <div className="modal-actions">
+              <button className="btn-secondary" onClick={() => setReportTarget(null)}>Cancel</button>
+              <button
+                className="btn-primary"
+                onClick={() => { void sendReport(); }}
+                disabled={reportTitle.trim().length === 0}
+              >
+                Send
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

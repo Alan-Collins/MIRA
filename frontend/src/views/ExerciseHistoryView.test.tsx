@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const mockGetUserRole = vi.fn();
@@ -96,6 +96,34 @@ describe('ExerciseHistoryView — student', () => {
     await waitFor(() => expect(screen.getByText('Recursion')).toBeInTheDocument());
     await userEvent.click(screen.getByText('Recursion'));
     expect(screen.getByTestId('evidence-modal')).toHaveTextContent('self:c-new');
+  });
+
+  it('row menu "Copy session ID" writes the conv id to the clipboard', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    await renderView();
+    await waitFor(() => expect(screen.getByText('Recursion')).toBeInTheDocument());
+    const menus = screen.getAllByRole('button', { name: /session actions/i });
+    await userEvent.click(menus[0]);
+    await userEvent.click(screen.getByRole('menuitem', { name: /copy session id/i }));
+    expect(writeText).toHaveBeenCalledWith('c-new');
+  });
+
+  it('row menu "Report a problem" posts a conversation-scoped issue report', async () => {
+    await renderView();
+    await waitFor(() => expect(screen.getByText('Recursion')).toBeInTheDocument());
+    const menus = screen.getAllByRole('button', { name: /session actions/i });
+    await userEvent.click(menus[0]);
+    await userEvent.click(screen.getByRole('menuitem', { name: /report a problem/i }));
+    const dialog = await screen.findByRole('dialog', { name: /report a problem/i });
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /title/i }), 'Broken');
+    await userEvent.click(within(dialog).getByRole('button', { name: /send/i }));
+    await waitFor(() =>
+      expect(mockAuthedFetch).toHaveBeenCalledWith(
+        '/conversations/c-new/issue-reports',
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    );
   });
 });
 
