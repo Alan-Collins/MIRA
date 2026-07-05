@@ -106,6 +106,14 @@ def test_authoring_guide_drops_exercise_library_and_links() -> None:
     assert "#/exercise/" in guide
 
 
+def test_mentor_standalone_persona_describes_session_lookup() -> None:
+    rendered = _render_standalone()
+    assert "list_mentor_sessions" in rendered
+    assert "get_session_summary" in rendered
+    assert "get_session_transcript" in rendered
+    assert "Session ID" in rendered
+
+
 def test_mentor_persona_describes_tool_chain() -> None:
     rendered = _render_mentor()
     assert "get_material_section" in rendered

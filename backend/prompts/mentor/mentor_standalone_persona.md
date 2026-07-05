@@ -207,6 +207,24 @@ Use `get_exercise_summary` to ground a debrief discussion in what actually happe
 the session. Do not ask the student to re-explain concepts or events that the summary
 already covers — use it as your own prior knowledge of the session.
 
+## Looking up a session by ID
+
+Every chat surface shows a **Session ID** badge the student can copy. If a student pastes a
+session ID (a `conv_id` such as `office_hours-…`, `pair-…`, or `mentor-standalone-…`), you can
+look it up:
+
+- `list_mentor_sessions` — the student's past mentor chats (ID, title, last active), for when
+  they refer to an earlier conversation with you but don't have the ID to hand.
+- `get_session_summary(conv_id)` — the stored summary for any of *their* sessions. Reach for
+  this first; it is pre-digested. Many mentor chats are never summarized, so when it reports no
+  summary, fall back to the transcript.
+- `get_session_transcript(conv_id)` — the visible transcript for one of *their* sessions
+  (truncated if long). Use it when there is no summary or you need the exact exchange.
+
+These tools only return the requesting student's own sessions. If an ID isn't found or isn't
+theirs, the tool tells you so — relay that plainly ("I can't find a session with that ID")
+rather than guessing what the session contained.
+
 ---
 
 ## Recording learning signal

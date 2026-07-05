@@ -470,6 +470,59 @@ FLAG_LEARNING_SIGNAL_TOOL: dict = {
     },
 }
 
+LIST_MENTOR_SESSIONS_TOOL: dict = {
+    "name": "list_mentor_sessions",
+    "description": (
+        "List this student's past mentor chat sessions (conversation ID, title, and "
+        "last-active time). Use this when the student refers to an earlier mentor "
+        "conversation so you can then look it up by ID with get_session_summary or "
+        "get_session_transcript, rather than asking them to recap it."
+    ),
+    "input_schema": {"type": "object", "properties": {}, "required": []},
+}
+
+GET_SESSION_SUMMARY_TOOL: dict = {
+    "name": "get_session_summary",
+    "description": (
+        "Return the stored summary for one of THIS student's own sessions, identified "
+        "by its conversation ID (conv_id) — an exercise session or a past mentor chat. "
+        "Students may paste a session ID copied from the chat's 'Session ID' badge. If "
+        "the ID is not one of this student's sessions you are told so plainly — say so "
+        "rather than inventing its contents. Many mentor chats are never summarized; when "
+        "there is no summary, fall back to get_session_transcript."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "conv_id": {
+                "type": "string",
+                "description": "The session/conversation ID to summarize.",
+            }
+        },
+        "required": ["conv_id"],
+    },
+}
+
+GET_SESSION_TRANSCRIPT_TOOL: dict = {
+    "name": "get_session_transcript",
+    "description": (
+        "Return the visible transcript for one of THIS student's own sessions, identified "
+        "by its conversation ID (conv_id). Long transcripts are truncated to the most "
+        "recent turns, so prefer get_session_summary when a summary exists. If the ID is "
+        "not one of this student's sessions you are told so — do not fabricate a transcript."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "conv_id": {
+                "type": "string",
+                "description": "The session/conversation ID to read.",
+            }
+        },
+        "required": ["conv_id"],
+    },
+}
+
 # The mentor popup (inside an office-hours session) only reads course material.
 MENTOR_POPUP_TOOLS: list[dict] = [GET_MATERIAL_SECTION_TOOL]
 
@@ -492,7 +545,38 @@ MENTOR_STANDALONE_TOOLS: list[dict] = [
     GET_MATERIAL_SECTION_TOOL,
     GET_ASSIGNMENT_CONTEXT_TOOL,
     FLAG_LEARNING_SIGNAL_TOOL,
+    LIST_MENTOR_SESSIONS_TOOL,
+    GET_SESSION_SUMMARY_TOOL,
+    GET_SESSION_TRANSCRIPT_TOOL,
 ]
+
+# Transcripts handed to the model are bounded to their most recent characters —
+# the mentor should reach for the summary first; a raw transcript is a fallback.
+_TRANSCRIPT_CHAR_CAP = 8000
+
+
+def format_session_transcript(messages: list, session_kind: str) -> str:
+    """Render a session's visible turns for the mentor, newest-biased and bounded.
+
+    Hidden rows and structured tool-turn rows (``content_json``) are dropped. The
+    human student is always the ``user`` role; the AI persona is labelled by kind.
+    Over the cap, older turns are trimmed so the most recent context survives.
+    """
+    ai_label = "Mentor" if session_kind.startswith("mentor") else "AI"
+    blocks: list[str] = []
+    for m in messages:
+        if getattr(m, "hidden", False) or getattr(m, "content_json", None) is not None:
+            continue
+        if m.role == "user":
+            blocks.append(f"**Student:** {m.content}")
+        elif m.role == "assistant":
+            blocks.append(f"**{ai_label}:** {m.content}")
+    if not blocks:
+        return "This session has no visible transcript yet."
+    text = "\n\n".join(blocks)
+    if len(text) > _TRANSCRIPT_CHAR_CAP:
+        text = "[earlier turns omitted]\n\n" + text[-_TRANSCRIPT_CHAR_CAP:]
+    return text
 
 # Behavioural policy for an active assignment, returned with assignment context
 # rather than carried in the always-on system prompt (Issue 4). The short
@@ -678,6 +762,9 @@ class MentorStandaloneToolExecutor:
             "get_assignment_context": self._get_assignment_context,
             "get_exercise_authoring_guide": self._get_exercise_authoring_guide,
             "flag_learning_signal": self._flag_learning_signal,
+            "list_mentor_sessions": self._list_mentor_sessions,
+            "get_session_summary": self._get_session_summary,
+            "get_session_transcript": self._get_session_transcript,
         }
         handler = dispatch.get(tool_name)
         if handler is None:
@@ -1202,3 +1289,80 @@ class MentorStandaloneToolExecutor:
         except Exception as exc:
             logger.error("Failed to load exercise authoring guide: %s", exc)
             return f"Error: {exc}"
+
+    async def _owned_session_error(self, conv_id: str) -> str | None:
+        """Return a plain refusal string unless ``conv_id`` belongs to this student.
+
+        Ownership is mandatory: conv ids now circulate in copy/paste (the Session
+        ID badge), so a lookup must confirm the current student owns the session
+        before returning anything. Returns ``None`` when the session is owned.
+        """
+        if not conv_id:
+            return "Error: conv_id is required."
+        if self._repo is None or self._user_id is None:
+            return "Error: tool not available."
+        try:
+            owner = await self._repo.get_session_owner(conv_id)
+        except Exception as exc:
+            logger.error("Failed to resolve session owner: %s", exc)
+            return f"Error: {exc}"
+        if owner is None or str(owner) != str(self._user_id):
+            return (
+                f"Error: no session with ID '{conv_id}' belongs to this student. "
+                "Ask them to double-check the ID they pasted."
+            )
+        return None
+
+    async def _list_mentor_sessions(self, tool_input: dict) -> str:
+        user_id = self._user_id
+        if self._repo is None or user_id is None:
+            return "Error: tool not available."
+        try:
+            metas = await self._repo.list_conversations(
+                kind="mentor_standalone", user_id=str(user_id)
+            )
+        except Exception as exc:
+            logger.error("Failed to list mentor sessions: %s", exc)
+            return f"Error: {exc}"
+        if not metas:
+            return "No past mentor conversations found for this student."
+        lines = ["Past mentor conversations (most recent activity first):"]
+        for meta in metas:
+            title = meta.title or "(untitled)"
+            when = meta.last_message_at or meta.created_at
+            lines.append(f"- {meta.conv_id}: {title} (last active {when})")
+        return "\n".join(lines)
+
+    async def _get_session_summary(self, tool_input: dict) -> str:
+        conv_id = str(tool_input.get("conv_id") or "").strip()
+        error = await self._owned_session_error(conv_id)
+        if error is not None:
+            return error
+        if self._profile_repo is None:
+            return "Error: tool not available."
+        try:
+            summary = await self._profile_repo.get_latest_session_summary(conv_id)
+        except Exception as exc:
+            logger.error("Failed to get session summary: %s", exc)
+            return f"Error: {exc}"
+        if summary:
+            return summary
+        return (
+            f"No summary is available for session '{conv_id}' — many mentor "
+            "conversations are never summarized. Use get_session_transcript to read "
+            "it directly."
+        )
+
+    async def _get_session_transcript(self, tool_input: dict) -> str:
+        conv_id = str(tool_input.get("conv_id") or "").strip()
+        error = await self._owned_session_error(conv_id)
+        if error is not None:
+            return error
+        try:
+            messages = await self._repo.list_messages(conv_id)
+            session = await self._repo.get_session(conv_id)
+        except Exception as exc:
+            logger.error("Failed to get session transcript: %s", exc)
+            return f"Error: {exc}"
+        kind = session.kind if session is not None else ""
+        return format_session_transcript(messages, kind)
