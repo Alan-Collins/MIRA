@@ -55,6 +55,9 @@ TOOL_NOTICES: dict[str, str] = {
     "get_objective_excerpt": "pull up the exact course-material passages for a learning objective",
     "get_assignment_context": "look up the details of a course assignment",
     "flag_learning_signal": "mark this conversation to be recorded toward your learning profile",
+    "list_mentor_sessions": "look up your past mentor conversations",
+    "get_session_summary": "review the summary of one of your past sessions",
+    "get_session_transcript": "read the transcript of one of your past sessions",
 }
 
 # Tools deliberately surfaced through their own dedicated UI rather than a
