@@ -646,6 +646,20 @@ class CourseRepository:
             (run_id,),
         )
         await self._conn.execute(
+            "DELETE FROM module_review_findings WHERE review_id IN "
+            "(SELECT id FROM module_reviews WHERE course_run_id = ?)",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM module_reviews WHERE course_run_id = ?",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM module_review_suppressions WHERE module_id IN "
+            "(SELECT id FROM course_modules WHERE course_run_id = ?)",
+            (run_id,),
+        )
+        await self._conn.execute(
             "DELETE FROM course_modules WHERE course_run_id = ?",
             (run_id,),
         )
@@ -764,6 +778,19 @@ class CourseRepository:
         )
         await self._conn.execute(
             "DELETE FROM exercises WHERE module_id = ?",
+            (module_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM module_review_findings WHERE review_id IN "
+            "(SELECT id FROM module_reviews WHERE module_id = ?)",
+            (module_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM module_reviews WHERE module_id = ?",
+            (module_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM module_review_suppressions WHERE module_id = ?",
             (module_id,),
         )
         await self._conn.execute("DELETE FROM course_modules WHERE id = ?", (module_id,))

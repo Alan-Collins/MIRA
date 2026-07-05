@@ -652,3 +652,70 @@ CREATE TABLE IF NOT EXISTS calibration_labels (
     updated_at     TEXT NOT NULL,
     UNIQUE (conv_id, objective_slug, labeller)
 );
+
+-- AI "module review": a manager-triggered background review of one module. Each review
+-- runs a fixed catalog of checks (deterministic / aggregated / one AI check) whose
+-- per-check progress lives in check_status_json; findings hang off it.
+CREATE TABLE IF NOT EXISTS module_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    review_uid TEXT NOT NULL UNIQUE,               -- rev_<hex>
+    course_run_id INTEGER NOT NULL,
+    module_id INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running'
+        CHECK (status IN ('running', 'complete', 'partial', 'failed')),
+    -- Per-check progress, updated as each check finishes:
+    -- {"criterion_lint": {"status": "succeeded"}, "exercise_evidence": {"status": "failed", "error": "..."}}
+    -- per-check status values: pending | succeeded | failed | skipped
+    check_status_json TEXT NOT NULL DEFAULT '{}',
+    model TEXT,
+    error TEXT,                                    -- top-level failure (crash before any check)
+    triggered_by_user_id INTEGER REFERENCES users(id),
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
+    FOREIGN KEY (module_id) REFERENCES course_modules(id)
+);
+CREATE INDEX IF NOT EXISTS idx_module_reviews_module
+    ON module_reviews(module_id, started_at);
+
+CREATE TABLE IF NOT EXISTS module_review_findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    finding_uid TEXT NOT NULL UNIQUE,              -- find_<hex>
+    review_id INTEGER NOT NULL,
+    check_code TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('deterministic', 'aggregated', 'ai')),
+    severity TEXT NOT NULL CHECK (severity IN ('high', 'medium', 'low')),
+    title TEXT NOT NULL,                           -- one-line summary
+    explanation TEXT NOT NULL,                     -- "why it matters", markdown
+    -- Affected entities: [{"type":"objective","uid":"objective_ab12","label":"..."}]
+    -- uid + label SNAPSHOT (not FK) so the report stays readable after entity deletion.
+    entity_refs_json TEXT NOT NULL DEFAULT '[]',
+    proposed_resolution TEXT,                      -- human-readable proposal, markdown
+    fix_kind TEXT,                                 -- NULL = no machine-applicable fix
+    fix_payload_json TEXT,                         -- handler args incl. precondition snapshots
+    fingerprint TEXT NOT NULL,                     -- suppression identity (§4)
+    state TEXT NOT NULL DEFAULT 'open'
+        CHECK (state IN ('open', 'resolved', 'accepted', 'applied', 'suppressed')),
+    applied_result_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (review_id) REFERENCES module_reviews(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_module_review_findings_review
+    ON module_review_findings(review_id);
+
+-- Per-module "accepted / won't fix" store. A row here makes any future finding whose
+-- fingerprint matches land as state='suppressed' instead of 'open'.
+CREATE TABLE IF NOT EXISTS module_review_suppressions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    module_id INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    check_code TEXT NOT NULL,                      -- denormalized for the management list
+    title TEXT NOT NULL,                           -- snapshot of the accepted finding's title
+    source_finding_uid TEXT,                       -- provenance only; NOT an FK (review may be deleted)
+    created_by_user_id INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    UNIQUE (module_id, fingerprint),
+    FOREIGN KEY (module_id) REFERENCES course_modules(id)
+);

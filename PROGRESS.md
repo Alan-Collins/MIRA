@@ -1,5 +1,34 @@
 # Progress
 
+## ✅ Module review — Session 01: schema, repository, fingerprint util (2026-07-05)
+
+Ran `.scratch/module_review/prompts/01_schema_repository_fingerprint.md` — the storage
+foundation for the AI "module review" feature (no service/routes/LLM yet). TDD throughout;
+full backend suite green (1696 passed, 27 skipped).
+
+- **Schema** (`storage/schema.sql`): three new tables + two indexes per design §3 —
+  `module_reviews` (status + per-check `check_status_json` progress), `module_review_findings`
+  (`ON DELETE CASCADE` off the review; entity_refs are uid+label snapshots, not FKs), and
+  `module_review_suppressions` (per-module won't-fix store, `UNIQUE (module_id, fingerprint)`).
+- **Fingerprint util** (`course/module_review_fingerprint.py`): pure
+  `compute_fingerprint(check_code, entity_uids, salient="")` — `sha256` over check code +
+  sorted uids + salient, 24 hex chars. Stable, order-independent, discriminated by check_code
+  and salient (design §4).
+- **Repository** (`storage/module_review_repository.py`): frozen dataclasses `ModuleReview` /
+  `ModuleReviewFinding` / `ModuleReviewSuppression` (JSON columns parsed to Python values).
+  Reviews: create/get/get_by_uid/list (most-recent-first)/delete, `update_review_status`,
+  `record_check` (read-modify-write merge of `check_status_json`), `fail_orphaned_running`
+  (running→failed, returns count). Findings: create/list/get, `update_finding_state`,
+  `count_findings_for_review` (grouped by severity + state). Suppressions: `create_suppression`
+  (`INSERT OR IGNORE`, idempotent), list, `list_suppression_fingerprints`, delete by id / by
+  fingerprint.
+- **Delete integration** (`course_repository.py`): `delete_module` and `delete_run` now also
+  delete the module's findings (via review ids), reviews, and suppressions. Deleting a review
+  cascades its findings but leaves module-scoped suppressions (design §5).
+- Tests: `tests/test_module_review_fingerprint.py` (7) + `tests/test_module_review_repository.py`
+  (14) covering CRUD/ordering, check merging, orphan-flip isolation, finding-state updates,
+  suppression idempotency, and both delete-cascade paths.
+
 ## ✅ UAT Session 6 — mentor exercise links, session lookup, copyable Session ID (2026-07-05)
 
 Ran `.scratch/uat/prompts/session_6_mentor_links_and_lookup.md` (UAT notes 13, 15, 9b, 45). TDD
