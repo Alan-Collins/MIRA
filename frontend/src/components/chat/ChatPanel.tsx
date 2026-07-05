@@ -42,6 +42,25 @@ export function ChatPanel({
     if (cooldownTimer.current !== null) window.clearTimeout(cooldownTimer.current);
   }, []);
 
+  // The conv id badge is click-to-copy: students paste this "Session ID" to the
+  // mentor so it can look the session up (see mentor session-lookup tools).
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+  }, []);
+
+  const handleCopyConvId = async () => {
+    try {
+      await navigator.clipboard?.writeText(convId);
+    } catch {
+      return; // clipboard blocked — leave the badge unchanged
+    }
+    setCopied(true);
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+    copiedTimer.current = window.setTimeout(() => setCopied(false), 1500);
+  };
+
   const handleRetryClick = () => {
     if (retryCoolingDown) return;
     onRetry?.();
@@ -53,7 +72,15 @@ export function ChatPanel({
     <div className={`chat-panel ${solo ? 'solo' : ''} ${className}`.trim()}>
       <div className="panel-header">
         <span className="panel-title">Chat</span>
-        <span className="conv-id-badge">conv: {convId}</span>
+        <button
+          type="button"
+          className="conv-id-badge"
+          onClick={handleCopyConvId}
+          title="Session ID — copy to reference this session when talking to your mentor"
+          aria-label="Copy session ID to reference this session when talking to your mentor"
+        >
+          {copied ? 'Session ID copied' : `conv: ${convId}`}
+        </button>
       </div>
       <MessageList
         entries={entries}

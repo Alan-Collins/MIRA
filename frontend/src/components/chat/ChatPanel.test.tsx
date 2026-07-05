@@ -27,6 +27,21 @@ describe('ChatPanel — retry bar', () => {
     expect(screen.queryByRole('button', { name: /retry last message/i })).not.toBeInTheDocument();
   });
 
+  it('copies the conv id to the clipboard and confirms briefly', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    render(<ChatPanel convId="mentor-standalone-abc" entries={ENTRIES} onSend={() => {}} />);
+
+    const badge = screen.getByRole('button', { name: /copy session id/i });
+    expect(badge).toHaveTextContent('conv: mentor-standalone-abc');
+
+    await userEvent.click(badge);
+
+    expect(writeText).toHaveBeenCalledWith('mentor-standalone-abc');
+    expect(badge).toHaveTextContent(/copied/i);
+    vi.unstubAllGlobals();
+  });
+
   it('disables the retry button for 5s after it is pressed', () => {
     vi.useFakeTimers();
     try {

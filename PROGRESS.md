@@ -1,5 +1,33 @@
 # Progress
 
+## ✅ UAT Session 6 — mentor exercise links, session lookup, copyable Session ID (2026-07-05)
+
+Ran `.scratch/uat/prompts/session_6_mentor_links_and_lookup.md` (UAT notes 13, 15, 9b, 45). TDD
+throughout. Full backend + frontend suites green. Three commits (A links+wording, B tools,
+C copy badge).
+
+- **Part A — clickable exercise links (notes 13, 15):** the `create_exercise` tool result now
+  hands back a ready-made `[title](#/exercise/ID)` launch link the mentor pastes verbatim. New
+  `GET /exercises/{id}/student-view` resolves a link's bare id to the launchable student record
+  (custom exercises visible only to their target user; shared exercises only inside their
+  availability window; managers may preview). Frontend `lib/exerciseLinks.ts` parses
+  `#/exercise/<id>` hrefs and `launchExerciseFromLink` fetches + launches; `MessageBubble`
+  intercepts those clicks (external links untouched) via a threaded `onExerciseLaunch`. The
+  `exercise_created` banner was reworded and given a "Start it now" launch action (system
+  ChatEntry gained an optional `action`). Prompts (persona + authoring guide) now name existing
+  exercises and link new ones, and the phantom "Exercise Library" is gone (drift tests added).
+- **Part B — mentor session lookup (notes 9b, 45):** three new standalone-mentor tools —
+  `list_mentor_sessions` (the student's past mentor chats), `get_session_summary(conv_id)`
+  (stored summary; falls back to "use the transcript" when unsummarized, which most mentor chats
+  are), and `get_session_transcript(conv_id)` (visible turns only, bounded to recent chars).
+  Every by-id lookup enforces ownership via `get_session_owner` — a conv_id that isn't the
+  student's returns a plain refusal, never content. Persona prompt documents the tools and the
+  paste-a-Session-ID flow. (Did not extend the summarizer's scope — mentor sessions are only
+  summarized when flagged, so the summary tool degrades gracefully.)
+- **Part C — copyable Session ID (note 45):** the `conv:` badge in `ChatPanel` is now a
+  click-to-copy button (clipboard API, 1.5s "Session ID copied" affirmation, descriptive
+  title/aria-label) so students can paste it to the mentor for lookup.
+
 ## ✅ UAT Session 5 — share-with-mentor flow + per-exercise review queue (2026-07-05)
 
 Ran `.scratch/uat/prompts/session_5_review_queue.md` (UAT notes 27-frontend, 29). TDD
