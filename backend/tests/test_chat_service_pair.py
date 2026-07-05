@@ -382,6 +382,74 @@ async def test_navigator_mode_language_none_skips_code_update():
     assert len(code_updates) == 0
 
 
+async def test_navigator_mode_chat_does_not_auto_run_code():
+    """Navigator emission saves + broadcasts code but must not execute it (note 37):
+    the student has to click Run so the persona's 'what would this output?' question
+    isn't answered by an automatic run."""
+    ex = _make_exercise(mode="navigator")
+    nav_reply = json.dumps({
+        "response_message": "Here is the code",
+        "code": {"language": "python", "content": "print('hi')", "args": ""},
+    })
+    service, ws, runner = _make_service(ex, llm_reply=nav_reply)
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
+    ws.sent.clear()
+    service._conns.register("pair-nav", ws)
+
+    await service.on_chat_message(conv_id="pair-nav", content="Write the code")
+
+    # Code is saved + broadcast, but never executed automatically.
+    assert [m for m in ws.sent if m.get("type") == "code_update"]
+    assert runner.calls == []
+    assert [m for m in ws.sent if m.get("type") == "terminal_output"] == []
+    # Snapshot persisted so a later student Run can execute it.
+    assert await service._repo.get_code_snapshot("pair-nav") == ("python", "print('hi')")
+
+
+async def test_navigator_retry_path_does_not_auto_run_code():
+    """The truncation-retry path must match the normal path: no automatic run."""
+    good_reply = json.dumps({
+        "response_message": "Here's the fix.",
+        "code": {"language": "python", "content": "print('ok')", "args": ""},
+    })
+    ex = _make_exercise(mode="navigator", starter_code=None)
+    service, ws, runner = _make_service(ex)
+    service._conns.register("pair-nav", ws)
+    service._llm.complete.side_effect = [
+        MaxTokensExceededError('{"response_message": "truncat'),
+        good_reply,
+    ]
+
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
+    await service.on_chat_message(conv_id="pair-nav", content="write a function", user=None)
+
+    assert [m for m in ws.sent if m.get("type") == "code_update"]
+    assert runner.calls == []
+    assert [m for m in ws.sent if m.get("type") == "terminal_output"] == []
+
+
+async def test_student_run_code_executes_stored_navigator_snapshot():
+    """After the persona writes code (no auto-run), a student Run executes it."""
+    ex = _make_exercise(mode="navigator")
+    nav_reply = json.dumps({
+        "response_message": "Here is the code",
+        "code": {"language": "python", "content": "print('hi')", "args": ""},
+    })
+    service, ws, runner = _make_service(ex, llm_reply=nav_reply)
+    await service.on_join(conv_id="pair-nav", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
+    service._conns.register("pair-nav", ws)
+    await service.on_chat_message(conv_id="pair-nav", content="Write the code")
+    assert runner.calls == []
+    ws.sent.clear()
+
+    # Student clicks Run; the read-only editor resubmits the stored snapshot.
+    lang, content = await service._repo.get_code_snapshot("pair-nav")
+    await service.on_run_code(conv_id="pair-nav", language=lang, content=content, args="")
+
+    assert runner.calls == [("print('hi')", "python", "")]
+    assert [m for m in ws.sent if m.get("type") == "terminal_output"]
+
+
 # ---------------------------------------------------------------------------
 # on_chat_message — driver mode (AI guides with text, human writes code)
 # ---------------------------------------------------------------------------

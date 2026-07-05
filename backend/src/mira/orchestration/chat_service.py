@@ -1024,15 +1024,17 @@ class ChatService:
         code = parsed.get("code") or {}
         language = code.get("language", "none")
         if language in ("python", "bash"):
+            # Navigator code is saved + shown but not executed; the student runs it.
             await self._handle_code_emission(
                 conv_id,
                 language=language,
                 content=code.get("content", "") or "",
                 args=code.get("args", "") or "",
+                run=False,
             )
 
     async def _handle_code_emission(
-        self, conv_id: str, *, language: str, content: str, args: str
+        self, conv_id: str, *, language: str, content: str, args: str, run: bool = True
     ) -> None:
         filename = "solution.py" if language == "python" else "solution.sh"
         prior = self._code_state.get(conv_id)
@@ -1053,6 +1055,12 @@ class ChatService:
         await self._broadcast(
             conv_id, CodeUpdate(filename=filename, language=language, content=content)
         )
+
+        # Navigator emission (run=False) saves + broadcasts the code but never
+        # executes it: the student must click Run so the persona's "what would
+        # this output?" question isn't answered by an automatic run (note 37).
+        if not run:
+            return
 
         exercise = self._session_exercise.get(conv_id)
         run_kwargs = await build_run_kwargs(exercise, self._file_store)
