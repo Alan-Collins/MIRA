@@ -1,5 +1,210 @@
 # Progress
 
+## ✅ UAT Session 5 — share-with-mentor flow + per-exercise review queue (2026-07-05)
+
+Ran `.scratch/uat/prompts/session_5_review_queue.md` (UAT notes 27-frontend, 29). TDD
+throughout. Full backend (1638) + frontend (1042) suites green. Two commits (backend, frontend).
+
+- **Backend — per-exercise start-review replaces the bundle:** new
+  `SharedExerciseRepository.consume_share(share_id, user_id, conv_id)` consumes exactly one owned,
+  still-pending share (vs `consume_pending_for_user` eating the whole queue). New
+  `POST /mentor/start-review {id}` seeds a fresh `mentor-standalone-*` conv with the single
+  `[SHARED EXERCISE]` marker (so Session 4's marker-keyed first turn fires), titles it
+  "Reviewing <exercise>", consumes only that share, and clears the review flag via Session 3's
+  `_clear_review_flag`. Ownership errors: 404 unknown / 403 foreign / 409 already-consumed or
+  exercise-deleted. `pending-shares` items gained `has_summary`; new
+  `GET /mentor/shares/{id}/summary` (ownership-checked) feeds the modal preview (transcript reuses
+  the existing `/exercises/{id}/student-transcript.md`). Reframed the `shared_exercises` prompt
+  section as a single-exercise review (updated the Session-4 assertion accordingly). Removed the
+  dead `POST /mentor/start-shared-discussion` + `_conversation_title`.
+- **Frontend — review queue modal (note 29):** new `lib/reviewQueue.ts` (fetch pending / start /
+  summary / transcript) and `ReviewQueueModal` listing each pending share (exercise, topic, shared
+  date-time via `formatDateTime`) with lazy expanding summary/transcript previews (markdown) and a
+  per-item "Start review". Entry point is a "Review queue (N)" button on the mentor splash and in
+  the sidebar header; starting a review closes the modal, activates the returned conv, and drops
+  the item from the queue. Start review respects the summarization-pipeline gate (disabled + same
+  tooltip) since the mentor's first turn reads the summary.
+- **Frontend — actionable share notice (note 27a):** the exercise-list share success alert now
+  renders "Shared with your mentor. Discuss with your mentor →", the link navigating straight to
+  `mentor-standalone` (auto-dismiss kept). Reworked `shareAndStartDiscussion` to share then resolve
+  the new share from the queue and `start-review` (single topic → opens the review; multiple →
+  lands in the queue), dropping the removed `start-shared-discussion` client code.
+
+## ✅ UAT Session 4 — automatic first turns: full coverage + reliability (2026-07-05)
+
+Ran `.scratch/uat/prompts/session_4_auto_first_turns.md` (UAT notes 7, 17, 27, 41). TDD
+throughout. Full backend (1632) + frontend (1041) suites green.
+
+- **Bug 1 — claim/fail black hole (note 17):** the join trigger for every auto greeting moved
+  from "no stored messages" to "no assistant message yet", so a conv left with a hidden seed but
+  no reply (a greeting whose LLM call died, or a `[SHARED EXERCISE]` marker) re-fires on the next
+  join. New `_begin_auto_greeting` combines an in-process per-conv in-flight lock (two simultaneous
+  joins still yield exactly one reply) with the durable no-assistant re-check and idempotent seed.
+  `_run_greeting_llm` wraps the atomic `complete()` greetings with bounded retry on `APIError`
+  (`_GREETING_RETRY_BACKOFF`); on exhaustion it broadcasts the retryable connection notice and
+  leaves the seed so the next join retries.
+- **Bug 2 — mentor sessions born from a share never greet (notes 7, 27):** dropped the
+  `has_any_mentor_messages` gate — every new `mentor_standalone` conv now takes an auto first turn,
+  routed through the real `MentorStandaloneHandler` (full toolset, tool cycles persisted) rather
+  than a stripped hand-rolled call. The opening move is chosen from three `<!--section-->` blocks
+  in `mentor_standalone_persona.md` (`first_meeting` / `returning` / `shared_exercises`) keyed on
+  session-stable signals; the shared-exercise opening pulls `get_exercise_summary` and proposes a
+  flagged topic, and name-asking rides the always-on name block (fixes note 7).
+- **Bug 3 — popup mentor has no first turn (note 41):** popup convs (`kind == "mentor"`) now greet
+  through `MentorPopupHandler` — a short, context-aware opening (it sees the parent exercise and
+  the student's live code), driven by a `how_to_start` section in `mentor_persona.md`, active only
+  while no assistant reply exists so the cached prefix stays stable thereafter. No frontend change:
+  `MentorModal` already renders a peer message arriving before any user input.
+
+## ✅ UAT Session 3 — review flag server-side + learning-pipeline fixes (2026-07-04)
+
+Ran `.scratch/uat/prompts/session_3_review_flags_and_pipeline.md` (UAT notes 21, 23, 31, 25, 33).
+TDD throughout. Full backend + frontend suites green. Four commits (one per part-group).
+
+- **Part A — server-side review-flag state (notes 21, 23):** replaced the per-device
+  `mira:debrief-seen:*` localStorage mechanism with a per user × exercise
+  `review_flag_cleared_event_id` watermark column on `user_exercise_state` (schema.sql edited
+  directly, pre-release). The student-list `DebriefSummary` now ships a server-computed
+  `show_review_badge = needs_review and latest_event_id > cleared_event_id`; the client carries no
+  policy. The flag clears only on an explicit dismiss (`POST /exercises/{id}/review-flag/clear`) or
+  when a mentor review starts (share-with-mentor) — both via a reusable `_clear_review_flag`.
+  Frontend: dropped `hasUnseenDebrief`/`debriefSeenKey` and the `loadDebrief` write side effect;
+  added a ✕ dismiss on the badge and a "Dismiss review flag" button in `DebriefModal`.
+  `clear_review_flag` repo method is monotonic (never lowers the watermark).
+- **Part B — misconceptions raise the flag (note 31):** verified misconceptions flag; the note-23
+  localStorage bug was masking it. Regression test asserts a seeded misconception →
+  `needs_review == show_review_badge == True` on the student list.
+- **Part C — "did not independently complete" (note 25):** new `DebriefTopic
+  .not_independently_completed`, set when a topic's completion is unmet (covered < total) AND the
+  student used the popup mentor during that session. Detection is deterministic — a batched
+  `EvidenceRepository.list_popup_assisted_parent_conv_ids` query keyed on
+  `source_json.assistance_context = 'mentor_popup'` joined to `sessions.parent_conv_id`; no new LLM
+  pass. `DebriefModal` renders the factual line.
+- **Part D — anchor quality (note 33):** tightened the `anchors` definition in
+  `extract_learning_evidence.md` to "durable, reusable teaching lever" with a contrastive
+  BAD→why→GOOD worked example (the UAT "0 is False" case); mirrored in `extract_testout_evidence.md`.
+  Prompt-only, no retroactive cleanup. Drift tests added.
+
+## ✅ UAT Session 2 — chat/transcript UI polish + My Skills collapse (2026-07-04)
+
+Ran `.scratch/uat/prompts/session_2_chat_ui_polish.md` (UAT notes 11, 35, 51, 47). All frontend,
+TDD. Full suite green (1039 tests); tsc clean. Four commits (one per part).
+
+- **Part A — scroll anchoring (note 11):** `MessageList` now tracks previous entry count in a
+  ref. First population (mount/history load) jumps to bottom; an appended entry (student send or
+  the start of a peer reply) scrolls that row's top to the viewport top via
+  `scrollIntoView({block:'start'})`; a streaming delta (same count, growing text) does not scroll,
+  so the view no longer chases the stream or fights a reader who scrolled up. Tests rewritten.
+- **Part B — selection vs navigation (note 35):** `MessageBubble` row click bails when
+  `window.getSelection()` is non-empty, so selecting suggested code to copy no longer navigates
+  to a snapshot. No `user-select:none` existed on bubbles to remove. Guard test added.
+- **Part C — transcript rendering (note 51):** root cause of the non-scrollable code panel was
+  `.code-scroll` lacking `min-height:0` (flex child expanded past the panel and was clipped by
+  `overflow:hidden`) — added it. Chat bubbles now `max-width:100%` + `overflow-wrap:anywhere`,
+  code blocks `max-width:100%` so they scroll within the bubble on phones. Viewport meta already
+  allowed pinch-zoom (no `user-scalable=no`/`maximum-scale`) — no change. CSS-only, no tests.
+- **Part D — My Skills collapse (note 47):** extracted `lib/collapseState.ts`
+  (`load`/`saveCollapseState`, unit-tested) and reused it in `ExerciseListView`. `ObjectivesView`
+  now defaults every module collapsed, persists per-module state to `mira:objectives-collapsed`
+  (course-level key, no per-user keying), and has Expand all / Collapse all header buttons.
+  Existing tests updated (seed Week 2 open) + new default/persistence/expand-all tests.
+
+📋 Manual spot-check still worth a pass: code-panel chat view + mentor popup modal scroll (Part A),
+transcript on a narrow window (Part C).
+
+## ✅ UAT Session 1 — hash routing + help fixes (2026-07-04)
+
+Ran `.scratch/uat/prompts/session_1_routing_and_help.md`. Covers UAT notes 1, 3, 5, 49. All
+frontend. Full suite green (1030 tests); tsc/eslint clean on changed files (two pre-existing
+tsc errors in untouched test files remain). Two commits (routing; help fixes).
+
+- **Part A — hash routing (note 1):** new `lib/routeUrl.ts` codec (`routeToHash`/`parseHash`/
+  `deepLinkFallback`), unit-tested. `App.tsx` derives the initial route from `location.hash`,
+  pushes/replaces the hash on every nav, keeps `e.state.miraState` as popstate source of truth
+  (falls back to `parseHash` for stateless entries). Tiers: serializable routes carry params
+  in the hash (help section, exercise-list kind, mentor convId); live-session/object-carrying
+  routes fall back to the nearest listing when entered cold. Manager-only deep links → student
+  home; unauthenticated deep link → login, resumes intended hash after login. App tests added.
+- **Part B — help (notes 3/5/49):** fixed reversed markdown link in
+  `learning-tools-overview.md:48`; added slugified heading ids in `lib/markdown.ts` so in-page
+  anchors resolve, and HelpView now intercepts in-content `#topic-id` links as router topic
+  switches (they were all cross-topic refs, not in-page anchors). Scroll resets to top on topic
+  change. Phone: sidebar replaced by a Topics / current-topic `PanelToggle`; desktop unchanged.
+  Topic switches route through `navigate()` so each topic is a shareable URL.
+
+📋 Next: remaining UAT sessions S2–S8 (S4 before S5; others independent). Manual dev-server
+smoke (reload on deep link, Back/Forward, login redirect) still worth a pass before release.
+
+## ✅ UAT triage — implementation plan + session prompts (2026-07-04)
+
+Organized Anagha's UAT notes (`.scratch/uat/anagha_testing_notes.txt`, ~30 items) into a
+grounded plan and eight self-contained Claude Code session prompts.
+
+- **Plan:** `.scratch/uat/implementation_plan.md` — note-by-note disposition table with root
+  causes located in code, session grouping, dependency order, cross-cutting risks.
+- **Prompts:** `.scratch/uat/prompts/session_1_routing_and_help.md` … `session_8_navigator_pair_coding.md`
+  (S1 hash routing+help, S2 chat/transcript UI polish, S3 review-flag server-side+pipeline,
+  S4 auto-first-turn coverage/reliability, S5 review queue, S6 mentor links/lookup tools,
+  S7 conversation management UI, S8 navigator no-auto-run+persona discipline).
+- **Decisions settled with Alan:** hash-based URLs; per-exercise review sessions replace the
+  bundled shared-discussion flow; mentor exercise links launch directly; popup mentor gets an
+  LLM-generated auto first turn.
+- **Key root causes found:** auto-greeting "claim then LLM-fail" leaves convs permanently
+  greeting-less (notes 7/17/41); share-seeded mentor convs skip the first turn because the
+  hidden marker makes `stored` non-empty; review-suggested seen-state is localStorage-only
+  (notes 21/23); `_handle_code_emission` always runs navigator code (note 37); reversed
+  markdown link in `learning-tools-overview.md:48` (note 3).
+- No code changes this session; nothing to commit (scratch + PROGRESS only).
+
+📋 Next: run the S1–S8 prompt sessions (S4 before S5; others independent).
+
+## ✅ Session 08 — LO/MC extraction prompt fixes P1–P6 (2026-07-04)
+
+Fixed `extract_course_objectives.md` misalignment with the controlled-vocabulary contract
+(spec: `.scratch/lp_review/prompts/08_extraction_prompt_fixes.md`; review in `05_extraction_review.md`).
+
+- **P1:** rewrote the worked example so every criterion leads with a controlled verb (was 7+/12
+  leading with non-vocabulary verbs); models P3 coverage (distinguishes/explains added).
+- **P2:** single-sourced the verb vocabulary via the `{verb_evidence_standards}` fragment (5th copy);
+  kept a slug legend + extraction-time notes for `identifies_locates`/`interprets`. Both render sites
+  (`objective_extraction_service.py` + `.scratch/manual_testing/run_objective_extraction_once.py`)
+  now pass the fragment.
+- **P3:** Step-5 rule 6 — criteria must exercise the objective's operative verb (doing-LO ⇒ ≥1
+  `writes_implements`); counterweight to the action+outcome collapse rule (cross-linked).
+- **P4:** Step-2 error/output nudge — demonstrated traceback ⇒ `debugs_corrects` (if fixing in scope)
+  or `interprets` (reading).
+- **P5:** Step-5 rule 7 — lead-verb drift repair ("adds/uses/retrieves" → controlled verb).
+- **P6:** Step-2 synthesis-yes/canon-import-no rule (apparent-paradox probes OK; beyond-material via seeds).
+- **Tests:** `test_extract_course_objectives_prompt.py` — fragment render (no unresolved placeholder),
+  slug legend, and P1–P6 content assertions. Full backend suite green (1632 passed).
+- **Verified:** manual run on `3_python_functions_and_class_methods.md` → 6 LOs/20 MCs;
+  **0 non-vocabulary leads, writes 20%→35%, 2 `interprets` on the material's tracebacks (baseline 0),
+  doing-LOs all carry writes, no canon-import.** Tally: `.scratch/lp_review/08_prompt_fix_verification.md`.
+
+## ✅ Session 07 — Predict-then-run exercise type (2026-07-04)
+
+New exercise kind `predict_run` (spec: `.scratch/lp_review/prompts/07_predict_then_run.md`), landed
+backend + frontend.
+
+- **Schema/repo:** `prediction_items_json` column + `Exercise` plumbing (round-trip tests).
+- **Persona:** `predict_run_persona.md` (prediction coach; inviolable no-reveal rule),
+  `PredictRunHandler` (plain-text, `cache=True`), registry prefix `predict-run*`.
+- **Deterministic gate:** `PredictRunState` WS message (server-authoritative items + progress).
+  `[PREDICTION item-N]` gated to the current item; `on_run_code` runs the **stored** snippet verbatim
+  (runner = answer key), posts `[RUN OUTPUT item-N]`, advances, dispatches the coach to reconcile.
+  Integration tests cover the full flow.
+- **Grading:** `kind_predict_run` section + scenario + `prediction_items` in summarizer context;
+  section parity kept.
+- **Drafter:** `_PredictRunDraft` schema + `kind_predict_run` section (3–6 deterministic snippets,
+  no expected outputs). Create/update/test-draft routes accept `prediction_items`, validate, assign
+  `item_uid`s.
+- **Frontend:** `PredictRunView` (gated Run, prediction form, completion), `ExerciseConfigView`
+  "Predict & Run" tab items editor, full routing/launch/draft wiring, view tests.
+- **Docs:** `authoring-exercises.md` fourth type + `predicts / traces` note pointing here.
+- **Verified:** targeted backend suites + full frontend suite green (1 pre-existing MentorModal flake
+  under load); real DockerRunner executes stored snippets; grading/drafter prompt parity. Pre-existing
+  (not this session): `tsc -b` build errors in MentorModal/ReportingView test files.
+
 ## 🔄 Exercise-generation quality — testing round (2026-07-02)
 
 Testing the auto exercise-generation utility (`draft_exercise.md` via
@@ -4041,3 +4246,27 @@ prefer the mentor's own knowledge and revisit only if live testing shows weak an
 **Tests.** `test_mentor_persona_prompt.py` (+own-knowledge assertion);
 `test_mentor_exercise_tools.py` (+3: rejects excluded, rejects unknown, allows valid).
 `cd backend && uv run pytest` → 1516 passed, 27 skipped.
+
+## ✅ LP-review session 09 — post-implementation corrections (2026-07-04)
+
+Ran `.scratch/lp_review/prompts/09_post_review_corrections.md`.
+
+- **Fix 1 (extraction script) — already resolved, no action.** The prompt's premise was
+  stale: `run_objective_extraction_once.py` already passes
+  `verb_evidence_standards=loader.load(...)`, and the session-08 verification run already
+  happened (output `.scratch/lp_review/extraction_out_3_functions.json`, timestamped
+  2026-07-04 11:53; written up in `08_prompt_fix_verification.md` — all six acceptance
+  checks pass). Did **not** spend the pre-authorized API call re-running an already-used
+  material.
+- **Fix 2 (doc drift).** `docs/learning_profile_technical_details.md` mastered/partial rows
+  now enumerate all eight verb classes + the `literal` fallback and cite the shared
+  fragment as canonical; drift test extended to assert every verb class appears in this
+  third doc. Commit `f1aafbc`.
+- **Fix 3 (predict_run completion).** New `Summarizer._normalize_predict_run_completion`:
+  completed iff every prediction item has a `[RUN OUTPUT item-<uid>]` reveal, else
+  in_progress; applied before the criterion-linked override so linkage stays authoritative.
+  Marker regexes factored into `mira.predict_run`. Commit `d459552`.
+
+**Tests.** New: 3 predict_run completion tests in `test_summarization.py`; extended fragment
+drift test. Full backend suite → **1635 passed**. Frontend → 996 passed (1 pre-existing
+flake in `MentorModal.test.tsx`, passes in isolation, unrelated to these changes).
