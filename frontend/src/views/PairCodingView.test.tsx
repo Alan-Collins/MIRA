@@ -400,11 +400,27 @@ describe('PairCodingView — Run Code button', () => {
     expect(screen.getByRole('button', { name: /^run$/i })).toBeInTheDocument();
   });
 
-  it('hides Run button in navigator mode', async () => {
+  it('shows Run button in navigator mode', async () => {
     const { PairCodingView } = await import('./PairCodingView');
     render(<PairCodingView routeState={{ convId: 'pair-nav-id', exerciseId: 1, mode: 'navigator' }} />);
     await waitFor(() => screen.getByRole('button', { name: /start again/i }));
-    expect(screen.queryByRole('button', { name: /^run$/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /^run$/i })).toBeInTheDocument();
+  });
+
+  it('navigator Run sends run_code with the AI-written snapshot', async () => {
+    const user = userEvent.setup();
+    const { PairCodingView } = await import('./PairCodingView');
+    render(<PairCodingView routeState={{ convId: 'pair-nav-id', exerciseId: 1, mode: 'navigator' }} />);
+    await waitFor(() => screen.getByRole('button', { name: /start again/i }));
+    injectMessage(makeCodeUpdate({ content: "print('nav')", language: 'python' }));
+    mockSend.mockClear();
+
+    await user.click(screen.getByRole('button', { name: /^run$/i }));
+
+    const runCalls = mockSend.mock.calls.filter((c) => c[0].type === 'run_code');
+    expect(runCalls.length).toBe(1);
+    expect(runCalls[0][0].code.content).toBe("print('nav')");
+    expect(runCalls[0][0].code.language).toBe('python');
   });
 });
 

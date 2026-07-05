@@ -420,9 +420,7 @@ export function PairCodingView({ routeState }: Props) {
             title={routeState?.exercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
           >Start Again</button>
         </Tooltip>
-        {!isNavigator && (
-          <button className="btn-primary" onClick={handleRunCode}>Run</button>
-        )}
+        <button className="btn-primary" onClick={handleRunCode}>Run</button>
         <div style={{ flex: 1 }} />
         <HelpButton topicId="pair-coding" />
       </TopBar>
