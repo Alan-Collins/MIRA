@@ -35,7 +35,6 @@ from .prompt_context import (
     manager_prompt_block,
 )
 from .streaming import ReplyStream
-from .tools.mentor import SET_STUDENT_NAME_TOOL, mentor_student_name_block
 from .tools.pair import (
     EDITOR_UNLOCKED_MARKER,
     RUN_HIDDEN_TESTS_TOOL,
@@ -125,6 +124,25 @@ _EMPTY_TRANSCRIPT = "_no student conversation yet_"
 _CONNECTION_ISSUE_NOTICE = (
     "The assistant is temporarily unavailable due to a connection issue. "
     "Use the Retry button below to resend your message."
+)
+
+# Backoff (seconds) between auto-greeting LLM retries on a transient APIError.
+# Its length is the retry count: two entries means up to two retries after the
+# initial attempt. Patched to zeros in tests.
+_GREETING_RETRY_BACKOFF: tuple[float, ...] = (0.5, 1.0)
+
+# Hidden seed turns for the tool-capable mentor first turns. They are a nudge to
+# open the conversation, not a script — the persona's opening move is chosen from
+# prompt sections. Kept generic so the same seed works across all opening modes.
+_MENTOR_AUTO_FIRST_TURN = (
+    "This is an automatic first turn: the student has just opened the conversation "
+    "and has not typed anything yet. Do not quote or reference this instruction. "
+    "Open the conversation following your persona's opening guidance."
+)
+_MENTOR_POPUP_AUTO_FIRST_TURN = (
+    "This is an automatic first turn: the student just opened this help chat and "
+    "has not typed anything yet. Do not quote or reference this instruction. Give a "
+    "short opening as your persona's \"How to start\" guidance describes."
 )
 
 
@@ -220,6 +238,11 @@ class ChatService:
         # skipped and their LLM usage is labelled "test_*" so it lands in the
         # manager's "Test runs" spend category instead of student conversation.
         self._session_is_test: dict[str, bool] = {}
+        # conv_ids with an auto-greeting task mid-flight right now. The DB seed row
+        # alone can't distinguish "a previous attempt died, retry it" from
+        # "another task is producing the reply this instant"; this in-process lock
+        # supplies that, so two simultaneous joins still yield exactly one reply.
+        self._greeting_in_flight: set[str] = set()
 
     async def _model_for(self, config_key: str) -> str | None:
         if self._config_repo is None:
@@ -371,25 +394,38 @@ class ChatService:
             state = await self._build_predict_run_state(conv_id)
             await ws.send_json(state.model_dump())
 
-        if kind == "student" and not stored:
+        # Trigger the auto first turn on "no assistant message yet" rather than
+        # "no stored messages": a hidden seed turn (a greeting whose LLM call died,
+        # or a `[SHARED EXERCISE]` marker) is not a delivered first turn, so the
+        # greeting must still fire. `_begin_auto_greeting` re-checks and locks.
+        has_assistant = any(m.role == "assistant" for m in stored)
+
+        if kind == "student" and not has_assistant:
             spawn(self._send_auto_greeting(conv_id))
 
-        if kind == "pair_coder" and not stored:
+        if kind == "pair_coder" and not has_assistant:
             spawn(self._send_auto_pair_greeting(conv_id))
 
-        if kind == "broken_code" and not stored:
+        if kind == "broken_code" and not has_assistant:
             spawn(self._send_auto_broken_code_greeting(conv_id))
 
-        if kind == "predict_run" and not stored:
+        if kind == "predict_run" and not has_assistant:
             spawn(self._send_auto_predict_run_greeting(conv_id))
 
-        if kind == "testout" and not stored:
+        if kind == "testout" and not has_assistant:
             spawn(self._send_auto_assessor_greeting(conv_id))
 
-        if kind == "mentor_standalone" and not stored and user_id:
-            has_history = await self._repo.has_any_mentor_messages(user_id)
-            if not has_history:
-                spawn(self._send_auto_mentor_greeting(conv_id))
+        # Every new mentor_standalone conversation takes an auto first turn now
+        # (not just the first-ever one) — including conversations seeded from a
+        # share, which open with hidden `[SHARED EXERCISE]` markers. The opening
+        # move is chosen from prompt sections inside the handler.
+        if kind == "mentor_standalone" and not has_assistant:
+            spawn(self._send_auto_mentor_greeting(conv_id))
+
+        # The in-session popup mentor greets too: a short, context-aware opening
+        # (it can already see the parent exercise and the student's live code).
+        if kind == "mentor" and is_popup and not has_assistant:
+            spawn(self._send_auto_popup_mentor_greeting(conv_id))
 
         if kind in ("pair_coder", "broken_code"):
             exercise = self._session_exercise.get(conv_id)
@@ -1068,43 +1104,101 @@ class ChatService:
 
     # ---- Auto-greeting -----------------------------------------------------
 
-    async def _claim_auto_greeting(self, conv_id: str, greeting: str) -> bool:
-        """Atomically seed the hidden greeting turn; False if another fire won.
+    async def _has_assistant_message(self, conv_id: str) -> bool:
+        return any(m.role == "assistant" for m in await self._repo.list_messages(conv_id))
 
-        Falls back to a plain append for repositories (test fakes) that do not
-        implement ``append_message_if_absent``.
+    async def _seed_auto_greeting(self, conv_id: str, greeting: str) -> None:
+        """Seed the hidden greeting turn idempotently.
+
+        ``append_message_if_absent`` inserts only when the conversation is empty,
+        so a re-fire (seed already present from a prior attempt) is a safe no-op.
+        Falls back to a plain append for repositories (test fakes) without it —
+        but only when the seed is genuinely missing, so re-fires don't duplicate.
         """
         append_if_absent = getattr(self._repo, "append_message_if_absent", None)
-        if append_if_absent is None:
+        if append_if_absent is not None:
+            await append_if_absent(conv_id, "user", greeting, hidden=True)
+            return
+        stored = await self._repo.list_messages(conv_id)
+        if not any(m.role == "user" and m.hidden for m in stored):
             await self._repo.append_message(conv_id, "user", greeting, hidden=True)
-            return True
-        return await append_if_absent(conv_id, "user", greeting, hidden=True) is not None
+
+    async def _begin_auto_greeting(self, conv_id: str, greeting: str) -> bool:
+        """Decide whether this task should produce the auto greeting, and lock it.
+
+        Returns True (and seeds the hidden turn) only when no greeting is already
+        in flight for this conv AND no assistant reply exists yet. The caller must
+        ``self._greeting_in_flight.discard(conv_id)`` in a ``finally`` once done.
+        The in-process lock is the concurrency guard: because the check-and-add is
+        synchronous (no await between them) the event loop cannot interleave a
+        second fire past it, so two simultaneous joins yield exactly one reply.
+        """
+        if conv_id in self._greeting_in_flight:
+            return False
+        self._greeting_in_flight.add(conv_id)
+        if await self._has_assistant_message(conv_id):
+            self._greeting_in_flight.discard(conv_id)
+            return False
+        await self._seed_auto_greeting(conv_id, greeting)
+        return True
+
+    async def _run_greeting_llm(self, conv_id: str, factory) -> str | None:
+        """Run an auto-greeting LLM call with bounded retry on transient errors.
+
+        ``factory`` is a zero-arg coroutine function returning the raw reply.
+        Returns the reply, or None when the greeting should be abandoned: a
+        truncated (MaxTokens) reply is skipped silently; an ``APIError`` that
+        survives every retry broadcasts the retryable connection notice (the
+        seed is left in place so the next join re-fires).
+        """
+        for attempt in range(len(_GREETING_RETRY_BACKOFF) + 1):
+            try:
+                return await factory()
+            except MaxTokensExceededError:
+                logger.warning("auto-greeting truncated for %s; skipping", conv_id)
+                return None
+            except APIError:
+                if attempt < len(_GREETING_RETRY_BACKOFF):
+                    await asyncio.sleep(_GREETING_RETRY_BACKOFF[attempt])
+                    continue
+                logger.exception(
+                    "auto-greeting LLM call failed for %s after %d retries",
+                    conv_id, len(_GREETING_RETRY_BACKOFF),
+                )
+                await self._broadcast(
+                    conv_id,
+                    SystemMessage(content=_CONNECTION_ISSUE_NOTICE, retryable=True),
+                )
+                return None
+        return None
 
     async def _send_auto_greeting(self, conv_id: str) -> None:
         greeting = "Hi, how can I help?"
-        if not await self._claim_auto_greeting(conv_id, greeting):
+        if not await self._begin_auto_greeting(conv_id, greeting):
             return
-        persona = self._personas.resolve(conv_id)
-        exercise = self._session_exercise.get(conv_id)
-        topic_index = self._session_topic_index.get(conv_id)
-        system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
-        if exercise and exercise.manager_prompt:
-            system += "\n\n" + manager_prompt_block(exercise.manager_prompt)
         try:
-            raw = await self._llm.complete(
+            persona = self._personas.resolve(conv_id)
+            exercise = self._session_exercise.get(conv_id)
+            topic_index = self._session_topic_index.get(conv_id)
+            system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
+            if exercise and exercise.manager_prompt:
+                system += "\n\n" + manager_prompt_block(exercise.manager_prompt)
+            model = await self._model_for("student_model")
+            raw = await self._run_greeting_llm(conv_id, lambda: self._llm.complete(
                 system=system,
                 messages=[{"role": "user", "content": greeting}],
                 output_config=STUDENT_OUTPUT_CONFIG,
-                model=await self._model_for("student_model"),
+                model=model,
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label=self.usage_label(conv_id, "student"),
-            )
-        except MaxTokensExceededError:
-            logger.warning("auto-greeting truncated for %s; skipping", conv_id)
-            return
-        await self._repo.append_message(conv_id, "assistant", raw)
-        await self._handle_student_reply(conv_id, raw)
+            ))
+            if raw is None:
+                return
+            await self._repo.append_message(conv_id, "assistant", raw)
+            await self._handle_student_reply(conv_id, raw)
+        finally:
+            self._greeting_in_flight.discard(conv_id)
 
     def _render_pair_system(self, conv_id: str) -> str:
         exercise = self._session_exercise.get(conv_id)
@@ -1130,26 +1224,28 @@ class ChatService:
 
     async def _send_auto_pair_greeting(self, conv_id: str) -> None:
         greeting = "Hi."
-        if not await self._claim_auto_greeting(conv_id, greeting):
+        if not await self._begin_auto_greeting(conv_id, greeting):
             return
-        exercise = self._session_exercise.get(conv_id)
-        mode = (exercise.mode or "driver") if exercise else "driver"
-        system = self._render_pair_system(conv_id)
         try:
-            raw = await self._llm.complete(
+            exercise = self._session_exercise.get(conv_id)
+            mode = (exercise.mode or "driver") if exercise else "driver"
+            system = self._render_pair_system(conv_id)
+            model = await self._model_for("pair_coder_model")
+            raw = await self._run_greeting_llm(conv_id, lambda: self._llm.complete(
                 system=system,
                 messages=[{"role": "user", "content": greeting}],
                 output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
-                model=await self._model_for("pair_coder_model"),
+                model=model,
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label=self.usage_label(conv_id, "pair_coder"),
-            )
-        except MaxTokensExceededError:
-            logger.warning("pair auto-greeting truncated for %s; skipping", conv_id)
-            return
-        await self._repo.append_message(conv_id, "assistant", raw)
-        await self._handle_pair_reply(conv_id, mode, raw)
+            ))
+            if raw is None:
+                return
+            await self._repo.append_message(conv_id, "assistant", raw)
+            await self._handle_pair_reply(conv_id, mode, raw)
+        finally:
+            self._greeting_in_flight.discard(conv_id)
 
     def _render_broken_code_system(self, conv_id: str) -> str:
         exercise = self._session_exercise.get(conv_id)
@@ -1174,26 +1270,28 @@ class ChatService:
 
     async def _send_auto_broken_code_greeting(self, conv_id: str) -> None:
         greeting = "Hi."
-        if not await self._claim_auto_greeting(conv_id, greeting):
+        if not await self._begin_auto_greeting(conv_id, greeting):
             return
-        system = self._render_broken_code_system(conv_id)
         try:
-            reply = await self._llm.complete(
+            system = self._render_broken_code_system(conv_id)
+            model = await self._model_for("broken_code_model")
+            reply = await self._run_greeting_llm(conv_id, lambda: self._llm.complete(
                 system=system,
                 messages=[{"role": "user", "content": greeting}],
-                model=await self._model_for("broken_code_model"),
+                model=model,
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label=self.usage_label(conv_id, "broken_code"),
+            ))
+            if reply is None:
+                return
+            await self._repo.append_message(conv_id, "assistant", reply)
+            await self._broadcast(
+                conv_id,
+                ServerChatMessage(conv_id=conv_id, sender="Debugging Coach", content=reply),
             )
-        except MaxTokensExceededError:
-            logger.warning("broken-code auto-greeting truncated for %s; skipping", conv_id)
-            return
-        await self._repo.append_message(conv_id, "assistant", reply)
-        await self._broadcast(
-            conv_id,
-            ServerChatMessage(conv_id=conv_id, sender="Debugging Coach", content=reply),
-        )
+        finally:
+            self._greeting_in_flight.discard(conv_id)
 
     # ---- Predict-then-run --------------------------------------------------
 
@@ -1269,26 +1367,28 @@ class ChatService:
 
     async def _send_auto_predict_run_greeting(self, conv_id: str) -> None:
         greeting = "Hi."
-        if not await self._claim_auto_greeting(conv_id, greeting):
+        if not await self._begin_auto_greeting(conv_id, greeting):
             return
-        system = self._render_predict_run_system(conv_id)
         try:
-            reply = await self._llm.complete(
+            system = self._render_predict_run_system(conv_id)
+            model = await self._model_for("predict_run_model")
+            reply = await self._run_greeting_llm(conv_id, lambda: self._llm.complete(
                 system=system,
                 messages=[{"role": "user", "content": greeting}],
-                model=await self._model_for("predict_run_model"),
+                model=model,
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label=self.usage_label(conv_id, "predict_run"),
+            ))
+            if reply is None:
+                return
+            await self._repo.append_message(conv_id, "assistant", reply)
+            await self._broadcast(
+                conv_id,
+                ServerChatMessage(conv_id=conv_id, sender="Prediction Coach", content=reply),
             )
-        except MaxTokensExceededError:
-            logger.warning("predict-run auto-greeting truncated for %s; skipping", conv_id)
-            return
-        await self._repo.append_message(conv_id, "assistant", reply)
-        await self._broadcast(
-            conv_id,
-            ServerChatMessage(conv_id=conv_id, sender="Prediction Coach", content=reply),
-        )
+        finally:
+            self._greeting_in_flight.discard(conv_id)
 
     @staticmethod
     def _format_run_output(result) -> str:
@@ -1380,94 +1480,92 @@ class ChatService:
         from .handlers.assessor import _load_target_objective, _objective_block
 
         greeting = "Hi."
-        if not await self._claim_auto_greeting(conv_id, greeting):
+        if not await self._begin_auto_greeting(conv_id, greeting):
             return
-        persona = self._personas.resolve(conv_id)
-        objective = await _load_target_objective(self, conv_id)
-        system = self._prompts.render(
-            persona.prompt_template,
-            objective_block=await _objective_block(
-                objective=objective,
-                user_id=self._session_uid(conv_id),
-                course_repo=self._course_repo,
-                evidence_repo=self._evidence_repo,
-            ),
-        )
         try:
-            reply = await self._llm.complete(
+            persona = self._personas.resolve(conv_id)
+            objective = await _load_target_objective(self, conv_id)
+            system = self._prompts.render(
+                persona.prompt_template,
+                objective_block=await _objective_block(
+                    objective=objective,
+                    user_id=self._session_uid(conv_id),
+                    course_repo=self._course_repo,
+                    evidence_repo=self._evidence_repo,
+                ),
+            )
+            model = await self._model_for("mentor_model")
+            reply = await self._run_greeting_llm(conv_id, lambda: self._llm.complete(
                 system=system,
                 messages=[{"role": "user", "content": greeting}],
-                model=await self._model_for("mentor_model"),
+                model=model,
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label="testout",
+            ))
+            if reply is None:
+                return
+            await self._repo.append_message(conv_id, "assistant", reply)
+            await self._broadcast(
+                conv_id,
+                ServerChatMessage(conv_id=conv_id, sender="Assessor", content=reply),
             )
-        except MaxTokensExceededError:
-            logger.warning("assessor auto-greeting truncated for %s; skipping", conv_id)
-            return
-        await self._repo.append_message(conv_id, "assistant", reply)
-        await self._broadcast(
-            conv_id,
-            ServerChatMessage(conv_id=conv_id, sender="Assessor", content=reply),
-        )
+        finally:
+            self._greeting_in_flight.discard(conv_id)
 
     async def _send_auto_mentor_greeting(self, conv_id: str) -> None:
-        preferred_name = self._session_preferred_name.get(conv_id)
-        if preferred_name:
-            greeting = (
-                "This is an automatic first user turn. Do not reference its specific language, "
-                "but use it to structure the tone and content of your response.\n\n"
-                "Hello, we haven't met. Please introduce yourself. I'm not sure where to start."
-            )
-        else:
-            greeting = (
-                "This is an automatic first user turn. Do not reference its specific language, "
-                "but use it to structure the tone and content of your response.\n\n"
-                "Hello, we haven't met. Please introduce yourself and ask for my name. "
-                "I'm not sure where to start."
-            )
-        if not await self._claim_auto_greeting(conv_id, greeting):
-            return
-        persona = self._personas.resolve(conv_id)
-        personality_block = await self._load_personality_block(conv_id)
-        name_block = mentor_student_name_block(preferred_name)
-        system = self._prompts.render(
-            persona.prompt_template,
-            personality_description=personality_block,
-            student_name_block=name_block,
-        )
-        async def _tool_executor(tool_name: str, tool_input: dict) -> str:
-            if tool_name == "set_student_name":
-                name = tool_input.get("name", "").strip()
-                numeric_uid = self._session_uid(conv_id)
-                if name and self._user_repo and numeric_uid is not None:
-                    try:
-                        await self._user_repo.update_preferred_name(numeric_uid, name)
-                        self._session_preferred_name[conv_id] = name
-                    except Exception as exc:
-                        return f"Error: {exc}"
-                return f"Name set to {name}." if name else "Error: name cannot be empty."
-            return "Error: unknown tool."
+        """Auto first turn for a standalone mentor conversation.
 
-        try:
-            reply = await self._llm.complete_with_tools(
-                system=system,
-                messages=[{"role": "user", "content": greeting}],
-                tools=[SET_STUDENT_NAME_TOOL],
-                tool_executor=_tool_executor,
-                model=await self._model_for("mentor_model"),
-                cache=True,
-                user_id=self._session_uid(conv_id),
-                label="mentor_standalone",
-            )
-        except MaxTokensExceededError:
-            logger.warning("mentor auto-greeting truncated for %s; skipping", conv_id)
+        Runs through the normal ``mentor_standalone`` handler (not a hand-rolled
+        LLM call) so the mentor has its full toolset — it can pull a shared
+        exercise's summary, ask the student's name, propose a focus — and so any
+        tool cycle persists as ``content_json`` rows the prompt cache can replay.
+        The opening move (introduce / welcome back / dig into shared exercises) is
+        chosen from prompt sections keyed on the conversation's opening state.
+        """
+        if not await self._begin_auto_greeting(conv_id, _MENTOR_AUTO_FIRST_TURN):
             return
-        await self._repo.append_message(conv_id, "assistant", reply)
-        await self._broadcast(
-            conv_id,
-            ServerChatMessage(conv_id=conv_id, sender="Mentor", content=reply),
-        )
+        try:
+            await self._dispatch_auto_first_turn(conv_id, "mentor_standalone")
+        finally:
+            self._greeting_in_flight.discard(conv_id)
+
+    async def _send_auto_popup_mentor_greeting(self, conv_id: str) -> None:
+        """Auto first turn for the in-session popup mentor.
+
+        A real, context-aware LLM call through the popup handler (it can already
+        see the parent exercise and the student's live code), not canned text.
+        Short: acknowledge what it sees and ask what the student needs.
+        """
+        if not await self._begin_auto_greeting(conv_id, _MENTOR_POPUP_AUTO_FIRST_TURN):
+            return
+        try:
+            await self._dispatch_auto_first_turn(conv_id, "mentor")
+        finally:
+            self._greeting_in_flight.discard(conv_id)
+
+    async def _dispatch_auto_first_turn(self, conv_id: str, kind: str) -> None:
+        """Produce a tool-capable auto first turn via the normal persona handler.
+
+        The hidden seed turn (and any ``[SHARED EXERCISE]`` markers) are the final
+        user turn(s) in the replayed history, so the handler streams, persists, and
+        broadcasts the reply exactly as it would for a typed message. A transient
+        ``APIError`` broadcasts the retryable notice; because the join trigger is
+        "no assistant message yet", the next join re-fires this turn.
+        """
+        history = [_history_entry(m) for m in await self._repo.list_messages(conv_id)]
+        user_id = self._session_uid(conv_id)
+        try:
+            await self._dispatch_llm(
+                conv_id=conv_id, kind=kind, history=history, user_id=user_id
+            )
+        except DailyCapExceededError:
+            await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
+        except APIError:
+            logger.exception("auto first-turn LLM call failed for %s", conv_id)
+            await self._broadcast(
+                conv_id, SystemMessage(content=_CONNECTION_ISSUE_NOTICE, retryable=True)
+            )
 
     # ---- Mentor transcript ---------------------------------------------
 

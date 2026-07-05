@@ -828,6 +828,7 @@ async def test_create_exercise_allows_valid_non_excluded_objective(tmp_path) -> 
     service._conns.register("mentor-standalone-valid", ws)
 
     try:
+        await _suppress_auto_greeting(service, "mentor-standalone-valid")
         await service.on_join(
             conv_id="mentor-standalone-valid",
             is_popup=False,
@@ -862,7 +863,19 @@ async def _add_objective_with_verb(course_repo, run, slug, verb):
     return objective
 
 
+async def _suppress_auto_greeting(service, conv_id, user_id=1):
+    """Seed an assistant reply so on_join's auto first turn is skipped.
+
+    These tests script the LLM to fire a tool on every call; letting the greeting
+    also run would double the tool invocation. Seeding an assistant message makes
+    the conversation look already-opened, matching the pattern other mentor tests
+    use to isolate the typed-message turn."""
+    await service._repo.ensure_session(conv_id, "mentor_standalone", user_id=user_id)
+    await service._repo.append_message(conv_id, "assistant", "greeted")
+
+
 async def _run_create_exercise(service, ws, conv_id):
+    await _suppress_auto_greeting(service, conv_id)
     await service.on_join(
         conv_id=conv_id,
         is_popup=False,

@@ -289,8 +289,9 @@ async def test_mentor_auto_greeting_fires_on_first_contact() -> None:
     assert chat_msgs[0]["content"] == "Hello! I'm your academic mentor."
 
 
-async def test_mentor_auto_greeting_does_not_fire_on_returning_user() -> None:
-    """A user with prior mentor messages does not receive a greeting on a new session."""
+async def test_mentor_auto_greeting_fires_for_returning_user_with_welcome_back() -> None:
+    """A returning user (prior mentor history) now also gets an auto first turn,
+    opened with the 'returning' section rather than a first-meeting intro."""
     service, repo, ws, llm = _make_mentor_service(has_prior_messages=True)
     service._conns.register("mentor-standalone-abc", ws)
 
@@ -304,25 +305,31 @@ async def test_mentor_auto_greeting_does_not_fire_on_returning_user() -> None:
     await _flush_tasks()
 
     msgs = await repo.list_messages("mentor-standalone-abc")
-    assert msgs == []
-    llm.complete_with_tools.assert_not_called()
+    assert [m for m in msgs if m.role == "assistant"], "returning user should still be greeted"
+    llm.complete_with_tools.assert_called_once()
+    system = llm.complete_with_tools.call_args.kwargs["system"]
+    assert "met this student before" in system
+    assert "first-ever meeting" not in system
 
 
 async def test_mentor_auto_greeting_name_unknown_asks_for_name() -> None:
-    """When preferred_name is None, the hidden greeting asks the mentor to ask for the name."""
+    """When preferred_name is None (first meeting), the system prompt drives the
+    mentor to ask for the student's name (name block + first-meeting section)."""
     service, repo, ws, llm = _make_mentor_service(preferred_name=None, has_prior_messages=False)
     service._conns.register("mentor-standalone-abc", ws)
+    service._session_user["mentor-standalone-abc"] = UserRef(id=42, username="42")
 
     await repo.ensure_session("mentor-standalone-abc", kind="mentor_standalone")
     await service._send_auto_mentor_greeting("mentor-standalone-abc")
 
-    msgs = await repo.list_messages("mentor-standalone-abc")
-    hidden_msg = next(m for m in msgs if m.hidden)
-    assert "ask for my name" in hidden_msg.content
+    system = llm.complete_with_tools.call_args.kwargs["system"]
+    assert "do not yet know" in system.lower()
+    assert "first-ever meeting" in system
 
 
 async def test_mentor_auto_greeting_name_known_does_not_ask() -> None:
-    """When preferred_name is already set, the hidden greeting does not ask for the name."""
+    """When preferred_name is already set, the name block tells the mentor the name
+    and does not instruct it to ask for one."""
     service, repo, ws, llm = _make_mentor_service(preferred_name="Alice", has_prior_messages=False)
     service._conns.register("mentor-standalone-abc", ws)
     # Simulate that on_join already populated the preferred name
@@ -332,9 +339,56 @@ async def test_mentor_auto_greeting_name_known_does_not_ask() -> None:
     await repo.ensure_session("mentor-standalone-abc", kind="mentor_standalone")
     await service._send_auto_mentor_greeting("mentor-standalone-abc")
 
-    msgs = await repo.list_messages("mentor-standalone-abc")
-    hidden_msg = next(m for m in msgs if m.hidden)
-    assert "ask for my name" not in hidden_msg.content
+    system = llm.complete_with_tools.call_args.kwargs["system"]
+    assert "You are speaking with Alice" in system
+    # The name block's "unknown name" variant must not be present.
+    assert "You do not yet know this student's preferred name" not in system
+
+
+async def test_mentor_standalone_section_keys_match_declared() -> None:
+    """The section flags the handler can emit must match the persona file exactly
+    (no orphaned block, no stale flag)."""
+    from mira.orchestration.handlers.mentor import (
+        MENTOR_POPUP_SECTION_KEYS,
+        MENTOR_STANDALONE_SECTION_KEYS,
+    )
+
+    loader = PromptLoader(PROMPTS_DIR)
+    assert MENTOR_STANDALONE_SECTION_KEYS == loader.declared_sections(
+        "mentor_standalone_persona"
+    )
+    assert MENTOR_POPUP_SECTION_KEYS == loader.declared_sections("mentor_persona")
+
+
+async def test_mentor_shared_exercise_conv_takes_tool_using_first_turn() -> None:
+    """A mentor conv seeded from a share opens with the shared-exercise section and
+    the exercise-summary tool available, and the marker reaches the model."""
+    service, repo, ws, llm = _make_mentor_service(has_prior_messages=False)
+    service._conns.register("mentor-standalone-shared", ws)
+    await repo.ensure_session("mentor-standalone-shared", kind="mentor_standalone", user_id=7)
+    marker = "[SHARED EXERCISE]\nThe student would like help with: Recursion\nExercise ID: 12"
+    await repo.append_message("mentor-standalone-shared", "user", marker, hidden=True)
+
+    await service.on_join(
+        conv_id="mentor-standalone-shared",
+        is_popup=False,
+        parent_conv_id=None,
+        user=UserRef(id=7, username="7"),
+        ws=ws,
+    )
+    await _flush_tasks()
+
+    # Greeting fired through the handler (tool-capable), not a stripped call.
+    llm.complete_with_tools.assert_called_once()
+    kwargs = llm.complete_with_tools.call_args.kwargs
+    assert "shared for help" in kwargs["system"]
+    tool_names = {t["name"] for t in kwargs["tools"]}
+    assert "get_exercise_summary" in tool_names
+    # The marker rides into the model's context (hidden rows are sent to the LLM).
+    blob = "\n".join(str(m.get("content", "")) for m in kwargs["messages"])
+    assert "[SHARED EXERCISE]" in blob
+    # An assistant reply was produced and broadcast.
+    assert [m for m in await repo.list_messages("mentor-standalone-shared") if m.role == "assistant"]
 
 
 async def test_set_student_name_tool_uses_numeric_user_id() -> None:

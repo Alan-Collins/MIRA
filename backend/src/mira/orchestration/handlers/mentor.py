@@ -38,6 +38,40 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Opening-move sections in mentor_standalone_persona.md, chosen for the auto first
+# turn from the conversation's opening state. Exactly one is active on the opening
+# turn; none on later turns (the guidance is irrelevant once the chat is underway).
+# Kept in sync with the file via ``declared_sections`` in the handler test.
+MENTOR_STANDALONE_SECTION_KEYS = {"first_meeting", "returning", "shared_exercises"}
+# The popup persona's opening guidance, active only on its auto first turn.
+MENTOR_POPUP_SECTION_KEYS = {"how_to_start"}
+_SHARED_EXERCISE_MARKER = "[SHARED EXERCISE]"
+
+
+async def _mentor_standalone_opening_sections(
+    svc: "ChatService", conv_id: str, user_id: int | None
+) -> set[str]:
+    """Pick the opening section for a standalone mentor turn.
+
+    Empty once the conversation has an assistant reply (the opening already
+    happened). On the opening turn: ``shared_exercises`` when the conversation was
+    seeded from a share, else ``returning`` when the student has prior mentor
+    history, else ``first_meeting``. Every signal is stable for the session, so the
+    cached system prefix does not churn between turns.
+    """
+    stored = await svc._repo.list_messages(conv_id)
+    if any(m.role == "assistant" for m in stored):
+        return set()
+    if any(m.content.startswith(_SHARED_EXERCISE_MARKER) for m in stored):
+        return {"shared_exercises"}
+    has_history = False
+    if user_id is not None:
+        try:
+            has_history = await svc._repo.has_any_mentor_messages(user_id)
+        except Exception as exc:
+            logger.error("mentor history lookup failed for %s: %s", conv_id, exc)
+    return {"returning"} if has_history else {"first_meeting"}
+
 
 async def build_mentor_context_parts(
     svc: "ChatService", user_id: int | None, *, brief_error_label: str
@@ -127,8 +161,18 @@ class MentorPopupHandler(PersonaHandler):
         transcript = await svc._render_student_transcript(conv_id)
         exercise_context = await svc._build_popup_exercise_context(conv_id)
         current_code = svc._render_current_code(conv_id)
+        # The "How to start" guidance is only relevant on the auto first turn
+        # (no assistant reply yet); dropping it thereafter keeps the cached
+        # system prefix stable across the rest of the conversation.
+        stored = await svc._repo.list_messages(conv_id)
+        sections = (
+            MENTOR_POPUP_SECTION_KEYS
+            if not any(m.role == "assistant" for m in stored)
+            else set()
+        )
         system = svc._prompts.render(
             persona.prompt_template,
+            sections=sections,
             student_transcript=transcript,
             exercise_context=exercise_context,
             current_code=current_code,
@@ -184,16 +228,18 @@ class MentorStandaloneHandler(PersonaHandler):
         name_block = mentor_student_name_block(
             svc._session_preferred_name.get(conv_id)
         )
-        system = svc._prompts.render(
-            persona.prompt_template,
-            personality_description=personality_block,
-            student_name_block=name_block,
-        )
         # The authenticated caller's id (threaded in) keys storage, the daily
         # cap, and auto-title — falling back to the joined owner when the
         # caller is unattributed (e.g. local/test paths without a user).
         if user_id is None:
             user_id = svc._session_uid(conv_id)
+        sections = await _mentor_standalone_opening_sections(svc, conv_id, user_id)
+        system = svc._prompts.render(
+            persona.prompt_template,
+            sections=sections,
+            personality_description=personality_block,
+            student_name_block=name_block,
+        )
         context_parts = await build_mentor_context_parts(
             svc, user_id, brief_error_label="Failed to build mentor learning brief"
         )

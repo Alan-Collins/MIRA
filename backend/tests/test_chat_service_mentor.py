@@ -1161,6 +1161,7 @@ async def _make_popup_service(
     learning_state_service=None,
     parent_code: str | None = None,
     parent_code_language: str | None = None,
+    greeted: bool = False,
 ):
     exercise = exercise or _popup_exercise()
     repo = repo or FakeRepoWithExercises()
@@ -1181,6 +1182,11 @@ async def _make_popup_service(
     await repo.ensure_session("office_hours-parent", "student", user_id=1)
     await repo.set_session_exercise("office_hours-parent", exercise.id)
     await repo.append_message("office_hours-parent", "user", "Parent transcript marker")
+    if greeted:
+        # Seed an assistant reply so the popup's opening auto turn is suppressed
+        # (its "How to start" section only fires while no assistant reply exists).
+        await repo.ensure_session("mentor-popup", "mentor", parent_conv_id="office_hours-parent")
+        await repo.append_message("mentor-popup", "assistant", "opening reply")
     await service.on_join(
         conv_id="mentor-popup",
         is_popup=True,
@@ -1191,6 +1197,51 @@ async def _make_popup_service(
         parent_code_language=parent_code_language,
     )
     return service, repo, ws, llm
+
+
+class FakeRepoHiddenOwners(FakeRepoWithOwners):
+    """Owner-aware repo that also persists ``hidden`` / ``content_json`` so the
+    auto first-turn seed and any tool cycles round-trip (the base FakeRepo drops
+    them, which is fine for typed-message tests but not for greeting tests)."""
+
+    async def append_message(self, conv_id, role, content, hidden=False, content_json=None):
+        m = Message(role=role, content=content, ts="t", hidden=hidden, content_json=content_json)
+        self._messages.setdefault(conv_id, []).append(m)
+        return m
+
+
+async def test_popup_mentor_takes_auto_first_turn_with_how_to_start_section() -> None:
+    """Joining a fresh popup mentor conv produces a context-aware opening turn
+    through the popup handler, with the 'How to start' section active."""
+    repo = FakeRepoHiddenOwners()
+    llm = FakePopupLLM(reply="Hi — I can see your exercise. What's tripping you up?")
+    exercise = _popup_exercise()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+        exercise_repo=FakePopupExerciseRepo(exercise),
+        course_repo=FakePopupCourseRepo(),
+    )
+    ws = FakeWS()
+    service._conns.register("mentor-popup", ws)
+    await repo.ensure_session("office_hours-parent", "student", user_id=1)
+    await repo.set_session_exercise("office_hours-parent", exercise.id)
+    await repo.ensure_session("mentor-popup", "mentor", parent_conv_id="office_hours-parent")
+    service._session_user["mentor-popup"] = UserRef(id=1, username="alice")
+
+    await service._send_auto_popup_mentor_greeting("mentor-popup")
+
+    assert "How To Start" in llm.system
+    assert llm.tools == [GET_MATERIAL_SECTION_TOOL]
+    chat = [m for m in ws.sent if m.get("type") == "chat_message"]
+    assert chat and "tripping you up" in chat[0]["content"]
+    # The reply is persisted so a later join sees an assistant message and does
+    # not greet again.
+    assert [m for m in await repo.list_messages("mentor-popup") if m.role == "assistant"]
 
 
 async def test_popup_system_prompt_renders_with_exercise_context() -> None:
@@ -1360,6 +1411,7 @@ async def test_popup_system_prompt_identical_across_consecutive_turns() -> None:
     service, _, _, llm = await _make_popup_service(
         repo=repo,
         learning_state_service=FakeLearningStateService(),
+        greeted=True,
     )
 
     await service.on_chat_message(conv_id="mentor-popup", content="help", user=UserRef(id=1, username="alice"))
@@ -1546,7 +1598,11 @@ async def test_mentor_standalone_system_prompt_identical_across_consecutive_turn
         assignments=[_make_assignment(due_at=_FAR_FUTURE)],
     )
     llm = FakeLLMCapturingSystem()
-    service, _, ws = _make_mentor_standalone_service(course_repo=course_repo, llm=llm)
+    service, repo, ws = _make_mentor_standalone_service(course_repo=course_repo, llm=llm)
+    # Seed an assistant reply so the opening (section-bearing) auto first turn is
+    # already done; both compared turns are then non-opening and must match.
+    await repo.ensure_session("mentor-standalone-stable", kind="mentor_standalone")
+    await repo.append_message("mentor-standalone-stable", "assistant", "earlier reply")
     await _join_and_message(service, ws, conv_id="mentor-standalone-stable")
     await service.on_chat_message(conv_id="mentor-standalone-stable", content="second turn")
     dispatch_systems = llm.systems[-2:]
