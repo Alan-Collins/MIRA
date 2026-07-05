@@ -4333,3 +4333,42 @@ survives the asyncio.run loop-nulling from earlier files. Frontend: sidebar menu
 row menu, MessageList marker render/click, useChatHistory marker seed/dedup, PopupTranscriptModal
 fetch/render. Commits: A (sidebar menu + star + report route), C (history menu), B (notice + modal).
 Full frontend suite → 1060 passed. Full backend suite → (run recorded below).
+
+## ✅ UAT Session 8 — Navigator pair coding: no auto-run + question discipline (2026-07-05)
+
+Ran `.scratch/uat/prompts/session_8_navigator_pair_coding.md`. Full-stack, TDD, three commits.
+
+**Part A — student-triggered runs in navigator mode (UAT note 37).** Navigator code emission
+previously auto-executed the AI-written code in Docker and broadcast `TerminalOutput`, which
+revealed the answer to the persona's "what would this output?" questions. Added a `run: bool`
+flag to `ChatService._handle_code_emission`; the pair-navigator branch of `_handle_pair_reply`
+now passes `run=False`, so emission still saves the snapshot and broadcasts `DiffUpdate` +
+`CodeUpdate` but never invokes the runner. The student runs it via the existing `run_code` WS
+path (`on_run_code` → `_handle_code_emission(run=True)`), which reads the stored snapshot. The
+office-hours student persona and the student Run path are unaffected (default `run=True`), and
+the truncation-retry path shares `_handle_pair_reply` so it has parity automatically. Frontend:
+the Run button now shows in navigator mode too (was driver-only); `handleRunCode` sends the
+current snapshot (kept in sync via `code_update`). The persona learns of run output through the
+existing frontend mechanism that prepends `[TERMINAL OUTPUT]` to the next student message.
+
+**Part B — persona question discipline (UAT note 39).** Added a private `planned_code` string to
+the pair structured-output schema (`RESPONSE_OUTPUT_CONFIG`), placed after `response_message`/`code`
+so the JSON streaming prefix extraction is unaffected; the backend ignores it for display
+(`_display_content` surfaces only `response_message`) and execution, but it round-trips in the
+stored assistant JSON so the persona remembers a staged plan across turns. Nav persona prompt now
+states that `response_message` and `code` render together and that code is **not executed until the
+student clicks Run** (so predict-the-output questions must be asked *before* the code exists on
+screen), adds a reason-before-reveal protocol (ask in `response_message`, emit `code: none`, stash
+in `planned_code`, reveal next turn), and bans permission-seeking questions with a BAD/GOOD
+contrastive example. Driver persona gets the same permission-question rule.
+
+**Tests.** Backend: navigator emission → no runner call / no `terminal_output`, snapshot saved,
+`CodeUpdate` broadcast; retry-path parity; student Run executes the stored snapshot; schema has
+`planned_code` with correct field order; prompt-drift tests for run-awareness, `planned_code`,
+and the permission-question ban (nav + driver). Full backend suite → **1675 passed, 27 skipped**.
+Frontend: navigator shows Run + Run sends the snapshot (`PairCodingView.test.tsx` → 68 passed);
+full suite 1060 passed (1 pre-existing `MentorModal.test.tsx` flake, passes in isolation).
+Verified: server boots, nav/driver prompts render at all focus levels, app typecheck clean.
+Note: a browser/Docker code-execution e2e couldn't run — Docker's WSL integration is currently
+off (`docker` not on PATH), so the Run-execution leg is covered by the fake-runner integration
+tests rather than a live run. Commits: A backend, A frontend, B schema+prompts.
