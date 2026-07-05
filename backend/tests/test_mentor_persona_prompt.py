@@ -83,6 +83,29 @@ def test_mentor_standalone_persona_describes_inject_a_bug_variant() -> None:
     assert "inject" in guide.lower()
 
 
+def test_mentor_standalone_persona_drops_exercise_library() -> None:
+    # The "Exercise Library" page never existed (UAT note 15); the prompt must
+    # not send students there.
+    rendered = _render_standalone().lower()
+    assert "exercise library" not in rendered
+
+
+def test_mentor_standalone_persona_links_newly_created_exercises() -> None:
+    rendered = _render_standalone()
+    # Guides the model to paste the ready-made launch link for a new exercise
+    # and to name existing ones instead of citing IDs.
+    assert "#/exercise/" in rendered
+    assert "by its" in rendered and "name" in rendered.lower()
+
+
+def test_authoring_guide_drops_exercise_library_and_links() -> None:
+    guide = next(
+        PROMPTS_DIR.glob("**/mentor_exercise_authoring_guide.md")
+    ).read_text(encoding="utf-8")
+    assert "Exercise Library" not in guide
+    assert "#/exercise/" in guide
+
+
 def test_mentor_persona_describes_tool_chain() -> None:
     rendered = _render_mentor()
     assert "get_material_section" in rendered

@@ -12,7 +12,13 @@ export type ChatEntry =
       /** True while a chat_chunk stream is accumulating into this entry. */
       streaming?: boolean;
     }
-  | { kind: 'system'; id: string; text: string };
+  | {
+      kind: 'system';
+      id: string;
+      text: string;
+      /** An optional inline action, e.g. launching a just-created exercise. */
+      action?: { label: string; exerciseId: number };
+    };
 
 let counter = 0;
 function nextId(): string {
@@ -83,9 +89,12 @@ export function useChatHistory(opts: UseChatHistoryOptions) {
     });
   }, []);
 
-  const appendSystem = useCallback((text: string) => {
-    setEntries((prev) => [...prev, { kind: 'system', id: nextId(), text }]);
-  }, []);
+  const appendSystem = useCallback(
+    (text: string, action?: { label: string; exerciseId: number }) => {
+      setEntries((prev) => [...prev, { kind: 'system', id: nextId(), text, action }]);
+    },
+    [],
+  );
 
   const appendUniqueSystem = useCallback((stableId: string, text: string) => {
     setEntries((prev) => [

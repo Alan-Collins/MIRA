@@ -934,7 +934,14 @@ class MentorStandaloneToolExecutor:
                     kind=exercise.kind,
                 ),
             )
-            message = f"Exercise created with ID {exercise.id}."
+            # Hand back a ready-made clickable launch link so the model can paste
+            # it verbatim into its reply — the chat panel intercepts `#/exercise/<id>`
+            # links and launches the exercise directly (see frontend exerciseLinks).
+            link = f"[{exercise.title}](#/exercise/{exercise.id})"
+            message = (
+                f"Exercise created with ID {exercise.id}. Give the student this "
+                f"clickable link so they can start it: {link}"
+            )
             if verb_warning is not None:
                 message = f"{message} {verb_warning}"
             return message

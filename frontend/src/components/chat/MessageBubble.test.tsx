@@ -134,4 +134,44 @@ describe('MessageBubble', () => {
 
     expect(onEvidenceLinkClick).not.toHaveBeenCalled();
   });
+
+  it('intercepts internal exercise links and launches by id', async () => {
+    const user = userEvent.setup();
+    const onExerciseLaunch = vi.fn();
+
+    render(
+      <MessageBubble
+        role="peer"
+        senderName="Mentor"
+        text="Try [Fix the loop](#/exercise/42)"
+        ts={TS}
+        onExerciseLaunch={onExerciseLaunch}
+      />,
+    );
+
+    await user.click(screen.getByRole('link', { name: 'Fix the loop' }));
+
+    expect(onExerciseLaunch).toHaveBeenCalledWith(42);
+  });
+
+  it('does not launch on an external link', async () => {
+    const user = userEvent.setup();
+    const onExerciseLaunch = vi.fn();
+
+    render(
+      <MessageBubble
+        role="peer"
+        senderName="Mentor"
+        text="[Docs](https://example.com)"
+        ts={TS}
+        onExerciseLaunch={onExerciseLaunch}
+      />,
+    );
+
+    const link = screen.getByRole('link', { name: 'Docs' });
+    link.addEventListener('click', (event) => event.preventDefault());
+    await user.click(link);
+
+    expect(onExerciseLaunch).not.toHaveBeenCalled();
+  });
 });

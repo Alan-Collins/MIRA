@@ -9,6 +9,7 @@ interface MessageListProps {
   onMessageClick?: (ts: string) => void;
   selectedTs?: string;
   onEvidenceLinkClick?: (target: EvidenceLinkTarget) => void;
+  onExerciseLaunch?: (exerciseId: number) => void;
 }
 
 export function MessageList({
@@ -16,6 +17,7 @@ export function MessageList({
   onMessageClick,
   selectedTs,
   onEvidenceLinkClick,
+  onExerciseLaunch,
 }: MessageListProps) {
   const ref = useRef<HTMLDivElement>(null);
   const prevLenRef = useRef(0);
@@ -54,7 +56,7 @@ export function MessageList({
     <div className="chat-messages" ref={ref} role="log" aria-live="polite">
       {entries.map((e) =>
         e.kind === 'system' ? (
-          <SystemMessage key={e.id} text={e.text} />
+          <SystemMessage key={e.id} text={e.text} action={e.action} onExerciseLaunch={onExerciseLaunch} />
         ) : (
           <MessageBubble
             key={e.id}
@@ -65,6 +67,7 @@ export function MessageList({
             onClick={onMessageClick ? () => onMessageClick(e.ts) : undefined}
             selected={e.ts === selectedTs}
             onEvidenceLinkClick={e.role === 'peer' ? onEvidenceLinkClick : undefined}
+            onExerciseLaunch={e.role === 'peer' ? onExerciseLaunch : undefined}
           />
         ),
       )}

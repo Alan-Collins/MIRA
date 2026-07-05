@@ -361,7 +361,8 @@ async def test_create_exercise_tool_forwards_explicit_criteria_fields() -> None:
         user=UserRef(id=42, username="42"),
     )
 
-    assert llm.tool_result == "Exercise created with ID 1."
+    assert llm.tool_result.startswith("Exercise created with ID 1.")
+    assert "#/exercise/1)" in llm.tool_result
     assert exercise_repo.created[0]["completion_criteria"] == "Student completes the tuple utility."
     assert exercise_repo.created[0]["objective_ids_json"] == '["tuple-mutability"]'
     assert exercise_repo.created[0]["hidden_tests"] == "assert solve() == 42"
@@ -396,7 +397,8 @@ async def test_create_exercise_tool_forwards_before_script() -> None:
         user=UserRef(id=42, username="42"),
     )
 
-    assert llm.tool_result == "Exercise created with ID 1."
+    assert llm.tool_result.startswith("Exercise created with ID 1.")
+    assert "#/exercise/1)" in llm.tool_result
     assert exercise_repo.created[0]["before_script"] == "mkdir data\necho seed > data/in.txt\n"
 
 
@@ -842,7 +844,8 @@ async def test_create_exercise_allows_valid_non_excluded_objective(tmp_path) -> 
             user=UserRef(id=1, username="alice"),
         )
 
-        assert llm.tool_result == "Exercise created with ID 1."
+        assert llm.tool_result.startswith("Exercise created with ID 1.")
+        assert "#/exercise/1)" in llm.tool_result
         assert len(exercise_repo.created) == 1
         assert exercise_repo.created[0]["objective_ids_json"] == '["tuple-mutability"]'
     finally:

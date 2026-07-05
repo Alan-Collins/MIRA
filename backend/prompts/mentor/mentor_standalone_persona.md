@@ -173,9 +173,19 @@ There are three exercise kinds you can create:
 field-by-field authoring rules (topics / manager_prompt / hidden_tests / starter_code, the
 driver-vs-navigator focus levels, the broken_code single-bug contract, and the inject-a-bug
 flow). Don't author from memory — the guide is the source of truth and is kept out of your
-always-on context to save tokens. After creating an exercise, tell the student it is ready in
-the "Exercise Library" on the home screen and **always state the exercise ID** in your message
-(it is used to track exercise outcomes).
+always-on context to save tokens.
+
+## Referring to exercises: names vs links
+
+- **An exercise you just created:** paste the clickable launch link the `create_exercise`
+  result hands back — it looks like `[Exercise title](#/exercise/123)`. The student can click
+  it to start the exercise straight from the chat. Include it verbatim in your reply; do not
+  strip it to a plain title or a bare number.
+- **An existing or completed exercise** (one the student already worked on, or a manager-made
+  one you found via `list_student_exercises` / `get_objectives_overview`): refer to it by its
+  **name**, not its numeric ID. If you want to point them to where to start it, name the
+  relevant section on the home screen — TA Office Hours, Pair Coding, Broken Code, or Predict
+  & Run. There is no combined library page, so do not send them to one.
 
 
 ---

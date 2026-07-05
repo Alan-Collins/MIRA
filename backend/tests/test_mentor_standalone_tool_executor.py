@@ -170,7 +170,8 @@ async def test_create_exercise_succeeds_when_screener_passes() -> None:
         },
     )
 
-    assert result == "Exercise created with ID 1."
+    assert result.startswith("Exercise created with ID 1.")
+    assert "#/exercise/1)" in result
     assert len(repo.created) == 1
     assert repo.created[0]["kind"] == "ta_office_hours"
     assert len(broadcasts) == 1
@@ -196,7 +197,8 @@ async def test_create_broken_code_succeeds_when_tests_fail_on_buggy_code() -> No
         },
     )
 
-    assert result == "Exercise created with ID 1."
+    assert result.startswith("Exercise created with ID 1.")
+    assert "#/exercise/1)" in result
     assert len(runner.calls) == 1  # integrity check ran once
     assert len(repo.created) == 1
     created = repo.created[0]
@@ -270,7 +272,8 @@ async def test_create_broken_code_skips_integrity_check_without_runner() -> None
         },
     )
 
-    assert result == "Exercise created with ID 1."
+    assert result.startswith("Exercise created with ID 1.")
+    assert "#/exercise/1)" in result
     assert repo.created[0]["kind"] == "broken_code"
     assert len(broadcasts) == 1
 
@@ -310,7 +313,8 @@ async def test_create_broken_code_integrity_check_against_real_sandbox() -> None
             "manager_prompt": "Intent: add. Bug: subtracts. Fix: add.",
         },
     )
-    assert accepted == "Exercise created with ID 1."
+    assert accepted.startswith("Exercise created with ID 1.")
+    assert "#/exercise/1)" in accepted
     assert len(broadcasts) == 1
 
     repo_ok = FakeExerciseRepo()

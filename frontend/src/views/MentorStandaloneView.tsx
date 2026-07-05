@@ -13,6 +13,7 @@ import { ConversationSidebar } from '../components/mentor/ConversationSidebar';
 import type { ConversationMeta } from '../components/mentor/ConversationSidebar';
 import { ReviewQueueModal } from '../components/mentor/ReviewQueueModal';
 import { fetchPendingShares, startReview, type PendingShare } from '../lib/reviewQueue';
+import { launchExerciseFromLink } from '../lib/exerciseLinks';
 import { PanelToggle } from '../components/PanelToggle';
 import { useIsPhone } from '../hooks/useIsPhone';
 
@@ -128,7 +129,10 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
         if (msg.reason === 'daily_cap') setCanRetry(true);
         break;
       case 'exercise_created': {
-        history.appendSystem(`✦ Exercise created: "${msg.title}". Find it in your Exercise Library on the home screen.`);
+        history.appendSystem(
+          `✦ Exercise created: "${msg.title}".`,
+          { label: 'Start it now', exerciseId: msg.exercise_id },
+        );
         break;
       }
       case 'conversation_title':
@@ -261,6 +265,18 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
     setDeleteTarget(null);
   }
 
+  // Launch an exercise the mentor linked (chat link or the exercise_created
+  // banner). On a 404 (deleted / not owned) surface a plain notice rather than
+  // navigating nowhere.
+  const handleExerciseLaunch = (exerciseId: number) => {
+    void (async () => {
+      const launched = await launchExerciseFromLink(exerciseId);
+      if (!launched) {
+        history.appendSystem("That exercise isn't available anymore.");
+      }
+    })();
+  };
+
   const handleSend = (text: string) => {
     if (!activeConvId) return;
     setCanRetry(false);
@@ -378,6 +394,7 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
               entries={history.entries}
               onSend={handleSend}
               onRetry={canRetry ? handleRetry : null}
+              onExerciseLaunch={handleExerciseLaunch}
               solo
             />
           </div>

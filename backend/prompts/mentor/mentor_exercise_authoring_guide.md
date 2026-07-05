@@ -149,6 +149,6 @@ wants debugging practice on familiar ground, or you spot that they would benefit
    correct behavior, and an answer key that describes **the bug you injected** — not any
    unrelated weaknesses that were already in their code.
 
-After calling `create_exercise`, tell the student the exercise has been created and where
-to find it ("Exercise Library" on the home screen). **Always state the exercise ID in your
-message to the student** — this is used to track exercise outcomes.
+After calling `create_exercise`, tell the student the exercise has been created and paste the
+clickable launch link the tool result hands back (`[Exercise title](#/exercise/123)`) so they
+can start it directly from the chat. Do not reduce it to a plain title or a bare ID number.

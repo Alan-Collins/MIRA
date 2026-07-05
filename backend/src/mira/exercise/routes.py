@@ -898,6 +898,42 @@ async def list_active_exercises(
     return [StudentExerciseResponse.from_exercise(ex) for ex in exercises]
 
 
+@router.get("/{exercise_id}/student-view", response_model=StudentExerciseResponse)
+async def get_student_exercise_view(
+    exercise_id: int,
+    request: Request,
+    user: User = Depends(require_auth),
+) -> StudentExerciseResponse:
+    """Fetch a single exercise in the student-facing shape, for launching it.
+
+    Backs the clickable exercise links the mentor emits in chat (a link carries
+    only the exercise id, not its kind, so the client resolves the full record
+    here before routing to the right session view). Authorization mirrors the
+    student list: a user-scoped custom exercise is visible only to its target
+    student; a shared manager exercise only while its availability window is open
+    (managers may preview outside it). A hidden/unauthorized id returns 404 rather
+    than leaking its existence.
+    """
+    repo = _exercise_repo(request)
+    ex = await repo.get(exercise_id)
+    if ex is None or ex.is_test_draft:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    if ex.target_user_id is not None:
+        if str(ex.target_user_id) != str(user.id):
+            raise HTTPException(status_code=404, detail="Exercise not found")
+    elif user.role != "manager":
+        visible, _reason = is_window_visible(
+            status=ex.status,
+            available_from=ex.available_from,
+            available_until=ex.available_until,
+            archived_at=ex.archived_at,
+            now=_now(),
+        )
+        if not visible:
+            raise HTTPException(status_code=404, detail="Exercise not found")
+    return StudentExerciseResponse.from_exercise(ex)
+
+
 @router.get("/custom-report", response_model=list[CustomExerciseReportItem])
 async def list_custom_exercises(
     request: Request,
