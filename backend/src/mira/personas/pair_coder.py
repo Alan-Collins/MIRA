@@ -27,8 +27,15 @@ RESPONSE_OUTPUT_CONFIG: dict = {
                     "required": ["language", "content", "args"],
                     "additionalProperties": False,
                 },
+                # Navigator-only private scratch: code the persona intends to write
+                # next but is deliberately withholding so the student can reason
+                # about the change before seeing it. The backend never displays or
+                # executes this; it round-trips in the stored assistant JSON so the
+                # persona remembers its plan on the next turn. Must stay after
+                # response_message so the streaming prefix extraction is unaffected.
+                "planned_code": {"type": "string"},
             },
-            "required": ["response_message", "code"],
+            "required": ["response_message", "code", "planned_code"],
             "additionalProperties": False,
         },
     }

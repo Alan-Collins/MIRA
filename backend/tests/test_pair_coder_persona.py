@@ -79,6 +79,22 @@ def test_response_output_config_code_has_language_enum():
     assert set(language["enum"]) == {"python", "bash", "none"}
 
 
+def test_response_output_config_has_planned_code_property():
+    """Navigator can stash code it plans to write without emitting it, so it can
+    ask the student to reason about a change before seeing it (note 39)."""
+    schema = RESPONSE_OUTPUT_CONFIG["format"]["schema"]
+    assert "planned_code" in schema["properties"]
+    assert schema["properties"]["planned_code"]["type"] == "string"
+
+
+def test_response_output_config_response_message_precedes_code_fields():
+    """response_message must stay first so the JSON stream parser can extract it
+    as a prefix; the new planned_code field goes after code, not before."""
+    keys = list(RESPONSE_OUTPUT_CONFIG["format"]["schema"]["properties"].keys())
+    assert keys.index("response_message") == 0
+    assert keys.index("planned_code") > keys.index("code")
+
+
 # ---------------------------------------------------------------------------
 # Prompt templates exist and have required placeholders
 # ---------------------------------------------------------------------------
@@ -118,6 +134,32 @@ def test_driver_prompt_template_has_no_mode_placeholder():
 def test_navigator_prompt_template_has_no_mode_placeholder():
     content = (_prompts_dir() / "pair_coder_nav_persona.md").read_text()
     assert "{mode}" not in content, "Navigator template should not have {mode} placeholder"
+
+
+# ---------------------------------------------------------------------------
+# Navigator question / execution discipline (notes 37 & 39)
+# ---------------------------------------------------------------------------
+
+
+def test_navigator_prompt_states_code_not_run_until_student_runs():
+    content = (_prompts_dir() / "pair_coder_nav_persona.md").read_text().lower()
+    assert "not executed" in content or "not run" in content
+    assert "run" in content and "predict" in content
+
+
+def test_navigator_prompt_explains_planned_code_scratch_field():
+    content = (_prompts_dir() / "pair_coder_nav_persona.md").read_text()
+    assert "planned_code" in content
+
+
+def test_navigator_prompt_forbids_permission_seeking_questions():
+    content = (_prompts_dir() / "pair_coder_nav_persona.md").read_text().lower()
+    assert "want me to" in content  # appears in the BAD contrastive example
+
+
+def test_driver_prompt_forbids_permission_seeking_questions():
+    content = (_prompts_dir() / "pair_coder_driver_persona.md").read_text().lower()
+    assert "want me to" in content
 
 
 # ---------------------------------------------------------------------------
