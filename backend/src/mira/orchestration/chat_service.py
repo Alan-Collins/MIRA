@@ -48,7 +48,7 @@ from ..personas.prompt_loader import PromptLoader
 from ..personas.registry import PersonaRegistry, kind_for_conv_id
 from ..personas.student import RESPONSE_OUTPUT_CONFIG as STUDENT_OUTPUT_CONFIG
 from ..personas.student import format_topics
-from ..storage.base import ConversationRepository, Message
+from ..storage.base import POPUP_MARKER_ROLE, ConversationRepository, Message
 from ..storage.config_repository import (
     DEFAULT_MENTOR_PERSONALITY,
     MENTOR_PERSONALITIES,
@@ -69,6 +69,7 @@ from ..ws.protocol import (
     DiffUpdate,
     HistoryMessage,
     HistorySnapshot,
+    PopupMarker,
     RateLimitedMessage,
     ServerChatMessage,
     SystemMessage,
@@ -156,6 +157,21 @@ def _history_entry(m: Message) -> dict:
     if m.content_json is not None:
         return {"role": m.role, "content": json.loads(m.content_json)}
     return {"role": m.role, "content": m.content}
+
+
+def _to_llm_history(messages: list[Message]) -> list[dict]:
+    """Build the LLM message list from stored rows, dropping display-only rows.
+
+    ``EDITOR_UNLOCKED_MARKER`` breadcrumbs and ``popup_marker`` rows are visible
+    UI/state artefacts that must never enter the model's context — excluding them
+    here (unconditionally, at every composition) preserves the byte-identical
+    replay the prompt cache depends on.
+    """
+    return [
+        _history_entry(m)
+        for m in messages
+        if m.content != EDITOR_UNLOCKED_MARKER and m.role != POPUP_MARKER_ROLE
+    ]
 
 
 def _xml_escape(value: Any) -> str:
@@ -330,6 +346,25 @@ class ChatService:
                 parent_code_language or "python",
                 parent_code,
             )
+
+        # Record "the student consulted their mentor here" in the parent exercise
+        # conversation as a display-only marker (once per popup conversation) and
+        # push it live so an open parent tab renders it without a reload. It is
+        # excluded from the LLM history and the manager transcript (see
+        # POPUP_MARKER_ROLE) so it never pollutes either.
+        if kind == "mentor" and is_popup and parent_conv_id:
+            marker = await self._repo.append_popup_marker_if_absent(
+                parent_conv_id, conv_id
+            )
+            if marker is not None:
+                await self._broadcast(
+                    parent_conv_id,
+                    PopupMarker(
+                        conv_id=parent_conv_id,
+                        mentor_conv_id=conv_id,
+                        ts=marker.ts,
+                    ),
+                )
 
         stored = await self._repo.list_messages(conv_id)
 
@@ -565,11 +600,7 @@ class ChatService:
             # The prediction now exists, so the server unlocks Run for this item.
             # Broadcast before the (slower) LLM ack so the button enables promptly.
             await self._broadcast_predict_run_state(conv_id)
-        history = [
-            _history_entry(m)
-            for m in await self._repo.list_messages(conv_id)
-            if m.content != EDITOR_UNLOCKED_MARKER
-        ]
+        history = _to_llm_history(await self._repo.list_messages(conv_id))
 
         try:
             await self._dispatch_llm(
@@ -1074,7 +1105,7 @@ class ChatService:
             convo = "\n".join(
                 f"{m.role.upper()}: {m.content}"
                 for m in messages
-                if not m.hidden and m.content_json is None
+                if not m.hidden and m.content_json is None and m.role != POPUP_MARKER_ROLE
             )
             history = [
                 {

@@ -167,6 +167,26 @@ describe('seedFromHistory', () => {
     act(() => result.current.seedFromHistory(msgs));
     expect(result.current.entries[0].id).toBe(firstId);
   });
+
+  it('maps a popup_marker row to a marker entry carrying the popup conv id', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'Mentor' }));
+    act(() => result.current.seedFromHistory([
+      makeHistoryMessage({ role: 'popup_marker', content: 'mentor-pop-5', ts: 't1' }),
+    ]));
+    const entry = result.current.entries[0];
+    expect(entry.kind).toBe('marker');
+    if (entry.kind === 'marker') expect(entry.popupConvId).toBe('mentor-pop-5');
+  });
+});
+
+describe('appendMarker', () => {
+  it('adds one marker entry and dedupes by popup conv id', () => {
+    const { result } = renderHook(() => useChatHistory({ peerLabel: 'Mentor' }));
+    act(() => result.current.appendMarker('mentor-pop-7', 't1'));
+    act(() => result.current.appendMarker('mentor-pop-7', 't2'));
+    const markers = result.current.entries.filter((e) => e.kind === 'marker');
+    expect(markers).toHaveLength(1);
+  });
 });
 
 describe('peer streaming (appendPeerDelta / endPeerStream / resetPeerStream)', () => {

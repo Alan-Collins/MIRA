@@ -56,6 +56,18 @@ describe('MessageList rendering', () => {
   });
 });
 
+describe('MessageList — popup marker', () => {
+  const markerEntry: ChatEntry = { kind: 'marker', id: 'm1', popupConvId: 'mentor-pop-9', ts: 't1' };
+
+  it('renders a clickable "consulted your mentor" notice and calls onMarkerClick', async () => {
+    const user = userEvent.setup();
+    const onMarkerClick = vi.fn();
+    render(<MessageList entries={[markerEntry]} onMarkerClick={onMarkerClick} />);
+    await user.click(screen.getByRole('button', { name: /consulted your mentor/i }));
+    expect(onMarkerClick).toHaveBeenCalledWith('mentor-pop-9');
+  });
+});
+
 describe('MessageList — message click', () => {
   it('calls onMessageClick with the entry ts when a peer message is clicked', async () => {
     const user = userEvent.setup();

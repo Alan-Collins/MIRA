@@ -15,6 +15,7 @@ import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { MentorButton } from '../components/mentor/MentorButton';
 import { MentorModal } from '../components/mentor/MentorModal';
+import { PopupTranscriptModal } from '../components/mentor/PopupTranscriptModal';
 import { ManagerBanner } from '../components/ManagerBanner';
 import { Tooltip } from '../components/Tooltip';
 import { PanelToggle } from '../components/PanelToggle';
@@ -98,7 +99,8 @@ export function OfficeHoursView({ routeState }: Props) {
   const lastSentRef = useRef<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
 
-  const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem } = history;
+  const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker } = history;
+  const [viewerPopupConvId, setViewerPopupConvId] = useState<string | null>(null);
 
   // Re-stamp a live snapshot with the server timestamp of the message it belongs
   // to, so message→snapshot resolution stays consistent with reloaded sessions.
@@ -166,6 +168,9 @@ export function OfficeHoursView({ routeState }: Props) {
       case 'code_clear':
         setHistoryState({ snapshots: [], index: -1 });
         break;
+      case 'popup_marker':
+        if (msg.conv_id === convId) appendMarker(msg.mentor_conv_id, msg.ts);
+        break;
       case 'system':
         appendSystem(msg.content);
         // A retryable notice (e.g. a transient API connection issue) leaves the
@@ -186,7 +191,7 @@ export function OfficeHoursView({ routeState }: Props) {
         if (msg.reason === 'daily_cap') setCanRetry(true);
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, setCanRetry, stampSnapshotTs]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker, setCanRetry, stampSnapshotTs]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -324,6 +329,9 @@ export function OfficeHoursView({ routeState }: Props) {
       {mentorOpen && (
         <MentorModal parentConvId={convId} liveCode={null} onClose={() => setMentorOpen(false)} />
       )}
+      {viewerPopupConvId && (
+        <PopupTranscriptModal convId={viewerPopupConvId} onClose={() => setViewerPopupConvId(null)} />
+      )}
       {showResetModal && (
         <div className="modal-overlay">
           <div className="modal" role="dialog" aria-modal="true">
@@ -401,7 +409,7 @@ export function OfficeHoursView({ routeState }: Props) {
           onDragStart={() => { startLeftPctRef.current = leftPct; }}
           onResize={handleHorizontalResize}
         />
-        <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} onRetry={canRetry ? handleRetry : null} onMessageClick={handleMessageClick} selectedTs={selectedMsgTs ?? undefined} className={isPhone && activePanel !== 'chat' ? 'hidden' : ''} />
+        <ChatPanel convId={convId} entries={history.entries} onSend={handleSend} onRetry={canRetry ? handleRetry : null} onMessageClick={handleMessageClick} selectedTs={selectedMsgTs ?? undefined} onMarkerClick={setViewerPopupConvId} className={isPhone && activePanel !== 'chat' ? 'hidden' : ''} />
       </div>
     </>
   );

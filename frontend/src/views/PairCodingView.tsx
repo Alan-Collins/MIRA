@@ -19,6 +19,7 @@ import { ManagerBanner } from '../components/ManagerBanner';
 import { Tooltip } from '../components/Tooltip';
 import { MentorButton } from '../components/mentor/MentorButton';
 import { MentorModal } from '../components/mentor/MentorModal';
+import { PopupTranscriptModal } from '../components/mentor/PopupTranscriptModal';
 import { PanelToggle } from '../components/PanelToggle';
 import { useIsPhone } from '../hooks/useIsPhone';
 
@@ -107,7 +108,8 @@ export function PairCodingView({ routeState }: Props) {
   const lastSentRef = useRef<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
 
-  const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem } = history;
+  const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker } = history;
+  const [viewerPopupConvId, setViewerPopupConvId] = useState<string | null>(null);
 
   // Re-stamp a live snapshot with the server timestamp of the message it belongs
   // to, so message→snapshot resolution stays consistent with reloaded sessions.
@@ -181,6 +183,9 @@ export function PairCodingView({ routeState }: Props) {
         setCodeLanguage('python');
         setHistoryState({ snapshots: [], index: -1 });
         break;
+      case 'popup_marker':
+        if (msg.conv_id === convId) appendMarker(msg.mentor_conv_id, msg.ts);
+        break;
       case 'system':
         appendSystem(msg.content);
         // A retryable notice (e.g. a transient API connection issue) leaves the
@@ -199,7 +204,7 @@ export function PairCodingView({ routeState }: Props) {
         if (msg.reason === 'daily_cap') setCanRetry(true);
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, setCanRetry, stampSnapshotTs]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker, setCanRetry, stampSnapshotTs]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -371,6 +376,9 @@ export function PairCodingView({ routeState }: Props) {
           onClose={() => setMentorOpen(false)}
         />
       )}
+      {viewerPopupConvId && (
+        <PopupTranscriptModal convId={viewerPopupConvId} onClose={() => setViewerPopupConvId(null)} />
+      )}
       {showResetModal && (
         <div className="modal-overlay">
           <div className="modal" role="dialog" aria-modal="true">
@@ -472,6 +480,7 @@ export function PairCodingView({ routeState }: Props) {
           onRetry={canRetry ? handleRetry : null}
           onMessageClick={handleMessageClick}
           selectedTs={selectedMsgTs ?? undefined}
+          onMarkerClick={setViewerPopupConvId}
           className={isPhone && activePanel !== 'chat' ? 'hidden' : ''}
         />
       </div>

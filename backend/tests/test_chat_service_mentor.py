@@ -50,9 +50,17 @@ class FakeRepo:
     async def list_messages(self, conv_id):
         return list(self._messages.get(conv_id, []))
 
-    async def append_message(self, conv_id, role, content):
-        m = Message(role=role, content=content, ts="t")
+    async def append_message(self, conv_id, role, content, hidden=False, content_json=None):
+        m = Message(role=role, content=content, ts="t", hidden=hidden, content_json=content_json)
         self._messages.setdefault(conv_id, []).append(m)
+        return m
+
+    async def append_popup_marker_if_absent(self, parent_conv_id, popup_conv_id):
+        existing = self._messages.get(parent_conv_id, [])
+        if any(m.role == "popup_marker" and m.content == popup_conv_id for m in existing):
+            return None
+        m = Message(role="popup_marker", content=popup_conv_id, ts="t")
+        self._messages.setdefault(parent_conv_id, []).append(m)
         return m
 
     async def clear_messages(self, conv_id): pass
@@ -234,6 +242,42 @@ async def test_mentor_standalone_creates_exercise_via_tool() -> None:
     assert len(exercise_created_msgs) == 1
     assert exercise_created_msgs[0]["title"] == "Recursion Practice"
     assert exercise_created_msgs[0]["kind"] == "ta_office_hours"
+
+
+async def test_popup_join_records_marker_in_parent_idempotently() -> None:
+    """Opening the popup mentor persists one display-only marker in the parent."""
+    service, repo, ws = _make_service()
+    await repo.ensure_session("office_hours-parent", kind="student", user_id=1)
+    await repo.append_message("office_hours-parent", "assistant", "hi student")
+    # Popup already has an assistant turn so no auto-greeting fires in the test.
+    await repo.ensure_session(
+        "mentor-pop", kind="mentor", parent_conv_id="office_hours-parent", user_id=1
+    )
+    await repo.append_message("mentor-pop", "assistant", "mentor hello")
+
+    async def _join() -> None:
+        await service.on_join(
+            conv_id="mentor-pop",
+            is_popup=True,
+            parent_conv_id="office_hours-parent",
+            user=UserRef(id=1, username="alice"),
+            ws=ws,
+        )
+
+    await _join()
+    markers = [
+        m for m in await repo.list_messages("office_hours-parent")
+        if m.role == "popup_marker"
+    ]
+    assert [m.content for m in markers] == ["mentor-pop"]
+
+    # A reconnect join must not add a duplicate marker.
+    await _join()
+    markers = [
+        m for m in await repo.list_messages("office_hours-parent")
+        if m.role == "popup_marker"
+    ]
+    assert len(markers) == 1
 
 
 async def test_mentor_standalone_forwards_manager_prompt() -> None:

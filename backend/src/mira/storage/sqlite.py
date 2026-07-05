@@ -8,7 +8,13 @@ from pathlib import Path
 
 import aiosqlite
 
-from .base import ConversationMeta, ExerciseHistoryEntry, Message, Session
+from .base import (
+    POPUP_MARKER_ROLE,
+    ConversationMeta,
+    ExerciseHistoryEntry,
+    Message,
+    Session,
+)
 
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
@@ -333,6 +339,37 @@ class SqliteRepository:
     async def clear_messages(self, conv_id: str) -> None:
         await self._conn.execute("DELETE FROM messages WHERE conv_id = ?", (conv_id,))
         await self._conn.commit()
+
+    async def append_popup_marker_if_absent(
+        self, parent_conv_id: str, popup_conv_id: str
+    ) -> Message | None:
+        """Append a display-only ``popup_marker`` row to ``parent_conv_id`` that
+        references ``popup_conv_id``, unless one already exists for that popup.
+
+        Idempotent per (parent, popup) so a popup reconnect doesn't add a second
+        marker. The row's ``content`` carries the popup conv_id so the client can
+        open its read-only transcript. Returns the inserted row, or None when a
+        marker for that popup is already present.
+        """
+        ts = _now_iso()
+        cur = await self._conn.execute(
+            "INSERT INTO messages (conv_id, role, content, ts, hidden)"
+            " SELECT ?, ?, ?, ?, 0"
+            " WHERE NOT EXISTS ("
+            "   SELECT 1 FROM messages"
+            "   WHERE conv_id = ? AND role = ? AND content = ?"
+            " )",
+            (
+                parent_conv_id, POPUP_MARKER_ROLE, popup_conv_id, ts,
+                parent_conv_id, POPUP_MARKER_ROLE, popup_conv_id,
+            ),
+        )
+        await self._conn.commit()
+        if cur.rowcount == 0:
+            return None
+        return Message(
+            id=cur.lastrowid or 0, role=POPUP_MARKER_ROLE, content=popup_conv_id, ts=ts,
+        )
 
     async def delete_message(self, message_id: int) -> None:
         await self._conn.execute("DELETE FROM messages WHERE id = ?", (message_id,))

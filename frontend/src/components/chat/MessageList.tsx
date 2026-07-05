@@ -10,6 +10,8 @@ interface MessageListProps {
   selectedTs?: string;
   onEvidenceLinkClick?: (target: EvidenceLinkTarget) => void;
   onExerciseLaunch?: (exerciseId: number) => void;
+  /** Open the read-only transcript of a consulted popup mentor conversation. */
+  onMarkerClick?: (popupConvId: string) => void;
 }
 
 export function MessageList({
@@ -18,6 +20,7 @@ export function MessageList({
   selectedTs,
   onEvidenceLinkClick,
   onExerciseLaunch,
+  onMarkerClick,
 }: MessageListProps) {
   const ref = useRef<HTMLDivElement>(null);
   const prevLenRef = useRef(0);
@@ -57,6 +60,15 @@ export function MessageList({
       {entries.map((e) =>
         e.kind === 'system' ? (
           <SystemMessage key={e.id} text={e.text} action={e.action} onExerciseLaunch={onExerciseLaunch} />
+        ) : e.kind === 'marker' ? (
+          <button
+            key={e.id}
+            type="button"
+            className="msg-marker"
+            onClick={onMarkerClick ? () => onMarkerClick(e.popupConvId) : undefined}
+          >
+            💬 You consulted your mentor here — view chat
+          </button>
         ) : (
           <MessageBubble
             key={e.id}

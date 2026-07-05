@@ -112,6 +112,20 @@ class ServerChatMessage(BaseModel):
     timestamp: str | None = None
 
 
+class PopupMarker(BaseModel):
+    """A "you consulted your mentor here" notice pushed into the parent
+    (exercise) conversation when the student opens the popup mentor. It carries
+    the popup ``mentor_conv_id`` so the client can open its read-only transcript.
+    Persisted as a display-only ``popup_marker`` row (see storage.base) and also
+    broadcast live so an open parent tab renders it without a reload.
+    """
+
+    type: Literal["popup_marker"] = "popup_marker"
+    conv_id: str
+    mentor_conv_id: str
+    ts: str
+
+
 class ChatChunk(BaseModel):
     """One incremental piece of a streamed assistant reply.
 

@@ -18,6 +18,13 @@ export type ChatEntry =
       text: string;
       /** An optional inline action, e.g. launching a just-created exercise. */
       action?: { label: string; exerciseId: number };
+    }
+  | {
+      kind: 'marker';
+      id: string;
+      /** The popup mentor conversation this notice links to (read-only view). */
+      popupConvId: string;
+      ts: string;
     };
 
 let counter = 0;
@@ -96,6 +103,15 @@ export function useChatHistory(opts: UseChatHistoryOptions) {
     [],
   );
 
+  // A "you consulted your mentor here" notice. Keyed by popup conv_id so a live
+  // push after resume (both the stored marker and the broadcast) can't duplicate.
+  const appendMarker = useCallback((popupConvId: string, ts: string) => {
+    setEntries((prev) => {
+      if (prev.some((e) => e.kind === 'marker' && e.popupConvId === popupConvId)) return prev;
+      return [...prev, { kind: 'marker', id: `marker_${popupConvId}`, popupConvId, ts }];
+    });
+  }, []);
+
   const appendUniqueSystem = useCallback((stableId: string, text: string) => {
     setEntries((prev) => [
       ...prev.filter((e) => e.id !== stableId),
@@ -104,11 +120,14 @@ export function useChatHistory(opts: UseChatHistoryOptions) {
   }, []);
 
   const seedFromHistory = useCallback((messages: HistoryMessage[]) => {
-    const mapped: ChatEntry[] = messages.map((m, i) =>
-      m.role === 'user'
+    const mapped: ChatEntry[] = messages.map((m, i) => {
+      if (m.role === 'popup_marker') {
+        return { kind: 'marker', id: `marker_${m.content}`, popupConvId: m.content, ts: m.ts };
+      }
+      return m.role === 'user'
         ? { kind: 'chat', id: `h${i}_${m.ts}`, role: 'user', senderName: 'You', text: m.content, ts: m.ts }
-        : { kind: 'chat', id: `h${i}_${m.ts}`, role: 'peer', senderName: opts.peerLabel, text: m.content, ts: m.ts },
-    );
+        : { kind: 'chat', id: `h${i}_${m.ts}`, role: 'peer', senderName: opts.peerLabel, text: m.content, ts: m.ts };
+    });
     setEntries(mapped);
   }, [opts.peerLabel]);
 
@@ -123,6 +142,7 @@ export function useChatHistory(opts: UseChatHistoryOptions) {
     resetPeerStream,
     appendSystem,
     appendUniqueSystem,
+    appendMarker,
     seedFromHistory,
     clear,
   };

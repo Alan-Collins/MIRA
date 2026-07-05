@@ -57,7 +57,10 @@ export type EndSession = {
 export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared | RunCodeRequest | ArchiveSession | EndSession;
 
 export interface HistoryMessage {
-  role: Role;
+  // 'popup_marker' is a display-only row (see PopupMarker): its `content` is the
+  // popup mentor conv_id, rendered as a clickable "you consulted your mentor
+  // here" notice rather than a chat bubble.
+  role: Role | 'popup_marker';
   content: string;
   ts: string;
 }
@@ -184,6 +187,15 @@ export interface ConversationTitleUpdated {
   title: string;
 }
 
+/** Pushed into a parent exercise conversation when the student opens the popup
+ *  mentor: a persistent, clickable "you consulted your mentor here" notice. */
+export interface PopupMarker {
+  type: 'popup_marker';
+  conv_id: string;
+  mentor_conv_id: string;
+  ts: string;
+}
+
 /** Broken-code only: the coach judged the diagnosis sound and granted edit/run access. */
 export interface EditorUnlocked {
   type: 'editor_unlocked';
@@ -235,6 +247,7 @@ export type ServerMessage =
   | ExerciseCreated
   | RateLimitedMessage
   | ConversationTitleUpdated
+  | PopupMarker
   | EditorUnlocked
   | PredictRunState
   | AssessmentStatus;

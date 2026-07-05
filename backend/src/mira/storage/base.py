@@ -5,6 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
+# Message.role value for a display-only marker row (e.g. "you consulted your
+# mentor here"). It is part of the UI's HistorySnapshot so a resumed session
+# re-renders it, but is deliberately excluded from the LLM history and the
+# manager transcript. Distinct from the ``hidden`` flag, which hides a row from
+# both the UI and the LLM.
+POPUP_MARKER_ROLE = "popup_marker"
+
 
 @dataclass(frozen=True)
 class Message:
@@ -79,6 +86,9 @@ class ConversationRepository(Protocol):
         content_json: str | None = None,
     ) -> Message: ...
     async def clear_messages(self, conv_id: str) -> None: ...
+    async def append_popup_marker_if_absent(
+        self, parent_conv_id: str, popup_conv_id: str
+    ) -> Message | None: ...
     async def delete_message(self, message_id: int) -> None: ...
     async def save_code_snapshot(self, conv_id: str, language: str, content: str) -> None: ...
     async def get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None: ...

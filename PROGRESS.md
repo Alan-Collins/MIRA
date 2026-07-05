@@ -4298,3 +4298,38 @@ Ran `.scratch/lp_review/prompts/09_post_review_corrections.md`.
 **Tests.** New: 3 predict_run completion tests in `test_summarization.py`; extended fragment
 drift test. Full backend suite → **1635 passed**. Frontend → 996 passed (1 pre-existing
 flake in `MentorModal.test.tsx`, passes in isolation, unrelated to these changes).
+
+## ✅ UAT Session 7 — Conversation management UI (2026-07-05)
+
+Ran `.scratch/uat/prompts/session_7_conversation_management.md`. Three parts, full-stack, TDD.
+
+**Part A — mentor sidebar three-dot menu (UAT note 9).** Replaced the bare 🗑 button in
+`ConversationSidebar` with the shared `CardMenu`: Star/Unstar, Report an issue, Copy conversation
+ID (clipboard + inline "ID copied"), Delete conversation. Surfaced the existing per-session star
+through `GET /conversations` — added `starred` to `ConversationMeta` and the query (starred-first
+ordering); the `PUT /conversations/{id}/starred` endpoint already existed and is reused. New
+conversation-scoped issue-report route `POST /conversations/{conv_id}/issue-reports` writes the
+shared `issue_reports` table with a nullable `exercise_id` (schema.sql edited directly; mentor
+chats carry no exercise). `IssueReportsView` already renders exercise-less reports.
+
+**Part B — persistent popup-mentor notice + read-only transcript (UAT note 19).** New display-only
+`popup_marker` message role (storage.base): visible in `HistorySnapshot` so resume re-renders it,
+but excluded from the LLM history (`_to_llm_history` helper, used at the one turn-composition site
+and the auto-title builder) and the manager transcript — deliberately *not* overloading `hidden`.
+On popup-mentor join the parent conversation gets one idempotent marker
+(`append_popup_marker_if_absent`) and a live `PopupMarker` WS broadcast. Clicking the
+"You consulted your mentor here" notice opens `PopupTranscriptModal`, which fetches the popup
+transcript read-only via `GET /me/conversations/{conv_id}/messages` (ownership-checked) and renders
+it with the chat bubble styles, no input. Wired into OfficeHours/PairCoding/BrokenCode views.
+
+**Part C — exercise history row menu (UAT note 43).** Each `ExerciseHistoryView` row gets a
+`CardMenu`: Report a problem (student variant → same conv-scoped route) + Copy session ID. Primary
+row click (open transcript) untouched; menu stops propagation.
+
+**Tests.** Backend: conv-list starred field/ordering, conv-scoped issue route (auth + foreign conv
+rejected), popup-marker idempotency + LLM-exclusion invariant + read-only transcript ownership,
+popup-join marker persistence. New `test_popup_marker.py` uses a loop-restoring `_run` helper so it
+survives the asyncio.run loop-nulling from earlier files. Frontend: sidebar menu actions, history
+row menu, MessageList marker render/click, useChatHistory marker seed/dedup, PopupTranscriptModal
+fetch/render. Commits: A (sidebar menu + star + report route), C (history menu), B (notice + modal).
+Full frontend suite → 1060 passed. Full backend suite → (run recorded below).

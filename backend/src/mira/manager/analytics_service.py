@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from .identity import resolve_student_key
 from ..execution.base import CodeRunner
 from ..storage.course_repository import CourseRepository
-from ..storage.base import Message
+from ..storage.base import POPUP_MARKER_ROLE, Message
 from ..storage.evidence_repository import EvidenceRepository, LearningEvidenceEvent
 from ..storage.exercise_repository import ExerciseRepository
 from ..storage.profile_repository import ProfileRepository
@@ -668,7 +668,9 @@ class ManagerAnalyticsService:
             raise HTTPException(status_code=404, detail="Conversation evidence not found")
         transcript_messages = await self._repo.list_messages(conv_id)
         visible_messages = [
-            msg for msg in transcript_messages if not msg.hidden and msg.role != "tool"
+            msg
+            for msg in transcript_messages
+            if not msg.hidden and msg.role not in ("tool", POPUP_MARKER_ROLE)
         ]
         exercise = (
             await self._exercise_repo.get(session.exercise_id)

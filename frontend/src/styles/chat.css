@@ -184,6 +184,26 @@
   color: var(--accent-strong, var(--accent));
 }
 
+/* "You consulted your mentor here" notice — a centered, clickable pill that
+   opens the read-only popup transcript. */
+.msg-marker {
+  align-self: center;
+  font-size: 11px;
+  font-family: var(--font-code);
+  color: var(--accent);
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 3px 12px;
+  margin: 4px 0;
+  cursor: pointer;
+}
+
+.msg-marker:hover {
+  border-color: var(--accent);
+  color: var(--accent-strong, var(--accent));
+}
+
 .chat-retry-bar {
   display: flex;
   justify-content: center;

@@ -96,6 +96,29 @@ async def my_session_evidence(
     return await request.app.state.manager_analytics_service.get_evidence(conv_id)
 
 
+@router.get("/me/conversations/{conv_id}/messages")
+async def my_conversation_messages(
+    conv_id: str,
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> list[dict]:
+    """Read-only transcript for a conversation the caller owns.
+
+    Used to render a popup mentor chat read-only from its parent exercise. Only
+    visible chat turns are returned: ``hidden`` breadcrumbs, display-only
+    ``popup_marker`` rows, and tool plumbing are excluded.
+    """
+    await _require_own_session(request, conv_id, current_user)
+    messages = await request.app.state.conv_repo.list_messages(conv_id)
+    return [
+        {"role": m.role, "content": m.content, "ts": m.ts}
+        for m in messages
+        if not m.hidden
+        and m.content_json is None
+        and m.role in ("user", "assistant")
+    ]
+
+
 @router.post("/me/conversations/{conv_id}/run-code")
 async def my_session_run_code(
     conv_id: str,
