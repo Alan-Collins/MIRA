@@ -13,12 +13,6 @@ the README.
 - **LLM-derived learning evidence** — per-objective judgments ("shown",
   "not shown", etc.) with a short excerpt, an interpretation, and a confidence
   level, produced by the post-session pipeline.
-- **Session insights and concern flags** — manager-facing analytics summarising
-  each session, including affect-adjacent **concern categories: `stress`,
-  `self_doubt` (self-doubt), `below_level` (working below level), `repetition`,
-  and `other`**.
-- **Hidden-test runs** — code, test output, and pass/fail status for graded
-  exercises.
 - **Token usage** — per-day API token counts, used for spend caps.
 - **Derived rollups** — per-objective mastery state and a narrative student
   profile assembled from the above.
