@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 import aiosqlite
@@ -85,6 +85,43 @@ class SharedExerciseRepository:
         ) as cur:
             rows = await cur.fetchall()
         return [_row_to_shared_exercise(row) for row in rows]
+
+    async def consume_share(
+        self, share_id: int, user_id: str, consumed_conv_id: str
+    ) -> SharedExercise | None:
+        """Consume a single pending share owned by ``user_id``.
+
+        Returns the updated row, or ``None`` when the share does not exist, is
+        not owned by the user, or was already consumed. Unlike
+        ``consume_pending_for_user`` (which eats the whole queue), this consumes
+        exactly one share — the unit a per-exercise review session starts from.
+        """
+        consumed_at = _now_iso()
+        await self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            async with self._conn.execute(
+                f"SELECT {_SELECT_COLS} FROM user_shared_exercises"
+                " WHERE id = ? AND user_id = ? AND consumed_at IS NULL",
+                (share_id, user_id),
+            ) as cur:
+                row = await cur.fetchone()
+            if row is None:
+                await self._conn.commit()
+                return None
+            await self._conn.execute(
+                "UPDATE user_shared_exercises"
+                " SET consumed_at = ?, consumed_conv_id = ? WHERE id = ?",
+                (consumed_at, consumed_conv_id, share_id),
+            )
+            await self._conn.commit()
+        except Exception:
+            await self._conn.rollback()
+            raise
+        return replace(
+            _row_to_shared_exercise(row),
+            consumed_at=consumed_at,
+            consumed_conv_id=consumed_conv_id,
+        )
 
     async def consume_pending_for_user(
         self, user_id: str, consumed_conv_id: str

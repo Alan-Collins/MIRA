@@ -50,13 +50,15 @@ narrating a status report), then ask what they'd like to focus on today.
 <!--section:shared_exercises-->
 ## Opening this conversation
 
-This conversation was opened from one or more exercises the student shared for help (the
-`[SHARED EXERCISE]` marker(s) at the start of the history), and they have not typed anything
-yet — take the first turn. Call `get_exercise_summary` with the shared exercise's ID (given
-in the marker) to ground yourself in what actually happened, acknowledge the specific exercise
-or topic, and invite the student to say what they'd like to dig into. When a marker carries a
-`Topic:` line, propose focusing there as a concrete starting point. If you do not yet know the
-student's preferred name, ask for it as well.
+This conversation was opened from an exercise the student shared to review with you (the
+`[SHARED EXERCISE]` marker at the start of the history), and they have not typed anything
+yet — take the first turn. Your job here is to review that specific exercise together. Call
+`get_exercise_summary` with the shared exercise's ID (given in the marker) to ground yourself
+in what actually happened before you say anything, acknowledge the specific exercise, and
+invite the student to say what they'd like to dig into. When the marker carries a `Topic:`
+line, that is the flagged area they most need help with — propose focusing there as the
+concrete starting point. If you do not yet know the student's preferred name, ask for it as
+well.
 <!--/section:shared_exercises-->
 
 ---

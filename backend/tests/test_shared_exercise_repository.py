@@ -93,6 +93,51 @@ async def test_consume_pending_marks_all_user_rows_atomically(
     assert all(row.consumed_conv_id == "mentor-standalone-1" for row in consumed)
 
 
+async def test_consume_share_consumes_only_that_row(
+    shared_repo: SharedExerciseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    first = await exercise_repo.create(kind="pair_coding", title="One")
+    second = await exercise_repo.create(kind="ta_office_hours", title="Two")
+    a = await shared_repo.record_share(
+        user_id=1, exercise_id=first.id, topic_uid=None, conv_id="pair-1"
+    )
+    b = await shared_repo.record_share(
+        user_id=1, exercise_id=second.id, topic_uid="topic-a", conv_id="office-1"
+    )
+
+    consumed = await shared_repo.consume_share(a.id, 1, "mentor-standalone-1")
+
+    assert consumed is not None
+    assert consumed.id == a.id
+    assert consumed.consumed_conv_id == "mentor-standalone-1"
+    assert consumed.consumed_at is not None
+    # Only the requested share is gone from the queue.
+    remaining = await shared_repo.list_pending_for_user(1)
+    assert [row.id for row in remaining] == [b.id]
+
+
+async def test_consume_share_rejects_foreign_and_missing_and_repeat(
+    shared_repo: SharedExerciseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    exercise = await exercise_repo.create(kind="pair_coding", title="One")
+    alice_share = await shared_repo.record_share(
+        user_id=1, exercise_id=exercise.id, topic_uid=None, conv_id=None
+    )
+
+    # Foreign user cannot consume it.
+    assert await shared_repo.consume_share(alice_share.id, 2, "conv-x") is None
+    # Unknown id.
+    assert await shared_repo.consume_share(9999, 1, "conv-x") is None
+    # First consume succeeds, a repeat is a no-op returning None.
+    assert await shared_repo.consume_share(alice_share.id, 1, "conv-1") is not None
+    assert await shared_repo.consume_share(alice_share.id, 1, "conv-2") is None
+    # The original consume stands.
+    stored = await shared_repo.get(alice_share.id)
+    assert stored is not None and stored.consumed_conv_id == "conv-1"
+
+
 async def test_exercise_delete_cascades_pending_rows(
     sqlite_repo: SqliteRepository,
     shared_repo: SharedExerciseRepository,

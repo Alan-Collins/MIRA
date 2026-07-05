@@ -381,7 +381,7 @@ async def test_mentor_shared_exercise_conv_takes_tool_using_first_turn() -> None
     # Greeting fired through the handler (tool-capable), not a stripped call.
     llm.complete_with_tools.assert_called_once()
     kwargs = llm.complete_with_tools.call_args.kwargs
-    assert "shared for help" in kwargs["system"]
+    assert "review that specific exercise" in kwargs["system"]
     tool_names = {t["name"] for t in kwargs["tools"]}
     assert "get_exercise_summary" in tool_names
     # The marker rides into the model's context (hidden rows are sent to the LLM).
