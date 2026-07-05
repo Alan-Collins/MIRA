@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import datetime, timezone
 import base64
-import json
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
@@ -15,6 +14,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
+from ..course.coverage import untargeted_criteria
 from ..course.criterion_lint import lint_criteria, lint_objective
 from ..course.verbs import DEFAULT_VERB, normalize_verb
 from ..course.assignment_digest_service import (
@@ -522,30 +522,11 @@ def _untargeted_criteria(
 ) -> list[dict[str, Any]]:
     """Criteria of a covered objective targeted by none of its active exercises.
 
-    Union over the targeting exercises: an exercise with no criteria subset for this
-    objective targets *all* of its criteria; a subset targets only the listed uids.
-    A permanent mastery blocker (the "orphan criterion" trap) — surfaced as a
-    publish-time warning, not a block.
+    Thin adapter over the shared ``coverage.untargeted_criteria`` (also used by the
+    module-review ``orphan_criterion`` check) — a permanent mastery blocker (the "orphan
+    criterion" trap), surfaced as a publish-time warning, not a block.
     """
-    if not c.covered or not criteria:
-        return []
-    targeted: set[str] = set()
-    for ex in c.targeting_exercises:
-        try:
-            by_slug = json.loads(ex.objective_criteria_uids_json or "{}")
-        except (ValueError, TypeError):
-            by_slug = {}
-        selected = by_slug.get(c.objective.slug) if isinstance(by_slug, dict) else None
-        if selected:
-            targeted.update(str(uid) for uid in selected)
-        else:
-            # No subset ⇒ this exercise targets every criterion; nothing is orphaned.
-            return []
-    return [
-        {"criterion_uid": crit.criterion_uid, "label": crit.label}
-        for crit in criteria
-        if crit.criterion_uid not in targeted
-    ]
+    return untargeted_criteria(c.objective.slug, criteria, c.targeting_exercises)
 
 
 def _coverage_entry(

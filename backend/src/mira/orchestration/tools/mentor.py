@@ -16,6 +16,7 @@ from typing import Any, Awaitable, Callable
 
 from pydantic import BaseModel
 
+from ...course.verb_kind_fit import evaluate_verb_kind_fit
 from ...exercise.constants import EXERCISE_FIELD_LIMITS as _EXERCISE_FIELD_LIMITS
 from ...exercise.service import screen_exercise_content
 from ...execution.base import CodeRunner
@@ -867,33 +868,17 @@ class MentorStandaloneToolExecutor:
             for crit in await self._course_repo.list_criteria_for_objective(objective.id):
                 verbs.add(crit.verb)
 
-        if kind == "pair_coding" and mode == "navigator" and "writes_implements" in verbs:
-            return (
-                "Error: this exercise targets a writes/implements criterion, but a "
-                "navigator-mode pair exercise has the AI write the code — the student "
-                "authors nothing, so that criterion can never reach mastery. Use driver "
-                "mode, or target it with a different exercise.",
-                None,
-            )
-        if kind == "ta_office_hours":
-            blocking = verbs & {"writes_implements", "debugs_corrects"}
-            if blocking:
-                names = ", ".join(sorted(blocking))
-                return (
-                    f"Error: this exercise targets a {names} criterion, which requires the "
-                    "student to author or fix code. A TA office-hours session is talk-only, "
-                    "so that criterion can never reach mastery here. Use a pair_coding or "
-                    "broken_code exercise for it.",
-                    None,
-                )
-            if "predicts_traces" in verbs:
-                return (
-                    None,
-                    "Note: this exercise targets a predicts/traces criterion in a "
-                    "talk-only TA office-hours session. That can work, but make sure the "
-                    "student commits a prediction before the answer is revealed, or the "
-                    "criterion will cap at partial.",
-                )
+        # The verb x kind/mode rules live once in ``course/verb_kind_fit.py`` (shared with
+        # the module-review ``verb_kind_fit`` check); here we compose the mentor-tool
+        # phrasing: the first blocking issue is a creation-blocking error, otherwise the
+        # first advisory issue is relayed as a warning.
+        issues = evaluate_verb_kind_fit(kind, mode, verbs)
+        blocking = next((i for i in issues if i.severity == "blocking"), None)
+        if blocking is not None:
+            return f"Error: {blocking.message}", None
+        advisory = next((i for i in issues if i.severity == "advisory"), None)
+        if advisory is not None:
+            return None, f"Note: {advisory.message}"
         return None, None
 
     async def _create_exercise(self, tool_input: dict) -> str:

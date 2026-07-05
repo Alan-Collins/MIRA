@@ -28,6 +28,7 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "summarizer_model": "claude-sonnet-4-6",
     "objective_extraction_model": "claude-sonnet-4-6",
     "material_indexing_model": "claude-sonnet-4-6",
+    "module_review_model": "claude-sonnet-4-6",
     "max_tokens": "8096",
     "mentor_personality": DEFAULT_MENTOR_PERSONALITY,
     "ws_min_message_interval": "3.0",

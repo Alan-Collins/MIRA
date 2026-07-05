@@ -29,6 +29,7 @@ from .course.routes import router as course_router
 from .course.routes import template_router as course_template_router
 from .course.assignment_digest_service import AssignmentDigestService
 from .course.material_indexing_service import MaterialIndexingService
+from .course.module_review_service import ModuleReviewService
 from .course.objective_extraction_service import ObjectiveExtractionService
 from .export.routes import router as export_router
 from .execution.docker_runner import DockerCodeRunner
@@ -53,6 +54,7 @@ from .personas.prompt_loader import PromptLoader
 from .personas.registry import build_default_registry
 from .storage.config_repository import ConfigRepository
 from .storage.course_repository import CourseRepository
+from .storage.module_review_repository import ModuleReviewRepository
 from .exercise.drafter import ExerciseDrafter
 from .storage.exercise_repository import ExerciseRepository
 from .storage.exercise_file_repository import ExerciseFileRepository
@@ -102,6 +104,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     issue_report_repo = IssueReportRepository(repo._conn)
     shared_exercise_repo = SharedExerciseRepository(repo._conn)
     pipeline_audit_repo = PipelineAuditRepository(repo._conn)
+    module_review_repo = ModuleReviewRepository(repo._conn)
     usage_repo = UsageRepository(repo._conn)
     learning_state_service = LearningStateService(
         evidence_repo=evidence_repo,
@@ -126,6 +129,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         llm=llm,
         course_repo=course_repo,
         audit_repo=pipeline_audit_repo,
+        prompt_loader=PromptLoader(settings.prompts_dir),
+        model=settings.model,
+        config_repo=config_repo,
+    )
+    module_review_service = ModuleReviewService(
+        review_repo=module_review_repo,
+        course_repo=course_repo,
+        exercise_repo=exercise_repo,
+        audit_repo=pipeline_audit_repo,
+        llm=llm,
         prompt_loader=PromptLoader(settings.prompts_dir),
         model=settings.model,
         config_repo=config_repo,
@@ -234,6 +247,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.calibration_service = calibration_service
     app.state.objective_extraction_service = objective_extraction_service
     app.state.material_indexing_service = material_indexing_service
+    app.state.module_review_service = module_review_service
     app.state.assignment_digest_service = assignment_digest_service
     app.state.learning_state_service = learning_state_service
     app.state.summarizer = summarizer
@@ -245,6 +259,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.prompt_loader = PromptLoader(settings.prompts_dir)
 
     await runner.start()
+
+    # Any module review still `running` predates this process (single-process app), so
+    # it was interrupted by the restart — fail it so the poll surface never hangs.
+    await module_review_service.fail_orphaned_running()
 
     # Backstop sweep: re-fire summarisation for sessions the in-process
     # triggers missed (server restarts, dropped tasks, idle sessions). The
