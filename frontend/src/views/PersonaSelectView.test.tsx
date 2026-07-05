@@ -413,7 +413,21 @@ describe('PersonaSelectView — session debrief', () => {
 
     mockFetch.mockReset();
     mockFetch.mockReturnValueOnce(makeResponse({ ok: true })); // share-with-mentor
-    mockFetch.mockReturnValueOnce(makeResponse({ conv_id: 'mentor-standalone-abc' })); // start
+    // Resolve the freshly-created share from the pending queue…
+    mockFetch.mockReturnValueOnce(makeResponse({
+      count: 1,
+      items: [{
+        id: 42,
+        exercise_id: 1,
+        exercise_title: 'Intro Python',
+        topic_uid: 'lists',
+        topic_question: 'Can you explain lists?',
+        conv_id: 'office_hours_1_0-conv',
+        shared_at: '2024-01-01T00:00:00Z',
+        has_summary: false,
+      }],
+    })); // pending-shares
+    mockFetch.mockReturnValueOnce(makeResponse({ conv_id: 'mentor-standalone-abc' })); // start-review
     await user.click(screen.getByRole('button', { name: /discuss with my mentor/i }));
 
     await waitFor(() => {
@@ -426,9 +440,10 @@ describe('PersonaSelectView — session debrief', () => {
         conv_id: 'office_hours_1_0-conv',
       });
       const start = mockFetch.mock.calls.find(
-        (args) => (args[0] as string).includes('/mentor/start-shared-discussion'),
+        (args) => (args[0] as string).includes('/mentor/start-review'),
       );
       expect(start).toBeDefined();
+      expect(JSON.parse((start![1] as RequestInit).body as string)).toEqual({ id: 42 });
     });
     expect(mockNavigate).toHaveBeenCalledWith('mentor-standalone', {
       convId: 'mentor-standalone-abc',

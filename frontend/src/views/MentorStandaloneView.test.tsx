@@ -49,11 +49,36 @@ function makePipelineStatusResponse(isRunning: boolean) {
   return Promise.resolve({ ok: true, json: () => Promise.resolve({ is_running: isRunning }) });
 }
 
-function makePendingSharesResponse(count = 0) {
-  return Promise.resolve({ ok: true, json: () => Promise.resolve({ count, items: [] }) });
+type ShareItem = {
+  id: number;
+  exercise_id: number;
+  exercise_title: string;
+  topic_uid: string | null;
+  topic_question: string | null;
+  conv_id: string | null;
+  shared_at: string;
+  has_summary: boolean;
+};
+
+function share(overrides: Partial<ShareItem> = {}): ShareItem {
+  return {
+    id: 1,
+    exercise_id: 12,
+    exercise_title: 'Recursion Drill',
+    topic_uid: null,
+    topic_question: null,
+    conv_id: null,
+    shared_at: '2024-01-01T00:00:00Z',
+    has_summary: false,
+    ...overrides,
+  };
 }
 
-function makeStartSharedDiscussionResponse(convId = 'mentor-standalone-shared') {
+function makePendingSharesResponse(items: ShareItem[] = []) {
+  return Promise.resolve({ ok: true, json: () => Promise.resolve({ count: items.length, items }) });
+}
+
+function makeStartReviewResponse(convId = 'mentor-standalone-review') {
   return Promise.resolve({ ok: true, json: () => Promise.resolve({ conv_id: convId }) });
 }
 
@@ -78,7 +103,7 @@ beforeEach(() => {
 async function renderView() {
   mockFetch.mockImplementation((url: string) => {
     if (url.includes('pipeline-status')) return makePipelineStatusResponse(false);
-    if (url.includes('/mentor/pending-shares')) return makePendingSharesResponse(0);
+    if (url.includes('/mentor/pending-shares')) return makePendingSharesResponse();
     return makeConversationsResponse();
   });
 
@@ -180,11 +205,11 @@ describe('MentorStandaloneView — new conversation', () => {
   });
 });
 
-describe('MentorStandaloneView — shared exercise entry', () => {
-  it('hides the discuss shared exercise button when there are no pending shares', async () => {
+describe('MentorStandaloneView — review queue', () => {
+  it('hides the review queue button when there are no pending shares', async () => {
     mockFetch.mockImplementation((url: string) => {
       if (url.includes('pipeline-status')) return makePipelineStatusResponse(false);
-      if (url.includes('/mentor/pending-shares')) return makePendingSharesResponse(0);
+      if (url.includes('/mentor/pending-shares')) return makePendingSharesResponse();
       return makeConversationsResponse([]);
     });
 
@@ -192,49 +217,74 @@ describe('MentorStandaloneView — shared exercise entry', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /start new conversation/i })).toBeInTheDocument()
     );
-    expect(screen.queryByRole('button', { name: /discuss shared exercise/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /review queue/i })).not.toBeInTheDocument();
   });
 
-  it('shows the discuss shared exercises button when pending shares exist', async () => {
+  it('shows the review queue button with a count when pending shares exist', async () => {
     mockFetch.mockImplementation((url: string) => {
       if (url.includes('pipeline-status')) return makePipelineStatusResponse(false);
-      if (url.includes('/mentor/pending-shares')) return makePendingSharesResponse(2);
+      if (url.includes('/mentor/pending-shares'))
+        return makePendingSharesResponse([share({ id: 1 }), share({ id: 2 })]);
       return makeConversationsResponse([]);
     });
 
     render(<MentorStandaloneView />);
 
-    expect(await screen.findByRole('button', { name: /discuss 2 shared exercises/i })).toBeInTheDocument();
+    // Reachable from both the splash and the sidebar header.
+    const buttons = await screen.findAllByRole('button', { name: /review queue \(2\)/i });
+    expect(buttons.length).toBeGreaterThan(0);
   });
 
-  it('clicking discuss shared exercise starts and opens the returned conversation', async () => {
+  it('opening the queue and starting a review opens the returned conversation', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
       if (url.includes('pipeline-status')) return makePipelineStatusResponse(false);
-      if (url.includes('/mentor/pending-shares')) return makePendingSharesResponse(1);
-      if (url.includes('/mentor/start-shared-discussion') && opts?.method === 'POST') {
-        return makeStartSharedDiscussionResponse('mentor-standalone-shared');
+      if (url.includes('/mentor/pending-shares'))
+        return makePendingSharesResponse([share({ id: 7, exercise_title: 'Recursion Drill' })]);
+      if (url.includes('/mentor/start-review') && opts?.method === 'POST') {
+        return makeStartReviewResponse('mentor-standalone-review');
       }
       return makeConversationsResponse([]);
     });
     render(<MentorStandaloneView />);
-    const button = await screen.findByRole('button', { name: /^discuss shared exercise$/i });
+    const [queueButton] = await screen.findAllByRole('button', { name: /review queue \(1\)/i });
+    await user.click(queueButton);
+
+    // Modal lists the shared exercise.
+    expect(await screen.findByRole('dialog', { name: /review queue/i })).toBeInTheDocument();
+    expect(screen.getByText('Recursion Drill')).toBeInTheDocument();
     mockSend.mockClear();
 
-    await user.click(button);
+    await user.click(screen.getByRole('button', { name: /start review/i }));
 
     await waitFor(() =>
       expect(mockFetch).toHaveBeenCalledWith(
-        expect.stringContaining('/mentor/start-shared-discussion'),
+        expect.stringContaining('/mentor/start-review'),
         expect.objectContaining({ method: 'POST' }),
       )
     );
     await waitFor(() =>
       expect(mockSend).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'join', conv_id: 'mentor-standalone-shared' }),
+        expect.objectContaining({ type: 'join', conv_id: 'mentor-standalone-review' }),
       )
     );
-    expect(screen.queryByRole('button', { name: /^discuss shared exercise$/i })).not.toBeInTheDocument();
+    // Queue emptied → its entry button is gone.
+    expect(screen.queryByRole('button', { name: /review queue/i })).not.toBeInTheDocument();
+  });
+
+  it('disables Start review while the summarization pipeline is running', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('pipeline-status')) return makePipelineStatusResponse(true);
+      if (url.includes('/mentor/pending-shares'))
+        return makePendingSharesResponse([share({ id: 7 })]);
+      return makeConversationsResponse([]);
+    });
+    render(<MentorStandaloneView />);
+    const [queueButton] = await screen.findAllByRole('button', { name: /review queue \(1\)/i });
+    await user.click(queueButton);
+
+    expect(await screen.findByRole('button', { name: /start review/i })).toBeDisabled();
   });
 });
 
@@ -474,7 +524,7 @@ describe('MentorStandaloneView — initialConvId', () => {
   it('joins the initial conversation instead of showing the splash', async () => {
     mockFetch.mockImplementation((url: string) => {
       if (url.includes('pipeline-status')) return makePipelineStatusResponse(false);
-      if (url.includes('/mentor/pending-shares')) return makePendingSharesResponse(0);
+      if (url.includes('/mentor/pending-shares')) return makePendingSharesResponse();
       return makeConversationsResponse();
     });
 

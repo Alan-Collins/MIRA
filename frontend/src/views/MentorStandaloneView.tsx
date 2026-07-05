@@ -11,8 +11,13 @@ import { Tooltip } from '../components/Tooltip';
 import { HelpButton } from '../components/HelpButton';
 import { ConversationSidebar } from '../components/mentor/ConversationSidebar';
 import type { ConversationMeta } from '../components/mentor/ConversationSidebar';
+import { ReviewQueueModal } from '../components/mentor/ReviewQueueModal';
+import { fetchPendingShares, startReview, type PendingShare } from '../lib/reviewQueue';
 import { PanelToggle } from '../components/PanelToggle';
 import { useIsPhone } from '../hooks/useIsPhone';
+
+const PIPELINE_TOOLTIP =
+  'Mentor is still reviewing your last exercise. Check back in a few minutes.';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
@@ -27,7 +32,8 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
   const [nextIndex, setNextIndex] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [pipelineRunning, setPipelineRunning] = useState(false);
-  const [pendingShareCount, setPendingShareCount] = useState(0);
+  const [pendingShares, setPendingShares] = useState<PendingShare[]>([]);
+  const [reviewQueueOpen, setReviewQueueOpen] = useState(false);
   // Last text sent, so a retryable failure (daily cap / connection issue) can
   // resend it verbatim without re-appending the already-shown bubble.
   const lastSentRef = useRef<string | null>(null);
@@ -78,18 +84,9 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
   }, []);
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) return;
     (async () => {
-      try {
-        const r = await fetch(`${API_BASE}/mentor/pending-shares`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const data: { count?: number } = await r.json();
-        setPendingShareCount(data.count ?? 0);
-      } catch {
-        setPendingShareCount(0);
-      }
+      const { items } = await fetchPendingShares();
+      setPendingShares(items);
     })();
   }, []);
 
@@ -202,27 +199,22 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
     ]);
   }
 
-  async function handleStartSharedDiscussion() {
-    const token = getToken();
-    if (!token) return;
+  async function handleStartReview(shareId: number) {
     try {
-      const resp = await fetch(`${API_BASE}/mentor/start-shared-discussion`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!resp.ok) return;
-      const data: { conv_id: string } = await resp.json();
+      const convId = await startReview(shareId);
+      setReviewQueueOpen(false);
       setActivePanel('chat');
       dropPendingRetry();
       history.clear();
-      setActiveConvId(data.conv_id);
-      setPendingShareCount(0);
+      setActiveConvId(convId);
+      // Starting a review consumes exactly that share — drop it from the queue.
+      setPendingShares((prev) => prev.filter((share) => share.id !== shareId));
       setConversations((prev) => [
-        { conv_id: data.conv_id, title: null, created_at: new Date().toISOString(), last_message_at: null },
-        ...prev.filter((conv) => conv.conv_id !== data.conv_id),
+        { conv_id: convId, title: null, created_at: new Date().toISOString(), last_message_at: null },
+        ...prev.filter((conv) => conv.conv_id !== convId),
       ]);
     } catch {
-      // Keep the splash unchanged on failure.
+      // Keep the queue open on failure so the student can retry.
     }
   }
 
@@ -320,6 +312,15 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
           />
         </div>
       )}
+      {reviewQueueOpen && (
+        <ReviewQueueModal
+          items={pendingShares}
+          startDisabled={pipelineRunning}
+          startDisabledReason={pipelineRunning ? PIPELINE_TOOLTIP : undefined}
+          onStartReview={(shareId) => { void handleStartReview(shareId); }}
+          onClose={() => setReviewQueueOpen(false)}
+        />
+      )}
       {deleteTarget && (
         <div className="modal-overlay">
           <div className="modal" role="dialog" aria-modal="true">
@@ -340,21 +341,21 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
           onRename={handleRename}
           onDelete={setDeleteTarget}
           newButtonDisabled={pipelineRunning}
-          newButtonTooltip={pipelineRunning ? 'Mentor is still reviewing your last exercise. Check back in a few minutes.' : undefined}
+          newButtonTooltip={pipelineRunning ? PIPELINE_TOOLTIP : undefined}
+          reviewQueueCount={pendingShares.length}
+          onOpenReviewQueue={() => setReviewQueueOpen(true)}
         />
         {activeConvId === null ? (
           <div className="mentor-standalone-splash">
             <h2>Mentor Chat</h2>
             <p>Chat with your AI mentor to review your progress, ask questions, or get a custom practice exercise.</p>
-            {pendingShareCount > 0 && (
-              <button className="btn-secondary" onClick={handleStartSharedDiscussion}>
-                {pendingShareCount === 1
-                  ? 'Discuss shared exercise'
-                  : `Discuss ${pendingShareCount} shared exercises`}
+            {pendingShares.length > 0 && (
+              <button className="btn-secondary" onClick={() => setReviewQueueOpen(true)}>
+                Review queue ({pendingShares.length})
               </button>
             )}
             {pipelineRunning ? (
-              <Tooltip text="Mentor is still reviewing your last exercise. Check back in a few minutes.">
+              <Tooltip text={PIPELINE_TOOLTIP}>
                 <button className="btn-primary" disabled>
                   Start new conversation
                 </button>

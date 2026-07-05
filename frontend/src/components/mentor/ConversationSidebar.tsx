@@ -17,6 +17,9 @@ type Props = {
   onDelete?: (convId: string) => void;
   newButtonDisabled?: boolean;
   newButtonTooltip?: string;
+  /** Pending shares count; when > 0 a "Review queue (N)" button is shown. */
+  reviewQueueCount?: number;
+  onOpenReviewQueue?: () => void;
 };
 
 function relativeDate(iso: string | null): string {
@@ -28,7 +31,7 @@ function relativeDate(iso: string | null): string {
   return `${days} days ago`;
 }
 
-export function ConversationSidebar({ conversations, activeConvId, onSelect, onNew, onRename, onDelete, newButtonDisabled, newButtonTooltip }: Props) {
+export function ConversationSidebar({ conversations, activeConvId, onSelect, onNew, onRename, onDelete, newButtonDisabled, newButtonTooltip, reviewQueueCount = 0, onOpenReviewQueue }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
 
@@ -60,6 +63,14 @@ export function ConversationSidebar({ conversations, activeConvId, onSelect, onN
         ) : (
           <button className="btn-primary conv-sidebar__new-btn" onClick={onNew} disabled={newButtonDisabled}>
             New conversation
+          </button>
+        )}
+        {reviewQueueCount > 0 && onOpenReviewQueue && (
+          <button
+            className="btn-secondary conv-sidebar__queue-btn"
+            onClick={onOpenReviewQueue}
+          >
+            Review queue ({reviewQueueCount})
           </button>
         )}
       </div>

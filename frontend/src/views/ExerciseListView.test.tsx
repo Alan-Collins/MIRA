@@ -411,7 +411,10 @@ describe('ExerciseListView — Share with mentor', () => {
         conv_id: 'pair_1_driver-current',
       });
     });
-    expect(screen.getByText(/shared.*open mentor chat/i)).toBeInTheDocument();
+    expect(screen.getByText(/shared with your mentor/i)).toBeInTheDocument();
+    // The success notice links straight to the mentor chat.
+    await user.click(screen.getByRole('button', { name: /discuss with your mentor/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('mentor-standalone');
   });
 
   it('pair coding share omits conv_id when no stored conversation exists', async () => {
@@ -1103,6 +1106,6 @@ describe('ExerciseListView — broken code', () => {
       });
     });
     expect(mockPeekConvId).toHaveBeenCalledWith('broken_code', { id: 9, updated_at: '2026-01-02T00:00:00Z' });
-    expect(screen.getByText(/shared.*open mentor chat/i)).toBeInTheDocument();
+    expect(screen.getByText(/shared with your mentor/i)).toBeInTheDocument();
   });
 });

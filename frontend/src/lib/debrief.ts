@@ -1,4 +1,5 @@
 import { getToken } from './auth';
+import { fetchPendingShares, startReview } from './reviewQueue';
 
 export type DebriefMaterialPointer = {
   material_slug: string;
@@ -95,14 +96,19 @@ export async function clearReviewFlag(exerciseId: number): Promise<boolean> {
 }
 
 /**
- * Share the given topics with the mentor (each as a scoped share) and start a
- * single bundled mentor discussion. When `topics` is empty, the whole exercise
- * is shared once with no topic. Returns the new mentor conversation id.
+ * Share the given topics with the mentor (each as a scoped share). When `topics`
+ * is empty, the whole exercise is shared once with no topic.
+ *
+ * A single share opens its per-exercise review immediately and returns the new
+ * mentor conversation id. Multiple shares land the student in the review queue
+ * to pick from and return `null` (the caller should route them to the mentor
+ * chat). `share-with-mentor` returns no id, so the freshly-created share is
+ * resolved from the pending queue (newest match wins).
  */
 export async function shareAndStartDiscussion(
   exerciseId: number,
   topics: DebriefTopic[],
-): Promise<string> {
+): Promise<string | null> {
   const token = getToken();
   if (!token) throw new Error('not authenticated');
   const shares: Array<DebriefTopic | null> = topics.length > 0 ? topics : [null];
@@ -119,10 +125,12 @@ export async function shareAndStartDiscussion(
     });
     if (!resp.ok) throw new Error('share failed');
   }
-  const start = await fetch('/mentor/start-shared-discussion', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!start.ok) throw new Error('start failed');
-  return ((await start.json()) as { conv_id: string }).conv_id;
+  if (shares.length !== 1) return null;
+  const topicUid = shares[0] ? shares[0].topic_uid : null;
+  const { items } = await fetchPendingShares();
+  const match = [...items]
+    .reverse()
+    .find((s) => s.exercise_id === exerciseId && (s.topic_uid ?? null) === topicUid);
+  if (!match) return null;
+  return startReview(match.id);
 }

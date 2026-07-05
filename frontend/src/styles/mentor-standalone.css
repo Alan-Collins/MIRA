@@ -56,6 +56,86 @@
   font-size: 13px;
 }
 
+.conv-sidebar__queue-btn {
+  width: 100%;
+  font-size: 13px;
+  margin-top: 8px;
+}
+
+/* Review queue modal */
+.modal--review-queue {
+  max-width: 640px;
+  width: 100%;
+}
+
+.review-queue__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.review-queue__item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.review-queue__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.review-queue__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.review-queue__title {
+  font-weight: 600;
+}
+
+.review-queue__topic {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.review-queue__date {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.review-queue__actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.review-queue__preview {
+  margin-top: 10px;
+  padding: 10px;
+  border-top: 1px solid var(--border);
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.review-queue__markdown {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.review-queue__markdown pre {
+  overflow-x: auto;
+}
+
 .conv-sidebar__list {
   list-style: none;
   margin: 0;

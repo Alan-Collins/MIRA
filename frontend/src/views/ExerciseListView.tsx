@@ -61,7 +61,12 @@ type StudentListResponse = {
   archived: ListItem[];
 };
 
-type ShareNotice = { kind: 'info' | 'error'; text: string };
+type ShareNotice = {
+  kind: 'info' | 'error';
+  text: string;
+  // When set, renders an inline action (e.g. jump to the mentor chat to discuss).
+  action?: { label: string; onClick: () => void };
+};
 
 type Props = {
   kind: 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run';
@@ -253,7 +258,11 @@ export function ExerciseListView({ kind }: Props) {
         showShareNotice({ kind: 'error', text: 'Could not share with your mentor.' });
         return;
       }
-      showShareNotice({ kind: 'info', text: 'Shared — open mentor chat to discuss.' });
+      showShareNotice({
+        kind: 'info',
+        text: 'Shared with your mentor.',
+        action: { label: 'Discuss with your mentor →', onClick: () => navigate('mentor-standalone') },
+      });
     } catch {
       showShareNotice({ kind: 'error', text: 'Could not share with your mentor.' });
     }
@@ -528,7 +537,20 @@ export function ExerciseListView({ kind }: Props) {
       </header>
       <main className="exercise-list-view__main">
         {shareNotice && (
-          <p className={`alert alert--${shareNotice.kind}`}>{shareNotice.text}</p>
+          <p className={`alert alert--${shareNotice.kind}`}>
+            {shareNotice.text}
+            {shareNotice.action && (
+              <>
+                {' '}
+                <button
+                  className="alert__action-link"
+                  onClick={shareNotice.action.onClick}
+                >
+                  {shareNotice.action.label}
+                </button>
+              </>
+            )}
+          </p>
         )}
         {data === null && <p className="text-muted">Loading…</p>}
         {data !== null && activeItems.length === 0 && archivedItems.length === 0 && (

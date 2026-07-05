@@ -203,7 +203,7 @@ export function PersonaSelectView({ exercise }: Props) {
     try {
       const convId = await shareAndStartDiscussion(exercise.id, [topicData]);
       setDebriefTopic(null);
-      navigate('mentor-standalone', { convId });
+      navigate('mentor-standalone', convId ? { convId } : undefined);
     } catch {
       setDebriefTopic(null);
       showShareNotice({ kind: 'error', text: 'Could not share with your mentor.' });
