@@ -1,5 +1,35 @@
 # Progress
 
+## ✅ Module review — Session 07: frontend findings UI (2026-07-06)
+
+Ran `.scratch/module_review/prompts/07_frontend_findings_ui.md` — replaced the placeholder
+findings summary in `ModuleReviewPanel.tsx` with the full severity-grouped findings report
+(design §1 steps 4–6, §7, §8). All state stays inside the panel; no global stores.
+
+- **Findings list**: findings grouped high → medium → low (excluding `suppressed`). Each card
+  shows a severity badge, check-code chip, source chip (Deterministic / Aggregated / AI),
+  entity chips (label + strike-through "(deleted)" when `exists === false`), a clickable title
+  that expands the markdown-rendered explanation + proposed resolution (via `lib/markdown`
+  `renderMarkdown`), and a state badge for resolved/accepted/applied. Cards key by
+  `finding_uid` and the expansion `Set` is separate state, so it survives a polling refresh
+  that appends findings.
+- **Per-finding actions** (state + `fix_kind` driven): Apply (opens a confirm modal rendering
+  the concrete change per fix kind — `set_criterion_verb` verb diff, `update_exercise_targeting`
+  add/remove criterion labels, `set_entity_window` current→proposed window), Resolve, Accept
+  (won't fix), Reopen. Apply 200 swaps the finding to `applied` in place; 409
+  `precondition_failed` shows the reason in the modal and offers Resolve/Accept fallbacks.
+  Resolve/Accept/Reopen POST and swap in the returned finding; 409 (applied) surfaces inline.
+- **Suppressed row**: collapsed "N suppressed findings" toggle rendering the same cards (Reopen).
+- **Manage accepted findings** disclosure: lists `GET .../review-suppressions` (check chip,
+  title, date) with per-row delete via `ConfirmDeleteModal`; notes deleted suppressions
+  re-surface.
+- CSS: findings-report styles appended to `styles/module-review.css`, reusing existing
+  severity/badge tones (no new palette).
+- Tests: 14 new cases in `ModuleReviewPanel.test.tsx` (grouping/order, "(deleted)" chip,
+  markdown expansion, all three apply-modal fix kinds, apply success + 409 precondition path,
+  resolve/accept transitions, suppressed row expand/collapse, suppression list + delete,
+  expansion survives a poll append). Full suite green: 79 files / 1084 tests; lint + tsc clean.
+
 ## ✅ Module review — Session 06: frontend AI-review tab (2026-07-06)
 
 Ran `.scratch/module_review/prompts/06_frontend_panel.md` — the manager-facing frontend shell

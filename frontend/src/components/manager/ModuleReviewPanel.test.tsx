@@ -119,9 +119,27 @@ function routeFetch(handlers: {
   detail?: (id: number) => Promise<Response>;
   post?: () => Promise<Response>;
   del?: (id: number) => Promise<Response>;
+  action?: (findingId: number, action: string) => Promise<Response>;
+  suppressions?: () => Promise<Response>;
+  delSuppression?: (id: number) => Promise<Response>;
 }) {
   mockFetch.mockImplementation((url: string, init?: RequestInit) => {
     const method = (init?.method ?? 'GET').toUpperCase();
+    const actionMatch = url.match(/\/findings\/(\d+)\/(resolve|accept|reopen|apply)$/);
+    if (actionMatch && method === 'POST') {
+      return handlers.action
+        ? handlers.action(Number(actionMatch[1]), actionMatch[2])
+        : jsonResponse(finding(Number(actionMatch[1])));
+    }
+    const suppDeleteMatch = url.match(/\/review-suppressions\/(\d+)$/);
+    if (suppDeleteMatch && method === 'DELETE') {
+      return handlers.delSuppression
+        ? handlers.delSuppression(Number(suppDeleteMatch[1]))
+        : jsonResponse(null, 204);
+    }
+    if (url.endsWith('/review-suppressions') && method === 'GET') {
+      return handlers.suppressions ? handlers.suppressions() : jsonResponse([]);
+    }
     const reviewMatch = url.match(/\/module-reviews\/(\d+)$/);
     if (url.endsWith('/reviews') && method === 'POST') {
       return handlers.post ? handlers.post() : jsonResponse(review(99), 202);
@@ -277,10 +295,389 @@ describe('ModuleReviewPanel detail chips', () => {
     expect(screen.getByTestId('check-chip-date_window')).toHaveTextContent('—');
     // Unreported check defaults to pending.
     expect(screen.getByTestId('check-chip-orphan_criterion')).toHaveTextContent('…');
-    // Placeholder findings summary (session 07 replaces it).
-    const summary = screen.getByTestId('findings-summary');
-    expect(summary).toHaveTextContent('1 high');
-    expect(summary).toHaveTextContent('2 suppressed');
+    // The finding renders as a card under its severity group.
+    expect(screen.getByTestId('finding-card')).toHaveTextContent('t');
+    expect(screen.getByTestId('severity-group-high')).toBeInTheDocument();
+  });
+});
+
+describe('ModuleReviewPanel findings list', () => {
+  it('groups findings by severity high → medium → low, excluding suppressed', async () => {
+    routeFetch({
+      history: () => jsonResponse([review(1)]),
+      detail: () =>
+        jsonResponse(
+          detail(1, {
+            findings: [
+              finding(1, { severity: 'low', title: 'low one', state: 'open' }),
+              finding(2, { severity: 'high', title: 'high one', state: 'open' }),
+              finding(3, { severity: 'medium', title: 'med one', state: 'open' }),
+              finding(4, { severity: 'high', title: 'supp one', state: 'suppressed' }),
+            ],
+          }),
+        ),
+    });
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    await screen.findByTestId('findings-list');
+
+    const groups = screen.getAllByTestId(/^severity-group-/);
+    // Ordered high, medium, low; suppressed finding excluded from the high group count.
+    expect(groups.map((g) => g.getAttribute('data-testid'))).toEqual([
+      'severity-group-high',
+      'severity-group-medium',
+      'severity-group-low',
+    ]);
+    expect(screen.getByTestId('severity-group-high')).toHaveTextContent('(1)');
+    // The suppressed finding is not rendered as an active card.
+    expect(screen.queryByText('supp one')).not.toBeInTheDocument();
+  });
+
+  it('renders entity chips with a "(deleted)" marker when the entity is gone', async () => {
+    routeFetch({
+      history: () => jsonResponse([review(1)]),
+      detail: () =>
+        jsonResponse(
+          detail(1, {
+            findings: [
+              finding(1, {
+                entity_refs: [
+                  { type: 'criterion', uid: 'criterion_a', label: 'Live one', exists: true },
+                  { type: 'criterion', uid: 'criterion_b', label: 'Gone one', exists: false },
+                ],
+              }),
+            ],
+          }),
+        ),
+    });
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    await screen.findByTestId('finding-card');
+    expect(screen.getByText('Live one')).toBeInTheDocument();
+    expect(screen.getByText(/Gone one/)).toHaveTextContent('(deleted)');
+  });
+
+  it('renders the explanation markdown when a finding is expanded', async () => {
+    routeFetch({
+      history: () => jsonResponse([review(1)]),
+      detail: () =>
+        jsonResponse(
+          detail(1, {
+            findings: [
+              finding(1, {
+                title: 'expandme',
+                explanation: 'this is **bold** evidence',
+                proposed_resolution: 'do the _thing_',
+              }),
+            ],
+          }),
+        ),
+    });
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'expandme' }));
+    const body = await screen.findByTestId('finding-body-find_1');
+    expect(body.querySelector('strong')).toHaveTextContent('bold');
+    expect(body.querySelector('em')).toHaveTextContent('thing');
+  });
+});
+
+describe('ModuleReviewPanel apply modal', () => {
+  function withFix(over: Record<string, unknown>) {
+    return finding(1, { fix_kind: 'x', state: 'open', ...over });
+  }
+
+  it('set_criterion_verb shows the criterion label and verb change', async () => {
+    routeFetch({
+      history: () => jsonResponse([review(1)]),
+      detail: () =>
+        jsonResponse(
+          detail(1, {
+            findings: [
+              withFix({
+                fix_kind: 'set_criterion_verb',
+                fix_payload: {
+                  criterion_uid: 'criterion_a',
+                  verb: 'implement',
+                  expected_label: 'Write a class',
+                },
+              }),
+            ],
+          }),
+        ),
+    });
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+    const modal = await screen.findByRole('dialog', { name: /apply fix/i });
+    expect(within(modal).getByTestId('fix-change')).toHaveTextContent('Write a class');
+    expect(within(modal).getByTestId('fix-change')).toHaveTextContent('implement');
+  });
+
+  it('update_exercise_targeting shows exercise + criteria being added/removed', async () => {
+    routeFetch({
+      history: () => jsonResponse([review(1)]),
+      detail: () =>
+        jsonResponse(
+          detail(1, {
+            findings: [
+              withFix({
+                fix_kind: 'update_exercise_targeting',
+                entity_refs: [
+                  { type: 'exercise', uid: 'exercise_1', label: 'Build a stack', exists: true },
+                  { type: 'criterion', uid: 'criterion_a', label: 'Add crit', exists: true },
+                  { type: 'criterion', uid: 'criterion_b', label: 'Drop crit', exists: true },
+                ],
+                fix_payload: {
+                  exercise_uid: 'exercise_1',
+                  add_criterion_uids: ['criterion_a'],
+                  remove_criterion_uids: ['criterion_b'],
+                },
+              }),
+            ],
+          }),
+        ),
+    });
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+    const change = await screen.findByTestId('fix-change');
+    expect(change).toHaveTextContent('Build a stack');
+    expect(change).toHaveTextContent('Add crit');
+    expect(change).toHaveTextContent('Drop crit');
+  });
+
+  it('set_entity_window shows the current → proposed window', async () => {
+    routeFetch({
+      history: () => jsonResponse([review(1)]),
+      detail: () =>
+        jsonResponse(
+          detail(1, {
+            findings: [
+              withFix({
+                fix_kind: 'set_entity_window',
+                entity_refs: [
+                  { type: 'material', uid: 'material_1', label: 'Reading A', exists: true },
+                ],
+                fix_payload: {
+                  entity_type: 'material',
+                  entity_uid: 'material_1',
+                  expected_available_from: '2026-01-01',
+                  expected_available_until: '2026-12-31',
+                  proposed_available_from: '2026-07-01',
+                  proposed_available_until: '2026-07-31',
+                },
+              }),
+            ],
+          }),
+        ),
+    });
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+    const change = await screen.findByTestId('fix-change');
+    expect(change).toHaveTextContent('Reading A');
+    expect(change).toHaveTextContent('2026-07-01');
+    expect(change).toHaveTextContent('2026-07-31');
+  });
+
+  it('apply success swaps the finding to applied state', async () => {
+    const action = vi.fn((id: number) =>
+      jsonResponse({
+        finding: finding(id, {
+          fix_kind: 'set_criterion_verb',
+          state: 'applied',
+          applied_result: { criterion_uid: 'criterion_a', verb: 'implement' },
+        }),
+        result: { criterion_uid: 'criterion_a', verb: 'implement' },
+      }),
+    );
+    routeFetch({
+      history: () => jsonResponse([review(1)]),
+      detail: () =>
+        jsonResponse(
+          detail(1, {
+            findings: [
+              finding(1, {
+                fix_kind: 'set_criterion_verb',
+                fix_payload: { criterion_uid: 'criterion_a', verb: 'implement', expected_label: 'L' },
+                state: 'open',
+              }),
+            ],
+          }),
+        ),
+      action,
+    });
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+    await userEvent.click(await screen.findByRole('button', { name: /confirm apply/i }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: /apply fix/i })).not.toBeInTheDocument(),
+    );
+    expect(action).toHaveBeenCalledWith(1, 'apply');
+    expect(screen.getByTestId('finding-card')).toHaveTextContent('applied');
+    // Apply button is gone once applied.
+    expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
+  });
+
+  it('apply 409 precondition_failed shows the reason and Resolve/Accept fallbacks', async () => {
+    routeFetch({
+      history: () => jsonResponse([review(1)]),
+      detail: () =>
+        jsonResponse(
+          detail(1, {
+            findings: [
+              finding(1, {
+                fix_kind: 'set_criterion_verb',
+                fix_payload: { criterion_uid: 'criterion_a', verb: 'implement', expected_label: 'L' },
+                state: 'open',
+              }),
+            ],
+          }),
+        ),
+      action: () =>
+        jsonResponse(
+          { code: 'precondition_failed', reason: 'The criterion label changed.' },
+          409,
+        ),
+    });
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+    await userEvent.click(await screen.findByRole('button', { name: /confirm apply/i }));
+
+    const modal = await screen.findByRole('dialog', { name: /apply fix/i });
+    expect(modal).toHaveTextContent('The criterion label changed.');
+    expect(within(modal).getByRole('button', { name: /resolve instead/i })).toBeInTheDocument();
+    expect(within(modal).getByRole('button', { name: /accept instead/i })).toBeInTheDocument();
+  });
+});
+
+describe('ModuleReviewPanel finding transitions', () => {
+  it('resolve swaps in the returned resolved finding', async () => {
+    const action = vi.fn((id: number, act: string) =>
+      jsonResponse(finding(id, { state: act === 'resolve' ? 'resolved' : 'open' })),
+    );
+    routeFetch({
+      history: () => jsonResponse([review(1)]),
+      detail: () => jsonResponse(detail(1, { findings: [finding(1, { state: 'open' })] })),
+      action,
+    });
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Resolve' }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('finding-card')).toHaveTextContent('resolved'),
+    );
+    expect(action).toHaveBeenCalledWith(1, 'resolve');
+    // Reopen becomes available for a resolved finding.
+    expect(screen.getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
+  });
+
+  it('accept swaps in the accepted finding and surfaces a 409 on an applied finding', async () => {
+    let calls = 0;
+    routeFetch({
+      history: () => jsonResponse([review(1)]),
+      detail: () => jsonResponse(detail(1, { findings: [finding(1, { state: 'open' })] })),
+      action: (id, act) => {
+        calls += 1;
+        if (act === 'accept') return jsonResponse(finding(id, { state: 'accepted' }));
+        return jsonResponse({ detail: 'An applied finding cannot be changed.' }, 409);
+      },
+    });
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    await userEvent.click(await screen.findByRole('button', { name: /accept \(won/i }));
+    await waitFor(() =>
+      expect(screen.getByTestId('finding-card')).toHaveTextContent('accepted'),
+    );
+    expect(calls).toBe(1);
+  });
+});
+
+describe('ModuleReviewPanel suppressed row', () => {
+  it('collapses suppressed findings behind a toggle that reveals Reopen', async () => {
+    routeFetch({
+      history: () => jsonResponse([review(1)]),
+      detail: () =>
+        jsonResponse(
+          detail(1, {
+            findings: [
+              finding(1, { state: 'open', title: 'active one' }),
+              finding(2, { state: 'suppressed', title: 'hushed one' }),
+            ],
+          }),
+        ),
+    });
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    const toggle = await screen.findByTestId('suppressed-row-toggle');
+    expect(toggle).toHaveTextContent('1 suppressed');
+    // Collapsed by default.
+    expect(screen.queryByText('hushed one')).not.toBeInTheDocument();
+
+    await userEvent.click(toggle);
+    expect(screen.getByText('hushed one')).toBeInTheDocument();
+    const suppressedCard = screen.getByText('hushed one').closest('[data-testid="finding-card"]')!;
+    expect(within(suppressedCard as HTMLElement).getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
+  });
+});
+
+describe('ModuleReviewPanel suppression management', () => {
+  it('lists suppressions and deletes one after confirmation', async () => {
+    const delSuppression = vi.fn(() => jsonResponse(null, 204));
+    routeFetch({
+      history: () => jsonResponse([review(1)]),
+      detail: () => jsonResponse(detail(1)),
+      suppressions: () =>
+        jsonResponse([
+          {
+            id: 11,
+            module_id: MODULE.id,
+            fingerprint: 'fp1',
+            check_code: 'orphan_criterion',
+            title: 'An accepted finding',
+            source_finding_uid: 'find_x',
+            created_by_user_id: 1,
+            created_at: '2026-07-01T00:00:00Z',
+          },
+        ]),
+      delSuppression,
+    });
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    await screen.findByTestId('review-detail');
+    await userEvent.click(screen.getByRole('button', { name: /manage accepted findings/i }));
+
+    const manager = await screen.findByTestId('suppression-manager');
+    expect(manager).toHaveTextContent('An accepted finding');
+    await userEvent.click(within(manager).getByRole('button', { name: /delete/i }));
+    await userEvent.click(screen.getByRole('button', { name: /confirm delete/i }));
+
+    await waitFor(() => expect(delSuppression).toHaveBeenCalledWith(11));
+    await waitFor(() =>
+      expect(screen.queryByText('An accepted finding')).not.toBeInTheDocument(),
+    );
+  });
+});
+
+describe('ModuleReviewPanel expansion persistence', () => {
+  it('keeps a finding expanded across a polling refresh that appends findings', async () => {
+    vi.useFakeTimers();
+    let detailCalls = 0;
+    routeFetch({
+      history: () => jsonResponse([review(5, { status: 'running' })]),
+      detail: () => {
+        detailCalls += 1;
+        const findings = [finding(1, { title: 'first', explanation: 'boom body' })];
+        if (detailCalls >= 2) findings.push(finding(2, { title: 'second', severity: 'low' }));
+        return jsonResponse(detail(5, { status: 'running', findings }));
+      },
+    });
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    await settle();
+
+    // Expand the first finding.
+    await act(async () => {
+      screen.getByRole('button', { name: 'first' }).click();
+    });
+    expect(screen.getByTestId('finding-body-find_1')).toBeInTheDocument();
+
+    // Poll appends a second finding; the first must stay expanded.
+    await tick(2500);
+    expect(screen.getByText('second')).toBeInTheDocument();
+    expect(screen.getByTestId('finding-body-find_1')).toBeInTheDocument();
   });
 });
 

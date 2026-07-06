@@ -163,3 +163,268 @@
   font-size: 13px;
   color: var(--text-muted);
 }
+
+/* --- Findings report (session 07) ---------------------------------------- */
+
+.findings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.finding-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.finding-group__head {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 4px 0 0;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.finding-group__head--high {
+  color: var(--danger, #d44);
+}
+
+.finding-group__head--medium {
+  color: var(--warning, #d90);
+}
+
+.finding-group__head--low {
+  color: var(--text-muted);
+}
+
+.finding-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.finding-card__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Severity badges reuse the existing severity tones (no new palette). */
+.finding-sev-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+}
+
+.finding-sev-badge--high {
+  color: var(--danger, #d44);
+  border-color: var(--danger, #d44);
+}
+
+.finding-sev-badge--medium {
+  color: var(--warning, #d90);
+  border-color: var(--warning, #d90);
+}
+
+.finding-sev-badge--low {
+  color: var(--text-muted);
+  border-color: var(--border);
+}
+
+.finding-check-chip,
+.finding-source-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text-muted);
+}
+
+.finding-state-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  text-transform: capitalize;
+  margin-left: auto;
+}
+
+.finding-state-badge--resolved {
+  color: var(--success, #4a4);
+  border-color: var(--success, #4a4);
+}
+
+.finding-state-badge--accepted {
+  color: var(--text-muted);
+  border-color: var(--border-hi, var(--border));
+}
+
+.finding-state-badge--applied {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.finding-state-badge--suppressed {
+  color: var(--text-muted);
+  border-color: var(--border);
+}
+
+.finding-card__title {
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.finding-card__title:hover {
+  text-decoration: underline;
+}
+
+.finding-entities {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.finding-entity-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text-muted);
+}
+
+.finding-entity-chip--deleted {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
+.finding-body {
+  font-size: 13px;
+  color: var(--text);
+  border-left: 2px solid var(--border);
+  padding-left: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.finding-body__label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
+.finding-applied-note {
+  color: var(--success, #4a4);
+  font-weight: 600;
+  margin: 0;
+}
+
+.finding-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.suppressed-row {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.suppressed-row__toggle {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.suppressed-row__toggle:hover {
+  color: var(--text);
+}
+
+.suppressed-row__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.suppression-manager-wrap {
+  margin-top: 12px;
+}
+
+.suppression-manager {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--surface2);
+}
+
+.suppression-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.suppression-list__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.suppression-list__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.suppression-list__date {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
+.fix-change {
+  font-size: 13px;
+}
+
+.fix-change__diff code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface2);
+}
+
+.fix-change__add {
+  color: var(--success, #4a4);
+}
+
+.fix-change__remove {
+  color: var(--danger, #d44);
+}

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CardMenu } from '../CardMenu';
 import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
+import { renderMarkdown } from '../../lib/markdown';
 
 // The AI-review manager tab body (design §10). Self-contained REST client: loads a
 // module's review history, triggers a new review (background pipeline), polls the
-// selected review while it runs, and renders a minimal per-check / findings summary.
-// The full findings list + per-finding actions are session 07 — this panel only shows
-// the placeholder counts.
+// selected review while it runs, and renders the full severity-grouped findings report
+// with per-finding Apply / Resolve / Accept / Reopen actions, a collapsed suppressed
+// row, and the per-module suppression manager (design §1 steps 4–6, §7, §8).
 
 type CourseModule = {
   id: number;
@@ -56,13 +57,30 @@ type Finding = {
   title: string;
   explanation: string;
   entity_refs: EntityRef[];
+  proposed_resolution: string | null;
+  fix_kind: string | null;
+  fix_payload: Record<string, unknown> | null;
   state: string;
+  applied_result: Record<string, unknown> | null;
+};
+
+type Suppression = {
+  id: number;
+  module_id: number;
+  fingerprint: string;
+  check_code: string;
+  title: string;
+  source_finding_uid: string | null;
+  created_by_user_id: number | null;
+  created_at: string;
 };
 
 type ReviewDetail = Omit<ReviewSummary, 'counts'> & {
   findings: Finding[];
   suppressed_count: number;
 };
+
+type FindingAction = 'resolve' | 'accept' | 'reopen';
 
 type Props = {
   runSlug: string;
@@ -82,11 +100,28 @@ const CHECK_CODES: Array<{ code: string; label: string }> = [
   { code: 'exercise_evidence', label: 'Exercise evidence' },
 ];
 
+const CHECK_LABEL: Record<string, string> = Object.fromEntries(
+  CHECK_CODES.map((c) => [c.code, c.label]),
+);
+
 const CHECK_SYMBOL: Record<string, string> = {
   pending: '…',
   succeeded: '✓',
   failed: '✗',
   skipped: '—',
+};
+
+const SOURCE_LABEL: Record<string, string> = {
+  deterministic: 'Deterministic',
+  aggregated: 'Aggregated',
+  ai: 'AI',
+};
+
+const SEVERITY_ORDER = ['high', 'medium', 'low'] as const;
+const SEVERITY_LABEL: Record<string, string> = {
+  high: 'High severity',
+  medium: 'Medium severity',
+  low: 'Low severity',
 };
 
 const POLL_MS = 2500;
@@ -119,6 +154,17 @@ function formatTimestamp(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
+// Typed reads off the (untyped) fix payload snapshot.
+function pstr(p: Record<string, unknown>, key: string): string | undefined {
+  const v = p[key];
+  return typeof v === 'string' ? v : undefined;
+}
+
+function plist(p: Record<string, unknown>, key: string): string[] {
+  const v = p[key];
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
+
 export function ModuleReviewPanel({ runSlug, module, headers }: Props) {
   const [reviews, setReviews] = useState<ReviewSummary[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -128,10 +174,25 @@ export function ModuleReviewPanel({ runSlug, module, headers }: Props) {
   const [deleteTarget, setDeleteTarget] = useState<ReviewSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Findings UI state — expansion set survives polling refreshes because it is keyed by
+  // stable finding_uid (a poll replaces detail.findings but not this set).
+  const [expandedFindings, setExpandedFindings] = useState<Set<string>>(new Set());
+  const [suppressedExpanded, setSuppressedExpanded] = useState(false);
+  const [applyModal, setApplyModal] = useState<Finding | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [suppressions, setSuppressions] = useState<Suppression[]>([]);
+  const [suppressionDeleteTarget, setSuppressionDeleteTarget] = useState<Suppression | null>(
+    null,
+  );
+
   const mountedRef = useRef(true);
   const fetchingRef = useRef(false);
   // Latest selected id, read inside fetchDetail without widening its deps.
   const selectedIdRef = useRef<number | null>(null);
+  // Latest detail, read inside swapFinding without widening its deps.
+  const detailRef = useRef<ReviewDetail | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -139,6 +200,10 @@ export function ModuleReviewPanel({ runSlug, module, headers }: Props) {
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    detailRef.current = detail;
+  }, [detail]);
 
   // Load history on mount and whenever the module (or run) changes. Resets the selection
   // first so a stale poll can't outlive the module switch; auto-selects the most recent
@@ -150,6 +215,8 @@ export function ModuleReviewPanel({ runSlug, module, headers }: Props) {
       setSelectedId(null);
       setDetail(null);
       setError(null);
+      setManageOpen(false);
+      setSuppressions([]);
       try {
         const resp = await fetch(
           `/courses/${runSlug}/modules/${module.id}/reviews`,
@@ -284,10 +351,347 @@ export function ModuleReviewPanel({ runSlug, module, headers }: Props) {
     }
   }
 
+  function toggleFinding(uid: string) {
+    setExpandedFindings((prev) => {
+      const next = new Set(prev);
+      if (next.has(uid)) next.delete(uid);
+      else next.add(uid);
+      return next;
+    });
+  }
+
+  // Replace one finding in the selected review's detail (and keep the history card counts
+  // in sync) after a state transition or apply. detailRef avoids a stale closure between
+  // sequential clicks.
+  function swapFinding(updated: Finding) {
+    const base = detailRef.current;
+    if (!base) return;
+    const findings = base.findings.map((f) =>
+      f.finding_uid === updated.finding_uid ? updated : f,
+    );
+    const suppressed_count = findings.filter((f) => f.state === 'suppressed').length;
+    detailRef.current = { ...base, findings, suppressed_count };
+    setDetail((prev) =>
+      prev && prev.id === base.id ? { ...prev, findings, suppressed_count } : prev,
+    );
+    setReviews((prev) =>
+      prev.map((r) => (r.id === base.id ? { ...r, counts: countsFromFindings(findings) } : r)),
+    );
+  }
+
+  async function transitionFinding(finding: Finding, action: FindingAction) {
+    if (selectedId == null) return;
+    setError(null);
+    try {
+      const resp = await fetch(
+        `/courses/${runSlug}/module-reviews/${selectedId}/findings/${finding.id}/${action}`,
+        { method: 'POST', headers: headers() },
+      );
+      if (resp.status === 409) {
+        const body = (await resp.json().catch(() => ({}))) as { detail?: string };
+        setError(body.detail ?? 'This finding can no longer be changed.');
+        return;
+      }
+      if (!resp.ok) {
+        setError(`Action failed (${resp.status}).`);
+        return;
+      }
+      const updated = (await resp.json()) as Finding;
+      if (!mountedRef.current) return;
+      swapFinding(updated);
+    } catch (e) {
+      setError(`Action failed: ${(e as Error).message}`);
+    }
+  }
+
+  async function confirmApply(finding: Finding) {
+    if (selectedId == null) return;
+    setApplyBusy(true);
+    setApplyError(null);
+    try {
+      const resp = await fetch(
+        `/courses/${runSlug}/module-reviews/${selectedId}/findings/${finding.id}/apply`,
+        { method: 'POST', headers: headers() },
+      );
+      if (resp.status === 409) {
+        const body = (await resp.json().catch(() => ({}))) as {
+          code?: string;
+          reason?: string;
+        };
+        if (body.code === 'precondition_failed') {
+          setApplyError(
+            body.reason ?? 'The module changed since the review ran; re-run the review.',
+          );
+        } else {
+          setApplyError('This finding has already been applied.');
+        }
+        return;
+      }
+      if (resp.status === 400) {
+        setApplyError('This finding has no machine-applicable fix.');
+        return;
+      }
+      if (!resp.ok) {
+        setApplyError(`Apply failed (${resp.status}).`);
+        return;
+      }
+      const body = (await resp.json()) as { finding: Finding };
+      if (!mountedRef.current) return;
+      swapFinding(body.finding);
+      setApplyModal(null);
+      setApplyError(null);
+    } catch (e) {
+      setApplyError(`Apply failed: ${(e as Error).message}`);
+    } finally {
+      setApplyBusy(false);
+    }
+  }
+
+  async function applyFallback(finding: Finding, action: FindingAction) {
+    await transitionFinding(finding, action);
+    if (!mountedRef.current) return;
+    setApplyModal(null);
+    setApplyError(null);
+  }
+
+  const loadSuppressions = useCallback(async () => {
+    try {
+      const resp = await fetch(
+        `/courses/${runSlug}/modules/${module.id}/review-suppressions`,
+        { headers: headers() },
+      );
+      if (!resp.ok) return;
+      const data = (await resp.json()) as Suppression[];
+      if (mountedRef.current) setSuppressions(data);
+    } catch {
+      /* non-critical: leave the list empty */
+    }
+  }, [runSlug, module.id, headers]);
+
+  function toggleManage() {
+    setManageOpen((prev) => {
+      const next = !prev;
+      if (next) void loadSuppressions();
+      return next;
+    });
+  }
+
+  async function confirmDeleteSuppression(target: Suppression) {
+    setSuppressionDeleteTarget(null);
+    try {
+      const resp = await fetch(
+        `/courses/${runSlug}/modules/${module.id}/review-suppressions/${target.id}`,
+        { method: 'DELETE', headers: headers() },
+      );
+      if (!resp.ok && resp.status !== 204) {
+        setError(`Failed to delete suppression (${resp.status}).`);
+        return;
+      }
+      if (mountedRef.current) {
+        setSuppressions((prev) => prev.filter((s) => s.id !== target.id));
+      }
+    } catch (e) {
+      setError(`Failed to delete suppression: ${(e as Error).message}`);
+    }
+  }
+
   const detailForSelected = detail && detail.id === selectedId ? detail : null;
-  const detailCounts = detailForSelected
-    ? countsFromFindings(detailForSelected.findings)
-    : null;
+  const activeFindings =
+    detailForSelected?.findings.filter((f) => f.state !== 'suppressed') ?? [];
+  const suppressedFindings =
+    detailForSelected?.findings.filter((f) => f.state === 'suppressed') ?? [];
+
+  function stateBadge(state: string) {
+    if (state === 'open') return null;
+    return (
+      <span className={`finding-state-badge finding-state-badge--${state}`}>{state}</span>
+    );
+  }
+
+  function renderFixChange(f: Finding) {
+    const p = f.fix_payload ?? {};
+    const labelFor = (uid: string | undefined) =>
+      (uid && f.entity_refs.find((r) => r.uid === uid)?.label) || uid || '(unknown)';
+
+    if (f.fix_kind === 'set_criterion_verb') {
+      const label = pstr(p, 'expected_label') ?? labelFor(pstr(p, 'criterion_uid'));
+      return (
+        <div className="fix-change" data-testid="fix-change">
+          <p>
+            Set the verb for criterion <strong>{label}</strong>:
+          </p>
+          <p className="fix-change__diff">
+            <code>literal</code> → <code>{pstr(p, 'verb')}</code>
+          </p>
+        </div>
+      );
+    }
+    if (f.fix_kind === 'update_exercise_targeting') {
+      const adds = plist(p, 'add_criterion_uids');
+      const removes = plist(p, 'remove_criterion_uids');
+      return (
+        <div className="fix-change" data-testid="fix-change">
+          <p>
+            Update criterion targeting for exercise{' '}
+            <strong>{labelFor(pstr(p, 'exercise_uid'))}</strong>:
+          </p>
+          {adds.length > 0 && (
+            <p className="fix-change__add">Add: {adds.map(labelFor).join(', ')}</p>
+          )}
+          {removes.length > 0 && (
+            <p className="fix-change__remove">Remove: {removes.map(labelFor).join(', ')}</p>
+          )}
+        </div>
+      );
+    }
+    if (f.fix_kind === 'set_entity_window') {
+      const dash = (v: string | undefined) => v || '—';
+      return (
+        <div className="fix-change" data-testid="fix-change">
+          <p>
+            Set the availability window for {pstr(p, 'entity_type')}{' '}
+            <strong>{labelFor(pstr(p, 'entity_uid'))}</strong>:
+          </p>
+          <p className="fix-change__diff">
+            <span>
+              {dash(pstr(p, 'expected_available_from'))} →{' '}
+              {dash(pstr(p, 'expected_available_until'))}
+            </span>
+            {' becomes '}
+            <span>
+              {dash(pstr(p, 'proposed_available_from'))} →{' '}
+              {dash(pstr(p, 'proposed_available_until'))}
+            </span>
+          </p>
+        </div>
+      );
+    }
+    return (
+      <p className="fix-change" data-testid="fix-change">
+        This finding has a machine-applicable fix.
+      </p>
+    );
+  }
+
+  function renderFinding(f: Finding) {
+    const expanded = expandedFindings.has(f.finding_uid);
+    const canApply = Boolean(f.fix_kind) && f.state !== 'applied';
+    const canResolve = f.state === 'open' || f.state === 'suppressed';
+    const canAccept =
+      f.state === 'open' || f.state === 'resolved' || f.state === 'suppressed';
+    const canReopen =
+      f.state === 'resolved' || f.state === 'accepted' || f.state === 'suppressed';
+    return (
+      <div
+        key={f.finding_uid}
+        data-testid="finding-card"
+        data-finding-uid={f.finding_uid}
+        className="finding-card"
+      >
+        <div className="finding-card__meta">
+          <span className={`finding-sev-badge finding-sev-badge--${f.severity}`}>
+            {f.severity}
+          </span>
+          <span className="finding-check-chip">{CHECK_LABEL[f.check_code] ?? f.check_code}</span>
+          <span className="finding-source-chip">{SOURCE_LABEL[f.source] ?? f.source}</span>
+          {stateBadge(f.state)}
+        </div>
+
+        <button
+          type="button"
+          className="finding-card__title"
+          aria-expanded={expanded}
+          onClick={() => toggleFinding(f.finding_uid)}
+        >
+          {f.title}
+        </button>
+
+        {f.entity_refs.length > 0 && (
+          <div className="finding-entities">
+            {f.entity_refs.map((r, i) => (
+              <span
+                key={`${r.uid}:${i}`}
+                className={
+                  r.exists
+                    ? 'finding-entity-chip'
+                    : 'finding-entity-chip finding-entity-chip--deleted'
+                }
+              >
+                {r.label}
+                {!r.exists && ' (deleted)'}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {expanded && (
+          <div className="finding-body" data-testid={`finding-body-${f.finding_uid}`}>
+            <div
+              className="finding-explanation"
+              dangerouslySetInnerHTML={{ __html: renderMarkdown(f.explanation) }}
+            />
+            {f.proposed_resolution && (
+              <>
+                <span className="finding-body__label">Proposed resolution</span>
+                <div
+                  className="finding-resolution"
+                  dangerouslySetInnerHTML={{
+                    __html: renderMarkdown(f.proposed_resolution),
+                  }}
+                />
+              </>
+            )}
+            {f.state === 'applied' && f.applied_result && (
+              <p className="finding-applied-note">✓ Fix applied.</p>
+            )}
+          </div>
+        )}
+
+        <div className="finding-actions">
+          {canApply && (
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => {
+                setApplyError(null);
+                setApplyModal(f);
+              }}
+            >
+              Apply
+            </button>
+          )}
+          {canResolve && (
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => void transitionFinding(f, 'resolve')}
+            >
+              Resolve
+            </button>
+          )}
+          {canAccept && (
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              title="Suppresses this finding in future reviews of this module"
+              onClick={() => void transitionFinding(f, 'accept')}
+            >
+              Accept (won&apos;t fix)
+            </button>
+          )}
+          {canReopen && (
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => void transitionFinding(f, 'reopen')}
+            >
+              Reopen
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <section className="course-panel module-review-panel" data-testid="module-review-panel">
@@ -398,16 +802,151 @@ export function ModuleReviewPanel({ runSlug, module, headers }: Props) {
                 })}
               </div>
 
-              {/* Placeholder findings summary — session 07 replaces this with the real
-                  grouped findings list + per-finding actions. */}
-              <p className="module-review-findings-summary" data-testid="findings-summary">
-                {detailCounts?.high ?? 0} high · {detailCounts?.medium ?? 0} medium ·{' '}
-                {detailCounts?.low ?? 0} low · {detailForSelected.suppressed_count} suppressed
-              </p>
+              <div className="findings-list" data-testid="findings-list">
+                {activeFindings.length === 0 && (
+                  <p className="empty-state">No open findings.</p>
+                )}
+                {SEVERITY_ORDER.map((sev) => {
+                  const items = activeFindings.filter((f) => f.severity === sev);
+                  if (items.length === 0) return null;
+                  return (
+                    <div key={sev} className="finding-group">
+                      <h4
+                        data-testid={`severity-group-${sev}`}
+                        className={`finding-group__head finding-group__head--${sev}`}
+                      >
+                        {SEVERITY_LABEL[sev]} ({items.length})
+                      </h4>
+                      {items.map(renderFinding)}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {suppressedFindings.length > 0 && (
+                <div className="suppressed-row">
+                  <button
+                    type="button"
+                    data-testid="suppressed-row-toggle"
+                    className="suppressed-row__toggle"
+                    aria-expanded={suppressedExpanded}
+                    onClick={() => setSuppressedExpanded((v) => !v)}
+                  >
+                    {suppressedExpanded ? '▾' : '▸'} {suppressedFindings.length} suppressed
+                    finding{suppressedFindings.length === 1 ? '' : 's'}
+                  </button>
+                  {suppressedExpanded && (
+                    <div className="suppressed-row__body">
+                      {suppressedFindings.map(renderFinding)}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="suppression-manager-wrap">
+                <button
+                  type="button"
+                  className="btn-link"
+                  aria-expanded={manageOpen}
+                  onClick={toggleManage}
+                >
+                  Manage accepted findings
+                </button>
+                {manageOpen && (
+                  <div className="suppression-manager" data-testid="suppression-manager">
+                    <p className="course-help">
+                      Accepted findings are suppressed in future reviews of this module.
+                      Deleting a suppression here lets the finding re-surface.
+                    </p>
+                    {suppressions.length === 0 ? (
+                      <p className="empty-state">No accepted findings.</p>
+                    ) : (
+                      <ul className="suppression-list">
+                        {suppressions.map((s) => (
+                          <li key={s.id} className="suppression-list__item">
+                            <span className="finding-check-chip">
+                              {CHECK_LABEL[s.check_code] ?? s.check_code}
+                            </span>
+                            <span className="suppression-list__title">{s.title}</span>
+                            <span className="suppression-list__date">
+                              {formatTimestamp(s.created_at)}
+                            </span>
+                            <button
+                              type="button"
+                              className="btn-danger btn-sm"
+                              onClick={() => setSuppressionDeleteTarget(s)}
+                            >
+                              Delete
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
       </div>
+
+      {applyModal && (
+        <div className="modal-overlay">
+          <div className="modal" role="dialog" aria-modal="true" aria-label="Apply fix">
+            <h2>Apply fix</h2>
+            {renderFixChange(applyModal)}
+            {applyError && <p className="error-message">{applyError}</p>}
+            <div className="modal-actions">
+              {applyError ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => void applyFallback(applyModal, 'resolve')}
+                  >
+                    Resolve instead
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => void applyFallback(applyModal, 'accept')}
+                  >
+                    Accept instead
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => {
+                      setApplyModal(null);
+                      setApplyError(null);
+                    }}
+                  >
+                    Close
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setApplyModal(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={applyBusy}
+                    onClick={() => void confirmApply(applyModal)}
+                  >
+                    Confirm apply
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {alreadyRunning && (
         <div className="modal-overlay">
@@ -441,6 +980,15 @@ export function ModuleReviewPanel({ runSlug, module, headers }: Props) {
           itemLabel={`the review from ${formatTimestamp(deleteTarget.started_at)}`}
           onConfirm={() => void confirmDelete(deleteTarget)}
           onBack={() => setDeleteTarget(null)}
+        />
+      )}
+
+      {suppressionDeleteTarget && (
+        <ConfirmDeleteModal
+          title="Delete suppression"
+          itemLabel={`the accepted finding “${suppressionDeleteTarget.title}”`}
+          onConfirm={() => void confirmDeleteSuppression(suppressionDeleteTarget)}
+          onBack={() => setSuppressionDeleteTarget(null)}
         />
       )}
     </section>
