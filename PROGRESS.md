@@ -1,5 +1,40 @@
 # Progress
 
+## ✅ Module review — Session 04: manager-facing REST routes (2026-07-06)
+
+Ran `.scratch/module_review/prompts/04_rest_routes.md` — the manager REST surface for module
+reviews (design §8), added as a delimited "Module reviews" section in `course/routes.py`. All
+endpoints `Depends(require_role("manager"))`. TDD throughout; full backend suite green.
+
+- **Routes** (`course/routes.py`):
+  - `POST /courses/{run_slug}/modules/{module_id}/reviews` → 202 summary (delegates to
+    `ModuleReviewService.start_review`); `ModuleReviewAlreadyRunning` → 409
+    `{"already_running": true, "message": ...}` (top-level body via `JSONResponse`); 404 unknown
+    run/module.
+  - `GET .../modules/{module_id}/reviews` → most-recent-first summaries, each with flattened
+    `counts` `{high,medium,low,open,applied,resolved,accepted,suppressed}` (all keys present).
+  - `GET /courses/{run_slug}/module-reviews/{review_id}` → review (parsed `check_status`) + full
+    findings, each entity ref annotated `exists: bool` (resolved against live run
+    objectives/criteria/materials/exercises/modules) + `suppressed_count`; 404 on run mismatch.
+  - `DELETE .../module-reviews/{review_id}` → 204; 409 when `running`.
+  - `POST .../findings/{finding_id}/resolve|accept|reopen` → updated finding; accept upserts a
+    suppression (`create_suppression` by fingerprint), reopen from accepted/suppressed deletes the
+    matching suppression; 409 on `applied`; 404 when the finding isn't in the review.
+  - `GET .../modules/{module_id}/review-suppressions` + `DELETE .../review-suppressions/{id}`
+    (204; 404 unknown).
+  - Response shaping via `_dump_review` / `_dump_finding` / `_review_summary` / `_flatten_counts`.
+- **Wiring**: `app.state.module_review_repo = module_review_repo` in `server.py` so the DB-backed
+  routes reach the repo (the trigger route uses `app.state.module_review_service`).
+- **Name-collision fix**: the new by-id module resolver is `_module_by_id_or_404` — the file
+  already had a slug-based `_module_or_404` (indexing routes); the appended duplicate was
+  shadowing it and 404ing indexing. Renamed.
+- Tests: 13 new in `test_course_routes.py` — trigger 202/404/409; history ordering + counts;
+  detail findings/`exists`/`suppressed_count`/run-mismatch 404; delete→detail 404; delete-running
+  409; resolve/accept/reopen incl. suppression created on accept & removed on reopen; transition
+  on `applied` → 409; finding-not-in-review 404; suppression list/delete/404; all endpoints reject
+  non-manager (403). DB-backed via direct sqlite inserts; trigger via a fake service swapped onto
+  `app.state.module_review_service` (established pattern).
+
 ## ✅ Module review — Session 03: exercise-evidence AI check (2026-07-05)
 
 Ran `.scratch/module_review/prompts/03_ai_checks_prompts.md` — the review's single AI check,

@@ -248,6 +248,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.objective_extraction_service = objective_extraction_service
     app.state.material_indexing_service = material_indexing_service
     app.state.module_review_service = module_review_service
+    app.state.module_review_repo = module_review_repo
     app.state.assignment_digest_service = assignment_digest_service
     app.state.learning_state_service = learning_state_service
     app.state.summarizer = summarizer

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import sqlite3
 from datetime import datetime, timezone
+from uuid import uuid4
 import zipfile
 
 from fastapi.testclient import TestClient
 
 from mira.course.material_indexing_service import MaterialIndexingAlreadyRunning
+from mira.course.module_review_service import ModuleReviewAlreadyRunning
 from mira.course.objective_extraction_service import ObjectiveExtractionAlreadyRunning
 
 
@@ -208,8 +211,6 @@ def _insert_targeting_exercise(
     status: str = "available",
     criteria_uids_by_slug: dict[str, list[str]] | None = None,
 ) -> None:
-    import json
-
     con = sqlite3.connect(client._mira_db_path)  # type: ignore[attr-defined]
     try:
         now = _now_iso()
@@ -2217,3 +2218,385 @@ def test_objective_seeds_unknown_module_is_404(client: TestClient) -> None:
         headers=headers,
     )
     assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Module reviews
+# ---------------------------------------------------------------------------
+
+
+def _insert_review(
+    client: TestClient,
+    *,
+    course_run_id: int,
+    module_id: int,
+    review_uid: str,
+    status: str = "complete",
+    started_at: str | None = None,
+    check_status: str = "{}",
+) -> int:
+    con = sqlite3.connect(client._mira_db_path)  # type: ignore[attr-defined]
+    try:
+        now = _now_iso()
+        started = started_at or now
+        cur = con.execute(
+            "INSERT INTO module_reviews"
+            " (review_uid, course_run_id, module_id, status, check_status_json, model,"
+            "  started_at, finished_at, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (review_uid, course_run_id, module_id, status, check_status, "claude-test",
+             started, now, now),
+        )
+        con.commit()
+        return cur.lastrowid
+    finally:
+        con.close()
+
+
+def _insert_finding(
+    client: TestClient,
+    *,
+    review_id: int,
+    check_code: str = "orphan_criterion",
+    source: str = "deterministic",
+    severity: str = "high",
+    title: str = "Finding",
+    explanation: str = "Why it matters",
+    entity_refs: str = "[]",
+    fingerprint: str = "fp-1",
+    state: str = "open",
+    fix_kind: str | None = None,
+    fix_payload: str | None = None,
+) -> int:
+    con = sqlite3.connect(client._mira_db_path)  # type: ignore[attr-defined]
+    try:
+        now = _now_iso()
+        cur = con.execute(
+            "INSERT INTO module_review_findings"
+            " (finding_uid, review_id, check_code, source, severity, title, explanation,"
+            "  entity_refs_json, proposed_resolution, fix_kind, fix_payload_json,"
+            "  fingerprint, state, applied_result_json, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                f"find_{uuid4().hex}", review_id, check_code, source, severity, title,
+                explanation, entity_refs, None, fix_kind, fix_payload, fingerprint,
+                state, None, now, now,
+            ),
+        )
+        con.commit()
+        return cur.lastrowid
+    finally:
+        con.close()
+
+
+def _insert_suppression(
+    client: TestClient,
+    *,
+    module_id: int,
+    fingerprint: str = "fp-s",
+    check_code: str = "orphan_criterion",
+    title: str = "Accepted finding",
+) -> int:
+    con = sqlite3.connect(client._mira_db_path)  # type: ignore[attr-defined]
+    try:
+        cur = con.execute(
+            "INSERT INTO module_review_suppressions"
+            " (module_id, fingerprint, check_code, title, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (module_id, fingerprint, check_code, title, _now_iso()),
+        )
+        con.commit()
+        return cur.lastrowid
+    finally:
+        con.close()
+
+
+def _install_fake_review_service(client: TestClient, course: dict) -> None:
+    class FakeReviewService:
+        async def start_review(self, *, course_run_slug, module_id, triggered_by_user_id=None):
+            repo = client.app.state.course_repo
+            run = await repo.get_run_by_slug(course_run_slug)
+            return await client.app.state.module_review_repo.create_review(
+                course_run_id=run.id,
+                module_id=module_id,
+                model="claude-test",
+                triggered_by_user_id=triggered_by_user_id,
+            )
+
+    client.app.state.module_review_service = FakeReviewService()
+
+
+def test_module_review_trigger_returns_202_and_summary(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="rev-mod", title="Review Module")
+    _install_fake_review_service(client, course)
+
+    resp = client.post(
+        f"/courses/{course['slug']}/modules/{module['id']}/reviews", headers=headers
+    )
+
+    assert resp.status_code == 202
+    data = resp.json()
+    assert data["status"] == "running"
+    assert data["module_id"] == module["id"]
+    assert data["counts"] == {
+        "high": 0, "medium": 0, "low": 0,
+        "open": 0, "applied": 0, "resolved": 0, "accepted": 0, "suppressed": 0,
+    }
+
+
+def test_module_review_trigger_404_unknown_module(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    _install_fake_review_service(client, course)
+
+    resp = client.post(
+        f"/courses/{course['slug']}/modules/999999/reviews", headers=headers
+    )
+    assert resp.status_code == 404
+
+
+def test_module_review_trigger_409_when_already_running(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="rev-busy", title="Busy")
+
+    class FakeReviewService:
+        async def start_review(self, *, course_run_slug, module_id, triggered_by_user_id=None):
+            raise ModuleReviewAlreadyRunning("A review is already running for this module.")
+
+    client.app.state.module_review_service = FakeReviewService()
+
+    resp = client.post(
+        f"/courses/{course['slug']}/modules/{module['id']}/reviews", headers=headers
+    )
+    assert resp.status_code == 409
+    body = resp.json()
+    assert body["already_running"] is True
+    assert body["message"] == "A review is already running for this module."
+
+
+def test_module_review_history_orders_recent_first_with_counts(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="hist-mod", title="Hist")
+
+    _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"],
+        review_uid="rev-old", started_at="2026-01-01T00:00:00+00:00",
+    )
+    new_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"],
+        review_uid="rev-new", started_at="2026-02-01T00:00:00+00:00",
+    )
+    _insert_finding(client, review_id=new_id, severity="high", state="open", fingerprint="f1")
+    _insert_finding(client, review_id=new_id, severity="low", state="resolved", fingerprint="f2")
+
+    resp = client.get(
+        f"/courses/{course['slug']}/modules/{module['id']}/reviews", headers=headers
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert [r["review_uid"] for r in data] == ["rev-new", "rev-old"]
+    counts = data[0]["counts"]
+    assert counts["high"] == 1
+    assert counts["low"] == 1
+    assert counts["medium"] == 0
+    assert counts["open"] == 1
+    assert counts["resolved"] == 1
+    assert counts["accepted"] == 0
+
+
+def test_module_review_detail_annotates_exists_and_suppressed_count(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="det-mod", title="Detail")
+    obj = _create_objective(client, headers, course, module_id=module["id"], slug="live-obj")
+
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"],
+        review_uid="rev-det", check_status='{"orphan_criterion": {"status": "succeeded"}}',
+    )
+    refs = json.dumps([
+        {"type": "objective", "uid": obj["objective_uid"], "label": "Live"},
+        {"type": "objective", "uid": "objective_deleted", "label": "Gone"},
+    ])
+    _insert_finding(client, review_id=review_id, entity_refs=refs, state="open", fingerprint="fp-a")
+    _insert_finding(client, review_id=review_id, state="suppressed", fingerprint="fp-b")
+
+    resp = client.get(
+        f"/courses/{course['slug']}/module-reviews/{review_id}", headers=headers
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["suppressed_count"] == 1
+    assert data["check_status"] == {"orphan_criterion": {"status": "succeeded"}}
+    finding = next(f for f in data["findings"] if f["fingerprint"] == "fp-a")
+    exists_by_uid = {r["uid"]: r["exists"] for r in finding["entity_refs"]}
+    assert exists_by_uid[obj["objective_uid"]] is True
+    assert exists_by_uid["objective_deleted"] is False
+
+
+def test_module_review_detail_404_on_run_mismatch(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course_a = _create_course_with_slug(client, headers, slug="course-a", title="A")
+    course_b = _create_course_with_slug(client, headers, slug="course-b", title="B")
+    module = _create_module(client, headers, course_a, slug="a-mod", title="A mod")
+    review_id = _insert_review(
+        client, course_run_id=course_a["id"], module_id=module["id"], review_uid="rev-a",
+    )
+
+    resp = client.get(
+        f"/courses/{course_b['slug']}/module-reviews/{review_id}", headers=headers
+    )
+    assert resp.status_code == 404
+
+
+def test_module_review_delete_then_detail_404(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="del-mod", title="Del")
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"],
+        review_uid="rev-del", status="complete",
+    )
+    _insert_finding(client, review_id=review_id, fingerprint="fp-del")
+
+    deleted = client.delete(
+        f"/courses/{course['slug']}/module-reviews/{review_id}", headers=headers
+    )
+    assert deleted.status_code == 204
+    detail = client.get(
+        f"/courses/{course['slug']}/module-reviews/{review_id}", headers=headers
+    )
+    assert detail.status_code == 404
+
+
+def test_module_review_delete_running_conflicts(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="run-mod", title="Running")
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"],
+        review_uid="rev-run", status="running",
+    )
+
+    resp = client.delete(
+        f"/courses/{course['slug']}/module-reviews/{review_id}", headers=headers
+    )
+    assert resp.status_code == 409
+
+
+def test_module_review_finding_resolve_accept_reopen(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="txn-mod", title="Txn")
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"], review_uid="rev-txn",
+    )
+    finding_id = _insert_finding(
+        client, review_id=review_id, fingerprint="fp-x", title="Orphan", state="open"
+    )
+    base = f"/courses/{course['slug']}/module-reviews/{review_id}/findings/{finding_id}"
+    sup_url = f"/courses/{course['slug']}/modules/{module['id']}/review-suppressions"
+
+    resolved = client.post(f"{base}/resolve", headers=headers)
+    assert resolved.status_code == 200
+    assert resolved.json()["state"] == "resolved"
+
+    accepted = client.post(f"{base}/accept", headers=headers)
+    assert accepted.status_code == 200
+    assert accepted.json()["state"] == "accepted"
+
+    suppressions = client.get(sup_url, headers=headers).json()
+    assert len(suppressions) == 1
+    assert suppressions[0]["fingerprint"] == "fp-x"
+    assert suppressions[0]["title"] == "Orphan"
+
+    reopened = client.post(f"{base}/reopen", headers=headers)
+    assert reopened.status_code == 200
+    assert reopened.json()["state"] == "open"
+    assert client.get(sup_url, headers=headers).json() == []
+
+
+def test_module_review_transition_on_applied_finding_conflicts(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="ap-mod", title="Applied")
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"], review_uid="rev-ap",
+    )
+    finding_id = _insert_finding(
+        client, review_id=review_id, fingerprint="fp-ap", state="applied"
+    )
+    base = f"/courses/{course['slug']}/module-reviews/{review_id}/findings/{finding_id}"
+
+    for action in ("resolve", "accept", "reopen"):
+        resp = client.post(f"{base}/{action}", headers=headers)
+        assert resp.status_code == 409, action
+
+
+def test_module_review_finding_404_when_not_in_review(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="wrong-mod", title="Wrong")
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"], review_uid="rev-wrong",
+    )
+    other_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"], review_uid="rev-other",
+    )
+    finding_id = _insert_finding(client, review_id=other_id, fingerprint="fp-o")
+
+    resp = client.post(
+        f"/courses/{course['slug']}/module-reviews/{review_id}/findings/{finding_id}/resolve",
+        headers=headers,
+    )
+    assert resp.status_code == 404
+
+
+def test_module_review_suppression_list_and_delete(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="sup-mod", title="Sup")
+    sup_id = _insert_suppression(client, module_id=module["id"], fingerprint="fp-keep")
+    base = f"/courses/{course['slug']}/modules/{module['id']}/review-suppressions"
+
+    listed = client.get(base, headers=headers)
+    assert listed.status_code == 200
+    assert [s["fingerprint"] for s in listed.json()] == ["fp-keep"]
+
+    deleted = client.delete(f"{base}/{sup_id}", headers=headers)
+    assert deleted.status_code == 204
+    assert client.get(base, headers=headers).json() == []
+
+    missing = client.delete(f"{base}/{sup_id}", headers=headers)
+    assert missing.status_code == 404
+
+
+def test_module_review_endpoints_reject_non_manager(client: TestClient) -> None:
+    manager = _manager_headers(client)
+    course = _create_course(client, manager)
+    module = _create_module(client, manager, course, slug="perm-mod", title="Perm")
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"], review_uid="rev-perm",
+    )
+    finding_id = _insert_finding(client, review_id=review_id, fingerprint="fp-perm")
+    user = _user_headers(client)
+
+    slug = course["slug"]
+    endpoints = [
+        ("post", f"/courses/{slug}/modules/{module['id']}/reviews"),
+        ("get", f"/courses/{slug}/modules/{module['id']}/reviews"),
+        ("get", f"/courses/{slug}/module-reviews/{review_id}"),
+        ("delete", f"/courses/{slug}/module-reviews/{review_id}"),
+        ("post", f"/courses/{slug}/module-reviews/{review_id}/findings/{finding_id}/resolve"),
+        ("post", f"/courses/{slug}/module-reviews/{review_id}/findings/{finding_id}/accept"),
+        ("post", f"/courses/{slug}/module-reviews/{review_id}/findings/{finding_id}/reopen"),
+        ("get", f"/courses/{slug}/modules/{module['id']}/review-suppressions"),
+        ("delete", f"/courses/{slug}/modules/{module['id']}/review-suppressions/1"),
+    ]
+    for method, url in endpoints:
+        resp = getattr(client, method)(url, headers=user)
+        assert resp.status_code == 403, url

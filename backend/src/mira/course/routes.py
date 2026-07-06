@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from ..auth.middleware import require_auth, require_role
@@ -24,6 +25,10 @@ from ..course.assignment_digest_service import (
 from ..course.material_indexing_service import (
     MaterialIndexingAlreadyRunning,
     MaterialIndexingService,
+)
+from ..course.module_review_service import (
+    ModuleReviewAlreadyRunning,
+    ModuleReviewService,
 )
 from ..course.objective_extraction_service import (
     ObjectiveExtractionAlreadyRunning,
@@ -44,6 +49,7 @@ from ..storage.course_repository import (
     ObjectiveExtractionCandidate,
 )
 from ..storage.exercise_repository import ExerciseRepository
+from ..storage.module_review_repository import ModuleReviewRepository
 from ..storage.pipeline_audit_repository import PipelineAuditRepository
 
 router = APIRouter(prefix="/courses")
@@ -94,6 +100,14 @@ def _assignment_digest_service(request: Request) -> AssignmentDigestService:
 
 def _learning_state_service(request: Request) -> LearningStateService:
     return request.app.state.learning_state_service
+
+
+def _module_review_service(request: Request) -> ModuleReviewService:
+    return request.app.state.module_review_service
+
+
+def _module_review_repo(request: Request) -> ModuleReviewRepository:
+    return request.app.state.module_review_repo
 
 
 async def _run_or_404(repo: CourseRepository, run_slug: str):
@@ -1891,3 +1905,287 @@ async def debug_mentor_tools(
                 objective_id=objective_id,
             )
     return result
+
+
+# ============================================================================
+# Module reviews
+#
+# Manager-facing REST surface for the AI module-review feature (design §8). The
+# trigger route delegates to ``ModuleReviewService`` (spawns a background run);
+# everything else reads/writes the ``module_review_*`` tables via the repository.
+# The apply endpoint is session 05 — not implemented here.
+# ============================================================================
+
+_SEVERITY_KEYS = ("high", "medium", "low")
+_STATE_KEYS = ("open", "applied", "resolved", "accepted", "suppressed")
+
+
+def _flatten_counts(counts: dict[str, dict[str, int]]) -> dict[str, int]:
+    """Flatten the repository's ``{severity: {...}, state: {...}}`` counts into one flat
+    dict with every severity + state key present (defaulting to 0) for the history UI."""
+    severity = counts.get("severity", {})
+    state = counts.get("state", {})
+    result = {key: severity.get(key, 0) for key in _SEVERITY_KEYS}
+    result.update({key: state.get(key, 0) for key in _STATE_KEYS})
+    return result
+
+
+def _dump_review(review: Any) -> dict[str, Any]:
+    # ``check_status`` is already parsed to a dict on the dataclass; asdict passes it through.
+    return _dump(review)
+
+
+def _review_summary(review: Any, counts: dict[str, int]) -> dict[str, Any]:
+    data = _dump_review(review)
+    data["counts"] = counts
+    return data
+
+
+def _dump_finding(finding: Any, existing_uids: set[str]) -> dict[str, Any]:
+    """Dump a finding, annotating each entity ref with ``exists`` (whether its uid still
+    resolves against the current run data). Entity refs are uid+label snapshots, so the
+    report stays readable after an entity is deleted — the UI renders a "(deleted)" chip."""
+    data = _dump(finding)
+    data["entity_refs"] = [
+        {**ref, "exists": ref.get("uid") in existing_uids}
+        for ref in finding.entity_refs
+    ]
+    return data
+
+
+async def _existing_entity_uids(
+    repo: CourseRepository, exercise_repo: ExerciseRepository, run: Any
+) -> set[str]:
+    """All external uids currently live in the run (objectives, criteria, materials,
+    exercises, modules) — the resolution set for a finding's ``exists`` annotation."""
+    uids: set[str] = set()
+    for module in await repo.list_modules(run.id):
+        uids.add(module.module_uid)
+    for obj in await repo.list_objectives(run.id):
+        uids.add(obj.objective_uid)
+        for crit in await repo.list_criteria_for_objective(obj.id):
+            uids.add(crit.criterion_uid)
+    for material in await repo.list_materials(run.id):
+        uids.add(material.material_uid)
+    for exercise in await exercise_repo.list_by_course_run(run.id):
+        if exercise.exercise_uid:
+            uids.add(exercise.exercise_uid)
+    return uids
+
+
+async def _module_by_id_or_404(repo: CourseRepository, run: Any, module_id: int) -> Any:
+    module = await repo.get_module(module_id)
+    if module is None or module.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Module not found")
+    return module
+
+
+async def _review_or_404(
+    review_repo: ModuleReviewRepository, run: Any, review_id: int
+) -> Any:
+    review = await review_repo.get_review(review_id)
+    if review is None or review.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Module review not found")
+    return review
+
+
+@router.post("/{run_slug}/modules/{module_id}/reviews", status_code=202)
+async def trigger_module_review(
+    run_slug: str,
+    module_id: int,
+    request: Request,
+    user: User = Depends(require_role("manager")),
+) -> Any:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await _module_by_id_or_404(repo, run, module_id)
+    try:
+        review = await _module_review_service(request).start_review(
+            course_run_slug=run.slug,
+            module_id=module.id,
+            triggered_by_user_id=user.id,
+        )
+    except ModuleReviewAlreadyRunning as exc:
+        return JSONResponse(
+            status_code=409,
+            content={"already_running": True, "message": str(exc)},
+        )
+    return JSONResponse(
+        status_code=202,
+        content=_review_summary(review, _flatten_counts({})),
+    )
+
+
+@router.get("/{run_slug}/modules/{module_id}/reviews")
+async def list_module_reviews(
+    run_slug: str,
+    module_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await _module_by_id_or_404(repo, run, module_id)
+    review_repo = _module_review_repo(request)
+    result: list[dict[str, Any]] = []
+    for review in await review_repo.list_reviews_for_module(module.id):
+        counts = await review_repo.count_findings_for_review(review.id)
+        result.append(_review_summary(review, _flatten_counts(counts)))
+    return result
+
+
+@router.get("/{run_slug}/module-reviews/{review_id}")
+async def get_module_review(
+    run_slug: str,
+    review_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    review_repo = _module_review_repo(request)
+    review = await _review_or_404(review_repo, run, review_id)
+    findings = await review_repo.list_findings_for_review(review.id)
+    existing = await _existing_entity_uids(repo, _exercise_repo(request), run)
+    data = _dump_review(review)
+    data["findings"] = [_dump_finding(finding, existing) for finding in findings]
+    data["suppressed_count"] = sum(1 for f in findings if f.state == "suppressed")
+    return data
+
+
+@router.delete("/{run_slug}/module-reviews/{review_id}", status_code=204)
+async def delete_module_review(
+    run_slug: str,
+    review_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> None:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    review_repo = _module_review_repo(request)
+    review = await _review_or_404(review_repo, run, review_id)
+    if review.status == "running":
+        raise HTTPException(status_code=409, detail="A running review cannot be deleted.")
+    await review_repo.delete_review(review.id)
+
+
+async def _load_finding(
+    request: Request, run_slug: str, review_id: int, finding_id: int
+) -> tuple[CourseRepository, ModuleReviewRepository, Any, Any, Any]:
+    """Resolve run -> review -> finding, 404ing on any mismatch. Returns the pieces the
+    state-transition routes need (repos, run, review, finding)."""
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    review_repo = _module_review_repo(request)
+    review = await _review_or_404(review_repo, run, review_id)
+    finding = await review_repo.get_finding(finding_id)
+    if finding is None or finding.review_id != review.id:
+        raise HTTPException(status_code=404, detail="Finding not found for review")
+    return repo, review_repo, run, review, finding
+
+
+async def _finding_response(
+    repo: CourseRepository, request: Request, run: Any, finding: Any
+) -> dict[str, Any]:
+    existing = await _existing_entity_uids(repo, _exercise_repo(request), run)
+    return _dump_finding(finding, existing)
+
+
+@router.post("/{run_slug}/module-reviews/{review_id}/findings/{finding_id}/resolve")
+async def resolve_finding(
+    run_slug: str,
+    review_id: int,
+    finding_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo, review_repo, run, _review, finding = await _load_finding(
+        request, run_slug, review_id, finding_id
+    )
+    if finding.state == "applied":
+        raise HTTPException(status_code=409, detail="An applied finding cannot be changed.")
+    updated = await review_repo.update_finding_state(finding.id, "resolved")
+    return await _finding_response(repo, request, run, updated)
+
+
+@router.post("/{run_slug}/module-reviews/{review_id}/findings/{finding_id}/accept")
+async def accept_finding(
+    run_slug: str,
+    review_id: int,
+    finding_id: int,
+    request: Request,
+    user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo, review_repo, run, review, finding = await _load_finding(
+        request, run_slug, review_id, finding_id
+    )
+    if finding.state == "applied":
+        raise HTTPException(status_code=409, detail="An applied finding cannot be changed.")
+    # Accept = dismiss AND suppress future matches for this module (upsert by fingerprint).
+    await review_repo.create_suppression(
+        module_id=review.module_id,
+        fingerprint=finding.fingerprint,
+        check_code=finding.check_code,
+        title=finding.title,
+        source_finding_uid=finding.finding_uid,
+        created_by_user_id=user.id,
+    )
+    updated = await review_repo.update_finding_state(finding.id, "accepted")
+    return await _finding_response(repo, request, run, updated)
+
+
+@router.post("/{run_slug}/module-reviews/{review_id}/findings/{finding_id}/reopen")
+async def reopen_finding(
+    run_slug: str,
+    review_id: int,
+    finding_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo, review_repo, run, review, finding = await _load_finding(
+        request, run_slug, review_id, finding_id
+    )
+    if finding.state == "applied":
+        raise HTTPException(status_code=409, detail="An applied finding cannot be changed.")
+    # Reopening an accepted/suppressed finding removes the suppression it created/matched.
+    if finding.state in ("accepted", "suppressed"):
+        await review_repo.delete_suppression_by_fingerprint(
+            review.module_id, finding.fingerprint
+        )
+    updated = await review_repo.update_finding_state(finding.id, "open")
+    return await _finding_response(repo, request, run, updated)
+
+
+@router.get("/{run_slug}/modules/{module_id}/review-suppressions")
+async def list_review_suppressions(
+    run_slug: str,
+    module_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await _module_by_id_or_404(repo, run, module_id)
+    review_repo = _module_review_repo(request)
+    return [_dump(s) for s in await review_repo.list_suppressions_for_module(module.id)]
+
+
+@router.delete(
+    "/{run_slug}/modules/{module_id}/review-suppressions/{suppression_id}",
+    status_code=204,
+)
+async def delete_review_suppression(
+    run_slug: str,
+    module_id: int,
+    suppression_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> None:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await _module_by_id_or_404(repo, run, module_id)
+    review_repo = _module_review_repo(request)
+    suppressions = await review_repo.list_suppressions_for_module(module.id)
+    if not any(s.id == suppression_id for s in suppressions):
+        raise HTTPException(status_code=404, detail="Suppression not found")
+    await review_repo.delete_suppression(suppression_id)
