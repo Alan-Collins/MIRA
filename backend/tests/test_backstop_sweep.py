@@ -114,6 +114,79 @@ async def test_list_sessions_with_unsummarised_messages_excludes_archived(
     assert all(r[0] != "office_hours-a" for r in rows)
 
 
+async def test_list_excludes_sweep_settled_sessions_until_new_messages(
+    repo: SqliteRepository,
+) -> None:
+    """A session settled by the sweep (too few turns to summarize) drops out of
+    the candidate list, but a later message pushes max_id past the settled mark
+    and re-includes it."""
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    last_id = await _seed_messages(repo, "office_hours-a", n=1)
+    await repo.set_sweep_settled_message_id("office_hours-a", last_id)
+
+    rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
+    assert all(r[0] != "office_hours-a" for r in rows)
+
+    # Student returns and adds a turn: re-included.
+    await repo.append_message("office_hours-a", "user", "back again")
+    rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
+    assert any(r[0] == "office_hours-a" for r in rows)
+
+
+async def test_set_sweep_settled_message_id_advances_only(
+    repo: SqliteRepository,
+) -> None:
+    """The settle mark is monotonic: a stale lower value can't un-settle."""
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-a", n=2)
+    await repo.set_sweep_settled_message_id("office_hours-a", 10)
+    await repo.set_sweep_settled_message_id("office_hours-a", 5)  # ignored
+    async with repo._conn.execute(
+        "SELECT sweep_settled_message_id FROM sessions WHERE conv_id = ?",
+        ("office_hours-a",),
+    ) as cur:
+        row = await cur.fetchone()
+    assert row[0] == 10
+
+
+async def test_sweep_does_not_redispatch_settled_below_threshold_session(
+    repo: SqliteRepository,
+) -> None:
+    """End-to-end: an abandoned sub-threshold session is dispatched once (where it
+    settles itself), then the next sweep pass no longer re-dispatches it — until
+    the student returns with enough new turns to cross the threshold."""
+    conv_id = "office_hours-abandoned"
+    await repo.ensure_session(conv_id, kind="student", user_id=1)
+    # Below the student threshold (min_turns=3): 1 user turn.
+    await _seed_messages(repo, conv_id, n=1)
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+
+    # Pass 1: dispatched, but maybe_run_pipeline no-ops (below threshold) and
+    # settles the session. No summariser call.
+    d1 = await sweep_unsummarised_sessions(
+        repo=repo, chat_service=service, summarizer=summarizer, limit=10
+    )
+    assert d1 == 1
+    assert summarizer.calls == []
+
+    # Pass 2: the settle mark now excludes it from the candidate list entirely.
+    d2 = await sweep_unsummarised_sessions(
+        repo=repo, chat_service=service, summarizer=summarizer, limit=10
+    )
+    assert d2 == 0
+
+    # Student returns with enough turns to cross the threshold: re-included and
+    # this time actually summarised.
+    await _seed_messages(repo, conv_id, n=3)
+    d3 = await sweep_unsummarised_sessions(
+        repo=repo, chat_service=service, summarizer=summarizer, limit=10
+    )
+    assert d3 == 1
+    assert [c["conv_id"] for c in summarizer.calls] == [conv_id]
+
+
 # ---------------------------------------------------------------------------
 # sweep_unsummarised_sessions
 # ---------------------------------------------------------------------------

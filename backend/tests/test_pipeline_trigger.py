@@ -30,6 +30,7 @@ class FakeRepo:
         self._sessions: dict[str, Session] = {}
         self._messages: dict[str, list[Message]] = {}
         self._watermarks: dict[str, int] = {}
+        self._sweep_settled: dict[str, int] = {}
         self._next_msg_id: int = 0
         self.pipeline_statuses: dict[str, str] = {}
 
@@ -80,13 +81,16 @@ class FakeRepo:
         return self._watermarks.get(conv_id, 0)
     async def set_last_summarized_message_id(self, conv_id: str, message_id: int) -> None:
         self._watermarks[conv_id] = message_id
+    async def set_sweep_settled_message_id(self, conv_id: str, message_id: int) -> None:
+        if message_id > self._sweep_settled.get(conv_id, 0):
+            self._sweep_settled[conv_id] = message_id
     async def list_sessions_with_unsummarised_messages(self, limit: int = 50):
         rows: list[tuple[str, str | None]] = []
         for conv_id, msgs in self._messages.items():
             if not msgs:
                 continue
             max_id = max(m.id for m in msgs)
-            if max_id > self._watermarks.get(conv_id, 0):
+            if max_id > self._watermarks.get(conv_id, 0) and max_id > self._sweep_settled.get(conv_id, 0):
                 rows.append((conv_id, self._sessions[conv_id].user_id))
         return rows[:limit]
 

@@ -810,6 +810,13 @@ class ChatService:
                     "watermark=%d (need %d)",
                     len(new_user_messages), conv_id, watermark, min_turns,
                 )
+                # Every caller here is terminal (end/archive/clear) or the
+                # backstop sweep (which only dispatches disconnected sessions),
+                # so too-few-turns means this session is wrapped up with nothing
+                # worth summarizing. Mark it settled so the sweep stops
+                # re-dispatching it every interval; if the student returns and
+                # adds turns, the new max_id passes this mark and re-includes it.
+                await self._repo.set_sweep_settled_message_id(conv_id, max_message_id)
                 return
 
             prior_events: list[dict] = []

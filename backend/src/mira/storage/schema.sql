@@ -43,6 +43,14 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- (unioned across calls) to scope the summarizer; NULL/empty => all active.
     learning_signal INTEGER NOT NULL DEFAULT 0,
     learning_signal_objective_slugs TEXT,
+    -- Backstop-sweep "no summarizable signal yet" high-water mark. When the
+    -- summarization pipeline is invoked on a wrapped-up/abandoned session that
+    -- has too few new turns to summarize, it records max(message id) here so the
+    -- sweep stops re-dispatching it every interval. Distinct from
+    -- last_summarized_message_id (which means "actually summarized" and gates
+    -- exercise-history/analytics): this only means "evaluated, nothing to do."
+    -- Self-healing: new messages push max_id past this, re-including the session.
+    sweep_settled_message_id INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (parent_conv_id) REFERENCES sessions(conv_id)
 );
 

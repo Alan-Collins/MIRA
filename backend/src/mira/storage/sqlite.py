@@ -582,15 +582,38 @@ class SqliteRepository:
         )
         await self._conn.commit()
 
+    async def set_sweep_settled_message_id(self, conv_id: str, message_id: int) -> None:
+        """Record the message id up to which the sweep has evaluated this session
+        and found nothing to summarize (too few new turns). Advances only, so a
+        stale lower value can't un-settle a session already resolved higher up."""
+        await self._conn.execute(
+            "UPDATE sessions SET sweep_settled_message_id = ? WHERE conv_id = ?"
+            " AND ? > sweep_settled_message_id",
+            (message_id, conv_id, message_id),
+        )
+        await self._conn.commit()
+
     async def list_sessions_with_unsummarised_messages(
         self, limit: int = 50
     ) -> list[tuple[str, str | None]]:
-        """Return (conv_id, user_id) for non-archived sessions whose newest
-        message id exceeds last_summarized_message_id.
+        """Return (conv_id, user_id) for non-archived sessions with unresolved
+        messages: newest message id exceeds BOTH the summary watermark
+        (last_summarized_message_id) and the sweep-settled high-water mark
+        (sweep_settled_message_id, set when a wrapped-up session had too few
+        turns to summarize). Settling stops abandoned sub-threshold sessions from
+        recirculating every interval; new messages push max_id past it, so a
+        session the student returns to is re-included automatically.
 
-        Ordered by largest backlog first so the sweep tackles the most stale
-        sessions before hitting its limit. Sessions with no messages are
-        excluded (the INNER JOIN drops them).
+        Ordered by the id of the newest unresolved message (``max_id``), newest
+        first, so the most recently active sessions are handled before the limit
+        is reached. (Message ids are a global autoincrement, so ``max_id`` tracks
+        recency, not per-session backlog; ordering by ``max_id - watermark`` would
+        rank never-summarized sessions — watermark 0 — by absolute id, which is
+        also recency, so we order by ``max_id`` directly for clarity.) Sessions
+        with no messages are excluded (the INNER JOIN drops them). A session with
+        a low ``max_id`` can be starved past the limit by newer arrivals; that is
+        acceptable — genuinely-ended sessions are summarized synchronously by the
+        end/disconnect trigger, so the sweep only backstops recent misses.
         """
         async with self._conn.execute(
             """
@@ -602,9 +625,10 @@ class SqliteRepository:
                 GROUP BY conv_id
             ) m ON m.conv_id = s.conv_id
             WHERE m.max_id > s.last_summarized_message_id
+              AND m.max_id > s.sweep_settled_message_id
               AND (s.archived = 0 OR s.archived IS NULL)
               AND (s.is_test_run = 0 OR s.is_test_run IS NULL)
-            ORDER BY (m.max_id - s.last_summarized_message_id) DESC
+            ORDER BY m.max_id DESC
             LIMIT ?
             """,
             (limit,),
