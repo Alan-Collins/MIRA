@@ -1,5 +1,43 @@
 # Progress
 
+## ✅ Module review — Session 05: apply-fix handlers + apply endpoint (2026-07-06)
+
+Ran `.scratch/module_review/prompts/05_apply_fix_handlers.md` — the fix-handler registry
+(design §7) and the `POST .../findings/{finding_id}/apply` endpoint (design §8). Core safety
+contract: **the module may have changed since the review ran** — every handler re-resolves
+entities by uid, compares against the `expected_*` precondition snapshot in `fix_payload_json`,
+and raises `FixPreconditionError` (→ 409) rather than applying a stale edit. TDD throughout;
+full backend suite green (1757 passed, 27 skipped).
+
+- **New module** `course/module_review_fixes.py`: `FixPreconditionError`, `FixContext`
+  (repos + run + module + user_id), `FIX_HANDLERS: dict[str, FixHandler]` — the three shipped
+  kinds only (design §12 item 5, no speculative kinds):
+  - `set_criterion_verb` — precondition: criterion exists by uid AND verb still `literal` AND
+    label unchanged; action: `update_criterion(verb=payload verb)`.
+  - `update_exercise_targeting` — precondition: exercise exists AND current
+    `objective_criteria_uids_json` (parsed) == snapshot; action: apply add/remove criterion-uid
+    lists. Implicit-all subsets (empty list == all criteria) are materialized to the full list
+    minus the removed uid before persisting; only affected objective slugs are rewritten.
+  - `set_entity_window` — precondition: material/exercise exists AND current
+    `available_from`/`until` == snapshot; action: set the proposed (review-time clamped) window.
+  Each returns the `applied_result` dict recorded on the finding.
+- **Apply endpoint** (`course/routes.py`)
+  `POST /courses/{run_slug}/module-reviews/{review_id}/findings/{finding_id}/apply`: 400 when no
+  `fix_kind` (or unknown stored `fix_kind`, defensive); 409 `{"code":"already_applied"}` on
+  state `applied`; `FixPreconditionError` → 409 `{"code":"precondition_failed","reason":...}`
+  with the finding untouched; success → `state='applied'` + `applied_result`, body
+  `{finding, result}`. Allowed from `resolved`/`accepted`/`suppressed`; an accepted/suppressed
+  apply also deletes the matching suppression. 404 when the finding isn't in the review
+  (`_load_finding`).
+- **Repo getters added**: `ExerciseRepository.get_by_uid`, `CourseRepository.get_material_by_uid`.
+- Tests: 12 handler unit tests (`test_module_review_fixes.py`) — each kind's apply-mutates path
+  and its precondition-refusal paths (verb already set, label edited, targeting changed, window
+  moved, entity deleted) asserting **no mutation**; add+remove in one payload; implicit-all
+  materialization. 8 route tests (`test_course_routes.py`) — apply mutates + records; 409
+  precondition_failed leaves finding open; 400 no fix_kind; 409 already_applied; 400 unknown
+  fix_kind; apply-from-accepted removes suppression; 404 not-in-review; apply added to the
+  non-manager 403 sweep.
+
 ## ✅ Module review — Session 04: manager-facing REST routes (2026-07-06)
 
 Ran `.scratch/module_review/prompts/04_rest_routes.md` — the manager REST surface for module

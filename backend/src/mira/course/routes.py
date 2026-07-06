@@ -26,6 +26,11 @@ from ..course.material_indexing_service import (
     MaterialIndexingAlreadyRunning,
     MaterialIndexingService,
 )
+from ..course.module_review_fixes import (
+    FIX_HANDLERS,
+    FixContext,
+    FixPreconditionError,
+)
 from ..course.module_review_service import (
     ModuleReviewAlreadyRunning,
     ModuleReviewService,
@@ -2154,6 +2159,64 @@ async def reopen_finding(
         )
     updated = await review_repo.update_finding_state(finding.id, "open")
     return await _finding_response(repo, request, run, updated)
+
+
+@router.post("/{run_slug}/module-reviews/{review_id}/findings/{finding_id}/apply")
+async def apply_finding(
+    run_slug: str,
+    review_id: int,
+    finding_id: int,
+    request: Request,
+    user: User = Depends(require_role("manager")),
+) -> Any:
+    """Apply a finding's machine fix after re-validating its preconditions (design §7/§8).
+
+    The fix payload embeds ``expected_*`` snapshots from review time; the handler re-resolves
+    entities by uid and refuses with 409 ``precondition_failed`` if the module drifted since
+    — the finding is left untouched. Applying from ``resolved``/``accepted``/``suppressed`` is
+    allowed (the manager changed their mind); an accepted/suppressed finding's suppression is
+    removed on success.
+    """
+    repo, review_repo, run, review, finding = await _load_finding(
+        request, run_slug, review_id, finding_id
+    )
+    if not finding.fix_kind:
+        raise HTTPException(
+            status_code=400, detail="This finding has no machine-applicable fix."
+        )
+    if finding.state == "applied":
+        return JSONResponse(status_code=409, content={"code": "already_applied"})
+    handler = FIX_HANDLERS.get(finding.fix_kind)
+    if handler is None:
+        raise HTTPException(
+            status_code=400, detail=f"Unknown fix kind “{finding.fix_kind}”."
+        )
+    ctx = FixContext(
+        course_repo=repo,
+        exercise_repo=_exercise_repo(request),
+        run=run,
+        module=await repo.get_module(review.module_id),
+        user_id=user.id,
+    )
+    try:
+        result = await handler(ctx, finding.fix_payload or {})
+    except FixPreconditionError as exc:
+        return JSONResponse(
+            status_code=409,
+            content={"code": "precondition_failed", "reason": str(exc)},
+        )
+    # Applying a finding the manager had accepted/suppressed removes that suppression.
+    if finding.state in ("accepted", "suppressed"):
+        await review_repo.delete_suppression_by_fingerprint(
+            review.module_id, finding.fingerprint
+        )
+    updated = await review_repo.update_finding_state(
+        finding.id, "applied", applied_result=result
+    )
+    return {
+        "finding": await _finding_response(repo, request, run, updated),
+        "result": result,
+    }
 
 
 @router.get("/{run_slug}/modules/{module_id}/review-suppressions")

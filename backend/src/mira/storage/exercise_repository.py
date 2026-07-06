@@ -264,6 +264,16 @@ class ExerciseRepository:
             return None
         return _row_to_exercise(row)
 
+    async def get_by_uid(self, exercise_uid: str) -> Exercise | None:
+        async with self._conn.execute(
+            f"SELECT {_SELECT_COLS} FROM exercises WHERE exercise_uid = ?",
+            (exercise_uid,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return _row_to_exercise(row)
+
     async def title_exists_for_kind(
         self,
         *,

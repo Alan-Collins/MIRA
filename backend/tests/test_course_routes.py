@@ -2575,6 +2575,206 @@ def test_module_review_suppression_list_and_delete(client: TestClient) -> None:
     assert missing.status_code == 404
 
 
+def _criterion_row(client: TestClient, criterion_uid: str) -> tuple[str, str]:
+    """Return (label, verb) for a criterion uid, read straight from the DB."""
+    con = sqlite3.connect(client._mira_db_path)  # type: ignore[attr-defined]
+    try:
+        row = con.execute(
+            "SELECT label, verb FROM objective_mastery_criteria WHERE criterion_uid = ?",
+            (criterion_uid,),
+        ).fetchone()
+        return row[0], row[1]
+    finally:
+        con.close()
+
+
+def _literal_criterion(client: TestClient, headers: dict, course: dict, module_id: int):
+    """Create an objective whose sole criterion has a plain (verb=literal) label; return
+    its ``criterion_uid`` read from the DB."""
+    obj = _create_objective(
+        client, headers, course, module_id=module_id, slug="apply-obj",
+        criteria=["Recursion basics"],
+    )
+    con = sqlite3.connect(client._mira_db_path)  # type: ignore[attr-defined]
+    try:
+        uid = con.execute(
+            "SELECT criterion_uid FROM objective_mastery_criteria WHERE objective_id = ?",
+            (obj["id"],),
+        ).fetchone()[0]
+    finally:
+        con.close()
+    assert _criterion_row(client, uid)[1] == "literal"
+    return {"criterion_uid": uid}
+
+
+def test_module_review_apply_set_criterion_verb_mutates_and_records(
+    client: TestClient,
+) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="apply-mod", title="Apply")
+    crit = _literal_criterion(client, headers, course, module["id"])
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"], review_uid="rev-apply",
+    )
+    payload = json.dumps({
+        "criterion_uid": crit["criterion_uid"], "verb": "explains_justifies",
+        "expected_verb": "literal", "expected_label": "Recursion basics",
+    })
+    finding_id = _insert_finding(
+        client, review_id=review_id, check_code="criterion_lint", severity="low",
+        fingerprint="fp-verb", fix_kind="set_criterion_verb", fix_payload=payload,
+    )
+    base = f"/courses/{course['slug']}/module-reviews/{review_id}/findings/{finding_id}"
+
+    resp = client.post(f"{base}/apply", headers=headers)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["finding"]["state"] == "applied"
+    assert body["result"] == {
+        "criterion_uid": crit["criterion_uid"], "verb": "explains_justifies",
+    }
+    assert body["finding"]["applied_result"] == body["result"]
+    assert _criterion_row(client, crit["criterion_uid"])[1] == "explains_justifies"
+
+
+def test_module_review_apply_precondition_failed_leaves_finding_untouched(
+    client: TestClient,
+) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="pf-mod", title="PF")
+    crit = _literal_criterion(client, headers, course, module["id"])
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"], review_uid="rev-pf",
+    )
+    # Snapshot label disagrees with the live label — someone edited the criterion.
+    payload = json.dumps({
+        "criterion_uid": crit["criterion_uid"], "verb": "explains_justifies",
+        "expected_verb": "literal", "expected_label": "A stale label",
+    })
+    finding_id = _insert_finding(
+        client, review_id=review_id, check_code="criterion_lint", severity="low",
+        fingerprint="fp-pf", fix_kind="set_criterion_verb", fix_payload=payload,
+    )
+    base = f"/courses/{course['slug']}/module-reviews/{review_id}/findings/{finding_id}"
+
+    resp = client.post(f"{base}/apply", headers=headers)
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "precondition_failed"
+    assert resp.json()["reason"]
+    # No mutation and the finding is left open.
+    assert _criterion_row(client, crit["criterion_uid"])[1] == "literal"
+    detail = client.get(
+        f"/courses/{course['slug']}/module-reviews/{review_id}", headers=headers
+    ).json()
+    assert detail["findings"][0]["state"] == "open"
+
+
+def test_module_review_apply_400_when_no_fix_kind(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="nofix-mod", title="NoFix")
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"], review_uid="rev-nofix",
+    )
+    finding_id = _insert_finding(client, review_id=review_id, fingerprint="fp-nofix")
+    resp = client.post(
+        f"/courses/{course['slug']}/module-reviews/{review_id}/findings/{finding_id}/apply",
+        headers=headers,
+    )
+    assert resp.status_code == 400
+
+
+def test_module_review_apply_409_when_already_applied(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="done-mod", title="Done")
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"], review_uid="rev-done",
+    )
+    finding_id = _insert_finding(
+        client, review_id=review_id, fingerprint="fp-done", state="applied",
+        fix_kind="set_criterion_verb", fix_payload=json.dumps({"criterion_uid": "x"}),
+    )
+    resp = client.post(
+        f"/courses/{course['slug']}/module-reviews/{review_id}/findings/{finding_id}/apply",
+        headers=headers,
+    )
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "already_applied"
+
+
+def test_module_review_apply_400_on_unknown_fix_kind(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="bogus-mod", title="Bogus")
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"], review_uid="rev-bogus",
+    )
+    finding_id = _insert_finding(
+        client, review_id=review_id, fingerprint="fp-bogus", fix_kind="not_a_real_fix",
+        fix_payload=json.dumps({}),
+    )
+    resp = client.post(
+        f"/courses/{course['slug']}/module-reviews/{review_id}/findings/{finding_id}/apply",
+        headers=headers,
+    )
+    assert resp.status_code == 400
+
+
+def test_module_review_apply_from_accepted_removes_suppression(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="acc-mod", title="Acc")
+    crit = _literal_criterion(client, headers, course, module["id"])
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"], review_uid="rev-acc",
+    )
+    payload = json.dumps({
+        "criterion_uid": crit["criterion_uid"], "verb": "explains_justifies",
+        "expected_verb": "literal", "expected_label": "Recursion basics",
+    })
+    finding_id = _insert_finding(
+        client, review_id=review_id, check_code="criterion_lint", severity="low",
+        fingerprint="fp-acc", state="accepted", fix_kind="set_criterion_verb",
+        fix_payload=payload,
+    )
+    _insert_suppression(
+        client, module_id=module["id"], fingerprint="fp-acc", check_code="criterion_lint",
+    )
+    sup_url = f"/courses/{course['slug']}/modules/{module['id']}/review-suppressions"
+    assert len(client.get(sup_url, headers=headers).json()) == 1
+
+    base = f"/courses/{course['slug']}/module-reviews/{review_id}/findings/{finding_id}"
+    resp = client.post(f"{base}/apply", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json()["finding"]["state"] == "applied"
+    # The suppression the manager had created is gone.
+    assert client.get(sup_url, headers=headers).json() == []
+
+
+def test_module_review_apply_404_when_finding_not_in_review(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="a404-mod", title="A404")
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"], review_uid="rev-a404",
+    )
+    other_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"], review_uid="rev-a404b",
+    )
+    finding_id = _insert_finding(
+        client, review_id=other_id, fingerprint="fp-a404", fix_kind="set_criterion_verb",
+        fix_payload=json.dumps({"criterion_uid": "x"}),
+    )
+    resp = client.post(
+        f"/courses/{course['slug']}/module-reviews/{review_id}/findings/{finding_id}/apply",
+        headers=headers,
+    )
+    assert resp.status_code == 404
+
+
 def test_module_review_endpoints_reject_non_manager(client: TestClient) -> None:
     manager = _manager_headers(client)
     course = _create_course(client, manager)
@@ -2594,6 +2794,7 @@ def test_module_review_endpoints_reject_non_manager(client: TestClient) -> None:
         ("post", f"/courses/{slug}/module-reviews/{review_id}/findings/{finding_id}/resolve"),
         ("post", f"/courses/{slug}/module-reviews/{review_id}/findings/{finding_id}/accept"),
         ("post", f"/courses/{slug}/module-reviews/{review_id}/findings/{finding_id}/reopen"),
+        ("post", f"/courses/{slug}/module-reviews/{review_id}/findings/{finding_id}/apply"),
         ("get", f"/courses/{slug}/modules/{module['id']}/review-suppressions"),
         ("delete", f"/courses/{slug}/modules/{module['id']}/review-suppressions/1"),
     ]

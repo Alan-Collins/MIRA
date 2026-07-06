@@ -849,6 +849,13 @@ class CourseRepository:
             _material,
         )
 
+    async def get_material_by_uid(self, material_uid: str) -> CourseMaterial | None:
+        return await self._fetch_one(
+            f"SELECT {_MATERIAL_COLS} FROM course_materials WHERE material_uid = ?",
+            (material_uid,),
+            _material,
+        )
+
     async def list_materials(self, course_run_id: int) -> list[CourseMaterial]:
         return await self._fetch_all(
             f"SELECT {_MATERIAL_COLS} FROM course_materials WHERE course_run_id = ? ORDER BY slug",
