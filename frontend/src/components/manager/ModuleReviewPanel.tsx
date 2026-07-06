@@ -172,6 +172,7 @@ export function ModuleReviewPanel({ runSlug, module, headers }: Props) {
   const [triggering, setTriggering] = useState(false);
   const [alreadyRunning, setAlreadyRunning] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ReviewSummary | null>(null);
+  const [downloadingId, setDownloadingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Findings UI state — expansion set survives polling refreshes because it is keyed by
@@ -348,6 +349,36 @@ export function ModuleReviewPanel({ runSlug, module, headers }: Props) {
       }
     } catch (e) {
       setError(`Failed to delete review: ${(e as Error).message}`);
+    }
+  }
+
+  // Server-rendered markdown export. The blob download needs the auth header, so we
+  // fetch (not a plain <a href>), mint an object URL, click a synthetic anchor, and revoke
+  // (mirrors SettingsView.triggerDownload).
+  async function exportReview(target: ReviewSummary) {
+    setError(null);
+    setDownloadingId(target.id);
+    try {
+      const resp = await fetch(
+        `/courses/${runSlug}/module-reviews/${target.id}/export.md`,
+        { headers: headers() },
+      );
+      if (!resp.ok) {
+        setError(`Failed to export review (${resp.status}).`);
+        return;
+      }
+      const blob = await resp.blob();
+      const date = (target.started_at ?? '').slice(0, 10) || 'unknown';
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `module-review-${module.slug}-${date}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(`Failed to export review: ${(e as Error).message}`);
+    } finally {
+      if (mountedRef.current) setDownloadingId(null);
     }
   }
 
@@ -750,7 +781,14 @@ export function ModuleReviewPanel({ runSlug, module, headers }: Props) {
                   <span className="module-review-card__uid">{r.review_uid}</span>
                   <CardMenu
                     ariaLabel="Open menu"
-                    items={[{ label: 'Delete', onClick: () => setDeleteTarget(r) }]}
+                    items={[
+                      {
+                        label:
+                          downloadingId === r.id ? 'Downloading…' : 'Export markdown',
+                        onClick: () => void exportReview(r),
+                      },
+                      { label: 'Delete', onClick: () => setDeleteTarget(r) },
+                    ]}
                   />
                 </div>
                 <div className="module-review-card__counts">

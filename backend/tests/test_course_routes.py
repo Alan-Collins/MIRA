@@ -2488,6 +2488,54 @@ def test_module_review_delete_running_conflicts(client: TestClient) -> None:
     assert resp.status_code == 409
 
 
+def test_module_review_export_markdown_returns_attachment(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="exp-mod", title="Export Me")
+    review_id = _insert_review(
+        client, course_run_id=course["id"], module_id=module["id"],
+        review_uid="rev-exp", status="complete",
+        started_at="2026-07-05T10:00:00+00:00",
+        check_status='{"orphan_criterion": {"status": "succeeded"}}',
+    )
+    _insert_finding(
+        client, review_id=review_id, severity="high", state="open",
+        title="Orphan criterion", fingerprint="fp-exp",
+    )
+    _insert_suppression(client, module_id=module["id"], title="Accepted thing")
+
+    resp = client.get(
+        f"/courses/{course['slug']}/module-reviews/{review_id}/export.md", headers=headers
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/markdown")
+    disposition = resp.headers["content-disposition"]
+    assert "attachment" in disposition
+    assert 'filename="module-review-exp-mod-2026-07-05.md"' in disposition
+    body = resp.text
+    assert "# Module review — Export Me" in body
+    assert "## Check summary" in body
+    assert "Orphan criterion" in body
+    assert "## Suppressed (1)" in body
+    assert "Accepted thing" in body
+
+
+def test_module_review_export_404_on_run_mismatch(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course_a = _create_course_with_slug(client, headers, slug="exp-a", title="A")
+    course_b = _create_course_with_slug(client, headers, slug="exp-b", title="B")
+    module = _create_module(client, headers, course_a, slug="exp-mm", title="MM")
+    review_id = _insert_review(
+        client, course_run_id=course_a["id"], module_id=module["id"],
+        review_uid="rev-exp-mm", status="complete",
+    )
+
+    resp = client.get(
+        f"/courses/{course_b['slug']}/module-reviews/{review_id}/export.md", headers=headers
+    )
+    assert resp.status_code == 404
+
+
 def test_module_review_finding_resolve_accept_reopen(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)
@@ -2790,6 +2838,7 @@ def test_module_review_endpoints_reject_non_manager(client: TestClient) -> None:
         ("post", f"/courses/{slug}/modules/{module['id']}/reviews"),
         ("get", f"/courses/{slug}/modules/{module['id']}/reviews"),
         ("get", f"/courses/{slug}/module-reviews/{review_id}"),
+        ("get", f"/courses/{slug}/module-reviews/{review_id}/export.md"),
         ("delete", f"/courses/{slug}/module-reviews/{review_id}"),
         ("post", f"/courses/{slug}/module-reviews/{review_id}/findings/{finding_id}/resolve"),
         ("post", f"/courses/{slug}/module-reviews/{review_id}/findings/{finding_id}/accept"),

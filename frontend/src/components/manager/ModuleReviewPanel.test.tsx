@@ -716,6 +716,76 @@ describe('ModuleReviewPanel delete', () => {
   });
 });
 
+describe('ModuleReviewPanel export', () => {
+  it('fetches the markdown with auth headers and triggers a blob download', async () => {
+    const createURL = vi.fn(() => 'blob:mock');
+    const revokeURL = vi.fn();
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: createURL,
+      revokeObjectURL: revokeURL,
+    });
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    const exportFetch = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        blob: () => Promise.resolve(new Blob(['# markdown'], { type: 'text/markdown' })),
+      } as unknown as Response),
+    );
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url.endsWith('/export.md')) return exportFetch(url, init);
+      if (url.endsWith('/reviews') && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse([review(3)]);
+      }
+      const reviewMatch = url.match(/\/module-reviews\/(\d+)$/);
+      if (reviewMatch) return jsonResponse(detail(Number(reviewMatch[1])));
+      return jsonResponse([]);
+    });
+
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    const card = await screen.findByTestId('review-card');
+    await userEvent.click(within(card).getByRole('button', { name: /open menu/i }));
+    await userEvent.click(screen.getByRole('menuitem', { name: /export markdown/i }));
+
+    await waitFor(() => expect(exportFetch).toHaveBeenCalled());
+    const [calledUrl, calledInit] = exportFetch.mock.calls[0];
+    expect(calledUrl).toBe('/courses/run-1/module-reviews/3/export.md');
+    expect((calledInit as RequestInit).headers).toEqual({ Authorization: 'Bearer x' });
+    expect(createURL).toHaveBeenCalled();
+    expect(click).toHaveBeenCalled();
+    expect(revokeURL).toHaveBeenCalledWith('blob:mock');
+
+    click.mockRestore();
+    vi.unstubAllGlobals();
+    vi.stubGlobal('fetch', mockFetch);
+  });
+
+  it('shows an inline error when the export fails', async () => {
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url.endsWith('/export.md')) return jsonResponse({}, 500);
+      if (url.endsWith('/reviews') && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse([review(3)]);
+      }
+      const reviewMatch = url.match(/\/module-reviews\/(\d+)$/);
+      if (reviewMatch) return jsonResponse(detail(Number(reviewMatch[1])));
+      return jsonResponse([]);
+    });
+
+    render(<ModuleReviewPanel runSlug="run-1" module={MODULE} headers={HEADERS} />);
+    const card = await screen.findByTestId('review-card');
+    await userEvent.click(within(card).getByRole('button', { name: /open menu/i }));
+    await userEvent.click(screen.getByRole('menuitem', { name: /export markdown/i }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/failed to export review/i)).toBeInTheDocument(),
+    );
+  });
+});
+
 describe('ModuleReviewPanel polling', () => {
   it('polls a running review every 2.5s and stops once it completes', async () => {
     vi.useFakeTimers();

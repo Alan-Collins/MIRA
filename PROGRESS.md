@@ -1,5 +1,41 @@
 # Progress
 
+## ✅ Module review — Session 08: markdown export + documentation (2026-07-06)
+
+Ran `.scratch/module_review/prompts/08_export_and_docs.md` — added the server-rendered
+markdown export and wrote the feature's documentation (design §11, §8, §1–§2, §12).
+
+- **Renderer** `backend/src/mira/course/module_review_export.py`:
+  `render_review_markdown(review, findings, module, run, suppressions) -> str`, pure and
+  deterministic (severity high→medium→low, then `created_at`/`id` within a group). Emits the
+  header (module/run/timestamps/status/model), a check-summary table from `check_status`, one
+  block per finding (title · check_code · state; affected entities; why it matters; proposed
+  resolution; applied result when present), and a "Suppressed (N)" section listing the module's
+  accepted/won't-fix titles. Suppressed-state findings are excluded from the severity sections.
+  Table cells and headings are sanitized (pipes escaped, newlines collapsed) so special
+  characters can't break structure.
+- **Endpoint** `GET /courses/{run_slug}/module-reviews/{review_id}/export.md` — manager-gated,
+  returns `text/markdown` with `Content-Disposition: attachment;
+  filename="module-review-{module_slug}-{YYYY-MM-DD}.md"` (date from `started_at`); 404 on
+  run mismatch like the detail endpoint.
+- **Frontend**: "Export markdown" item in each review card's `CardMenu` (transient
+  "Downloading…" label), using the `SettingsView.triggerDownload` blob pattern (auth-headed
+  fetch → blob → object URL → synthetic `<a download>` → revoke).
+- **Docs**: new `docs/module-review.md` (manager-oriented guide — the one question the review
+  answers, the deterministic/aggregated/AI check catalog with the if/else-vs-classes example,
+  what it deliberately does not re-judge, findings/resolve/accept/suppress + precondition-checked
+  Apply, history/export/delete). Updated `backend/CLAUDE.md` structure notes (new `course/`
+  bullet covering the module-review service/export/fixes/fingerprint modules; added
+  `module_review_repository.py` to the `storage/` line). Verified `backend/prompts/CLAUDE.md`
+  already lists `review_exercise_evidence` + `exercise_kind_evidence` (session 03 registered
+  them).
+- Tests: `backend/tests/test_module_review_export.py` (9 renderer cases — full render + ordering,
+  applied-result, suppressed exclusion, empty/no-check/no-model, special chars, suppressed-only)
+  and 2 route cases + a non-manager-403 entry in `test_course_routes.py`; a 2-case export block
+  in `ModuleReviewPanel.test.tsx` (blob download + failure). Frontend suite green (79 files /
+  1086 tests). Backend: new tests + module-review suite green; the only full-suite failures were
+  pre-existing Docker-runner container-lifecycle flakes (409 under load), which pass in isolation.
+
 ## ✅ Module review — Session 07: frontend findings UI (2026-07-06)
 
 Ran `.scratch/module_review/prompts/07_frontend_findings_ui.md` — replaced the placeholder

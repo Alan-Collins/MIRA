@@ -26,6 +26,7 @@ from ..course.material_indexing_service import (
     MaterialIndexingAlreadyRunning,
     MaterialIndexingService,
 )
+from ..course.module_review_export import render_review_markdown
 from ..course.module_review_fixes import (
     FIX_HANDLERS,
     FixContext,
@@ -2072,6 +2073,31 @@ async def delete_module_review(
     if review.status == "running":
         raise HTTPException(status_code=409, detail="A running review cannot be deleted.")
     await review_repo.delete_review(review.id)
+
+
+@router.get("/{run_slug}/module-reviews/{review_id}/export.md")
+async def export_module_review(
+    run_slug: str,
+    review_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> Response:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    review_repo = _module_review_repo(request)
+    review = await _review_or_404(review_repo, run, review_id)
+    module = await _module_by_id_or_404(repo, run, review.module_id)
+    findings = await review_repo.list_findings_for_review(review.id)
+    suppressions = await review_repo.list_suppressions_for_module(module.id)
+    markdown = render_review_markdown(review, findings, module, run, suppressions)
+    # Filename dates the export by the review's start (design §11).
+    date = (review.started_at or "")[:10] or "unknown"
+    filename = f"module-review-{module.slug}-{date}.md"
+    return Response(
+        content=markdown,
+        media_type="text/markdown",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 async def _load_finding(
