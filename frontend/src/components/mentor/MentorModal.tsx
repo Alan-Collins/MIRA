@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useBackdropClose } from '../../hooks/useBackdropClose';
 import type { Language, ServerMessage } from '../../lib/protocol';
 import { useWebSocket } from '../../hooks/useWebSocket';
 import { useChatHistory } from '../../hooks/useChatHistory';
@@ -133,14 +134,15 @@ export function MentorModal({ parentConvId, liveCode, onClose }: MentorModalProp
     send({ type: 'chat_cleared', conv_id: convId });
   };
 
+  const backdrop = useBackdropClose(onClose);
+
   return (
-    <div className="modal-overlay mentor-modal-overlay" onClick={onClose}>
+    <div className="modal-overlay mentor-modal-overlay" {...backdrop}>
       <div
         className="modal mentor-modal"
         role="dialog"
         aria-modal="true"
         aria-label="Mentor chat"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header mentor-modal__header">
           <h3>Mentor</h3>

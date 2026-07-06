@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useBackdropClose } from '../../hooks/useBackdropClose';
 import { authedFetch } from '../../lib/auth';
 import { MessageList } from '../chat/MessageList';
 import type { ChatEntry } from '../../hooks/useChatHistory';
@@ -51,14 +52,15 @@ export function PopupTranscriptModal({ convId, onClose }: PopupTranscriptModalPr
     return () => { cancelled = true; };
   }, [convId]);
 
+  const backdrop = useBackdropClose(onClose);
+
   return (
-    <div className="modal-overlay mentor-modal-overlay" onClick={onClose}>
+    <div className="modal-overlay mentor-modal-overlay" {...backdrop}>
       <div
         className="modal mentor-modal"
         role="dialog"
         aria-modal="true"
         aria-label="Mentor chat (read-only)"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header mentor-modal__header">
           <h3>Mentor chat</h3>

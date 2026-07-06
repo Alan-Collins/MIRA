@@ -1,3 +1,4 @@
+import { useBackdropClose } from '../hooks/useBackdropClose';
 import type { Debrief } from '../lib/debrief';
 
 type Props = {
@@ -16,9 +17,10 @@ type Props = {
  * topic for a persona card, or all topics for the parent exercise card).
  */
 export function DebriefModal({ debrief, message, onClose, onDiscuss, onClear }: Props) {
+  const backdrop = useBackdropClose(onClose);
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal modal--debrief" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-overlay" {...backdrop}>
+      <div className="modal modal--debrief" role="dialog" aria-modal="true">
         <div className="modal-header">
           <h3>Session Debrief</h3>
         </div>

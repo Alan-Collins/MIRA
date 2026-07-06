@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useBackdropClose } from '../../hooks/useBackdropClose';
 import { renderMarkdown } from '../../lib/markdown';
 import { formatDateTime } from '../../lib/datetime';
 import { Tooltip } from '../Tooltip';
@@ -37,6 +38,7 @@ export function ReviewQueueModal({
 }: Props) {
   // Per-share expanded preview, keyed by share id. Absent = collapsed.
   const [previews, setPreviews] = useState<Record<number, PreviewState>>({});
+  const backdrop = useBackdropClose(onClose);
 
   async function togglePreview(item: PendingShare, kind: PreviewKind) {
     const current = previews[item.id];
@@ -75,13 +77,12 @@ export function ReviewQueueModal({
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay" {...backdrop}>
       <div
         className="modal modal--review-queue"
         role="dialog"
         aria-modal="true"
         aria-label="Review queue"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
           <h3>Review queue</h3>

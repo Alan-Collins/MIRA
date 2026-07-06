@@ -10,7 +10,11 @@
   max-width: 90vw;
   height: 620px;
   max-height: 85vh;
+  min-width: 340px;
+  min-height: 360px;
   overflow: hidden;
+  /* Corner resize grip; a resize drag never dismisses (see useBackdropClose). */
+  resize: both;
 }
 
 .mentor-modal__header {
@@ -50,5 +54,6 @@
     max-height: 100%;
     border-radius: 0;
     border: none;
+    resize: none;
   }
 }

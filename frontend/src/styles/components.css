@@ -230,10 +230,28 @@
   color: var(--text);
 }
 
+/* Resizable content modals carry a native corner resize grip. An explicit
+   `width`/`height` sets the default size while the larger `max-*` gives drag
+   headroom; `overflow` must be non-visible for the grip to appear. Dragging it
+   does not dismiss the modal — see the useBackdropClose hook. */
 .modal--wide {
-  max-width: 640px;
+  width: min(640px, 94vw);
+  max-width: min(900px, 96vw);
   max-height: 85vh;
-  overflow-y: auto;
+  min-width: 320px;
+  min-height: 240px;
+  overflow: auto;
+  resize: both;
+}
+
+.modal--description {
+  width: min(560px, 94vw);
+  max-width: min(900px, 96vw);
+  max-height: 90vh;
+  min-width: 280px;
+  min-height: 160px;
+  overflow: auto;
+  resize: both;
 }
 
 .modal--wide label {

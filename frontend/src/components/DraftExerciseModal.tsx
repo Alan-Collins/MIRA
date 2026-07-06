@@ -1,3 +1,4 @@
+import { useBackdropClose } from '../hooks/useBackdropClose';
 import { ObjectivePicker, type PickableObjective } from './ObjectivePicker';
 
 // Modal for AI-drafting a candidate exercise. The manager picks the objectives
@@ -51,14 +52,15 @@ export function DraftExerciseModal({
   onDraft,
 }: Props) {
   const nothingSelected = Object.keys(selection).length === 0;
+  // Dismissal is disabled while a draft is in flight.
+  const backdrop = useBackdropClose(drafting ? undefined : onCancel);
   return (
-    <div className="modal-overlay" onClick={drafting ? undefined : onCancel}>
+    <div className="modal-overlay" {...backdrop}>
       <div
         className="modal modal--wide"
         role="dialog"
         aria-modal="true"
         aria-label="Draft exercise with AI"
-        onClick={(e) => e.stopPropagation()}
       >
         <h2>Draft a {KIND_LABELS[kind]} exercise with AI</h2>
         <p className="exercise-card__meta">

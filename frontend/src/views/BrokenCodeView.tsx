@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ResizeHandle } from '../components/ResizeHandle';
+import { useBackdropClose } from '../hooks/useBackdropClose';
 import type { CodeSnapshot, Language, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
@@ -130,6 +131,7 @@ export function BrokenCodeView({ routeState }: Props) {
   const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
   const [showResetModal, setShowResetModal] = useState(false);
   const [showDescriptionModal, setShowDescriptionModal] = useState(false);
+  const descriptionBackdrop = useBackdropClose(() => setShowDescriptionModal(false));
   const [editorUnlocked, setEditorUnlocked] = useState(false);
 
   const description = routeState?.exercise?.description ?? null;
@@ -468,8 +470,8 @@ export function BrokenCodeView({ routeState }: Props) {
         </div>
       )}
       {showDescriptionModal && (
-        <div className="modal-overlay" onClick={() => setShowDescriptionModal(false)}>
-          <div className="modal modal--description" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-overlay" {...descriptionBackdrop}>
+          <div className="modal modal--description" role="dialog" aria-modal="true">
             <div className="modal-header">
               <h3>Exercise</h3>
               <button className="btn-icon" aria-label="Close" onClick={() => setShowDescriptionModal(false)}>×</button>

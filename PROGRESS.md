@@ -1,5 +1,26 @@
 # Progress
 
+## ✅ Resizable modals + backdrop-close guard (2026-07-06)
+
+Fixed the Evidence modal closing when you drag its corner resize grip, then extended
+resizability to the other content-bearing modals with the same behavior.
+
+- **Root cause:** the overlay closed on any `onClick`. Dragging the native `resize: both`
+  grip to shrink the modal releases the mouse over the backdrop; the browser fires a
+  `click` on the overlay (common ancestor of press/release), dismissing the modal.
+- **Fix:** new `useBackdropClose(onClose)` hook returns `{onMouseDown, onClick}` that closes
+  only when press *and* release both land on the overlay itself (`target === currentTarget`).
+  Ignores stray resize clicks; also makes inner `stopPropagation` unnecessary.
+- **Applied to:** EvidenceModal (refactored onto the hook), PopupTranscriptModal, MentorModal,
+  ReviewQueueModal, DebriefModal, HelpModal, DraftExerciseModal (dismiss disabled while
+  drafting), and the four exercise description modals (Office Hours, Pair Coding, Broken Code,
+  Predict & Run). Small confirm/report dialogs intentionally left non-resizable.
+- **CSS:** each variant gets self-contained resize rules (explicit default `width`/`height`,
+  larger `max-*` for drag headroom, `min-*` floor, non-visible `overflow`). Mentor modal
+  disables resize in its phone-fullscreen breakpoint.
+- **Tests:** `useBackdropClose.test.ts` (5), EvidenceModal drag/backdrop cases, HelpModal
+  drag/backdrop cases. Full frontend suite green (1099); tsc + eslint clean.
+
 ## ✅ Frontend lint cleanup — 61 issues → 0 (2026-07-06)
 
 Cleared all 61 ESLint problems (`cd frontend && npm run lint`), mostly from the

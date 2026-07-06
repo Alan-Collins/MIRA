@@ -62,10 +62,16 @@
   margin-top: 8px;
 }
 
-/* Review queue modal */
+/* Review queue modal. Resizable via a native corner grip; a resize drag never
+   dismisses (see useBackdropClose). */
 .modal--review-queue {
-  max-width: 640px;
-  width: 100%;
+  width: min(640px, 94vw);
+  max-width: min(900px, 96vw);
+  max-height: 88vh;
+  min-width: 320px;
+  min-height: 200px;
+  overflow: auto;
+  resize: both;
 }
 
 .review-queue__list {

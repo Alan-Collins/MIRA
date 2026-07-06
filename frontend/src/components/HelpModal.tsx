@@ -1,3 +1,4 @@
+import { useBackdropClose } from '../hooks/useBackdropClose';
 import { navigate } from '../lib/navigate';
 import { renderMarkdown } from '../lib/markdown';
 import { getHelpTopic, type HelpTopicId } from '../help/registry';
@@ -8,6 +9,7 @@ interface HelpModalProps {
 }
 
 export function HelpModal({ topicId, onClose }: HelpModalProps) {
+  const backdrop = useBackdropClose(onClose);
   const topic = getHelpTopic(topicId);
   if (!topic) return null;
 
@@ -17,13 +19,12 @@ export function HelpModal({ topicId, onClose }: HelpModalProps) {
   }
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay" {...backdrop}>
       <div
         className="modal help-modal"
         role="dialog"
         aria-modal="true"
         aria-label={`Help: ${topic.title}`}
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
           <h3>Help</h3>

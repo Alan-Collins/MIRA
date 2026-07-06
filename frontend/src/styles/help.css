@@ -190,11 +190,19 @@
 }
 
 /* ─── Help modal (per-interface "?" button) ─────────────────────────────── */
+/* Resizable via a native corner grip; a resize drag never dismisses
+   (see useBackdropClose). The inner .help-modal-content scrolls, so the dialog
+   itself clips (overflow: hidden) to keep a single scroll region. */
 .help-modal {
-  max-width: 640px;
+  width: min(640px, 94vw);
+  max-width: min(900px, 96vw);
   max-height: 80vh;
+  min-width: 320px;
+  min-height: 240px;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  resize: both;
 }
 
 .help-modal-content {
