@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useState } from 'react';
 
 export interface ConvIdInfo {
   convId: string;
@@ -6,8 +6,10 @@ export interface ConvIdInfo {
   parentConvId: string | null;
 }
 
+// The conv info is derived from the URL, which is fixed for a mounted popup, so
+// a lazy useState initializer computes it once and keeps a stable reference.
 export function useConvId(): ConvIdInfo {
-  return useMemo(() => {
+  const [info] = useState<ConvIdInfo>(() => {
     const params = new URLSearchParams(window.location.search);
     const isPopup = params.get('popup') === '1';
     if (isPopup) {
@@ -16,5 +18,6 @@ export function useConvId(): ConvIdInfo {
       return { convId, isPopup: true, parentConvId: parentConvId ?? null };
     }
     return { convId: '', isPopup: false, parentConvId: null };
-  }, []);
+  });
+  return info;
 }

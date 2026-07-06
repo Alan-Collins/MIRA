@@ -18,21 +18,24 @@ const SHOW_DELAY_MS = 600;
  * not mistaken for an AI/API error (those surface separately in the chat panel).
  */
 export function ConnectionBanner({ status }: { status: WsStatus }) {
-  const [visible, setVisible] = useState(false);
+  const isConnected = status === 'connected';
+  const [graceElapsed, setGraceElapsed] = useState(false);
 
+  // Depending on `isConnected` (not raw `status`) means the reconnect loop's
+  // disconnected↔connecting oscillation does not re-run this effect: the grace
+  // timer runs to completion and, once elapsed, the banner stays sticky until we
+  // actually reconnect. The cleanup fires on reconnect (or unmount), clearing a
+  // pending timer and resetting the grace so a later outage waits afresh.
   useEffect(() => {
-    // A live link hides the banner immediately and cancels any pending show.
-    if (status === 'connected') {
-      setVisible(false);
-      return;
-    }
-    // Otherwise arm the grace timer. Re-arming on each status change (e.g.
-    // disconnected→connecting) without clearing `visible` keeps the banner
-    // sticky across the reconnect oscillation until we actually reconnect.
-    const timer = window.setTimeout(() => setVisible(true), SHOW_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [status]);
+    if (isConnected) return;
+    const timer = window.setTimeout(() => setGraceElapsed(true), SHOW_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setGraceElapsed(false);
+    };
+  }, [isConnected]);
 
+  const visible = !isConnected && graceElapsed;
   if (!visible) return null;
   return (
     <div className="connection-banner" role="status">

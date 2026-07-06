@@ -15,7 +15,9 @@ import { useEffect, useRef } from 'react';
  */
 export function useLeaveOnBack(onBack: () => void): void {
   const ref = useRef(onBack);
-  ref.current = onBack;
+  useEffect(() => {
+    ref.current = onBack;
+  });
   useEffect(() => {
     const handler = () => ref.current();
     window.addEventListener('popstate', handler);

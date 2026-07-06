@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 
@@ -42,14 +42,21 @@ export function UserManagementView() {
   const [createError, setCreateError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  function loadUsers() {
-    setLoading(true);
-    fetchUsers()
-      .then((data) => { setUsers(data); setLoading(false); })
-      .catch((e: Error) => { setError(e.message); setLoading(false); });
-  }
+  const loadUsers = useCallback(async () => {
+    try {
+      setUsers(await fetchUsers());
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  useEffect(() => { loadUsers(); }, []);
+  useEffect(() => {
+    void (async () => {
+      await loadUsers();
+    })();
+  }, [loadUsers]);
 
   async function handleDeleteConfirm() {
     if (!deleteTarget) return;
@@ -66,7 +73,8 @@ export function UserManagementView() {
       setDeleteError(data.detail ?? 'Delete failed');
       return;
     }
-    loadUsers();
+    setLoading(true);
+    void loadUsers();
   }
 
   async function handleCreate(e: React.FormEvent) {
@@ -100,7 +108,8 @@ export function UserManagementView() {
     setUsername('');
     setPassword('');
     setRole('user');
-    loadUsers();
+    setLoading(true);
+    void loadUsers();
   }
 
   function startEditName(user: UserRecord) {

@@ -209,7 +209,9 @@ export function PairCodingView({ routeState }: Props) {
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
   const convIdRef = useRef(convId);
-  convIdRef.current = convId;
+  useEffect(() => {
+    convIdRef.current = convId;
+  });
   useEffect(() => {
     if (!convId) return;
     return onOpen(() => send({
@@ -316,7 +318,7 @@ export function PairCodingView({ routeState }: Props) {
     });
   };
 
-  const isNavigator = modeRef.current === 'navigator';
+  const isNavigator = (routeState?.mode ?? null) === 'navigator';
   const isDriver = !isNavigator;
   const isAtCurrent =
     !isDriver ||

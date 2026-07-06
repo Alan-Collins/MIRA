@@ -151,7 +151,7 @@ describe('SystemConfigView — save', () => {
     await userEvent.click(saveBtn);
 
     const patchCall = mockFetch.mock.calls.find(
-      ([url, opts]: any[]) => url === '/manager/config' && opts?.method === 'PATCH'
+      ([url, opts]: [string, RequestInit]) => url === '/manager/config' && opts?.method === 'PATCH'
     );
     expect(patchCall).toBeDefined();
   });
@@ -226,7 +226,7 @@ describe('SystemConfigView — user management table', () => {
     await userEvent.click(screen.getByRole('button', { name: /promote/i }));
 
     const patchCall = mockFetch.mock.calls.find(
-      ([url, opts]: any[]) =>
+      ([url, opts]: [string, RequestInit]) =>
         typeof url === 'string' && url.startsWith('/manager/users/') && opts?.method === 'PATCH'
     );
     expect(patchCall).toBeDefined();

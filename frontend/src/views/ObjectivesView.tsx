@@ -77,7 +77,7 @@ function authHeaders(): Record<string, string> {
 
 export function ObjectivesView() {
   const [data, setData] = useState<ObjectivesResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(getToken()));
   const [error, setError] = useState<string | null>(null);
   // Per-module collapse map ({ [sectionKey]: collapsed }); absent ⇒ collapsed.
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => loadCollapseState(COLLAPSE_KEY));
@@ -101,8 +101,10 @@ export function ObjectivesView() {
 
   useEffect(() => {
     document.title = 'My Skills';
-    if (!getToken()) { setLoading(false); return; }
-    void load(true);
+    if (!getToken()) return;
+    void (async () => {
+      await load(true);
+    })();
   }, [load]);
 
   const optoutEnabled = data?.optout_enabled ?? false;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getToken } from '../lib/auth';
-import { formatBytes, type ExerciseDataFile } from './ExerciseDataFilesSection';
+import { formatBytes, type ExerciseDataFile } from './exerciseDataFiles';
 
 /**
  * Read-only list of an exercise's data files for students. These files are
@@ -11,10 +11,7 @@ export function ExerciseDataFileList({ exerciseId }: { exerciseId: number | null
   const [files, setFiles] = useState<ExerciseDataFile[]>([]);
 
   useEffect(() => {
-    if (exerciseId == null) {
-      setFiles([]);
-      return;
-    }
+    if (exerciseId == null) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -32,7 +29,7 @@ export function ExerciseDataFileList({ exerciseId }: { exerciseId: number | null
     return () => { cancelled = true; };
   }, [exerciseId]);
 
-  if (files.length === 0) return null;
+  if (exerciseId == null || files.length === 0) return null;
 
   return (
     <div className="data-file-list" aria-label="Exercise data files">

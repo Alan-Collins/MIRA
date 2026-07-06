@@ -396,10 +396,23 @@ export function ExerciseConfigView() {
   );
   const selectedModuleId = metaForm.module_id ? Number(metaForm.module_id) : null;
 
-  useEffect(() => {
+  // On a real tab switch (not the initial mount), tear down the open form and
+  // show the loading state. Adjusting state during render is React's recommended
+  // alternative to a setState-in-effect reset; `loading` already inits to true so
+  // the first mount needs no reset here.
+  const [prevActiveTab, setPrevActiveTab] = useState(activeTab);
+  if (activeTab !== prevActiveTab) {
+    setPrevActiveTab(activeTab);
     setLoading(true);
-    // Don't tear down a restored form on the initial mount; only a real tab
-    // switch closes the open form.
+    setShowForm(false);
+    setError(null);
+    setTestDraftId(null);
+    setTestSessions([]);
+  }
+
+  useEffect(() => {
+    // Restore a saved form on the initial mount only; a tab switch (handled
+    // above) has already closed any open form.
     if (firstRun.current) {
       firstRun.current = false;
       if (restored != null) {
@@ -407,11 +420,6 @@ export function ExerciseConfigView() {
         const listId = restored.editingId ?? restored.testDraftId;
         if (listId != null) void loadTestSessions(listId);
       }
-    } else {
-      setShowForm(false);
-      setError(null);
-      setTestDraftId(null);
-      setTestSessions([]);
     }
     fetchExercises(activeTab)
       .then((data) => { setExercises(data); setLoading(false); })
@@ -1007,17 +1015,17 @@ export function ExerciseConfigView() {
   // Keep completion_criterion_uids a subset of the targeted criteria: drop any
   // uid no longer targeted (e.g. after un-ticking a criterion). Skipped until
   // coverage has loaded so an edit-open selection isn't wiped before its
-  // objectives arrive.
-  useEffect(() => {
-    if (pickableObjectives.length === 0) return;
+  // objectives arrive. Adjusting state during render (guarded so it converges)
+  // is React's recommended alternative to a setState-in-effect for this prune.
+  if (pickableObjectives.length > 0) {
     const targeted = new Set(targetedCriteria.map((c) => c.uid));
-    setMetaForm((f) => {
-      const pruned = f.completion_criterion_uids.filter((uid) => targeted.has(uid));
-      return pruned.length === f.completion_criterion_uids.length
-        ? f
-        : { ...f, completion_criterion_uids: pruned };
-    });
-  }, [targetedCriteria, pickableObjectives.length]);
+    if (metaForm.completion_criterion_uids.some((uid) => !targeted.has(uid))) {
+      setMetaForm((f) => ({
+        ...f,
+        completion_criterion_uids: f.completion_criterion_uids.filter((uid) => targeted.has(uid)),
+      }));
+    }
+  }
 
   function toggleCompletionCriterion(uid: string, checked: boolean) {
     setMetaForm((f) => ({

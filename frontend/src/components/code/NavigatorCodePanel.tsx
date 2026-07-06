@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import { CodePanel, EMPTY_CODE_STATE } from './CodePanel';
+import { useState } from 'react';
+import { CodePanel } from './CodePanel';
+import { EMPTY_CODE_STATE } from './codeState';
 import type { CodeSnapshot } from '../../lib/protocol';
 
 interface NavigatorCodePanelProps {
@@ -21,16 +22,18 @@ export function NavigatorCodePanel({ history, historyIndex, onBack, onForward }:
   const hasDiff = historyIndex > 0;
 
   const [viewMode, setViewMode] = useState<'source' | 'diff'>('source');
-  const prevLengthRef = useRef(0);
-  useEffect(() => {
-    const isNewSnapshot = history.length > prevLengthRef.current;
-    prevLengthRef.current = history.length;
-    if (!hasDiff) {
-      setViewMode('source');
-    } else if (isNewSnapshot) {
-      setViewMode('diff');
-    }
-  }, [history.length, hasDiff]);
+  // Auto-switch view when the snapshot set changes: force source when there is
+  // no diff to show, and jump to diff whenever a new snapshot arrives. Adjusting
+  // state during render (React's recommended alternative to a setState effect).
+  const [prevLength, setPrevLength] = useState(0);
+  if (history.length !== prevLength) {
+    const isNewSnapshot = history.length > prevLength;
+    setPrevLength(history.length);
+    if (!hasDiff) setViewMode('source');
+    else if (isNewSnapshot) setViewMode('diff');
+  } else if (!hasDiff && viewMode !== 'source') {
+    setViewMode('source');
+  }
 
   const codeState = current
     ? {

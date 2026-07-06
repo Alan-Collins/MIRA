@@ -13,8 +13,8 @@ beforeAll(() => {
     unobserve() {}
     disconnect() {}
   };
-  vi.stubGlobal('requestAnimationFrame', (_cb: FrameRequestCallback) => 0);
-  vi.stubGlobal('cancelAnimationFrame', (_id: number) => {});
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+  vi.stubGlobal('cancelAnimationFrame', () => {});
 });
 
 function getCMEditor() {

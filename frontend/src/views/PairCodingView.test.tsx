@@ -13,7 +13,7 @@ let capturedOnMessage: (msg: ServerMessage) => void = () => {};
 const mockSend = vi.fn();
 const mockOnOpen = (h: () => void) => { h(); return () => {}; };
 const { mockGetMentorForParent } = vi.hoisted(() => ({
-  mockGetMentorForParent: vi.fn((_parentConvId: string) => 'mentor-test-id'),
+  mockGetMentorForParent: vi.fn(() => 'mentor-test-id'),
 }));
 
 vi.mock('../hooks/useWebSocket', () => ({
@@ -814,7 +814,7 @@ describe('PairCodingView — message click to revert code state', () => {
         { language: 'python', content: 'x = 1', ts: '2024-01-01T00:00:01.000Z' },
         { language: 'python', content: 'x = 2', ts: '2024-01-01T00:00:02.000Z' },
       ],
-    } as any);
+    } as ServerMessage);
 
     await waitFor(() => expect(screen.getByText('2 / 2')).toBeInTheDocument());
     await user.click(screen.getByText(/First version/i));
@@ -836,7 +836,7 @@ describe('PairCodingView — message click to revert code state', () => {
         { language: 'python', content: 'x = 1', ts: '2024-01-01T00:00:01.000Z' },
         { language: 'python', content: 'x = 2', ts: '2024-01-01T00:00:02.000Z' },
       ],
-    } as any);
+    } as ServerMessage);
 
     await waitFor(() => expect(screen.getByText('Current')).toBeInTheDocument());
     await user.click(screen.getByText(/First version/i));
@@ -1009,7 +1009,7 @@ describe('PairCodingView — navigator code history', () => {
         { language: 'python', content: 'x = 1', ts: '2024-01-01T00:00:00.000Z' },
         { language: 'python', content: 'x = 2', ts: '2024-01-01T00:01:00.000Z' },
       ],
-    } as any);
+    } as ServerMessage);
     await waitFor(() => expect(screen.getByRole('button', { name: /back/i })).toBeInTheDocument());
   });
 

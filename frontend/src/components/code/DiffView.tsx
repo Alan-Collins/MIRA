@@ -7,6 +7,20 @@ interface DiffViewProps {
   language: string;
 }
 
+type DiffOps = ReturnType<typeof computeDiff>;
+
+// New-side line number to show for each op (blank for deletions). Computed in a
+// plain helper so the running counter isn't a reassigned variable in render.
+function displayLineNumbers(ops: DiffOps): string[] {
+  let lineNum = 1;
+  return ops.map((op) => {
+    if (op.type === 'del') return '';
+    const num = String(lineNum);
+    lineNum += 1;
+    return num;
+  });
+}
+
 export function DiffView({ oldContent, newContent, language }: DiffViewProps) {
   if (!oldContent && !newContent) {
     return <div className="code-empty">No diff available.</div>;
@@ -14,16 +28,15 @@ export function DiffView({ oldContent, newContent, language }: DiffViewProps) {
   const oldLines = (oldContent || '').split('\n');
   const newLines = (newContent || '').split('\n');
   const ops = computeDiff(oldLines, newLines);
+  const lineNums = displayLineNumbers(ops);
 
-  let lineNum = 1;
   return (
     <table className="code-table">
       <tbody>
         {ops.map((op, i) => {
           const rowClass = op.type === 'add' ? 'diff-add' : op.type === 'del' ? 'diff-del' : '';
           const marker = op.type === 'add' ? '+' : op.type === 'del' ? '−' : ' ';
-          const displayNum = op.type === 'del' ? '' : String(lineNum);
-          if (op.type !== 'del') lineNum += 1;
+          const displayNum = lineNums[i];
           const html = highlightCode(op.line, language) || '&ZeroWidthSpace;';
           return (
             <tr key={i} className={rowClass}>

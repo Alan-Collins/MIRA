@@ -16,7 +16,7 @@ export class MockWebSocket {
   onerror: ((e: Event) => void) | null = null;
   onmessage: ((e: { data: string }) => void) | null = null;
 
-  send = vi.fn((_data: string) => {});
+  send = vi.fn(() => {});
   close = vi.fn(() => {
     this.readyState = MockWebSocket.CLOSED;
     this.onclose?.();
@@ -24,6 +24,10 @@ export class MockWebSocket {
 
   constructor(url: string) {
     this.url = url;
+    // Track the most recently constructed instance so tests can drive it. The
+    // source under test calls `new WebSocket(url)` directly, so this singleton
+    // hook must live in the constructor.
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
     lastWs = this;
   }
 

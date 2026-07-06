@@ -1,5 +1,32 @@
 # Progress
 
+## ✅ Frontend lint cleanup — 61 issues → 0 (2026-07-06)
+
+Cleared all 61 ESLint problems (`cd frontend && npm run lint`), mostly from the
+`eslint-plugin-react-hooks@7` React Compiler rules. Lint, `tsc --noEmit`, and the full
+frontend suite (1086 tests) all green.
+
+- **Mechanical** (test files/lib): removed unused params/imports, `let`→`const`, typed
+  `any[]` mock-call destructures as `[string, RequestInit]`, `as any`→`as ServerMessage`;
+  justified `eslint-disable` for the ANSI `no-control-regex` and the `no-this-alias`
+  singleton in `wsTestUtils.ts`.
+- **react-hooks/refs** (ref writes/reads during render): moved `ref.current = …` sync
+  assignments into effects (`useWebSocket`, `useLeaveOnBack`, `OfficeHoursView`,
+  `PairCodingView`, `AssessorView`, `BrokenCodeView`, `MentorStandaloneView`); read
+  `routeState.mode` instead of a ref in render; replaced copy-ID timer refs in
+  `ConversationSidebar`/`ExerciseHistoryView` with self-clearing effects.
+- **react-hooks/set-state-in-effect**: prop-driven resets rewritten as "adjust state
+  during render" with prev-key guards (`CodePanel`, `NavigatorCodePanel`, `EvidenceModal`,
+  `CourseConfigView`, `ExerciseConfigView`); `ConnectionBanner` re-keyed on `isConnected`
+  with grace reset in cleanup; `useIsPhone` → `useSyncExternalStore`; async loaders wrapped
+  in inline IIFEs (`ExerciseDataFilesSection`, `UserManagementView`, `ObjectivesView`,
+  `ExerciseListView`); `loading` states initialized to avoid sync resets.
+- **Other compiler rules**: `DiffView` running line-number counter extracted to a pure
+  helper (immutability); `useConvId` `useMemo([])`→lazy `useState` initializer
+  (preserve-manual-memoization); `EMPTY_CODE_STATE`/`formatBytes` moved to `codeState.ts` /
+  `exerciseDataFiles.ts` (react-refresh only-export-components); `EvidenceModal` `codeHistory`
+  wrapped in `useMemo` (exhaustive-deps).
+
 ## ✅ Module review — Session 08: markdown export + documentation (2026-07-06)
 
 Ran `.scratch/module_review/prompts/08_export_and_docs.md` — added the server-rendered

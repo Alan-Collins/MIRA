@@ -967,22 +967,35 @@ export function CourseConfigView() {
     loadCourses();
   }, []);
 
-  useEffect(() => {
+  // Clear the loaded detail when no course is selected. Adjusting state during
+  // render is React's recommended alternative to a setState-in-effect reset.
+  const [prevSelectedSlug, setPrevSelectedSlug] = useState(selectedSlug);
+  if (selectedSlug !== prevSelectedSlug) {
+    setPrevSelectedSlug(selectedSlug);
     if (!selectedSlug) {
       setDetail(null);
       setSelectedModuleId(null);
       setUnassignedSelected(false);
-      return;
     }
+  }
+
+  useEffect(() => {
+    if (!selectedSlug) return;
     loadDetail(selectedSlug);
+    // loadDetail is a stable component-scoped loader; re-run only on slug change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSlug]);
 
-  // Reset the (lazily loaded) seed draft when the module or tab changes so stale seeds
-  // from another module never show. Seeds are fetched when the manager expands the panel.
-  useEffect(() => {
+  // Reset the (lazily loaded) seed draft when the module or tab changes so stale
+  // seeds from another module never show. Seeds are fetched when the manager
+  // expands the panel. Adjusting state during render avoids a setState effect.
+  const seedResetKey = `${selectedModuleId} ${activeTab}`;
+  const [prevSeedResetKey, setPrevSeedResetKey] = useState(seedResetKey);
+  if (seedResetKey !== prevSeedResetKey) {
+    setPrevSeedResetKey(seedResetKey);
     setSeedsDraft(EMPTY_SEEDS_DRAFT);
     setSeedsMessage(null);
-  }, [selectedModuleId, activeTab]);
+  }
 
   async function loadCourses() {
     setLoading(true);

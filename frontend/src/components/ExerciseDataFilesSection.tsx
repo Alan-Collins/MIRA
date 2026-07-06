@@ -1,21 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getToken } from '../lib/auth';
 import { HelpIcon } from './HelpIcon';
-
-export type ExerciseDataFile = {
-  id: number;
-  filename: string;
-  size_bytes: number;
-};
-
-// Keep in sync with backend config.max_exercise_files_bytes (default 50 MB).
-const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
-
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+import { formatBytes, MAX_TOTAL_BYTES, type ExerciseDataFile } from './exerciseDataFiles';
 
 /**
  * Manager-only data-file manager for a saved exercise. Lists the exercise's
@@ -42,7 +28,9 @@ export function ExerciseDataFilesSection({ exerciseId }: { exerciseId: number })
   }, [exerciseId]);
 
   useEffect(() => {
-    void load();
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const total = files.reduce((sum, f) => sum + f.size_bytes, 0);

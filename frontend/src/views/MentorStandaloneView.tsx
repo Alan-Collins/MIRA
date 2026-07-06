@@ -154,11 +154,13 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
   const joinHandlerRef = useRef<() => void>(() => {});
-  joinHandlerRef.current = () => {
-    if (activeConvId) {
-      send({ type: 'join', conv_id: activeConvId, is_popup: false, parent_conv_id: null });
-    }
-  };
+  useEffect(() => {
+    joinHandlerRef.current = () => {
+      if (activeConvId) {
+        send({ type: 'join', conv_id: activeConvId, is_popup: false, parent_conv_id: null });
+      }
+    };
+  });
   useEffect(() => onOpen(() => joinHandlerRef.current()), [onOpen]);
 
   // Re-join when active conversation changes

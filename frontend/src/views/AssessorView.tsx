@@ -120,9 +120,11 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
   const joinRef = useRef<() => void>(() => {});
-  joinRef.current = () => {
-    if (convId) send({ type: 'join', conv_id: convId, is_popup: false, parent_conv_id: null });
-  };
+  useEffect(() => {
+    joinRef.current = () => {
+      if (convId) send({ type: 'join', conv_id: convId, is_popup: false, parent_conv_id: null });
+    };
+  });
   useEffect(() => onOpen(() => joinRef.current()), [onOpen]);
 
   const joinedRef = useRef(false);

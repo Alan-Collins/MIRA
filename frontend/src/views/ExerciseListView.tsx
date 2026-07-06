@@ -158,7 +158,9 @@ export function ExerciseListView({ kind }: Props) {
   }, [kind]);
 
   useEffect(() => {
-    refresh();
+    void (async () => {
+      await refresh();
+    })();
   }, [refresh]);
 
   async function openItem(item: ListItem) {

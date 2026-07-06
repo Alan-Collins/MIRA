@@ -297,7 +297,9 @@ export function BrokenCodeView({ routeState }: Props) {
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
   const convIdRef = useRef(convId);
-  convIdRef.current = convId;
+  useEffect(() => {
+    convIdRef.current = convId;
+  });
   useEffect(() => {
     if (!convId) return;
     return onOpen(() => send({

@@ -42,7 +42,9 @@ export function useWebSocket(url: string, onMessage: (msg: ServerMessage) => voi
   const onMessageRef = useRef(onMessage);
   const openHandlersRef = useRef<Set<() => void>>(new Set());
 
-  onMessageRef.current = onMessage;
+  useEffect(() => {
+    onMessageRef.current = onMessage;
+  });
 
   useEffect(() => {
     let disposed = false;

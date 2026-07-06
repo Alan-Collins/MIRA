@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { authedFetch, getUserRole, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { TopBar } from '../components/TopBar';
@@ -73,10 +73,11 @@ function HistoryList({
   showStars: boolean;
 }) {
   const [copiedConvId, setCopiedConvId] = useState<string | null>(null);
-  const copiedTimer = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
-  }, []);
+  useEffect(() => {
+    if (copiedConvId === null) return;
+    const timer = window.setTimeout(() => setCopiedConvId(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copiedConvId]);
 
   async function copySessionId(convId: string) {
     try {
@@ -85,8 +86,6 @@ function HistoryList({
       return;
     }
     setCopiedConvId(convId);
-    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
-    copiedTimer.current = window.setTimeout(() => setCopiedConvId(null), 1500);
   }
 
   function menuItemsFor(entry: HistoryEntry): CardMenuItem[] {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 /**
  * Phone breakpoint shared by the JS layout logic and the CSS media queries.
@@ -16,21 +16,20 @@ const QUERY = `(max-width: ${PHONE_MAX_WIDTH}px)`;
  * is unavailable (e.g. SSR or test environments without it), so the desktop
  * layout is the safe default.
  */
+function subscribe(onChange: () => void): () => void {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {};
+  const mql = window.matchMedia(QUERY);
+  mql.addEventListener('change', onChange);
+  return () => mql.removeEventListener('change', onChange);
+}
+
+function getSnapshot(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia(QUERY).matches;
+}
+
 export function useIsPhone(): boolean {
-  const [isPhone, setIsPhone] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return false;
-    return window.matchMedia(QUERY).matches;
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mql = window.matchMedia(QUERY);
-    const onChange = (e: MediaQueryListEvent | { matches: boolean }) => setIsPhone(e.matches);
-    // Sync once in case the viewport changed between initial state and effect.
-    setIsPhone(mql.matches);
-    mql.addEventListener('change', onChange);
-    return () => mql.removeEventListener('change', onChange);
-  }, []);
-
-  return isPhone;
+  // Subscribing to the media query via useSyncExternalStore keeps React in sync
+  // with the external `matchMedia` store without an effect that calls setState.
+  return useSyncExternalStore(subscribe, getSnapshot, () => false);
 }

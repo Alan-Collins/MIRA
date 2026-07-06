@@ -6,9 +6,9 @@ const mockNavigate = vi.fn();
 vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
 vi.mock('../lib/auth', () => ({ getToken: () => 'test-token' }));
 
-const mockGetOrCreate = vi.fn((_e: number, _t: number, _u: string) => 'office_hours_1_0-testid');
-const mockFreshForPersona = vi.fn((_e: number, _t: number, _u: string) => Promise.resolve('office_hours_1_0-fresh'));
-const mockPeekForPersona = vi.fn((_e: number, _t: number, _u: string): string | null => 'office_hours_1_0-current');
+const mockGetOrCreate = vi.fn((): string => 'office_hours_1_0-testid');
+const mockFreshForPersona = vi.fn((): Promise<string> => Promise.resolve('office_hours_1_0-fresh'));
+const mockPeekForPersona = vi.fn((): string | null => 'office_hours_1_0-current');
 vi.mock('../lib/convId', () => ({
   getOrCreateConvIdForPersona: (exerciseId: number, topicIndex: number, updatedAt: string) =>
     mockGetOrCreate(exerciseId, topicIndex, updatedAt),

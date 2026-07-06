@@ -16,7 +16,7 @@ import {
 // Capture the onMessage callback so tests can inject server messages directly.
 let capturedOnMessage: (msg: ServerMessage) => void = () => {};
 const mockSend = vi.fn();
-let mockStatus: 'connecting' | 'connected' | 'disconnected' = 'connected';
+const mockStatus: 'connecting' | 'connected' | 'disconnected' = 'connected';
 
 // Stable reference — mimics useCallback([], []) in the real hook so that
 // useJoinOnOpen's effect does not re-fire on every re-render.
@@ -32,8 +32,8 @@ vi.mock('../hooks/useWebSocket', () => ({
 // Mock convId module with new API — use vi.fn() for exerciseWasUpdatedSinceLastSession
 // so individual tests can override its return value without vi.doMock side effects.
 const { mockWasUpdated, mockGetMentorForParent } = vi.hoisted(() => ({
-  mockWasUpdated: vi.fn((_a: unknown, _b: unknown) => false),
-  mockGetMentorForParent: vi.fn((_parentConvId: string) => 'mentor-test-id'),
+  mockWasUpdated: vi.fn(() => false),
+  mockGetMentorForParent: vi.fn(() => 'mentor-test-id'),
 }));
 
 vi.mock('../lib/convId', () => ({

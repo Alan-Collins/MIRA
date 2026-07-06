@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ExerciseDataFilesSection, formatBytes } from './ExerciseDataFilesSection';
+import { ExerciseDataFilesSection } from './ExerciseDataFilesSection';
+import { formatBytes } from './exerciseDataFiles';
 
 vi.mock('../lib/auth', () => ({ getToken: () => 'tok' }));
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Tooltip } from '../Tooltip';
 import { CardMenu, type CardMenuItem } from '../CardMenu';
 
@@ -41,10 +41,11 @@ export function ConversationSidebar({ conversations, activeConvId, onSelect, onN
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const copiedTimer = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
-  }, []);
+  useEffect(() => {
+    if (copiedId === null) return;
+    const timer = window.setTimeout(() => setCopiedId(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copiedId]);
 
   function handleTitleClick(conv: ConversationMeta) {
     if (conv.conv_id === activeConvId) {
@@ -69,8 +70,6 @@ export function ConversationSidebar({ conversations, activeConvId, onSelect, onN
       return; // clipboard blocked — leave the row unchanged
     }
     setCopiedId(convId);
-    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
-    copiedTimer.current = window.setTimeout(() => setCopiedId(null), 1500);
   }
 
   function menuItemsFor(conv: ConversationMeta): CardMenuItem[] {

@@ -19,6 +19,9 @@ type Ipynb = {
   metadata?: { kernelspec?: { language?: string; name?: string } };
 };
 
+// Matches ANSI escape sequences, which by definition begin with the ESC (0x1b)
+// control character — flagged by no-control-regex but intentional here.
+// eslint-disable-next-line no-control-regex
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 
 function joinSource(src: string | string[]): string {
