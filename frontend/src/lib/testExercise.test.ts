@@ -53,9 +53,47 @@ describe('testExercise', () => {
     expect(JSON.parse(opts.body)).toEqual({ topic_index: 2 });
   });
 
+  it('surfaces the backend detail string when preparing a draft fails', async () => {
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({ detail: 'TA topic q1 requires at least one expected component' }),
+    });
+    await expect(createTestDraft({ kind: 'ta_office_hours', title: 'X' })).rejects.toThrow(
+      'TA topic q1 requires at least one expected component',
+    );
+  });
+
+  it('surfaces pydantic validation detail (list form) when preparing a draft fails', async () => {
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () => Promise.resolve({
+        detail: [{ loc: ['body', 'title'], msg: 'Field required', type: 'missing' }],
+      }),
+    });
+    await expect(createTestDraft({ kind: 'pair_coding' } as Record<string, unknown>)).rejects.toThrow(
+      /title.*Field required/,
+    );
+  });
+
+  it('falls back to the status code when the error body has no detail', async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 500, json: () => Promise.reject(new Error('no body')) });
+    await expect(createTestDraft({ kind: 'pair_coding', title: 'X' })).rejects.toThrow('500');
+  });
+
   it('throws when starting a session fails', async () => {
-    mockFetch.mockResolvedValue({ ok: false, status: 500 });
+    mockFetch.mockResolvedValue({ ok: false, status: 500, json: () => Promise.reject(new Error('no body')) });
     await expect(createTestSession(9)).rejects.toThrow();
+  });
+
+  it('surfaces the backend detail when starting a session fails', async () => {
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: () => Promise.resolve({ detail: 'Draft exercise not found' }),
+    });
+    await expect(createTestSession(9)).rejects.toThrow('Draft exercise not found');
   });
 
   it('lists test sessions, returning [] on error', async () => {
