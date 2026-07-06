@@ -270,6 +270,24 @@ class ChatService:
         user = self._session_user.get(conv_id)
         return user.id if user is not None else None
 
+    async def _owner_is_manager(self, user_id: int | str | None) -> bool:
+        """True when the session owner is a manager (instructor) account.
+
+        Managers are not tracked learners: their test-exercise runs, the mentor
+        popups those spawn, and their "view as user" impersonation sessions must
+        never write student learning evidence. Returns False when the role can't
+        be determined (no user repo wired, or no owner id), leaving the pipeline's
+        other gates in charge.
+        """
+        if self._user_repo is None or user_id is None:
+            return False
+        try:
+            user = await self._user_repo.get_by_id(int(user_id))
+        except Exception:
+            logger.warning("owner-role lookup failed for user %s", user_id)
+            return False
+        return user is not None and user.role == "manager"
+
     def usage_label(self, conv_id: str, base: str) -> str:
         """Token-usage label for a turn, prefixing ``test_`` for test-exercise
         runs so their cost lands in the manager "Test runs" spend category."""
@@ -732,6 +750,21 @@ class ChatService:
             session = await self._repo.get_session(conv_id)
             if session is not None and session.is_test_run:
                 logger.debug("summarisation pipeline skipped: test run for %s", conv_id)
+                return
+            # Manager-owned sessions never feed learning-evidence extraction. A
+            # manager is an instructor, not a tracked learner, so their practice
+            # must never write student evidence. This is the catch-all for the
+            # cases the is_test_run flag above does NOT cover: a mentor popup
+            # opened during a test-exercise run (owned by the manager, but carrying
+            # no test flag of its own) and a manager "view as user" impersonation
+            # session (an ordinary student-kind session owned by the manager).
+            owner_id = user_id if user_id is not None else (
+                session.user_id if session is not None else None
+            )
+            if await self._owner_is_manager(owner_id):
+                logger.debug(
+                    "summarisation pipeline skipped: manager-owned session %s", conv_id,
+                )
                 return
             # Mentor standalone sessions are not summarized by default: most carry no
             # learning signal (logistics, meta, exercise-design chats). The mentor sets

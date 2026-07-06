@@ -60,7 +60,9 @@ async def repo(tmp_path: Path):
         await r.close()
 
 
-def _make_chat_service(repo: SqliteRepository) -> ChatService:
+def _make_chat_service(
+    repo: SqliteRepository, *, user_repo: Any | None = None
+) -> ChatService:
     profile_repo = ProfileRepository(repo._conn)
     evidence_repo = EvidenceRepository(repo._conn)
     return ChatService(
@@ -72,6 +74,7 @@ def _make_chat_service(repo: SqliteRepository) -> ChatService:
         conn_manager=ConnectionManager(),
         profile_repo=profile_repo,
         evidence_repo=evidence_repo,
+        user_repo=user_repo,
     )
 
 
@@ -103,6 +106,65 @@ async def test_skips_manager_test_run_sessions(repo: SqliteRepository) -> None:
     await service.maybe_run_pipeline("office_hours-test", 1, summarizer)
 
     assert summarizer.calls == []
+
+
+async def test_skips_manager_owned_impersonation_session(repo: SqliteRepository) -> None:
+    """A manager "view as user" (impersonation) session is owned by the manager's
+    own account. A manager is an instructor, not a tracked learner, so their
+    practice must never write student learning evidence — even though the session
+    carries no is_test_run flag."""
+    from mira.auth.repository import UserRepository
+    from .conftest import seed_users
+
+    await seed_users(repo._conn, (2, "instructor"), role="manager")
+    await repo.ensure_session("office_hours-imp", kind="student", user_id=2)
+    await _seed_user_turns(repo, "office_hours-imp", count=5)
+
+    service = _make_chat_service(repo, user_repo=UserRepository(repo._conn))
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("office_hours-imp", 2, summarizer)
+
+    assert summarizer.calls == []
+
+
+async def test_skips_manager_owned_popup_mentor_session(repo: SqliteRepository) -> None:
+    """A mentor popup opened during a manager test-exercise run is owned by the
+    manager and carries no is_test_run flag of its own, but must still be skipped."""
+    from mira.auth.repository import UserRepository
+    from .conftest import seed_users
+
+    await seed_users(repo._conn, (2, "instructor"), role="manager")
+    await repo.create_test_session(
+        "office_hours-test", kind="student", user_id=2, exercise_id=99
+    )
+    await repo.ensure_session(
+        "mentor-pop", kind="mentor", parent_conv_id="office_hours-test", user_id=2
+    )
+    await repo.append_message("mentor-pop", "user", "Why a colon here?")
+    await repo.append_message("mentor-pop", "assistant", "It starts a block.")
+
+    service = _make_chat_service(repo, user_repo=UserRepository(repo._conn))
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("mentor-pop", 2, summarizer)
+
+    assert summarizer.calls == []
+
+
+async def test_runs_for_student_owned_session_with_user_repo(
+    repo: SqliteRepository,
+) -> None:
+    """The manager-owner gate must not suppress a genuine student session when a
+    user repo is wired (regression guard for the role check)."""
+    from mira.auth.repository import UserRepository
+
+    await repo.ensure_session("office_hours-stud", kind="student", user_id=1)
+    await _seed_user_turns(repo, "office_hours-stud", count=3)
+
+    service = _make_chat_service(repo, user_repo=UserRepository(repo._conn))
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("office_hours-stud", 1, summarizer)
+
+    assert len(summarizer.calls) == 1
 
 
 async def test_skips_when_watermark_is_at_or_above_latest_message(
