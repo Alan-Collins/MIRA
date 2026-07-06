@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -9,14 +10,19 @@ import pytest
 from .conftest import seed_users
 from mira.course import module_review_service as mrs
 from mira.course.module_review_service import (
+    EXERCISE_EVIDENCE_OUTPUT_CONFIG,
     ModuleReviewAlreadyRunning,
     ModuleReviewService,
 )
+from mira.course.module_review_fingerprint import compute_fingerprint
+from mira.personas.prompt_loader import PromptLoader
 from mira.storage.course_repository import CourseRepository
 from mira.storage.exercise_repository import ExerciseRepository
 from mira.storage.module_review_repository import ModuleReviewRepository
 from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 from mira.storage.sqlite import SqliteRepository
+
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 @pytest.fixture
@@ -346,8 +352,301 @@ async def test_empty_module_all_skipped_completes(service, course_repo, review_r
 
     assert findings == []
     assert {v["status"] for v in review.check_status.values()} == {"skipped"}
+    # No LLM wired on this fixture, so the AI check is not part of the run at all.
     assert set(review.check_status) == {
         "criterion_lint", "orphan_criterion", "verb_kind_fit",
         "date_window", "material_support", "pipeline_freshness",
     }
     assert review.status == "complete"
+
+
+# --- AI check: exercise_evidence -----------------------------------------
+
+
+class FakeLLM:
+    """Canned ``complete`` responses, consumed in call order (last one repeats).
+
+    Each response is a JSON string or a ``BaseException`` to raise for that call.
+    """
+
+    def __init__(self, responses) -> None:
+        self.responses = responses if isinstance(responses, list) else [responses]
+        self.calls: list[dict] = []
+
+    async def complete(self, *, system: str, messages: list, **kwargs) -> str:
+        self.calls.append({"system": system, "messages": messages, "kwargs": kwargs})
+        idx = min(len(self.calls) - 1, len(self.responses) - 1)
+        response = self.responses[idx]
+        if isinstance(response, BaseException):
+            raise response
+        return response
+
+
+def _ai_service(course_repo, exercise_repo, review_repo, audit_repo, llm) -> ModuleReviewService:
+    return ModuleReviewService(
+        review_repo=review_repo,
+        course_repo=course_repo,
+        exercise_repo=exercise_repo,
+        audit_repo=audit_repo,
+        llm=llm,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        model="claude-test",
+    )
+
+
+def _evidence_response(
+    *, verdict="adequate", per_criterion=(), suggested_changes=(),
+    add=(), remove=(), explanation="",
+) -> str:
+    return json.dumps(
+        {
+            "verdict": verdict,
+            "explanation": explanation,
+            "per_criterion": [
+                {"criterion_uid": uid, "outlook": outlook, "note": note}
+                for uid, outlook, note in per_criterion
+            ],
+            "suggested_changes": list(suggested_changes),
+            "add_criterion_uids": list(add),
+            "remove_criterion_uids": list(remove),
+        }
+    )
+
+
+async def _ai_exercise(course_repo, exercise_repo, run, module, *, subset=None):
+    """One writes-objective + a pair_coding exercise targeting it. Returns (crits, ex)."""
+    _obj, crits = await _objective(
+        course_repo, run, module, slug="cls-obj", label="Python classes",
+        criteria=[("Writes a class definition", "writes_implements"),
+                  ("Explains why a method needs self", "explains_justifies")],
+    )
+    criteria_json = "{}" if subset is None else json.dumps({"cls-obj": subset})
+    ex = await exercise_repo.create(
+        kind="pair_coding", mode="driver", title="If/else script",
+        exercise_uid="exercise_cls", slug="cls-ex",
+        course_run_id=run.id, module_id=module.id,
+        objective_ids_json='["cls-obj"]',
+        objective_criteria_uids_json=criteria_json,
+    )
+    return crits, ex
+
+
+async def test_exercise_evidence_emits_finding_with_fix_and_audit(
+    course_repo, exercise_repo, review_repo, audit_repo
+):
+    run, module = await _run_and_module(course_repo)
+    crits, _ex = await _ai_exercise(course_repo, exercise_repo, run, module)
+
+    llm = FakeLLM(
+        _evidence_response(
+            verdict="weak",
+            explanation="The task only writes an if/else script, never a class.",
+            per_criterion=[
+                (crits[0].criterion_uid, "unlikely", "No class is authored."),
+                (crits[1].criterion_uid, "clear", ""),
+            ],
+            suggested_changes=["Ask the student to author a class with a method."],
+            remove=[crits[0].criterion_uid],
+        )
+    )
+    service = _ai_service(course_repo, exercise_repo, review_repo, audit_repo, llm)
+    review, findings = await _run_review(service, review_repo, run, module)
+
+    assert review.check_status["exercise_evidence"]["status"] == "succeeded"
+    assert review.status == "complete"
+
+    # One small, uncached, structured-output call with the runaway max_tokens guard.
+    assert len(llm.calls) == 1
+    kwargs = llm.calls[0]["kwargs"]
+    assert kwargs.get("cache", False) is False
+    assert kwargs["max_tokens"] == 16384
+    assert kwargs["output_config"] is EXERCISE_EVIDENCE_OUTPUT_CONFIG
+    assert kwargs["user_id"] is None
+    # Both injected fragments and the resolved criteria reached the prompt.
+    system = llm.calls[0]["system"]
+    assert "writes / implements" in system  # from verb_evidence_standards
+    assert "Verb × kind fit" in system  # from exercise_kind_evidence
+    assert crits[0].criterion_uid in system
+
+    evidence = [f for f in findings if f.check_code == "exercise_evidence"]
+    assert len(evidence) == 1
+    finding = evidence[0]
+    assert finding.source == "ai"
+    assert finding.severity == "medium"
+    # Exercise ref + the affected (unlikely) criterion ref.
+    assert finding.entity_refs[0]["uid"] == "exercise_cls"
+    assert any(r["uid"] == crits[0].criterion_uid for r in finding.entity_refs)
+    assert finding.proposed_resolution == "- Ask the student to author a class with a method."
+    assert finding.fix_kind == "update_exercise_targeting"
+    assert finding.fix_payload["remove_criterion_uids"] == [crits[0].criterion_uid]
+    assert finding.fix_payload["expected_criteria_uids_json"] == "{}"
+    assert finding.fix_payload["exercise_uid"] == "exercise_cls"
+
+    logs = await audit_repo.list_logs(pipeline_name="module_review")
+    assert len(logs) == 1
+    assert logs[0].status == "succeeded"
+    assert logs[0].entity_id == f"{run.slug}/{module.slug}/exercise:exercise_cls"
+    assert logs[0].label == "exercise_evidence"
+
+
+async def test_exercise_evidence_all_clear_produces_no_finding(
+    course_repo, exercise_repo, review_repo, audit_repo
+):
+    run, module = await _run_and_module(course_repo)
+    crits, _ex = await _ai_exercise(course_repo, exercise_repo, run, module)
+    llm = FakeLLM(
+        _evidence_response(
+            verdict="strong",
+            per_criterion=[
+                (crits[0].criterion_uid, "clear", ""),
+                (crits[1].criterion_uid, "clear", ""),
+            ],
+        )
+    )
+    service = _ai_service(course_repo, exercise_repo, review_repo, audit_repo, llm)
+    review, findings = await _run_review(service, review_repo, run, module)
+
+    assert review.check_status["exercise_evidence"]["status"] == "succeeded"
+    assert [f for f in findings if f.check_code == "exercise_evidence"] == []
+    logs = await audit_repo.list_logs(pipeline_name="module_review")
+    assert logs[0].status == "succeeded"
+
+
+async def test_exercise_evidence_drops_unknown_criterion_uids(
+    course_repo, exercise_repo, review_repo, audit_repo
+):
+    run, module = await _run_and_module(course_repo)
+    crits, _ex = await _ai_exercise(course_repo, exercise_repo, run, module)
+    # The only 'unlikely' is a hallucinated uid; the add is also bogus. Both are dropped,
+    # so no genuine problem remains and no finding fires.
+    llm = FakeLLM(
+        _evidence_response(
+            verdict="adequate",
+            per_criterion=[
+                (crits[0].criterion_uid, "clear", ""),
+                ("criterion_hallucinated", "unlikely", "made up"),
+            ],
+            add=["criterion_also_bogus"],
+        )
+    )
+    service = _ai_service(course_repo, exercise_repo, review_repo, audit_repo, llm)
+    review, findings = await _run_review(service, review_repo, run, module)
+
+    assert review.check_status["exercise_evidence"]["status"] == "succeeded"
+    assert [f for f in findings if f.check_code == "exercise_evidence"] == []
+
+
+async def test_exercise_evidence_no_subset_sends_all_criteria(
+    course_repo, exercise_repo, review_repo, audit_repo
+):
+    run, module = await _run_and_module(course_repo)
+    crits, _ex = await _ai_exercise(course_repo, exercise_repo, run, module)  # subset=None
+    llm = FakeLLM(_evidence_response(verdict="adequate"))
+    service = _ai_service(course_repo, exercise_repo, review_repo, audit_repo, llm)
+    await _run_review(service, review_repo, run, module)
+
+    system = llm.calls[0]["system"]
+    # An empty subset means all of the objective's criteria are in scope.
+    assert crits[0].criterion_uid in system
+    assert crits[1].criterion_uid in system
+
+
+async def test_exercise_evidence_subset_sends_only_selected_criteria(
+    course_repo, exercise_repo, review_repo, audit_repo
+):
+    run, module = await _run_and_module(course_repo)
+    crits, _ex = await _ai_exercise(
+        course_repo, exercise_repo, run, module, subset=None
+    )
+    # A second exercise with an explicit subset targeting only the first criterion.
+    await exercise_repo.create(
+        kind="pair_coding", mode="driver", title="Subset ex",
+        exercise_uid="exercise_subset", slug="subset-ex",
+        course_run_id=run.id, module_id=module.id,
+        objective_ids_json='["cls-obj"]',
+        objective_criteria_uids_json=json.dumps({"cls-obj": [crits[0].criterion_uid]}),
+    )
+    llm = FakeLLM(_evidence_response(verdict="adequate"))
+    service = _ai_service(course_repo, exercise_repo, review_repo, audit_repo, llm)
+    await _run_review(service, review_repo, run, module)
+
+    # Two exercises → two calls; find the subset exercise's prompt (by its title).
+    subset_call = next(c for c in llm.calls if "Subset ex" in c["system"])
+    assert crits[0].criterion_uid in subset_call["system"]
+    assert crits[1].criterion_uid not in subset_call["system"]
+
+
+async def test_one_failing_ai_call_leaves_other_findings_and_marks_partial(
+    course_repo, exercise_repo, review_repo, audit_repo
+):
+    run, module = await _run_and_module(course_repo)
+    crits, _ex = await _ai_exercise(course_repo, exercise_repo, run, module)
+    # Second exercise on the same objective, so the review loops over two calls.
+    await exercise_repo.create(
+        kind="pair_coding", mode="driver", title="Second ex",
+        exercise_uid="exercise_two", slug="second-ex",
+        course_run_id=run.id, module_id=module.id,
+        objective_ids_json='["cls-obj"]',
+    )
+    good = _evidence_response(
+        verdict="weak",
+        per_criterion=[(crits[0].criterion_uid, "unlikely", "no class")],
+        suggested_changes=["Have the student write the class."],
+    )
+    # First call returns invalid output (verdict outside the enum) → ValidationError.
+    bad = json.dumps({"verdict": "bogus", "explanation": "", "per_criterion": [],
+                      "suggested_changes": [], "add_criterion_uids": [],
+                      "remove_criterion_uids": []})
+    llm = FakeLLM([bad, good])
+    service = _ai_service(course_repo, exercise_repo, review_repo, audit_repo, llm)
+    review, findings = await _run_review(service, review_repo, run, module)
+
+    assert review.check_status["exercise_evidence"]["status"] == "failed"
+    assert review.status == "partial"
+    # The second exercise's finding still landed.
+    evidence = [f for f in findings if f.check_code == "exercise_evidence"]
+    assert len(evidence) == 1
+    # Both calls wrote an audit row; the first is failed with a validation error.
+    logs = await audit_repo.list_logs(pipeline_name="module_review")
+    assert {log.status for log in logs} == {"failed", "succeeded"}
+    failed = next(log for log in logs if log.status == "failed")
+    assert failed.validation_error
+
+
+async def test_exercise_evidence_suppressed_fingerprint_lands_suppressed(
+    course_repo, exercise_repo, review_repo, audit_repo
+):
+    run, module = await _run_and_module(course_repo)
+    crits, _ex = await _ai_exercise(course_repo, exercise_repo, run, module)
+    response = _evidence_response(
+        verdict="weak",
+        per_criterion=[(crits[0].criterion_uid, "unlikely", "no class")],
+    )
+    # Pre-accept the finding: fingerprint keys on the exercise uid alone (design §4).
+    fingerprint = compute_fingerprint("exercise_evidence", ["exercise_cls"], "")
+    await review_repo.create_suppression(
+        module_id=module.id, fingerprint=fingerprint,
+        check_code="exercise_evidence", title="accepted",
+    )
+    llm = FakeLLM(response)
+    service = _ai_service(course_repo, exercise_repo, review_repo, audit_repo, llm)
+    _review, findings = await _run_review(service, review_repo, run, module)
+
+    evidence = next(f for f in findings if f.check_code == "exercise_evidence")
+    assert evidence.state == "suppressed"
+
+
+async def test_exercise_evidence_skipped_when_no_exercises(
+    course_repo, exercise_repo, review_repo, audit_repo
+):
+    run, module = await _run_and_module(course_repo)
+    await _objective(
+        course_repo, run, module, slug="obj-a",
+        criteria=[("States the rule", "states_defines")],
+    )
+    llm = FakeLLM(_evidence_response())
+    service = _ai_service(course_repo, exercise_repo, review_repo, audit_repo, llm)
+    review, _findings = await _run_review(service, review_repo, run, module)
+
+    assert review.check_status["exercise_evidence"]["status"] == "skipped"
+    assert llm.calls == []

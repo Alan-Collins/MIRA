@@ -18,7 +18,11 @@ from collections import defaultdict
 from datetime import datetime, timezone
 import json
 import logging
-from typing import TYPE_CHECKING, Any
+from time import perf_counter
+from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, Field
 
 from .coverage import untargeted_criteria
 from .criterion_lint import lint_criteria, lint_objective
@@ -55,6 +59,76 @@ CHECK_VERB_KIND_FIT = "verb_kind_fit"
 CHECK_DATE_WINDOW = "date_window"
 CHECK_MATERIAL_SUPPORT = "material_support"
 CHECK_PIPELINE_FRESHNESS = "pipeline_freshness"
+
+# The single AI check (session 03): one small LLM call per non-archived exercise.
+CHECK_EXERCISE_EVIDENCE = "exercise_evidence"
+_EXERCISE_EVIDENCE_PROMPT = "review_exercise_evidence"
+_AI_USER_TURN = "Review this exercise's evidence outlook now."
+# max_tokens is a runaway-model guard ONLY — never sized to expected output. The API
+# hard-truncates at max_tokens and a truncated structured-output response is invalid JSON.
+_AI_MAX_TOKENS = 16384
+
+
+# -- AI-check output model + schema (design §6) --------------------------------
+
+
+class CriterionEvidenceOutlook(BaseModel):
+    criterion_uid: str
+    outlook: Literal["clear", "capped_partial", "unlikely"]
+    note: str = ""
+
+
+class ExerciseEvidenceReview(BaseModel):
+    verdict: Literal["strong", "adequate", "weak"]
+    explanation: str = ""
+    per_criterion: list[CriterionEvidenceOutlook] = Field(default_factory=list)
+    suggested_changes: list[str] = Field(default_factory=list)
+    # criteria of already-targeted objectives this exercise plausibly already elicits
+    add_criterion_uids: list[str] = Field(default_factory=list)
+    # targeted criteria the exercise structurally cannot elicit
+    remove_criterion_uids: list[str] = Field(default_factory=list)
+
+
+EXERCISE_EVIDENCE_OUTPUT_CONFIG: dict[str, Any] = {
+    "format": {
+        "type": "json_schema",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "verdict": {"type": "string", "enum": ["strong", "adequate", "weak"]},
+                "explanation": {"type": "string"},
+                "per_criterion": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "criterion_uid": {"type": "string"},
+                            "outlook": {
+                                "type": "string",
+                                "enum": ["clear", "capped_partial", "unlikely"],
+                            },
+                            "note": {"type": "string"},
+                        },
+                        "required": ["criterion_uid", "outlook"],
+                        "additionalProperties": False,
+                    },
+                },
+                "suggested_changes": {"type": "array", "items": {"type": "string"}},
+                "add_criterion_uids": {"type": "array", "items": {"type": "string"}},
+                "remove_criterion_uids": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": [
+                "verdict",
+                "explanation",
+                "per_criterion",
+                "suggested_changes",
+                "add_criterion_uids",
+                "remove_criterion_uids",
+            ],
+            "additionalProperties": False,
+        },
+    }
+}
 
 
 class ModuleReviewAlreadyRunning(RuntimeError):
@@ -123,6 +197,33 @@ def _exercise_ref(exercise: Any) -> dict[str, str]:
 
 def _module_ref(module: "CourseModule") -> dict[str, str]:
     return {"type": "module", "uid": module.module_uid, "label": module.title}
+
+
+def _build_ai_input(exercise: Any, targeted: list[dict], module: "CourseModule") -> dict:
+    """The ``review_exercise_evidence`` input: the exercise's actual content + its resolved
+    targeted objectives/criteria + module context. No material bodies — criterion labels
+    carry the evidence bar (design §6)."""
+    return {
+        "module": {"slug": module.slug, "title": module.title},
+        "exercise": {
+            "kind": exercise.kind,
+            "mode": exercise.mode,
+            "focus": exercise.focus,
+            "title": exercise.title,
+            "description": exercise.description,
+            "manager_prompt": exercise.manager_prompt,
+            "starter_code": exercise.starter_code,
+            "starter_code_language": exercise.starter_code_language,
+            "hidden_tests": exercise.hidden_tests,
+            "prediction_items": _decode_list(exercise.prediction_items_json),
+            "ta_topics": _decode_list(exercise.ta_topics_json),
+            "completion_criteria": exercise.completion_criteria,
+            "completion_criterion_uids": _decode_list(
+                exercise.completion_criterion_uids_json
+            ),
+        },
+        "targeted_objectives": targeted,
+    }
 
 
 class ModuleReviewService:
@@ -241,7 +342,7 @@ class ModuleReviewService:
             await self._check_pipeline_freshness(
                 review_id, module.id, run, module, ctx, suppressions
             )
-            await self._run_ai_checks(review_id, ctx)
+            await self._run_ai_checks(review_id, ctx, suppressions, run, module)
         except Exception as exc:  # noqa: BLE001 - background task must never propagate
             error_top = str(exc)
             logger.exception("module review %s crashed", review_id)
@@ -256,9 +357,210 @@ class ModuleReviewService:
             )
             await self._mark_finished(key)
 
-    async def _run_ai_checks(self, review_id: int, ctx: "_ReviewContext") -> None:
-        """Hook point for the ``exercise_evidence`` AI check (session 03). No-op here."""
-        return None
+    async def _run_ai_checks(
+        self,
+        review_id: int,
+        ctx: "_ReviewContext",
+        suppressions: set[str],
+        run: "CourseRun",
+        module: "CourseModule",
+    ) -> None:
+        """The single AI check: one small ``review_exercise_evidence`` call per non-archived
+        exercise, judging per targeted criterion whether the exercise's actual content can
+        elicit clear mastery evidence. Pipeline worker — never ``cache=True``. Each call is
+        isolated: a failed call writes a failed audit row, marks ``exercise_evidence``
+        failed, and the loop continues so other exercises' findings survive (design §6).
+        """
+        code = CHECK_EXERCISE_EVIDENCE
+        if self._llm is None or self._prompts is None:
+            # AI check not wired (deterministic-only construction) — not part of this run.
+            return
+        if not ctx.exercises:
+            await self._review_repo.record_check(review_id, code, "skipped")
+            return
+
+        review = await self._review_repo.get_review(review_id)
+        user_id = review.triggered_by_user_id if review is not None else None
+        model = await self._resolve_model()
+        verb_standards = self._prompts.load("verb_evidence_standards")
+        kind_evidence = self._prompts.load("exercise_kind_evidence")
+
+        any_failed = False
+        last_error: str | None = None
+        for ex in ctx.exercises:
+            targeted = ctx.targeted_objectives(ex)
+            targeted_uids = {
+                crit["criterion_uid"] for obj in targeted for crit in obj["criteria"]
+            }
+            if not targeted_uids:
+                # Exercise targets no resolvable criteria — nothing to judge, no call.
+                continue
+            addable_uids = {
+                crit.criterion_uid
+                for slug in _decode_list(ex.objective_ids_json)
+                for crit in ctx.criteria_by_slug.get(slug, [])
+            }
+            label_by_uid = {
+                crit["criterion_uid"]: crit["label"]
+                for obj in targeted
+                for crit in obj["criteria"]
+            }
+            input_json = _build_ai_input(ex, targeted, module)
+            rendered = self._prompts.render(
+                _EXERCISE_EVIDENCE_PROMPT,
+                input_json=json.dumps(input_json, indent=2, sort_keys=True),
+                verb_evidence_standards=verb_standards,
+                exercise_kind_evidence=kind_evidence,
+            )
+            started = perf_counter()
+            raw: str | None = None
+            parsed: Any = None
+            try:
+                raw = await self._llm.complete(
+                    system=rendered,
+                    messages=[{"role": "user", "content": _AI_USER_TURN}],
+                    output_config=EXERCISE_EVIDENCE_OUTPUT_CONFIG,
+                    max_tokens=_AI_MAX_TOKENS,
+                    label=code,
+                    model=model,
+                    user_id=user_id,
+                )
+                parsed = json.loads(raw.strip())
+                evaluated = ExerciseEvidenceReview.model_validate(parsed)
+            except Exception as exc:  # noqa: BLE001 - isolate one exercise's failure
+                any_failed = True
+                last_error = str(exc)
+                logger.exception(
+                    "exercise_evidence call failed for review %s exercise %s",
+                    review_id,
+                    ex.exercise_uid,
+                )
+                await self._write_ai_audit(
+                    status="failed", run=run, module=module, exercise=ex, model=model,
+                    rendered=rendered, input_json=input_json, raw=raw, parsed=parsed,
+                    validation_error=last_error, started=started, user_id=user_id,
+                )
+                continue
+            await self._write_ai_audit(
+                status="succeeded", run=run, module=module, exercise=ex, model=model,
+                rendered=rendered, input_json=input_json, raw=raw, parsed=parsed,
+                validation_error=None, started=started, user_id=user_id,
+            )
+            await self._emit_exercise_evidence(
+                review_id, suppressions, ex, evaluated,
+                targeted_uids=targeted_uids, addable_uids=addable_uids,
+                label_by_uid=label_by_uid,
+            )
+
+        if any_failed:
+            await self._review_repo.record_check(
+                review_id, code, "failed", error=last_error
+            )
+        else:
+            await self._review_repo.record_check(review_id, code, "succeeded")
+
+    async def _emit_exercise_evidence(
+        self,
+        review_id: int,
+        suppressions: set[str],
+        exercise: Any,
+        review: "ExerciseEvidenceReview",
+        *,
+        targeted_uids: set[str],
+        addable_uids: set[str],
+        label_by_uid: dict[str, str],
+    ) -> None:
+        """Emit one ``exercise_evidence`` finding when the exercise's outlook is weak.
+
+        Fires when the overall verdict is ``weak`` or any *targeted* criterion is
+        ``unlikely``. Unknown criterion uids the model invents are dropped ("recover, don't
+        discard"). The fingerprint keys on the exercise uid alone (design §4) so which
+        criteria are flagged this run does not re-fire an accepted finding.
+        """
+        # Drop unknown criterion uids (recover, don't discard).
+        per = [p for p in review.per_criterion if p.criterion_uid in targeted_uids]
+        unlikely = [p for p in per if p.outlook == "unlikely"]
+        if review.verdict != "weak" and not unlikely:
+            return
+
+        affected = [p for p in per if p.outlook in ("unlikely", "capped_partial")]
+        refs = [_exercise_ref(exercise)]
+        for p in affected:
+            refs.append(
+                _criterion_ref(p.criterion_uid, label_by_uid.get(p.criterion_uid, p.criterion_uid))
+            )
+
+        add = [
+            u
+            for u in dict.fromkeys(review.add_criterion_uids)
+            if u in addable_uids and u not in targeted_uids
+        ]
+        remove = [u for u in dict.fromkeys(review.remove_criterion_uids) if u in targeted_uids]
+        fix_kind: str | None = None
+        fix_payload: dict | None = None
+        if add or remove:
+            fix_kind = "update_exercise_targeting"
+            fix_payload = {
+                "exercise_uid": exercise.exercise_uid,
+                "add_criterion_uids": add,
+                "remove_criterion_uids": remove,
+                # Precondition snapshot: apply only if targeting is still unchanged (§7).
+                "expected_criteria_uids_json": exercise.objective_criteria_uids_json,
+            }
+
+        explanation = review.explanation.strip() or (
+            f"This exercise formally targets criteria it may not let a student demonstrate; "
+            f"{len(affected) or 'some'} of its targeted criteria have a weak evidence outlook."
+        )
+        resolution = "\n".join(f"- {c}" for c in review.suggested_changes if c.strip()) or None
+        await self._emit(
+            review_id,
+            suppressions,
+            check_code=CHECK_EXERCISE_EVIDENCE,
+            source="ai",
+            severity="medium",
+            title=f"Exercise “{exercise.title}” may not elicit clear evidence for its criteria",
+            explanation=explanation,
+            refs=refs,
+            fingerprint_uids=[exercise.exercise_uid],
+            proposed_resolution=resolution,
+            fix_kind=fix_kind,
+            fix_payload=fix_payload,
+        )
+
+    async def _write_ai_audit(
+        self,
+        *,
+        status: str,
+        run: "CourseRun",
+        module: "CourseModule",
+        exercise: Any,
+        model: str | None,
+        rendered: str,
+        input_json: dict,
+        raw: str | None,
+        parsed: Any,
+        validation_error: str | None,
+        started: float,
+        user_id: int | None,
+    ) -> None:
+        await self._audit_repo.create_log(
+            audit_uid=f"aud_{uuid4().hex}",
+            pipeline_name=PIPELINE_NAME,
+            entity_type="course_module",
+            entity_id=f"{run.slug}/{module.slug}/exercise:{exercise.exercise_uid}",
+            user_id=user_id,
+            model=model,
+            label=CHECK_EXERCISE_EVIDENCE,
+            rendered_prompt=rendered,
+            input_json=input_json,
+            output_config_json=EXERCISE_EVIDENCE_OUTPUT_CONFIG,
+            raw_output=raw,
+            parsed_output_json=parsed if isinstance(parsed, (dict, list)) else None,
+            validation_error=validation_error,
+            status=status,
+            duration_ms=int((perf_counter() - started) * 1000),
+        )
 
     @staticmethod
     def _final_status(statuses: dict[str, dict], error_top: str | None) -> str:
@@ -279,10 +581,12 @@ class ModuleReviewService:
         objectives = await self._course_repo.list_objectives(run.id)
         criteria_by_obj_id: dict[int, list] = {}
         criteria_by_slug: dict[str, list] = {}
+        objectives_by_slug: dict[str, Any] = {}
         for obj in objectives:
             crits = await self._course_repo.list_criteria_for_objective(obj.id)
             criteria_by_obj_id[obj.id] = crits
             criteria_by_slug[obj.slug] = crits
+            objectives_by_slug[obj.slug] = obj
 
         module_objectives = [
             (obj, criteria_by_obj_id[obj.id])
@@ -305,6 +609,7 @@ class ModuleReviewService:
         return _ReviewContext(
             module_objectives=module_objectives,
             criteria_by_slug=criteria_by_slug,
+            objectives_by_slug=objectives_by_slug,
             materials=materials,
             exercises=exercises,
         )
@@ -323,13 +628,16 @@ class ModuleReviewService:
         explanation: str,
         refs: list[dict],
         salient: str = "",
+        fingerprint_uids: list[str] | None = None,
         proposed_resolution: str | None = None,
         fix_kind: str | None = None,
         fix_payload: dict | None = None,
     ) -> None:
-        fingerprint = compute_fingerprint(
-            check_code, [ref["uid"] for ref in refs], salient
-        )
+        # ``fingerprint_uids`` lets a check pin the suppression identity to a coarser set
+        # of uids than the display refs (exercise_evidence keys on the exercise uid alone
+        # so which criteria the model flags this run doesn't re-fire an accepted finding).
+        uids = fingerprint_uids if fingerprint_uids is not None else [ref["uid"] for ref in refs]
+        fingerprint = compute_fingerprint(check_code, uids, salient)
         state = "suppressed" if fingerprint in suppressions else "open"
         await self._review_repo.create_finding(
             review_id=review_id,
@@ -839,13 +1147,44 @@ class _ReviewContext:
         *,
         module_objectives: list[tuple["CourseObjective", list["MasteryCriterion"]]],
         criteria_by_slug: dict[str, list["MasteryCriterion"]],
+        objectives_by_slug: dict[str, "CourseObjective"],
         materials: list[Any],
         exercises: list[Any],
     ) -> None:
         self.module_objectives = module_objectives
         self.criteria_by_slug = criteria_by_slug
+        self.objectives_by_slug = objectives_by_slug
         self.materials = materials
         self.exercises = exercises
+
+    def targeted_objectives(self, exercise: Any) -> list[dict]:
+        """Resolve an exercise's targeted objectives/criteria to dicts for the AI prompt.
+
+        ``objective_ids_json`` holds objective **slugs**; ``objective_criteria_uids_json`` is
+        ``{slug: [criterion_uid]}`` where an empty/absent subset means *all* criteria of that
+        targeted objective. Objectives the exercise targets that no longer exist are skipped.
+        """
+        subset_map = _decode_dict(exercise.objective_criteria_uids_json)
+        result: list[dict] = []
+        for slug in _decode_list(exercise.objective_ids_json):
+            obj = self.objectives_by_slug.get(slug)
+            if obj is None:
+                continue
+            selected = set(subset_map.get(slug) or [])
+            criteria = [
+                {"criterion_uid": crit.criterion_uid, "label": crit.label, "verb": crit.verb}
+                for crit in self.criteria_by_slug.get(slug, [])
+                if not selected or crit.criterion_uid in selected
+            ]
+            result.append(
+                {
+                    "slug": obj.slug,
+                    "label": obj.label,
+                    "description": obj.description,
+                    "criteria": criteria,
+                }
+            )
+        return result
 
     def exercise_verbs(self, exercise: Any) -> set[str]:
         """Distinct criterion verb classes an exercise targets.

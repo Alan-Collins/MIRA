@@ -67,3 +67,11 @@ Pipeline workers (`pipeline_workers/`; structured output, no caching):
   wording verbatim or compress background to a topic summary, and link assessed objectives.
 - `screen_manager_prompt.md` — pre-save safety screen for manager-authored exercise prompts.
 - `draft_exercise.md` — drafts a new exercise from a manager brief.
+- `review_exercise_evidence.md` — module-review AI check: judges, per targeted criterion,
+  whether an exercise's actual content can elicit clear mastery evidence.
+
+Shared fragments (`shared/`; injected via a `{name}` placeholder, one source of truth):
+- `verb_evidence_standards.md` — verb → evidence-floor table (injected into
+  `extract_learning_evidence.md`, `draft_exercise.md`, `review_exercise_evidence.md`).
+- `exercise_kind_evidence.md` — verb×exercise-kind fit table + per-kind evidence
+  strengths/pitfalls (injected into `review_exercise_evidence.md`).

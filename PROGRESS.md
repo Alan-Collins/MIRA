@@ -1,5 +1,42 @@
 # Progress
 
+## ✅ Module review — Session 03: exercise-evidence AI check (2026-07-05)
+
+Ran `.scratch/module_review/prompts/03_ai_checks_prompts.md` — the review's single AI check,
+`exercise_evidence`: one small structured-output LLM call per non-archived module exercise
+judging, per targeted criterion, whether the exercise's actual content can elicit clear
+mastery evidence (catches an exercise formally targeting a "define a class" objective while
+the task only writes an if/else script). TDD throughout; full backend suite green
+(1725 passed, 27 skipped).
+
+- **Shared fragment** `prompts/shared/exercise_kind_evidence.md` (new): verb×exercise-kind
+  fit table + per-kind evidence strengths/pitfalls condensed from `docs/authoring-exercises.md`
+  (incl. the navigator assisted-demo `partial` cap). Injected via `{exercise_kind_evidence}`.
+- **Prompt** `prompts/pipeline_workers/review_exercise_evidence.md` (new): pipeline worker,
+  placeholder `{input_json}` (exercise content + resolved targeted objectives/criteria +
+  module context), injects `{verb_evidence_standards}` + `{exercise_kind_evidence}`; numbered
+  steps (understand the task → per-criterion outlook `clear`/`capped_partial`/`unlikely` →
+  overall verdict → suggested changes → optional add/remove targeting). Both registered in
+  `prompts/CLAUDE.md`.
+- **Service** (`course/module_review_service.py`): Pydantic `ExerciseEvidenceReview` /
+  `CriterionEvidenceOutlook` + `EXERCISE_EVIDENCE_OUTPUT_CONFIG` (Anthropic-safe schema).
+  `_run_ai_checks` now loops non-archived exercises sequentially — one uncached call each
+  (`max_tokens=16384` runaway guard, model via `module_review_model`→`settings.model`,
+  `user_id`=triggering manager). Unknown criterion uids dropped ("recover, don't discard").
+  One medium `exercise_evidence` finding per exercise with verdict `weak` or any targeted
+  criterion `unlikely`; entity refs = exercise + affected criteria; resolution from
+  `suggested_changes`; `fix_kind="update_exercise_targeting"` only when add/remove non-empty
+  (payload carries current `objective_criteria_uids_json` as `expected_criteria_uids_json`).
+  Fingerprint keys on the exercise uid alone (new `fingerprint_uids` override on `_emit`) so
+  which criteria are flagged doesn't re-fire an accepted finding. One audit row per call
+  (`entity_id=…/exercise:<uid>`); a failed call writes a failed audit row, marks
+  `exercise_evidence` failed, and the loop continues (run → `partial`). No LLM/prompt-loader
+  wired ⇒ AI check absent (deterministic-only construction unchanged); LLM present + no
+  exercises ⇒ `skipped`. `_ReviewContext` gained `objectives_by_slug` + `targeted_objectives`.
+- Tests: 8 new in `test_module_review_service.py` (FakeLLM) — finding+fix+audit, all-clear→no
+  finding, unknown-uid drop, subset vs. all-criteria prompt resolution, one failing call
+  leaves others intact→`partial`, suppression insert-as-suppressed, skip when no exercises.
+
 ## ✅ Module review — Session 02: service lifecycle + deterministic & aggregated checks (2026-07-05)
 
 Ran `.scratch/module_review/prompts/02_service_deterministic_checks.md` — the review
