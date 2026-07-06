@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { EvidenceModal } from './EvidenceModal';
 
@@ -255,6 +255,60 @@ describe('EvidenceModal', () => {
 
     await screen.findByText('I am stuck on loop tracing');
     await user.click(screen.getByRole('button', { name: 'Close evidence' }));
+
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('does not close when a resize drag ends on the backdrop', async () => {
+    const onClose = vi.fn();
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(payload),
+    });
+
+    render(
+      <EvidenceModal
+        convId="conv-1"
+        userId="7"
+        initialTab="transcript"
+        onClose={onClose}
+      />,
+    );
+
+    await screen.findByText('I am stuck on loop tracing');
+    const dialog = screen.getByRole('dialog');
+    const overlay = dialog.parentElement as HTMLElement;
+
+    // Grabbing the resize corner starts the gesture on the dialog. Shrinking the
+    // modal lands the mouse-up on the backdrop, so the browser fires a click on
+    // the overlay (the common ancestor). That must not close the modal.
+    fireEvent.mouseDown(dialog);
+    fireEvent.click(overlay);
+
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('closes when a click both starts and ends on the backdrop', async () => {
+    const onClose = vi.fn();
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(payload),
+    });
+
+    render(
+      <EvidenceModal
+        convId="conv-1"
+        userId="7"
+        initialTab="transcript"
+        onClose={onClose}
+      />,
+    );
+
+    await screen.findByText('I am stuck on loop tracing');
+    const overlay = screen.getByRole('dialog').parentElement as HTMLElement;
+
+    fireEvent.mouseDown(overlay);
+    fireEvent.click(overlay);
 
     expect(onClose).toHaveBeenCalledOnce();
   });
