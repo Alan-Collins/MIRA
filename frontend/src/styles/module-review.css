@@ -1,0 +1,165 @@
+/* AI module-review manager tab (design §10). Follows the card/badge conventions in
+   course-config.css; two-column layout: history list on the left, selected-review
+   progress + findings summary on the right. */
+
+.module-review-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 320px) 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 720px) {
+  .module-review-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.module-review-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.module-review-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.module-review-card:hover {
+  border-color: var(--border-hi);
+}
+
+.module-review-card--selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-glow);
+}
+
+.module-review-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.module-review-card__date {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.module-review-card__uid {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono, monospace);
+  margin-left: auto;
+}
+
+.module-review-card__counts {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.module-review-card__open {
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
+.review-sev--high {
+  color: var(--danger, #d44);
+  font-weight: 600;
+}
+
+.review-sev--medium {
+  color: var(--warning, #d90);
+  font-weight: 600;
+}
+
+.review-sev--low {
+  color: var(--text-muted);
+}
+
+/* Status badge — reused shape from .coverage-status. */
+.review-status-badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  text-transform: capitalize;
+}
+
+.review-status--running {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.review-status--complete {
+  color: var(--success, #4a4);
+  border-color: var(--success, #4a4);
+}
+
+.review-status--partial {
+  color: var(--warning, #d90);
+  border-color: var(--warning, #d90);
+}
+
+.review-status--failed {
+  color: var(--danger, #d44);
+  border-color: var(--danger, #d44);
+}
+
+.module-review-detail {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 14px 16px;
+}
+
+.module-review-detail__status {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-bottom: 12px;
+}
+
+.module-review-checks {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.review-check-chip {
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text-muted);
+}
+
+.review-check-chip--succeeded {
+  color: var(--success, #4a4);
+  border-color: var(--success, #4a4);
+}
+
+.review-check-chip--failed {
+  color: var(--danger, #d44);
+  border-color: var(--danger, #d44);
+}
+
+.review-check-chip--skipped {
+  opacity: 0.7;
+}
+
+.module-review-findings-summary {
+  font-size: 13px;
+  color: var(--text-muted);
+}

@@ -1,5 +1,41 @@
 # Progress
 
+## ✅ Module review — Session 06: frontend AI-review tab (2026-07-06)
+
+Ran `.scratch/module_review/prompts/06_frontend_panel.md` — the manager-facing frontend shell
+for the AI module review (design §10): a new tab, review history, trigger, live polling, and a
+placeholder findings summary (the real findings list + per-finding actions are session 07).
+TDD throughout; full frontend suite green (79 files, 1071 tests); `tsc --noEmit` clean; new
+files lint-clean. REST only — no `lib/protocol.ts` / WebSocket changes. Only frontend touched.
+
+- **New tab** in `views/CourseConfigView.tsx`: `TabKey` union extended with `'review'`, `TABS`
+  gains `{ key: 'review', label: 'AI review' }`, tab body renders `<ModuleReviewPanel>` gated on
+  a selected module (the existing "select a module" empty state covers the no-selection case).
+- **`components/manager/ModuleReviewPanel.tsx`** (new, self-contained; props
+  `{ runSlug, module, headers }`, raw `fetch` + the view's `authHeaders`):
+  - Loads `GET .../modules/{id}/reviews` on mount + module change; resets selection first so a
+    stale poll can't outlive a module switch; auto-selects the most-recent review. Cards show a
+    status badge (running/complete/partial/failed), start time, uid, severity counts, and
+    open/total, with a `CardMenu` (⋯ → Delete).
+  - **Run review** button (extraction-pattern spinner; disabled while triggering or any review is
+    running): POST → 202 inserts the returned summary at top + selects it; 409 → "already running"
+    modal.
+  - **Selected review detail** from `GET .../module-reviews/{id}`: status line, one progress chip
+    per canonical check code (pending `…` / ✓ / ✗ / skipped `—` from `check_status`), and a
+    placeholder findings summary (severity counts + `suppressed_count`) for session 07 to replace.
+  - **Polling**: `useEffect` keyed on the selected review id + its `status === 'running'`;
+    `setInterval(fetchDetail, 2500)`, cleared on unmount / module change / terminal status;
+    overlapping fetches guarded by a ref, post-unmount state writes guarded by a mounted ref.
+    Polled detail folds `status`/`check_status`/counts back into the history list.
+  - **Delete** via `ConfirmDeleteModal` → DELETE; 409 (running) surfaces as an inline error and
+    keeps the card; success removes it.
+- **CSS**: new `styles/module-review.css` (two-column history/detail layout, status + check
+  chips), imported in `styles/index.css`.
+- Tests (`ModuleReviewPanel.test.tsx`, 10): history ordering + counts; empty state; trigger 202
+  insert/select; trigger 409 modal; per-check chips reflect `check_status`; delete confirm + 409
+  inline error; and three fake-timer polling tests asserting call counts + intermediate state
+  (polls while running, stops on completion, stops on unmount, reloads + cancels on module change).
+
 ## ✅ Module review — Session 05: apply-fix handlers + apply endpoint (2026-07-06)
 
 Ran `.scratch/module_review/prompts/05_apply_fix_handlers.md` — the fix-handler registry

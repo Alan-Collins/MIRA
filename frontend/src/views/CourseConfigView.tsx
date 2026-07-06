@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, FormEvent } from 'react';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
+import { ModuleReviewPanel } from '../components/manager/ModuleReviewPanel';
 import { Tooltip } from '../components/Tooltip';
 import { getToken } from '../lib/auth';
 import { formatDateTime, isoToLocalInput, localInputToIso } from '../lib/datetime';
@@ -313,7 +314,14 @@ type MentorToolPreview = {
   };
 };
 
-type TabKey = 'materials' | 'assignments' | 'objectives' | 'candidates' | 'summaries' | 'readiness';
+type TabKey =
+  | 'materials'
+  | 'assignments'
+  | 'objectives'
+  | 'candidates'
+  | 'summaries'
+  | 'readiness'
+  | 'review';
 
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'materials', label: 'Materials' },
@@ -322,6 +330,7 @@ const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'candidates', label: 'Candidate objectives' },
   { key: 'summaries', label: 'Summary browser' },
   { key: 'readiness', label: 'Publish readiness' },
+  { key: 'review', label: 'AI review' },
 ];
 
 function detectLocalTimezone(): string {
@@ -2744,6 +2753,12 @@ export function CourseConfigView() {
                 <section className="course-panel">
                   <p className="empty-state">Select or create a module to manage its materials, assignments, and objectives.</p>
                 </section>
+              ) : activeTab === 'review' ? (
+                <ModuleReviewPanel
+                  runSlug={selectedSlug ?? ''}
+                  module={selectedModule}
+                  headers={authHeaders}
+                />
               ) : activeTab === 'materials' ? (
                 <section
                   className={
