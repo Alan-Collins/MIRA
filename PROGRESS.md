@@ -1,5 +1,40 @@
 # Progress
 
+## ✅ Gate learning-evidence extraction + stop sweep churn (2026-07-06)
+
+Two summarization-pipeline fixes.
+
+- **Manager-owned sessions never write student evidence.** `maybe_run_pipeline` already
+  skipped manager "test exercise" runs via `is_test_run`, but that flag isn't carried by a
+  mentor popup opened *inside* a test run (a manager-owned child mentor session) nor by a
+  manager "view as user" impersonation session (an ordinary student-kind session owned by the
+  manager's own account — impersonation is a frontend-only sessionStorage flag, so the manager
+  keeps their own token). Both were producing learning evidence attributed to the manager.
+  Added a single owner-role gate at the `maybe_run_pipeline` chokepoint (`_owner_is_manager`
+  via `user_repo.get_by_id`): manager owner → skip. Returns False (no suppression) when the
+  role can't be determined, leaving the other gates in charge. Covers all trigger paths (WS
+  end/archive/clear, sweep, parent→child popup).
+- **Backstop sweep no longer recirculates abandoned sub-threshold sessions.** A session with
+  too few new turns to summarize never advanced any watermark, so it stayed a permanent sweep
+  candidate — re-dispatched every interval (cheap no-op, but churn + unbounded candidate-set
+  growth). The summary watermark can't be reused to suppress it (`last_summarized_message_id
+  > 0` is read elsewhere as "actually summarized" — exercise history, analytics). Added a
+  distinct `sweep_settled_message_id` high-water mark (schema.sql, `set_sweep_settled_message_id`);
+  the below-threshold branch records `max(message id)` there and the sweep query excludes
+  sessions whose newest message doesn't exceed it. Self-healing: a returning student's new
+  messages push `max_id` past the mark; the untouched summary watermark keeps the turn count
+  cumulative.
+- **Sweep ordering/comment corrected.** Message ids are a global autoincrement, so an
+  un-summarized session's "backlog" (`max_id - watermark`, watermark 0) is really its absolute
+  id = recency, not staleness (the old docstring claimed "most stale first" — inverted). Now
+  `ORDER BY max_id DESC`, documented, with the starvation trade-off noted (acceptable — real
+  sessions summarize synchronously; the sweep only backstops recent misses).
+- **Tests.** `test_maybe_run_pipeline` (manager impersonation + popup skip, student-owned
+  regression guard), `test_backstop_sweep` (settle excludes-until-new-messages, monotonic
+  setter, end-to-end no-redispatch-then-resummarise), `FakeRepo` updated in
+  `test_pipeline_trigger`. Full backend suite → **1801 passed**. Commits: `e93cb26` (manager
+  gate), `0e9e4fb` (sweep settle).
+
 ## ✅ Resizable modals + backdrop-close guard (2026-07-06)
 
 Fixed the Evidence modal closing when you drag its corner resize grip, then extended
