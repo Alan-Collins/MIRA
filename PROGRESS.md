@@ -1,5 +1,29 @@
 # Progress
 
+## 🔄 Section-first navigation + dashboard home (Phase 1 of 3, 2026-07-08)
+
+Reworking navigation so **home stops mirroring the sidebar** and the card affordances lost in
+the sidebar refactor (descriptions + exercise-availability greying) return. Sidebar is now
+**section-first**; each multi-item section opens a card-grid landing page; single-item sections
+link direct; home becomes a dashboard.
+
+- **✅ Phase 1 — nav restructure.** `appShellNav.ts` rewritten from `NavGroup`/`STUDENT_NAV` to
+  a richer `NavSection` model (`STUDENT_SECTIONS` / `MANAGER_SECTIONS`) that is the single source
+  of truth for both the sidebar and the new landing pages, so the two can't drift. New generic
+  `views/SectionLandingView.tsx` renders a section's card grid (title + `description`, with
+  Practice cards greying via the extracted shared `lib/exerciseCounts.ts`). New landing routes
+  (`practice`, `my-progress`, `account`, `content`, `people-progress`, `system`) added to the
+  `AppRoute` union, `routeUrl.ts`, `App.tsx` `renderRoute`, and the `MANAGER_ONLY` guard.
+  `AppShell` now renders section entries only (single-item Account → direct Settings link);
+  active state via `memberRoutes`. `UserHomeView` / `ManagerHomeView` slimmed to a dashboard
+  placeholder (real panels land in Phases 2–3).
+- **Tests + verification.** New tests: `exerciseCounts`, `appShellNav` helpers,
+  `SectionLandingView` (cards/descriptions/availability/nav). Rewrote `AppShell`, home-view, and
+  `App` integration tests for section-first behavior. Frontend **1137 passed**, typecheck + prod
+  build clean.
+- **📋 Next.** Phase 2: student dashboard panels + `GET /me/stats`. Phase 3: manager dashboard
+  panels + `/manager/stats` additions.
+
 ## ✅ Persistent sidebar app-shell navigation (2026-07-08)
 
 Replaced the two flat card-grid home pages (each ~10 uniform tiles mixing unrelated

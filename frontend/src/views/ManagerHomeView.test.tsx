@@ -1,25 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 
-const mockNavigate = vi.fn();
-vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
-vi.mock('../lib/auth', () => ({
-  clearToken: vi.fn(),
-  getToken: () => 'test-token',
-  getUserRole: () => 'manager',
-  logout: vi.fn(),
-}));
-const mockFetch = vi.fn();
-vi.stubGlobal('fetch', mockFetch);
-
-function makeResponse(body: unknown, ok = true): Promise<Response> {
-  return Promise.resolve({
-    ok,
-    status: ok ? 200 : 500,
-    json: () => Promise.resolve(body),
-  } as Response);
-}
+vi.mock('../lib/navigate', () => ({ navigate: vi.fn() }));
 
 async function renderView() {
   vi.resetModules();
@@ -27,34 +9,16 @@ async function renderView() {
   return render(<ManagerHomeView />);
 }
 
-describe('ManagerHomeView — Settings card', () => {
-  beforeEach(() => {
-    mockNavigate.mockReset();
-    mockFetch.mockReset();
-    mockFetch.mockReturnValue(makeResponse({ unread_count: 0 }));
+describe('ManagerHomeView — dashboard shell', () => {
+  it('renders a Home heading', async () => {
+    await renderView();
+    expect(screen.getByRole('heading', { name: /^home$/i })).toBeInTheDocument();
   });
 
-  it('renders a Settings card', async () => {
+  it('no longer mirrors the sidebar with tool cards', async () => {
     await renderView();
-    expect(screen.getByText(/settings/i)).toBeInTheDocument();
-  });
-
-  it('navigates to settings route when Settings card is clicked', async () => {
-    await renderView();
-
-    const settingsCard = screen.getByText(/^settings$/i).closest('[role="button"]');
-    await userEvent.click(settingsCard!);
-
-    expect(mockNavigate).toHaveBeenCalledWith('settings');
-  });
-
-  it('renders and navigates from an Issue Reports card', async () => {
-    await renderView();
-
-    const card = screen.getByText(/^issue reports$/i).closest('[role="button"]');
-    await userEvent.click(card!);
-
-    expect(mockNavigate).toHaveBeenCalledWith('issue-reports');
+    expect(screen.queryByText('Exercise Configuration')).not.toBeInTheDocument();
+    expect(screen.queryByText('Issue Reports')).not.toBeInTheDocument();
   });
 
   it('does not render header chrome (bell, View as User, logout live in the app shell)', async () => {

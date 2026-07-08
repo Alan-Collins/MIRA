@@ -38,9 +38,19 @@ passes `routeState` as a prop to the active view. Views should not access router
 Every route except those in `App.tsx`'s `FULL_SCREEN` set (login + live WebSocket sessions:
 exercises, test-out, mentor chat, code playground) renders inside `AppShell`, which supplies the
 persistent sidebar. **Don't add per-page "Back"/"Home" buttons** — the sidebar is the way back.
-To add or regroup a nav link, edit `STUDENT_NAV` / `MANAGER_NAV` in `components/appShellNav.ts`;
-give it an `isActive` predicate if it carries route state (e.g. the `exercise-list` `kind`
-links). Full-screen views keep their own `TopBar` Home/Leave-Session affordance.
+
+The nav is **section-first**: the sidebar lists *sections*, not individual tools. A section
+with 2+ items links to a **landing page** (`SectionLandingView`) — a card grid, with
+descriptions and (for Practice) exercise-availability greying. A single-item section links
+straight to its one tool. `STUDENT_SECTIONS` / `MANAGER_SECTIONS` in `components/appShellNav.ts`
+are the **single source of truth** for both the sidebar and the landing pages, so the two can't
+drift. To add/move a tool, edit the relevant `NavSection.items` (label, `route`, `description`,
+optional `availabilityKind`); a section lights up in the sidebar when the current route is in
+its `memberRoutes`. Each multi-item section needs a unique `landingRoute` registered in the
+`AppRoute` union, `routeUrl.ts` `SEGMENT_BY_ROUTE`, and `App.tsx` `renderRoute()`
+(via `findSectionByLandingRoute`). Home views are dashboards, not nav mirrors. Availability
+counts come from the shared `lib/exerciseCounts.ts` (`useExerciseCounts` + `cardClass`).
+Full-screen views keep their own `TopBar` Home/Leave-Session affordance.
 
 ## Testing Policy
 

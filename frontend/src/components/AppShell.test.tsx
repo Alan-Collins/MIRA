@@ -47,19 +47,20 @@ describe('AppShell — student navigation', () => {
     mockGetUserRole.mockReturnValue('user');
   });
 
-  it('renders the student nav groups and links', async () => {
+  it('renders the student section entries (not individual tools)', async () => {
     await renderShell();
-    expect(screen.getByText(/practice/i)).toBeInTheDocument();
-    expect(screen.getByText(/my progress/i)).toBeInTheDocument();
-    expect(screen.getByText(/account/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /ta office hours/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /my skills/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /help & guides/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^home$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^practice$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^my progress$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^account$/i })).toBeInTheDocument();
+    // Leaf tools no longer appear directly in the sidebar.
+    expect(screen.queryByRole('button', { name: /ta office hours/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /my skills/i })).not.toBeInTheDocument();
   });
 
-  it('does not render manager links or the notification bell', async () => {
+  it('does not render manager sections or the notification bell', async () => {
     await renderShell();
-    expect(screen.queryByRole('button', { name: /user management/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^content$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /notifications/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /view as user/i })).not.toBeInTheDocument();
   });
@@ -69,10 +70,10 @@ describe('AppShell — student navigation', () => {
     expect(screen.getByTestId('page-content')).toBeInTheDocument();
   });
 
-  it('navigates with kind state when an exercise-type link is clicked', async () => {
+  it('navigates to the Practice landing (no state) when Practice is clicked', async () => {
     await renderShell();
-    await userEvent.click(screen.getByRole('button', { name: /pair coding/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('exercise-list', { kind: 'pair_coding' });
+    await userEvent.click(screen.getByRole('button', { name: /^practice$/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('practice', undefined);
   });
 
   it('navigates home when the brand is clicked', async () => {
@@ -81,22 +82,21 @@ describe('AppShell — student navigation', () => {
     expect(mockNavigate).toHaveBeenCalledWith('user-home', undefined);
   });
 
-  it('marks only the matching exercise-type link active', async () => {
+  it('marks Practice active on any exercise-list route', async () => {
     await renderShell('exercise-list', { kind: 'pair_coding' });
-    expect(screen.getByRole('button', { name: /pair coding/i })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('button', { name: /ta office hours/i })).not.toHaveAttribute('aria-current');
-    expect(screen.getByRole('button', { name: /broken code/i })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('button', { name: /^practice$/i })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: /^my progress$/i })).not.toHaveAttribute('aria-current');
   });
 
-  it('marks TA Office Hours active on the persona-select route', async () => {
+  it('marks Practice active on the persona-select route', async () => {
     await renderShell('persona-select', { exercise: {} });
-    expect(screen.getByRole('button', { name: /ta office hours/i })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: /^practice$/i })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('marks a plain route link active by route equality', async () => {
+  it('marks My Progress active on a member route (objectives)', async () => {
     await renderShell('objectives');
-    expect(screen.getByRole('button', { name: /my skills/i })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('button', { name: /exercise history/i })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('button', { name: /^my progress$/i })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: /^account$/i })).not.toHaveAttribute('aria-current');
   });
 
   it('logs out and navigates to login', async () => {
@@ -112,15 +112,31 @@ describe('AppShell — manager navigation', () => {
     mockGetUserRole.mockReturnValue('manager');
   });
 
-  it('renders the manager nav groups and links', async () => {
+  it('renders the manager section entries', async () => {
     await renderShell('manager-home');
-    expect(screen.getByText('Content')).toBeInTheDocument();
-    expect(screen.getByText('People & Progress')).toBeInTheDocument();
-    expect(screen.getByText('System')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /exercise configuration/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /user management/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /code playground/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^settings$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^content$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^people & progress$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^system$/i })).toBeInTheDocument();
+    // Leaf tools live on the landing pages, not the sidebar.
+    expect(screen.queryByRole('button', { name: /exercise configuration/i })).not.toBeInTheDocument();
+  });
+
+  it('renders the single-item Account section as a direct Settings link', async () => {
+    await renderShell('manager-home');
+    const settings = screen.getByRole('button', { name: /^settings$/i });
+    await userEvent.click(settings);
+    expect(mockNavigate).toHaveBeenCalledWith('settings', undefined);
+  });
+
+  it('navigates to the Content landing when Content is clicked', async () => {
+    await renderShell('manager-home');
+    await userEvent.click(screen.getByRole('button', { name: /^content$/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('content', undefined);
+  });
+
+  it('marks Content active on a member route (exercise-config)', async () => {
+    await renderShell('exercise-config');
+    expect(screen.getByRole('button', { name: /^content$/i })).toHaveAttribute('aria-current', 'page');
   });
 
   it('renders the notification bell, View as User, and Log out in the footer', async () => {
@@ -142,11 +158,11 @@ describe('AppShell — manager navigation', () => {
     expect(screen.queryByText(/viewing as student/i)).not.toBeInTheDocument();
   });
 
-  it('shows student nav and the impersonation banner while impersonating', async () => {
+  it('shows student sections and the impersonation banner while impersonating', async () => {
     sessionStorage.setItem('mira:impersonating', 'true');
     await renderShell('user-home');
-    expect(screen.getByRole('button', { name: /ta office hours/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /exercise configuration/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^practice$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^content$/i })).not.toBeInTheDocument();
     expect(screen.getByText(/viewing as student/i)).toBeInTheDocument();
   });
 });

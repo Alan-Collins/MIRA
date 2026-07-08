@@ -51,7 +51,7 @@ describe('App startup auth gating', () => {
 
     await renderApp();
 
-    expect(await screen.findByText(/Choose a learning tool/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^home$/i })).toBeInTheDocument();
     expect(mockFetch).toHaveBeenCalledWith('/auth/me', {
       headers: { Authorization: 'Bearer good-token' },
     });
@@ -67,7 +67,7 @@ describe('App startup auth gating', () => {
     await waitFor(() => {
       expect(screen.getByLabelText(/username/i)).toBeInTheDocument();
     });
-    expect(screen.queryByText(/Choose a learning tool/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /^home$/i })).not.toBeInTheDocument();
     expect(localStorage.getItem('mira:token')).toBeNull();
   });
 });
@@ -91,7 +91,7 @@ describe('App browser history navigation', () => {
     localStorage.setItem('mira:role', 'user');
     routeFetch(200);
     await renderApp();
-    expect(await screen.findByText(/Choose a learning tool/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^home$/i })).toBeInTheDocument();
   }
 
   it('seeds the current history entry with the initial route', async () => {
@@ -117,7 +117,7 @@ describe('App browser history navigation', () => {
       window.history.back();
     });
 
-    expect(await screen.findByText(/Choose a learning tool/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^home$/i })).toBeInTheDocument();
   });
 
   it('restores forward route state when the browser Forward button is pressed', async () => {
@@ -128,7 +128,7 @@ describe('App browser history navigation', () => {
     act(() => {
       window.history.back();
     });
-    expect(await screen.findByText(/Choose a learning tool/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^home$/i })).toBeInTheDocument();
 
     act(() => {
       window.history.forward();
@@ -163,7 +163,7 @@ describe('App shell wrapping', () => {
     routeFetch(200);
     await renderApp();
 
-    expect(await screen.findByText(/Choose a learning tool/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^home$/i })).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: /main navigation/i })).toBeInTheDocument();
   });
 
@@ -209,7 +209,7 @@ describe('App hash deep-linking', () => {
   it('sends a student deep-linking to a manager-only route back home', async () => {
     await renderAt('#/reporting', 'user');
     await waitFor(() => {
-      expect(screen.getByText(/Choose a learning tool/i)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^home$/i })).toBeInTheDocument();
     });
     expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('user-home');
   });

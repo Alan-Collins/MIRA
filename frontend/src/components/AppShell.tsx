@@ -3,7 +3,14 @@ import { getUserRole, logout } from '../lib/auth';
 import { navigate, type AppRoute } from '../lib/navigate';
 import { ManagerBanner } from './ManagerBanner';
 import { IssueNotificationBell } from './manager/IssueNotificationBell';
-import { MANAGER_NAV, STUDENT_NAV } from './appShellNav';
+import {
+  MANAGER_SECTIONS,
+  STUDENT_SECTIONS,
+  isSectionActive,
+  sectionNavLabel,
+  sectionTargetRoute,
+  sectionTargetState,
+} from './appShellNav';
 
 const IMPERSONATING_KEY = 'mira:impersonating';
 
@@ -24,7 +31,7 @@ export function AppShell({ route, routeState, children }: AppShellProps) {
   const role = getUserRole();
   const impersonating = sessionStorage.getItem(IMPERSONATING_KEY) === 'true';
   const managerMode = role === 'manager' && !impersonating;
-  const nav = managerMode ? MANAGER_NAV : STUDENT_NAV;
+  const sections = managerMode ? MANAGER_SECTIONS : STUDENT_SECTIONS;
   const homeRoute: AppRoute = managerMode ? 'manager-home' : 'user-home';
 
   // Close the phone drawer once a navigation lands.
@@ -49,26 +56,19 @@ export function AppShell({ route, routeState, children }: AppShellProps) {
           MIRA
         </button>
         <nav className="sidebar-nav" aria-label="Main navigation">
-          {nav.map((group) => (
-            <div className="sidebar-group" key={group.label ?? 'top'}>
-              {group.label && <div className="sidebar-group__label">{group.label}</div>}
-              {group.links.map((link) => {
-                const active = link.isActive
-                  ? link.isActive(route, routeState)
-                  : link.route === route;
-                return (
-                  <button
-                    key={link.label}
-                    className={active ? 'sidebar-link active' : 'sidebar-link'}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => navigate(link.route, link.state)}
-                  >
-                    {link.label}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+          {sections.map((section) => {
+            const active = isSectionActive(section, route);
+            return (
+              <button
+                key={section.id}
+                className={active ? 'sidebar-link active' : 'sidebar-link'}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => navigate(sectionTargetRoute(section), sectionTargetState(section))}
+              >
+                {sectionNavLabel(section)}
+              </button>
+            );
+          })}
         </nav>
         <div className="sidebar-footer">
           {managerMode && <IssueNotificationBell />}

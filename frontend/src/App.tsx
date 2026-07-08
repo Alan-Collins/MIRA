@@ -24,7 +24,9 @@ import { PersonaSelectView } from './views/PersonaSelectView';
 import { IssueReportsView } from './views/IssueReportsView';
 import { CodePlaygroundView } from './views/CodePlaygroundView';
 import { HelpView } from './views/HelpView';
+import { SectionLandingView } from './views/SectionLandingView';
 import { AppShell } from './components/AppShell';
+import { findSectionByLandingRoute } from './components/appShellNav';
 
 // ReportingView pulls in Recharts (~140 KB gzipped). It's a manager-only page,
 // so we lazy-load it to keep the student / login bundle small.
@@ -36,6 +38,9 @@ const ReportingView = lazy(() =>
 // falls back to their own home rather than loading a page they can't use.
 const MANAGER_ONLY: ReadonlySet<AppRoute> = new Set<AppRoute>([
   'manager-home',
+  'content',
+  'people-progress',
+  'system',
   'reporting',
   'user-management',
   'system-config',
@@ -82,6 +87,16 @@ function renderRoute(route: AppRoute, routeState: unknown): ReactElement {
     case 'login': return <LoginView />;
     case 'user-home': return <UserHomeView />;
     case 'manager-home': return <ManagerHomeView />;
+    case 'practice':
+    case 'my-progress':
+    case 'account':
+    case 'content':
+    case 'people-progress':
+    case 'system': {
+      const section = findSectionByLandingRoute(route);
+      // A landing route always maps to a section; fall back home if not.
+      return section ? <SectionLandingView section={section} /> : <UserHomeView />;
+    }
     case 'exercise-list': {
       const s = routeState as { kind: 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run' };
       return <ExerciseListView kind={s?.kind ?? 'ta_office_hours'} />;

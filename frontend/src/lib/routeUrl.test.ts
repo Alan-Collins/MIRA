@@ -74,6 +74,8 @@ describe('round-trip', () => {
   const cases: [AppRoute, unknown][] = [
     ['settings', undefined],
     ['user-home', undefined],
+    ['practice', undefined],
+    ['people-progress', undefined],
     ['reporting', undefined],
     ['help', { section: 'faq' }],
     ['exercise-list', { kind: 'ta_office_hours' }],
