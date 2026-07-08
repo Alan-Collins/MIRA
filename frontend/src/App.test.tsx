@@ -103,7 +103,7 @@ describe('App browser history navigation', () => {
     await renderLoggedIn();
     const lenBefore = window.history.length;
     dispatchNavigate('help');
-    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Help & Guides/i })).toBeInTheDocument();
     expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('help');
     expect(window.history.length).toBe(lenBefore + 1);
   });
@@ -111,7 +111,7 @@ describe('App browser history navigation', () => {
   it('restores the previous route when the browser Back button is pressed', async () => {
     await renderLoggedIn();
     dispatchNavigate('help');
-    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Help & Guides/i })).toBeInTheDocument();
 
     act(() => {
       window.history.back();
@@ -123,7 +123,7 @@ describe('App browser history navigation', () => {
   it('restores forward route state when the browser Forward button is pressed', async () => {
     await renderLoggedIn();
     dispatchNavigate('help');
-    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Help & Guides/i })).toBeInTheDocument();
 
     act(() => {
       window.history.back();
@@ -133,19 +133,46 @@ describe('App browser history navigation', () => {
     act(() => {
       window.history.forward();
     });
-    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Help & Guides/i })).toBeInTheDocument();
   });
 
   it('updates the address-bar hash when navigating', async () => {
     await renderLoggedIn();
     dispatchNavigate('help', { section: 'pair-coding' });
-    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Help & Guides/i })).toBeInTheDocument();
     expect(window.location.hash).toBe('#/help/pair-coding');
   });
 
   it('normalizes the seeded entry hash on mount', async () => {
     await renderLoggedIn();
     expect(window.location.hash).toBe('#/home');
+  });
+});
+
+describe('App shell wrapping', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    localStorage.clear();
+    window.location.hash = '';
+    window.history.replaceState(null, '');
+  });
+
+  it('renders the sidebar navigation around in-shell routes', async () => {
+    localStorage.setItem('mira:token', 'good-token');
+    localStorage.setItem('mira:role', 'user');
+    routeFetch(200);
+    await renderApp();
+
+    expect(await screen.findByText(/Choose a learning tool/i)).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: /main navigation/i })).toBeInTheDocument();
+  });
+
+  it('renders full-screen routes without the sidebar', async () => {
+    routeFetch(200);
+    await renderApp();
+
+    expect(await screen.findByLabelText(/username/i)).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: /main navigation/i })).not.toBeInTheDocument();
   });
 });
 
@@ -167,7 +194,7 @@ describe('App hash deep-linking', () => {
 
   it('opens a reconstructable route from the hash on load', async () => {
     await renderAt('#/help/faq');
-    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Help & Guides/i })).toBeInTheDocument();
     expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('help');
   });
 
@@ -199,7 +226,7 @@ describe('App hash deep-linking', () => {
     act(() => {
       window.dispatchEvent(new CustomEvent('mira:navigate', { detail: { route: 'user-home' } }));
     });
-    expect(await screen.findByText(/Help & Guides/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Help & Guides/i })).toBeInTheDocument();
     expect(window.location.hash).toBe('#/help/faq');
   });
 });

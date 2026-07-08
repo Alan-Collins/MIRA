@@ -24,6 +24,7 @@ import { PersonaSelectView } from './views/PersonaSelectView';
 import { IssueReportsView } from './views/IssueReportsView';
 import { CodePlaygroundView } from './views/CodePlaygroundView';
 import { HelpView } from './views/HelpView';
+import { AppShell } from './components/AppShell';
 
 // ReportingView pulls in Recharts (~140 KB gzipped). It's a manager-only page,
 // so we lazy-load it to keep the student / login bundle small.
@@ -45,6 +46,21 @@ const MANAGER_ONLY: ReadonlySet<AppRoute> = new Set<AppRoute>([
   'code-playground',
 ]);
 
+// Immersive routes rendered full-screen, without the sidebar app shell:
+// login plus the live WebSocket sessions (exercises, test-out, mentor chat
+// with its own conversation sidebar, and the sandbox playground). They keep
+// their TopBar Home/Leave-Session affordances as the way back.
+const FULL_SCREEN: ReadonlySet<AppRoute> = new Set<AppRoute>([
+  'login',
+  'ta-office-hours',
+  'pair-coding',
+  'broken-code',
+  'predict-run',
+  'testout',
+  'mentor-standalone',
+  'code-playground',
+]);
+
 /**
  * Resolve a parsed hash into the route we should actually show for `role`,
  * applying cold-deep-link fallbacks, the manager-only guard, and home
@@ -59,6 +75,67 @@ function resolveTarget(parsed: ParsedRoute | null, role: 'user' | 'manager' | nu
   }
   if (MANAGER_ONLY.has(t.route) && role !== 'manager') return { route: home };
   return t;
+}
+
+function renderRoute(route: AppRoute, routeState: unknown): JSX.Element {
+  switch (route) {
+    case 'login': return <LoginView />;
+    case 'user-home': return <UserHomeView />;
+    case 'manager-home': return <ManagerHomeView />;
+    case 'exercise-list': {
+      const s = routeState as { kind: 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run' };
+      return <ExerciseListView kind={s?.kind ?? 'ta_office_hours'} />;
+    }
+    case 'persona-select': {
+      const s = routeState as { exercise: Parameters<typeof PersonaSelectView>[0]['exercise'] };
+      return <PersonaSelectView exercise={s.exercise} />;
+    }
+    case 'ta-office-hours': {
+      const s = routeState as Parameters<typeof OfficeHoursView>[0]['routeState'];
+      return <OfficeHoursView routeState={s} />;
+    }
+    case 'pair-coding': {
+      const s = routeState as Parameters<typeof PairCodingView>[0]['routeState'];
+      return <PairCodingView routeState={s} />;
+    }
+    case 'broken-code': {
+      const s = routeState as Parameters<typeof BrokenCodeView>[0]['routeState'];
+      return <BrokenCodeView routeState={s} />;
+    }
+    case 'predict-run': {
+      const s = routeState as Parameters<typeof PredictRunView>[0]['routeState'];
+      return <PredictRunView routeState={s} />;
+    }
+    case 'exercise-config': return <ExerciseConfigView />;
+    case 'course-config': return <CourseConfigView />;
+    case 'course-packages': return <CoursePackagesView />;
+    case 'user-management': return <UserManagementView />;
+    case 'settings': return <SettingsView />;
+    case 'mentor-standalone': {
+      const s = routeState as { convId?: string } | undefined;
+      return <MentorStandaloneView initialConvId={s?.convId} />;
+    }
+    case 'objectives': return <ObjectivesView />;
+    case 'exercise-history': return <ExerciseHistoryView />;
+    case 'testout': {
+      const s = routeState as { convId?: string; objectiveLabel?: string; language?: string | null } | undefined;
+      return <AssessorView convId={s?.convId} objectiveLabel={s?.objectiveLabel} language={s?.language ?? null} />;
+    }
+    case 'help': {
+      const s = routeState as { section?: string } | undefined;
+      return <HelpView section={s?.section} />;
+    }
+    case 'system-config': return <SystemConfigView />;
+    case 'issue-reports': return <IssueReportsView />;
+    case 'code-playground': return <CodePlaygroundView />;
+    case 'reporting':
+      return (
+        <Suspense fallback={<div className="route-loading">Loading reporting…</div>}>
+          <ReportingView />
+        </Suspense>
+      );
+    default: return <LoginView />;
+  }
 }
 
 interface Startup extends ParsedRoute {
@@ -166,62 +243,11 @@ export default function App() {
 
   if (validating) return <div className="route-loading">Loading…</div>;
 
-  switch (route) {
-    case 'login': return <LoginView />;
-    case 'user-home': return <UserHomeView />;
-    case 'manager-home': return <ManagerHomeView />;
-    case 'exercise-list': {
-      const s = routeState as { kind: 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run' };
-      return <ExerciseListView kind={s?.kind ?? 'ta_office_hours'} />;
-    }
-    case 'persona-select': {
-      const s = routeState as { exercise: Parameters<typeof PersonaSelectView>[0]['exercise'] };
-      return <PersonaSelectView exercise={s.exercise} />;
-    }
-    case 'ta-office-hours': {
-      const s = routeState as Parameters<typeof OfficeHoursView>[0]['routeState'];
-      return <OfficeHoursView routeState={s} />;
-    }
-    case 'pair-coding': {
-      const s = routeState as Parameters<typeof PairCodingView>[0]['routeState'];
-      return <PairCodingView routeState={s} />;
-    }
-    case 'broken-code': {
-      const s = routeState as Parameters<typeof BrokenCodeView>[0]['routeState'];
-      return <BrokenCodeView routeState={s} />;
-    }
-    case 'predict-run': {
-      const s = routeState as Parameters<typeof PredictRunView>[0]['routeState'];
-      return <PredictRunView routeState={s} />;
-    }
-    case 'exercise-config': return <ExerciseConfigView />;
-    case 'course-config': return <CourseConfigView />;
-    case 'course-packages': return <CoursePackagesView />;
-    case 'user-management': return <UserManagementView />;
-    case 'settings': return <SettingsView />;
-    case 'mentor-standalone': {
-      const s = routeState as { convId?: string } | undefined;
-      return <MentorStandaloneView initialConvId={s?.convId} />;
-    }
-    case 'objectives': return <ObjectivesView />;
-    case 'exercise-history': return <ExerciseHistoryView />;
-    case 'testout': {
-      const s = routeState as { convId?: string; objectiveLabel?: string; language?: string | null } | undefined;
-      return <AssessorView convId={s?.convId} objectiveLabel={s?.objectiveLabel} language={s?.language ?? null} />;
-    }
-    case 'help': {
-      const s = routeState as { section?: string } | undefined;
-      return <HelpView section={s?.section} />;
-    }
-    case 'system-config': return <SystemConfigView />;
-    case 'issue-reports': return <IssueReportsView />;
-    case 'code-playground': return <CodePlaygroundView />;
-    case 'reporting':
-      return (
-        <Suspense fallback={<div className="route-loading">Loading reporting…</div>}>
-          <ReportingView />
-        </Suspense>
-      );
-    default: return <LoginView />;
-  }
+  const view = renderRoute(route, routeState);
+  if (FULL_SCREEN.has(route)) return view;
+  return (
+    <AppShell route={route} routeState={routeState}>
+      {view}
+    </AppShell>
+  );
 }
