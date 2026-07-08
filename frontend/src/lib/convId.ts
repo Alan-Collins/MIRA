@@ -47,7 +47,7 @@ function saveMap(kind: Kind, map: Record<string, string>): void {
 // Server-side conv_id generation
 // ---------------------------------------------------------------------------
 
-type ConvKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run' | 'mentor_standalone' | 'mentor';
+type ConvKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run' | 'mentor_standalone' | 'mentor' | 'playground';
 
 async function createConversation(kind: ConvKind, parentConvId?: string): Promise<string> {
   const token = getToken();
@@ -82,6 +82,37 @@ export async function createTestoutConvId(objectiveId: number): Promise<string> 
   }
   const data = await resp.json() as { conv_id: string };
   return data.conv_id;
+}
+
+// ---------------------------------------------------------------------------
+// Code playground (manager-only scratch runner): one conv_id per user, reused
+// across visits so a reload returns to the same session. `fresh` starts over.
+// ---------------------------------------------------------------------------
+
+const PLAYGROUND_CONV_ID_KEY = 'mira:playground:conv_id';
+
+export async function getOrCreatePlaygroundConvId(): Promise<string> {
+  const storageKey = userKey(PLAYGROUND_CONV_ID_KEY);
+  try {
+    const existing = localStorage.getItem(storageKey);
+    if (existing) return existing;
+  } catch {
+    return createConversation('playground');
+  }
+  const next = await createConversation('playground');
+  try {
+    localStorage.setItem(storageKey, next);
+  } catch { /* storage unavailable */ }
+  return next;
+}
+
+export async function freshPlaygroundConvId(): Promise<string> {
+  const storageKey = userKey(PLAYGROUND_CONV_ID_KEY);
+  const next = await createConversation('playground');
+  try {
+    localStorage.setItem(storageKey, next);
+  } catch { /* storage unavailable */ }
+  return next;
 }
 
 // ---------------------------------------------------------------------------

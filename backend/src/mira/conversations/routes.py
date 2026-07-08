@@ -22,6 +22,7 @@ _KIND_MAP: dict[str, tuple[str, str]] = {
     "mentor_standalone": ("mentor_standalone", "mentor-standalone"),
     "mentor": ("mentor", "mentor"),
     "testout": ("testout", "testout"),
+    "playground": ("playground", "playground"),
 }
 
 
@@ -34,6 +35,7 @@ class CreateConversationRequest(BaseModel):
         "mentor_standalone",
         "mentor",
         "testout",
+        "playground",
     ]
     parent_conv_id: str | None = None
     # For ``testout`` sessions: the objective (course_objectives.id) being assessed.

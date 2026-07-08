@@ -49,6 +49,9 @@ def kind_for_conv_id(conv_id: str) -> str:
         return "predict_run"
     if conv_id.startswith("testout"):
         return "testout"
+    if conv_id.startswith("playground"):
+        # Manager-only scratch runner: no persona/LLM, only code execution.
+        return "playground"
     raise ValueError(f"no persona for conv_id {conv_id!r}")
 
 

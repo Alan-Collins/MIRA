@@ -441,6 +441,17 @@ def test_create_conversation_pair_coding(client: TestClient):
     assert resp.json()["conv_id"].startswith("pair-")
 
 
+def test_create_conversation_playground(client: TestClient):
+    token = _token(client, role="manager")
+    resp = client.post(
+        "/conversations",
+        json={"kind": "playground"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["conv_id"].startswith("playground-")
+
+
 def test_create_conversation_conv_id_has_entropy(client: TestClient):
     """Two calls must produce different conv_ids (server-generated randomness)."""
     token = _token(client)

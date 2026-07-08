@@ -22,6 +22,7 @@ import { SystemConfigView } from './views/SystemConfigView';
 import { ExerciseListView } from './views/ExerciseListView';
 import { PersonaSelectView } from './views/PersonaSelectView';
 import { IssueReportsView } from './views/IssueReportsView';
+import { CodePlaygroundView } from './views/CodePlaygroundView';
 import { HelpView } from './views/HelpView';
 
 // ReportingView pulls in Recharts (~140 KB gzipped). It's a manager-only page,
@@ -41,6 +42,7 @@ const MANAGER_ONLY: ReadonlySet<AppRoute> = new Set<AppRoute>([
   'course-config',
   'course-packages',
   'issue-reports',
+  'code-playground',
 ]);
 
 /**
@@ -213,6 +215,7 @@ export default function App() {
     }
     case 'system-config': return <SystemConfigView />;
     case 'issue-reports': return <IssueReportsView />;
+    case 'code-playground': return <CodePlaygroundView />;
     case 'reporting':
       return (
         <Suspense fallback={<div className="route-loading">Loading reporting…</div>}>

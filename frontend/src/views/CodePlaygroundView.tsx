@@ -1,0 +1,133 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Language, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
+import { useWebSocket } from '../hooks/useWebSocket';
+import { getUsername } from '../lib/auth';
+import { getOrCreatePlaygroundConvId } from '../lib/convId';
+import { navigate } from '../lib/navigate';
+import { TopBar } from '../components/TopBar';
+import { EditableCodePanel } from '../components/code/EditableCodePanel';
+import { TerminalPanel } from '../components/terminal/TerminalPanel';
+import { ResizeHandle } from '../components/ResizeHandle';
+import { Tooltip } from '../components/Tooltip';
+
+const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+
+// Languages the Docker runner can interpret (see execution/docker_runner.py).
+const RUNNABLE_LANGUAGES: { value: Language; label: string }[] = [
+  { value: 'python', label: 'Python' },
+  { value: 'bash', label: 'Bash' },
+];
+
+/**
+ * Manager-only code playground: a pair-coding-style editor + terminal with no
+ * chat and no LLM. Managers use it to confirm the Docker execution environment
+ * works and to experiment freely. Code runs in the same sandboxed container
+ * pool as every other code execution in MIRA.
+ */
+export function CodePlaygroundView() {
+  const [convId, setConvId] = useState('');
+  const [codeValue, setCodeValue] = useState('');
+  const [codeLanguage, setCodeLanguage] = useState<Language>('python');
+  const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
+  const [lastRunAt, setLastRunAt] = useState<string | null>(null);
+
+  const [termHeight, setTermHeight] = useState(() =>
+    Number(localStorage.getItem('mira_playground_term_px')) || 220
+  );
+  const startTermHeightRef = useRef(termHeight);
+
+  const handleVerticalResize = (delta: number) => {
+    const newH = Math.max(80, Math.min(window.innerHeight * 0.6, startTermHeightRef.current - delta));
+    setTermHeight(newH);
+    localStorage.setItem('mira_playground_term_px', String(newH));
+  };
+
+  // Resolve (or reuse) this manager's playground conversation on mount.
+  useEffect(() => {
+    let cancelled = false;
+    getOrCreatePlaygroundConvId().then((id) => {
+      if (!cancelled) setConvId(id);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  const handleServerMessage = useCallback((msg: ServerMessage) => {
+    switch (msg.type) {
+      case 'terminal_output':
+        setTermLines((prev) => [...prev, ...msg.lines]);
+        setLastRunAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+        break;
+      case 'terminal_clear':
+        setTermLines([]);
+        setLastRunAt(null);
+        break;
+      // The server echoes a code_update after each run; the editor already holds
+      // the code the manager typed, so it is intentionally ignored here.
+    }
+  }, []);
+
+  const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
+
+  const convIdRef = useRef(convId);
+  useEffect(() => { convIdRef.current = convId; });
+  useEffect(() => {
+    if (!convId) return;
+    return onOpen(() => send({
+      type: 'join',
+      conv_id: convIdRef.current,
+      is_popup: false,
+      user_id: getUsername(),
+    }));
+  }, [onOpen, convId, send]);
+
+  const handleRunCode = () => {
+    if (!convId || !codeValue.trim()) return;
+    send({ type: 'run_code', conv_id: convId, code: { language: codeLanguage, content: codeValue, args: '' } });
+  };
+
+  return (
+    <div className="playground-view">
+      <TopBar
+        logoLabel="MIRA"
+        logoSuffix="- Code Playground"
+        status={status}
+        onLeave={() => navigate('manager-home')}
+      >
+        <label className="playground-lang">
+          <span>Language</span>
+          <select
+            aria-label="Language"
+            value={codeLanguage}
+            onChange={(e) => setCodeLanguage(e.target.value as Language)}
+          >
+            {RUNNABLE_LANGUAGES.map((l) => (
+              <option key={l.value} value={l.value}>{l.label}</option>
+            ))}
+          </select>
+        </label>
+        <Tooltip text="Run the code in a sandboxed container." placement="below">
+          <button className="btn-primary" onClick={handleRunCode} disabled={!convId}>Run</button>
+        </Tooltip>
+        <div style={{ flex: 1 }} />
+      </TopBar>
+      <div className="playground-main">
+        <EditableCodePanel
+          language={codeLanguage}
+          value={codeValue}
+          onChange={setCodeValue}
+        />
+        <ResizeHandle
+          direction="vertical"
+          onDragStart={() => { startTermHeightRef.current = termHeight; }}
+          onResize={handleVerticalResize}
+        />
+        <TerminalPanel
+          lines={termLines}
+          lastRunAt={lastRunAt}
+          onClear={() => { setTermLines([]); setLastRunAt(null); }}
+          style={{ height: termHeight }}
+        />
+      </div>
+    </div>
+  );
+}

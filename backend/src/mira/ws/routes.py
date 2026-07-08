@@ -83,7 +83,11 @@ async def websocket_endpoint(ws: WebSocket, ticket: str | None = None) -> None:
                     )
                     continue
             conv_id_raw = raw.get("conv_id") if isinstance(raw, dict) else None
-            if isinstance(conv_id_raw, str) and conv_id_raw.startswith("manager-assistant") and user.role != "manager":
+            if (
+                isinstance(conv_id_raw, str)
+                and (conv_id_raw.startswith("manager-assistant") or conv_id_raw.startswith("playground"))
+                and user.role != "manager"
+            ):
                 await ws.close(code=4003)
                 return
             # Per-frame error isolation: a transient LLM/API failure (or any

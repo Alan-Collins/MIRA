@@ -1,5 +1,27 @@
 # Progress
 
+## ✅ Manager Code Playground (2026-07-08)
+
+A manager-only scratch runner: a pair-coding-style editor + terminal with **no chat and no
+LLM**, so managers can confirm the Docker execution environment works and experiment freely.
+Code runs in the same sandboxed container pool as every other MIRA code execution.
+
+- **New `playground` conversation kind.** `kind_for_conv_id` maps the `playground-` prefix;
+  `POST /conversations` accepts `kind: "playground"`; the run_code frame gate in `ws/handler.py`
+  allows it. No persona/handler is registered (the playground never chats), and `on_run_code`
+  already falls through to `_handle_code_emission` with no exercise bound — so execution reuses
+  the existing run_code → `terminal_output` path unchanged.
+- **Manager-gated at the socket.** `ws/routes.py` closes (4003) any `playground-*` frame from a
+  non-manager, mirroring the existing `manager-assistant` guard.
+- **Frontend `CodePlaygroundView`** — resolves one persisted playground conv_id per manager
+  (`getOrCreatePlaygroundConvId`), a language dropdown (Python/Bash — the runner's two
+  interpreters), Run button, `EditableCodePanel`, and a resizable `TerminalPanel`. Reached from
+  a new "Code Playground" card on the manager home; route is manager-only + deep-link guarded.
+- **Tests.** Backend: `test_playground.py` (kind mapping, run-without-exercise, join snapshot),
+  plus run_code-gate and conversation-create cases. Frontend: `CodePlaygroundView.test.tsx`
+  (join, run_code carries language+code, terminal render, empty-guard). Backend + frontend
+  suites green; typecheck clean.
+
 ## ✅ Code-input fields in the exercise form use a real code editor (2026-07-08)
 
 Every code-taking field in `ExerciseConfigView` is now a CodeMirror editor instead of a plain

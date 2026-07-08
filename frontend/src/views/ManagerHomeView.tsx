@@ -92,6 +92,15 @@ export function ManagerHomeView() {
           <div
             className="card card--active"
             role="button"
+            onClick={() => navigate('code-playground')}
+          >
+            <h3>Code Playground</h3>
+            <p>Run code in the sandboxed container to confirm the environment works and experiment.</p>
+          </div>
+
+          <div
+            className="card card--active"
+            role="button"
             onClick={() => navigate('system-config')}
           >
             <h3>System Configuration</h3>

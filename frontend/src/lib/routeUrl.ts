@@ -34,6 +34,7 @@ const SEGMENT_BY_ROUTE: Record<AppRoute, string> = {
   'system-config': 'system-config',
   reporting: 'reporting',
   'issue-reports': 'issue-reports',
+  'code-playground': 'code-playground',
 };
 
 const ROUTE_BY_SEGMENT: Record<string, AppRoute> = Object.fromEntries(
