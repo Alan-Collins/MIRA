@@ -471,16 +471,10 @@ function AppearanceSection() {
 
 export function SettingsView() {
   const [activeCategory, setActiveCategory] = useState<Category>('account');
-  const role = getUserRole();
-
-  function handleBack() {
-    navigate(role === 'manager' ? 'manager-home' : 'user-home');
-  }
 
   return (
     <div className="settings-view">
       <header>
-        <button className="btn-secondary" onClick={handleBack}>← Back</button>
         <h1>Settings</h1>
         <div style={{ flex: 1 }} />
         <HelpButton topicId="settings-and-data" />

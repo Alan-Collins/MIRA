@@ -564,9 +564,6 @@ export function ExerciseListView({ kind }: Props) {
   return (
     <div className="exercise-list-view">
       <header className="exercise-list-view__header">
-        <button className="btn-secondary btn-sm" onClick={() => navigate('user-home')}>
-          Back
-        </button>
         <h2>{label}</h2>
         <div style={{ flex: 1 }} />
         <HelpButton topicId="exercise-library" />

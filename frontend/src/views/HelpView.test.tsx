@@ -54,10 +54,9 @@ describe('HelpView', () => {
     expect(mockNavigate).toHaveBeenCalledWith('help', { section: 'pair-coding' });
   });
 
-  it('navigates home from the back button', async () => {
+  it('does not render a Back button (the app shell owns navigation)', () => {
     render(<HelpView />);
-    await userEvent.click(screen.getByRole('button', { name: /back/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('user-home');
+    expect(screen.queryByRole('button', { name: /back/i })).not.toBeInTheDocument();
   });
 
   it('resets the content scroll to the top when the topic changes', () => {

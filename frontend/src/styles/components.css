@@ -57,6 +57,19 @@
   gap: 16px;
 }
 
+/* Title row: page h1 with trailing controls, used by body-scrolled views */
+.view-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 0.75rem;
+}
+
+.view-title-row h1 {
+  margin: 0;
+}
+
 /* Badge */
 .badge {
   display: inline-flex;

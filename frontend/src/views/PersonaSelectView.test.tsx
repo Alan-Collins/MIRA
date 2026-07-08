@@ -118,13 +118,9 @@ describe('PersonaSelectView — navigation', () => {
     );
   });
 
-  it('back button navigates to exercise-list for ta_office_hours', async () => {
+  it('does not render a Back button (the app shell owns navigation)', async () => {
     await renderView();
-    await userEvent.click(screen.getByRole('button', { name: /back/i }));
-    expect(mockNavigate).toHaveBeenCalledWith(
-      'exercise-list',
-      expect.objectContaining({ kind: 'ta_office_hours' })
-    );
+    expect(screen.queryByRole('button', { name: /back/i })).not.toBeInTheDocument();
   });
 });
 
@@ -156,10 +152,9 @@ describe('PersonaSelectView — manager test mode', () => {
     );
   });
 
-  it('back button returns to exercise-config in test mode', async () => {
+  it('does not render a Back button in test mode either', async () => {
     await renderView(TEST_EXERCISE);
-    await userEvent.click(screen.getByRole('button', { name: /back/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('exercise-config');
+    expect(screen.queryByRole('button', { name: /back/i })).not.toBeInTheDocument();
   });
 });
 

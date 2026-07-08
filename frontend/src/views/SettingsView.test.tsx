@@ -49,23 +49,9 @@ describe('SettingsView — layout', () => {
     expect(screen.getByText(/account/i)).toBeInTheDocument();
   });
 
-  it('renders a Back button', async () => {
+  it('does not render a Back button (the app shell owns navigation)', async () => {
     await renderView();
-    expect(screen.getByRole('button', { name: /back/i })).toBeInTheDocument();
-  });
-
-  it('Back button navigates to user-home for user role', async () => {
-    mockGetUserRole.mockReturnValue('user');
-    await renderView();
-    await userEvent.click(screen.getByRole('button', { name: /back/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('user-home');
-  });
-
-  it('Back button navigates to manager-home for manager role', async () => {
-    mockGetUserRole.mockReturnValue('manager');
-    await renderView();
-    await userEvent.click(screen.getByRole('button', { name: /back/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('manager-home');
+    expect(screen.queryByRole('button', { name: /back/i })).not.toBeInTheDocument();
   });
 });
 

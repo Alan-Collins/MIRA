@@ -233,16 +233,6 @@ export function PersonaSelectView({ exercise }: Props) {
   return (
     <div className="persona-select-view">
       <header className="persona-select-view__header">
-        <button
-          className="btn-secondary btn-sm"
-          onClick={() =>
-            testDraftId !== null
-              ? navigate('exercise-config')
-              : navigate('exercise-list', { kind: 'ta_office_hours' })
-          }
-        >
-          Back
-        </button>
         <h2>{exercise.title}</h2>
         <div style={{ flex: 1 }} />
         <HelpButton topicId="exercise-library" />

@@ -734,12 +734,11 @@ describe('ExerciseListView — navigation', () => {
     }));
   });
 
-  it('back button navigates to user-home', async () => {
+  it('does not render a Back button (the app shell owns navigation)', async () => {
     mockFetch.mockReturnValueOnce(makeResponse({ active: [], archived: [] }));
     await renderView();
-    await waitFor(() => screen.getByRole('button', { name: /back/i }));
-    await userEvent.click(screen.getByRole('button', { name: /back/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('user-home');
+    await waitFor(() => screen.getByRole('heading', { name: /ta office hours/i }));
+    expect(screen.queryByRole('button', { name: /back/i })).not.toBeInTheDocument();
   });
 });
 

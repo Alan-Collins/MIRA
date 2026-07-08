@@ -4,7 +4,6 @@ import { navigate } from '../lib/navigate';
 import { createTestoutConvId } from '../lib/convId';
 import { launchExerciseById } from '../lib/launchExercise';
 import { loadCollapseState, saveCollapseState } from '../lib/collapseState';
-import { TopBar } from '../components/TopBar';
 import { HelpButton } from '../components/HelpButton';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
@@ -197,13 +196,11 @@ export function ObjectivesView() {
 
   return (
     <div className="objectives-view">
-      <TopBar logoLabel="MIRA">
-        <button className="btn-secondary" onClick={() => navigate('user-home')}>Home</button>
-        <div style={{ flex: 1 }} />
-        <HelpButton topicId="my-skills" />
-      </TopBar>
       <div className="objectives-body">
-        <h1>My Skills</h1>
+        <div className="view-title-row">
+          <h1>My Skills</h1>
+          <HelpButton topicId="my-skills" />
+        </div>
         <p className="objectives-intro">
           Track what you've mastered and what's left to practise. If you already know a topic,
           you can <strong>test out</strong> of it in a short assessment

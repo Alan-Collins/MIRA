@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { authedFetch, getUserRole, getUsername } from '../lib/auth';
-import { navigate } from '../lib/navigate';
-import { TopBar } from '../components/TopBar';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
 import { CardMenu, type CardMenuItem } from '../components/CardMenu';
 import { groupByCalendarDay } from '../lib/historyGrouping';
@@ -238,19 +236,17 @@ function StudentExerciseHistory() {
 
   return (
     <div className="exercise-history-view">
-      <TopBar logoLabel="MIRA">
-        <button className="btn-secondary" onClick={() => navigate('user-home')}>Home</button>
-        <div style={{ flex: 1 }} />
-        <button
-          className={`btn-secondary btn-sm${onlyStarred ? ' btn-secondary--active' : ''}`}
-          aria-pressed={onlyStarred}
-          onClick={() => setOnlyStarred((v) => !v)}
-        >
-          {onlyStarred ? '★ Showing starred' : '☆ Show only starred'}
-        </button>
-      </TopBar>
       <div className="exercise-history-body">
-        <h1>Exercise History</h1>
+        <div className="view-title-row">
+          <h1>Exercise History</h1>
+          <button
+            className={`btn-secondary btn-sm${onlyStarred ? ' btn-secondary--active' : ''}`}
+            aria-pressed={onlyStarred}
+            onClick={() => setOnlyStarred((v) => !v)}
+          >
+            {onlyStarred ? '★ Showing starred' : '☆ Show only starred'}
+          </button>
+        </div>
         <p className="exercise-history-intro">
           Every exercise session you've completed. Star the ones you want to find again.
         </p>
@@ -368,38 +364,36 @@ function ManagerExerciseHistory() {
 
   return (
     <div className="exercise-history-view">
-      <TopBar logoLabel="MIRA">
-        <button className="btn-secondary" onClick={() => navigate('manager-home')}>Home</button>
-        <div style={{ flex: 1 }} />
-        <div className="exercise-history__picker">
-          <input
-            type="text"
-            className="exercise-history__picker-input"
-            placeholder="Search student…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            aria-label="Search student"
-          />
-          {matches.length > 0 && (
-            <ul className="exercise-history__picker-list" role="listbox">
-              {matches.map((s) => (
-                <li key={s.id}>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={selected?.id === s.id}
-                    onClick={() => selectStudent(s)}
-                  >
-                    {studentName(s)}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </TopBar>
       <div className="exercise-history-body">
-        <h1>Exercise History</h1>
+        <div className="view-title-row">
+          <h1>Exercise History</h1>
+          <div className="exercise-history__picker">
+            <input
+              type="text"
+              className="exercise-history__picker-input"
+              placeholder="Search student…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="Search student"
+            />
+            {matches.length > 0 && (
+              <ul className="exercise-history__picker-list" role="listbox">
+                {matches.map((s) => (
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={selected?.id === s.id}
+                      onClick={() => selectStudent(s)}
+                    >
+                      {studentName(s)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
         {error && <div className="alert alert-error">{error}</div>}
         {!selected ? (
           <p className="exercise-history-intro">Search for a student to view their exercise history.</p>

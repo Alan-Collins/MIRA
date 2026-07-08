@@ -62,7 +62,6 @@ export function HelpView({ section }: HelpViewProps) {
   return (
     <div className="help-view">
       <header>
-        <button className="btn-secondary" onClick={() => navigate('user-home')}>← Back</button>
         <h1>Help &amp; Guides</h1>
       </header>
       {isPhone && (
