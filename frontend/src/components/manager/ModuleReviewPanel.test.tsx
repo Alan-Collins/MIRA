@@ -729,7 +729,7 @@ describe('ModuleReviewPanel export', () => {
       .spyOn(HTMLAnchorElement.prototype, 'click')
       .mockImplementation(() => {});
 
-    const exportFetch = vi.fn(() =>
+    const exportFetch = vi.fn((_url: string, _init?: RequestInit) =>
       Promise.resolve({
         ok: true,
         status: 200,

@@ -32,8 +32,8 @@ vi.mock('../hooks/useWebSocket', () => ({
 // Mock convId module with new API — use vi.fn() for exerciseWasUpdatedSinceLastSession
 // so individual tests can override its return value without vi.doMock side effects.
 const { mockWasUpdated, mockGetMentorForParent } = vi.hoisted(() => ({
-  mockWasUpdated: vi.fn(() => false),
-  mockGetMentorForParent: vi.fn(() => 'mentor-test-id'),
+  mockWasUpdated: vi.fn((_a: unknown, _b: unknown) => false),
+  mockGetMentorForParent: vi.fn((_p: string) => 'mentor-test-id'),
 }));
 
 vi.mock('../lib/convId', () => ({

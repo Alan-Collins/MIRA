@@ -17,7 +17,7 @@ vi.mock('../../hooks/useWebSocket', () => ({
 }));
 
 const { mockGetMentorForParent } = vi.hoisted(() => ({
-  mockGetMentorForParent: vi.fn(() => 'mentor-conv-1'),
+  mockGetMentorForParent: vi.fn((_p: string) => 'mentor-conv-1'),
 }));
 
 vi.mock('../../lib/convId', () => ({

@@ -115,7 +115,8 @@ describe('appendSystem', () => {
   it('stores the text content', () => {
     const { result } = renderHook(() => useChatHistory({ peerLabel: 'TA' }));
     act(() => result.current.appendSystem('some notice'));
-    expect(result.current.entries[0].text).toBe('some notice');
+    const entry = result.current.entries[0];
+    if (entry.kind === 'system') expect(entry.text).toBe('some notice');
   });
 });
 

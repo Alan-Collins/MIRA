@@ -13,7 +13,7 @@ let capturedOnMessage: (msg: ServerMessage) => void = () => {};
 const mockSend = vi.fn();
 const mockOnOpen = (h: () => void) => { h(); return () => {}; };
 const { mockGetMentorForParent } = vi.hoisted(() => ({
-  mockGetMentorForParent: vi.fn(() => 'mentor-test-id'),
+  mockGetMentorForParent: vi.fn((_p: string) => 'mentor-test-id'),
 }));
 
 vi.mock('../hooks/useWebSocket', () => ({
