@@ -52,6 +52,8 @@ class CoursePackageExporter:
         if run is None:
             raise ValueError(f"Course run not found: {run_slug}")
         template = await self._course_repo.get_template(run.template_id) if run.template_id else None
+        sections = await self._course_repo.list_sections(run.id)
+        section_slug_by_id = {section.id: section.slug for section in sections}
         modules = await self._course_repo.list_modules(run.id)
         module_slug_by_id = {module.id: module.slug for module in modules}
         materials = await self._course_repo.list_materials(run.id)
@@ -119,8 +121,18 @@ class CoursePackageExporter:
                 else {"slug": run.slug, "title": run.title, "description": None}
             ),
             "run": _clean_record(run, drop={"id", "template_id", "created_at", "updated_at"}),
+            "sections": [
+                _clean_record(section, drop={"id", "course_run_id", "created_at", "updated_at"})
+                for section in sections
+            ],
             "modules": [
-                _clean_record(module, drop={"id", "course_run_id", "created_at", "updated_at"})
+                {
+                    **_clean_record(
+                        module,
+                        drop={"id", "course_run_id", "section_id", "created_at", "updated_at"},
+                    ),
+                    "section_slug": section_slug_by_id.get(module.section_id),
+                }
                 for module in modules
             ],
             "materials": [

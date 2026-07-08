@@ -131,6 +131,14 @@ async def _check_module(repo: CourseRepository, course_run_id: int, module_id: i
         raise HTTPException(status_code=404, detail="Module not found for course run")
 
 
+async def _check_section(repo: CourseRepository, course_run_id: int, section_id: int | None) -> None:
+    if section_id is None:
+        return
+    section = await repo.get_section(section_id)
+    if section is None or section.course_run_id != course_run_id:
+        raise HTTPException(status_code=404, detail="Section not found for course run")
+
+
 def _dump(record: Any) -> dict[str, Any]:
     return asdict(record)
 
@@ -197,7 +205,24 @@ class CourseRunUpdateRequest(BaseModel):
     timezone: str | None = None
 
 
+class SectionRequest(BaseModel):
+    slug: Annotated[str, Field(max_length=120)]
+    title: Annotated[str, Field(max_length=200)]
+    position: int = 0
+
+
+class SectionUpdateRequest(BaseModel):
+    slug: Annotated[str | None, Field(max_length=120)] = None
+    title: Annotated[str | None, Field(max_length=200)] = None
+    position: int | None = None
+
+
+class SectionReorderRequest(BaseModel):
+    section_ids: list[int]
+
+
 class ModuleRequest(BaseModel):
+    section_id: int
     slug: Annotated[str, Field(max_length=120)]
     title: Annotated[str, Field(max_length=200)]
     position: int = 0
@@ -206,6 +231,7 @@ class ModuleRequest(BaseModel):
 
 
 class ModuleUpdateRequest(BaseModel):
+    section_id: int | None = None
     slug: Annotated[str | None, Field(max_length=120)] = None
     title: Annotated[str | None, Field(max_length=200)] = None
     position: int | None = None
@@ -280,7 +306,7 @@ class CriterionPayload(BaseModel):
 
 
 class ObjectiveRequest(BaseModel):
-    module_id: int | None = None
+    module_id: int
     slug: Annotated[str, Field(max_length=120)]
     label: Annotated[str, Field(max_length=200)]
     description: str | None = None
@@ -488,6 +514,7 @@ async def get_course(
     }
     return {
         "run": _dump(run),
+        "sections": [_dump(item) for item in await repo.list_sections(run.id)],
         "modules": [_dump(item) for item in await repo.list_modules(run.id)],
         "materials": [_dump(item) for item in await repo.list_materials(run.id)],
         "assignments": [_dump(item) for item in assignments],
@@ -647,6 +674,111 @@ async def publish_course(
     return _dump(updated)
 
 
+@router.post("/{run_slug}/sections", status_code=201)
+async def create_section(
+    run_slug: str,
+    body: SectionRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    try:
+        section = await repo.create_section(
+            section_uid=_uid("section"),
+            course_run_id=run.id,
+            slug=body.slug,
+            title=body.title,
+            position=body.position,
+        )
+    except aiosqlite.IntegrityError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Section slug already exists. Rename to a unique slug.",
+        ) from exc
+    return _dump(section)
+
+
+@router.get("/{run_slug}/sections")
+async def list_sections(
+    run_slug: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    return [_dump(item) for item in await repo.list_sections(run.id)]
+
+
+@router.put("/{run_slug}/sections/reorder")
+async def reorder_sections(
+    run_slug: str,
+    body: SectionReorderRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    try:
+        sections = await repo.reorder_sections(run.id, body.section_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return [_dump(item) for item in sections]
+
+
+@router.put("/{run_slug}/sections/{section_id}")
+async def update_section(
+    run_slug: str,
+    section_id: int,
+    body: SectionUpdateRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    section = await repo.get_section(section_id)
+    if section is None or section.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Section not found")
+    try:
+        updated = await repo.update_section(section_id, **body.model_dump(exclude_unset=True))
+    except aiosqlite.IntegrityError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Section slug already exists. Rename to a unique slug.",
+        ) from exc
+    return _dump(updated)
+
+
+@router.delete("/{run_slug}/sections/{section_id}", status_code=204)
+async def delete_section(
+    run_slug: str,
+    section_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> None:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    section = await repo.get_section(section_id)
+    if section is None or section.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Section not found")
+    await repo.delete_section(section_id)
+
+
+@router.get("/{run_slug}/sections/{section_id}/delete-impact")
+async def section_delete_impact(
+    run_slug: str,
+    section_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, int]:
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    section = await repo.get_section(section_id)
+    if section is None or section.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Section not found")
+    return await repo.count_section_children(section_id)
+
+
 @router.post("/{run_slug}/modules", status_code=201)
 async def create_module(
     run_slug: str,
@@ -656,9 +788,11 @@ async def create_module(
 ) -> dict[str, Any]:
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
+    await _check_section(repo, run.id, body.section_id)
     module = await repo.create_module(
         module_uid=_uid("module"),
         course_run_id=run.id,
+        section_id=body.section_id,
         slug=body.slug,
         title=body.title,
         position=body.position,
@@ -707,6 +841,8 @@ async def update_module(
     module = await repo.get_module(module_id)
     if module is None or module.course_run_id != run.id:
         raise HTTPException(status_code=404, detail="Module not found")
+    if body.section_id is not None:
+        await _check_section(repo, run.id, body.section_id)
     try:
         updated = await repo.update_module(module_id, **body.model_dump(exclude_unset=True))
     except aiosqlite.IntegrityError as exc:
@@ -1471,6 +1607,11 @@ async def approve_objective_candidate(
     # criteria are its rubric, and the test-out / roll-up logic assumes a
     # non-mastered objective always exposes a concrete criterion to assess.
     _require_criteria(candidate.criteria)
+    if candidate.module_id is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Candidate has no module; assign it to a module before approving.",
+        )
     try:
         objective = await repo.create_objective(
             objective_uid=_uid("objective"),

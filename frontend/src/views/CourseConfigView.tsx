@@ -25,10 +25,22 @@ type CourseRun = {
   updated_at: string;
 };
 
+type CourseSection = {
+  id: number;
+  section_uid: string;
+  course_run_id: number;
+  slug: string;
+  title: string;
+  position: number;
+  created_at: string;
+  updated_at: string;
+};
+
 type CourseModule = {
   id: number;
   module_uid: string;
   course_run_id: number;
+  section_id: number;
   slug: string;
   title: string;
   position: number;
@@ -228,6 +240,7 @@ type ModuleSummariesResponse = {
 
 type CourseDetail = {
   run: CourseRun;
+  sections: CourseSection[];
   modules: CourseModule[];
   materials: CourseMaterial[];
   assignments: CourseAssignment[];
@@ -358,7 +371,7 @@ const MATERIAL_FILE_ACCEPT = '.md,.markdown,.txt,.ipynb,text/plain,text/markdown
 const MATERIAL_FILE_EXTENSIONS = new Set(['.md', '.markdown', '.txt', '.ipynb']);
 
 const EMPTY_COURSE_FORM = { title: '', timezone: DEFAULT_TIMEZONE };
-const EMPTY_MODULE_MODAL = { title: '', position: 0, starts_at: '', ends_at: '' };
+const EMPTY_MODULE_MODAL = { title: '', position: 0, starts_at: '', ends_at: '', section_id: 0 };
 const EMPTY_MATERIAL = {
   title: '',
   content_type: 'markdown' as 'markdown' | 'text',
@@ -881,6 +894,7 @@ export function CourseConfigView() {
   const [showAddCourseModal, setShowAddCourseModal] = useState(false);
   const [courseForm, setCourseForm] = useState(EMPTY_COURSE_FORM);
 
+  const [newSectionTitle, setNewSectionTitle] = useState('');
   const [showAddModuleModal, setShowAddModuleModal] = useState(false);
   const [moduleForm, setModuleForm] = useState(EMPTY_MODULE_MODAL);
   const [editingModule, setEditingModule] = useState<CourseModule | null>(null);
@@ -1171,11 +1185,17 @@ export function CourseConfigView() {
       setError('Module title must contain at least one letter or number.');
       return;
     }
+    const sectionId = moduleForm.section_id || detail?.sections?.[0]?.id;
+    if (!sectionId) {
+      setError('Create a section first — every module must belong to a section.');
+      return;
+    }
     const tz = detail?.run.timezone ?? DEFAULT_TIMEZONE;
     const resp = await fetch(`/courses/${selectedSlug}/modules`, {
       method: 'POST',
       headers: authHeaders(),
       body: JSON.stringify({
+        section_id: sectionId,
         slug,
         title: moduleForm.title,
         position: moduleForm.position,
@@ -1193,6 +1213,83 @@ export function CourseConfigView() {
     await loadDetail(selectedSlug);
     setSelectedModuleId(created.id);
     setUnassignedSelected(false);
+  }
+
+  async function createSection(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedSlug) return;
+    const title = newSectionTitle.trim();
+    const slug = slugify(title);
+    if (!slug) {
+      setError('Section title must contain at least one letter or number.');
+      return;
+    }
+    const resp = await fetch(`/courses/${selectedSlug}/sections`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ slug, title, position: detail?.sections?.length ?? 0 }),
+    });
+    if (!resp.ok) {
+      setError(`Add section failed (${resp.status}) — title may collide with an existing section.`);
+      return;
+    }
+    setNewSectionTitle('');
+    await loadDetail(selectedSlug);
+  }
+
+  async function renameSection(section: CourseSection) {
+    const title = window.prompt('Rename section', section.title);
+    if (title === null) return;
+    const trimmed = title.trim();
+    if (!trimmed || !selectedSlug) return;
+    const resp = await fetch(`/courses/${selectedSlug}/sections/${section.id}`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ title: trimmed }),
+    });
+    if (!resp.ok) {
+      setError(`Rename section failed (${resp.status}).`);
+      return;
+    }
+    await loadDetail(selectedSlug);
+  }
+
+  async function deleteSection(section: CourseSection) {
+    if (!selectedSlug) return;
+    const memberCount = detail?.modules.filter((m) => m.section_id === section.id).length ?? 0;
+    const warning =
+      memberCount > 0
+        ? `Delete section "${section.title}"? This also deletes its ${memberCount} module(s) and all their content.`
+        : `Delete section "${section.title}"?`;
+    if (!window.confirm(warning)) return;
+    const resp = await fetch(`/courses/${selectedSlug}/sections/${section.id}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    if (!resp.ok) {
+      setError(`Delete section failed (${resp.status}).`);
+      return;
+    }
+    await loadDetail(selectedSlug);
+  }
+
+  async function moveSection(section: CourseSection, dir: 'up' | 'down') {
+    if (!selectedSlug || !detail) return;
+    const ordered = [...detail.sections].sort((a, b) => a.position - b.position);
+    const idx = ordered.findIndex((s) => s.id === section.id);
+    const swap = dir === 'up' ? idx - 1 : idx + 1;
+    if (idx < 0 || swap < 0 || swap >= ordered.length) return;
+    [ordered[idx], ordered[swap]] = [ordered[swap], ordered[idx]];
+    const resp = await fetch(`/courses/${selectedSlug}/sections/reorder`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ section_ids: ordered.map((s) => s.id) }),
+    });
+    if (!resp.ok) {
+      setError(`Reorder sections failed (${resp.status}).`);
+      return;
+    }
+    await loadDetail(selectedSlug);
   }
 
   function openEditModule(module: CourseModule) {
@@ -2526,6 +2623,65 @@ export function CourseConfigView() {
         {detail && (
           <section className="course-config-layout">
             <aside className="course-modules-sidebar" aria-label="Module list">
+              <h3>Sections</h3>
+              <div className="section-list">
+                {[...detail.sections]
+                  .sort((a, b) => a.position - b.position)
+                  .map((section, index, arr) => (
+                    <div className="section-row" key={section.id}>
+                      <span className="section-row__title">{section.title}</span>
+                      <div className="section-row__actions">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          aria-label={`Move section ${section.title} up`}
+                          disabled={index === 0}
+                          onClick={() => moveSection(section, 'up')}
+                        >
+                          ▲
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          aria-label={`Move section ${section.title} down`}
+                          disabled={index === arr.length - 1}
+                          onClick={() => moveSection(section, 'down')}
+                        >
+                          ▼
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          aria-label={`Rename section ${section.title}`}
+                          onClick={() => renameSection(section)}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          type="button"
+                          className="record-delete-btn"
+                          aria-label={`Delete section ${section.title}`}
+                          onClick={() => deleteSection(section)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                {detail.sections.length === 0 && (
+                  <p className="empty-state">No sections yet. Add one before creating modules.</p>
+                )}
+              </div>
+              <form className="section-add" onSubmit={createSection}>
+                <input
+                  type="text"
+                  placeholder="New section title"
+                  aria-label="New section title"
+                  value={newSectionTitle}
+                  onChange={(e) => setNewSectionTitle(e.target.value)}
+                />
+                <button type="submit" className="btn-secondary btn-sm">+ Add Section</button>
+              </form>
               <h3>Modules</h3>
               <div className="module-list">
                 {orderedModules.length === 0 && (
@@ -3510,6 +3666,21 @@ export function CourseConfigView() {
           <div className="modal">
             <h2>Add module</h2>
             <form onSubmit={submitModule}>
+              <label>
+                Section
+                <select
+                  value={moduleForm.section_id || detail?.sections?.[0]?.id || ''}
+                  onChange={(e) => setModuleForm((f) => ({ ...f, section_id: Number(e.target.value) }))}
+                  required
+                >
+                  {(detail?.sections ?? [])
+                    .slice()
+                    .sort((a, b) => a.position - b.position)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>{s.title}</option>
+                    ))}
+                </select>
+              </label>
               <label>
                 Module title
                 <input

@@ -61,6 +61,13 @@ def _make_exercise(course_run_id: int, module_id: int | None, objective_slugs: l
     )
 
 
+async def _section(course_repo: CourseRepository, run_id: int, slug: str, position: int = 0):
+    return await course_repo.create_section(
+        section_uid=f"sec-{slug}", course_run_id=run_id, slug=slug, title=slug.title(),
+        position=position,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -71,105 +78,141 @@ async def test_primary_objectives_are_exercise_linked(course_repo: CourseReposit
     run = await course_repo.create_run(
         run_uid="run-prim", template_id=None, slug="cs-prim", title="CS"
     )
+    sec = await _section(course_repo, run.id, "bash")
+    mod = await course_repo.create_module(
+        module_uid="m1", course_run_id=run.id, section_id=sec.id, slug="week1", title="Week 1",
+    )
     await course_repo.create_objective(
-        objective_uid="o1", course_run_id=run.id, module_id=None,
+        objective_uid="o1", course_run_id=run.id, module_id=mod.id,
         slug="bash-vars", label="Bash Variables", status="approved",
     )
     await course_repo.create_objective(
-        objective_uid="o2", course_run_id=run.id, module_id=None,
+        objective_uid="o2", course_run_id=run.id, module_id=mod.id,
         slug="bash-loops", label="Bash Loops", status="approved",
     )
-    # This one is NOT linked to the exercise
+    # This one is in the same section but NOT linked to the exercise → secondary
     await course_repo.create_objective(
-        objective_uid="o3", course_run_id=run.id, module_id=None,
+        objective_uid="o3", course_run_id=run.id, module_id=mod.id,
         slug="bash-funcs", label="Bash Functions", status="approved",
     )
-    exercise = _make_exercise(run.id, None, ["bash-vars", "bash-loops"])
+    exercise = _make_exercise(run.id, mod.id, ["bash-vars", "bash-loops"])
     summarizer = _make_summarizer(course_repo)
     primary, secondary = await summarizer._tiered_objectives_for_exercise(exercise)
     assert set(primary.keys()) == {"bash-vars", "bash-loops"}
     assert "bash-funcs" not in primary
 
 
-async def test_secondary_objectives_include_earlier_modules(course_repo: CourseRepository) -> None:
-    """Secondary objectives include approved objectives from earlier modules."""
+async def test_secondary_scoped_to_primary_section_excludes_other_section(
+    course_repo: CourseRepository,
+) -> None:
+    """A single-section exercise pulls same-section LOs but never another section's."""
     run = await course_repo.create_run(
         run_uid="run-sec", template_id=None, slug="cs-sec", title="CS"
     )
-    mod1 = await course_repo.create_module(
-        module_uid="m1", course_run_id=run.id, slug="week1", title="Week 1", position=1,
+    bash = await _section(course_repo, run.id, "bash", position=0)
+    python = await _section(course_repo, run.id, "python", position=1)
+    bash_mod = await course_repo.create_module(
+        module_uid="mb", course_run_id=run.id, section_id=bash.id, slug="bash-wk", title="Bash Wk",
     )
-    mod3 = await course_repo.create_module(
-        module_uid="m3", course_run_id=run.id, slug="week3", title="Week 3", position=3,
+    py_mod1 = await course_repo.create_module(
+        module_uid="mp1", course_run_id=run.id, section_id=python.id, slug="py-wk1", title="Py Wk1",
     )
-    # Week 1 objective (earlier module) — should be secondary
+    py_mod2 = await course_repo.create_module(
+        module_uid="mp2", course_run_id=run.id, section_id=python.id, slug="py-wk2", title="Py Wk2",
+    )
+    # Bash LO (other section) — must be excluded from a Python exercise's secondary.
     await course_repo.create_objective(
-        objective_uid="o-w1", course_run_id=run.id, module_id=mod1.id,
-        slug="week1-concept", label="Week 1 Concept", status="approved",
+        objective_uid="o-bash", course_run_id=run.id, module_id=bash_mod.id,
+        slug="bash-concept", label="Bash Concept", status="approved",
     )
-    # Week 3 objective linked to the exercise — primary
+    # Two Python LOs across two Python modules; only one linked to the exercise.
     await course_repo.create_objective(
-        objective_uid="o-w3", course_run_id=run.id, module_id=mod3.id,
-        slug="week3-concept", label="Week 3 Concept", status="approved",
+        objective_uid="o-py1", course_run_id=run.id, module_id=py_mod1.id,
+        slug="py-earlier", label="Py Earlier", status="approved",
     )
-    exercise = _make_exercise(run.id, mod3.id, ["week3-concept"])
+    await course_repo.create_objective(
+        objective_uid="o-py2", course_run_id=run.id, module_id=py_mod2.id,
+        slug="py-primary", label="Py Primary", status="approved",
+    )
+    exercise = _make_exercise(run.id, py_mod2.id, ["py-primary"])
     summarizer = _make_summarizer(course_repo)
     primary, secondary = await summarizer._tiered_objectives_for_exercise(exercise)
-    assert "week3-concept" in primary
-    assert "week1-concept" in secondary
+    assert "py-primary" in primary
+    assert "py-earlier" in secondary      # same section
+    assert "bash-concept" not in secondary  # other section
 
 
-async def test_secondary_objectives_include_current_module_other_objectives(
+async def test_multi_section_primary_loads_both_sections(
     course_repo: CourseRepository,
 ) -> None:
-    """Secondary objectives include non-linked objectives from the same module."""
+    """When primary LOs span two sections, both sections' LOs are secondary."""
     run = await course_repo.create_run(
-        run_uid="run-same", template_id=None, slug="cs-same", title="CS"
+        run_uid="run-multi", template_id=None, slug="cs-multi", title="CS"
     )
-    mod = await course_repo.create_module(
-        module_uid="m", course_run_id=run.id, slug="week2", title="Week 2", position=2,
+    bash = await _section(course_repo, run.id, "bash", position=0)
+    python = await _section(course_repo, run.id, "python", position=1)
+    bash_mod = await course_repo.create_module(
+        module_uid="mb", course_run_id=run.id, section_id=bash.id, slug="bash-wk", title="Bash Wk",
     )
-    # Two objectives in the same module; only one linked to the exercise
+    py_mod = await course_repo.create_module(
+        module_uid="mp", course_run_id=run.id, section_id=python.id, slug="py-wk", title="Py Wk",
+    )
     await course_repo.create_objective(
-        objective_uid="o-a", course_run_id=run.id, module_id=mod.id,
-        slug="obj-a", label="A", status="approved",
+        objective_uid="o-bp", course_run_id=run.id, module_id=bash_mod.id,
+        slug="bash-primary", label="Bash Primary", status="approved",
     )
     await course_repo.create_objective(
-        objective_uid="o-b", course_run_id=run.id, module_id=mod.id,
-        slug="obj-b", label="B", status="approved",
+        objective_uid="o-bs", course_run_id=run.id, module_id=bash_mod.id,
+        slug="bash-secondary", label="Bash Secondary", status="approved",
     )
-    exercise = _make_exercise(run.id, mod.id, ["obj-a"])
+    await course_repo.create_objective(
+        objective_uid="o-pp", course_run_id=run.id, module_id=py_mod.id,
+        slug="py-primary", label="Py Primary", status="approved",
+    )
+    await course_repo.create_objective(
+        objective_uid="o-ps", course_run_id=run.id, module_id=py_mod.id,
+        slug="py-secondary", label="Py Secondary", status="approved",
+    )
+    # An exercise deliberately spanning both sections.
+    exercise = _make_exercise(run.id, py_mod.id, ["bash-primary", "py-primary"])
     summarizer = _make_summarizer(course_repo)
     primary, secondary = await summarizer._tiered_objectives_for_exercise(exercise)
-    assert "obj-a" in primary
-    assert "obj-b" in secondary
+    assert set(primary.keys()) == {"bash-primary", "py-primary"}
+    assert "bash-secondary" in secondary
+    assert "py-secondary" in secondary
 
 
-async def test_secondary_objectives_exclude_later_modules(course_repo: CourseRepository) -> None:
-    """Objectives from modules after the exercise's module are not secondary."""
+async def test_secondary_excludes_not_yet_started_module(
+    course_repo: CourseRepository,
+) -> None:
+    """A same-section LO whose module has not started yet is not secondary."""
+    from datetime import datetime, timedelta, timezone
+
     run = await course_repo.create_run(
-        run_uid="run-later", template_id=None, slug="cs-later", title="CS"
+        run_uid="run-start", template_id=None, slug="cs-start", title="CS"
     )
-    mod2 = await course_repo.create_module(
-        module_uid="m2", course_run_id=run.id, slug="week2", title="Week 2", position=2,
+    sec = await _section(course_repo, run.id, "python")
+    started_mod = await course_repo.create_module(
+        module_uid="ms", course_run_id=run.id, section_id=sec.id, slug="wk1", title="Wk1",
     )
-    mod4 = await course_repo.create_module(
-        module_uid="m4", course_run_id=run.id, slug="week4", title="Week 4", position=4,
+    future = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+    future_mod = await course_repo.create_module(
+        module_uid="mf", course_run_id=run.id, section_id=sec.id, slug="wk2", title="Wk2",
+        starts_at=future,
     )
     await course_repo.create_objective(
-        objective_uid="o-w2", course_run_id=run.id, module_id=mod2.id,
-        slug="week2-concept", label="Week 2", status="approved",
+        objective_uid="o-p", course_run_id=run.id, module_id=started_mod.id,
+        slug="py-primary", label="Py Primary", status="approved",
     )
     await course_repo.create_objective(
-        objective_uid="o-w4", course_run_id=run.id, module_id=mod4.id,
-        slug="week4-concept", label="Week 4", status="approved",
+        objective_uid="o-f", course_run_id=run.id, module_id=future_mod.id,
+        slug="py-future", label="Py Future", status="approved",
     )
-    exercise = _make_exercise(run.id, mod2.id, ["week2-concept"])
+    exercise = _make_exercise(run.id, started_mod.id, ["py-primary"])
     summarizer = _make_summarizer(course_repo)
     primary, secondary = await summarizer._tiered_objectives_for_exercise(exercise)
-    assert "week2-concept" in primary
-    assert "week4-concept" not in secondary
-    assert "week4-concept" not in primary
+    assert "py-primary" in primary
+    assert "py-future" not in secondary
 
 
 async def test_secondary_objectives_exclude_primary_overlap(course_repo: CourseRepository) -> None:
@@ -177,8 +220,9 @@ async def test_secondary_objectives_exclude_primary_overlap(course_repo: CourseR
     run = await course_repo.create_run(
         run_uid="run-dup", template_id=None, slug="cs-dup", title="CS"
     )
+    sec = await _section(course_repo, run.id, "bash")
     mod = await course_repo.create_module(
-        module_uid="m", course_run_id=run.id, slug="week1", title="Week 1", position=1,
+        module_uid="m", course_run_id=run.id, section_id=sec.id, slug="week1", title="Week 1",
     )
     await course_repo.create_objective(
         objective_uid="o-linked", course_run_id=run.id, module_id=mod.id,
@@ -189,29 +233,6 @@ async def test_secondary_objectives_exclude_primary_overlap(course_repo: CourseR
     primary, secondary = await summarizer._tiered_objectives_for_exercise(exercise)
     assert "the-obj" in primary
     assert "the-obj" not in secondary
-
-
-async def test_no_module_means_no_secondary(course_repo: CourseRepository) -> None:
-    """If the exercise has no module_id, secondary is empty."""
-    run = await course_repo.create_run(
-        run_uid="run-nomod", template_id=None, slug="cs-nomod", title="CS"
-    )
-    mod = await course_repo.create_module(
-        module_uid="m1", course_run_id=run.id, slug="week1", title="Week 1", position=1,
-    )
-    await course_repo.create_objective(
-        objective_uid="o-pri", course_run_id=run.id, module_id=None,
-        slug="pri-obj", label="Primary", status="approved",
-    )
-    await course_repo.create_objective(
-        objective_uid="o-wk1", course_run_id=run.id, module_id=mod.id,
-        slug="wk1-obj", label="Week 1", status="approved",
-    )
-    exercise = _make_exercise(run.id, None, ["pri-obj"])
-    summarizer = _make_summarizer(course_repo)
-    primary, secondary = await summarizer._tiered_objectives_for_exercise(exercise)
-    assert "pri-obj" in primary
-    assert secondary == {}
 
 
 async def test_extraction_context_includes_primary_and_secondary_labels(
@@ -231,11 +252,16 @@ async def test_extraction_context_includes_primary_and_secondary_labels(
             run = await cr.create_run(
                 run_uid="run-ctx", template_id=None, slug="cs-ctx", title="CS"
             )
+            sec = await cr.create_section(
+                section_uid="sec-ctx", course_run_id=run.id, slug="unit", title="Unit",
+            )
             mod1 = await cr.create_module(
-                module_uid="m1", course_run_id=run.id, slug="week1", title="Week 1", position=1,
+                module_uid="m1", course_run_id=run.id, section_id=sec.id,
+                slug="week1", title="Week 1", position=1,
             )
             mod2 = await cr.create_module(
-                module_uid="m2", course_run_id=run.id, slug="week2", title="Week 2", position=2,
+                module_uid="m2", course_run_id=run.id, section_id=sec.id,
+                slug="week2", title="Week 2", position=2,
             )
             await cr.create_objective(
                 objective_uid="o-pri", course_run_id=run.id, module_id=mod2.id,

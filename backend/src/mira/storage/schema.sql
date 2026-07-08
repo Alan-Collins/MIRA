@@ -155,10 +155,27 @@ CREATE TABLE IF NOT EXISTS course_runs (
     FOREIGN KEY (template_id) REFERENCES course_templates(id)
 );
 
+CREATE TABLE IF NOT EXISTS course_sections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    section_uid TEXT NOT NULL UNIQUE,
+    course_run_id INTEGER NOT NULL,
+    slug TEXT NOT NULL,
+    title TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(course_run_id, slug),
+    FOREIGN KEY (course_run_id) REFERENCES course_runs(id)
+);
+
+-- A module always belongs to a section (a named, ordered group of modules within
+-- a run — e.g. "Bash", "Python"). Sections drive the student collapse UI and scope
+-- the summarizer's secondary-objective set (see _tiered_objectives_for_exercise).
 CREATE TABLE IF NOT EXISTS course_modules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     module_uid TEXT NOT NULL UNIQUE,
     course_run_id INTEGER NOT NULL,
+    section_id INTEGER NOT NULL,
     slug TEXT NOT NULL,
     title TEXT NOT NULL,
     position INTEGER NOT NULL DEFAULT 0,
@@ -167,7 +184,8 @@ CREATE TABLE IF NOT EXISTS course_modules (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(course_run_id, slug),
-    FOREIGN KEY (course_run_id) REFERENCES course_runs(id)
+    FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
+    FOREIGN KEY (section_id) REFERENCES course_sections(id)
 );
 
 CREATE TABLE IF NOT EXISTS course_materials (
@@ -219,7 +237,7 @@ CREATE TABLE IF NOT EXISTS course_objectives (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     objective_uid TEXT NOT NULL UNIQUE,
     course_run_id INTEGER NOT NULL,
-    module_id INTEGER,
+    module_id INTEGER NOT NULL,
     slug TEXT NOT NULL,
     label TEXT NOT NULL,
     description TEXT,

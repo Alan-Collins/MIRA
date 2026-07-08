@@ -43,7 +43,7 @@ async def my_objectives(
     user_id = str(current_user.id)
     slug = course_run_slug or await _resolve_course_run_slug(app_state, user_id)
     if slug is None:
-        return {"course_run": None, "optout_enabled": False, "modules": []}
+        return {"course_run": None, "optout_enabled": False, "sections": []}
     return await get_student_objectives_view(
         course_repo=app_state.course_repo,
         exercise_repo=app_state.exercise_repo,

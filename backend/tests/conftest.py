@@ -43,6 +43,71 @@ async def seed_users(conn, *users: tuple[int, str], role: str = "user") -> None:
     await conn.commit()
 
 
+@pytest.fixture(autouse=True)
+def _default_module_section_parenting(monkeypatch):
+    """Test-only convenience for the section → module → objective parenting invariant.
+
+    In production a module must belong to a section and an objective to a module (the
+    manager API requires both; the DB columns are NOT NULL). Many repo-level unit tests
+    predate that and call ``create_module`` / ``create_objective`` without a parent.
+    Rather than thread a section through every such test, this autouse fixture wraps the
+    two repository methods so an omitted parent is filled with a per-run default
+    (a ``__default__`` section / module, created once per run). Tests that exercise
+    sections explicitly pass their own ``section_id`` / ``module_id`` and are untouched;
+    production callers always pass them, so this branch never runs outside tests.
+    """
+    from uuid import uuid4
+
+    from mira.storage.course_repository import CourseRepository
+
+    orig_create_module = CourseRepository.create_module
+    orig_create_objective = CourseRepository.create_objective
+
+    async def _default_section_id(self: CourseRepository, course_run_id: int) -> int:
+        existing = await self.get_section_by_slug(course_run_id, "__default__")
+        if existing is not None:
+            return existing.id
+        section = await self.create_section(
+            section_uid=f"sec_{uuid4().hex}",
+            course_run_id=course_run_id,
+            slug="__default__",
+            title="General",
+        )
+        return section.id
+
+    async def _default_module_id(self: CourseRepository, course_run_id: int) -> int:
+        existing = await self.get_module_by_slug(course_run_id, "__default__")
+        if existing is not None:
+            return existing.id
+        section_id = await _default_section_id(self, course_run_id)
+        module = await orig_create_module(
+            self,
+            module_uid=f"mod_{uuid4().hex}",
+            course_run_id=course_run_id,
+            section_id=section_id,
+            slug="__default__",
+            title="General",
+        )
+        return module.id
+
+    async def create_module(self, *, course_run_id, section_id=None, **kwargs):
+        if section_id is None:
+            section_id = await _default_section_id(self, course_run_id)
+        return await orig_create_module(
+            self, course_run_id=course_run_id, section_id=section_id, **kwargs
+        )
+
+    async def create_objective(self, *, course_run_id, module_id=None, **kwargs):
+        if module_id is None:
+            module_id = await _default_module_id(self, course_run_id)
+        return await orig_create_objective(
+            self, course_run_id=course_run_id, module_id=module_id, **kwargs
+        )
+
+    monkeypatch.setattr(CourseRepository, "create_module", create_module)
+    monkeypatch.setattr(CourseRepository, "create_objective", create_objective)
+
+
 def _docker_available() -> bool:
     try:
         import docker

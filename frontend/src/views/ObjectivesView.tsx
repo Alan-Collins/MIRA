@@ -43,10 +43,15 @@ type ModuleSection = {
   objectives: ObjectiveItem[];
 };
 
+type SectionGroup = {
+  section: { id: number; slug: string; title: string } | null;
+  modules: ModuleSection[];
+};
+
 type ObjectivesResponse = {
   course_run: { slug: string; title: string } | null;
   optout_enabled: boolean;
-  modules: ModuleSection[];
+  sections: SectionGroup[];
 };
 
 const STATE_LABEL: Record<string, string> = {
@@ -146,13 +151,23 @@ export function ObjectivesView() {
     await load(false);
   }
 
-  function sectionKey(s: ModuleSection, i: number): string {
+  function moduleKey(s: ModuleSection, i: number): string {
     return s.module?.slug ?? `__general_${i}`;
   }
 
+  function courseSectionKey(g: SectionGroup, i: number): string {
+    return `sec:${g.section?.slug ?? `__general_${i}`}`;
+  }
+
   function isOpen(key: string): boolean {
-    // Absent from the map ⇒ collapsed (default on first ever visit).
+    // Module rows: absent from the map ⇒ collapsed (default on first ever visit).
     return collapsed[key] === false;
+  }
+
+  function isSectionOpen(key: string): boolean {
+    // Course sections default to expanded (absent or false ⇒ open) so a student
+    // sees the section headers and collapses the ones they want to hide.
+    return collapsed[key] !== true;
   }
 
   function persistCollapsed(next: Record<string, boolean>) {
@@ -165,9 +180,18 @@ export function ObjectivesView() {
     persistCollapsed({ ...collapsed, [key]: !current });
   }
 
+  function toggleCourseSection(key: string) {
+    const current = collapsed[key] ?? false;
+    persistCollapsed({ ...collapsed, [key]: !current });
+  }
+
   function setAllSections(sectionsCollapsed: boolean) {
+    // Drive both levels so "Expand all" reveals objectives and "Collapse all" hides them.
     const next = { ...collapsed };
-    data?.modules?.forEach((s, i) => { next[sectionKey(s, i)] = sectionsCollapsed; });
+    data?.sections?.forEach((g, i) => {
+      next[courseSectionKey(g, i)] = sectionsCollapsed;
+      g.modules.forEach((m, mi) => { next[moduleKey(m, mi)] = sectionsCollapsed; });
+    });
     persistCollapsed(next);
   }
 
@@ -192,15 +216,19 @@ export function ObjectivesView() {
           <p>No course objectives are available yet.</p>
         )}
 
-        {data && data.modules && data.modules.length > 0 && (
+        {data && data.sections && data.sections.length > 0 && (
           <div className="objectives-controls">
             <button className="btn-secondary btn-sm" onClick={() => setAllSections(false)}>Expand all</button>
             <button className="btn-secondary btn-sm" onClick={() => setAllSections(true)}>Collapse all</button>
           </div>
         )}
 
-        {data?.modules?.map((section, i) => {
-          const key = sectionKey(section, i);
+        {data?.sections?.map((group, gi) => {
+          const csKey = courseSectionKey(group, gi);
+          const csOpen = isSectionOpen(csKey);
+          const count = group.modules.reduce((sum, m) => sum + m.objectives.length, 0);
+          const renderModule = (section: ModuleSection, i: number) => {
+          const key = moduleKey(section, i);
           const open = isOpen(key);
           const moduleId = section.module?.id;
           const allOptedOut = section.objectives.length > 0 && section.objectives.every((o) => o.opted_out);
@@ -314,6 +342,24 @@ export function ObjectivesView() {
                   ))}
                 </ul>
               )}
+            </section>
+          );
+          };
+          if (!group.section) {
+            return <div key={csKey}>{group.modules.map(renderModule)}</div>;
+          }
+          return (
+            <section className="objectives-section" key={csKey}>
+              <button
+                className="objectives-section__header"
+                aria-expanded={csOpen}
+                onClick={() => toggleCourseSection(csKey)}
+              >
+                <span className="objectives-section__caret">{csOpen ? '▾' : '▸'}</span>
+                {group.section.title}
+                <span className="objectives-section__count">{count}</span>
+              </button>
+              {csOpen && group.modules.map(renderModule)}
             </section>
           );
         })}

@@ -7,7 +7,12 @@ import { launchExercise } from '../lib/launchExercise';
 import { HelpButton } from '../components/HelpButton';
 import { DebriefModal } from '../components/DebriefModal';
 import { clearReviewFlag, loadDebrief, type Debrief } from '../lib/debrief';
-import { type ExerciseGroup, groupExercisesByModule } from '../lib/exerciseGrouping';
+import {
+  CUSTOM_SECTION_KEY,
+  type ExerciseGroup,
+  type ExerciseSectionGroup,
+  groupExercisesBySection,
+} from '../lib/exerciseGrouping';
 import { loadCollapseState, saveCollapseState } from '../lib/collapseState';
 import '../styles/exercise-list.css';
 
@@ -54,6 +59,9 @@ type ListItem = {
   debrief?: DebriefSummary | null;
   module_title?: string | null;
   module_position?: number | null;
+  section_id?: number | null;
+  section_title?: string | null;
+  section_position?: number | null;
 };
 
 type StudentListResponse = {
@@ -505,10 +513,36 @@ export function ExerciseListView({ kind }: Props) {
     );
   }
 
+  function renderCourseSection(area: 'active' | 'archived', group: ExerciseSectionGroup<ListItem>) {
+    // The "Custom Exercises" section holds a single synthetic module group; render it
+    // flat (module groups only) so it does not get a redundant double header.
+    if (group.key === CUSTOM_SECTION_KEY) {
+      return group.modules.map((module) => renderModuleGroup(area, module));
+    }
+    const subKey = `${area}:${group.key}`;
+    const sectionCollapsed = isCollapsed(subKey, false);
+    const count = group.modules.reduce((sum, m) => sum + m.items.length, 0);
+    return (
+      <div className="exercise-list-view__course-section" key={group.key}>
+        <button
+          type="button"
+          className="exercise-list-view__course-section-toggle"
+          onClick={() => toggleCollapsed(subKey, false)}
+          aria-expanded={!sectionCollapsed}
+        >
+          <span aria-hidden="true">{sectionCollapsed ? '▸' : '▾'}</span>
+          {group.title} ({count})
+        </button>
+        {!sectionCollapsed &&
+          group.modules.map((module) => renderModuleGroup(area, module))}
+      </div>
+    );
+  }
+
   function renderArea(area: 'active' | 'archived', items: ListItem[], defaultCollapsed: boolean) {
     if (items.length === 0) return null;
     const areaCollapsed = isCollapsed(area, defaultCollapsed);
-    const groups = groupExercisesByModule(items);
+    const sections = groupExercisesBySection(items);
     return (
       <section className="exercise-list-view__section" aria-label={`${area} exercises`}>
         <div className="exercise-list-view__section-divider">
@@ -522,7 +556,7 @@ export function ExerciseListView({ kind }: Props) {
             {area === 'active' ? 'Active' : 'Archived'} ({items.length})
           </button>
         </div>
-        {!areaCollapsed && groups.map((group) => renderModuleGroup(area, group))}
+        {!areaCollapsed && sections.map((section) => renderCourseSection(area, section))}
       </section>
     );
   }

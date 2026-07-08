@@ -46,10 +46,22 @@ const COURSE = {
   updated_at: '2026-05-10T00:00:00+00:00',
 };
 
+const SECTION = {
+  id: 5,
+  section_uid: 'sec_unit_1',
+  course_run_id: 1,
+  slug: 'unit-1',
+  title: 'Unit 1',
+  position: 0,
+  created_at: '',
+  updated_at: '',
+};
+
 const MODULE_1 = {
   id: 2,
   module_uid: 'mod_week_01',
   course_run_id: 1,
+  section_id: 5,
   slug: 'week-01',
   title: 'Week 1',
   position: 1,
@@ -63,6 +75,7 @@ const MODULE_2 = {
   id: 3,
   module_uid: 'mod_week_02',
   course_run_id: 1,
+  section_id: 5,
   slug: 'week-02',
   title: 'Week 2',
   position: 2,
@@ -144,6 +157,7 @@ const CANDIDATE = {
 
 const FULL_DETAIL = {
   run: COURSE,
+  sections: [SECTION],
   modules: [MODULE_1, MODULE_2],
   materials: [MATERIAL],
   assignments: [ASSIGNMENT],
@@ -488,6 +502,33 @@ describe('CourseConfigView', () => {
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: /add module/i })).not.toBeInTheDocument();
+    });
+  });
+
+  it('adds a section via the Sections panel and POSTs its derived slug', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    // Create section POST
+    mockFetch.mockReturnValueOnce(makeResponse(SECTION, true, 201));
+    // Reload detail
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByLabelText(/new section title/i));
+
+    await userEvent.type(screen.getByLabelText(/new section title/i), 'Python');
+    await userEvent.click(screen.getByRole('button', { name: /\+ add section/i }));
+
+    await waitFor(() => {
+      const createCall = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u).endsWith('/courses/cs1-spring/sections') && (opts as RequestInit)?.method === 'POST',
+      );
+      expect(createCall, 'expected POST /courses/cs1-spring/sections').toBeTruthy();
+      const body = JSON.parse(((createCall![1] as RequestInit).body) as string);
+      expect(body).toMatchObject({ slug: 'python', title: 'Python' });
     });
   });
 

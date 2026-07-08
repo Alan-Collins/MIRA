@@ -31,9 +31,14 @@ def _seed_course(client: TestClient, token: str) -> dict:
         json={"slug": "intro-python", "title": "Intro Python"},
         headers={"Authorization": f"Bearer {token}"},
     ).json()
+    section = client.post(
+        f"/courses/{course['slug']}/sections",
+        json={"slug": "unit-1", "title": "Unit 1"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
     module = client.post(
         f"/courses/{course['slug']}/modules",
-        json={"slug": "week-01", "title": "Week 1", "position": 1},
+        json={"section_id": section["id"], "slug": "week-01", "title": "Week 1", "position": 1},
         headers={"Authorization": f"Bearer {token}"},
     ).json()
     client.post(
@@ -65,9 +70,9 @@ def test_my_objectives_returns_grouped_view_without_criteria(client: TestClient)
     ).json()
 
     assert data["course_run"]["slug"] == "intro-python"
-    section = data["modules"][0]
-    assert section["module"]["title"] == "Week 1"
-    obj = section["objectives"][0]
+    module_group = data["sections"][0]["modules"][0]
+    assert module_group["module"]["title"] == "Week 1"
+    obj = module_group["objectives"][0]
     assert obj["objective"]["slug"] == "lists"
     assert obj["student_state"] == "untouched"
     assert obj["can_test_out"] is True
@@ -82,7 +87,7 @@ def test_my_objectives_no_resolvable_run_returns_empty(client: TestClient):
         "/me/objectives",
         headers={"Authorization": f"Bearer {user}"},
     ).json()
-    assert data == {"course_run": None, "optout_enabled": False, "modules": []}
+    assert data == {"course_run": None, "optout_enabled": False, "sections": []}
 
 
 def _enable_optout(client: TestClient, mgr: str) -> None:
@@ -98,7 +103,7 @@ def _first_objective(client: TestClient, user: str) -> dict:
         "/me/objectives?course_run_slug=intro-python",
         headers={"Authorization": f"Bearer {user}"},
     ).json()
-    return data["modules"][0]["objectives"][0]
+    return data["sections"][0]["modules"][0]["objectives"][0]
 
 
 def test_optout_disabled_by_default_rejects_and_hides(client: TestClient):

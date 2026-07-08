@@ -59,6 +59,44 @@
   color: var(--text-muted);
 }
 
+.section-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.section-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.section-row__title {
+  flex: 1;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.section-row__actions {
+  display: flex;
+  gap: 2px;
+}
+
+.section-add {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+}
+
+.section-add input {
+  flex: 1;
+}
+
 .module-list {
   display: flex;
   flex-direction: column;

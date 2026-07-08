@@ -754,6 +754,11 @@ class StudentExerciseListItem(BaseModel):
     # custom (mentor-created) exercises, which carry no module_id.
     module_title: str | None = None
     module_position: int | None = None
+    # Section (group of modules) the exercise's module belongs to, for the
+    # section-level collapse in the student list. None for custom exercises.
+    section_id: int | None = None
+    section_title: str | None = None
+    section_position: int | None = None
 
 
 class StudentListResponse(BaseModel):
@@ -801,18 +806,28 @@ async def get_student_list(
         kind, now=now, user_id=user.id
     )
 
-    # Resolve module title/position once per distinct module for list grouping.
+    # Resolve module title/position (and its section) once per distinct module for
+    # list grouping.
     module_meta: dict[int, tuple[str, int]] = {}
+    module_section: dict[int, int] = {}
+    section_meta: dict[int, tuple[str, int]] = {}
     for module_id in {r.exercise.module_id for r in visibility_records if r.exercise.module_id}:
         module = await course_repo.get_module(module_id)
         if module is not None:
             module_meta[module_id] = (module.title, module.position)
+            module_section[module_id] = module.section_id
+            if module.section_id not in section_meta:
+                section = await course_repo.get_section(module.section_id)
+                if section is not None:
+                    section_meta[module.section_id] = (section.title, section.position)
 
     active: list[StudentExerciseListItem] = []
     archived: list[StudentExerciseListItem] = []
     for record in visibility_records:
         ex = record.exercise
         meta = module_meta.get(ex.module_id) if ex.module_id else None
+        section_id = module_section.get(ex.module_id) if ex.module_id else None
+        sec_meta = section_meta.get(section_id) if section_id is not None else None
         state_rows = await state_repo.list_states_for_exercise(user.id, ex.id)
         parent = next((r for r in state_rows if r.topic_uid == ""), None)
         student_archived = parent is not None and parent.archived_at is not None
@@ -856,6 +871,9 @@ async def get_student_list(
                 ),
                 module_title=meta[0] if meta else None,
                 module_position=meta[1] if meta else None,
+                section_id=section_id,
+                section_title=sec_meta[0] if sec_meta else None,
+                section_position=sec_meta[1] if sec_meta else None,
             )
         )
 

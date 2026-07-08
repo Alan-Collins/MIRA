@@ -169,6 +169,33 @@
   color: var(--text);
 }
 
+.exercise-list-view__course-section {
+  margin-bottom: 20px;
+}
+
+.exercise-list-view__course-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 4px 4px;
+  margin-bottom: 8px;
+}
+
+.exercise-list-view__course-section-toggle:hover {
+  color: var(--accent, var(--text));
+}
+
+.exercise-list-view__course-section .exercise-list-view__module {
+  margin-left: 16px;
+}
+
 .exercise-list-view__module {
   margin-bottom: 16px;
 }

@@ -63,10 +63,29 @@ def _create_course_with_slug(
     return resp.json()
 
 
+def _create_section(
+    client: TestClient,
+    headers: dict[str, str],
+    course: dict,
+    *,
+    slug: str = "unit-1",
+    title: str = "Unit 1",
+    position: int = 0,
+) -> dict:
+    resp = client.post(
+        f"/courses/{course['slug']}/sections",
+        json={"slug": slug, "title": title, "position": position},
+        headers=headers,
+    )
+    assert resp.status_code == 201
+    return resp.json()
+
+
 def _create_module_with_material(client: TestClient, headers: dict[str, str], course: dict) -> dict:
+    section = _create_section(client, headers, course, slug="sec-week-03", title="Unit")
     module = client.post(
         f"/courses/{course['slug']}/modules",
-        json={"slug": "week-03", "title": "Week 3", "position": 3},
+        json={"section_id": section["id"], "slug": "week-03", "title": "Week 3", "position": 3},
         headers=headers,
     ).json()
     client.post(
@@ -91,10 +110,15 @@ def _create_module(
     slug: str,
     title: str,
     position: int = 1,
+    section_id: int | None = None,
 ) -> dict:
+    if section_id is None:
+        section_id = _create_section(
+            client, headers, course, slug=f"sec-{slug}", title=f"Section for {slug}"
+        )["id"]
     resp = client.post(
         f"/courses/{course['slug']}/modules",
-        json={"slug": slug, "title": title, "position": position},
+        json={"section_id": section_id, "slug": slug, "title": title, "position": position},
         headers=headers,
     )
     assert resp.status_code == 201
@@ -159,6 +183,10 @@ def _create_objective(
     # don't care about criteria still create a valid objective.
     if criteria is None:
         criteria = ["Student demonstrates the objective"]
+    if module_id is None:
+        module_id = _create_module(
+            client, headers, course, slug=f"mod-{slug}", title=f"Module for {slug}"
+        )["id"]
     body: dict = {
         "module_id": module_id,
         "slug": slug,
@@ -495,9 +523,10 @@ def test_manager_can_create_update_and_read_course_records(client: TestClient) -
     headers = _manager_headers(client)
     course = _create_course(client, headers)
 
+    section = _create_section(client, headers, course)
     module = client.post(
         f"/courses/{course['slug']}/modules",
-        json={"slug": "week-01", "title": "Week 1", "position": 1},
+        json={"section_id": section["id"], "slug": "week-01", "title": "Week 1", "position": 1},
         headers=headers,
     ).json()
     material = client.post(
@@ -982,9 +1011,10 @@ def test_debug_mentor_course_context_returns_only_date_visible_material(client: 
 def test_manager_can_export_preview_and_import_course_package(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)
+    section = _create_section(client, headers, course, slug="unit-pkg", title="Unit Pkg")
     module = client.post(
         f"/courses/{course['slug']}/modules",
-        json={"slug": "week-03", "title": "Week 3", "position": 3},
+        json={"section_id": section["id"], "slug": "week-03", "title": "Week 3", "position": 3},
         headers=headers,
     ).json()
     client.post(

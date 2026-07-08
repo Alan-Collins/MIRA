@@ -52,16 +52,22 @@ async def test_student_objectives_view_grouping_ordering_and_test_out_flag(
     run = await course_repo.create_run(
         run_uid="run-ov", template_id=None, slug="ov-run", title="Overview Run"
     )
+    unit = await course_repo.create_section(
+        section_uid="sec-unit", course_run_id=run.id, slug="unit-1", title="Unit 1",
+    )
     week1 = await course_repo.create_module(
-        module_uid="mod-1", course_run_id=run.id, slug="week-01", title="Week 1",
+        module_uid="mod-1", course_run_id=run.id, section_id=unit.id,
+        slug="week-01", title="Week 1",
         starts_at=(NOW - timedelta(days=10)).isoformat(),
     )
     week2 = await course_repo.create_module(
-        module_uid="mod-2", course_run_id=run.id, slug="week-02", title="Week 2",
+        module_uid="mod-2", course_run_id=run.id, section_id=unit.id,
+        slug="week-02", title="Week 2",
         starts_at=(NOW - timedelta(days=3)).isoformat(),
     )
     future_module = await course_repo.create_module(
-        module_uid="mod-future", course_run_id=run.id, slug="week-09", title="Week 9",
+        module_uid="mod-future", course_run_id=run.id, section_id=unit.id,
+        slug="week-09", title="Week 9",
         starts_at=(NOW + timedelta(days=10)).isoformat(),
     )
 
@@ -75,18 +81,13 @@ async def test_student_objectives_view_grouping_ordering_and_test_out_flag(
         objective_uid="obj-fresh", course_run_id=run.id, module_id=week2.id,
         slug="fresh", label="Fresh",
     )
-    # No-module objective → trailing "General" section.
-    await course_repo.create_objective(
-        objective_uid="obj-general", course_run_id=run.id, module_id=None,
-        slug="general", label="General",
-    )
     # Omitted: future module + excluded.
     await course_repo.create_objective(
         objective_uid="obj-future", course_run_id=run.id, module_id=future_module.id,
         slug="future-topic", label="Future",
     )
     excluded = await course_repo.create_objective(
-        objective_uid="obj-excluded", course_run_id=run.id, module_id=None,
+        objective_uid="obj-excluded", course_run_id=run.id, module_id=week1.id,
         slug="excluded", label="Excluded",
     )
     await course_repo.update_objective(excluded.id, practice_excluded=True)
@@ -107,12 +108,14 @@ async def test_student_objectives_view_grouping_ordering_and_test_out_flag(
         user_id=USER, course_run_slug="ov-run", at=NOW,
     )
 
-    sections = result["modules"]
-    # Newest-available module first; General (no module) last; future omitted entirely.
-    titles = [s["module"]["title"] if s["module"] else "General" for s in sections]
-    assert titles == ["Week 2", "Week 1", "General"]
+    sections = result["sections"]
+    # One section ("Unit 1"); its modules newest-available first; future omitted.
+    assert [s["section"]["title"] for s in sections] == ["Unit 1"]
+    module_groups = sections[0]["modules"]
+    titles = [g["module"]["title"] for g in module_groups]
+    assert titles == ["Week 2", "Week 1"]
 
-    by_title = {(s["module"]["title"] if s["module"] else "General"): s for s in sections}
+    by_title = {g["module"]["title"]: g for g in module_groups}
     fresh = by_title["Week 2"]["objectives"][0]
     assert fresh["objective"]["slug"] == "fresh"
     assert fresh["objective_id"] > 0
@@ -171,7 +174,7 @@ async def test_student_objectives_view_includes_visible_criterion_breakdown(
         user_id=USER, course_run_slug="crit-run", at=NOW,
     )
 
-    entry = result["modules"][0]["objectives"][0]
+    entry = result["sections"][0]["modules"][0]["objectives"][0]
     criteria = entry["criteria"]
     # All criteria surface (the visible_to_persona feature was removed), ordered by position.
     assert [c["label"] for c in criteria] == ["Append", "Slice", "Third check"]

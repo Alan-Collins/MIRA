@@ -22,39 +22,44 @@ function makeResponse(optoutEnabled = false, filesOptedOut = false) {
   return {
     course_run: { slug: 'cs1', title: 'CS1' },
     optout_enabled: optoutEnabled,
-    modules: [
+    sections: [
       {
-        module: { id: 2, slug: 'week-02', title: 'Week 2' },
-        objectives: [
+        section: { id: 1, slug: 'unit-1', title: 'Unit 1' },
+        modules: [
           {
-            objective: { slug: 'files-io', label: 'File IO', description: 'Read and write files' },
-            objective_id: 7,
-            student_state: 'untouched',
-            can_test_out: true,
-            opted_out: filesOptedOut,
-            language: 'python',
-            targeting_exercises: [
-              { exercise_id: 1, title: 'File Drill', kind: 'pair_coding', student_completed: false },
-            ],
-            criteria: [
-              { label: 'Open files', position: 0, student_state: 'mastered' },
-              { label: 'Handle errors', position: 1, student_state: 'not_observed' },
-              { label: 'Write files', position: 2, student_state: 'partial', pending_unassisted: true },
+            module: { id: 2, slug: 'week-02', title: 'Week 2' },
+            objectives: [
+              {
+                objective: { slug: 'files-io', label: 'File IO', description: 'Read and write files' },
+                objective_id: 7,
+                student_state: 'untouched',
+                can_test_out: true,
+                opted_out: filesOptedOut,
+                language: 'python',
+                targeting_exercises: [
+                  { exercise_id: 1, title: 'File Drill', kind: 'pair_coding', student_completed: false },
+                ],
+                criteria: [
+                  { label: 'Open files', position: 0, student_state: 'mastered' },
+                  { label: 'Handle errors', position: 1, student_state: 'not_observed' },
+                  { label: 'Write files', position: 2, student_state: 'partial', pending_unassisted: true },
+                ],
+              },
             ],
           },
-        ],
-      },
-      {
-        module: { id: 1, slug: 'week-01', title: 'Week 1' },
-        objectives: [
           {
-            objective: { slug: 'lists', label: 'Lists', description: null },
-            objective_id: 3,
-            student_state: 'mastered',
-            can_test_out: false,
-            opted_out: false,
-            language: null,
-            targeting_exercises: [],
+            module: { id: 1, slug: 'week-01', title: 'Week 1' },
+            objectives: [
+              {
+                objective: { slug: 'lists', label: 'Lists', description: null },
+                objective_id: 3,
+                student_state: 'mastered',
+                can_test_out: false,
+                opted_out: false,
+                language: null,
+                targeting_exercises: [],
+              },
+            ],
           },
         ],
       },

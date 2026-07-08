@@ -26,6 +26,41 @@
   margin-bottom: 1rem;
 }
 
+.objectives-section {
+  margin-bottom: 1.25rem;
+}
+
+.objectives-section__header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0.25rem;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-size: 1.15rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+
+.objectives-section__caret {
+  color: var(--text-muted);
+  width: 1ch;
+}
+
+.objectives-section__count {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-weight: 400;
+  font-size: 0.85rem;
+}
+
+.objectives-section .objectives-module {
+  margin-left: 1rem;
+}
+
 .objectives-module {
   border: 1px solid var(--border);
   border-radius: 8px;

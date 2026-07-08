@@ -25,9 +25,14 @@ def _create_course_with_objective(client: TestClient, token: str) -> dict:
         json={"slug": "intro-python-spring-2027", "title": "Intro Python"},
         headers={"Authorization": f"Bearer {token}"},
     ).json()
+    section = client.post(
+        f"/courses/{course['slug']}/sections",
+        json={"slug": "unit-1", "title": "Unit 1"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
     module = client.post(
         f"/courses/{course['slug']}/modules",
-        json={"slug": "tuples", "title": "Tuples", "position": 1},
+        json={"section_id": section["id"], "slug": "tuples", "title": "Tuples", "position": 1},
         headers={"Authorization": f"Bearer {token}"},
     ).json()
     objective = client.post(

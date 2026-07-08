@@ -49,10 +49,23 @@ class CourseRun:
 
 
 @dataclass(frozen=True)
+class CourseSection:
+    id: int
+    section_uid: str
+    course_run_id: int
+    slug: str
+    title: str
+    position: int
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
 class CourseModule:
     id: int
     module_uid: str
     course_run_id: int
+    section_id: int
     slug: str
     title: str
     position: int
@@ -252,7 +265,8 @@ _RUN_COLS = (
     "id, run_uid, template_id, slug, title, starts_at, ends_at, timezone,"
     " published, published_at, created_at, updated_at"
 )
-_MODULE_COLS = "id, module_uid, course_run_id, slug, title, position, starts_at, ends_at, created_at, updated_at"
+_SECTION_COLS = "id, section_uid, course_run_id, slug, title, position, created_at, updated_at"
+_MODULE_COLS = "id, module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at, created_at, updated_at"
 _MATERIAL_COLS = (
     "id, material_uid, course_run_id, module_id, slug, title, content_type, body,"
     " status, available_from, available_until, archived_at, created_at, updated_at"
@@ -300,6 +314,10 @@ def _run(row: tuple) -> CourseRun:
         created_at=row[10],
         updated_at=row[11],
     )
+
+
+def _section(row: tuple) -> CourseSection:
+    return CourseSection(*row)
 
 
 def _module(row: tuple) -> CourseModule:
@@ -663,7 +681,116 @@ class CourseRepository:
             "DELETE FROM course_modules WHERE course_run_id = ?",
             (run_id,),
         )
+        await self._conn.execute(
+            "DELETE FROM course_sections WHERE course_run_id = ?",
+            (run_id,),
+        )
         await self._conn.execute("DELETE FROM course_runs WHERE id = ?", (run_id,))
+        await self._conn.commit()
+
+    # ------------------------------------------------------------------
+    # CourseSection methods (a named, ordered group of modules within a run)
+    # ------------------------------------------------------------------
+
+    async def create_section(
+        self,
+        *,
+        section_uid: str,
+        course_run_id: int,
+        slug: str,
+        title: str,
+        position: int = 0,
+    ) -> CourseSection:
+        now = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO course_sections"
+            " (section_uid, course_run_id, slug, title, position, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (section_uid, course_run_id, slug, title, position, now, now),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        result = await self.get_section(row_id)
+        assert result is not None
+        return result
+
+    async def get_section(self, section_id: int) -> CourseSection | None:
+        return await self._fetch_one(
+            f"SELECT {_SECTION_COLS} FROM course_sections WHERE id = ?", (section_id,), _section
+        )
+
+    async def get_section_by_slug(self, course_run_id: int, slug: str) -> CourseSection | None:
+        return await self._fetch_one(
+            f"SELECT {_SECTION_COLS} FROM course_sections WHERE course_run_id = ? AND slug = ?",
+            (course_run_id, slug),
+            _section,
+        )
+
+    async def list_sections(self, course_run_id: int) -> list[CourseSection]:
+        return await self._fetch_all(
+            f"SELECT {_SECTION_COLS} FROM course_sections WHERE course_run_id = ? ORDER BY position, slug",
+            (course_run_id,),
+            _section,
+        )
+
+    async def update_section(self, section_id: int, **fields) -> CourseSection:
+        return await self._update(
+            "course_sections",
+            section_id,
+            fields,
+            {"slug", "title", "position"},
+            self.get_section,
+        )
+
+    async def reorder_sections(
+        self, course_run_id: int, section_ids_in_order: list[int]
+    ) -> list[CourseSection]:
+        existing = {s.id for s in await self.list_sections(course_run_id)}
+        for sid in section_ids_in_order:
+            if sid not in existing:
+                raise ValueError(f"Section {sid} does not belong to run {course_run_id}")
+        for idx, sid in enumerate(section_ids_in_order):
+            await self._conn.execute(
+                "UPDATE course_sections SET position = ?, updated_at = ? WHERE id = ?",
+                (idx, _now_iso(), sid),
+            )
+        await self._conn.commit()
+        return await self.list_sections(course_run_id)
+
+    async def count_section_children(self, section_id: int) -> dict[str, int]:
+        """Modules in the section plus the downstream content a delete would cascade."""
+        cur = await self._conn.execute(
+            """SELECT
+                 (SELECT COUNT(*) FROM course_modules    WHERE section_id = ?),
+                 (SELECT COUNT(*) FROM course_materials
+                    WHERE module_id IN (SELECT id FROM course_modules WHERE section_id = ?)),
+                 (SELECT COUNT(*) FROM course_assignments
+                    WHERE module_id IN (SELECT id FROM course_modules WHERE section_id = ?)),
+                 (SELECT COUNT(*) FROM course_objectives
+                    WHERE module_id IN (SELECT id FROM course_modules WHERE section_id = ?)),
+                 (SELECT COUNT(*) FROM exercises
+                    WHERE module_id IN (SELECT id FROM course_modules WHERE section_id = ?))""",
+            (section_id,) * 5,
+        )
+        row = await cur.fetchone()
+        return {
+            "modules": row[0],
+            "materials": row[1],
+            "assignments": row[2],
+            "objectives": row[3],
+            "exercises": row[4],
+        }
+
+    async def delete_section(self, section_id: int) -> None:
+        """Hard cascade: delete every member module (which cascades its own children),
+        then the section row. Mirrors the destructive delete_run / delete_module pattern."""
+        async with self._conn.execute(
+            "SELECT id FROM course_modules WHERE section_id = ?", (section_id,)
+        ) as cur:
+            module_ids = [r[0] for r in await cur.fetchall()]
+        for module_id in module_ids:
+            await self.delete_module(module_id)
+        await self._conn.execute("DELETE FROM course_sections WHERE id = ?", (section_id,))
         await self._conn.commit()
 
     async def create_module(
@@ -671,6 +798,7 @@ class CourseRepository:
         *,
         module_uid: str,
         course_run_id: int,
+        section_id: int,
         slug: str,
         title: str,
         position: int = 0,
@@ -680,9 +808,9 @@ class CourseRepository:
         now = _now_iso()
         async with self._conn.execute(
             "INSERT INTO course_modules"
-            " (module_uid, course_run_id, slug, title, position, starts_at, ends_at, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (module_uid, course_run_id, slug, title, position, starts_at, ends_at, now, now),
+            " (module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at, now, now),
         ) as cur:
             row_id = cur.lastrowid
         await self._conn.commit()
@@ -712,7 +840,7 @@ class CourseRepository:
             "course_modules",
             module_id,
             fields,
-            {"slug", "title", "position", "starts_at", "ends_at"},
+            {"section_id", "slug", "title", "position", "starts_at", "ends_at"},
             self.get_module,
         )
 
@@ -996,7 +1124,7 @@ class CourseRepository:
         *,
         objective_uid: str,
         course_run_id: int,
-        module_id: int | None,
+        module_id: int,
         slug: str,
         label: str,
         description: str | None = None,

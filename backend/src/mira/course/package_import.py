@@ -116,6 +116,17 @@ class CoursePackageValidator:
             _required_str(template, "slug", "template", errors)
             _required_str(template, "title", "template", errors)
 
+        seen_sections: set[str] = set()
+        for index, section in enumerate(manifest.get("sections") or []):
+            path = f"sections[{index}]"
+            if not isinstance(section, dict):
+                errors.append(_err(path, "Section must be an object"))
+                continue
+            slug = _required_str(section, "slug", path, errors)
+            if slug in seen_sections:
+                errors.append(_err(f"{path}.slug", "Duplicate section slug"))
+            seen_sections.add(slug)
+
         seen_modules: set[str] = set()
         for index, module in enumerate(manifest.get("modules") or []):
             path = f"modules[{index}]"
@@ -126,6 +137,11 @@ class CoursePackageValidator:
             if slug in seen_modules:
                 errors.append(_err(f"{path}.slug", "Duplicate module slug"))
             seen_modules.add(slug)
+            section_slug = module.get("section_slug")
+            if not section_slug:
+                errors.append(_err(f"{path}.section_slug", "Module must reference a section"))
+            elif section_slug not in seen_sections:
+                errors.append(_err(f"{path}.section_slug", "Referenced section slug is not in this package"))
 
         for collection, slug_required in [
             ("materials", True),
@@ -168,6 +184,12 @@ class CoursePackageValidator:
         for obj_index, objective in enumerate(manifest.get("objectives") or []):
             if not isinstance(objective, dict):
                 continue
+            # Every objective must belong to a module (module → section is required).
+            if not objective.get("module_slug"):
+                errors.append(_err(
+                    f"objectives[{obj_index}].module_slug",
+                    "Objective must reference a module",
+                ))
             # Every objective must carry at least one mastery criterion — its rubric.
             valid_criteria = [
                 c for c in (objective.get("criteria") or [])
@@ -336,6 +358,18 @@ class CoursePackageImporter:
         )
         created.append({"kind": "course_run", "slug": run.slug})
 
+        section_by_slug = {}
+        for section in manifest.get("sections") or []:
+            created_section = await self._course_repo.create_section(
+                section_uid=_uid("section"),
+                course_run_id=run.id,
+                slug=section["slug"],
+                title=section["title"],
+                position=int(section.get("position") or 0),
+            )
+            section_by_slug[created_section.slug] = created_section
+            created.append({"kind": "section", "slug": created_section.slug})
+
         selected = set(options.selected_modules or [])
         module_by_slug = {}
         for module in manifest.get("modules") or []:
@@ -344,6 +378,7 @@ class CoursePackageImporter:
             created_module = await self._course_repo.create_module(
                 module_uid=_uid("module"),
                 course_run_id=run.id,
+                section_id=section_by_slug[module["section_slug"]].id,
                 slug=module["slug"],
                 title=module["title"],
                 position=int(module.get("position") or 0),
@@ -416,7 +451,7 @@ class CoursePackageImporter:
             created_objective = await self._course_repo.create_objective(
                 objective_uid=_uid("objective"),
                 course_run_id=run.id,
-                module_id=module_by_slug[module_slug].id if module_slug in module_by_slug else None,
+                module_id=module_by_slug[module_slug].id,
                 slug=objective["slug"],
                 label=objective["label"],
                 description=objective.get("description"),

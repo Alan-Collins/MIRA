@@ -1323,8 +1323,13 @@ class Summarizer:
         """Return (primary_by_slug, secondary_by_slug).
 
         Primary: approved objectives directly linked to the exercise.
-        Secondary: all other approved objectives from earlier or current modules
-                   in the same course run (excluded when exercise has no module_id).
+        Secondary: approved objectives that (a) live in a *section* containing at least
+                   one of the exercise's primary objectives, and (b) belong to a module
+                   that has already started. Deriving the section set from the primary
+                   objectives (not the exercise's own module) lets an exercise span
+                   sections, while a single-section exercise never pulls in another
+                   section's objectives — e.g. a Python exercise won't drag in Bash LOs.
+                   The started gate keeps not-yet-reached modules out of scope.
         """
         if self._course_repo is None or exercise is None or exercise.course_run_id is None:
             return {}, {}
@@ -1332,17 +1337,26 @@ class Summarizer:
         approved = [o for o in all_objectives if o.status == "approved"]
         primary_slugs = set(self._decode_json_list(exercise.objective_ids_json))
         primary = {o.slug: o for o in approved if o.slug in primary_slugs}
-        if exercise.module_id is None:
-            return primary, {}
-        current_module = await self._course_repo.get_module(exercise.module_id)
-        if current_module is None:
-            return primary, {}
+
+        modules = await self._course_repo.list_modules(exercise.course_run_id)
+        module_by_id = {m.id: m for m in modules}
+
+        def _section_of(obj) -> int | None:
+            module = module_by_id.get(obj.module_id)
+            return module.section_id if module is not None else None
+
+        primary_sections = {
+            sid for o in primary.values() if (sid := _section_of(o)) is not None
+        }
+        now = datetime.now(timezone.utc)
         secondary: dict[str, object] = {}
         for obj in approved:
-            if obj.slug in primary_slugs or obj.module_id is None:
+            if obj.slug in primary_slugs:
                 continue
-            obj_module = await self._course_repo.get_module(obj.module_id)
-            if obj_module is not None and obj_module.position <= current_module.position:
+            if _section_of(obj) not in primary_sections:
+                continue
+            module = module_by_id.get(obj.module_id)
+            if module is not None and _module_started(module.starts_at, now):
                 secondary[obj.slug] = obj
         return primary, secondary
 

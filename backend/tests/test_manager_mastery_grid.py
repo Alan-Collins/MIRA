@@ -90,6 +90,9 @@ async def seeded(course_repo: CourseRepository, evidence_repo: EvidenceRepositor
     m1 = await course_repo.create_module(
         module_uid="m1", course_run_id=run.id, slug="python-1", title="Python 1", position=0
     )
+    m3 = await course_repo.create_module(
+        module_uid="m3", course_run_id=run.id, slug="python-3", title="Python 3", position=2
+    )
     obj_a = await course_repo.create_objective(
         objective_uid="obj-a", course_run_id=run.id, module_id=m1.id,
         slug="python-types", label="Python types",
@@ -99,7 +102,7 @@ async def seeded(course_repo: CourseRepository, evidence_repo: EvidenceRepositor
         slug="loops", label="Loops",
     )
     obj_c = await course_repo.create_objective(
-        objective_uid="obj-c", course_run_id=run.id, module_id=None,
+        objective_uid="obj-c", course_run_id=run.id, module_id=m3.id,
         slug="orphan", label="Orphan",
     )
     c1 = await course_repo.create_criterion(obj_a.id, position=0, label="knows what str is")
@@ -120,7 +123,7 @@ async def seeded(course_repo: CourseRepository, evidence_repo: EvidenceRepositor
     await _crit_state(evidence_repo, user_id=2, run_id=run.id, objective_id=obj_a.id, criterion_id=c1.id, status="mastered")
 
     return {
-        "run": run, "m1": m1, "m2": m2,
+        "run": run, "m1": m1, "m2": m2, "m3": m3,
         "obj_a": obj_a, "obj_b": obj_b, "obj_c": obj_c,
         "c1": c1, "c2": c2,
     }
@@ -129,8 +132,8 @@ async def seeded(course_repo: CourseRepository, evidence_repo: EvidenceRepositor
 async def test_modules_grouped_and_ordered_by_position(service, seeded):
     grid = await service.get_mastery_grid()
     titles = [m["module_title"] for m in grid["modules"]]
-    # m1 (pos 0), m2 (pos 1), then the synthetic "Ungrouped" bucket last.
-    assert titles == ["Python 1", "Python 2", "Ungrouped"]
+    # Modules appear in position order (0, 1, 2).
+    assert titles == ["Python 1", "Python 2", "Python 3"]
 
 
 async def test_objective_rollup_counts(service, seeded):
@@ -162,11 +165,10 @@ async def test_criteria_nested_with_counts(service, seeded):
     assert sum(c2["counts"].values()) == 0
 
 
-async def test_orphan_objective_in_ungrouped(service, seeded):
+async def test_objective_with_insufficient_evidence_grouped_under_its_module(service, seeded):
     grid = await service.get_mastery_grid()
-    ungrouped = next(m for m in grid["modules"] if m["module_title"] == "Ungrouped")
-    assert ungrouped["module_id"] is None
-    obj = next(o for o in ungrouped["objectives"] if o["objective_slug"] == "orphan")
+    module = next(m for m in grid["modules"] if m["module_title"] == "Python 3")
+    obj = next(o for o in module["objectives"] if o["objective_slug"] == "orphan")
     assert obj["counts"]["insufficient_evidence"] == 1
     assert obj["criteria"] == []
 

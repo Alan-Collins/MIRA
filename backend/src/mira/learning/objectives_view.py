@@ -83,12 +83,13 @@ async def get_student_objectives_view(
         opted_out_ids=opted_out_ids,
     )
     modules = {m.id: m for m in await course_repo.list_modules(run.id)}
+    sections = {s.id: s for s in await course_repo.list_sections(run.id)}
 
     grouped: dict[int | None, list[ObjectiveEntry]] = {}
     for entry in entries:
         grouped.setdefault(entry.module_id, []).append(entry)
 
-    def _section_sort_key(module_id: int | None) -> tuple[int, str, int]:
+    def _module_sort_key(module_id: int | None) -> tuple[int, str, int]:
         # General (no module) last; undated modules after dated; dated newest first.
         if module_id is None:
             return (2, "", 0)
@@ -100,25 +101,57 @@ async def get_student_objectives_view(
         # Invert the timestamp so a later start sorts earlier (newest first).
         return (0, _descending_iso(starts_at), position)
 
-    sections: list[dict[str, Any]] = []
-    for module_id in sorted(grouped, key=_section_sort_key):
+    # Build the per-module groups (the previous "sections" shape), then nest them
+    # under their true Section (group of modules). A module always has a section, so
+    # module-less objectives (should not occur — objectives are module-required) and
+    # any section-less module fall into a trailing "General" section.
+    module_groups: list[tuple[int | None, dict[str, Any]]] = []
+    for module_id in sorted(grouped, key=_module_sort_key):
         module = modules.get(module_id) if module_id is not None else None
         objectives = sorted(grouped[module_id], key=_objective_sort_key)
-        sections.append(
+        module_groups.append(
+            (
+                module.section_id if module is not None else None,
+                {
+                    "module": (
+                        {"id": module.id, "slug": module.slug, "title": module.title}
+                        if module is not None
+                        else None
+                    ),
+                    "objectives": [_render_entry(e) for e in objectives],
+                },
+            )
+        )
+
+    grouped_by_section: dict[int | None, list[dict[str, Any]]] = {}
+    for section_id, module_group in module_groups:
+        grouped_by_section.setdefault(section_id, []).append(module_group)
+
+    def _section_sort_key(section_id: int | None) -> tuple[int, int, str]:
+        if section_id is None:
+            return (1, 0, "")
+        section = sections.get(section_id)
+        return (0, section.position if section is not None else 0,
+                section.slug if section is not None else "")
+
+    section_views: list[dict[str, Any]] = []
+    for section_id in sorted(grouped_by_section, key=_section_sort_key):
+        section = sections.get(section_id) if section_id is not None else None
+        section_views.append(
             {
-                "module": (
-                    {"id": module.id, "slug": module.slug, "title": module.title}
-                    if module is not None
+                "section": (
+                    {"id": section.id, "slug": section.slug, "title": section.title}
+                    if section is not None
                     else None
                 ),
-                "objectives": [_render_entry(e) for e in objectives],
+                "modules": grouped_by_section[section_id],
             }
         )
 
     return {
         "course_run": {"slug": run.slug, "title": run.title},
         "optout_enabled": optout_enabled,
-        "modules": sections,
+        "sections": section_views,
     }
 
 

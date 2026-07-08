@@ -440,13 +440,21 @@ async def _insert_module(
         " VALUES (?, ?, ?, ?, ?, ?)",
         (course_run_id, f"run-{course_run_id}", f"run-{course_run_id}", "Run", now, now),
     )
+    # A module must belong to a section; reuse one default section per run.
+    section_id = course_run_id * 1000
+    await repo._conn.execute(
+        "INSERT OR IGNORE INTO course_sections"
+        " (id, section_uid, course_run_id, slug, title, position, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (section_id, f"sec-{section_id}", course_run_id, f"sec-{section_id}", "Section", 0, now, now),
+    )
     await repo._conn.execute(
         "INSERT INTO course_modules"
-        " (id, module_uid, course_run_id, slug, title, position, starts_at, ends_at,"
+        " (id, module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at,"
         "  created_at, updated_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
-            module_id, f"mod-{module_id}", course_run_id, f"mod-{module_id}",
+            module_id, f"mod-{module_id}", course_run_id, section_id, f"mod-{module_id}",
             f"Module {module_id}", 0, starts_at, ends_at, now, now,
         ),
     )

@@ -1,5 +1,41 @@
 # Progress
 
+## ✅ Course Sections: group modules within a run (2026-07-08)
+
+Added a **Section** layer between `course_run` and `course_module` — a named, ordered group
+of modules (e.g. "Bash", "Python") within one semester/run. Solves two needs: students can
+collapse a whole language's modules at once, and the summarizer no longer drags one section's
+learning objectives into another section's exercise sessions (token savings).
+
+- **Data model (fresh DB, schema.sql edited directly — no migration).** New `course_sections`
+  table (`course_run_id`, slug, title, position). `course_modules.section_id` is now
+  `NOT NULL`; `course_objectives.module_id` is now `NOT NULL` too — the chain
+  objective → module → section is total (no orphan modules/objectives; a section must exist
+  before its first module). `delete_run` cascades sections; `delete_section` hard-cascades its
+  member modules (mirroring `delete_module`).
+- **Secondary-objective rule rewritten** (`summarizer._tiered_objectives_for_exercise`):
+  secondary = LOs whose module is (a) in a **section containing ≥1 of the exercise's selected
+  primary LOs**, and (b) already **started** (`_module_started`). Derived from the primary
+  selection (not the exercise's module), so an exercise may span sections while a clean
+  single-language exercise never pulls the other language's LOs. Replaces the old
+  "all earlier modules by position" rule.
+- **Manager UI** (`CourseConfigView`): a Sections panel (create / rename / delete-with-cascade
+  / reorder) and a required Section selector on the Add Module modal. Backend section CRUD +
+  reorder + delete-impact routes; `GET /courses/{slug}` returns `sections`; `ModuleRequest`
+  requires `section_id`; `ObjectiveRequest`/candidate-approval require a module.
+- **Student views** group and collapse by section: exercise list (`groupExercisesBySection`,
+  section→module→cards with a section-level collapse toggle) and My Skills (`objectives_view`
+  now returns nested `sections`; `ObjectivesView` renders section→module with a section
+  collapse; Expand/Collapse-all drives both levels).
+- **Course package** export/import round-trips sections (module `section_slug`,
+  objective `module_slug` both required and validated).
+- **Tests.** New section rule cases in `test_tiered_evidence_scope` (single-section excludes
+  other section, multi-section primary loads both, started-gate excludes future module);
+  section repo/route/package tests; frontend `groupExercisesBySection`, ObjectivesView, and a
+  CourseConfig section-create test. A conftest autouse fixture auto-provides a default
+  section/module when a repo-level test omits the parent (production always supplies it).
+  Frontend **1104 passed**; backend suite green.
+
 ## ✅ Gate learning-evidence extraction + stop sweep churn (2026-07-06)
 
 Two summarization-pipeline fixes.
