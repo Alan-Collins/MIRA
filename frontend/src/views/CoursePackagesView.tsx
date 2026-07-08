@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { getToken } from '../lib/auth';
-import { navigate } from '../lib/navigate';
 
 type CourseRun = {
   id: number;

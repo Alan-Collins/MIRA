@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactElement } from 'react';
 import { getToken, getUserRole, validateToken } from './lib/auth';
 import type { AppRoute } from './lib/navigate';
 import { routeToHash, parseHash, deepLinkFallback, type ParsedRoute } from './lib/routeUrl';
@@ -77,7 +77,7 @@ function resolveTarget(parsed: ParsedRoute | null, role: 'user' | 'manager' | nu
   return t;
 }
 
-function renderRoute(route: AppRoute, routeState: unknown): JSX.Element {
+function renderRoute(route: AppRoute, routeState: unknown): ReactElement {
   switch (route) {
     case 'login': return <LoginView />;
     case 'user-home': return <UserHomeView />;

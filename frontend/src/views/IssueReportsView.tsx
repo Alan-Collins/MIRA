@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
 import { getToken } from '../lib/auth';
-import { navigate } from '../lib/navigate';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
 

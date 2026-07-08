@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { getToken, getUsername } from '../lib/auth';
-import { navigate } from '../lib/navigate';
 import { HelpIcon } from '../components/HelpIcon';
 
 type ConfigMap = Record<string, string>;

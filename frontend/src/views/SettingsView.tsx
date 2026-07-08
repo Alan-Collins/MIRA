@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { getToken, getUserRole, getUsername } from '../lib/auth';
-import { navigate } from '../lib/navigate';
 import { THEMES, type ThemeId, getSavedTheme, applyTheme } from '../lib/theme';
 import { HelpButton } from '../components/HelpButton';
 

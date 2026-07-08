@@ -13,7 +13,7 @@ See the root `CLAUDE.md` for the TDD workflow, commit conventions, and architect
 - `lib/auth.ts` — localStorage token/role/username helpers
 - `lib/convId.ts` — localStorage session ID management (see convId selection rules below)
 - `lib/navigate.ts` — `navigate(route, state?)` dispatches `mira:navigate` custom event; `App.tsx` reads `routeState` and passes it to views as a prop
-- `components/` — `TopBar`, `ManagerBanner`, `code/` (CodePanel, EditableCodePanel, DiffView, SourceView), `chat/` (ChatPanel, MessageList, MessageBubble, ChatInput), `terminal/TerminalPanel`, `mentor/` (MentorButton, ConversationSidebar)
+- `components/` — `AppShell` (persistent sidebar layout wrapping non-full-screen routes; nav config in `appShellNav.ts`), `TopBar` (full-screen live-session chrome), `ManagerBanner`, `code/` (CodePanel, EditableCodePanel, DiffView, SourceView), `chat/` (ChatPanel, MessageList, MessageBubble, ChatInput), `terminal/TerminalPanel`, `mentor/` (MentorButton, ConversationSidebar)
 - `styles/` — Per-view CSS files all imported in `index.css`; design tokens in `tokens.css`
 
 ## convId Selection Rules
@@ -34,6 +34,13 @@ conversation and starts a fresh one — no explicit reset needed.
 Use `navigate(route, state?)` from `lib/navigate.ts` to move between views. It dispatches a
 `mira:navigate` custom event. `App.tsx` listens for this event, updates its route state, and
 passes `routeState` as a prop to the active view. Views should not access router state directly.
+
+Every route except those in `App.tsx`'s `FULL_SCREEN` set (login + live WebSocket sessions:
+exercises, test-out, mentor chat, code playground) renders inside `AppShell`, which supplies the
+persistent sidebar. **Don't add per-page "Back"/"Home" buttons** — the sidebar is the way back.
+To add or regroup a nav link, edit `STUDENT_NAV` / `MANAGER_NAV` in `components/appShellNav.ts`;
+give it an `isActive` predicate if it carries route state (e.g. the `exercise-list` `kind`
+links). Full-screen views keep their own `TopBar` Home/Leave-Session affordance.
 
 ## Testing Policy
 

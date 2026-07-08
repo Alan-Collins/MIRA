@@ -1,5 +1,36 @@
 # Progress
 
+## ✅ Persistent sidebar app-shell navigation (2026-07-08)
+
+Replaced the two flat card-grid home pages (each ~10 uniform tiles mixing unrelated
+concerns) with a persistent left **sidebar app-shell** that groups navigation by purpose and
+gives every page a consistent way back — retiring the inconsistent per-page "Back"/"Home"
+buttons.
+
+- **`components/AppShell.tsx` + `appShellNav.ts`.** The shell wraps every route except the
+  `FULL_SCREEN` set in `App.tsx` (login + live WebSocket sessions: the four exercise kinds,
+  test-out, mentor chat, code playground — these stay immersive with their own `TopBar`
+  Leave-Session flow). Nav config is pure data: `STUDENT_NAV` (Practice / My Progress /
+  Account) and `MANAGER_NAV` (Content / People & Progress / System / Account). Contents switch
+  on role + the `mira:impersonating` flag; active link highlighting via per-link `isActive`
+  (the four `exercise-list` links match on their `kind` state; TA Office Hours also lights on
+  `persona-select`). Footer holds Log out, plus the notification bell and View-as-User in
+  manager mode.
+- **Header chrome consolidated into the shell.** Both home views lost their `<header>`
+  (logout, bell, View-as-User) and the duplicated impersonation banner; `ManagerBanner` now
+  renders in the shell on every student page a manager impersonates on and clears the flag on
+  return (was a latent bug). Home views are now plain card dashboards.
+- **Per-page back buttons removed** from 13 views; `ObjectivesView` and `ExerciseHistoryView`
+  swapped their MIRA `TopBar` for an in-body `.view-title-row` keeping the HelpButton / star
+  filter / student picker. `reporting.css` root switched `100vh/100dvh` → `flex:1` to fit the
+  content pane.
+- **Tests + verification.** New `AppShell.test.tsx` and `IssueNotificationBell.test.tsx`;
+  updated App/home/settings/help/manager view tests. Frontend **1129 passed**, typecheck +
+  build clean. Drove the running app under headless Chromium (Playwright): manager groups +
+  footer, active highlighting, no back buttons, Reporting fits without horizontal scroll,
+  View-as-User → student nav + banner, Return clears the flag, code-playground renders
+  full-screen (no shell), and the ≤700px hamburger drawer opens.
+
 ## ✅ Manager Code Playground (2026-07-08)
 
 A manager-only scratch runner: a pair-coding-style editor + terminal with **no chat and no

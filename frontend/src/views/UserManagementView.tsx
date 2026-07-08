@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getToken } from '../lib/auth';
-import { navigate } from '../lib/navigate';
 
 type UserRecord = {
   id: number;

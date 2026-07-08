@@ -5,7 +5,6 @@ import { SpendTrendChart, type SpendTrendPoint } from '../components/manager/Spe
 import { ModuleFilter } from '../components/manager/ModuleFilter';
 import { MasteryGrid, type MasteryGrid as MasteryGridData } from '../components/manager/MasteryGrid';
 import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
-import { navigate } from '../lib/navigate';
 import { activeModuleId } from '../lib/activeModule';
 import { HourlyActiveBar } from '../components/charts/HourlyActiveBar';
 import type {
