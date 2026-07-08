@@ -1,0 +1,102 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { getUserRole, logout } from '../lib/auth';
+import { navigate, type AppRoute } from '../lib/navigate';
+import { ManagerBanner } from './ManagerBanner';
+import { IssueNotificationBell } from './manager/IssueNotificationBell';
+import { MANAGER_NAV, STUDENT_NAV } from './appShellNav';
+
+const IMPERSONATING_KEY = 'mira:impersonating';
+
+interface AppShellProps {
+  route: AppRoute;
+  routeState: unknown;
+  children: ReactNode;
+}
+
+/**
+ * Persistent sidebar layout wrapping every non-full-screen view. Nav contents
+ * depend on role and the impersonation flag; both are re-read on every render,
+ * which is safe because every mutation of either is immediately followed by a
+ * navigate() that re-renders the shell via the `route` prop.
+ */
+export function AppShell({ route, routeState, children }: AppShellProps) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const role = getUserRole();
+  const impersonating = sessionStorage.getItem(IMPERSONATING_KEY) === 'true';
+  const managerMode = role === 'manager' && !impersonating;
+  const nav = managerMode ? MANAGER_NAV : STUDENT_NAV;
+  const homeRoute: AppRoute = managerMode ? 'manager-home' : 'user-home';
+
+  // Close the phone drawer once a navigation lands.
+  useEffect(() => {
+    setDrawerOpen(false);
+  }, [route, routeState]);
+
+  async function handleLogout() {
+    await logout();
+    navigate('login');
+  }
+
+  function handleViewAsUser() {
+    sessionStorage.setItem(IMPERSONATING_KEY, 'true');
+    navigate('user-home');
+  }
+
+  return (
+    <div className="app-shell">
+      <aside className={drawerOpen ? 'sidebar sidebar--open' : 'sidebar'}>
+        <button className="sidebar-brand" onClick={() => navigate(homeRoute, undefined)}>
+          MIRA
+        </button>
+        <nav className="sidebar-nav" aria-label="Main navigation">
+          {nav.map((group) => (
+            <div className="sidebar-group" key={group.label ?? 'top'}>
+              {group.label && <div className="sidebar-group__label">{group.label}</div>}
+              {group.links.map((link) => {
+                const active = link.isActive
+                  ? link.isActive(route, routeState)
+                  : link.route === route;
+                return (
+                  <button
+                    key={link.label}
+                    className={active ? 'sidebar-link active' : 'sidebar-link'}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => navigate(link.route, link.state)}
+                  >
+                    {link.label}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+        <div className="sidebar-footer">
+          {managerMode && <IssueNotificationBell />}
+          {managerMode && (
+            <button className="btn-secondary" onClick={handleViewAsUser}>
+              View as User
+            </button>
+          )}
+          <button className="btn-secondary" onClick={() => void handleLogout()}>
+            Log out
+          </button>
+        </div>
+      </aside>
+      {drawerOpen && <div className="sidebar-backdrop" onClick={() => setDrawerOpen(false)} />}
+      <div className="app-shell__content">
+        <div className="app-shell__mobile-bar">
+          <button
+            className="btn-secondary"
+            aria-label="Open navigation"
+            onClick={() => setDrawerOpen(true)}
+          >
+            ☰
+          </button>
+          <span className="app-shell__mobile-brand">MIRA</span>
+        </div>
+        {impersonating && <ManagerBanner />}
+        {children}
+      </div>
+    </div>
+  );
+}

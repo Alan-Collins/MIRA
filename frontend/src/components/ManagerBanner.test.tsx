@@ -36,4 +36,13 @@ describe('ManagerBanner', () => {
     await user.click(screen.getByRole('button', { name: /return to manager view/i }));
     expect(mockNavigate).toHaveBeenCalledWith('manager-home');
   });
+
+  it('return button clears the impersonation flag', async () => {
+    const user = userEvent.setup();
+    mockGetUserRole.mockReturnValue('manager');
+    sessionStorage.setItem('mira:impersonating', 'true');
+    await renderBanner();
+    await user.click(screen.getByRole('button', { name: /return to manager view/i }));
+    expect(sessionStorage.getItem('mira:impersonating')).toBeNull();
+  });
 });
