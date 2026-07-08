@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { getToken, getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { HelpIcon } from '../components/HelpIcon';
+import { CodeField } from '../components/code/CodeField';
+import type { Language } from '../lib/protocol';
 import { ExerciseDataFilesSection } from '../components/ExerciseDataFilesSection';
 import { ObjectivePicker, type PickableObjective } from '../components/ObjectivePicker';
 import { verbFitWarnings } from '../lib/verbFit';
@@ -1439,10 +1441,12 @@ export function ExerciseConfigView() {
                           </div>
                           <label>
                             Code
-                            <textarea
+                            <CodeField
+                              language={item.language as Language}
                               value={item.code}
+                              ariaLabel={`Snippet ${i + 1} code`}
                               placeholder="A short, deterministic, self-contained snippet"
-                              onChange={(e) => setPredictionItems((items) => items.map((it, j) => j === i ? { ...it, code: e.target.value } : it))}
+                              onChange={(code) => setPredictionItems((items) => items.map((it, j) => j === i ? { ...it, code } : it))}
                             />
                           </label>
                           <label>
@@ -1520,7 +1524,13 @@ export function ExerciseConfigView() {
                   <span className="label-header">{activeTab === 'broken_code' ? 'Broken code (required)' : 'Starter code'} <HelpIcon text={activeTab === 'broken_code'
                     ? 'The program containing the planted bug. Students must diagnose it (intent, fault, fix) before they can edit and run it.'
                     : 'Optional initial code shown in the editor. Include only if it is necessary for exercise completion or valuable for teaching.'} /></span>
-                  <textarea value={pairForm.starter_code} onChange={(e) => setPairForm((f) => ({ ...f, starter_code: e.target.value }))} placeholder={activeTab === 'broken_code' ? 'The buggy program students will diagnose' : 'Initial code shown to students'} />
+                  <CodeField
+                    language={pairForm.starter_code_language as Language}
+                    value={pairForm.starter_code}
+                    ariaLabel={activeTab === 'broken_code' ? 'Broken code' : 'Starter code'}
+                    onChange={(code) => setPairForm((f) => ({ ...f, starter_code: code }))}
+                    placeholder={activeTab === 'broken_code' ? 'The buggy program students will diagnose' : 'Initial code shown to students'}
+                  />
                 </label>
                 <label>
                   Language
@@ -1531,7 +1541,13 @@ export function ExerciseConfigView() {
                 </label>
                 <label>
                   <span className="label-header">Sandbox setup script <HelpIcon text="Optional. Runs with sh inside the sandbox before the student's code on every execution (and before hidden tests) — use it to create files/directories or seed input data the exercise expects. Never shown to students; its output is hidden on success. If it fails, the student sees a generic 'setup failed' message and their code does not run." /></span>
-                  <textarea value={pairForm.before_script} onChange={(e) => setPairForm((f) => ({ ...f, before_script: e.target.value }))} placeholder="e.g. mkdir -p data && echo seed > data/in.txt" />
+                  <CodeField
+                    language="bash"
+                    value={pairForm.before_script}
+                    ariaLabel="Sandbox setup script"
+                    onChange={(script) => setPairForm((f) => ({ ...f, before_script: script }))}
+                    placeholder="e.g. mkdir -p data && echo seed > data/in.txt"
+                  />
                 </label>
                 {editingId !== null && <ExerciseDataFilesSection exerciseId={editingId} />}
                 <div className="resource-overrides">
@@ -1577,7 +1593,13 @@ export function ExerciseConfigView() {
                 )}
                 <label>
                   <span className="label-header">Hidden tests <HelpIcon text="Private functional checks for pair coding. Concatenated with the student's current code into a single script and run in the same language as the starter code (no separate test file). Reference student-defined names directly (e.g. `assert solve(5) == 25`). Plain `assert` statements are the simplest form; unittest works only if you call unittest.main() yourself. Students never see these." /></span>
-                  <textarea value={metaForm.hidden_tests} onChange={(e) => setMetaForm((f) => ({ ...f, hidden_tests: e.target.value }))} placeholder="Private tests, not starter code" />
+                  <CodeField
+                    language={pairForm.starter_code_language as Language}
+                    value={metaForm.hidden_tests}
+                    ariaLabel="Hidden tests"
+                    onChange={(tests) => setMetaForm((f) => ({ ...f, hidden_tests: tests }))}
+                    placeholder="Private tests, not starter code"
+                  />
                 </label>
                 {activeTab === 'pair_coding' && pairForm.mode === 'navigator' && metaForm.hidden_tests.trim() && (
                   <p className="alert alert--warning" role="alert">
@@ -1592,10 +1614,11 @@ export function ExerciseConfigView() {
                       Try hidden tests against a candidate solution
                       <HelpIcon text="Manager-only. Runs the hidden tests currently in the field above against the solution you paste below, exactly as a session would, using the selected language. Stdout/stderr are returned raw so you can iterate on tests — no need to save first." />
                     </span>
-                    <textarea
-                      aria-label="Candidate solution"
+                    <CodeField
+                      language={pairForm.starter_code_language as Language}
                       value={hiddenTestsCandidate}
-                      onChange={(e) => setHiddenTestsCandidate(e.target.value)}
+                      ariaLabel="Candidate solution"
+                      onChange={setHiddenTestsCandidate}
                       placeholder="Paste a candidate solution to run against the hidden tests"
                     />
                     <button

@@ -1,0 +1,58 @@
+import CodeMirror from '@uiw/react-codemirror';
+import { EditorState } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { langExtension, miraTheme } from './codeSetup';
+import type { Language } from '../../lib/protocol';
+
+// Reject transactions that would exceed 32000 chars (mirrors EditableCodePanel).
+const maxLengthExtension = EditorState.changeFilter.of((tr) => tr.newDoc.length <= 32000);
+
+export interface CodeFieldProps {
+  language: Language;
+  value: string;
+  onChange: (value: string) => void;
+  // Accessible name for the editor's contenteditable, so form labels, screen
+  // readers, and tests can locate this specific field.
+  ariaLabel: string;
+  placeholder?: string;
+  minHeight?: string;
+}
+
+// A lean, form-oriented CodeMirror editor: syntax highlighting, auto-indentation,
+// and line numbers, with none of EditableCodePanel's live-session chrome (nav
+// bar, "Code" header, read-only notice). Use it as a drop-in replacement for a
+// <textarea> that takes code input.
+export function CodeField({
+  language,
+  value,
+  onChange,
+  ariaLabel,
+  placeholder,
+  minHeight = '6rem',
+}: CodeFieldProps) {
+  return (
+    <div className="code-field">
+      <CodeMirror
+        value={value}
+        onChange={onChange}
+        placeholder={placeholder}
+        theme={miraTheme}
+        minHeight={minHeight}
+        extensions={[
+          langExtension(language),
+          maxLengthExtension,
+          EditorView.lineWrapping,
+          EditorView.contentAttributes.of({ 'aria-label': ariaLabel }),
+        ]}
+        basicSetup={{
+          tabSize: 4,
+          indentOnInput: true,
+          lineNumbers: true,
+          // A form field doesn't want the editor grabbing global search/fold keys.
+          highlightActiveLine: false,
+          highlightActiveLineGutter: false,
+        }}
+      />
+    </div>
+  );
+}

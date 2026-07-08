@@ -1,6 +1,39 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { EditorView } from '@codemirror/view';
+
+// Code-input fields render CodeMirror editors, which need ResizeObserver (absent
+// in jsdom) and schedule layout via requestAnimationFrame; stub both.
+beforeAll(() => {
+  global.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+});
+
+// Set the entire contents of a CodeField (CodeMirror editor) located by its
+// accessible name. user.type/fireEvent don't drive contenteditable editors, so
+// dispatch a document-replacing transaction directly, like the panel's own tests.
+function codeFieldView(label: RegExp | string) {
+  const content = screen.getByLabelText(label);
+  return EditorView.findFromDOM(content.closest('.cm-editor') as HTMLElement)!;
+}
+
+function setCodeField(label: RegExp | string, value: string) {
+  const view = codeFieldView(label);
+  act(() => {
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
+  });
+}
+
+// Read the current document text of a CodeField located by its accessible name.
+function readCodeField(label: RegExp | string): string {
+  return codeFieldView(label).state.doc.toString();
+}
 
 const mockNavigate = vi.fn();
 vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
@@ -453,7 +486,7 @@ describe('ExerciseConfigView — create form', () => {
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
 
     // Driver (default) + hidden tests: no warning.
-    await user.type(screen.getByLabelText(/hidden tests/i), 'assert solve() == 42');
+    setCodeField(/hidden tests/i, 'assert solve() == 42');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
     // Switch to navigator: the warning appears.
@@ -464,7 +497,7 @@ describe('ExerciseConfigView — create form', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/navigator mode/i);
 
     // Clearing the hidden tests removes the warning (non-blocking, purely advisory).
-    await user.clear(screen.getByLabelText(/hidden tests/i));
+    setCodeField(/hidden tests/i, '');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -486,8 +519,8 @@ describe('ExerciseConfigView — create form', () => {
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.type(screen.getByLabelText(/title/i), 'Pair');
-    await user.type(screen.getByLabelText(/^starter code/i), 'def solve():\n    pass');
-    await user.type(screen.getByLabelText(/hidden tests/i), 'assert solve() == 42');
+    setCodeField(/^starter code/i, 'def solve():\n    pass');
+    setCodeField(/hidden tests/i, 'assert solve() == 42');
     await user.click(screen.getByRole('button', { name: /save/i }));
 
     await waitFor(() => {
@@ -522,7 +555,7 @@ describe('ExerciseConfigView — create form', () => {
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.type(screen.getByLabelText(/title/i), 'Setup');
-    await user.type(screen.getByLabelText(/sandbox setup script/i), 'mkdir data');
+    setCodeField(/sandbox setup script/i, 'mkdir data');
     await user.click(screen.getByRole('button', { name: /save/i }));
 
     await waitFor(() => {
@@ -932,12 +965,10 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
 
     // No panel until hidden tests are present.
     expect(screen.queryByRole('button', { name: /^run hidden tests$/i })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/hidden tests/i), { target: { value: 'assert solve() == 42' } });
+    setCodeField(/hidden tests/i, 'assert solve() == 42');
     expect(screen.getByRole('button', { name: /^run hidden tests$/i })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/candidate solution/i), {
-      target: { value: 'def solve():\n    return 42\n' },
-    });
+    setCodeField(/candidate solution/i, 'def solve():\n    return 42\n');
     await user.click(screen.getByRole('button', { name: /^run hidden tests$/i }));
 
     await waitFor(() => {
@@ -969,8 +1000,7 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
     await waitFor(() => screen.getByText('Tuple Drill'));
     await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
     expect(screen.getByRole('button', { name: /^run hidden tests$/i })).toBeInTheDocument();
-    expect((screen.getByLabelText(/candidate solution/i) as HTMLTextAreaElement).value)
-      .toBe('def solve():\n    pass\n');
+    expect(readCodeField(/candidate solution/i)).toBe('def solve():\n    pass\n');
   });
 
   it('posts the candidate solution to the debug endpoint and renders the result', async () => {
@@ -996,8 +1026,7 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
     await user.click(screen.getByRole('button', { name: /pair coding/i }));
     await waitFor(() => screen.getByText('Tuple Drill'));
     await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
-    const candidate = screen.getByLabelText(/candidate solution/i);
-    fireEvent.change(candidate, { target: { value: 'def solve():\n    return 42\n' } });
+    setCodeField(/candidate solution/i, 'def solve():\n    return 42\n');
     await user.click(screen.getByRole('button', { name: /^run hidden tests$/i }));
 
     await waitFor(() => {
@@ -1032,8 +1061,7 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
     await user.click(screen.getByRole('button', { name: /pair coding/i }));
     await waitFor(() => screen.getByText('Tuple Drill'));
     await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
-    const candidate = screen.getByLabelText(/candidate solution/i);
-    fireEvent.change(candidate, { target: { value: 'whatever' } });
+    setCodeField(/candidate solution/i, 'whatever');
     await user.click(screen.getByRole('button', { name: /^run hidden tests$/i }));
     await waitFor(() => {
       expect(screen.getByText(/Exercise has no hidden tests configured/i)).toBeInTheDocument();

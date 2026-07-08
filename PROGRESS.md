@@ -1,5 +1,27 @@
 # Progress
 
+## ✅ Code-input fields in the exercise form use a real code editor (2026-07-08)
+
+Every code-taking field in `ExerciseConfigView` is now a CodeMirror editor instead of a plain
+`<textarea>`, giving syntax highlighting, auto-indentation, and line numbers. Fields switched:
+starter/broken code, sandbox setup script (`before_script`), hidden tests, the hidden-tests
+debug candidate solution, and each Predict & Run snippet's code. Prose fields (description,
+manager prompt, broken-code answer key, task framing, completion criteria) stay as textareas.
+
+- **New `components/code/CodeField.tsx`** — a lean CodeMirror form input (highlighting,
+  auto-indent, line numbers, 32k-char cap, line wrapping, `aria-label` for accessible naming),
+  without `EditableCodePanel`'s live-session chrome (nav bar, "Code" header, read-only notice).
+- **Extracted `components/code/codeSetup.ts`** (`miraTheme` + `langExtension`) so the live
+  editor and the form field render identically; `EditableCodePanel` now imports it.
+- **Language wiring**: code/hidden-tests/candidate follow `starter_code_language`; the sandbox
+  setup script is always `bash`; each snippet follows its own `language`.
+- **CSS**: `.code-field` styled to sit in the form like a textarea (border, focus ring,
+  scrolls past ~24rem).
+- **Tests**: new `CodeField.test.tsx`; `ExerciseConfigView` tests drive the editors via a
+  `setCodeField`/`readCodeField` CodeMirror-dispatch helper (with ResizeObserver/RAF stubs)
+  instead of `user.type`/`fireEvent.change`, which don't drive contenteditable. Frontend
+  **1108 passed**; typecheck, lint, and build clean.
+
 ## ✅ Course Sections: group modules within a run (2026-07-08)
 
 Added a **Section** layer between `course_run` and `course_module` — a named, ordered group

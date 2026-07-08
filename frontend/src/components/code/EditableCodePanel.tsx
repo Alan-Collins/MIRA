@@ -1,17 +1,8 @@
 import CodeMirror from '@uiw/react-codemirror';
-import { python } from '@codemirror/lang-python';
-import { StreamLanguage } from '@codemirror/language';
-import { shell } from '@codemirror/legacy-modes/mode/shell';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { createTheme } from '@uiw/codemirror-themes';
+import { langExtension, miraTheme } from './codeSetup';
 import type { Language } from '../../lib/protocol';
-
-function langExtension(language: Language) {
-  if (language === 'python') return python();
-  if (language === 'bash') return StreamLanguage.define(shell);
-  return [];
-}
 
 // Reject transactions that would exceed 32000 chars
 const maxLengthExtension = EditorState.changeFilter.of((tr) =>
@@ -20,23 +11,6 @@ const maxLengthExtension = EditorState.changeFilter.of((tr) =>
 
 // Accessible label so tests and screen readers can locate the editor
 const ariaExtension = EditorView.contentAttributes.of({ 'aria-label': 'code editor' });
-
-// Match MIRA's dark design tokens. Hex values mirror tokens.css so the theme
-// also works in environments where CSS variables are not resolved (e.g. jsdom).
-const miraTheme = createTheme({
-  theme: 'dark',
-  settings: {
-    background: '#161b22',       // --surface
-    foreground: '#e6edf3',       // --text
-    caret: '#388bfd',            // --accent
-    selection: '#388bfd33',      // --accent-glow
-    gutterBackground: '#161b22', // --surface
-    gutterForeground: '#8b949e', // --text-muted
-    gutterBorder: '#30363d',     // --border
-    lineHighlight: 'transparent',
-  },
-  styles: [],
-});
 
 export interface EditableCodePanelProps {
   language: Language;

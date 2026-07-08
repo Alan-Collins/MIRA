@@ -159,6 +159,32 @@
   color: var(--text-muted);
 }
 
+/* CodeField: a CodeMirror editor styled to sit in the form like a textarea,
+   with syntax highlighting and auto-indentation. */
+.code-field {
+  margin-top: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.code-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.code-field .cm-editor {
+  font-family: var(--font-code);
+  font-size: 13px;
+  line-height: 1.6;
+  max-height: 24rem;
+}
+
+.code-field .cm-scroller {
+  overflow: auto;
+}
+
 .form-actions {
   display: flex;
   gap: 8px;
