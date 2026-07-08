@@ -11,6 +11,7 @@ from ..auth.middleware import require_auth
 from ..auth.models import User
 from ..storage.optout_repository import student_optout_enabled
 from .objectives_view import get_student_objectives_view
+from .student_stats import get_exercise_progress, summarize_objective_mastery
 
 router = APIRouter(prefix="/me")
 
@@ -55,6 +56,46 @@ async def my_objectives(
         optout_repo=app_state.optout_repo,
         config_repo=app_state.config_repo,
     )
+
+
+@router.get("/stats")
+async def my_stats(
+    request: Request,
+    course_run_slug: str | None = None,
+    current_user: User = Depends(require_auth),
+) -> dict:
+    """Dashboard summary: completed-vs-available exercises and mastered-vs-total
+    objectives. Numbers are computed from the same sources as the exercise list and
+    the "My Skills" view so they match those pages."""
+    app_state = request.app.state
+    user_id = str(current_user.id)
+    now = datetime.now(timezone.utc)
+
+    exercises = await get_exercise_progress(
+        exercise_repo=app_state.exercise_repo,
+        state_repo=app_state.user_exercise_state_repo,
+        user_id=user_id,
+        at=now,
+    )
+
+    slug = course_run_slug or await _resolve_course_run_slug(app_state, user_id)
+    if slug is None:
+        objectives = {"mastered": 0, "total": 0}
+    else:
+        view = await get_student_objectives_view(
+            course_repo=app_state.course_repo,
+            exercise_repo=app_state.exercise_repo,
+            evidence_repo=app_state.evidence_repo,
+            profile_repo=app_state.profile_repo,
+            user_id=user_id,
+            course_run_slug=slug,
+            at=now,
+            optout_repo=app_state.optout_repo,
+            config_repo=app_state.config_repo,
+        )
+        objectives = summarize_objective_mastery(view)
+
+    return {"exercises": exercises, "objectives": objectives}
 
 
 async def _require_optout_enabled(app_state) -> None:

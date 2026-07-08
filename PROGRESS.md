@@ -1,6 +1,6 @@
 # Progress
 
-## 🔄 Section-first navigation + dashboard home (Phase 1 of 3, 2026-07-08)
+## 🔄 Section-first navigation + dashboard home (Phases 1–2 of 3 done, 2026-07-08)
 
 Reworking navigation so **home stops mirroring the sidebar** and the card affordances lost in
 the sidebar refactor (descriptions + exercise-availability greying) return. Sidebar is now
@@ -21,8 +21,17 @@ link direct; home becomes a dashboard.
   `SectionLandingView` (cards/descriptions/availability/nav). Rewrote `AppShell`, home-view, and
   `App` integration tests for section-first behavior. Frontend **1137 passed**, typecheck + prod
   build clean.
-- **📋 Next.** Phase 2: student dashboard panels + `GET /me/stats`. Phase 3: manager dashboard
-  panels + `/manager/stats` additions.
+- **✅ Phase 2 — student dashboard + `GET /me/stats`.** New backend route aggregates
+  completed-vs-available exercises (reusing a shared `exercise/state_aggregation.py` extracted
+  from `exercise/routes.py`, so "finished" means the same on the dashboard and the exercise
+  list) and mastered-vs-total objectives (from the same `get_student_objectives_view` the "My
+  Skills" page uses, opted-out excluded). `UserHomeView` now renders progress + skills meter
+  panels (each links to Practice / My Skills) and a quick-actions row, from `styles/dashboard.css`.
+  Backend tests: `test_my_stats_route.py` (route + pure `summarize_objective_mastery`); the
+  sync helper recreates the event loop defensively (an earlier suite file calls `asyncio.run`,
+  which nulls it — see [[feedback_asyncio_run_route_tests]]). Frontend home-view tests updated.
+- **📋 Next.** Phase 3: manager dashboard panels + `/manager/stats` additions (active today
+  distinct count, distinct online users).
 
 ## ✅ Persistent sidebar app-shell navigation (2026-07-08)
 

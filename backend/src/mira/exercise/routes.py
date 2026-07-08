@@ -19,6 +19,8 @@ from ..course.visibility import is_window_visible
 from ..learning.debrief_service import ExerciseDebrief, build_exercise_debrief
 from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise
+from .state_aggregation import aggregate_state as _aggregate_state
+from .state_aggregation import topic_uids_from_exercise as _topic_uids_from_exercise
 from ..storage.user_exercise_state_repository import (
     UserExerciseState,
     UserExerciseStateRepository,
@@ -684,44 +686,6 @@ async def _clear_review_flag(request: Request, exercise_id: int, user_id: str) -
     await _user_state_repo(request).clear_review_flag(
         user_id, exercise_id, event_id=latest
     )
-
-
-def _topic_uids_from_exercise(exercise: Exercise) -> list[str]:
-    if exercise.kind != "ta_office_hours":
-        return []
-    try:
-        topics = json.loads(exercise.ta_topics_json or "[]")
-    except json.JSONDecodeError:
-        return []
-    if not isinstance(topics, list):
-        return []
-    uids: list[str] = []
-    for topic in topics:
-        if isinstance(topic, dict):
-            uid = topic.get("uid")
-            if isinstance(uid, str) and uid:
-                uids.append(uid)
-    return uids
-
-
-def _aggregate_state(
-    exercise: Exercise, state_rows: list[UserExerciseState]
-) -> str:
-    parent = next((r for r in state_rows if r.topic_uid == ""), None)
-    if parent is not None and parent.manual_status:
-        return parent.manual_status
-    if exercise.kind == "ta_office_hours":
-        topic_uids = _topic_uids_from_exercise(exercise)
-        if not topic_uids:
-            return "not_started"
-        state_by_uid = {r.topic_uid: r.status for r in state_rows if r.topic_uid}
-        statuses = [state_by_uid.get(uid, "not_started") for uid in topic_uids]
-        if all(s == "not_started" for s in statuses):
-            return "not_started"
-        if all(s == "finished" for s in statuses):
-            return "finished"
-        return "in_progress"
-    return parent.status if parent is not None else "not_started"
 
 
 class TopicStateResponse(BaseModel):
