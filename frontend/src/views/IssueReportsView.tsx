@@ -87,9 +87,6 @@ export function IssueReportsView() {
   return (
     <div className="issue-reports-view">
       <header className="exercise-list-view__header">
-        <button className="btn-secondary btn-sm" onClick={() => navigate('manager-home')}>
-          Back
-        </button>
         <h2>Issue Reports</h2>
       </header>
 

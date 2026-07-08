@@ -174,10 +174,6 @@ export function CoursePackagesView() {
     <div className="course-config-view">
       <header>
         <h1>Course Import / Export</h1>
-        <div>
-          <button className="btn-secondary" onClick={() => navigate('course-config')}>Course Configuration</button>
-          <button className="btn-secondary" onClick={() => navigate('manager-home')}>Back</button>
-        </div>
       </header>
       <main>
         {error && <p className="error-message">{error}</p>}

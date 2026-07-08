@@ -2450,7 +2450,6 @@ export function CourseConfigView() {
         <h1>Course Configuration</h1>
         <div>
           <button className="btn-secondary" onClick={() => navigate('course-packages')}>Import / Export</button>
-          <button className="btn-secondary" onClick={() => navigate('manager-home')}>Back</button>
         </div>
       </header>
       <main>

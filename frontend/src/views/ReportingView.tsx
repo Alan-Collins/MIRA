@@ -389,9 +389,6 @@ export function ReportingView() {
             value={selectedModuleId ?? 'all'}
             onChange={setSelectedModuleId}
           />
-          <button className="btn-secondary" onClick={() => navigate('manager-home')}>
-            Back
-          </button>
         </div>
       </header>
 

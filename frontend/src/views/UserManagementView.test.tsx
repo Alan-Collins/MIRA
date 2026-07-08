@@ -325,12 +325,11 @@ describe('UserManagementView — navigation', () => {
     mockNavigate.mockReset();
   });
 
-  it('navigates back to manager-home when Back button is clicked', async () => {
+  it('does not render a Back button (the app shell owns navigation)', async () => {
     mockFetch.mockReturnValueOnce(makeResponse(USERS));
     await renderView();
     await waitFor(() => screen.getByText('alice'));
 
-    await userEvent.click(screen.getByRole('button', { name: /back/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('manager-home');
+    expect(screen.queryByRole('button', { name: /back/i })).not.toBeInTheDocument();
   });
 });

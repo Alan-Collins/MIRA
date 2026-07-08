@@ -149,9 +149,6 @@ export function UserManagementView() {
     <div className="user-mgmt-view">
       <header>
         <h1>User Management</h1>
-        <button className="btn-secondary" onClick={() => navigate('manager-home')}>
-          ← Back to Manager Home
-        </button>
       </header>
 
       <main>

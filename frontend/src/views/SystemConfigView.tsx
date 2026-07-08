@@ -150,9 +150,6 @@ export function SystemConfigView() {
     <div className="system-config-view">
       <header>
         <h1>System Configuration</h1>
-        <button className="btn-secondary" onClick={() => navigate('manager-home')}>
-          Back
-        </button>
       </header>
 
       <main>

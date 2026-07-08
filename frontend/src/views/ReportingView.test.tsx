@@ -261,9 +261,8 @@ describe('ReportingView — sidebar sections', () => {
     expect(within(modal).getByText('conv-a')).toBeInTheDocument();
   });
 
-  it('navigates back home', async () => {
+  it('does not render a Back button (the app shell owns navigation)', async () => {
     await renderView();
-    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(mockNavigate).toHaveBeenCalledWith('manager-home');
+    expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument();
   });
 });

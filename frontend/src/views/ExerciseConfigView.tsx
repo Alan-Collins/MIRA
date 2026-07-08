@@ -1156,9 +1156,6 @@ export function ExerciseConfigView() {
     <div className="exercise-config-view">
       <header>
         <h1>Exercise Configuration</h1>
-        <div>
-          <button className="btn-secondary" onClick={() => navigate('manager-home')}>Back</button>
-        </div>
       </header>
       <main>
         {error && <p className="error-message">{error}</p>}
