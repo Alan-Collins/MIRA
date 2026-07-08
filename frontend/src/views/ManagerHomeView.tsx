@@ -1,40 +1,11 @@
-import { IssueNotificationBell } from '../components/manager/IssueNotificationBell';
-import { logout } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 
 export function ManagerHomeView() {
-  async function handleLogout() {
-    await logout();
-    navigate('login');
-  }
-
-  function handleViewAsUser() {
-    sessionStorage.setItem('mira:impersonating', 'true');
-    navigate('user-home');
-  }
-
   return (
     <div className="manager-home-view">
-      <header>
-        <h1>MIRA — Mentored Interactive Roleplay Assistant (Manager)</h1>
-        <div>
-          <IssueNotificationBell />
-          <button className="btn-secondary" onClick={handleViewAsUser}>View as User</button>
-          <button className="btn-secondary" onClick={handleLogout}>Log out</button>
-        </div>
-      </header>
       <main>
         <h2>Manager tools</h2>
         <div className="card-grid">
-          <div
-            className="card card--active"
-            role="button"
-            onClick={() => navigate('user-management')}
-          >
-            <h3>User Management</h3>
-            <p>Create, view, and delete student and manager accounts.</p>
-          </div>
-
           <div
             className="card card--active"
             role="button"
@@ -60,6 +31,15 @@ export function ManagerHomeView() {
           >
             <h3>Course Import / Export</h3>
             <p>Export a course as a portable package, or import a package to clone a course run.</p>
+          </div>
+
+          <div
+            className="card card--active"
+            role="button"
+            onClick={() => navigate('user-management')}
+          >
+            <h3>User Management</h3>
+            <p>Create, view, and delete student and manager accounts.</p>
           </div>
 
           <div

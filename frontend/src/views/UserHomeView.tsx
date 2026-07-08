@@ -1,13 +1,9 @@
 import { useEffect, useState } from 'react';
-import { authedFetch, logout } from '../lib/auth';
+import { authedFetch } from '../lib/auth';
 import { navigate } from '../lib/navigate';
-import { ManagerBanner } from '../components/ManagerBanner';
 import { StudentBanner } from '../components/StudentBanner';
 
-const IMPERSONATING_KEY = 'mira:impersonating';
-
 export function UserHomeView() {
-  const [impersonating] = useState(() => sessionStorage.getItem(IMPERSONATING_KEY) === 'true');
   // Default to 1 during loading so cards don't flash grey before data loads
   const [counts, setCounts] = useState<Record<string, number>>({ ta_office_hours: 1, pair_coding: 1, broken_code: 1, predict_run: 1 });
 
@@ -20,16 +16,6 @@ export function UserHomeView() {
       });
   }, []);
 
-  function handleReturnToManager() {
-    sessionStorage.removeItem(IMPERSONATING_KEY);
-    navigate('manager-home');
-  }
-
-  async function handleLogout() {
-    await logout();
-    navigate('login');
-  }
-
   function cardClass(kind: string): string {
     const total = counts[kind] ?? 0;
     return total === 0 ? 'card card--disabled' : 'card card--active';
@@ -37,20 +23,7 @@ export function UserHomeView() {
 
   return (
     <div className="user-home-view">
-      <ManagerBanner />
       <StudentBanner />
-      {impersonating && (
-        <div className="impersonation-banner">
-          <span>Impersonation mode — you are viewing as a student user.</span>
-          <button className="btn-secondary btn-sm" onClick={handleReturnToManager}>
-            Return to manager view
-          </button>
-        </div>
-      )}
-      <header>
-        <h1>MIRA - Mentored Interactive Roleplay Assistant</h1>
-        <button className="btn-secondary" onClick={handleLogout}>Log out</button>
-      </header>
       <main>
         <h2>Choose a learning tool</h2>
         <div className="card-grid">

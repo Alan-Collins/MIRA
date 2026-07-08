@@ -107,16 +107,3 @@
   gap: 12px;
   margin-top: 16px;
 }
-
-.impersonation-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 24px;
-  background: #2d2215;
-  border-bottom: 1px solid #d2992244;
-  color: #d29922;
-  font-size: 13px;
-  font-family: var(--font-ui);
-}

@@ -167,39 +167,24 @@ describe('UserHomeView — exercise counts and card state', () => {
   });
 });
 
-describe('UserHomeView — impersonation banner', () => {
+describe('UserHomeView — shell dashboard (no header chrome)', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
     sessionStorage.clear();
   });
 
-  it('does not show impersonation banner when flag is not set', async () => {
+  it('does not render its own logout button (the app shell owns it)', async () => {
+    mockFetch.mockReturnValue(new Promise(() => {}));
+    await renderView();
+    expect(screen.queryByRole('button', { name: /log out/i })).not.toBeInTheDocument();
+  });
+
+  it('does not render an impersonation banner even when the flag is set (the app shell owns it)', async () => {
+    sessionStorage.setItem('mira:impersonating', 'true');
     mockFetch.mockReturnValue(new Promise(() => {}));
     await renderView();
     expect(screen.queryByText(/impersonation mode/i)).not.toBeInTheDocument();
-  });
-
-  it('shows impersonation banner when sessionStorage flag is set', async () => {
-    sessionStorage.setItem('mira:impersonating', 'true');
-    mockFetch.mockReturnValue(new Promise(() => {}));
-    await renderView();
-    expect(screen.getByText(/impersonation mode/i)).toBeInTheDocument();
-  });
-
-  it('shows "Return to manager view" button when impersonating', async () => {
-    sessionStorage.setItem('mira:impersonating', 'true');
-    mockFetch.mockReturnValue(new Promise(() => {}));
-    await renderView();
-    expect(screen.getByRole('button', { name: /return to manager/i })).toBeInTheDocument();
-  });
-
-  it('navigates to manager-home and clears flag when Return button is clicked', async () => {
-    sessionStorage.setItem('mira:impersonating', 'true');
-    mockFetch.mockReturnValue(new Promise(() => {}));
-    await renderView();
-    await userEvent.click(screen.getByRole('button', { name: /return to manager/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('manager-home');
-    expect(sessionStorage.getItem('mira:impersonating')).toBeNull();
+    expect(screen.queryByText(/viewing as student/i)).not.toBeInTheDocument();
   });
 });

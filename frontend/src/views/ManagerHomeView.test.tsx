@@ -57,36 +57,10 @@ describe('ManagerHomeView — Settings card', () => {
     expect(mockNavigate).toHaveBeenCalledWith('issue-reports');
   });
 
-  it('shows unread issue notifications and can dismiss one as read', async () => {
-    mockFetch.mockReset();
-    mockFetch.mockReturnValueOnce(makeResponse({ unread_count: 1 }));
-    mockFetch.mockReturnValueOnce(makeResponse([
-      {
-        id: 5,
-        title: 'Runtime error',
-        username: 'alice',
-        exercise_title: 'Pair Drill',
-        read_at: null,
-        conv_id: 'pair-5',
-        created_at: '2026-05-16T12:00:00Z',
-      },
-    ]));
-    mockFetch.mockReturnValueOnce(makeResponse({ id: 5, read_at: 'now' }));
-
+  it('does not render header chrome (bell, View as User, logout live in the app shell)', async () => {
     await renderView();
-    expect(await screen.findByRole('button', { name: /notifications.*1/i })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /notifications.*1/i }));
-    expect(await screen.findByText('Runtime error')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /dismiss runtime error/i }));
-
-    await waitFor(() => {
-      expect(mockFetch).toHaveBeenCalledWith(
-        '/manager/issue-reports/5',
-        expect.objectContaining({
-          method: 'PATCH',
-          body: JSON.stringify({ read: true }),
-        }),
-      );
-    });
+    expect(screen.queryByRole('button', { name: /notifications/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /view as user/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /log out/i })).not.toBeInTheDocument();
   });
 });
