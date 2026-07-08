@@ -68,6 +68,28 @@
   transition: width 0.3s ease;
 }
 
+/* A panel showing several small stats side by side (e.g. today's engagement). */
+.stat-row {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stat__value {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.1;
+}
+.stat__label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 /* Quick actions row */
 .panel__actions {
   display: flex;

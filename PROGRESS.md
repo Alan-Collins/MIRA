@@ -1,6 +1,6 @@
 # Progress
 
-## 🔄 Section-first navigation + dashboard home (Phases 1–2 of 3 done, 2026-07-08)
+## ✅ Section-first navigation + dashboard home (2026-07-08)
 
 Reworking navigation so **home stops mirroring the sidebar** and the card affordances lost in
 the sidebar refactor (descriptions + exercise-availability greying) return. Sidebar is now
@@ -30,8 +30,20 @@ link direct; home becomes a dashboard.
   Backend tests: `test_my_stats_route.py` (route + pure `summarize_objective_mastery`); the
   sync helper recreates the event loop defensively (an earlier suite file calls `asyncio.run`,
   which nulls it — see [[feedback_asyncio_run_route_tests]]). Frontend home-view tests updated.
-- **📋 Next.** Phase 3: manager dashboard panels + `/manager/stats` additions (active today
-  distinct count, distinct online users).
+- **✅ Phase 3 — manager dashboard + `/manager/stats/today`.** New endpoint returns current-UTC-day
+  counts: distinct active students, visible messages, and exercises finished (DISTINCT
+  user:exercise). `ManagerHomeView` now renders four panels — **In session now** (from
+  `/manager/stats/live`, links to Reporting), **Today** (the new endpoint), **Class totals**
+  (students / sessions / messages derived from `/manager/stats/summary`, links to Reporting), and
+  **Quick actions** (Content / People & Progress / Reporting). Backend test
+  `test_manager_stats_today.py`; frontend `ManagerHomeView.test.tsx` rewritten for the panels.
+- **Deferred (needs design input, not built):** the **course-context** panel (active module +
+  exercise/objective counts) and the class **mastery snapshot** were left out of the manager
+  dashboard — both hinge on an "active module" selection with real UX latitude (which module is
+  current, per-run vs per-module scope), and a true **distinct online-users** count would need
+  `user_id` plumbed into `ConnectionManager` (conv_ids don't encode users). "In session now"
+  approximates online via `/live` active conversations. These are good follow-ups once the
+  module-selection UX is decided.
 
 ## ✅ Persistent sidebar app-shell navigation (2026-07-08)
 

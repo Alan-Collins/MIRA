@@ -101,6 +101,12 @@ class LiveResponse(BaseModel):
     by_kind: dict[str, int]
 
 
+class TodayResponse(BaseModel):
+    active_users: int
+    messages: int
+    exercises_completed: int
+
+
 class SessionDetail(BaseModel):
     conv_id: str
     kind: str
@@ -480,6 +486,49 @@ async def get_live(
         active_conversations=len(cm.active_conv_ids()),
         active_sockets=cm.total_sockets(),
         by_kind=by_kind,
+    )
+
+
+@router.get("/today", response_model=TodayResponse)
+async def get_today(
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> TodayResponse:
+    """Engagement counts for the current UTC day: distinct active students,
+    visible messages, and exercises finished today. Timestamps are stored in UTC,
+    and SQLite's date('now') is UTC, so the day boundary is UTC."""
+    conn = request.app.state.repo._conn
+
+    async with conn.execute(
+        """
+        SELECT COUNT(DISTINCT s.user_id)
+        FROM messages m
+        JOIN sessions s ON m.conv_id = s.conv_id
+        WHERE s.user_id IS NOT NULL AND date(m.ts) = date('now')
+        """
+    ) as cur:
+        active_users = (await cur.fetchone())[0]
+
+    async with conn.execute(
+        "SELECT COUNT(*) FROM messages WHERE hidden = 0 AND date(ts) = date('now')"
+    ) as cur:
+        messages = (await cur.fetchone())[0]
+
+    # DISTINCT (user, exercise) so a multi-topic exercise finishing several topics
+    # today still counts once.
+    async with conn.execute(
+        """
+        SELECT COUNT(DISTINCT user_id || ':' || exercise_id)
+        FROM user_exercise_state
+        WHERE status = 'finished' AND date(updated_at) = date('now')
+        """
+    ) as cur:
+        exercises_completed = (await cur.fetchone())[0]
+
+    return TodayResponse(
+        active_users=active_users,
+        messages=messages,
+        exercises_completed=exercises_completed,
     )
 
 
