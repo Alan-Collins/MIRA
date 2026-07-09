@@ -656,15 +656,39 @@ function buildExtractionMarkdown(parsed: unknown): string {
   return lines.length > 0 ? lines.join('\n') : '_No structured output._';
 }
 
+// The whole reconciliation entry rendered as markdown for the badge's hover tooltip,
+// so the manager can see which objective the flag concerns, not just the bare note.
+function buildFindingMarkdown(finding: ReconciliationFinding): string {
+  const badge = RECONCILIATION_BADGE_TEXT[finding.kind] ?? finding.kind;
+  const lines = [`**${badge}**`, ''];
+  if (finding.instructor_label) {
+    lines.push(`**Instructor objective:** ${finding.instructor_label}`);
+  }
+  if (finding.unified_slug) {
+    lines.push(`**Placed under:** \`${finding.unified_slug}\``);
+  }
+  if (finding.instructor_label || finding.unified_slug) lines.push('');
+  if (finding.note) lines.push(finding.note);
+  return lines.join('\n');
+}
+
 function ReconciliationBadge({ finding }: { finding: ReconciliationFinding }) {
   return (
-    <span
-      className={`reconciliation-badge reconciliation-badge--${finding.kind}`}
-      title={finding.note}
-      aria-label={`Reconciliation finding: ${RECONCILIATION_BADGE_TEXT[finding.kind]}`}
+    <Tooltip
+      content={
+        <span
+          className="reconciliation-tooltip"
+          dangerouslySetInnerHTML={{ __html: renderMarkdown(buildFindingMarkdown(finding)) }}
+        />
+      }
     >
-      {RECONCILIATION_BADGE_TEXT[finding.kind]}
-    </span>
+      <span
+        className={`reconciliation-badge reconciliation-badge--${finding.kind}`}
+        aria-label={`Reconciliation finding: ${RECONCILIATION_BADGE_TEXT[finding.kind]}`}
+      >
+        {RECONCILIATION_BADGE_TEXT[finding.kind]}
+      </span>
+    </Tooltip>
   );
 }
 

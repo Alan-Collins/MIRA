@@ -1,13 +1,15 @@
 import { useRef, useState, useLayoutEffect, type ReactNode } from 'react';
 
 interface TooltipProps {
-  text: string;
+  text?: string;
+  /** Rich tooltip body; renders instead of `text` when provided. */
+  content?: ReactNode;
   children: ReactNode;
   delay?: number; // ms before showing; default 500
   placement?: 'above' | 'below';
 }
 
-export function Tooltip({ text, children, delay = 500, placement = 'above' }: TooltipProps) {
+export function Tooltip({ text, content, children, delay = 500, placement = 'above' }: TooltipProps) {
   const [visible, setVisible] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -61,7 +63,7 @@ export function Tooltip({ text, children, delay = 500, placement = 'above' }: To
             ? { position: 'fixed', top: coords.top, left: coords.left, transform: 'none' }
             : { visibility: 'hidden' }}
         >
-          {text}
+          {content ?? text}
         </span>
       )}
     </span>

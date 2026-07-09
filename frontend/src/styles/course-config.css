@@ -909,6 +909,19 @@
   border-top: 1px solid var(--border);
 }
 
+.reconciliation-tooltip {
+  display: block;
+  text-align: left;
+}
+
+.reconciliation-tooltip p {
+  margin: 0 0 6px;
+}
+
+.reconciliation-tooltip p:last-child {
+  margin-bottom: 0;
+}
+
 .criterion-verb-badge {
   display: inline-block;
   margin-left: 8px;
