@@ -335,10 +335,6 @@ class ObjectiveCandidateUpdateRequest(BaseModel):
     criteria: list[CriterionPayload] | None = None
 
 
-class MergeCandidateRequest(BaseModel):
-    objective_id: int
-
-
 class CoursePackageImportRequest(BaseModel):
     package_base64: str
     mode: str = "fresh_run"
@@ -1663,29 +1659,6 @@ async def reject_objective_candidate(
     run = await _run_or_404(repo, run_slug)
     candidate = await _candidate_or_404(repo, run.id, candidate_id)
     return _dump(await repo.update_objective_candidate(candidate.id, status="rejected"))
-
-
-@router.post("/{run_slug}/objective-candidates/{candidate_id:int}/merge")
-async def merge_objective_candidate(
-    run_slug: str,
-    candidate_id: int,
-    body: MergeCandidateRequest,
-    request: Request,
-    _user: User = Depends(require_role("manager")),
-) -> dict[str, Any]:
-    repo = _repo(request)
-    run = await _run_or_404(repo, run_slug)
-    candidate = await _candidate_or_404(repo, run.id, candidate_id)
-    objective = await repo.get_objective(body.objective_id)
-    if objective is None or objective.course_run_id != run.id:
-        raise HTTPException(status_code=404, detail="Objective not found")
-    return _dump(
-        await repo.update_objective_candidate(
-            candidate.id,
-            status="merged",
-            approved_objective_id=objective.id,
-        )
-    )
 
 
 @router.get("/{run_slug}/objective-candidates/{candidate_id:int}/debug")

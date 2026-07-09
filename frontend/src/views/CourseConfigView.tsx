@@ -915,7 +915,6 @@ export function CourseConfigView() {
   const [expandedCriteria, setExpandedCriteria] = useState<Record<number, MasteryCriterion[]>>({});
   const [loadingCriteriaId, setLoadingCriteriaId] = useState<number | null>(null);
 
-  const [mergeTargets, setMergeTargets] = useState<Record<number, string>>({});
   const [candidateDebug, setCandidateDebug] = useState<CandidateDebug | null>(null);
   const [reconciliationFindings, setReconciliationFindings] = useState<ReconciliationFinding[]>([]);
   const [candidateFieldEdit, setCandidateFieldEdit] = useState<CandidateFieldEdit>(null);
@@ -2030,22 +2029,6 @@ export function CourseConfigView() {
     const failures = results.filter((r) => r.status === 'rejected' || (r.status === 'fulfilled' && !r.value.ok));
     if (failures.length > 0) {
       setError(`${action} failed for ${failures.length} of ${candidates.length} candidates`);
-    }
-    await loadDetail(selectedSlug);
-  }
-
-  async function mergeCandidate(candidate: ObjectiveCandidate) {
-    if (!selectedSlug || !detail) return;
-    const objectiveId = Number(mergeTargets[candidate.id] || detail.objectives[0]?.id);
-    if (!objectiveId) return;
-    const resp = await fetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}/merge`, {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({ objective_id: objectiveId }),
-    });
-    if (!resp.ok) {
-      setError(`Merge candidate failed (${resp.status})`);
-      return;
     }
     await loadDetail(selectedSlug);
   }
@@ -3199,18 +3182,6 @@ export function CourseConfigView() {
                         <div className="candidate-actions">
                           <button type="button" className="btn-secondary btn-sm" onClick={() => candidateAction(candidate, 'approve')}>Approve candidate</button>
                           <button type="button" className="btn-secondary btn-sm" onClick={() => setPendingCandidateReject(candidate)}>Reject candidate</button>
-                          <label>
-                            Merge target
-                            <select
-                              value={mergeTargets[candidate.id] ?? String(moduleObjectives[0]?.id ?? '')}
-                              onChange={(e) => setMergeTargets((targets) => ({ ...targets, [candidate.id]: e.target.value }))}
-                            >
-                              {moduleObjectives.map((objective) => (
-                                <option key={objective.id} value={objective.id}>{objective.label}</option>
-                              ))}
-                            </select>
-                          </label>
-                          <button type="button" className="btn-secondary btn-sm" disabled={moduleObjectives.length === 0} onClick={() => mergeCandidate(candidate)}>Merge candidate</button>
                           <button type="button" className="btn-secondary btn-sm" onClick={() => viewCandidateDebug(candidate)}>View audit debug</button>
                         </div>
                         {candidateDebug?.candidate.id === candidate.id && (

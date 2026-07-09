@@ -1216,7 +1216,7 @@ def test_objective_extraction_route_returns_conflict_when_module_pipeline_runnin
     assert response.json()["detail"] == "Objective extraction is already running for this module."
 
 
-def test_manager_can_approve_reject_and_merge_objective_candidates(client: TestClient) -> None:
+def test_manager_can_approve_and_reject_objective_candidates(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)
     module = _create_module_with_material(client, headers, course)
@@ -1261,15 +1261,10 @@ def test_manager_can_approve_reject_and_merge_objective_candidates(client: TestC
         f"/courses/{course['slug']}/objective-candidates/{candidates[1]['id']}/reject",
         headers=headers,
     )
-    manual = client.post(
+    client.post(
         f"/courses/{course['slug']}/objectives",
         json={"module_id": module["id"], "slug": "sequence-model", "label": "Sequence model",
               "criteria": [{"label": "Seed criterion"}]},
-        headers=headers,
-    ).json()
-    merged = client.post(
-        f"/courses/{course['slug']}/objective-candidates/{candidates[2]['id']}/merge",
-        json={"objective_id": manual["id"]},
         headers=headers,
     )
     detail = client.get(f"/courses/{course['slug']}", headers=headers).json()
@@ -1279,9 +1274,6 @@ def test_manager_can_approve_reject_and_merge_objective_candidates(client: TestC
     assert approved.json()["approved_objective_id"] is not None
     assert rejected.status_code == 200
     assert rejected.json()["status"] == "rejected"
-    assert merged.status_code == 200
-    assert merged.json()["status"] == "merged"
-    assert merged.json()["approved_objective_id"] == manual["id"]
     assert sorted(item["slug"] for item in detail["objectives"]) == [
         "sequence-model",
         "tuple-mutability",
@@ -1504,46 +1496,6 @@ def test_approve_candidate_duplicate_slug_returns_409_with_guidance(client: Test
     assert approved.json()["detail"] == (
         "Objective slug already exists. Rename to a unique slug."
     )
-
-
-def test_merge_candidate_does_not_auto_merge_criteria(client: TestClient) -> None:
-    headers = _manager_headers(client)
-    criteria_b = [
-        {"label": "Candidate B criterion"},
-        {"label": "Candidate B criterion 2"},
-    ]
-    course, module, candidate_b = _seed_candidate_with_criteria(client, headers, criteria_b)
-    # Create objective A with its own criteria.
-    objective_a = client.post(
-        f"/courses/{course['slug']}/objectives",
-        json={"module_id": module["id"], "slug": "sequence-model", "label": "Sequence model",
-              "criteria": [{"label": "Seed criterion"}]},
-        headers=headers,
-    ).json()
-    seeded = client.put(
-        f"/courses/{course['slug']}/objectives/{objective_a['id']}",
-        json={
-            "criteria": [
-                {"label": "A1"},
-                {"label": "A2"},
-            ]
-        },
-        headers=headers,
-    )
-    assert seeded.status_code == 200
-
-    merged = client.post(
-        f"/courses/{course['slug']}/objective-candidates/{candidate_b['id']}/merge",
-        json={"objective_id": objective_a["id"]},
-        headers=headers,
-    )
-
-    assert merged.status_code == 200
-    rows = client.get(
-        f"/courses/{course['slug']}/objectives/{objective_a['id']}/criteria",
-        headers=headers,
-    ).json()
-    assert [c["label"] for c in rows] == ["A1", "A2"]
 
 
 def test_objective_update_replaces_criteria_via_endpoint(client: TestClient) -> None:
