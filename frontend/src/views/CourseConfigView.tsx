@@ -8,7 +8,14 @@ import { formatDateTime, isoToLocalInput, localInputToIso } from '../lib/datetim
 import { navigate } from '../lib/navigate';
 import { NotebookParseError, ipynbToMarkdown } from '../lib/notebook';
 import { slugify } from '../lib/slugify';
-import { VERB_OPTIONS, inferVerb, normalizeVerb, type Verb } from '../lib/verbs';
+import {
+  VERB_OPTIONS,
+  inferVerb,
+  normalizeVerb,
+  verbFullLabel,
+  verbShortLabel,
+  type Verb,
+} from '../lib/verbs';
 
 type CourseRun = {
   id: number;
@@ -582,6 +589,14 @@ function ReconciliationBadge({ finding }: { finding: ReconciliationFinding }) {
     >
       {RECONCILIATION_BADGE_TEXT[finding.kind]}
     </span>
+  );
+}
+
+function VerbBadge({ verb }: { verb: string | null | undefined }) {
+  return (
+    <Tooltip text={verbFullLabel(verb)}>
+      <span className="criterion-verb-badge">{verbShortLabel(verb)}</span>
+    </Tooltip>
   );
 }
 
@@ -2357,6 +2372,7 @@ export function CourseConfigView() {
               <div className="candidate-criterion__body">
                 <div className="candidate-criterion__heading">
                   <strong>{criterion.label}</strong>
+                  <VerbBadge verb={criterion.verb} />
                   {warnings.length > 0 && (
                     <button
                       type="button"
@@ -3102,6 +3118,7 @@ export function CourseConfigView() {
                                   {expandedCriteria[o.id]?.map((c) => (
                                     <li key={c.id}>
                                       <strong>{c.label}</strong>
+                                      <VerbBadge verb={c.verb} />
                                     </li>
                                   ))}
                                 </ol>

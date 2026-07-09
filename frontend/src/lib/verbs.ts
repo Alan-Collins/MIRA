@@ -29,6 +29,20 @@ export const VERB_OPTIONS: { value: Verb; label: string }[] = [
 
 const VALID: ReadonlySet<string> = new Set(VERB_OPTIONS.map((o) => o.value));
 
+const LABEL_BY_VERB: ReadonlyMap<Verb, string> = new Map(
+  VERB_OPTIONS.map((o) => [o.value, o.label]),
+);
+
+// Full option label, e.g. "writes / implements — authors (or modifies) code".
+export function verbFullLabel(verb: string | null | undefined): string {
+  return LABEL_BY_VERB.get(normalizeVerb(verb)) ?? LABEL_BY_VERB.get(LITERAL_VERB)!;
+}
+
+// Just the verb name, e.g. "writes / implements" (the text before the em-dash).
+export function verbShortLabel(verb: string | null | undefined): string {
+  return verbFullLabel(verb).split('—')[0].trim();
+}
+
 export function isValidVerb(verb: string | null | undefined): verb is Verb {
   return !!verb && VALID.has(verb);
 }
