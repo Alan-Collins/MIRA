@@ -1107,7 +1107,7 @@ describe('CourseConfigView', () => {
     expect(screen.getByLabelText(/course-level debug/i)).toBeInTheDocument();
   });
 
-  it('renders Candidate Objectives with approve / reject / merge / debug controls', async () => {
+  it('renders Candidate Objectives with approve / reject / debug controls', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
     mockFetch.mockReturnValueOnce(makeResponse([]));
@@ -1125,9 +1125,64 @@ describe('CourseConfigView', () => {
     expect(screen.getByText('How lists mutate in place')).toBeInTheDocument();
     expect(screen.getByText('predicts append result')).toBeInTheDocument();
     expect(screen.getByText('Material covers mutation')).toBeInTheDocument();
+    // No merge control is offered anymore.
+    expect(screen.queryByRole('button', { name: /merge candidate/i })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: /approve candidate/i }));
 
     expectFetch('/courses/cs1-spring/objective-candidates/41/approve', { method: 'POST' });
+  });
+
+  it('audit debug panel: closes, hides the prompt, pretty-prints JSON, and toggles to markdown', async () => {
+    const auditLog = {
+      status: 'succeeded',
+      rendered_prompt: 'SENSITIVE PROMPT TEXT should not render',
+      input_json: {},
+      output_config_json: {},
+      raw_output: '{"objectives":[]}',
+      parsed_output_json: {
+        objectives: [
+          {
+            slug: 'list-mutability',
+            label: 'List mutability',
+            description: 'How lists mutate in place',
+            criteria: [{ label: 'predicts append result', verb: 'predicts_traces' }],
+          },
+        ],
+        reconciliation: [],
+      },
+      validation_error: null,
+    };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    // viewCandidateDebug fetch
+    mockFetch.mockReturnValueOnce(makeResponse({ candidate: CANDIDATE, audit_log: auditLog }));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+
+    await userEvent.click(screen.getByRole('button', { name: /view audit debug/i }));
+
+    // Panel opens; the prompt is never shown.
+    const heading = await screen.findByRole('heading', { name: /audit debug/i });
+    const panel = heading.closest('.candidate-debug') as HTMLElement;
+    expect(panel).toBeTruthy();
+    expect(within(panel).queryByText(/SENSITIVE PROMPT TEXT/)).toBeNull();
+
+    // JSON is pretty-printed (indented, multi-line), not a single compact line.
+    const pre = panel.querySelector('pre') as HTMLElement;
+    expect(pre.textContent).toContain('\n  "objectives"');
+
+    // Toggle to markdown → rendered document, no raw braces.
+    await userEvent.click(within(panel).getByRole('button', { name: /^markdown$/i }));
+    expect(within(panel).getByRole('heading', { name: /extracted objectives/i })).toBeInTheDocument();
+    expect(panel.querySelector('pre')).toBeNull();
+
+    // Close button dismisses the panel.
+    await userEvent.click(within(panel).getByRole('button', { name: /close audit debug/i }));
+    expect(screen.queryByRole('heading', { name: /audit debug/i })).toBeNull();
   });
 
   it('surfaces the server detail message when approve returns 409', async () => {

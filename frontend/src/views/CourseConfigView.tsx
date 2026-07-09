@@ -3,6 +3,7 @@ import type { DragEvent, FormEvent } from 'react';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { ModuleReviewPanel } from '../components/manager/ModuleReviewPanel';
 import { Tooltip } from '../components/Tooltip';
+import { renderMarkdown } from '../lib/markdown';
 import { getToken } from '../lib/auth';
 import { formatDateTime, isoToLocalInput, localInputToIso } from '../lib/datetime';
 import { navigate } from '../lib/navigate';
@@ -580,6 +581,81 @@ const RECONCILIATION_BADGE_TEXT: Record<ReconciliationFinding['kind'], string> =
   seed_unsupported: 'Seed: unsupported by material',
 };
 
+// Pretty-print the audit output: prefer the parsed object, fall back to parsing the raw
+// string (which can be malformed on validation errors), else show it verbatim.
+function prettyDebugJson(auditLog: CandidateDebug['audit_log']): string {
+  if (auditLog?.parsed_output_json != null) {
+    return JSON.stringify(auditLog.parsed_output_json, null, 2);
+  }
+  const raw = auditLog?.raw_output;
+  if (typeof raw === 'string') {
+    try {
+      return JSON.stringify(JSON.parse(raw), null, 2);
+    } catch {
+      return raw;
+    }
+  }
+  return 'No output';
+}
+
+// Render the structured extraction output as a readable markdown document for the
+// audit-debug markdown view. Defensive: parsed_output_json is untyped and may be partial.
+function buildExtractionMarkdown(parsed: unknown): string {
+  if (!parsed || typeof parsed !== 'object') return '_No structured output._';
+  const p = parsed as Record<string, unknown>;
+  const lines: string[] = [];
+
+  const objectives = Array.isArray(p.objectives) ? p.objectives : [];
+  if (objectives.length > 0) {
+    lines.push('# Extracted objectives', '');
+    for (const objRaw of objectives) {
+      const o = (objRaw ?? {}) as Record<string, unknown>;
+      const label = typeof o.label === 'string' ? o.label : '(untitled)';
+      const slug = typeof o.slug === 'string' ? o.slug : '';
+      lines.push(`## ${label}${slug ? ` \`${slug}\`` : ''}`);
+      if (typeof o.description === 'string' && o.description.trim()) {
+        lines.push('', o.description.trim());
+      }
+      if (typeof o.rationale === 'string' && o.rationale.trim()) {
+        lines.push('', `**Rationale:** ${o.rationale.trim()}`);
+      }
+      const criteria = Array.isArray(o.criteria) ? o.criteria : [];
+      if (criteria.length > 0) {
+        lines.push('');
+        for (const cRaw of criteria) {
+          const c = (cRaw ?? {}) as Record<string, unknown>;
+          const cl = typeof c.label === 'string' ? c.label : '';
+          const verb = typeof c.verb === 'string' ? c.verb : undefined;
+          lines.push(`- **${verbShortLabel(verb)}** — ${cl}`);
+        }
+      }
+      lines.push('');
+    }
+  }
+
+  const reconciliation = Array.isArray(p.reconciliation) ? p.reconciliation : [];
+  if (reconciliation.length > 0) {
+    lines.push('# Reconciliation findings', '');
+    for (const fRaw of reconciliation) {
+      const f = (fRaw ?? {}) as Record<string, unknown>;
+      const kind = typeof f.kind === 'string' ? f.kind : '';
+      const badge = RECONCILIATION_BADGE_TEXT[kind as ReconciliationFinding['kind']] ?? kind;
+      const head = [`**${badge}**`];
+      if (typeof f.instructor_label === 'string' && f.instructor_label) {
+        head.push(`_${f.instructor_label}_`);
+      }
+      if (typeof f.unified_slug === 'string' && f.unified_slug) {
+        head.push(`→ \`${f.unified_slug}\``);
+      }
+      const note = typeof f.note === 'string' ? f.note : '';
+      lines.push(`- ${head.join(' ')}${note ? ` — ${note}` : ''}`);
+    }
+    lines.push('');
+  }
+
+  return lines.length > 0 ? lines.join('\n') : '_No structured output._';
+}
+
 function ReconciliationBadge({ finding }: { finding: ReconciliationFinding }) {
   return (
     <span
@@ -931,6 +1007,7 @@ export function CourseConfigView() {
   const [loadingCriteriaId, setLoadingCriteriaId] = useState<number | null>(null);
 
   const [candidateDebug, setCandidateDebug] = useState<CandidateDebug | null>(null);
+  const [debugView, setDebugView] = useState<'json' | 'markdown'>('json');
   const [reconciliationFindings, setReconciliationFindings] = useState<ReconciliationFinding[]>([]);
   const [candidateFieldEdit, setCandidateFieldEdit] = useState<CandidateFieldEdit>(null);
   const [candidateFieldDraft, setCandidateFieldDraft] = useState('');
@@ -3203,11 +3280,45 @@ export function CourseConfigView() {
                         </div>
                         {candidateDebug?.candidate.id === candidate.id && (
                           <div className="candidate-debug">
+                            <button
+                              type="button"
+                              className="candidate-debug__close"
+                              aria-label="Close audit debug"
+                              onClick={() => setCandidateDebug(null)}
+                            >
+                              ×
+                            </button>
                             <h3>Audit debug</h3>
                             <span>Status: {candidateDebug.audit_log?.status ?? candidate.status}</span>
                             <span>Validation: {candidateDebug.audit_log?.validation_error ?? 'none'}</span>
-                            <pre>{candidateDebug.audit_log?.rendered_prompt ?? 'No rendered prompt'}</pre>
-                            <pre>{candidateDebug.audit_log?.raw_output ?? 'No raw output'}</pre>
+                            <div className="candidate-debug__toggle" role="group" aria-label="Output view">
+                              <button
+                                type="button"
+                                className={debugView === 'json' ? 'is-active' : ''}
+                                onClick={() => setDebugView('json')}
+                              >
+                                JSON
+                              </button>
+                              <button
+                                type="button"
+                                className={debugView === 'markdown' ? 'is-active' : ''}
+                                onClick={() => setDebugView('markdown')}
+                              >
+                                Markdown
+                              </button>
+                            </div>
+                            {debugView === 'json' ? (
+                              <pre>{prettyDebugJson(candidateDebug.audit_log)}</pre>
+                            ) : (
+                              <div
+                                className="candidate-debug__markdown"
+                                dangerouslySetInnerHTML={{
+                                  __html: renderMarkdown(
+                                    buildExtractionMarkdown(candidateDebug.audit_log?.parsed_output_json),
+                                  ),
+                                }}
+                              />
+                            )}
                           </div>
                         )}
                       </div>
