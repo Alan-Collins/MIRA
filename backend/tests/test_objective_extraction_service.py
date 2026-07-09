@@ -592,6 +592,29 @@ async def test_reconciliation_field_persisted_on_audit(
     assert logs[0].parsed_output_json["reconciliation"] == findings
 
 
+def test_reconciliation_accepts_instructor_objective_subsumed() -> None:
+    payload = {
+        "objectives": [],
+        "reconciliation": [
+            {
+                "kind": "instructor_objective_subsumed",
+                "instructor_label": "Understand how to interact with a terminal application",
+                "unified_slug": "terminal-and-bash-command-structure",
+                "note": "Adequately covered; folded into the terminal objective.",
+            }
+        ],
+    }
+    parsed = ExtractedObjectives.model_validate(payload)
+    assert parsed.reconciliation[0].kind == "instructor_objective_subsumed"
+
+
+def test_output_config_enum_includes_subsumed_kind() -> None:
+    recon = OBJECTIVE_EXTRACTION_OUTPUT_CONFIG["format"]["schema"]["properties"][
+        "reconciliation"
+    ]
+    assert "instructor_objective_subsumed" in recon["items"]["properties"]["kind"]["enum"]
+
+
 async def test_extract_for_module_injects_seeds_and_preserves_valid_seed_origin(
     course_repo: CourseRepository,
     audit_repo: PipelineAuditRepository,

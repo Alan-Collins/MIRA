@@ -1121,6 +1121,77 @@ def test_manager_can_trigger_and_review_objective_candidates(client: TestClient)
     assert debug.json()["candidate"]["status"] == "pending"
 
 
+def test_subsumed_reconciliation_findings_hidden_from_manager(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module_with_material(client, headers, course)
+
+    reconciliation = [
+        {
+            "kind": "instructor_objective_unsupported",
+            "instructor_label": "List comprehensions",
+            "unified_slug": "tuple-mutability",
+            "note": "Mentioned in a heading only.",
+        },
+        {
+            "kind": "instructor_objective_subsumed",
+            "instructor_label": "Understand how to interact with a terminal",
+            "unified_slug": "tuple-mutability",
+            "note": "Adequately covered; folded into the terminal objective.",
+        },
+    ]
+
+    class FakeExtractionService:
+        async def extract_for_module(self, *, course_run_slug: str, module_slug: str, triggered_by_user_id: int | None = None):
+            repo = client.app.state.course_repo
+            run = await repo.get_run_by_slug(course_run_slug)
+            audit = await client.app.state.pipeline_audit_repo.create_log(
+                audit_uid="aud-recon",
+                pipeline_name="course_objective_extraction",
+                entity_type="course_module",
+                entity_id=f"{course_run_slug}/{module_slug}",
+                model="claude-test",
+                label="course_objective_extraction",
+                rendered_prompt="prompt",
+                input_json={},
+                output_config_json={},
+                raw_output="{}",
+                parsed_output_json={"objectives": [], "reconciliation": reconciliation},
+                status="succeeded",
+                duration_ms=1,
+            )
+            return [
+                await repo.create_objective_candidate(
+                    candidate_uid="cand-tuple-mutability",
+                    course_run_id=run.id,
+                    module_id=module["id"],
+                    slug="tuple-mutability",
+                    label="Tuple mutability",
+                    description="Explain tuple immutability.",
+                    criteria=[{"label": "Predict tuple item assignment raises TypeError."}],
+                    source_material_slugs=[],
+                    rationale="rationale",
+                    audit_log_id=audit.id,
+                )
+            ]
+
+    client.app.state.objective_extraction_service = FakeExtractionService()
+    client.post(
+        f"/courses/{course['slug']}/modules/{module['id']}/objective-extraction",
+        headers=headers,
+    )
+
+    findings = client.get(
+        f"/courses/{course['slug']}/objective-candidates/findings?module_id={module['id']}",
+        headers=headers,
+    )
+
+    assert findings.status_code == 200
+    kinds = [f["kind"] for f in findings.json()]
+    assert "instructor_objective_unsupported" in kinds
+    assert "instructor_objective_subsumed" not in kinds
+
+
 def test_objective_extraction_route_returns_conflict_when_module_pipeline_running(
     client: TestClient,
 ) -> None:

@@ -105,6 +105,7 @@ OBJECTIVE_EXTRACTION_OUTPUT_CONFIG: dict[str, Any] = {
                                 "type": "string",
                                 "enum": [
                                     "instructor_objective_unsupported",
+                                    "instructor_objective_subsumed",
                                     "added_by_llm",
                                     "merged",
                                     "seed_unsupported",
@@ -162,6 +163,7 @@ class ExtractedObjective(BaseModel):
 class ReconciliationFinding(BaseModel):
     kind: Literal[
         "instructor_objective_unsupported",
+        "instructor_objective_subsumed",
         "added_by_llm",
         "merged",
         "seed_unsupported",

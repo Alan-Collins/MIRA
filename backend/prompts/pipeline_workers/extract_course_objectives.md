@@ -96,11 +96,19 @@ list and record the comparison in the `reconciliation` array:
 - Where the instructor missed an objective that the material clearly teaches, add it and emit a
   reconciliation finding with `kind: "added_by_llm"`. Set `unified_slug` to the slug you chose
   for the new objective.
-- Where the instructor listed an objective that the material's body does not actually teach (or
-  teaches only superficially), keep it as a unified objective but emit a finding with
+- Where the instructor listed an objective that the material's body **does not actually teach**
+  (or teaches only superficially), keep it as a unified objective but emit a finding with
   `kind: "instructor_objective_unsupported"`, populate `instructor_label`, and explain in `note`
-  what is missing or only superficial. The manager will decide whether to keep, edit, or drop
-  the entry.
+  what is missing or only superficial. Use this **only** when the material genuinely fails to
+  support the objective — not when the objective is well covered but you chose to fold it into a
+  differently-named unified objective. The manager will decide whether to keep, edit, or drop the
+  entry.
+- Where the instructor listed an objective that the material **does** teach adequately, but you
+  subsumed it into another unified objective (typically one with a broader or different label
+  than the instructor's wording), emit a finding with `kind: "instructor_objective_subsumed"`,
+  populate `instructor_label` with the instructor's wording, set `unified_slug` to the objective
+  you folded it into, and explain the placement in `note`. This records the merge for provenance;
+  it is not a problem the manager needs to act on.
 - If you merge two near-duplicate items into one unified objective, emit a finding with
   `kind: "merged"` and explain.
 

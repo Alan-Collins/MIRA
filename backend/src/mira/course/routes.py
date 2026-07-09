@@ -1561,6 +1561,11 @@ async def list_objective_candidate_findings(
         if audit is None or not audit.parsed_output_json:
             continue
         for finding in audit.parsed_output_json.get("reconciliation", []) or []:
+            # `instructor_objective_subsumed` records that an instructor objective was
+            # adequately covered but folded into another unified objective — MIRA keeps it
+            # in the audit log but does not surface it as a manager-facing flag.
+            if finding.get("kind") == "instructor_objective_subsumed":
+                continue
             findings.append({**finding, "audit_log_id": candidate.audit_log_id})
     return findings
 
