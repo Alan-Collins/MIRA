@@ -4893,3 +4893,38 @@ Verified: server boots, nav/driver prompts render at all focus levels, app typec
 Note: a browser/Docker code-execution e2e couldn't run — Docker's WSL integration is currently
 off (`docker` not on PATH), so the Run-execution leg is covered by the fake-runner integration
 tests rather than a live run. Commits: A backend, A frontend, B schema+prompts.
+
+---
+
+## Candidate objectives tab — review fixes (2026-07-09) ✅
+
+Eight issues raised from manual testing of the manager **Candidate objectives** tab. Two resolved
+to no-ops after investigation; six implemented across five commits.
+
+- **Verb at-a-glance (issue 1).** The controlled verb was only visible while editing. Added
+  `verbShortLabel`/`verbFullLabel` to `lib/verbs.ts` and a `VerbBadge` (short name + full-definition
+  tooltip) next to every criterion label in the candidate-objectives read view and the
+  approved-objectives list.
+- **Description (issue 2).** No change — it is already shown as visible sub-text in My Skills,
+  candidate review, and approved objectives; a hover would only hide it.
+- **Merge removed (issue 3).** Merge only tagged `status="merged"` with a pointer and never copied
+  criteria, so it did nothing useful. Removed the frontend UI/handler/state and the backend route +
+  `MergeCandidateRequest`; dropped/de-merged the two obsolete tests. Approve/reject unchanged.
+- **Audit-debug panel (issues 4–7).** Added an × close button, removed the prompt section,
+  pretty-printed the output (prefers `parsed_output_json`, indented), and added a JSON/Markdown
+  toggle whose markdown view renders a readable document (`buildExtractionMarkdown`) via the shared
+  `renderMarkdown`.
+- **Flag tooltip + subsumed kind (issue 8).** Gave `Tooltip` an optional rich `content` prop and
+  made reconciliation badges show the whole finding as markdown on hover (label, instructor
+  objective, placement slug, note). Added a new `instructor_objective_subsumed` reconciliation kind
+  (model `Literal` + output-config `enum` + prompt guidance) for objectives that ARE covered but got
+  folded into another unified objective; the manager findings endpoint filters it out so it is
+  recorded for provenance but never surfaced as an actionable flag.
+
+**Tests.** Backend: model accepts + enum includes `instructor_objective_subsumed`; findings route
+filters it out; merge tests removed/updated. Frontend: `verbs.test.ts` for the new helpers; a
+`CourseConfigView` audit-panel test (close, no prompt, pretty JSON, markdown toggle) and a
+no-merge-control assertion. Full suites green — backend **1790 passed, 27 skipped**; frontend
+**1151 passed**; app typecheck clean. Not verified against a live app run (objective extraction
+needs API key + Docker + seeded course materials); the audit-panel flow is exercised by the new
+jsdom component test.
