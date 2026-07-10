@@ -13,7 +13,13 @@ vi.mock('../lib/launchExercise', () => ({
   launchExerciseById: (id: number, kind: string) => mockLaunchById(id, kind),
 }));
 
-vi.mock('../lib/auth', () => ({ getToken: () => 'user-token' }));
+// Authenticated context: getToken returns a token and authedFetch is a plain
+// passthrough to the stubbed global fetch (the tour seam is covered by
+// auth.test.ts and ObjectivesView.tour.test.tsx).
+vi.mock('../lib/auth', () => ({
+  getToken: () => 'user-token',
+  authedFetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
+}));
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);

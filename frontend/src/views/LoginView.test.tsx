@@ -6,6 +6,10 @@ import userEvent from '@testing-library/user-event';
 const mockNavigate = vi.fn();
 vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
 
+// Mock the tour entry point — the "Take a tour" button calls startTour()
+const mockStartTour = vi.fn();
+vi.mock('../tour/tourState', () => ({ startTour: () => mockStartTour() }));
+
 // Mock fetch so we control login responses
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
@@ -28,6 +32,7 @@ describe('LoginView — rendering', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
+    mockStartTour.mockReset();
     localStorage.clear();
   });
 
@@ -40,6 +45,15 @@ describe('LoginView — rendering', () => {
   it('renders a submit button', async () => {
     await renderLoginView();
     expect(screen.getByRole('button', { name: /log in/i })).toBeInTheDocument();
+  });
+
+  it('renders a "Take a tour" button that starts the tour', async () => {
+    const user = userEvent.setup();
+    await renderLoginView();
+    const tourBtn = screen.getByRole('button', { name: /take a tour/i });
+    expect(tourBtn).toBeInTheDocument();
+    await user.click(tourBtn);
+    expect(mockStartTour).toHaveBeenCalled();
   });
 });
 

@@ -27,11 +27,23 @@ import { HelpView } from './views/HelpView';
 import { SectionLandingView } from './views/SectionLandingView';
 import { AppShell } from './components/AppShell';
 import { findSectionByLandingRoute } from './components/appShellNav';
+import { isTourActive, getTourStepId } from './tour/tourState';
+import { remapRouteForTour, routeForStep } from './tour/steps';
+import { TourController } from './tour/TourController';
 
 // ReportingView pulls in Recharts (~140 KB gzipped). It's a manager-only page,
 // so we lazy-load it to keep the student / login bundle small.
 const ReportingView = lazy(() =>
   import('./views/ReportingView').then((m) => ({ default: m.ReportingView })),
+);
+
+// Tour session views are only reached during the guided tour, so lazy-load them
+// (like ReportingView) to keep them out of the login / student bundle.
+const TourPairCodingView = lazy(() =>
+  import('./tour/TourPairCodingView').then((m) => ({ default: m.TourPairCodingView })),
+);
+const TourMentorView = lazy(() =>
+  import('./tour/TourMentorView').then((m) => ({ default: m.TourMentorView })),
 );
 
 // Routes only reachable from the manager home. A student deep-linking to one
@@ -64,6 +76,8 @@ const FULL_SCREEN: ReadonlySet<AppRoute> = new Set<AppRoute>([
   'testout',
   'mentor-standalone',
   'code-playground',
+  'tour-pair-coding',
+  'tour-mentor',
 ]);
 
 /**
@@ -149,6 +163,18 @@ function renderRoute(route: AppRoute, routeState: unknown): ReactElement {
           <ReportingView />
         </Suspense>
       );
+    case 'tour-pair-coding':
+      return (
+        <Suspense fallback={<div className="route-loading">Loading…</div>}>
+          <TourPairCodingView />
+        </Suspense>
+      );
+    case 'tour-mentor':
+      return (
+        <Suspense fallback={<div className="route-loading">Loading…</div>}>
+          <TourMentorView />
+        </Suspense>
+      );
     default: return <LoginView />;
   }
 }
@@ -161,6 +187,13 @@ interface Startup extends ParsedRoute {
 function getStartup(): Startup {
   const parsed = parseHash(window.location.hash);
   const intendedHash = parsed ? window.location.hash : null;
+  // A mid-tour reload (with or without a token) must resume the tour rather than
+  // bounce to login, so the tour flag wins over the normal auth-gated startup.
+  // Resume at the stored step's anchor route (playback steps restart their
+  // script on reload, which is acceptable — design §3).
+  if (isTourActive()) {
+    return { route: routeForStep(getTourStepId()), state: undefined, pendingHash: null };
+  }
   const token = getToken();
   if (!token) return { route: 'login', state: undefined, pendingHash: intendedHash };
   const t = resolveTarget(parsed, getUserRole());
@@ -178,7 +211,10 @@ export default function App() {
   // A token in localStorage proves nothing about its validity, so when one is
   // present we block the initial render on a backend check (`/auth/me`) rather
   // than dropping the user into a page where every request 401s.
-  const [validating, setValidating] = useState(() => getToken() !== null);
+  // Skip the token-validation gate while the tour is active: a tour resume must
+  // not depend on (or wait for) a backend `/auth/me` check, and it must work
+  // with no token at all (design §7).
+  const [validating, setValidating] = useState(() => getToken() !== null && !isTourActive());
 
   useEffect(() => {
     // Seed the current history entry so Back/Forward restore MIRA routes instead
@@ -202,6 +238,9 @@ export default function App() {
         next = resolveTarget(parseHash(pendingHashRef.current), getUserRole());
         pendingHashRef.current = null;
       }
+      // During the tour, real exercise/mentor entry points are redirected to the
+      // purpose-built, zero-network tour views instead of the raw ones.
+      if (isTourActive()) next = remapRouteForTour(next);
       window.history.pushState(
         { miraRoute: next.route, miraState: next.state ?? null },
         '',
@@ -259,10 +298,17 @@ export default function App() {
   if (validating) return <div className="route-loading">Loading…</div>;
 
   const view = renderRoute(route, routeState);
-  if (FULL_SCREEN.has(route)) return view;
-  return (
+  const shell = FULL_SCREEN.has(route) ? (
+    view
+  ) : (
     <AppShell route={route} routeState={routeState}>
       {view}
     </AppShell>
   );
+  // While the tour is active, wrap the (canned-data) view in the tour overlay,
+  // which layers on the step's modal / spotlight and watches `route` to advance.
+  if (isTourActive()) {
+    return <TourController route={route}>{shell}</TourController>;
+  }
+  return shell;
 }

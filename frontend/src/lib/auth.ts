@@ -1,4 +1,6 @@
 import { navigate } from './navigate';
+import { isTourActive } from '../tour/tourState';
+import { resolveTourFetch } from '../tour/demoData';
 
 const TOKEN_KEY = 'mira:token';
 const ROLE_KEY = 'mira:role';
@@ -84,6 +86,9 @@ export async function authedFetch(
   input: RequestInfo | URL,
   init: RequestInit = {},
 ): Promise<Response> {
+  // During the tour, short-circuit to canned demo data before any network call
+  // so an unauthenticated walkthrough makes zero backend requests (design §7).
+  if (isTourActive()) return resolveTourFetch(input);
   const token = getToken();
   const headers = new Headers(init.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);

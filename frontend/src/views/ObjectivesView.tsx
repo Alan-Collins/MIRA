@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getToken } from '../lib/auth';
+import { getToken, authedFetch } from '../lib/auth';
+import { isTourActive } from '../tour/tourState';
 import { navigate } from '../lib/navigate';
 import { createTestoutConvId } from '../lib/convId';
 import { launchExerciseById } from '../lib/launchExercise';
@@ -12,21 +13,21 @@ const API_BASE = import.meta.env.VITE_API_URL ?? '';
 // mirroring the exercise list. Sections default to collapsed until expanded.
 const COLLAPSE_KEY = 'mira:objectives-collapsed';
 
-type TargetingExercise = {
+export type TargetingExercise = {
   exercise_id: number;
   title: string;
   kind: string;
   student_completed: boolean;
 };
 
-type CriterionItem = {
+export type CriterionItem = {
   label: string;
   position: number;
   student_state: string;
   pending_unassisted?: boolean;
 };
 
-type ObjectiveItem = {
+export type ObjectiveItem = {
   objective: { slug: string; label: string; description: string | null };
   objective_id: number;
   student_state: string;
@@ -37,17 +38,17 @@ type ObjectiveItem = {
   criteria?: CriterionItem[];
 };
 
-type ModuleSection = {
+export type ModuleSection = {
   module: { id: number; slug: string; title: string } | null;
   objectives: ObjectiveItem[];
 };
 
-type SectionGroup = {
+export type SectionGroup = {
   section: { id: number; slug: string; title: string } | null;
   modules: ModuleSection[];
 };
 
-type ObjectivesResponse = {
+export type ObjectivesResponse = {
   course_run: { slug: string; title: string } | null;
   optout_enabled: boolean;
   sections: SectionGroup[];
@@ -74,14 +75,9 @@ function stateClass(state: string): string {
   return 'badge--not-started';
 }
 
-function authHeaders(): Record<string, string> {
-  const token = getToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
-
 export function ObjectivesView() {
   const [data, setData] = useState<ObjectivesResponse | null>(null);
-  const [loading, setLoading] = useState(() => Boolean(getToken()));
+  const [loading, setLoading] = useState(() => Boolean(getToken()) || isTourActive());
   const [error, setError] = useState<string | null>(null);
   // Per-module collapse map ({ [sectionKey]: collapsed }); absent ⇒ collapsed.
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => loadCollapseState(COLLAPSE_KEY));
@@ -90,10 +86,13 @@ export function ObjectivesView() {
   const [launching, setLaunching] = useState<number | null>(null);
   const [exercisePrompt, setExercisePrompt] = useState<TargetingExercise | null>(null);
   const [goingToExercise, setGoingToExercise] = useState(false);
+  // During the guided tour every module and criterion is forced open so the step
+  // that spotlights an objective card isn't pointing at collapsed, invisible content.
+  const tour = isTourActive();
 
   const load = useCallback(async (initial: boolean) => {
     try {
-      const r = await fetch(`${API_BASE}/me/objectives`, { headers: authHeaders() });
+      const r = await authedFetch(`${API_BASE}/me/objectives`);
       const d: ObjectivesResponse = await r.json();
       setData(d);
     } catch {
@@ -105,7 +104,7 @@ export function ObjectivesView() {
 
   useEffect(() => {
     document.title = 'My Skills';
-    if (!getToken()) return;
+    if (!getToken() && !isTourActive()) return;
     void (async () => {
       await load(true);
     })();
@@ -140,13 +139,13 @@ export function ObjectivesView() {
 
   async function toggleObjectiveOptout(item: ObjectiveItem) {
     const method = item.opted_out ? 'DELETE' : 'POST';
-    await fetch(`${API_BASE}/me/objectives/${item.objective_id}/optout`, { method, headers: authHeaders() });
+    await authedFetch(`${API_BASE}/me/objectives/${item.objective_id}/optout`, { method });
     await load(false);
   }
 
   async function toggleModuleOptout(moduleId: number, allOptedOut: boolean) {
     const method = allOptedOut ? 'DELETE' : 'POST';
-    await fetch(`${API_BASE}/me/modules/${moduleId}/optout`, { method, headers: authHeaders() });
+    await authedFetch(`${API_BASE}/me/modules/${moduleId}/optout`, { method });
     await load(false);
   }
 
@@ -159,11 +158,13 @@ export function ObjectivesView() {
   }
 
   function isOpen(key: string): boolean {
+    if (tour) return true; // tour: keep every module expanded
     // Module rows: absent from the map ⇒ collapsed (default on first ever visit).
     return collapsed[key] === false;
   }
 
   function isSectionOpen(key: string): boolean {
+    if (tour) return true; // tour: keep every section expanded
     // Course sections default to expanded (absent or false ⇒ open) so a student
     // sees the section headers and collapses the ones they want to hide.
     return collapsed[key] !== true;
@@ -252,8 +253,14 @@ export function ObjectivesView() {
               </div>
               {open && (
                 <ul className="objectives-list">
-                  {section.objectives.map((item) => (
-                    <li className={`objective-card${item.opted_out ? ' objective-card--opted-out' : ''}`} key={item.objective.slug}>
+                  {section.objectives.map((item) => {
+                    const critOpen = tour || Boolean(criteriaOpen[item.objective.slug]);
+                    return (
+                    <li
+                      className={`objective-card${item.opted_out ? ' objective-card--opted-out' : ''}`}
+                      key={item.objective.slug}
+                      data-tour-id={`objective-${item.objective.slug}`}
+                    >
                       <div className="objective-card__head">
                         <div>
                           <div className="objective-card__label">{item.objective.label}</div>
@@ -288,15 +295,15 @@ export function ObjectivesView() {
                           <button
                             type="button"
                             className="objective-card__criteria-toggle"
-                            aria-expanded={Boolean(criteriaOpen[item.objective.slug])}
+                            aria-expanded={critOpen}
                             onClick={() =>
                               setCriteriaOpen((c) => ({ ...c, [item.objective.slug]: !c[item.objective.slug] }))
                             }
                           >
-                            <span aria-hidden="true">{criteriaOpen[item.objective.slug] ? '▾' : '▸'}</span>{' '}
+                            <span aria-hidden="true">{critOpen ? '▾' : '▸'}</span>{' '}
                             {item.criteria.length} criteria
                           </button>
-                          {criteriaOpen[item.objective.slug] && (
+                          {critOpen && (
                             <ul className="objective-card__criteria-list">
                               {[...item.criteria]
                                 .sort((a, b) => a.position - b.position)
@@ -336,7 +343,8 @@ export function ObjectivesView() {
                         )}
                       </div>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               )}
             </section>

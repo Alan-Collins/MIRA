@@ -24,6 +24,9 @@ interface ChatPanelProps {
   onRetry?: (() => void) | null;
   // Extra classes (e.g. `hidden` on phones when another panel is active).
   className?: string;
+  // Pin newest content to the bottom as it grows (chat-style). Used by the auto-playing
+  // tour so the final bubble is never clipped; off for live sessions. See MessageList.
+  stickToBottom?: boolean;
 }
 
 export function ChatPanel({
@@ -38,6 +41,7 @@ export function ChatPanel({
   onMarkerClick,
   onRetry,
   className = '',
+  stickToBottom = false,
 }: ChatPanelProps) {
   const [retryCoolingDown, setRetryCoolingDown] = useState(false);
   const cooldownTimer = useRef<number | null>(null);
@@ -92,6 +96,7 @@ export function ChatPanel({
         onEvidenceLinkClick={onEvidenceLinkClick}
         onExerciseLaunch={onExerciseLaunch}
         onMarkerClick={onMarkerClick}
+        stickToBottom={stickToBottom}
       />
       {onRetry && (
         <div className="chat-retry-bar">

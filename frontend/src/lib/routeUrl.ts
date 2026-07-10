@@ -41,6 +41,8 @@ const SEGMENT_BY_ROUTE: Record<AppRoute, string> = {
   reporting: 'reporting',
   'issue-reports': 'issue-reports',
   'code-playground': 'code-playground',
+  'tour-pair-coding': 'tour-pair-coding',
+  'tour-mentor': 'tour-mentor',
 };
 
 const ROUTE_BY_SEGMENT: Record<string, AppRoute> = Object.fromEntries(
@@ -67,6 +69,10 @@ const DEEP_LINK_FALLBACK: Partial<Record<AppRoute, ParsedRoute>> = {
   'predict-run': { route: 'exercise-list', state: { kind: 'predict_run' } },
   'persona-select': { route: 'exercise-list', state: { kind: 'ta_office_hours' } },
   testout: { route: 'user-home' },
+  // Tour session views only exist inside a live tour; a cold deep link into one
+  // has no tour context, so fall back to login.
+  'tour-pair-coding': { route: 'login' },
+  'tour-mentor': { route: 'login' },
 };
 
 /** Serialize a route + its URL-safe state to a location hash (e.g. `#/help/pair-coding`). */

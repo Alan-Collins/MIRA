@@ -1,0 +1,158 @@
+/* Guided tour overlay — spotlight blockers, glow ring, callout, exit chip, and
+   (reserved for the session views in 06/07) the playback bar. The whole tour
+   layer sits well above the app; the modal sits above the blockers; the exit
+   chip sits above everything. */
+
+/* ── Spotlight ─────────────────────────────────────────────────────────── */
+
+.tour-spotlight,
+.tour-blocker--full {
+  position: fixed;
+  z-index: 2000;
+}
+
+/* The four bands around a highlight cutout stay transparent: when a step points at
+   a UI element (an interface tour or a button like "Leave session") the rest of the
+   app must remain clearly visible — the glow ring alone draws the eye, and nothing
+   else on screen changes. The bands keep `pointer-events: auto` so they still swallow
+   stray clicks and enforce the tour's linearity. */
+.tour-blocker {
+  position: fixed;
+  background: transparent;
+  z-index: 2000;
+  pointer-events: auto;
+}
+
+/* Modal-only steps: the blocker only needs to swallow stray clicks. It stays fully
+   transparent so the interface the modal is describing is visible without obstruction —
+   the modal's own surface + shadow give it enough separation. */
+.tour-blocker--full {
+  inset: 0;
+  background: transparent;
+  pointer-events: auto;
+}
+
+.tour-ring {
+  position: fixed;
+  z-index: 2001;
+  pointer-events: none;
+  border: 2px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 4px var(--accent-glow), 0 0 18px 4px var(--accent-glow);
+  transition: top 0.15s ease, left 0.15s ease, width 0.15s ease, height 0.15s ease;
+}
+
+.tour-callout {
+  position: fixed;
+  z-index: 2001;
+  pointer-events: none;
+  background: var(--accent);
+  color: #fff;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  white-space: nowrap;
+}
+
+/* ── Tour modal (reuses .modal-overlay / .modal, lifted above the blockers) ── */
+
+/* Drop the inherited .modal-overlay dim (rgba(0,0,0,0.6)) entirely: during the tour
+   the app behind the modal must stay clearly visible while it's being described. The
+   modal keeps its own surface + a strong shadow (below) so it still reads as a
+   distinct, focused layer against the live interface. */
+.tour-modal-overlay {
+  z-index: 2100;
+  background: transparent;
+}
+
+.tour-modal {
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55);
+}
+
+.tour-modal-body {
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.tour-modal-body :first-child { margin-top: 0; }
+.tour-modal-body :last-child { margin-bottom: 0; }
+.tour-modal-body ul { margin: 8px 0; padding-left: 20px; }
+.tour-modal-body li { margin: 4px 0; }
+.tour-modal-body code {
+  font-family: var(--font-code);
+  background: var(--surface2);
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 0.92em;
+}
+
+/* ── Exit chip ─────────────────────────────────────────────────────────── */
+
+.tour-exit-chip {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 2200;
+  background: var(--surface2);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  padding: 8px 16px;
+  cursor: pointer;
+}
+
+.tour-exit-chip:hover {
+  color: var(--text);
+  border-color: var(--border-hi);
+}
+
+/* ── Playback bar (tour session views, sessions 06/07) ───────────────────── */
+
+/* Floats over the inert session view; it is the only clickable surface during a
+   playback step, so it sits above the app but below the exit chip. */
+.tour-playback-bar {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2100;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: center;
+  padding: 8px 12px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+}
+
+/* Tour session chat panels are read-only: the animated script is the whole
+   show, so the live input row is hidden. */
+.tour-chat .chat-input-row {
+  display: none;
+}
+
+/* Layout-neutral wrappers that give the pair-coding interface-highlight steps a
+   stable `data-tour-id` to spotlight. Each mirrors the flex role of the panel it
+   wraps so the surrounding layout is unchanged: `--grow` fills the axis (code
+   editor, chat), the bare anchor holds its intrinsic size (terminal). */
+.tour-anchor {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  flex-shrink: 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+.tour-anchor--grow {
+  flex: 1;
+}

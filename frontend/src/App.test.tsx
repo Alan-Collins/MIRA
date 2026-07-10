@@ -230,3 +230,63 @@ describe('App hash deep-linking', () => {
     expect(window.location.hash).toBe('#/help/faq');
   });
 });
+
+describe('App tour mode', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    localStorage.clear();
+    sessionStorage.clear();
+    window.location.hash = '';
+    window.history.replaceState(null, '');
+  });
+
+  function dispatchNavigate(route: string, state?: unknown) {
+    act(() => {
+      window.dispatchEvent(new CustomEvent('mira:navigate', { detail: { route, state } }));
+    });
+  }
+
+  it('remaps a pair-coding navigation to the tour session view while the tour is active', async () => {
+    // The tour is at the step whose highlighted action is the pair-coding card,
+    // so it resumes on the Practice landing.
+    sessionStorage.setItem('mira:tour', JSON.stringify({ stepId: 'goto-pair' }));
+    routeFetch(200);
+    await renderApp();
+    expect(await screen.findByRole('heading', { name: /^practice$/i })).toBeInTheDocument();
+
+    dispatchNavigate('exercise-list', { kind: 'pair_coding' });
+
+    // The remap lands on the real animated pair-coding tour view (its read-only editor mounts).
+    expect(await screen.findByRole('textbox', { name: /code/i })).toBeInTheDocument();
+    expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('tour-pair-coding');
+  });
+
+  it('does not validate a stored token on startup while the tour is active', async () => {
+    localStorage.setItem('mira:token', 'good-token');
+    localStorage.setItem('mira:role', 'user');
+    sessionStorage.setItem('mira:tour', JSON.stringify({ stepId: 'welcome-dashboard' }));
+    routeFetch(200);
+
+    await renderApp();
+
+    expect(await screen.findByRole('heading', { name: /^home$/i })).toBeInTheDocument();
+    expect(mockFetch).not.toHaveBeenCalledWith('/auth/me', expect.anything());
+  });
+
+  it('resumes a mid-tour reload at the stored step’s route, with no token and no validateToken', async () => {
+    // A mid-tour reload with no token must land on the stored step's anchor
+    // route (here 'practice-intro' → 'practice'), not bounce to login, and must
+    // not fire the backend token check (design §7).
+    sessionStorage.setItem('mira:tour', JSON.stringify({ stepId: 'practice-intro' }));
+    routeFetch(200);
+
+    await renderApp();
+
+    // The practice-intro modal (title "Practice") confirms the tour resumed at
+    // this step, rendered over the real Practice landing.
+    expect(await screen.findByRole('dialog', { name: /^practice$/i })).toBeInTheDocument();
+    expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('practice');
+    expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
+    expect(mockFetch).not.toHaveBeenCalledWith('/auth/me', expect.anything());
+  });
+});

@@ -3,6 +3,11 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AppRoute } from '../lib/navigate';
 
+/** Activate the tour flag directly (sessionStorage), avoiding a static tourState import. */
+function activateTour() {
+  sessionStorage.setItem('mira:tour', JSON.stringify({ stepId: 'welcome-dashboard' }));
+}
+
 const mockNavigate = vi.fn();
 vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
 
@@ -104,6 +109,54 @@ describe('AppShell — student navigation', () => {
     await userEvent.click(screen.getByRole('button', { name: /log out/i }));
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('login'));
     expect(mockLogout).toHaveBeenCalled();
+  });
+
+  it('tags each sidebar section button with a nav-<id> data-tour-id', async () => {
+    await renderShell();
+    expect(screen.getByRole('button', { name: /^practice$/i })).toHaveAttribute(
+      'data-tour-id',
+      'nav-practice',
+    );
+    expect(screen.getByRole('button', { name: /^my progress$/i })).toHaveAttribute(
+      'data-tour-id',
+      'nav-my-progress',
+    );
+  });
+});
+
+describe('AppShell — tour replay', () => {
+  it('shows a "Replay tour" button for a student who is not touring', async () => {
+    mockGetUserRole.mockReturnValue('user');
+    await renderShell();
+    expect(screen.getByRole('button', { name: /replay tour/i })).toBeInTheDocument();
+  });
+
+  it('starts the tour when Replay tour is clicked', async () => {
+    mockGetUserRole.mockReturnValue('user');
+    await renderShell();
+    await userEvent.click(screen.getByRole('button', { name: /replay tour/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('user-home');
+  });
+
+  it('hides the Replay tour button while the tour is already active', async () => {
+    mockGetUserRole.mockReturnValue('user');
+    activateTour();
+    await renderShell();
+    expect(screen.queryByRole('button', { name: /replay tour/i })).not.toBeInTheDocument();
+  });
+
+  it('does not show Replay tour for a manager', async () => {
+    mockGetUserRole.mockReturnValue('manager');
+    await renderShell('manager-home');
+    expect(screen.queryByRole('button', { name: /replay tour/i })).not.toBeInTheDocument();
+  });
+
+  it('renders the student sidebar for a manager replaying the tour', async () => {
+    mockGetUserRole.mockReturnValue('manager');
+    activateTour();
+    await renderShell('user-home');
+    expect(screen.getByRole('button', { name: /^practice$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^content$/i })).not.toBeInTheDocument();
   });
 });
 

@@ -12,6 +12,13 @@ interface MessageListProps {
   onExerciseLaunch?: (exerciseId: number) => void;
   /** Open the read-only transcript of a consulted popup mentor conversation. */
   onMarkerClick?: (popupConvId: string) => void;
+  /**
+   * Keep the newest content pinned to the bottom of the viewport as it grows, chat-style
+   * (used by the auto-playing tour, where nobody can scroll to chase a reply). Off by
+   * default: live sessions instead land the top of each new reply at the top so a long
+   * answer reads from its beginning.
+   */
+  stickToBottom?: boolean;
 }
 
 export function MessageList({
@@ -21,6 +28,7 @@ export function MessageList({
   onEvidenceLinkClick,
   onExerciseLaunch,
   onMarkerClick,
+  stickToBottom = false,
 }: MessageListProps) {
   const ref = useRef<HTMLDivElement>(null);
   const prevLenRef = useRef(0);
@@ -31,6 +39,14 @@ export function MessageList({
     const prevLen = prevLenRef.current;
     const len = entries.length;
     prevLenRef.current = len;
+
+    // Stick-to-bottom mode: follow the newest content on every change (append *or*
+    // streaming growth) so the final bubble's bottom (plus the list's padding) always
+    // stays in view instead of being clipped below the fold.
+    if (stickToBottom) {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
 
     if (prevLen === 0) {
       // First population — initial mount or a resumed session's history load.
@@ -48,7 +64,7 @@ export function MessageList({
     // len <= prevLen: a streaming delta grew the last entry's text (or it was
     // trimmed on retry). Leave the scroll position alone — don't chase the
     // stream or fight a reader who scrolled up.
-  }, [entries]);
+  }, [entries, stickToBottom]);
 
   // The reply is being generated whenever the user spoke last; any peer reply
   // or system notice (errors, rate limits) ends the wait.

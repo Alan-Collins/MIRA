@@ -45,6 +45,11 @@ describe('parseHash', () => {
     expect(parseHash('#/home')).toEqual({ route: 'user-home' });
   });
 
+  it('parses the tour session routes', () => {
+    expect(parseHash('#/tour-pair-coding')).toEqual({ route: 'tour-pair-coding' });
+    expect(parseHash('#/tour-mentor')).toEqual({ route: 'tour-mentor' });
+  });
+
   it('parses the help section', () => {
     expect(parseHash('#/help/pair-coding')).toEqual({ route: 'help', state: { section: 'pair-coding' } });
     expect(parseHash('#/help')).toEqual({ route: 'help' });
@@ -80,6 +85,8 @@ describe('round-trip', () => {
     ['help', { section: 'faq' }],
     ['exercise-list', { kind: 'ta_office_hours' }],
     ['mentor-standalone', { convId: 'conv-99' }],
+    ['tour-pair-coding', undefined],
+    ['tour-mentor', undefined],
   ];
   it.each(cases)('routeToHash → parseHash preserves %s', (route, state) => {
     const parsed = parseHash(routeToHash(route, state));
@@ -109,5 +116,12 @@ describe('deepLinkFallback', () => {
   it('leaves a reconstructable route untouched', () => {
     const parsed = { route: 'help' as AppRoute, state: { section: 'faq' } };
     expect(deepLinkFallback(parsed)).toBe(parsed);
+  });
+
+  it('falls a cold tour session deep-link back to login', () => {
+    // Tour routes require live tour context; entered cold from a URL they have
+    // none, so they degrade to the login page rather than a broken tour view.
+    expect(deepLinkFallback({ route: 'tour-pair-coding' })).toEqual({ route: 'login' });
+    expect(deepLinkFallback({ route: 'tour-mentor' })).toEqual({ route: 'login' });
   });
 });
