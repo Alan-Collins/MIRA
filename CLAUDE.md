@@ -10,6 +10,13 @@ both relevant files before starting.
 - Maintain a PROGRESS.md file tracking: completed tasks ✅, current task 🔄, next tasks 📋
 - Update it before every stopping point
 - Never consider a session complete without updating this file
+- **PROGRESS.md is a large, append-only changelog, newest entry first.** To add an entry, `Read`
+  **only the first ~40 lines** (`Read` with `limit: 40`) to see the current format and the
+  `# Progress` header, then `Edit` to insert your new `## …` section immediately after that
+  header. **Do not read the whole file** — you only need the head to append, and reading it all
+  wastes tens of thousands of tokens. Older entries live in `PROGRESS_ARCHIVE.md`; leave it alone
+  unless you specifically need history. When the live file grows past ~20 entries, move the oldest
+  ones to the top of `PROGRESS_ARCHIVE.md` to keep PROGRESS.md small.
 - When you need to ask the user a question or seek a decision, always use the AskUserQuestion
   tool. Never ask questions in plain text output — they are easy to overlook and create
   confusion when mixed with other content.
