@@ -1,5 +1,30 @@
 # Progress
 
+## 🔄 Guided tour — Session 02: `tour-*` routes, route remapping, App wiring (2026-07-10)
+
+Adds the two tour session routes, the navigation remap, and the App plumbing so starting the tour
+and clicking the (future-highlighted) pair-coding / mentor cards lands on purpose-built tour views
+instead of the raw fetch/socket-heavy ones. Real tour views arrive in sessions 06/07; this session
+ships identifiable placeholders.
+
+- **✅ Routes.** `navigate.ts` `AppRoute` gains `'tour-pair-coding' | 'tour-mentor'`; `routeUrl.ts`
+  gets matching `SEGMENT_BY_ROUTE` entries (round-trip through `parseHash`/`routeToHash`) and a
+  deep-link fallback → `login` (a cold URL into a tour route has no tour context).
+- **✅ New `frontend/src/tour/steps.ts`.** Minimal for now: `remapRouteForTour(parsed)` maps
+  `exercise-list`/`kind:'pair_coding'` → `tour-pair-coding` and `mentor-standalone` → `tour-mentor`;
+  everything else unchanged. Full `TOUR_STEPS` table lands in session 04.
+- **✅ Placeholder views.** `TourPairCodingView` / `TourMentorView` — UI-only stubs (labelled div,
+  `data-testid`), no fetch/socket, preserving the zero-network guarantee.
+- **✅ `App.tsx` wiring.** Both routes added to `FULL_SCREEN`; lazy-loaded `renderRoute` cases (own
+  bundle chunks, like `ReportingView`); `handleNavigate` applies `remapRouteForTour(next)` when
+  `isTourActive()`; `getStartup()` resumes a mid-tour reload on the dashboard (INTERIM — session 04
+  swaps in `routeForStep`) and the `validating`/`validateToken` gate is skipped when the flag is set,
+  so a tokenless mid-tour reload doesn't bounce to login.
+- **Verification.** New/updated tests: `steps.test.ts` (remap mappings), `routeUrl.test.ts` (new
+  segments + login fallback), `App.test.tsx` (tour-active navigate → tour placeholder, and no
+  `/auth/me` on tour startup). Full frontend suite green (1171); `npm run build` clean, tour views
+  split into their own chunks.
+
 ## 🔄 Guided tour — Session 01: state, entry points, `data-tour-id` hooks (2026-07-10)
 
 Foundation for the scripted client-side product tour (design in `.scratch/guided_tour/design.md`).

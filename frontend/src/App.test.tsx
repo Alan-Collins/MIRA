@@ -230,3 +230,43 @@ describe('App hash deep-linking', () => {
     expect(window.location.hash).toBe('#/help/faq');
   });
 });
+
+describe('App tour mode', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    localStorage.clear();
+    sessionStorage.clear();
+    window.location.hash = '';
+    window.history.replaceState(null, '');
+  });
+
+  function dispatchNavigate(route: string, state?: unknown) {
+    act(() => {
+      window.dispatchEvent(new CustomEvent('mira:navigate', { detail: { route, state } }));
+    });
+  }
+
+  it('remaps a pair-coding navigation to the tour placeholder while the tour is active', async () => {
+    sessionStorage.setItem('mira:tour', JSON.stringify({ stepId: 'welcome-dashboard' }));
+    routeFetch(200);
+    await renderApp();
+    expect(await screen.findByRole('heading', { name: /^home$/i })).toBeInTheDocument();
+
+    dispatchNavigate('exercise-list', { kind: 'pair_coding' });
+
+    expect(await screen.findByTestId('tour-pair-coding-view')).toBeInTheDocument();
+    expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('tour-pair-coding');
+  });
+
+  it('does not validate a stored token on startup while the tour is active', async () => {
+    localStorage.setItem('mira:token', 'good-token');
+    localStorage.setItem('mira:role', 'user');
+    sessionStorage.setItem('mira:tour', JSON.stringify({ stepId: 'welcome-dashboard' }));
+    routeFetch(200);
+
+    await renderApp();
+
+    expect(await screen.findByRole('heading', { name: /^home$/i })).toBeInTheDocument();
+    expect(mockFetch).not.toHaveBeenCalledWith('/auth/me', expect.anything());
+  });
+});
