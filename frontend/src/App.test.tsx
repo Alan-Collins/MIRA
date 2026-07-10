@@ -246,7 +246,7 @@ describe('App tour mode', () => {
     });
   }
 
-  it('remaps a pair-coding navigation to the tour placeholder while the tour is active', async () => {
+  it('remaps a pair-coding navigation to the tour session view while the tour is active', async () => {
     // The tour is at the step whose highlighted action is the pair-coding card,
     // so it resumes on the Practice landing.
     sessionStorage.setItem('mira:tour', JSON.stringify({ stepId: 'goto-pair' }));
@@ -256,7 +256,8 @@ describe('App tour mode', () => {
 
     dispatchNavigate('exercise-list', { kind: 'pair_coding' });
 
-    expect(await screen.findByTestId('tour-pair-coding-view')).toBeInTheDocument();
+    // The remap lands on the real animated pair-coding tour view (its read-only editor mounts).
+    expect(await screen.findByRole('textbox', { name: /code/i })).toBeInTheDocument();
     expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('tour-pair-coding');
   });
 

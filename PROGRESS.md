@@ -1,5 +1,34 @@
 # Progress
 
+## ✅ Guided tour — Session 06: `TourPairCodingView` + `PAIR_CODING_SCRIPT` (2026-07-10)
+
+Replaced the session-02 pair-coding placeholder with the real animated exercise. Recomposes the
+*presentational* panels of `PairCodingView` — read-only `EditableCodePanel`, `TerminalPanel`,
+solo `ChatPanel` (input hidden) under a Leave-only `TopBar` — driven by `useTourScript`. Mounts
+**no** WebSocket and makes **no** fetches, so the zero-network guarantee (design §7) holds.
+
+- **✅ New `frontend/src/tour/scripts.ts`.** `PAIR_CODING_SCRIPT: ScriptEvent[]` encoding design §4's
+  four beats of the DNA mismatch-counting driver exercise: (1) `set-code` types out a correct
+  *basic* comparison loop + a `[CODE CHANGE]` `user-message`; (2) a `terminal` Run showing the
+  student's own stdout `Mismatches: 2` on a no-N case (no test harness on Run); (3) a `system` pill
+  with the **verbatim** `run_hidden_tests` `TOOL_NOTICES` copy, then a `peer-stream` **behavioural**
+  leading question about unknown bases — never "tests failed"/assertion leakage (§5 fidelity); (4) a
+  tentative, incomplete `user-message` leaving N-handling unresolved (session ends in progress,
+  seeding the mentor chat + profile misconception). Exports `PAIR_STARTER_CODE` + `RUN_HIDDEN_TESTS_NOTICE`.
+- **✅ New `frontend/src/tour/TourPairCodingView.tsx`.** Wires one `useChatHistory` + `setCode`/
+  `setTermLines` into `useTourScript(PAIR_CODING_SCRIPT)`; read-only editor, `tour-chat` chat with a
+  no-op `onSend`, floating **Pause / Skip-to-end** bar (`.tour-playback-bar`, now fixed-positioned
+  in tour.css). Calls `useTour().advance()` from the script's `onDone`. `App.tsx` already lazy-imports
+  this path, so the route now resolves to the real view with no App edit.
+- **Verification.** New `TourPairCodingView.test.tsx` (6 tests, `vi.useFakeTimers()`, CodeMirror
+  queried by role like `PairCodingView.test.tsx`): playback fills editor→terminal→chat in order; the
+  `run_hidden_tests` pill renders byte-for-byte; the AI line is a question with no "tests failed"/
+  "assert" leakage; Pause halts + Skip flushes the full transcript; `advance()` fires exactly once
+  on completion; chat input hidden (injected the `.tour-chat` rule so `toBeVisible()` reflects the
+  real mechanism). Updated the App remap test's stale placeholder `data-testid` selector to the real
+  editor. Full suite **1213/1213** green; `npm run build` typechecks/bundles clean (view lazy-chunks
+  at 4.5 kB).
+
 ## ✅ Guided tour — Session 05: `useTourScript` playback hook (2026-07-10)
 
 The reusable playback engine both animated tour conversations (pair-coding 06, mentor 07) will

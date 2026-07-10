@@ -96,14 +96,25 @@
   border-color: var(--border-hi);
 }
 
-/* ── Playback bar (reserved for the tour session views, sessions 06/07) ──── */
+/* ── Playback bar (tour session views, sessions 06/07) ───────────────────── */
 
+/* Floats over the inert session view; it is the only clickable surface during a
+   playback step, so it sits above the app but below the exit chip. */
 .tour-playback-bar {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2100;
   display: flex;
   align-items: center;
   gap: 12px;
   justify-content: center;
-  padding: 10px;
+  padding: 8px 12px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
 }
 
 /* Tour session chat panels are read-only: the animated script is the whole
