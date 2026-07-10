@@ -3,6 +3,7 @@ import { getUserRole, logout } from '../lib/auth';
 import { navigate, type AppRoute } from '../lib/navigate';
 import { ManagerBanner } from './ManagerBanner';
 import { IssueNotificationBell } from './manager/IssueNotificationBell';
+import { isTourActive, startTour } from '../tour/tourState';
 import {
   MANAGER_SECTIONS,
   STUDENT_SECTIONS,
@@ -30,7 +31,9 @@ export function AppShell({ route, routeState, children }: AppShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const role = getUserRole();
   const impersonating = sessionStorage.getItem(IMPERSONATING_KEY) === 'true';
-  const managerMode = role === 'manager' && !impersonating;
+  // Treat an active tour like impersonation: a manager replaying the tour sees
+  // the student sidebar, and the tour never touches auth state.
+  const managerMode = role === 'manager' && !impersonating && !isTourActive();
   const sections = managerMode ? MANAGER_SECTIONS : STUDENT_SECTIONS;
   const homeRoute: AppRoute = managerMode ? 'manager-home' : 'user-home';
 
@@ -62,6 +65,7 @@ export function AppShell({ route, routeState, children }: AppShellProps) {
               <button
                 key={section.id}
                 className={active ? 'sidebar-link active' : 'sidebar-link'}
+                data-tour-id={`nav-${section.id}`}
                 aria-current={active ? 'page' : undefined}
                 onClick={() => navigate(sectionTargetRoute(section), sectionTargetState(section))}
               >
@@ -71,6 +75,11 @@ export function AppShell({ route, routeState, children }: AppShellProps) {
           })}
         </nav>
         <div className="sidebar-footer">
+          {!managerMode && !isTourActive() && (
+            <button className="btn-secondary" onClick={() => startTour()}>
+              Replay tour
+            </button>
+          )}
           {managerMode && <IssueNotificationBell />}
           {managerMode && (
             <button className="btn-secondary" onClick={handleViewAsUser}>

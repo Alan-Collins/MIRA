@@ -1,5 +1,31 @@
 # Progress
 
+## 🔄 Guided tour — Session 01: state, entry points, `data-tour-id` hooks (2026-07-10)
+
+Foundation for the scripted client-side product tour (design in `.scratch/guided_tour/design.md`).
+This session only: the tour-mode flag, the two entry points, and the `data-tour-id` targets later
+sessions highlight. No overlay/scripted views yet — "Take a tour" sets the flag and lands on the
+student dashboard with nothing tour-specific rendered.
+
+- **✅ New `frontend/src/tour/tourState.ts`.** `mira:tour` sessionStorage flag storing
+  `{ stepId }`; `isTourActive` / `getTourStepId` / `setTourStepId`; `startTour()` (sets first step
+  `welcome-dashboard`, `navigate('user-home')`); `endTour()` (clears flag, routes to `user-home`
+  with a token else `login`). Never reads/writes `mira:token`/`mira:role`/`mira:username`, so a
+  logged-in replay is auth-safe. Full lifecycle tests in `tourState.test.ts`.
+- **✅ Entry points.** `LoginView` gains a secondary "Take a tour" button → `startTour()`
+  (`btn-secondary` + a `.login-tour` margin, no new tokens). `AppShell` gains a "Replay tour"
+  footer button shown only for a student not already touring (`!managerMode && !isTourActive()`).
+- **✅ Manager-in-tour rule.** `managerMode = role==='manager' && !impersonating && !isTourActive()`
+  so a manager replaying the tour sees the **student** sidebar.
+- **✅ `data-tour-id` hooks.** `nav-${section.id}` on each sidebar section button;
+  `card-${slugify(label)}` on `SectionLandingView` cards; `topbar-leave` on the TopBar Leave button.
+  Confirmed the target labels slugify to `card-pair-coding`, `card-mentor-chat`, `card-my-skills`
+  (no mismatch). Cosmetic `data-tour-id` additions untested per the prompt beyond AppShell coverage.
+- **Verification.** New/updated tests: `tourState`, `LoginView` (tour button), `AppShell` (replay
+  visibility per role/tour state, `data-tour-id`s, manager-in-tour → student sidebar). Full
+  frontend suite green (one unrelated MentorModal timeout under full-suite load, passes isolated);
+  `npm run build` typecheck/bundle clean.
+
 ## ✅ Section-first navigation + dashboard home (2026-07-08)
 
 Reworking navigation so **home stops mirroring the sidebar** and the card affordances lost in

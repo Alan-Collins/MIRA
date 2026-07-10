@@ -32,7 +32,11 @@ export function TopBar({ logoLabel, logoSuffix, status, onLeave, onEnd, children
         </div>
         {children}
         {onLeave && (
-          <button className="btn-secondary leave-btn" onClick={handleLeaveClick}>
+          <button
+            className="btn-secondary leave-btn"
+            data-tour-id="topbar-leave"
+            onClick={handleLeaveClick}
+          >
             Leave Session
           </button>
         )}

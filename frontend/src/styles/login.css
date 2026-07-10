@@ -8,6 +8,10 @@
   padding: 24px;
 }
 
+.login-tour {
+  margin-top: 16px;
+}
+
 .login-card {
   width: 100%;
   max-width: 360px;

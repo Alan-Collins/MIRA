@@ -1,6 +1,7 @@
 import { navigate } from '../lib/navigate';
 import { useExerciseCounts, cardClass } from '../lib/exerciseCounts';
 import type { NavSection } from '../components/appShellNav';
+import { slugify } from '../lib/slugify';
 
 /**
  * Generic landing page for a multi-item nav section: a card grid built from the
@@ -24,6 +25,7 @@ export function SectionLandingView({ section }: { section: NavSection }) {
                 key={item.label}
                 className={className}
                 role="button"
+                data-tour-id={`card-${slugify(item.label)}`}
                 onClick={() => navigate(item.route, item.state)}
               >
                 <h3>{item.label}</h3>
