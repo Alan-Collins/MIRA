@@ -1,5 +1,34 @@
 # Progress
 
+## ✅ Guided tour — Session 07: `TourMentorView` + `MENTOR_SCRIPT` (2026-07-10)
+
+Replaced the session-02 mentor placeholder with the real animated mentor chat. Recomposes the
+*presentational* parts of `MentorStandaloneView` — canned `ConversationSidebar` + solo `ChatPanel`
+(input hidden) under a Leave-only `TopBar` — driven by `useTourScript`. Mounts **no** WebSocket and
+makes **no** fetches, so the zero-network guarantee (design §7) holds. Closes the loop the
+pair-coding exercise opened.
+
+- **✅ `frontend/src/tour/scripts.ts`.** Added `MENTOR_SCRIPT: ScriptEvent[]` encoding design §4's
+  mentor beats: greeting `peer-stream` → student review-request `user-message` → `system` pill
+  (**verbatim** `list_student_exercises` `TOOL_NOTICES` copy) → grounded `peer-stream` naming the
+  ambiguous-base (`N`) gap with a Socratic diagnostic question → student `user-message` revealing the
+  misconception → mentor `peer-stream` naming the fix + offering practice → `system` pill (**verbatim**
+  `create_exercise` copy) → `peer-stream` posting the clickable `[Practice: handling unknown bases]
+  (#/exercise/501)` link. Exports `LIST_STUDENT_EXERCISES_NOTICE`, `CREATE_EXERCISE_NOTICE`,
+  `MENTOR_PRACTICE_EXERCISE_ID` (501 — matches the canned profile's targeting exercise in `demoData.ts`).
+- **✅ New `frontend/src/tour/TourMentorView.tsx`.** One `useChatHistory('Mentor')` driven by
+  `useTourScript(MENTOR_SCRIPT)`; renders `TOUR_CONVERSATIONS` in `ConversationSidebar` (no-op
+  callbacks), a solo `tour-chat` `ChatPanel` with no-op `onSend` + no-op `onExerciseLaunch` (the
+  latter intercepts the practice link's click so it stays inert/decorative), and the floating
+  **Pause / Skip-to-end** bar. Calls `useTour().advance()` from the script's `onDone`. `App.tsx`
+  already lazy-imports this path, so no App edit was needed.
+- **Verification.** New `TourMentorView.test.tsx` (6 tests, `vi.useFakeTimers()`): canned sidebar
+  titles render; playback shows both tool-notice pills byte-for-byte; the `create_exercise` link
+  renders with the right href and clicking it neither changes the hash nor navigates; Pause halts +
+  Skip flushes the full transcript; `advance()` fires exactly once on completion; chat input hidden
+  (injected the `.tour-chat` rule so `toBeVisible()` reflects the real mechanism). Full suite
+  **1219/1219** green; `npm run build` typechecks/bundles clean.
+
 ## ✅ Guided tour — Session 06: `TourPairCodingView` + `PAIR_CODING_SCRIPT` (2026-07-10)
 
 Replaced the session-02 pair-coding placeholder with the real animated exercise. Recomposes the

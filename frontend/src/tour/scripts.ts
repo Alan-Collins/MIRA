@@ -89,3 +89,98 @@ export const PAIR_CODING_SCRIPT: ScriptEvent[] = [
       "difference? I'm not sure how I'd change the loop to skip those yet.",
   },
 ];
+
+// ── Mentor chat (mentor_standalone) ─────────────────────────────────────────────────────────────
+//
+// The mentor picks up the ambiguous-base (`N`) gap the pair-coding exercise left open, diagnoses
+// the misconception Socratically, and creates a targeted practice exercise — closing the loop. Its
+// tools are real, so each fires a verbatim `TOOL_NOTICES` system pill (design §4/§5). The
+// create_exercise beat posts a clickable `#/exercise/<id>` link, kept inert/decorative in the tour.
+
+/**
+ * Verbatim `list_student_exercises` tool-use notice — the `TOOL_NOTICES` description plus the
+ * `notify_tool_use` "using <tool> to <description>" framing (`base.py`). Kept as a constant so the
+ * test can assert byte-for-byte fidelity with the shipped system message.
+ */
+export const LIST_STUDENT_EXERCISES_NOTICE =
+  'using list_student_exercises to look up your exercise history';
+
+/** Verbatim `create_exercise` tool-use notice (same framing as above). */
+export const CREATE_EXERCISE_NOTICE =
+  'using create_exercise to build a custom practice exercise for you';
+
+/** Exercise id the mentor "creates"; matches the targeted-practice record in the canned profile
+ *  (`demoData.ts` TOUR_OBJECTIVES → ambiguous-bases → exercise_id 501). */
+export const MENTOR_PRACTICE_EXERCISE_ID = 501;
+
+export const MENTOR_SCRIPT: ScriptEvent[] = [
+  // Greeting — the mentor opens by offering to look back over recent work.
+  {
+    kind: 'peer-stream',
+    sender: 'Mentor',
+    text:
+      "Hi again! I'm your mentor — I can look back over your recent sessions and help you dig into " +
+      'anything that still feels fuzzy. What would you like to go over?',
+  },
+  { kind: 'pause', ms: 2600 },
+
+  // The student asks to review the exercise they just left in progress.
+  {
+    kind: 'user-message',
+    text:
+      'Can we review the DNA exercise I just did? I got the basic comparison working but ran out of ' +
+      'time on part of it.',
+  },
+  { kind: 'pause', ms: 2600 },
+
+  // The mentor really looks it up — a visible list_student_exercises pill — then gives a grounded
+  // reply that names the N-handling gap and asks a Socratic diagnostic question.
+  { kind: 'system', text: LIST_STUDENT_EXERCISES_NOTICE },
+  {
+    kind: 'peer-stream',
+    sender: 'Mentor',
+    text:
+      'I pulled up that session. Your mismatch-counting loop looked solid — you iterated over both ' +
+      'sequences and counted every differing position correctly. The one piece you left open was ' +
+      'the unknown base, N. When one of the two bases at a position is N, what does your current ' +
+      'loop count it as?',
+  },
+  { kind: 'pause', ms: 2800 },
+
+  // The student reveals the ambiguous-base misconception (N treated as just another mismatch).
+  {
+    kind: 'user-message',
+    text:
+      "It still counts as a mismatch, I think — N isn't equal to the other base, so my condition " +
+      'flags it. I sort of assumed that was fine; an N is different from an A, right?',
+  },
+  { kind: 'pause', ms: 2600 },
+
+  // The mentor names the misconception, sketches the fix (never writing the code for them), and
+  // offers a targeted practice exercise.
+  {
+    kind: 'peer-stream',
+    sender: 'Mentor',
+    text:
+      "That's the crux of it. N doesn't mean 'a base that differs' — it means 'we don't know this " +
+      "base yet.' So at an N position we can't claim the sequences differ, and it shouldn't add to " +
+      'the mismatch count. The fix is a single guard: skip the comparison whenever either base is ' +
+      'N. Want me to build you a short exercise to practice exactly that?',
+  },
+  { kind: 'pause', ms: 2600 },
+
+  { kind: 'user-message', text: 'Yes please, that would really help.' },
+  { kind: 'pause', ms: 2600 },
+
+  // The mentor really builds it — a visible create_exercise pill — then posts the clickable
+  // practice link into chat, closing the loop the exercise opened.
+  { kind: 'system', text: CREATE_EXERCISE_NOTICE },
+  {
+    kind: 'peer-stream',
+    sender: 'Mentor',
+    text:
+      'Done — here is a focused exercise that drops you straight into the ambiguous-base case: ' +
+      `[Practice: handling unknown bases](#/exercise/${MENTOR_PRACTICE_EXERCISE_ID}). Work through ` +
+      'it whenever you are ready, and ping me if you get stuck.',
+  },
+];
