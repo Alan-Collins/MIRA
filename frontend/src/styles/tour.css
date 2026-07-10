@@ -23,11 +23,12 @@
   pointer-events: auto;
 }
 
-/* Modal-only steps have nothing to point at, so a gentle dim separates the modal
-   from the app behind it while still letting the interface read through. */
+/* Modal-only steps: the blocker only needs to swallow stray clicks. It stays fully
+   transparent so the interface the modal is describing is visible without obstruction —
+   the modal's own surface + shadow give it enough separation. */
 .tour-blocker--full {
   inset: 0;
-  background: rgba(0, 0, 0, 0.35);
+  background: transparent;
   pointer-events: auto;
 }
 
@@ -58,8 +59,17 @@
 
 /* ── Tour modal (reuses .modal-overlay / .modal, lifted above the blockers) ── */
 
+/* Drop the inherited .modal-overlay dim (rgba(0,0,0,0.6)) entirely: during the tour
+   the app behind the modal must stay clearly visible while it's being described. The
+   modal keeps its own surface + a strong shadow (below) so it still reads as a
+   distinct, focused layer against the live interface. */
 .tour-modal-overlay {
   z-index: 2100;
+  background: transparent;
+}
+
+.tour-modal {
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55);
 }
 
 .tour-modal-body {

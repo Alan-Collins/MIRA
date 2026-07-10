@@ -71,7 +71,7 @@ export function TourPairCodingView(): ReactElement {
         </div>
         {/* `tour-chat` hides the input row (tour.css); onSend is a no-op safety net. */}
         <div className="tour-anchor tour-anchor--grow" data-tour-id="pair-chat">
-          <ChatPanel convId="" entries={entries} onSend={() => {}} className="tour-chat" />
+          <ChatPanel convId="" entries={entries} onSend={() => {}} className="tour-chat" stickToBottom />
         </div>
       </div>
       {active && <TourPlaybackBar player={player} />}

@@ -69,7 +69,60 @@ print("Mismatches:", count_mismatches("ACGTACGT", "ACGNACGA"))
 export const RUN_HIDDEN_TESTS_NOTICE =
   "using run_hidden_tests to privately check your current code against the exercise's hidden tests";
 
-export const PAIR_CODING_SCRIPT: ScriptEvent[] = [
+// ── Conversation pacing ─────────────────────────────────────────────────────────────────────────
+//
+// A human turn is: *read* the partner's last message, then *type* a reply — so the beat before a
+// student message scales with both lengths, which reads far more naturally than a flat interval
+// (a one-word "Yes please" shouldn't sit as long as a three-sentence rebuttal). The AI streams its
+// replies, so it needs only a short fixed "thinking" beat before the tokens start; running code and
+// sharing a snippet you just typed get their own hand-tuned beats. Keeping this a post-process over
+// a bare content timeline leaves the scripts below readable as pure content and the shared
+// `useTourScript` player untouched.
+const REACT_MS = 400; // baseline reaction before a human acts
+const READ_MS_PER_CHAR = 10; // skim-reading the partner's previous message
+const TYPE_MS_PER_CHAR = 14; // typing your own reply
+const THINK_MS = 800; // beat before the AI begins streaming a reply
+const RUN_MS = 1200; // hitting Run and waiting for the program to execute
+const SHARE_MS = 900; // sharing code you just finished typing ("here's my version")
+const MIN_BEAT_MS = 2500; // a student turn never feels quicker than this…
+const MAX_BEAT_MS = 7000; // …nor drags longer, however long the messages are
+
+const clampBeat = (ms: number) => Math.min(MAX_BEAT_MS, Math.max(MIN_BEAT_MS, ms));
+
+function withHumanPacing(events: ScriptEvent[]): ScriptEvent[] {
+  const out: ScriptEvent[] = [];
+  let lastPeerText = '';
+  let prevKind: ScriptEvent['kind'] | null = null;
+  for (const ev of events) {
+    if (ev.kind === 'user-message') {
+      // Just shared code you typed → a quick "here's my version"; otherwise read + type.
+      out.push({
+        kind: 'pause',
+        ms:
+          prevKind === 'set-code'
+            ? SHARE_MS
+            : clampBeat(REACT_MS + READ_MS_PER_CHAR * lastPeerText.length + TYPE_MS_PER_CHAR * ev.text.length),
+      });
+    } else if (ev.kind === 'peer-stream') {
+      out.push({ kind: 'pause', ms: THINK_MS });
+    } else if (ev.kind === 'set-code') {
+      // Read the partner's "go ahead and write it" prompt; the typing is the code animation itself.
+      out.push({ kind: 'pause', ms: REACT_MS + READ_MS_PER_CHAR * lastPeerText.length });
+    } else if (ev.kind === 'terminal') {
+      out.push({ kind: 'pause', ms: RUN_MS });
+    }
+    out.push(ev);
+    if (ev.kind === 'peer-stream') lastPeerText = ev.text;
+    if (ev.kind !== 'pause') prevKind = ev.kind;
+  }
+  return out;
+}
+
+/** Terminal prompt echoed before a run, so the output panel reads like a real shell session
+ *  (`$ python submission.py`). The `stdin` stream renders with the `$ ` prompt (see TerminalLine). */
+const RUN_PROMPT = { stream: 'stdin', text: 'python submission.py' } as const;
+
+export const PAIR_CODING_SCRIPT: ScriptEvent[] = withHumanPacing([
   // Beat 1 — the partner opens by restating the task (as the real pair_coder does on session start).
   {
     kind: 'peer-stream',
@@ -79,14 +132,12 @@ export const PAIR_CODING_SCRIPT: ScriptEvent[] = [
       'equal-length DNA sequences — but treat N, an unknown base, as never a mismatch. You drive; ' +
       "I'll watch and help you reason it out. How do you want to start?",
   },
-  { kind: 'pause', ms: 3000 },
 
   // Beat 2 — the student proposes an approach before writing anything.
   {
     kind: 'user-message',
     text: "I'll loop over both sequences together with zip and count every position where the two bases differ.",
   },
-  { kind: 'pause', ms: 2600 },
 
   // Beat 3 — the partner agrees; only now does the student write the code.
   {
@@ -94,21 +145,13 @@ export const PAIR_CODING_SCRIPT: ScriptEvent[] = [
     sender: 'Pair Coder',
     text: 'Sounds like a solid plan — zip lines the sequences up position by position. Go ahead and write it.',
   },
-  { kind: 'pause', ms: 2600 },
 
   // Beat 4 — the basic loop is typed into the editor, then the student shares it.
   { kind: 'set-code', code: PAIR_BASIC_LOOP },
   { kind: 'user-message', text: "Here's my first version." },
-  { kind: 'pause', ms: 2600 },
 
   // Beat 5 — Run executes the student's own script (no test harness); a simple no-N case passes.
-  {
-    kind: 'terminal',
-    lines: [
-      { stream: 'stdout', text: 'Mismatches: 2' },
-    ],
-  },
-  { kind: 'pause', ms: 2600 },
+  { kind: 'terminal', lines: [RUN_PROMPT, { stream: 'stdout', text: 'Mismatches: 2' }] },
 
   // Beat 6 — the partner fires run_hidden_tests (visible pill), then streams a *behavioural* leading
   // question. It never reveals hidden-test output or says "tests failed".
@@ -121,7 +164,6 @@ export const PAIR_CODING_SCRIPT: ScriptEvent[] = [
       'where one had an N in it and got a result I did not expect. What do you think should happen ' +
       'at a position where one of the bases is N, an unknown base?',
   },
-  { kind: 'pause', ms: 2800 },
 
   // Beat 7 — with the nudge, the student reasons to the fix.
   {
@@ -130,7 +172,6 @@ export const PAIR_CODING_SCRIPT: ScriptEvent[] = [
       "Ah — if a base is N we don't actually know it, so we can't call it a difference. I should skip " +
       'those positions instead of counting them. Let me add a guard.',
   },
-  { kind: 'pause', ms: 2600 },
 
   // Beat 8 — the partner encourages; the student writes the finished version.
   {
@@ -138,22 +179,14 @@ export const PAIR_CODING_SCRIPT: ScriptEvent[] = [
     sender: 'Pair Coder',
     text: "That's the right instinct — give it a go.",
   },
-  { kind: 'pause', ms: 2600 },
   { kind: 'set-code', code: PAIR_FIXED_LOOP },
   {
     kind: 'user-message',
     text: 'Added a check that skips a position whenever either base is N, then runs the comparison on the rest.',
   },
-  { kind: 'pause', ms: 2600 },
 
   // Beat 9 — the run now ignores the N position; the partner re-checks and confirms it's complete.
-  {
-    kind: 'terminal',
-    lines: [
-      { stream: 'stdout', text: 'Mismatches: 1' },
-    ],
-  },
-  { kind: 'pause', ms: 2600 },
+  { kind: 'terminal', lines: [RUN_PROMPT, { stream: 'stdout', text: 'Mismatches: 1' }] },
   { kind: 'system', text: RUN_HIDDEN_TESTS_NOTICE },
   {
     kind: 'peer-stream',
@@ -165,7 +198,7 @@ export const PAIR_CODING_SCRIPT: ScriptEvent[] = [
 
   // Beat 10 — hold on the completed session for a few seconds before the tour prompts the exit.
   { kind: 'pause', ms: 5000 },
-];
+]);
 
 // ── Mentor chat (mentor_standalone) ─────────────────────────────────────────────────────────────
 //
@@ -191,7 +224,7 @@ export const CREATE_EXERCISE_NOTICE =
  *  (`demoData.ts` TOUR_OBJECTIVES → ambiguous-bases → exercise_id 501). */
 export const MENTOR_PRACTICE_EXERCISE_ID = 501;
 
-export const MENTOR_SCRIPT: ScriptEvent[] = [
+export const MENTOR_SCRIPT: ScriptEvent[] = withHumanPacing([
   // Greeting — the mentor opens by offering to look back over recent work.
   {
     kind: 'peer-stream',
@@ -200,7 +233,6 @@ export const MENTOR_SCRIPT: ScriptEvent[] = [
       "Hi again! I'm your mentor — I can look back over your recent sessions and help you dig into " +
       'anything that still feels fuzzy. What would you like to go over?',
   },
-  { kind: 'pause', ms: 2600 },
 
   // The student asks the conceptual "why", having completed the exercise (with a nudge).
   {
@@ -209,7 +241,6 @@ export const MENTOR_SCRIPT: ScriptEvent[] = [
       'I just completed an exercise comparing bases and had to ignore differences when they are N. ' +
       'Can you talk me through why N is not a different base from other bases?',
   },
-  { kind: 'pause', ms: 2600 },
 
   // The mentor really looks it up — a visible list_student_exercises pill — then explains the
   // concept, grounded in the session the student just finished.
@@ -225,14 +256,12 @@ export const MENTOR_SCRIPT: ScriptEvent[] = [
       "simply don't know. Counting it as a difference would be claiming knowledge you don't have, " +
       'which is why you skip it.',
   },
-  { kind: 'pause', ms: 2800 },
 
   // The student consolidates the distinction in their own words.
   {
     kind: 'user-message',
     text: "That makes sense — 'unknown' isn't the same as 'different'. You can't compare against something you never read.",
   },
-  { kind: 'pause', ms: 2600 },
 
   // The mentor confirms and, since the fix came with help, offers a short solo exercise to lock it in.
   {
@@ -243,10 +272,8 @@ export const MENTOR_SCRIPT: ScriptEvent[] = [
       "so it's marked as *shown with help*. Want a short exercise to work the same idea on your own? " +
       "Doing it unassisted is what locks the skill in.",
   },
-  { kind: 'pause', ms: 2600 },
 
   { kind: 'user-message', text: 'Yes please, that would really help.' },
-  { kind: 'pause', ms: 2600 },
 
   // The mentor really builds it — a visible create_exercise pill — then posts the clickable
   // practice link into chat, closing the loop the exercise opened.
@@ -259,4 +286,4 @@ export const MENTOR_SCRIPT: ScriptEvent[] = [
       `own this time: [Practice: ignoring unknown bases](#/exercise/${MENTOR_PRACTICE_EXERCISE_ID}). ` +
       'Work through it whenever you are ready, and ping me if you get stuck.',
   },
-];
+]);

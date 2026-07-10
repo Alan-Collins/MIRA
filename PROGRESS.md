@@ -1,5 +1,32 @@
 # Progress
 
+## ✅ Guided tour — Session 11: Transparent overlay, chat-stick scroll, human pacing, terminal prompt (2026-07-10)
+
+Second round of playtest polish (four asks).
+
+- **✅ Interface fully visible during descriptions (`tour.css`).** The real culprit for the still-dark
+  interface steps was `.tour-modal-overlay` inheriting `.modal-overlay`'s `rgba(0,0,0,0.6)` backdrop —
+  so *every* modal step dimmed the whole screen regardless of the (already-transparent) spotlight
+  bands. Dropped that dim to `transparent` and gave `.tour-modal` a strong `box-shadow` for
+  separation. Also took `.tour-blocker--full` to fully transparent. Now the app is visible without
+  obstruction whenever it's being described.
+- **✅ Final bubble no longer clipped (`MessageList.tsx`, `ChatPanel.tsx`, both tour views).** Added an
+  opt-in `stickToBottom` prop: in the auto-playing tour the newest content is pinned to the bottom as
+  it grows (chat-style), so the last bubble's bottom + the list padding stay in view instead of being
+  cut off below the fold. Off by default — live sessions keep their read-from-top (`block:'start'`)
+  behavior. Both tour ChatPanels pass `stickToBottom`.
+- **✅ Length-aware conversation pacing (`scripts.ts`).** Replaced the flat ~2.6 s inter-turn pauses
+  with a `withHumanPacing` post-processor over a bare content timeline: a student turn waits to *read*
+  the partner's last message + *type* its own reply (`REACT + 10 ms/char read + 14 ms/char type`,
+  clamped 2.5–7 s); AI turns get a short fixed think (streaming carries the rest); runs and code-shares
+  get their own beats. `useTourScript` is untouched, so its tests are unaffected. (Chose length-aware
+  over a fixed 5 s interval — see reasoning in the reply.)
+- **✅ Terminal shows a shell prompt (`scripts.ts`).** Each run now echoes `$ python submission.py`
+  before its output, via a `{stream:'stdin'}` line (TerminalLine already renders `stdin` with the
+  `$ ` prompt), so it reads like a real terminal session.
+- **Verification.** Full frontend suite **1226/1226** green; `tsc --noEmit` clean. Visual pacing /
+  scroll / overlay still want an in-browser look.
+
 ## ✅ Guided tour — Session 10: Fix mentor-chat hang + lighten spotlight darkening (2026-07-10)
 
 Two playtest fixes.

@@ -62,6 +62,7 @@ export function TourMentorView(): ReactElement {
             onExerciseLaunch={noop}
             className="tour-chat"
             solo
+            stickToBottom
           />
         </div>
       </div>
