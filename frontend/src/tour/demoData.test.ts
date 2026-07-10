@@ -62,10 +62,19 @@ describe('TOUR_OBJECTIVES story', () => {
     expect(mixed).toBeDefined();
   });
 
-  it('includes an open misconception objective with targeting exercises', () => {
-    const misconception = objectives.find((o) => o.student_state === 'misconception');
-    expect(misconception).toBeDefined();
-    expect(misconception!.targeting_exercises.length).toBeGreaterThan(0);
+  it('includes a "shown with help" objective (partial + pending_unassisted) with targeting exercises', () => {
+    // The DNA ambiguous-base objective the student completed only with the pair
+    // partner's help: in progress, with the key criterion capped pending an
+    // unassisted re-demonstration — the gap the mentor chat helps lock in.
+    const shownWithHelp = objectives.find(
+      (o) =>
+        o.student_state === 'partial' &&
+        (o.criteria ?? []).some((c) => c.pending_unassisted),
+    );
+    expect(shownWithHelp).toBeDefined();
+    expect(shownWithHelp!.targeting_exercises.length).toBeGreaterThan(0);
+    // No objective in the tour profile is left as an unresolved misconception.
+    expect(objectives.some((o) => o.student_state === 'misconception')).toBe(false);
   });
 });
 

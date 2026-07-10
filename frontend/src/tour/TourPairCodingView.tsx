@@ -22,22 +22,32 @@ import { PAIR_CODING_SCRIPT, PAIR_STARTER_CODE } from './scripts';
  * "leave the exercise" highlight step.
  */
 export function TourPairCodingView(): ReactElement {
-  const { advance } = useTour();
+  const { advance, stepId } = useTour();
   const history = useChatHistory({ peerLabel: 'Pair Coder' });
   const [code, setCode] = useState(PAIR_STARTER_CODE);
   const [termLines, setTermLines] = useState<TerminalLine[]>([]);
 
   const { entries, appendUser, appendPeerDelta, endPeerStream, appendSystem } = history;
 
-  const player = useTourScript(PAIR_CODING_SCRIPT, {
-    appendUser,
-    appendPeerDelta,
-    endPeerStream,
-    appendSystem,
-    setCode,
-    setTermLines,
-    onDone: advance,
-  });
+  // The view mounts as soon as the tour reaches this route, but the earlier
+  // steps (exercise brief + the three interface-highlight modals) all share it.
+  // Hold the scripted conversation until the dedicated playback step so it never
+  // runs behind those still-open modals.
+  const active = stepId === 'exercise-playback';
+
+  const player = useTourScript(
+    PAIR_CODING_SCRIPT,
+    {
+      appendUser,
+      appendPeerDelta,
+      endPeerStream,
+      appendSystem,
+      setCode,
+      setTermLines,
+      onDone: advance,
+    },
+    { start: active },
+  );
 
   return (
     <>
@@ -49,14 +59,22 @@ export function TourPairCodingView(): ReactElement {
       <div className="main">
         <div className="left-col" style={{ width: '52%' }}>
           {/* Read-only: the driver never lets the student type here mid-playback, and the animated
-              script owns the buffer. onChange is inert. */}
-          <EditableCodePanel language="python" value={code} onChange={() => {}} readOnly />
-          <TerminalPanel lines={termLines} lastRunAt={null} style={{ height: 180 }} />
+              script owns the buffer. onChange is inert. The `tour-anchor` wrappers give the
+              interface-highlight steps a stable `data-tour-id` to spotlight without disturbing the
+              panels' own flex layout. */}
+          <div className="tour-anchor tour-anchor--grow" data-tour-id="pair-code">
+            <EditableCodePanel language="python" value={code} onChange={() => {}} readOnly />
+          </div>
+          <div className="tour-anchor" data-tour-id="pair-terminal">
+            <TerminalPanel lines={termLines} lastRunAt={null} style={{ height: 180 }} />
+          </div>
         </div>
         {/* `tour-chat` hides the input row (tour.css); onSend is a no-op safety net. */}
-        <ChatPanel convId="" entries={entries} onSend={() => {}} className="tour-chat" />
+        <div className="tour-anchor tour-anchor--grow" data-tour-id="pair-chat">
+          <ChatPanel convId="" entries={entries} onSend={() => {}} className="tour-chat" />
+        </div>
       </div>
-      <TourPlaybackBar player={player} />
+      {active && <TourPlaybackBar player={player} />}
     </>
   );
 }

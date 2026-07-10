@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { ObjectivesView } from './ObjectivesView';
 import { setTourStepId } from '../tour/tourState';
 import { TOUR_OBJECTIVES } from '../tour/demoData';
@@ -30,17 +29,23 @@ describe('ObjectivesView during the tour', () => {
     const section = TOUR_OBJECTIVES.sections[0].section!;
     await waitFor(() => expect(screen.getByText(section.title)).toBeInTheDocument());
 
-    // Reveal every objective, then assert the story the canned profile tells.
-    await userEvent.click(screen.getByRole('button', { name: /expand all/i }));
-
+    // The tour force-expands modules and criteria, so nothing is hidden behind a
+    // collapsed row — the objective the tour spotlights is already visible.
     const objectives = TOUR_OBJECTIVES.sections.flatMap((s) =>
       s.modules.flatMap((m) => m.objectives),
     );
     const mastered = objectives.find((o) => o.student_state === 'mastered')!;
-    const misconception = objectives.find((o) => o.student_state === 'misconception')!;
+    const shownWithHelp = objectives.find(
+      (o) => o.student_state === 'partial' && (o.criteria ?? []).some((c) => c.pending_unassisted),
+    )!;
     expect(screen.getByText(mastered.objective.label)).toBeInTheDocument();
-    expect(screen.getByText(misconception.objective.label)).toBeInTheDocument();
-    expect(screen.getByText(misconception.targeting_exercises[0].title)).toBeInTheDocument();
+    expect(screen.getByText(shownWithHelp.objective.label)).toBeInTheDocument();
+    expect(screen.getByText(shownWithHelp.targeting_exercises[0].title)).toBeInTheDocument();
+
+    // The card carries the tour anchor the spotlight targets, and its "shown with
+    // help" criterion hint is visible without any manual expansion.
+    expect(document.querySelector('[data-tour-id="objective-ambiguous-bases"]')).not.toBeNull();
+    expect(screen.getByText(/demonstrate it solo to lock it in/i)).toBeInTheDocument();
 
     // Zero-network guarantee: the seam short-circuited before global fetch.
     expect(fetchSpy).not.toHaveBeenCalled();

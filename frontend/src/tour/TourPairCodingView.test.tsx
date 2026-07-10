@@ -2,11 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 import { RUN_HIDDEN_TESTS_NOTICE } from './scripts';
 
-// The view reads `advance` from the TourController context. Mock the module so we can spy on it
-// without mounting the whole controller (modal, spotlight, sessionStorage step machine).
+// The view reads `advance` and the current `stepId` from the TourController context. Mock the module
+// so we can spy on advance and drive the playback gate without mounting the whole controller.
 const mockAdvance = vi.fn();
+let mockStepId = 'exercise-playback';
 vi.mock('./TourController', () => ({
-  useTour: () => ({ advance: mockAdvance, exitTour: vi.fn() }),
+  useTour: () => ({ advance: mockAdvance, exitTour: vi.fn(), stepId: mockStepId }),
 }));
 
 // navigate() is a fire-and-forget event dispatch — capture it instead of wiring the real router.
@@ -23,6 +24,7 @@ let tourStyle: HTMLStyleElement;
 beforeEach(() => {
   vi.useFakeTimers();
   mockAdvance.mockClear();
+  mockStepId = 'exercise-playback';
   tourStyle = document.createElement('style');
   tourStyle.textContent = '.tour-chat .chat-input-row { display: none; }';
   document.head.appendChild(tourStyle);
@@ -42,7 +44,7 @@ function tick(ms: number) {
 
 /** Drain the whole script in bounded chunks. */
 function playToEnd() {
-  for (let i = 0; i < 60; i++) tick(500);
+  for (let i = 0; i < 120; i++) tick(500);
 }
 
 function editorText() {
@@ -65,26 +67,62 @@ describe('TourPairCodingView', () => {
     expect(screen.queryByPlaceholderText(/Type a message/i)).not.toBeVisible();
   });
 
-  it('populates the editor, then the terminal, then the chat transcript in script order', () => {
+  it('exposes the three interface-highlight anchors for the intro steps', () => {
+    render(<TourPairCodingView />);
+    expect(document.querySelector('[data-tour-id="pair-code"]')).not.toBeNull();
+    expect(document.querySelector('[data-tour-id="pair-terminal"]')).not.toBeNull();
+    expect(document.querySelector('[data-tour-id="pair-chat"]')).not.toBeNull();
+  });
+
+  it('holds the conversation until the playback step is active', () => {
+    // On an intro step the view is mounted but the script is gated off.
+    mockStepId = 'exercise-brief';
     render(<TourPairCodingView />);
 
-    // Beat 1: the basic loop is typed into the editor before anything reaches the chat.
-    tick(4000);
-    expect(editorText()).toContain('count += 1');
-    expect(screen.queryByText(/Mismatches: 2/)).toBeNull();
+    // No playback controls, and time passing changes nothing.
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Skip to end' })).toBeNull();
+    const before = document.body.textContent;
+    tick(20000);
+    expect(document.body.textContent).toBe(before);
+    expect(mockAdvance).not.toHaveBeenCalled();
+  });
 
-    // Beat 1 message + beat 2 terminal run land, still no AI reply.
+  it('opens with the AI restating the task, then a human approach, before any code is written', () => {
+    render(<TourPairCodingView />);
+
+    // Beat 1/2/3: the partner restates the task and the student proposes zip — all before the
+    // editor changes from the starter stub (the basic loop isn't typed until ~9.5s in).
+    for (let i = 0; i < 16; i++) tick(500);
+    expect(screen.getByText(/count the mismatches between two/i)).toBeInTheDocument();
+    expect(screen.getByText(/loop over both sequences together with zip/i)).toBeInTheDocument();
+    expect(screen.getByText(/Go ahead and write it/i)).toBeInTheDocument();
+    // The editor still holds the untouched starter stub at this point.
+    expect(editorText()).toContain('# TODO: implement');
+    expect(editorText()).not.toContain('count += 1');
+  });
+
+  it('populates the editor, runs it, then completes with the N-skip guard', () => {
+    render(<TourPairCodingView />);
     playToEnd();
-    expect(screen.getByText(/looped over both sequences/i)).toBeInTheDocument();
+
+    // The basic loop and then the finished guarded version were both typed.
+    expect(editorText()).toContain('count += 1');
+    expect(editorText()).toContain('continue');
+    // Both runs printed; the second reflects the ignored N position.
     expect(screen.getByText(/Mismatches: 2/)).toBeInTheDocument();
+    expect(screen.getByText(/Mismatches: 1/)).toBeInTheDocument();
+    // The partner confirms the exercise is finished (no "in progress" ending).
+    expect(screen.getByText(/you've finished the exercise/i)).toBeInTheDocument();
   });
 
   it('shows the run_hidden_tests system pill with the exact TOOL_NOTICES copy', () => {
     render(<TourPairCodingView />);
     playToEnd();
-    // Byte-for-byte fidelity with the shipped backend notice.
-    const pill = screen.getByText(RUN_HIDDEN_TESTS_NOTICE);
-    expect(pill).toHaveClass('msg-system');
+    // Byte-for-byte fidelity with the shipped backend notice (rendered on each hidden-test run).
+    const pills = screen.getAllByText(RUN_HIDDEN_TESTS_NOTICE);
+    expect(pills.length).toBeGreaterThan(0);
+    expect(pills[0]).toHaveClass('msg-system');
     expect(RUN_HIDDEN_TESTS_NOTICE).toBe(
       "using run_hidden_tests to privately check your current code against the exercise's hidden tests",
     );
@@ -116,20 +154,20 @@ describe('TourPairCodingView', () => {
     act(() => {
       screen.getByRole('button', { name: 'Pause' }).click();
     });
-    const editorAtPause = editorText();
+    const bodyAtPause = document.body.textContent;
 
     // Time passes while paused: the transcript does not grow.
     tick(20000);
-    expect(editorText()).toBe(editorAtPause);
+    expect(document.body.textContent).toBe(bodyAtPause);
     expect(mockAdvance).not.toHaveBeenCalled();
 
     // Skip synchronously flushes everything and completes the playback exactly once.
     act(() => {
       screen.getByRole('button', { name: 'Skip to end' }).click();
     });
-    expect(screen.getByText(RUN_HIDDEN_TESTS_NOTICE)).toBeInTheDocument();
+    expect(screen.getAllByText(RUN_HIDDEN_TESTS_NOTICE).length).toBeGreaterThan(0);
     expect(screen.getByText(/What do you think should happen/i)).toBeInTheDocument();
-    expect(screen.getByText(/I guess if a base is N/i)).toBeInTheDocument();
+    expect(screen.getByText(/you've finished the exercise/i)).toBeInTheDocument();
     expect(mockAdvance).toHaveBeenCalledTimes(1);
     // The bar disappears once done.
     expect(screen.queryByRole('button', { name: 'Skip to end' })).toBeNull();

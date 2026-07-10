@@ -105,7 +105,23 @@ function compile(events: ScriptEvent[], sinksRef: { current: TourScriptSinks }):
   return ticks;
 }
 
-export function useTourScript(events: ScriptEvent[], sinks: TourScriptSinks): TourScriptController {
+export interface UseTourScriptOptions {
+  /**
+   * Gate that holds playback until the tour is ready for it. Defaults to `true`
+   * (start on mount). The pair-coding view keeps this `false` while its intro
+   * modals highlight the interface, then flips it `true` on the playback step so
+   * the scripted conversation never runs behind the still-open modals.
+   */
+  start?: boolean;
+}
+
+export function useTourScript(
+  events: ScriptEvent[],
+  sinks: TourScriptSinks,
+  options: UseTourScriptOptions = {},
+): TourScriptController {
+  const start = options.start ?? true;
+
   // Keep the latest sinks reachable from tick closures without recompiling the timeline.
   const sinksRef = useRef(sinks);
   sinksRef.current = sinks;
@@ -118,8 +134,9 @@ export function useTourScript(events: ScriptEvent[], sinks: TourScriptSinks): To
   const cursorRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const doneFiredRef = useRef(false);
+  const startedRef = useRef(false);
 
-  const [playing, setPlaying] = useState(ticks.length > 0);
+  const [playing, setPlaying] = useState(false);
   const [done, setDone] = useState(ticks.length === 0);
 
   const clearPending = () => {
@@ -156,16 +173,23 @@ export function useTourScript(events: ScriptEvent[], sinks: TourScriptSinks): To
     }, tick.delay);
   };
 
+  // Kick off once the gate opens (immediately when `start` defaults to true).
   useEffect(() => {
+    if (!start || startedRef.current) return;
+    startedRef.current = true;
     if (ticks.length === 0) {
       finish();
       return;
     }
+    setPlaying(true);
     scheduleNext();
-    return clearPending;
-    // Playback is driven imperatively via refs; run this exactly once on mount.
+    // Playback is driven imperatively via refs; the gate is a one-way latch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [start]);
+
+  // Always clear any pending timer on unmount.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => clearPending, []);
 
   const pause = () => {
     if (done) return;

@@ -15,6 +15,8 @@ import { TOUR_STEPS, finaleBody, type TourStep } from './steps';
 import { TourSpotlight } from './TourSpotlight';
 
 interface TourContextValue {
+  /** The id of the step currently showing; lets a session view gate its playback. */
+  stepId: string | null;
   /** Move to the next step (or finish the tour if this was the last). */
   advance: () => void;
   /** Abandon the tour immediately. */
@@ -84,7 +86,7 @@ export function TourController({ route, children }: TourControllerProps) {
     step.modal && step.id === 'finale' ? finaleBody(getToken() !== null) : step.modal?.body;
 
   return (
-    <TourContext.Provider value={{ advance, exitTour }}>
+    <TourContext.Provider value={{ stepId, advance, exitTour }}>
       {children}
       {/* Highlight steps cut a hole; modal steps get a full blocker beneath the
           modal. Playback steps get neither — the tour session view is inert by

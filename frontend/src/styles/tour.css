@@ -122,3 +122,20 @@
 .tour-chat .chat-input-row {
   display: none;
 }
+
+/* Layout-neutral wrappers that give the pair-coding interface-highlight steps a
+   stable `data-tour-id` to spotlight. Each mirrors the flex role of the panel it
+   wraps so the surrounding layout is unchanged: `--grow` fills the axis (code
+   editor, chat), the bare anchor holds its intrinsic size (terminal). */
+.tour-anchor {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  flex-shrink: 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+.tour-anchor--grow {
+  flex: 1;
+}

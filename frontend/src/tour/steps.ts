@@ -83,7 +83,48 @@ export const TOUR_STEPS: TourStep[] = [
         "**The task:** count the mismatches between two equal-length DNA sequences — but treat " +
         "`N` (an *unknown* base) as never a mismatch.\n\n" +
         "You write all the code; your partner won't. Instead it watches, runs hidden tests, and " +
-        "asks the kind of leading questions that help you *find your own bugs*. Watch how it plays out.",
+        "asks the kind of leading questions that help you *find your own bugs*.\n\n" +
+        "First, a quick look at the workspace.",
+      cta: 'Show me around',
+    },
+    advance: { on: 'modal-close' },
+  },
+  {
+    id: 'pair-ui-code',
+    route: 'tour-pair-coding',
+    highlight: 'pair-code',
+    modal: {
+      title: 'The code editor',
+      body:
+        "This is where **you** write your solution. You're the *driver* — all the code is yours.\n\n" +
+        "When you're ready to try it, you'll run it and share it with your partner for feedback.",
+      cta: 'Next',
+    },
+    advance: { on: 'modal-close' },
+  },
+  {
+    id: 'pair-ui-terminal',
+    route: 'tour-pair-coding',
+    highlight: 'pair-terminal',
+    modal: {
+      title: 'The output panel',
+      body:
+        "Run your code and its output shows up here — the same terminal you'd get running Python " +
+        "yourself. It's how you (and your partner) see what your program actually does.",
+      cta: 'Next',
+    },
+    advance: { on: 'modal-close' },
+  },
+  {
+    id: 'pair-ui-chat',
+    route: 'tour-pair-coding',
+    highlight: 'pair-chat',
+    modal: {
+      title: 'Your pair programmer',
+      body:
+        "Your partner talks to you here. It **watches your code**, quietly runs hidden tests, and " +
+        "asks leading questions when something looks off — but it never writes the code for you.\n\n" +
+        "That's the whole workspace. Now watch a session play out.",
       cta: 'Watch',
     },
     advance: { on: 'modal-close' },
@@ -105,11 +146,12 @@ export const TOUR_STEPS: TourStep[] = [
     modal: {
       title: 'What just happened',
       body:
-        "You left that session *in progress* — the unknown-base case was never quite resolved. " +
-        "That's fine; sessions don't have to end in success.\n\n" +
+        "You **finished** the exercise — and your fix for the unknown base (`N`) was correct. MIRA " +
+        "doesn't leave mistakes lying around: your partner nudged you until you got it working.\n\n" +
         "Behind the scenes, an AI **silently assessed your transcript** against the objectives your " +
-        "instructor defined for this topic — noting what you demonstrated and where a **misconception** " +
-        "showed up. No quiz, no grade you have to sit through: it just reads the conversation.\n\n" +
+        "instructor defined for this topic. It noticed you *did* handle `N` — but only after a nudge — " +
+        "so it recorded that skill as **shown with help**, not yet locked in. No quiz, no grade to sit " +
+        "through: it just reads the conversation.\n\n" +
         "Let's see where that assessment lands.",
       cta: 'Continue',
     },
@@ -130,14 +172,17 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: 'skills-intro',
     route: 'objectives',
+    highlight: 'objective-ambiguous-bases',
     modal: {
       title: 'My Skills',
       body:
         "This is your living picture of what you know. Every objective shows as **mastered**, " +
         "**in progress**, or **not yet observed** — assembled from your sessions, not a one-off test.\n\n" +
-        "Notice the **open misconception** the pair-coding exercise surfaced: handling *ambiguous / " +
-        "unknown bases*. MIRA doesn't just flag it — it can point you at targeted practice, or let you " +
-        "**test out** of things you already know.",
+        "Look at the highlighted one — *handling ambiguous / unknown bases*. You got it working, but " +
+        "because your partner's nudge got you there, it's marked **In progress — shown with help**. " +
+        "Demonstrate it on your own and it locks in.\n\n" +
+        "MIRA doesn't just flag that: it can point you at targeted practice, or let you **test out** of " +
+        "things you already know.",
       cta: 'Next',
     },
     advance: { on: 'modal-close' },
@@ -154,9 +199,10 @@ export const TOUR_STEPS: TourStep[] = [
     modal: {
       title: 'Talk it through with a mentor',
       body:
-        "When a gap shows up, you don't have to figure out the next move alone. **Mentor Chat** is an " +
-        "AI mentor that knows your history — your exercises, your objectives, your open misconceptions.\n\n" +
-        "Let's open it and pick up that unknown-base gap.",
+        "When something isn't locked in yet, you don't have to figure out the next move alone. " +
+        "**Mentor Chat** is an AI mentor that knows your history — your exercises, your objectives, " +
+        "what's still *shown with help*.\n\n" +
+        "Let's open it and really understand that unknown-base idea — so you can own it on your own.",
       cta: 'Open Mentor Chat',
     },
     advance: { on: 'modal-close' },

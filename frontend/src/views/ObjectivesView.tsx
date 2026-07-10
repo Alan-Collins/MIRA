@@ -86,6 +86,9 @@ export function ObjectivesView() {
   const [launching, setLaunching] = useState<number | null>(null);
   const [exercisePrompt, setExercisePrompt] = useState<TargetingExercise | null>(null);
   const [goingToExercise, setGoingToExercise] = useState(false);
+  // During the guided tour every module and criterion is forced open so the step
+  // that spotlights an objective card isn't pointing at collapsed, invisible content.
+  const tour = isTourActive();
 
   const load = useCallback(async (initial: boolean) => {
     try {
@@ -155,11 +158,13 @@ export function ObjectivesView() {
   }
 
   function isOpen(key: string): boolean {
+    if (tour) return true; // tour: keep every module expanded
     // Module rows: absent from the map ⇒ collapsed (default on first ever visit).
     return collapsed[key] === false;
   }
 
   function isSectionOpen(key: string): boolean {
+    if (tour) return true; // tour: keep every section expanded
     // Course sections default to expanded (absent or false ⇒ open) so a student
     // sees the section headers and collapses the ones they want to hide.
     return collapsed[key] !== true;
@@ -248,8 +253,14 @@ export function ObjectivesView() {
               </div>
               {open && (
                 <ul className="objectives-list">
-                  {section.objectives.map((item) => (
-                    <li className={`objective-card${item.opted_out ? ' objective-card--opted-out' : ''}`} key={item.objective.slug}>
+                  {section.objectives.map((item) => {
+                    const critOpen = tour || Boolean(criteriaOpen[item.objective.slug]);
+                    return (
+                    <li
+                      className={`objective-card${item.opted_out ? ' objective-card--opted-out' : ''}`}
+                      key={item.objective.slug}
+                      data-tour-id={`objective-${item.objective.slug}`}
+                    >
                       <div className="objective-card__head">
                         <div>
                           <div className="objective-card__label">{item.objective.label}</div>
@@ -284,15 +295,15 @@ export function ObjectivesView() {
                           <button
                             type="button"
                             className="objective-card__criteria-toggle"
-                            aria-expanded={Boolean(criteriaOpen[item.objective.slug])}
+                            aria-expanded={critOpen}
                             onClick={() =>
                               setCriteriaOpen((c) => ({ ...c, [item.objective.slug]: !c[item.objective.slug] }))
                             }
                           >
-                            <span aria-hidden="true">{criteriaOpen[item.objective.slug] ? '▾' : '▸'}</span>{' '}
+                            <span aria-hidden="true">{critOpen ? '▾' : '▸'}</span>{' '}
                             {item.criteria.length} criteria
                           </button>
-                          {criteriaOpen[item.objective.slug] && (
+                          {critOpen && (
                             <ul className="objective-card__criteria-list">
                               {[...item.criteria]
                                 .sort((a, b) => a.position - b.position)
@@ -332,7 +343,8 @@ export function ObjectivesView() {
                         )}
                       </div>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               )}
             </section>

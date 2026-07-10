@@ -15,6 +15,7 @@ interface TourSpotlightProps {
 }
 
 const PAD = 6; // breathing room around the target for the ring/cutout
+const EDGE = 8; // min gap the ring/callout keep from the viewport edge
 
 function measure(el: Element): Rect {
   const r = el.getBoundingClientRect();
@@ -70,6 +71,11 @@ export function TourSpotlight({ highlight, label = 'Click here to continue' }: T
       return;
     }
     const update = () => setRect(measure(target));
+    // Bring an off-screen target (e.g. an objective card below the fold) into
+    // view before measuring; no-op when it is already visible.
+    if (typeof (target as HTMLElement).scrollIntoView === 'function') {
+      (target as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
     update();
     window.addEventListener('resize', update);
     window.addEventListener('scroll', update, true); // capture: catch nested scrollers
@@ -121,6 +127,15 @@ export function TourSpotlight({ highlight, label = 'Click here to continue' }: T
   const holeRight = rect.left + rect.width + PAD;
   const holeBottom = rect.top + rect.height + PAD;
 
+  // The cutout bands trace the true target, but the glowing ring and the callout
+  // are pinned inside the viewport so they never bleed off the edge — a
+  // near-edge target (e.g. a sidebar nav button) would otherwise push both past
+  // the left border.
+  const viewW = typeof window !== 'undefined' ? window.innerWidth : holeRight;
+  const ringLeft = Math.max(holeLeft, EDGE);
+  const ringRight = Math.min(holeRight, viewW - EDGE);
+  const ringWidth = Math.max(0, ringRight - ringLeft);
+
   return (
     <div className="tour-spotlight" data-tour-ui="" aria-hidden="true">
       {/* Four bands around the cutout; each swallows clicks that land on it. */}
@@ -145,12 +160,12 @@ export function TourSpotlight({ highlight, label = 'Click here to continue' }: T
         className="tour-ring"
         style={{
           top: holeTop,
-          left: holeLeft,
-          width: holeRight - holeLeft,
+          left: ringLeft,
+          width: ringWidth,
           height: holeBottom - holeTop,
         }}
       />
-      <div className="tour-callout" style={{ top: holeBottom + 8, left: holeLeft }}>
+      <div className="tour-callout" style={{ top: holeBottom + 8, left: ringLeft }}>
         {label}
       </div>
     </div>

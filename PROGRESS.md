@@ -1,5 +1,43 @@
 # Progress
 
+## ✅ Guided tour — Session 09: Playtest fixes (spotlight overflow, pacing, narrative reframe) (2026-07-10)
+
+Fixes from a human playtest. Reworked the tour's story so it no longer implies MIRA leaves mistakes
+unfixed, slowed the pair-coding session down, fixed the off-screen spotlight, and made the My Skills
+step actually show what it points at.
+
+- **✅ Spotlight overflow (`TourSpotlight.tsx`, `steps.test.ts`).** The glow ring and "Click here to
+  continue" callout no longer bleed past the viewport's left edge for near-edge targets (sidebar nav
+  buttons): the cutout still traces the true target, but the ring/callout are clamped inside the
+  viewport (`EDGE` margin). Targets are also `scrollIntoView({block:'nearest'})`'d before measuring so
+  a below-the-fold objective card is brought into view.
+- **✅ Pair-coding pacing + interface intro (`steps.ts`, `TourPairCodingView.tsx`, `useTourScript.ts`,
+  `TourController.tsx`, `tour.css`).** Before the chat starts, three new modal+highlight steps
+  (`pair-ui-code` / `pair-ui-terminal` / `pair-ui-chat`) describe the editor, output panel, and
+  partner one at a time. The conversation is **gated** until the `exercise-playback` step: `useTourScript`
+  gained a `start` option, `TourController` now exposes `stepId`, and the view holds playback (and hides
+  the Pause/Skip bar) until active — so the script no longer runs behind the intro modals. New
+  `data-tour-id` anchors (`pair-code/terminal/chat`) via layout-neutral `.tour-anchor` wrappers.
+- **✅ Script reorder + completion (`scripts.ts`).** The partner now opens by **restating the task**,
+  the student proposes an approach, the partner agrees, and *only then* does the code populate. The
+  student then **adds an `if` guard that skips `N` and finishes the exercise** (tests pass) — MIRA no
+  longer leaves the bug unresolved. A 5 s hold on the completed session precedes the leave prompt.
+- **✅ Narrative reframe → "shown with help" (`steps.ts`, `demoData.ts`, `scripts.ts`).** Since the fix
+  came with the partner's nudge, the assessment caps the ambiguous-base criterion at **In progress —
+  shown with help** (`partial` + `pending_unassisted`, a real MIRA concept), replacing the old "open
+  misconception". The `assessment-explainer`, `skills-intro`, and `mentor-intro` modals were reworded
+  to match. The mentor chat reframed: student asks *why N isn't a different base* (no "ran out of time"
+  — MIRA has no timers), mentor explains the concept and builds a **solo** practice exercise to lock it
+  in.
+- **✅ My Skills visibility (`ObjectivesView.tsx`, `ObjectivesView.tour.test.tsx`).** During the tour
+  every module/criterion is force-expanded, and each objective card carries a `data-tour-id`; the
+  `skills-intro` step spotlights `objective-ambiguous-bases` so the "shown with help" hint is actually
+  on screen.
+- **Verification.** Full frontend suite **1225/1225** green; `tsc --noEmit` clean. In-browser
+  walkthrough still recommended (visual pacing/overlay).
+- **Tour copy lives in:** modal text → `frontend/src/tour/steps.ts`; chat/code/terminal scripts →
+  `frontend/src/tour/scripts.ts`; My Skills data → `frontend/src/tour/demoData.ts`.
+
 ## ✅ Guided tour — Session 08: Finale, reload-resume, and end-to-end verification (2026-07-10)
 
 Final polish once all 18 steps and both animated views exist (sessions 01–07). This session hardens

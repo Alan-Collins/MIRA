@@ -70,9 +70,11 @@ describe('TourMentorView', () => {
     render(<TourMentorView />);
     playToEnd();
 
-    // The greeting and the review request landed.
+    // The greeting and the student's conceptual question landed.
     expect(screen.getByText(/What would you like to go over/i)).toBeInTheDocument();
-    expect(screen.getByText(/Can we review the DNA exercise/i)).toBeInTheDocument();
+    expect(screen.getByText(/why N is not a different base/i)).toBeInTheDocument();
+    // No time-limit framing: MIRA has no timers, so the student never "ran out of time".
+    expect(document.body.textContent?.toLowerCase()).not.toContain('ran out of time');
 
     // Both tool-use pills render byte-for-byte with the shipped backend notices.
     const listPill = screen.getByText(LIST_STUDENT_EXERCISES_NOTICE);
@@ -86,16 +88,16 @@ describe('TourMentorView', () => {
       'using create_exercise to build a custom practice exercise for you',
     );
 
-    // The mentor names the N gap; the student reveals the misconception.
-    expect(screen.getByText(/the unknown base, N/i)).toBeInTheDocument();
-    expect(screen.getByText(/an N is different from an A/i)).toBeInTheDocument();
+    // The mentor explains the concept (N is unknown, not different); the student consolidates it.
+    expect(screen.getByText(/N isn't a fifth base/i)).toBeInTheDocument();
+    expect(screen.getByText(/isn't the same as/i)).toBeInTheDocument();
   });
 
   it('renders the create_exercise practice link but leaves it inert (no navigation on click)', () => {
     render(<TourMentorView />);
     playToEnd();
 
-    const link = screen.getByRole('link', { name: /Practice: handling unknown bases/i });
+    const link = screen.getByRole('link', { name: /Practice: ignoring unknown bases/i });
     expect(link).toHaveAttribute('href', `#/exercise/${MENTOR_PRACTICE_EXERCISE_ID}`);
 
     const hashBefore = window.location.hash;
@@ -136,7 +138,7 @@ describe('TourMentorView', () => {
     expect(screen.getByText(LIST_STUDENT_EXERCISES_NOTICE)).toBeInTheDocument();
     expect(screen.getByText(CREATE_EXERCISE_NOTICE)).toBeInTheDocument();
     expect(
-      screen.getByRole('link', { name: /Practice: handling unknown bases/i }),
+      screen.getByRole('link', { name: /Practice: ignoring unknown bases/i }),
     ).toBeInTheDocument();
     expect(mockAdvance).toHaveBeenCalledTimes(1);
     // The playback bar disappears once done.

@@ -29,10 +29,12 @@ export const TOUR_EXERCISE_COUNTS: { counts: Record<string, number> } = {
 
 /**
  * `GET /me/objectives` — the assessment story the tour tells (design §4/§5):
- * a fully mastered objective, an in-progress one with mixed criteria, and an
- * open **misconception** on the DNA ambiguous-base criterion, with a targeted
- * practice exercise the mentor chat later "creates". `optout_enabled` is false
- * so the read-only tour view never issues an (unmapped) optout call.
+ * a fully mastered objective, an in-progress one with mixed criteria, and the
+ * DNA ambiguous-base objective the student *did* complete but only with the
+ * pair partner's help — so its key criterion is `partial` + `pending_unassisted`
+ * ("shown with help"), the gap the mentor chat then helps lock in with a solo
+ * practice exercise. `optout_enabled` is false so the read-only tour view never
+ * issues an (unmapped) optout call.
  */
 export const TOUR_OBJECTIVES: ObjectivesResponse = {
   course_run: { slug: 'bio-cs1', title: 'Computing for Biology' },
@@ -86,21 +88,26 @@ export const TOUR_OBJECTIVES: ObjectivesResponse = {
                 description: 'Treat an unknown base (N) as never a mismatch when comparing sequences.',
               },
               objective_id: 103,
-              student_state: 'misconception',
+              student_state: 'partial',
               can_test_out: false,
               opted_out: false,
               language: 'python',
               targeting_exercises: [
                 {
                   exercise_id: 501,
-                  title: 'Handling unknown bases',
+                  title: 'Ignoring unknown bases (solo practice)',
                   kind: 'pair_coding',
                   student_completed: false,
                 },
               ],
               criteria: [
-                { label: 'Recognise N as an unknown base', position: 0, student_state: 'partial' },
-                { label: 'Exclude N positions from the mismatch count', position: 1, student_state: 'misconception' },
+                { label: 'Recognise N as an unknown base', position: 0, student_state: 'mastered' },
+                {
+                  label: 'Exclude N positions from the mismatch count',
+                  position: 1,
+                  student_state: 'partial',
+                  pending_unassisted: true,
+                },
               ],
             },
           ],

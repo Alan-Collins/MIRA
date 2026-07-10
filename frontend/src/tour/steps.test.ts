@@ -4,12 +4,18 @@ import type { ParsedRoute } from '../lib/routeUrl';
 import { STUDENT_SECTIONS } from '../components/appShellNav';
 import { slugify } from '../lib/slugify';
 
-// The `data-tour-id`s the app actually renders (session 01): one per sidebar
-// section, one per landing-page card, plus the full-screen Leave button.
+// The `data-tour-id`s the app actually renders: one per sidebar section, one per
+// landing-page card, the full-screen Leave button, the three pair-coding
+// interface anchors (TourPairCodingView), and the spotlighted objective card
+// (ObjectivesView, keyed by objective slug).
 const KNOWN_TOUR_IDS = new Set<string>([
   ...STUDENT_SECTIONS.map((s) => `nav-${s.id}`),
   ...STUDENT_SECTIONS.flatMap((s) => s.items.map((i) => `card-${slugify(i.label)}`)),
   'topbar-leave',
+  'pair-code',
+  'pair-terminal',
+  'pair-chat',
+  'objective-ambiguous-bases',
 ]);
 
 describe('TOUR_STEPS table invariants', () => {
