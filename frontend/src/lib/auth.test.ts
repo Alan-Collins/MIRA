@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 describe('getToken / setToken / clearToken', () => {
@@ -251,6 +252,55 @@ describe('authedFetch', () => {
     });
 
     window.removeEventListener('mira:navigate', onNavigate);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('authedFetch during the tour', () => {
+  function startTour() {
+    sessionStorage.setItem('mira:tour', JSON.stringify({ stepId: 'welcome-dashboard' }));
+  }
+
+  it('short-circuits to canned demo data without hitting the network', async () => {
+    startTour();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { authedFetch } = await import('./auth');
+    const { TOUR_STATS } = await import('../tour/demoData');
+
+    const resp = await authedFetch('/me/stats');
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(resp.status).toBe(200);
+    await expect(resp.json()).resolves.toEqual(TOUR_STATS);
+
+    vi.unstubAllGlobals();
+  });
+
+  it('returns a synthetic 404 for an unmapped path without hitting the network', async () => {
+    startTour();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { authedFetch } = await import('./auth');
+
+    const resp = await authedFetch('/me/objectives/7/optout', { method: 'POST' });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(resp.status).toBe(404);
+
+    vi.unstubAllGlobals();
+  });
+
+  it('calls the network as usual when the tour is not active', async () => {
+    const { setToken, authedFetch } = await import('./auth');
+    setToken('tok');
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await authedFetch('/me/stats');
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
     vi.unstubAllGlobals();
   });
 });

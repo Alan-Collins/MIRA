@@ -1,5 +1,31 @@
 # Progress
 
+## ✅ Guided tour — Session 03: demo data + `authedFetch` seam + `ObjectivesView` conversion (2026-07-10)
+
+Builds the single fetch seam that lets the reused real views render canned data with zero backend
+calls during the tour (design §4/§5/§7), and moves My Skills onto that seam.
+
+- **✅ New `frontend/src/tour/demoData.ts`.** Typed canned constants — `TOUR_STATS` (`/me/stats`),
+  `TOUR_BANNER` (`/banner`, empty), `TOUR_EXERCISE_COUNTS` (`/exercises/counts`, all cards active),
+  `TOUR_OBJECTIVES` (full `ObjectivesResponse`), `TOUR_CONVERSATIONS` (4 mentor titles for session
+  07). `TOUR_OBJECTIVES` encodes the assessment story: a fully **mastered** objective, an
+  in-progress one with **mastered+partial+not_observed** criteria, and an open **misconception** on
+  the DNA ambiguous-base criterion with a targeting exercise. `optout_enabled:false` so the
+  read-only tour view issues no (unmapped) optout call. `resolveTourFetch(input)` keys on the URL
+  pathname → 200 JSON for mapped paths, synthetic 404 otherwise. Types imported **type-only** from
+  the real views/lib so shapes can't drift and `auth.ts`→`demoData.ts` has no runtime import cycle.
+- **✅ `auth.ts` seam.** Top of `authedFetch`: `if (isTourActive()) return resolveTourFetch(input);`
+  before any network call.
+- **✅ `ObjectivesView.tsx`.** Converted the `/me/objectives` load and both optout calls from raw
+  `fetch`+`authHeaders` to `authedFetch`; relaxed the two `getToken()` gates to
+  `getToken() || isTourActive()`; exported the response types for `demoData.ts` to type against.
+- **Verification.** New tests: `demoData.test.ts` (each mapped path → 200 JSON matching the
+  constant, unknown → 404, story assertions), `auth.test.ts` (+3: tour short-circuit with zero
+  `fetch` calls, synthetic 404, normal network when untouring), `ObjectivesView.tour.test.tsx`
+  (renders the canned profile tokenless with the tour flag, zero `fetch`). Existing
+  `ObjectivesView.test.tsx` updated (auth mock gains an `authedFetch` passthrough) — authenticated
+  behavior unchanged. Full suite green (1187); `npm run build` clean.
+
 ## 🔄 Guided tour — Session 02: `tour-*` routes, route remapping, App wiring (2026-07-10)
 
 Adds the two tour session routes, the navigation remap, and the App plumbing so starting the tour
