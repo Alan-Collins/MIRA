@@ -1,5 +1,30 @@
 # Progress
 
+## ✅ Guided tour — Session 05: `useTourScript` playback hook (2026-07-10)
+
+The reusable playback engine both animated tour conversations (pair-coding 06, mentor 07) will
+share. Builds only the hook + tests — no view consumes it yet.
+
+- **✅ New `frontend/src/tour/useTourScript.ts`.** Exports the `ScriptEvent` union (design §6:
+  `user-message`, `peer-stream`, `system`, `set-code`, `terminal`, `pause`) and a view-agnostic
+  `TourScriptSinks` (the `useChatHistory` mutators plus optional `setCode`/`setTermLines` and an
+  `onDone`). On mount it **compiles** the timeline once into a flat `{delay, apply}[]`: `peer-stream`
+  → 3-word `appendPeerDelta` chunks (~60ms, spacing preserved so deltas concatenate verbatim) +
+  `endPeerStream`; `set-code` → per-line prefix `setCode`; `terminal` → per-line `setTermLines`
+  appends; `user-message`/`system` → single mutator; `pause` → empty tick. A chained-`setTimeout`
+  cursor walks the ticks. Returns `{playing, done, pause(), resume(), skipToEnd()}`: **pause** clears
+  the pending timer (cursor unmoved → resume reschedules from it); **skipToEnd** synchronously
+  applies all remaining ticks with no timers, sets `done`, fires `onDone` once; **unmount** clears
+  the pending timer in the effect teardown (no post-unmount updates / act warnings). Latest sinks
+  read via a ref so the compiled timeline never rebuilds.
+- **Verification.** New `useTourScript.test.ts` (5 tests, `vi.useFakeTimers()`, intermediate-state
+  assertions per root CLAUDE.md): user-message → typing gap → growing streamed bubble ending in
+  `endPeerStream`; `system` verbatim copy; `pause()` freeze + `resume()` from same cursor;
+  `skipToEnd()` full transcript/terminal/code + single `onDone`; unmount clears timers. Hook suite
+  green; `npm run build` typechecks/bundles clean. Full suite 1206/1207 — the one miss is a
+  pre-existing full-suite-concurrency flake in `MentorStandaloneView.test.tsx` (`conv_id` timing),
+  passes in isolation and is unrelated to this new, as-yet-unimported hook.
+
 ## ✅ Guided tour — Session 04: `TourController`, `TourSpotlight`, full `steps.ts`, `tour.css` (2026-07-10)
 
 The overlay engine that drives the tour's modal + highlight steps. With this the whole shell
