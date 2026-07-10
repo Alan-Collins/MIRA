@@ -1,5 +1,40 @@
 # Progress
 
+## ✅ Guided tour — Session 08: Finale, reload-resume, and end-to-end verification (2026-07-10)
+
+Final polish once all 18 steps and both animated views exist (sessions 01–07). This session hardens
+the finale branching, the mid-tour reload-resume, and the Back-button snap-back with fresh tests,
+and runs the whole-feature verification (design §8).
+
+- **✅ Finale modal (design §3).** Confirmed the `finale` step branches on `getToken()`:
+  `TourController` renders `finaleBody(getToken() !== null)` — logged-out → "Log in or sign up to
+  get started", logged-in replay → "You're all set". `endTour()` routes to `user-home` with a token
+  else `login`, matching the CTA. Copy is intent-equivalent to the design sketch and voice-consistent
+  with the rest of `steps.ts`; left as-is (pure copy, no change needed).
+- **✅ Reload-resume test (`App.test.tsx`).** The existing tour-mode test only covered `welcome-dashboard`
+  (which resumes at `user-home`, indistinguishable from the default home). Added a test that a
+  **mid-tour** step (`practice-intro`) resumes at *that step's* anchor route (`practice`) with **no
+  token**, does **not** render login, and does **not** call `validateToken` (`/auth/me`) — the
+  zero-network resume guarantee (design §7). Asserts via the resumed history `miraRoute` + the
+  practice-intro modal.
+- **✅ Finale auth-branch test (`TourController.test.tsx`).** Two tests pinning the logged-out vs
+  logged-in finale copy through the controller (not just the `finaleBody` unit), since the branch is
+  controller behavior.
+- **✅ Snap-back / linearity already covered.** `TourController.test.tsx` covers route-advance,
+  unexpected-route snap-back to the anchor, the highlight linearity guard, and the exit chip; no
+  gaps surfaced. The persistent Exit chip renders on every step type (modal, highlight, playback).
+- **Verification.** Full frontend suite **1222/1222** green (+3 new); `npm run build` typechecks and
+  bundles clean (tour views code-split: `TourController` 15.6 kB, both views ~1.3 kB each, lazy).
+- **⚠️ In-browser manual walkthrough — pending a human.** The design §8 backend-stopped click-through
+  (walk all 18 steps, confirm only highlighted elements clickable, both playbacks animate with
+  Pause/Skip, network tab shows **zero** requests, finale exits to `login`; then logged-in "Replay
+  tour" restores the real dashboard) requires a real browser + devtools and was **not** performed in
+  this non-interactive environment. Each claim it checks is covered by automated tests
+  (zero-network: `App.test` no-`/auth/me` + `demoData.test` fetch short-circuit; playback Pause/Skip:
+  `TourPairCodingView.test`/`TourMentorView.test`; linearity + snap-back + finale routing:
+  `TourController.test`), but the true end-to-end browser pass should still be run by a person before
+  release.
+
 ## ✅ Guided tour — Session 07: `TourMentorView` + `MENTOR_SCRIPT` (2026-07-10)
 
 Replaced the session-02 mentor placeholder with the real animated mentor chat. Recomposes the

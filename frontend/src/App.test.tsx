@@ -272,4 +272,21 @@ describe('App tour mode', () => {
     expect(await screen.findByRole('heading', { name: /^home$/i })).toBeInTheDocument();
     expect(mockFetch).not.toHaveBeenCalledWith('/auth/me', expect.anything());
   });
+
+  it('resumes a mid-tour reload at the stored step’s route, with no token and no validateToken', async () => {
+    // A mid-tour reload with no token must land on the stored step's anchor
+    // route (here 'practice-intro' → 'practice'), not bounce to login, and must
+    // not fire the backend token check (design §7).
+    sessionStorage.setItem('mira:tour', JSON.stringify({ stepId: 'practice-intro' }));
+    routeFetch(200);
+
+    await renderApp();
+
+    // The practice-intro modal (title "Practice") confirms the tour resumed at
+    // this step, rendered over the real Practice landing.
+    expect(await screen.findByRole('dialog', { name: /^practice$/i })).toBeInTheDocument();
+    expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('practice');
+    expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
+    expect(mockFetch).not.toHaveBeenCalledWith('/auth/me', expect.anything());
+  });
 });

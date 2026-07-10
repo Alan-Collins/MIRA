@@ -103,6 +103,31 @@ describe('TourController — route watching', () => {
   });
 });
 
+describe('TourController — finale copy branches on auth', () => {
+  it('shows the logged-out call to action when no token is stored', () => {
+    localStorage.clear();
+    setTourStepId('finale');
+    render(
+      <TourController route="user-home">
+        <div>app</div>
+      </TourController>,
+    );
+    expect(screen.getByRole('dialog')).toHaveTextContent(/log in or sign up/i);
+  });
+
+  it('shows the “you’re all set” copy for a logged-in replay', () => {
+    localStorage.setItem('mira:token', 'good-token');
+    setTourStepId('finale');
+    render(
+      <TourController route="user-home">
+        <div>app</div>
+      </TourController>,
+    );
+    expect(screen.getByRole('dialog')).toHaveTextContent(/all set/i);
+    localStorage.clear();
+  });
+});
+
 describe('TourController — exit chip', () => {
   it('clears the tour flag and navigates away', () => {
     setTourStepId('practice-intro');
