@@ -1,5 +1,26 @@
 # Progress
 
+## ✅ Guided tour — Session 10: Fix mentor-chat hang + lighten spotlight darkening (2026-07-10)
+
+Two playtest fixes.
+
+- **✅ Mentor demo hang (`useTourScript.ts`, `useTourScript.test.ts`).** The mentor-chat playback
+  started with the default `start: true`, so it kicked off on mount — where it hit a StrictMode race:
+  the separate unmount-cleanup effect tore down the first scheduled timer during the mount → unmount →
+  remount probe, and the start effect's `startedRef` one-way latch made the remount skip rescheduling.
+  Result: `playing` stayed true but nothing was queued, so the demo hung until a manual pause/resume
+  re-armed the cursor (exactly the reported symptom). Fix: dropped `startedRef` and folded
+  `clearPending` into the start effect's own cleanup so the probe's remount reschedules the timer it
+  tore down. `scheduleNext()` is idempotent and `cursorRef` persists, so ticks are never duplicated.
+  Pair-coding was immune because it mounts with `start: false` and flips true later (a dep change, not
+  a mount). New regression test renders the hook under `<StrictMode>`.
+- **✅ Spotlight too dark (`tour.css`).** Highlight steps (interface intros + the "Leave session"
+  button) darkened everything but the cutout at 55% black, hiding the app being described. The four
+  cutout bands are now `transparent` — the glow ring alone draws the eye and nothing else on screen
+  changes — while keeping `pointer-events: auto` for click-linearity. The modal-only full blocker was
+  lightened 0.55 → 0.35 so the interface reads through.
+- **Verification.** Full frontend suite **1226/1226** green; `tsc --noEmit` clean.
+
 ## ✅ Guided tour — Session 09: Playtest fixes (spotlight overflow, pacing, narrative reframe) (2026-07-10)
 
 Fixes from a human playtest. Reworked the tour's story so it no longer implies MIRA leaves mistakes

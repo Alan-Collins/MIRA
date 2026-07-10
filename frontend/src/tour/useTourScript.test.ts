@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import type { TerminalLine } from '../lib/protocol';
@@ -146,6 +147,31 @@ describe('useTourScript', () => {
     // onDone fires exactly once, even if timers are drained afterward.
     act(() => { vi.runAllTimers(); });
     expect(sinks.onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts playback on mount even when StrictMode double-invokes effects', () => {
+    // Regression: the mentor tour view starts with the default `start: true`, so its
+    // playback kicks off on mount. Under StrictMode's mount → unmount → remount effect
+    // probe, the simulated unmount tore down the first scheduled timer while the remount
+    // skipped rescheduling — leaving `playing` true but nothing queued, so the demo hung
+    // until a manual pause/resume re-armed the cursor.
+    const sinks = makeSinks();
+    const events: ScriptEvent[] = [
+      { kind: 'user-message', text: 'hi' },
+      { kind: 'peer-stream', sender: 'Ada', text: 'one two three' },
+    ];
+    const { result } = renderHook(() => useTourScript(events, sinks), { wrapper: StrictMode });
+
+    // The user message must post from the mount-scheduled timer, with no manual resume.
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(sinks.appendUser).toHaveBeenCalledTimes(1);
+
+    act(() => { vi.runAllTimers(); });
+    expect(sinks.endPeerStream).toHaveBeenCalledTimes(1);
+    expect(result.current.done).toBe(true);
+    // Each streamed word applies exactly once — the double-invoke must not duplicate ticks.
+    const streamed = vi.mocked(sinks.appendPeerDelta).mock.calls.map((c) => c[1]).join('');
+    expect(streamed).toBe('one two three');
   });
 
   it('clears pending timers on unmount without further mutator calls', () => {

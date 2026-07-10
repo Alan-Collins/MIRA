@@ -134,7 +134,6 @@ export function useTourScript(
   const cursorRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const doneFiredRef = useRef(false);
-  const startedRef = useRef(false);
 
   const [playing, setPlaying] = useState(false);
   const [done, setDone] = useState(ticks.length === 0);
@@ -174,22 +173,24 @@ export function useTourScript(
   };
 
   // Kick off once the gate opens (immediately when `start` defaults to true).
+  // The effect owns its own cleanup (clearPending), which keeps it balanced under
+  // StrictMode's mount → unmount → remount probe: the simulated unmount tears down
+  // the scheduled timer, and the remount reschedules it — rather than hanging with
+  // `playing` set but nothing queued. scheduleNext() is idempotent (it no-ops while
+  // a timer is pending) and cursorRef persists across the probe, so ticks are never
+  // duplicated or skipped.
   useEffect(() => {
-    if (!start || startedRef.current) return;
-    startedRef.current = true;
+    if (!start) return;
     if (ticks.length === 0) {
       finish();
       return;
     }
     setPlaying(true);
     scheduleNext();
+    return clearPending;
     // Playback is driven imperatively via refs; the gate is a one-way latch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [start]);
-
-  // Always clear any pending timer on unmount.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => clearPending, []);
 
   const pause = () => {
     if (done) return;

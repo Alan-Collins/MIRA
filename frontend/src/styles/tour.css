@@ -11,16 +11,23 @@
   z-index: 2000;
 }
 
+/* The four bands around a highlight cutout stay transparent: when a step points at
+   a UI element (an interface tour or a button like "Leave session") the rest of the
+   app must remain clearly visible — the glow ring alone draws the eye, and nothing
+   else on screen changes. The bands keep `pointer-events: auto` so they still swallow
+   stray clicks and enforce the tour's linearity. */
 .tour-blocker {
   position: fixed;
-  background: rgba(0, 0, 0, 0.55);
+  background: transparent;
   z-index: 2000;
   pointer-events: auto;
 }
 
+/* Modal-only steps have nothing to point at, so a gentle dim separates the modal
+   from the app behind it while still letting the interface read through. */
 .tour-blocker--full {
   inset: 0;
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(0, 0, 0, 0.35);
   pointer-events: auto;
 }
 
