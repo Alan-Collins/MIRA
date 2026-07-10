@@ -1,0 +1,140 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from 'react';
+import { useBackdropClose } from '../hooks/useBackdropClose';
+import { renderMarkdown } from '../lib/markdown';
+import { navigate, type AppRoute } from '../lib/navigate';
+import { getToken } from '../lib/auth';
+import { endTour, getTourStepId, setTourStepId } from './tourState';
+import { TOUR_STEPS, finaleBody, type TourStep } from './steps';
+import { TourSpotlight } from './TourSpotlight';
+
+interface TourContextValue {
+  /** Move to the next step (or finish the tour if this was the last). */
+  advance: () => void;
+  /** Abandon the tour immediately. */
+  exitTour: () => void;
+}
+
+const TourContext = createContext<TourContextValue | null>(null);
+
+/** Access the tour controls from within a tour session view (e.g. playback). */
+export function useTour(): TourContextValue {
+  const ctx = useContext(TourContext);
+  if (!ctx) throw new Error('useTour must be used inside <TourController>');
+  return ctx;
+}
+
+function stepById(id: string | null): TourStep | undefined {
+  return TOUR_STEPS.find((s) => s.id === id);
+}
+
+interface TourControllerProps {
+  /** The app's current resolved route, watched to drive route-conditioned steps. */
+  route: AppRoute;
+  children: ReactNode;
+}
+
+/**
+ * The tour overlay. Mounted by App while the tour flag is set; it wraps the real
+ * (canned-data) view and layers on the current step's modal and/or spotlight plus
+ * a persistent Exit chip. Route-conditioned steps advance when the user's click
+ * drives `route` to the expected value; an unexpected route (browser Back) snaps
+ * back to the step's anchor route so the tour stays on rails.
+ */
+export function TourController({ route, children }: TourControllerProps) {
+  const [stepId, setStepId] = useState<string | null>(() => getTourStepId());
+  const step = stepById(stepId);
+
+  const advance = useCallback(() => {
+    const idx = TOUR_STEPS.findIndex((s) => s.id === stepId);
+    const next = idx >= 0 ? TOUR_STEPS[idx + 1] : undefined;
+    if (!next) {
+      endTour();
+      return;
+    }
+    setTourStepId(next.id);
+    setStepId(next.id);
+  }, [stepId]);
+
+  const exitTour = useCallback(() => {
+    endTour();
+  }, []);
+
+  // Drive route-conditioned steps and keep the tour on its anchor route.
+  useEffect(() => {
+    if (!step) return;
+    if (route === step.route) return; // already where this step lives
+    if (step.advance.on === 'route' && route === step.advance.route) {
+      advance();
+      return;
+    }
+    // Any other route (e.g. browser Back) is off-script: snap back.
+    navigate(step.route);
+  }, [route, step, advance]);
+
+  if (!step) return <>{children}</>;
+
+  const modalBody =
+    step.modal && step.id === 'finale' ? finaleBody(getToken() !== null) : step.modal?.body;
+
+  return (
+    <TourContext.Provider value={{ advance, exitTour }}>
+      {children}
+      {/* Highlight steps cut a hole; modal steps get a full blocker beneath the
+          modal. Playback steps get neither — the tour session view is inert by
+          construction and owns its own (clickable) Pause / Skip controls. */}
+      {(step.highlight || step.modal) && <TourSpotlight highlight={step.highlight} />}
+      {step.modal && (
+        <TourModal
+          title={step.modal.title}
+          body={modalBody ?? ''}
+          cta={step.modal.cta ?? 'Next'}
+          onClose={advance}
+        />
+      )}
+      <button
+        type="button"
+        className="tour-exit-chip"
+        data-tour-ui=""
+        onClick={exitTour}
+      >
+        Exit tour
+      </button>
+    </TourContext.Provider>
+  );
+}
+
+interface TourModalProps {
+  title: string;
+  body: string;
+  cta: string;
+  onClose: () => void;
+}
+
+function TourModal({ title, body, cta, onClose }: TourModalProps) {
+  const backdrop = useBackdropClose(onClose);
+  return (
+    <div className="modal-overlay tour-modal-overlay" data-tour-ui="" {...backdrop}>
+      <div className="modal tour-modal" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="modal-header">
+          <h3>{title}</h3>
+        </div>
+        <article
+          className="tour-modal-body"
+          dangerouslySetInnerHTML={{ __html: renderMarkdown(body) }}
+        />
+        <div className="modal-actions">
+          <button className="btn-primary" onClick={onClose}>
+            {cta}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

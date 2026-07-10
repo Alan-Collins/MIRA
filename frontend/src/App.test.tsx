@@ -247,10 +247,12 @@ describe('App tour mode', () => {
   }
 
   it('remaps a pair-coding navigation to the tour placeholder while the tour is active', async () => {
-    sessionStorage.setItem('mira:tour', JSON.stringify({ stepId: 'welcome-dashboard' }));
+    // The tour is at the step whose highlighted action is the pair-coding card,
+    // so it resumes on the Practice landing.
+    sessionStorage.setItem('mira:tour', JSON.stringify({ stepId: 'goto-pair' }));
     routeFetch(200);
     await renderApp();
-    expect(await screen.findByRole('heading', { name: /^home$/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^practice$/i })).toBeInTheDocument();
 
     dispatchNavigate('exercise-list', { kind: 'pair_coding' });
 

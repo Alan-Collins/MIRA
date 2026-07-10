@@ -27,8 +27,9 @@ import { HelpView } from './views/HelpView';
 import { SectionLandingView } from './views/SectionLandingView';
 import { AppShell } from './components/AppShell';
 import { findSectionByLandingRoute } from './components/appShellNav';
-import { isTourActive } from './tour/tourState';
-import { remapRouteForTour } from './tour/steps';
+import { isTourActive, getTourStepId } from './tour/tourState';
+import { remapRouteForTour, routeForStep } from './tour/steps';
+import { TourController } from './tour/TourController';
 
 // ReportingView pulls in Recharts (~140 KB gzipped). It's a manager-only page,
 // so we lazy-load it to keep the student / login bundle small.
@@ -188,10 +189,11 @@ function getStartup(): Startup {
   const intendedHash = parsed ? window.location.hash : null;
   // A mid-tour reload (with or without a token) must resume the tour rather than
   // bounce to login, so the tour flag wins over the normal auth-gated startup.
-  // INTERIM (session 02): resume on the dashboard regardless of the stored step.
-  // Session 04 replaces this with `routeForStep(getTourStepId())` once the full
-  // step→route table exists.
-  if (isTourActive()) return { route: 'user-home', state: undefined, pendingHash: null };
+  // Resume at the stored step's anchor route (playback steps restart their
+  // script on reload, which is acceptable — design §3).
+  if (isTourActive()) {
+    return { route: routeForStep(getTourStepId()), state: undefined, pendingHash: null };
+  }
   const token = getToken();
   if (!token) return { route: 'login', state: undefined, pendingHash: intendedHash };
   const t = resolveTarget(parsed, getUserRole());
@@ -296,10 +298,17 @@ export default function App() {
   if (validating) return <div className="route-loading">Loading…</div>;
 
   const view = renderRoute(route, routeState);
-  if (FULL_SCREEN.has(route)) return view;
-  return (
+  const shell = FULL_SCREEN.has(route) ? (
+    view
+  ) : (
     <AppShell route={route} routeState={routeState}>
       {view}
     </AppShell>
   );
+  // While the tour is active, wrap the (canned-data) view in the tour overlay,
+  // which layers on the step's modal / spotlight and watches `route` to advance.
+  if (isTourActive()) {
+    return <TourController route={route}>{shell}</TourController>;
+  }
+  return shell;
 }

@@ -1,5 +1,45 @@
 # Progress
 
+## ✅ Guided tour — Session 04: `TourController`, `TourSpotlight`, full `steps.ts`, `tour.css` (2026-07-10)
+
+The overlay engine that drives the tour's modal + highlight steps. With this the whole shell
+portion of the tour runs end to end (welcome → sidebar/card highlights → assessment explainer →
+My Skills → informational modals), using the routes (02), canned data (03), and flag/entry points
+(01). The two animated session views stay placeholders until 06/07; their `exercise-playback` /
+`mentor-playback` steps are the natural handoff points (no overlay is drawn over them).
+
+- **✅ `steps.ts` — full `TOUR_STEPS`.** Added `TourStep`/`Advance` types and the 17-step table
+  (design §3) with markdown modal copy and `data-tour-id` highlights. `Advance` is
+  `modal-close | route | playback`; every `{on:'route'}` step's target equals the *next* step's
+  route (enforced by test). Added `routeForStep(stepId)` for the reload-resume map and
+  `finaleBody(hasToken)` for the login vs. logged-in finale branch. `remapRouteForTour` kept.
+- **✅ New `TourController.tsx`.** Holds the current step in state (seeded from `getTourStepId()`),
+  renders its modal (`.modal-overlay`/`.modal` + `useBackdropClose`, body via `renderMarkdown`)
+  and/or the spotlight, plus a persistent "Exit tour" chip. `TourContext` exposes
+  `advance()`/`exitTour()` (`useTour()` for the future playback views to call on completion).
+  `advance()` persists + moves to the next step (or `endTour()` at the finale). A `useEffect([route])`
+  advances `{on:'route'}` steps when the route matches and **snap-backs** (`navigate(step.route)`)
+  on any off-script route (browser Back). **Playback steps draw no overlay** so the session view's
+  own Pause/Skip stay clickable.
+- **✅ New `TourSpotlight.tsx`.** Polls `[data-tour-id]` at 200ms (targets mount after canned
+  fetches resolve), measures the rect, renders four fixed blocker bands around a cutout + a
+  `pointer-events:none` glow ring + a callout. Re-measures on resize / capture-phase scroll /
+  `ResizeObserver` (guarded — jsdom lacks it). A capture-phase **click + keydown guard** enforces
+  linearity: only the highlighted target or elements inside `[data-tour-ui]` can be
+  activated. No-highlight (modal) steps render one full-viewport blocker beneath the modal.
+- **✅ New `tour.css`** (imported in `index.css`). Blockers/ring/callout, exit chip, tour-modal
+  layering (blockers z-2000 < modal z-2100 < chip z-2200), and the reserved playback bar +
+  `.tour-chat .chat-input-row{display:none}` for 06/07. All tokens from `tokens.css`.
+- **✅ `App.tsx`.** `getStartup()` now resumes at `routeForStep(getTourStepId())` (was interim
+  fixed `user-home`); the rendered shell is wrapped in `<TourController route={route}>` when
+  `isTourActive()`.
+- **Verification.** New `TourController.test.tsx` (modal render + CTA advance/persist, outside-click
+  blocked while the target fires, route-prop advance, unexpected-route snap-back, exit chip clears
+  the flag + navigates) and extended `steps.test.ts` (table invariants, `routeForStep`,
+  `finaleBody`). Updated the session-02 `App.test.tsx` remap test to sit at the realistic `goto-pair`
+  step (the controller now correctly snap-backs a step-jumping navigation). Full suite green (1202);
+  `npm run build` clean.
+
 ## ✅ Guided tour — Session 03: demo data + `authedFetch` seam + `ObjectivesView` conversion (2026-07-10)
 
 Builds the single fetch seam that lets the reused real views render canned data with zero backend

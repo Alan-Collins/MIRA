@@ -1,6 +1,79 @@
 import { describe, it, expect } from 'vitest';
-import { remapRouteForTour } from './steps';
+import { remapRouteForTour, TOUR_STEPS, routeForStep, finaleBody } from './steps';
 import type { ParsedRoute } from '../lib/routeUrl';
+import { STUDENT_SECTIONS } from '../components/appShellNav';
+import { slugify } from '../lib/slugify';
+
+// The `data-tour-id`s the app actually renders (session 01): one per sidebar
+// section, one per landing-page card, plus the full-screen Leave button.
+const KNOWN_TOUR_IDS = new Set<string>([
+  ...STUDENT_SECTIONS.map((s) => `nav-${s.id}`),
+  ...STUDENT_SECTIONS.flatMap((s) => s.items.map((i) => `card-${slugify(i.label)}`)),
+  'topbar-leave',
+]);
+
+describe('TOUR_STEPS table invariants', () => {
+  it('has unique step ids', () => {
+    const ids = TOUR_STEPS.map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('starts at the first step tourState begins on', () => {
+    expect(TOUR_STEPS[0].id).toBe('welcome-dashboard');
+  });
+
+  it('every route-advance targets the very next step’s route', () => {
+    TOUR_STEPS.forEach((step, i) => {
+      if (step.advance.on === 'route') {
+        const next = TOUR_STEPS[i + 1];
+        expect(next, `${step.id} must have a following step`).toBeDefined();
+        expect(step.advance.route).toBe(next.route);
+      }
+    });
+  });
+
+  it('every highlight is a known data-tour-id', () => {
+    for (const step of TOUR_STEPS) {
+      if (step.highlight) expect(KNOWN_TOUR_IDS).toContain(step.highlight);
+    }
+  });
+
+  it('modal steps carry a title and body; highlight steps carry a highlight', () => {
+    for (const step of TOUR_STEPS) {
+      if (step.advance.on === 'modal-close') {
+        expect(step.modal?.title).toBeTruthy();
+        expect(step.modal?.body).toBeTruthy();
+      }
+      if (step.advance.on === 'route') expect(step.highlight).toBeTruthy();
+    }
+  });
+
+  it('the final step is a modal (the finale) with no following step', () => {
+    const last = TOUR_STEPS[TOUR_STEPS.length - 1];
+    expect(last.id).toBe('finale');
+    expect(last.advance.on).toBe('modal-close');
+  });
+});
+
+describe('routeForStep', () => {
+  it('returns the anchor route of a known step', () => {
+    expect(routeForStep('practice-intro')).toBe('practice');
+    expect(routeForStep('goto-mentor')).toBe('practice');
+    expect(routeForStep('exercise-brief')).toBe('tour-pair-coding');
+  });
+
+  it('falls back to user-home for an unknown or null step', () => {
+    expect(routeForStep('nope')).toBe('user-home');
+    expect(routeForStep(null)).toBe('user-home');
+  });
+});
+
+describe('finaleBody', () => {
+  it('invites logged-out viewers to sign up and reassures logged-in ones', () => {
+    expect(finaleBody(false)).toMatch(/log in or sign up/i);
+    expect(finaleBody(true)).toMatch(/all set/i);
+  });
+});
 
 describe('remapRouteForTour', () => {
   it('remaps the pair-coding exercise list to the tour pair-coding view', () => {
