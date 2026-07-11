@@ -313,7 +313,7 @@ export function ObjectivesView() {
                                       {c.label}
                                       {c.pending_unassisted && (
                                         <span className="objective-card__criterion-hint">
-                                          Shown with help — demonstrate it solo to lock it in
+                                          Shown with help — demonstrate it without help to master
                                         </span>
                                       )}
                                     </span>

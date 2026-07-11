@@ -168,10 +168,10 @@ describe('ObjectivesView', () => {
     await userEvent.click(screen.getByRole('button', { name: /criteria/i }));
 
     const writeRow = screen.getByText('Write files').closest('li') as HTMLElement;
-    expect(within(writeRow).getByText(/demonstrate it solo to lock it in/i)).toBeInTheDocument();
+    expect(within(writeRow).getByText(/demonstrate it without help to master/i)).toBeInTheDocument();
     // Criteria without the flag do not get the hint.
     const openRow = screen.getByText('Open files').closest('li') as HTMLElement;
-    expect(within(openRow).queryByText(/demonstrate it solo/i)).not.toBeInTheDocument();
+    expect(within(openRow).queryByText(/demonstrate it without help/i)).not.toBeInTheDocument();
   });
 
   it('mastered objectives do not offer a test-out button', async () => {
