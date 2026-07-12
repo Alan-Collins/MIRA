@@ -31,7 +31,9 @@ type Props = {
 function relativeDate(iso: string | null): string {
   if (!iso) return '';
   const diff = Date.now() - new Date(iso).getTime();
-  const days = Math.floor(diff / 86_400_000);
+  // Clamp to 0 so a timestamp a hair in the future (client/server clock skew) reads as "today"
+  // rather than "-1 days ago".
+  const days = Math.max(0, Math.floor(diff / 86_400_000));
   if (days === 0) return 'today';
   if (days === 1) return 'yesterday';
   return `${days} days ago`;

@@ -1,5 +1,29 @@
 # Progress
 
+## ✅ Guided tour — Session 13: Date "-1 days" fix, run-output timing, typing indicator after tool calls (2026-07-12)
+
+Three follow-up playtest fixes.
+
+- **✅ "-1 days ago" on the current conversation (`demoData.ts`, `ConversationSidebar.tsx`).** Root cause:
+  `daysAgoIso` anchored to a fixed wall-clock hour (16:42), which lands in the *future* for a viewer
+  earlier in the day / across a timezone boundary — and `relativeDate` (elapsed-ms, timezone-agnostic)
+  then floored a negative diff to `-1`. Replaced with `agoIso(days, minutes)` = `Date.now() - offset`,
+  so every canned timestamp is strictly in the past regardless of timezone or time of day (active chat
+  = 10 min ago → "today"). Also clamped `relativeDate` to `Math.max(0, …)` as a defensive guard against
+  real client/server clock skew.
+- **✅ Terminal output renders at the student's turn, not the tool call (`scripts.ts`).** Reordered both
+  run blocks to `set-code → terminal → user-message → system(run_hidden_tests) → peer`. The student's
+  own Run populates the terminal *before* they send, so the output is clearly theirs — not something
+  the hidden-test tool call produced. A user message straight after a run now gets the quick `SHARE_MS`
+  beat.
+- **✅ Typing indicator persists across a tool call (`useChatHistory.ts`, `MessageList.tsx`, both tour
+  views).** Added a `pending` flag to system chat entries; `MessageList` keeps the "Waiting for reply"
+  indicator up while the latest entry is a pending (tool-use) notice, not just a user message. The tour
+  marks all its tool-notice pills pending. Live error/"History cleared" system messages stay
+  non-pending, so they still end the wait.
+- **Verification.** `tsc --noEmit` + eslint clean on touched files; MessageList/useChatHistory/tour/
+  sidebar suites green (76). Pre-existing steps/tourState/finale-copy failures untouched.
+
 ## ✅ Guided tour — Session 12: Stepped playback, top pill, never-block scroll, live input, dynamic dates, sidebar sort (2026-07-12)
 
 Third playtest round — eight asks.

@@ -87,11 +87,12 @@ function withHumanPacing(events: ScriptEvent[]): ScriptEvent[] {
   let prevKind: ScriptEvent['kind'] | null = null;
   for (const ev of events) {
     if (ev.kind === 'user-message') {
-      // Just shared code you typed → a quick "here's my version"; otherwise read + type.
+      // Just typed code or ran it → a quick "here's my version / here's the result"; otherwise
+      // read the partner's message + type your reply.
       out.push({
         kind: 'pause',
         ms:
-          prevKind === 'set-code'
+          prevKind === 'set-code' || prevKind === 'terminal'
             ? SHARE_MS
             : clampBeat(REACT_MS + READ_MS_PER_CHAR * lastPeerText.length + TYPE_MS_PER_CHAR * ev.text.length),
       });
@@ -141,12 +142,11 @@ export const PAIR_CODING_SCRIPT: ScriptEvent[] = withHumanPacing([
     text: 'Sounds like a solid plan — zip lines the sequences up position by position. Go ahead and write it.',
   },
 
-  // Beat 4 — the basic loop is typed into the editor, then the student shares it.
+  // Beat 4 — the basic loop is typed into the editor; the student runs it themselves (the terminal
+  // is populated by their own Run, not by any tool call), then sends the result to the partner.
   { kind: 'set-code', code: PAIR_BASIC_LOOP },
-  { kind: 'user-message', text: "Here's my first version." },
-
-  // Beat 5 — Run executes the student's own script (no test harness); a simple no-N case passes.
   { kind: 'terminal', lines: [RUN_PROMPT, { stream: 'stdout', text: 'Mismatches: 2' }] },
+  { kind: 'user-message', text: "Here's my first version." },
 
   // Beat 6 — the partner fires run_hidden_tests (visible pill), then streams a *behavioural* leading
   // question. It never reveals hidden-test output or says "tests failed".
@@ -186,14 +186,14 @@ export const PAIR_CODING_SCRIPT: ScriptEvent[] = withHumanPacing([
     sender: 'Pair Coder',
     text: "That's the right instinct — give it a go.",
   },
+  // The student writes the finished version, runs it themselves (the run now ignores the N
+  // position), then shares the result — the partner re-checks and confirms it's complete.
   { kind: 'set-code', code: PAIR_FIXED_LOOP },
+  { kind: 'terminal', lines: [RUN_PROMPT, { stream: 'stdout', text: 'Mismatches: 1' }] },
   {
     kind: 'user-message',
     text: 'Added a check that skips a position whenever either base is N, then runs the comparison on the rest.',
   },
-
-  // Beat 11 — the run now ignores the N position; the partner re-checks and confirms it's complete.
-  { kind: 'terminal', lines: [RUN_PROMPT, { stream: 'stdout', text: 'Mismatches: 1' }] },
   { kind: 'system', text: RUN_HIDDEN_TESTS_NOTICE },
   {
     kind: 'peer-stream',

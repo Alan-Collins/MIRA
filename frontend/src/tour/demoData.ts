@@ -141,51 +141,50 @@ export const TOUR_OBJECTIVES: ObjectivesResponse = {
 };
 
 /**
- * An ISO timestamp `days` before now, at the given wall-clock hour/minute. Used to
- * anchor the canned mentor history to the day the tour is taken, so the "current"
- * conversation always reads as today and the others as the last few days — never a
- * frozen calendar date drifting further into the past as time passes.
+ * An ISO timestamp a whole number of `days` plus `minutes` before *now*. Anchoring off the current
+ * instant (rather than a fixed wall-clock hour) keeps every canned timestamp strictly in the past
+ * regardless of the viewer's timezone or the time of day the tour is taken — a fixed hour like 16:42
+ * could otherwise land in the future for a morning viewer and render as "-1 days ago". So the active
+ * "Comparing DNA sequences" chat (a few minutes ago) always reads as "today", and the others as a
+ * clean "N days ago". `relativeDate` measures elapsed time, which is timezone-independent.
  */
-function daysAgoIso(days: number, hour: number, minute: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  d.setHours(hour, minute, 0, 0);
-  return d.toISOString();
+function agoIso(days: number, minutes: number): string {
+  return new Date(Date.now() - days * 86_400_000 - minutes * 60_000).toISOString();
 }
 
 /**
  * Canned mentor sidebar history (design §4). Used by the tour mentor view
  * (session 07); defined here alongside the other tour data. Dates are computed
  * relative to the day the tour runs: the active "Comparing DNA sequences" chat is
- * today (0 days ago) and the earlier ones are spread across the preceding days,
- * still ordered oldest → newest so the sidebar's newest-first sort surfaces the
- * current conversation at the top.
+ * today and the earlier ones are spread across the preceding days, still ordered
+ * oldest → newest so the sidebar's newest-first sort surfaces the current
+ * conversation at the top.
  */
 export const TOUR_CONVERSATIONS: ConversationMeta[] = [
   {
     conv_id: 'tour-conv-1',
     title: 'Getting started with Python loops',
-    created_at: daysAgoIso(8, 9, 0),
-    last_message_at: daysAgoIso(8, 9, 20),
+    created_at: agoIso(8, 60),
+    last_message_at: agoIso(8, 40),
   },
   {
     conv_id: 'tour-conv-2',
     title: 'Slicing and indexing sequences',
-    created_at: daysAgoIso(5, 14, 0),
-    last_message_at: daysAgoIso(5, 14, 35),
+    created_at: agoIso(5, 60),
+    last_message_at: agoIso(5, 40),
   },
   {
     conv_id: 'tour-conv-3',
     title: 'Debugging an off-by-one error',
-    created_at: daysAgoIso(2, 11, 0),
-    last_message_at: daysAgoIso(2, 11, 18),
+    created_at: agoIso(2, 60),
+    last_message_at: agoIso(2, 40),
     starred: true,
   },
   {
     conv_id: 'tour-conv-4',
     title: 'Comparing DNA sequences',
-    created_at: daysAgoIso(0, 16, 0),
-    last_message_at: daysAgoIso(0, 16, 42),
+    created_at: agoIso(0, 30),
+    last_message_at: agoIso(0, 10),
   },
 ];
 

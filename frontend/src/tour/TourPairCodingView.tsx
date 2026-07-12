@@ -49,7 +49,9 @@ export function TourPairCodingView(): ReactElement {
       appendUser,
       appendPeerDelta,
       endPeerStream,
-      appendSystem,
+      // Tour system messages are all tool-use pills: mark them pending so the typing indicator
+      // stays visible between the pill and the AI's reply.
+      appendSystem: (text) => appendSystem(text, undefined, true),
       setCode,
       setTermLines,
       reset,

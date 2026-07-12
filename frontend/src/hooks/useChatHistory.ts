@@ -18,6 +18,10 @@ export type ChatEntry =
       text: string;
       /** An optional inline action, e.g. launching a just-created exercise. */
       action?: { label: string; exerciseId: number };
+      /** True when the AI is still working after this notice (e.g. a tool-use pill) — keeps the
+       *  typing indicator visible until the reply streams in. Distinguishes a mid-turn tool notice
+       *  from a terminal system message (an error, "History cleared", etc.). */
+      pending?: boolean;
     }
   | {
       kind: 'marker';
@@ -97,8 +101,8 @@ export function useChatHistory(opts: UseChatHistoryOptions) {
   }, []);
 
   const appendSystem = useCallback(
-    (text: string, action?: { label: string; exerciseId: number }) => {
-      setEntries((prev) => [...prev, { kind: 'system', id: nextId(), text, action }]);
+    (text: string, action?: { label: string; exerciseId: number }, pending = false) => {
+      setEntries((prev) => [...prev, { kind: 'system', id: nextId(), text, action, pending }]);
     },
     [],
   );
