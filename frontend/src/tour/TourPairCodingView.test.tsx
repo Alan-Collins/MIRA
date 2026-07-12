@@ -16,17 +16,16 @@ vi.mock('../lib/navigate', () => ({ navigate: vi.fn() }));
 import { TourPairCodingView } from './TourPairCodingView';
 
 // The playback engine drives the whole view on chained setTimeouts; fake timers let us step it
-// deterministically (mirrors the useTourScript + PairCodingView test patterns).
-// The tour hides the chat input purely via tour.css (`.tour-chat .chat-input-row{display:none}`).
-// jsdom doesn't load that stylesheet, so inject the rule under test to make `toBeVisible()` reflect
-// the real mechanism.
+// deterministically. The tour keeps the chat input visible but inert via tour.css
+// (`.tour-chat .chat-input-row{pointer-events:none}`); jsdom doesn't load that stylesheet, so
+// inject the rule so computed styles reflect the real mechanism.
 let tourStyle: HTMLStyleElement;
 beforeEach(() => {
   vi.useFakeTimers();
   mockAdvance.mockClear();
   mockStepId = 'exercise-playback';
   tourStyle = document.createElement('style');
-  tourStyle.textContent = '.tour-chat .chat-input-row { display: none; }';
+  tourStyle.textContent = '.tour-chat .chat-input-row { pointer-events: none; }';
   document.head.appendChild(tourStyle);
 });
 afterEach(() => {
@@ -34,17 +33,26 @@ afterEach(() => {
   tourStyle.remove();
 });
 
-/** Advance the playback clock inside act() so React flushes the resulting state updates. Bounded
- *  steps (never runAllTimers) so a stray CodeMirror re-measure loop can't hang the test. */
 function tick(ms: number) {
   act(() => {
     vi.advanceTimersByTime(ms);
   });
 }
 
-/** Drain the whole script in bounded chunks. */
-function playToEnd() {
-  for (let i = 0; i < 120; i++) tick(500);
+function clickButton(name: string) {
+  act(() => {
+    screen.getByRole('button', { name }).click();
+  });
+}
+
+/** Skip synchronously to the end — the deterministic way to assert the full transcript. */
+function skipToEnd() {
+  clickButton('Skip to end');
+}
+
+/** Advance the playback one beat via the forward (▶) control. */
+function stepForward() {
+  clickButton('Step forward');
 }
 
 function editorText() {
@@ -52,19 +60,18 @@ function editorText() {
 }
 
 describe('TourPairCodingView', () => {
-  it('renders the read-only editor seeded with the starter stub and no chat input', () => {
+  it('renders the read-only editor seeded with the starter stub and a visible but inert chat input', () => {
     render(<TourPairCodingView />);
     const editor = screen.getByRole('textbox', { name: /code/i });
-    // The starter stub is present before playback mutates the buffer.
     expect(editor.textContent).toContain('count_mismatches');
-    // The panel is read-only (EditableCodePanel renders its editing-disabled notice).
     expect(screen.getByText(/editing disabled/i)).toBeInTheDocument();
-    // The chat input is hidden in the tour: its row lives under the `tour-chat` container that
-    // tour.css collapses. The textarea must not be an available control.
+    // The chat input mirrors a real exercise: shown, but its row is made inert by tour.css.
     const panel = document.querySelector('.chat-panel');
     expect(panel).not.toBeNull();
     expect(panel).toHaveClass('tour-chat');
-    expect(screen.queryByPlaceholderText(/Type a message/i)).not.toBeVisible();
+    const input = screen.getByPlaceholderText(/Type a message/i);
+    expect(input).toBeVisible();
+    expect(input.closest('.chat-input-row')).not.toBeNull();
   });
 
   it('exposes the three interface-highlight anchors for the intro steps', () => {
@@ -75,12 +82,10 @@ describe('TourPairCodingView', () => {
   });
 
   it('holds the conversation until the playback step is active', () => {
-    // On an intro step the view is mounted but the script is gated off.
     mockStepId = 'exercise-brief';
     render(<TourPairCodingView />);
 
-    // No playback controls, and time passing changes nothing.
-    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Auto-play' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Skip to end' })).toBeNull();
     const before = document.body.textContent;
     tick(20000);
@@ -88,38 +93,36 @@ describe('TourPairCodingView', () => {
     expect(mockAdvance).not.toHaveBeenCalled();
   });
 
-  it('opens with the AI restating the task, then a human approach, before any code is written', () => {
+  it('opens paused after the AI restates the task, then steps through the human approach before any code', () => {
     render(<TourPairCodingView />);
 
-    // Beat 1/2/3: the partner restates the task and the student proposes zip — all before the
-    // editor changes from the starter stub (the basic loop isn't typed until ~9.5s in).
-    for (let i = 0; i < 16; i++) tick(500);
+    // Beat 0 (the partner restating the task) is shown on mount; playback is paused.
     expect(screen.getByText(/count the mismatches between two/i)).toBeInTheDocument();
+    expect(screen.queryByText(/loop over both sequences together with zip/i)).toBeNull();
+
+    // Step forward through the student's approach and the partner's go-ahead — still no code typed.
+    stepForward();
     expect(screen.getByText(/loop over both sequences together with zip/i)).toBeInTheDocument();
+    stepForward();
     expect(screen.getByText(/Go ahead and write it/i)).toBeInTheDocument();
-    // The editor still holds the untouched starter stub at this point.
     expect(editorText()).toContain('# TODO: implement');
     expect(editorText()).not.toContain('count += 1');
   });
 
   it('populates the editor, runs it, then completes with the N-skip guard', () => {
     render(<TourPairCodingView />);
-    playToEnd();
+    skipToEnd();
 
-    // The basic loop and then the finished guarded version were both typed.
     expect(editorText()).toContain('count += 1');
     expect(editorText()).toContain('continue');
-    // Both runs printed; the second reflects the ignored N position.
     expect(screen.getByText(/Mismatches: 2/)).toBeInTheDocument();
     expect(screen.getByText(/Mismatches: 1/)).toBeInTheDocument();
-    // The partner confirms the exercise is finished (no "in progress" ending).
     expect(screen.getByText(/you've finished the exercise/i)).toBeInTheDocument();
   });
 
   it('shows the run_hidden_tests system pill with the exact TOOL_NOTICES copy', () => {
     render(<TourPairCodingView />);
-    playToEnd();
-    // Byte-for-byte fidelity with the shipped backend notice (rendered on each hidden-test run).
+    skipToEnd();
     const pills = screen.getAllByText(RUN_HIDDEN_TESTS_NOTICE);
     expect(pills.length).toBeGreaterThan(0);
     expect(pills[0]).toHaveClass('msg-system');
@@ -130,10 +133,9 @@ describe('TourPairCodingView', () => {
 
   it('makes the AI turn a behavioural question with no test-failure leakage', () => {
     render(<TourPairCodingView />);
-    playToEnd();
-    const aiLine = screen.getByText(/What do you think should happen/i);
+    skipToEnd();
+    const aiLine = screen.getByText(/an 'N' in a DNA sequence means/i);
     expect(aiLine.textContent).toContain('?');
-    // The driver never reveals hidden-test failures or output.
     expect(aiLine.textContent?.toLowerCase()).not.toContain('tests failed');
     expect(aiLine.textContent?.toLowerCase()).not.toContain('assert');
     expect(document.body.textContent?.toLowerCase()).not.toContain('tests failed');
@@ -142,34 +144,41 @@ describe('TourPairCodingView', () => {
   it('calls advance() exactly once when the script completes', () => {
     render(<TourPairCodingView />);
     expect(mockAdvance).not.toHaveBeenCalled();
-    playToEnd();
+    skipToEnd();
     expect(mockAdvance).toHaveBeenCalledTimes(1);
   });
 
-  it('pause halts playback and skip flushes the full transcript, advancing once', () => {
+  it('auto-play then pause halts playback; skip flushes the full transcript, advancing once', () => {
     render(<TourPairCodingView />);
 
-    // Let the first beat begin, then pause.
+    // Start streaming, then pause partway.
+    clickButton('Auto-play');
     tick(1000);
-    act(() => {
-      screen.getByRole('button', { name: 'Pause' }).click();
-    });
+    clickButton('Pause');
     const bodyAtPause = document.body.textContent;
 
-    // Time passes while paused: the transcript does not grow.
     tick(20000);
     expect(document.body.textContent).toBe(bodyAtPause);
     expect(mockAdvance).not.toHaveBeenCalled();
 
-    // Skip synchronously flushes everything and completes the playback exactly once.
-    act(() => {
-      screen.getByRole('button', { name: 'Skip to end' }).click();
-    });
+    skipToEnd();
     expect(screen.getAllByText(RUN_HIDDEN_TESTS_NOTICE).length).toBeGreaterThan(0);
-    expect(screen.getByText(/What do you think should happen/i)).toBeInTheDocument();
+    expect(screen.getByText(/an 'N' in a DNA sequence means/i)).toBeInTheDocument();
     expect(screen.getByText(/you've finished the exercise/i)).toBeInTheDocument();
     expect(mockAdvance).toHaveBeenCalledTimes(1);
-    // The bar disappears once done.
     expect(screen.queryByRole('button', { name: 'Skip to end' })).toBeNull();
+  });
+
+  it('steps backward to rebuild an earlier state', () => {
+    render(<TourPairCodingView />);
+    // Advance two beats, then step back one.
+    stepForward();
+    expect(screen.getByText(/loop over both sequences together with zip/i)).toBeInTheDocument();
+    clickButton('Step back');
+    // The student's approach is rebuilt away; only the greeting remains.
+    expect(screen.queryByText(/loop over both sequences together with zip/i)).toBeNull();
+    expect(screen.getByText(/count the mismatches between two/i)).toBeInTheDocument();
+    // Back at the first turn, the step-back control is disabled.
+    expect(screen.getByRole('button', { name: 'Step back' })).toBeDisabled();
   });
 });

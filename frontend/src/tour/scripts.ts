@@ -73,6 +73,7 @@ const REACT_MS = 1400; // baseline reaction before a human acts
 const READ_MS_PER_CHAR = 15; // skim-reading the partner's previous message
 const TYPE_MS_PER_CHAR = 20; // typing your own reply
 const THINK_MS = 1800; // beat before the AI begins streaming a reply
+const TOOL_AFTER_USER_MS = 2000; // beat after a user turn before the AI's tool-use pill appears
 const RUN_MS = 2200; // hitting Run and waiting for the program to execute
 const SHARE_MS = 1500; // sharing code you just finished typing ("here's my version")
 const MIN_BEAT_MS = 5000; // a student turn never feels quicker than this…
@@ -101,6 +102,10 @@ function withHumanPacing(events: ScriptEvent[]): ScriptEvent[] {
       out.push({ kind: 'pause', ms: REACT_MS + READ_MS_PER_CHAR * lastPeerText.length });
     } else if (ev.kind === 'terminal') {
       out.push({ kind: 'pause', ms: RUN_MS });
+    } else if (ev.kind === 'system' && prevKind === 'user-message') {
+      // The AI "reads" the student's message before reaching for a tool — a beat so
+      // the tool-use pill doesn't snap in the instant the user finishes typing.
+      out.push({ kind: 'pause', ms: TOOL_AFTER_USER_MS });
     }
     out.push(ev);
     if (ev.kind === 'peer-stream') lastPeerText = ev.text;

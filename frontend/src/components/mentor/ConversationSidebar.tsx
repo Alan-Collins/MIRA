@@ -37,10 +37,19 @@ function relativeDate(iso: string | null): string {
   return `${days} days ago`;
 }
 
+/** The instant a conversation was last touched — its last message, or failing that
+ *  its creation. Used to order the list newest-first. */
+function recencyOf(conv: ConversationMeta): number {
+  const iso = conv.last_message_at ?? conv.created_at;
+  const t = iso ? new Date(iso).getTime() : 0;
+  return Number.isNaN(t) ? 0 : t;
+}
+
 export function ConversationSidebar({ conversations, activeConvId, onSelect, onNew, onRename, onDelete, onToggleStar, onReport, newButtonDisabled, newButtonTooltip, reviewQueueCount = 0, onOpenReviewQueue }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [starredOnly, setStarredOnly] = useState(false);
   useEffect(() => {
     if (copiedId === null) return;
     const timer = window.setTimeout(() => setCopiedId(null), 1500);
@@ -90,6 +99,14 @@ export function ConversationSidebar({ conversations, activeConvId, onSelect, onN
     return items;
   }
 
+  // Newest-first, always. Starred conversations are no longer floated to the top —
+  // instead the "Starred only" toggle filters the list down to them (still
+  // newest-first), so the default view stays a pure recency timeline.
+  const hasStarred = conversations.some((c) => c.starred);
+  const visible = [...conversations]
+    .filter((c) => !starredOnly || c.starred)
+    .sort((a, b) => recencyOf(b) - recencyOf(a));
+
   return (
     <aside className="conv-sidebar">
       <div className="conv-sidebar__header">
@@ -112,9 +129,19 @@ export function ConversationSidebar({ conversations, activeConvId, onSelect, onN
             Review queue ({reviewQueueCount})
           </button>
         )}
+        {hasStarred && (
+          <label className="conv-sidebar__filter">
+            <input
+              type="checkbox"
+              checked={starredOnly}
+              onChange={(e) => setStarredOnly(e.target.checked)}
+            />
+            <span>★ Starred only</span>
+          </label>
+        )}
       </div>
       <ul className="conv-sidebar__list">
-        {conversations.map((conv, i) => (
+        {visible.map((conv, i) => (
           <li
             key={conv.conv_id}
             className={`conv-sidebar__item${conv.conv_id === activeConvId ? ' active' : ''}`}

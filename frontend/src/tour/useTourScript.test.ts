@@ -5,7 +5,7 @@ import type { TerminalLine } from '../lib/protocol';
 import { useTourScript, type ScriptEvent, type TourScriptSinks } from './useTourScript';
 
 /** Build a fresh set of mock state sinks; setTermLines applies the updater against
- *  a live array so terminal accumulation can be asserted end-to-end. */
+ *  a live array so terminal accumulation can be asserted end-to-end. `reset` clears it. */
 function makeSinks(overrides: Partial<TourScriptSinks> = {}) {
   const term: TerminalLine[] = [];
   const sinks: TourScriptSinks & { term: TerminalLine[] } = {
@@ -19,6 +19,9 @@ function makeSinks(overrides: Partial<TourScriptSinks> = {}) {
       term.length = 0;
       term.push(...next);
     }),
+    reset: vi.fn(() => {
+      term.length = 0;
+    }),
     onDone: vi.fn(),
     term,
     ...overrides,
@@ -26,94 +29,116 @@ function makeSinks(overrides: Partial<TourScriptSinks> = {}) {
   return sinks;
 }
 
-describe('useTourScript', () => {
+/** A three-beat conversation: peer greeting → user reply → peer follow-up. */
+function convo(): ScriptEvent[] {
+  return [
+    { kind: 'peer-stream', sender: 'Ada', text: 'one two three four five six' },
+    { kind: 'pause', ms: 3000 },
+    { kind: 'user-message', text: 'How should I handle N?' },
+    { kind: 'pause', ms: 3000 },
+    { kind: 'peer-stream', sender: 'Ada', text: 'seven eight nine' },
+  ];
+}
+
+describe('useTourScript — stepped playback', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('emits a user message, then a typing gap, then streamed deltas ending with endPeerStream', () => {
+  it('applies the first beat on mount and then holds paused (start after the first turn)', () => {
     const sinks = makeSinks();
-    // 14 words -> 5 chunks of up to 3 words each.
-    const peerText = 'I tried it on a sequence with an unknown base and got something unexpected.';
-    const events: ScriptEvent[] = [
-      { kind: 'user-message', text: 'How should I handle N?' },
-      { kind: 'pause', ms: 3000 },
-      { kind: 'peer-stream', sender: 'Ada', text: peerText },
-    ];
-    renderHook(() => useTourScript(events, sinks));
+    const { result } = renderHook(() => useTourScript(convo(), sinks));
 
-    // The user message posts immediately (delay 0).
-    act(() => { vi.advanceTimersByTime(1); });
+    // The greeting (beat 0) is fully applied on mount…
+    const streamed = vi.mocked(sinks.appendPeerDelta).mock.calls.map((c) => c[1]).join('');
+    expect(streamed).toBe('one two three four five six');
+    expect(sinks.endPeerStream).toHaveBeenCalledTimes(1);
+    // …but nothing past it, and the player is paused at the first turn.
+    expect(sinks.appendUser).not.toHaveBeenCalled();
+    expect(result.current.playing).toBe(false);
+    expect(result.current.done).toBe(false);
+    expect(result.current.atStart).toBe(true);
+
+    // Time passing while paused changes nothing.
+    act(() => { vi.advanceTimersByTime(20000); });
+    expect(sinks.appendUser).not.toHaveBeenCalled();
+  });
+
+  it('play() auto-streams the remaining beats to completion, firing onDone once', () => {
+    const sinks = makeSinks();
+    const { result } = renderHook(() => useTourScript(convo(), sinks));
+
+    act(() => { result.current.play(); });
+    expect(result.current.playing).toBe(true);
+
+    act(() => { vi.runAllTimers(); });
+    expect(sinks.appendUser).toHaveBeenCalledWith('How should I handle N?');
+    const streamed = vi.mocked(sinks.appendPeerDelta).mock.calls.map((c) => c[1]).join('');
+    expect(streamed).toBe('one two three four five sixseven eight nine');
+    expect(sinks.endPeerStream).toHaveBeenCalledTimes(2);
+    expect(result.current.done).toBe(true);
+    expect(result.current.atEnd).toBe(true);
+    expect(sinks.onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('stepForward() applies the next whole beat instantly with no timers pending', () => {
+    const sinks = makeSinks();
+    const { result } = renderHook(() => useTourScript(convo(), sinks));
+
+    act(() => { result.current.stepForward(); });
+    expect(vi.getTimerCount()).toBe(0);
     expect(sinks.appendUser).toHaveBeenCalledTimes(1);
     expect(sinks.appendUser).toHaveBeenCalledWith('How should I handle N?');
+    expect(result.current.atStart).toBe(false);
+    expect(result.current.done).toBe(false);
 
-    // Typing gap: partway through the pause, no peer deltas yet.
-    act(() => { vi.advanceTimersByTime(2000); });
-    expect(sinks.appendPeerDelta).not.toHaveBeenCalled();
-
-    // First chunk lands ~60ms after the 3000ms pause completes.
-    act(() => { vi.advanceTimersByTime(1000 + 60); });
-    expect(sinks.appendPeerDelta).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(sinks.appendPeerDelta).mock.calls[0][0]).toBe('Ada');
-    expect(sinks.endPeerStream).not.toHaveBeenCalled();
-
-    // The bubble grows one chunk at a time (intermediate state, not just final).
-    act(() => { vi.advanceTimersByTime(60); });
-    expect(sinks.appendPeerDelta).toHaveBeenCalledTimes(2);
-    expect(sinks.endPeerStream).not.toHaveBeenCalled();
-
-    // Drain the rest: all chunks applied, stream closed exactly once.
-    act(() => { vi.runAllTimers(); });
-    expect(sinks.appendPeerDelta).toHaveBeenCalledTimes(5);
-    expect(sinks.endPeerStream).toHaveBeenCalledTimes(1);
-    // Deltas concatenate to the original reply verbatim.
-    const streamed = vi.mocked(sinks.appendPeerDelta).mock.calls.map((c) => c[1]).join('');
-    expect(streamed).toBe(peerText);
+    // Stepping onto the final beat finishes the playback exactly once.
+    act(() => { result.current.stepForward(); });
+    expect(result.current.done).toBe(true);
+    expect(sinks.onDone).toHaveBeenCalledTimes(1);
   });
 
-  it('applies a system event with the exact tool-notice copy', () => {
+  it('stepBackward() rebuilds from a reset up to the previous beat, never before the first turn', () => {
     const sinks = makeSinks();
-    const copy = 'using run_hidden_tests to privately check your current code against the exercise’s hidden tests';
-    renderHook(() => useTourScript([{ kind: 'system', text: copy }], sinks));
+    const { result } = renderHook(() => useTourScript(convo(), sinks));
 
-    act(() => { vi.runAllTimers(); });
-    expect(sinks.appendSystem).toHaveBeenCalledTimes(1);
-    expect(sinks.appendSystem).toHaveBeenCalledWith(copy);
+    act(() => { result.current.stepForward(); }); // now showing the user turn
+    expect(sinks.appendUser).toHaveBeenCalledTimes(1);
+
+    act(() => { result.current.stepBackward(); });
+    // The transcript is rebuilt: reset fires, and the user turn is no longer present.
+    expect(sinks.reset).toHaveBeenCalledTimes(1);
+    expect(sinks.appendUser).toHaveBeenCalledTimes(1); // not re-applied — only beat 0 replayed
+    expect(result.current.atStart).toBe(true);
+
+    // Already at the first turn: stepping back again is a no-op (no extra reset).
+    act(() => { result.current.stepBackward(); });
+    expect(sinks.reset).toHaveBeenCalledTimes(1);
   });
 
-  it('pause() freezes progress and resume() continues from the same cursor', () => {
+  it('pause() freezes an auto-play and play() resumes from the same point', () => {
     const sinks = makeSinks();
-    const events: ScriptEvent[] = [
-      { kind: 'user-message', text: 'hi' },
-      { kind: 'peer-stream', sender: 'Ada', text: 'one two three four five six' },
-    ];
-    const { result } = renderHook(() => useTourScript(events, sinks));
+    const { result } = renderHook(() => useTourScript(convo(), sinks));
 
-    // Post the user message and the first peer chunk.
-    act(() => { vi.advanceTimersByTime(60); });
-    expect(sinks.appendPeerDelta).toHaveBeenCalledTimes(1);
-
+    act(() => { result.current.play(); });
+    act(() => { vi.advanceTimersByTime(120); }); // a couple of chunks into beat 0 already applied on mount; drive the user beat
     act(() => { result.current.pause(); });
     expect(result.current.playing).toBe(false);
     const frozen = vi.mocked(sinks.appendPeerDelta).mock.calls.length;
 
-    // Time passes while paused: nothing further applies.
-    act(() => { vi.advanceTimersByTime(10000); });
+    act(() => { vi.advanceTimersByTime(20000); });
     expect(sinks.appendPeerDelta).toHaveBeenCalledTimes(frozen);
-    expect(sinks.endPeerStream).not.toHaveBeenCalled();
 
-    // Resume picks up from the same tick.
-    act(() => { result.current.resume(); });
-    expect(result.current.playing).toBe(true);
+    act(() => { result.current.play(); });
     act(() => { vi.runAllTimers(); });
-    expect(sinks.appendPeerDelta).toHaveBeenCalledTimes(2);
-    expect(sinks.endPeerStream).toHaveBeenCalledTimes(1);
     expect(result.current.done).toBe(true);
+    expect(sinks.endPeerStream).toHaveBeenCalledTimes(2);
   });
 
   it('skipToEnd() synchronously yields the full transcript, terminal, and code and fires onDone once', () => {
     const sinks = makeSinks();
     const code = 'def compare(a, b):\n    count = 0\n    return count';
     const events: ScriptEvent[] = [
+      { kind: 'peer-stream', sender: 'Ada', text: 'go ahead' },
       { kind: 'set-code', code },
       { kind: 'user-message', text: 'running it' },
       { kind: 'terminal', lines: [
@@ -126,72 +151,53 @@ describe('useTourScript', () => {
 
     act(() => { result.current.skipToEnd(); });
 
-    // No timers pending after a synchronous skip.
     expect(vi.getTimerCount()).toBe(0);
     expect(result.current.done).toBe(true);
     expect(result.current.playing).toBe(false);
 
-    // Final code is the whole snippet; terminal holds both lines in order.
     expect(sinks.setCode).toHaveBeenLastCalledWith(code);
     expect(sinks.term).toEqual([
       { stream: 'stdout', text: 'Mismatches: 2' },
       { stream: 'stdout', text: 'Done' },
     ]);
-
-    // Full peer reply and stream close applied.
     const streamed = vi.mocked(sinks.appendPeerDelta).mock.calls.map((c) => c[1]).join('');
-    expect(streamed).toBe('looks right so far');
-    expect(sinks.endPeerStream).toHaveBeenCalledTimes(1);
+    expect(streamed).toBe('go aheadlooks right so far');
     expect(sinks.appendUser).toHaveBeenCalledWith('running it');
 
-    // onDone fires exactly once, even if timers are drained afterward.
     act(() => { vi.runAllTimers(); });
     expect(sinks.onDone).toHaveBeenCalledTimes(1);
   });
 
-  it('starts playback on mount even when StrictMode double-invokes effects', () => {
-    // Regression: the mentor tour view starts with the default `start: true`, so its
-    // playback kicks off on mount. Under StrictMode's mount → unmount → remount effect
-    // probe, the simulated unmount tore down the first scheduled timer while the remount
-    // skipped rescheduling — leaving `playing` true but nothing queued, so the demo hung
-    // until a manual pause/resume re-armed the cursor.
+  it('applies the first beat exactly once even when StrictMode double-invokes effects', () => {
+    // Regression: the mount-init effect must be idempotent under StrictMode's
+    // mount → unmount → remount probe, or the first turn duplicates.
     const sinks = makeSinks();
     const events: ScriptEvent[] = [
-      { kind: 'user-message', text: 'hi' },
       { kind: 'peer-stream', sender: 'Ada', text: 'one two three' },
+      { kind: 'pause', ms: 1000 },
+      { kind: 'user-message', text: 'hi' },
     ];
-    const { result } = renderHook(() => useTourScript(events, sinks), { wrapper: StrictMode });
+    renderHook(() => useTourScript(events, sinks), { wrapper: StrictMode });
 
-    // The user message must post from the mount-scheduled timer, with no manual resume.
-    act(() => { vi.advanceTimersByTime(1); });
-    expect(sinks.appendUser).toHaveBeenCalledTimes(1);
-
-    act(() => { vi.runAllTimers(); });
-    expect(sinks.endPeerStream).toHaveBeenCalledTimes(1);
-    expect(result.current.done).toBe(true);
-    // Each streamed word applies exactly once — the double-invoke must not duplicate ticks.
     const streamed = vi.mocked(sinks.appendPeerDelta).mock.calls.map((c) => c[1]).join('');
     expect(streamed).toBe('one two three');
+    expect(sinks.endPeerStream).toHaveBeenCalledTimes(1);
   });
 
-  it('clears pending timers on unmount without further mutator calls', () => {
+  it('holds everything until the start gate opens', () => {
     const sinks = makeSinks();
-    const events: ScriptEvent[] = [
-      { kind: 'user-message', text: 'hi' },
-      { kind: 'pause', ms: 1000 },
-      { kind: 'peer-stream', sender: 'Ada', text: 'one two three four five six' },
-    ];
-    const { unmount } = renderHook(() => useTourScript(events, sinks));
+    const events = convo();
+    const { rerender } = renderHook(({ start }) => useTourScript(events, sinks, { start }), {
+      initialProps: { start: false },
+    });
 
-    act(() => { vi.advanceTimersByTime(1); });
-    expect(sinks.appendUser).toHaveBeenCalledTimes(1);
-    const before = vi.mocked(sinks.appendPeerDelta).mock.calls.length;
+    // Gated off: not even the first beat runs.
+    act(() => { vi.advanceTimersByTime(20000); });
+    expect(sinks.appendPeerDelta).not.toHaveBeenCalled();
 
-    unmount();
-    expect(vi.getTimerCount()).toBe(0);
-
-    act(() => { vi.runAllTimers(); });
-    expect(sinks.appendPeerDelta).toHaveBeenCalledTimes(before);
-    expect(sinks.onDone).not.toHaveBeenCalled();
+    // Opening the gate applies the first beat.
+    rerender({ start: true });
+    const streamed = vi.mocked(sinks.appendPeerDelta).mock.calls.map((c) => c[1]).join('');
+    expect(streamed).toBe('one two three four five six');
   });
 });

@@ -5,7 +5,8 @@ import { ConversationSidebar } from '../components/mentor/ConversationSidebar';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { navigate } from '../lib/navigate';
 import { useTour } from './TourController';
-import { useTourScript, type TourScriptController } from './useTourScript';
+import { useTourScript } from './useTourScript';
+import { TourPlaybackBar } from './TourPlaybackBar';
 import { MENTOR_SCRIPT } from './scripts';
 import { TOUR_CONVERSATIONS } from './demoData';
 
@@ -31,13 +32,14 @@ const noop = () => {};
 export function TourMentorView(): ReactElement {
   const { advance } = useTour();
   const history = useChatHistory({ peerLabel: 'Mentor' });
-  const { entries, appendUser, appendPeerDelta, endPeerStream, appendSystem } = history;
+  const { entries, appendUser, appendPeerDelta, endPeerStream, appendSystem, clear } = history;
 
   const player = useTourScript(MENTOR_SCRIPT, {
     appendUser,
     appendPeerDelta,
     endPeerStream,
     appendSystem,
+    reset: clear,
     onDone: advance,
   });
 
@@ -67,27 +69,6 @@ export function TourMentorView(): ReactElement {
         </div>
       </div>
       <TourPlaybackBar player={player} />
-    </div>
-  );
-}
-
-/** Floating Pause / Skip-to-end control for the scripted playback. Clickable by construction — the
- *  surrounding view is otherwise inert, so this is the only interactive surface during a playback
- *  step. Disappears once the script has finished. */
-function TourPlaybackBar({ player }: { player: TourScriptController }): ReactElement | null {
-  if (player.done) return null;
-  return (
-    <div className="tour-playback-bar" data-tour-ui="">
-      <button
-        type="button"
-        className="btn-secondary"
-        onClick={() => (player.playing ? player.pause() : player.resume())}
-      >
-        {player.playing ? 'Pause' : 'Resume'}
-      </button>
-      <button type="button" className="btn-secondary" onClick={player.skipToEnd}>
-        Skip to end
-      </button>
     </div>
   );
 }

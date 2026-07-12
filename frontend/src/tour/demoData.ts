@@ -141,34 +141,51 @@ export const TOUR_OBJECTIVES: ObjectivesResponse = {
 };
 
 /**
+ * An ISO timestamp `days` before now, at the given wall-clock hour/minute. Used to
+ * anchor the canned mentor history to the day the tour is taken, so the "current"
+ * conversation always reads as today and the others as the last few days — never a
+ * frozen calendar date drifting further into the past as time passes.
+ */
+function daysAgoIso(days: number, hour: number, minute: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  d.setHours(hour, minute, 0, 0);
+  return d.toISOString();
+}
+
+/**
  * Canned mentor sidebar history (design §4). Used by the tour mentor view
- * (session 07); defined here alongside the other tour data.
+ * (session 07); defined here alongside the other tour data. Dates are computed
+ * relative to the day the tour runs: the active "Comparing DNA sequences" chat is
+ * today (0 days ago) and the earlier ones are spread across the preceding days,
+ * still ordered oldest → newest so the sidebar's newest-first sort surfaces the
+ * current conversation at the top.
  */
 export const TOUR_CONVERSATIONS: ConversationMeta[] = [
   {
     conv_id: 'tour-conv-1',
     title: 'Getting started with Python loops',
-    created_at: '2026-06-01T09:00:00Z',
-    last_message_at: '2026-06-01T09:20:00Z',
+    created_at: daysAgoIso(8, 9, 0),
+    last_message_at: daysAgoIso(8, 9, 20),
   },
   {
     conv_id: 'tour-conv-2',
     title: 'Slicing and indexing sequences',
-    created_at: '2026-06-08T14:00:00Z',
-    last_message_at: '2026-06-08T14:35:00Z',
+    created_at: daysAgoIso(5, 14, 0),
+    last_message_at: daysAgoIso(5, 14, 35),
   },
   {
     conv_id: 'tour-conv-3',
     title: 'Debugging an off-by-one error',
-    created_at: '2026-06-15T11:00:00Z',
-    last_message_at: '2026-06-15T11:18:00Z',
+    created_at: daysAgoIso(2, 11, 0),
+    last_message_at: daysAgoIso(2, 11, 18),
     starred: true,
   },
   {
     conv_id: 'tour-conv-4',
     title: 'Comparing DNA sequences',
-    created_at: '2026-06-22T16:00:00Z',
-    last_message_at: '2026-06-22T16:42:00Z',
+    created_at: daysAgoIso(0, 16, 0),
+    last_message_at: daysAgoIso(0, 16, 42),
   },
 ];
 

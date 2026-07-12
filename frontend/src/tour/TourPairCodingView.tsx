@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useCallback, useState, type ReactElement } from 'react';
 import { TopBar } from '../components/TopBar';
 import { EditableCodePanel } from '../components/code/EditableCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
@@ -7,7 +7,8 @@ import { useChatHistory } from '../hooks/useChatHistory';
 import type { TerminalLine } from '../lib/protocol';
 import { navigate } from '../lib/navigate';
 import { useTour } from './TourController';
-import { useTourScript, type TourScriptController } from './useTourScript';
+import { useTourScript } from './useTourScript';
+import { TourPlaybackBar } from './TourPlaybackBar';
 import { PAIR_CODING_SCRIPT, PAIR_STARTER_CODE } from './scripts';
 
 /**
@@ -27,7 +28,14 @@ export function TourPairCodingView(): ReactElement {
   const [code, setCode] = useState(PAIR_STARTER_CODE);
   const [termLines, setTermLines] = useState<TerminalLine[]>([]);
 
-  const { entries, appendUser, appendPeerDelta, endPeerStream, appendSystem } = history;
+  const { entries, appendUser, appendPeerDelta, endPeerStream, appendSystem, clear } = history;
+
+  // Return every panel to its pristine state so a step-back can rebuild the beats from scratch.
+  const reset = useCallback(() => {
+    clear();
+    setCode(PAIR_STARTER_CODE);
+    setTermLines([]);
+  }, [clear]);
 
   // The view mounts as soon as the tour reaches this route, but the earlier
   // steps (exercise brief + the three interface-highlight modals) all share it.
@@ -44,6 +52,7 @@ export function TourPairCodingView(): ReactElement {
       appendSystem,
       setCode,
       setTermLines,
+      reset,
       onDone: advance,
     },
     { start: active },
@@ -76,26 +85,5 @@ export function TourPairCodingView(): ReactElement {
       </div>
       {active && <TourPlaybackBar player={player} />}
     </>
-  );
-}
-
-/** Floating Pause / Skip-to-end control for the scripted playback. Clickable by construction — the
- *  surrounding view is otherwise inert, so this is the only interactive surface during a playback
- *  step. Disappears once the script has finished. */
-function TourPlaybackBar({ player }: { player: TourScriptController }): ReactElement | null {
-  if (player.done) return null;
-  return (
-    <div className="tour-playback-bar" data-tour-ui="">
-      <button
-        type="button"
-        className="btn-secondary"
-        onClick={() => (player.playing ? player.pause() : player.resume())}
-      >
-        {player.playing ? 'Pause' : 'Resume'}
-      </button>
-      <button type="button" className="btn-secondary" onClick={player.skipToEnd}>
-        Skip to end
-      </button>
-    </div>
   );
 }

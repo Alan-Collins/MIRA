@@ -14,22 +14,28 @@
 /* The four bands around a highlight cutout stay transparent: when a step points at
    a UI element (an interface tour or a button like "Leave session") the rest of the
    app must remain clearly visible — the glow ring alone draws the eye, and nothing
-   else on screen changes. The bands keep `pointer-events: auto` so they still swallow
-   stray clicks and enforce the tour's linearity. */
+   else on screen changes.
+
+   The bands are `pointer-events: none` so mouse-wheel/trackpad scrolling passes
+   straight through to the page beneath them (scrolling is never disabled during the
+   tour). Linearity is instead enforced entirely by the capture-phase click/keydown
+   guard in TourSpotlight, which neutralises any activation outside the highlighted
+   target — a guarantee a physical overlay can't give for scroll without also eating
+   it. */
 .tour-blocker {
   position: fixed;
   background: transparent;
   z-index: 2000;
-  pointer-events: auto;
+  pointer-events: none;
 }
 
-/* Modal-only steps: the blocker only needs to swallow stray clicks. It stays fully
-   transparent so the interface the modal is describing is visible without obstruction —
-   the modal's own surface + shadow give it enough separation. */
+/* Modal-only steps: the interface the modal describes stays fully visible and
+   scrollable. As with the highlight bands, click linearity is enforced by the JS
+   guard, not by physically capturing pointer events here. */
 .tour-blocker--full {
   inset: 0;
   background: transparent;
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 .tour-ring {
@@ -62,14 +68,21 @@
 /* Drop the inherited .modal-overlay dim (rgba(0,0,0,0.6)) entirely: during the tour
    the app behind the modal must stay clearly visible while it's being described. The
    modal keeps its own surface + a strong shadow (below) so it still reads as a
-   distinct, focused layer against the live interface. */
+   distinct, focused layer against the live interface.
+
+   The overlay is also made pointer-events: none so mouse-wheel scrolling passes
+   through to the page it's describing (e.g. the My Skills list under the skills-intro
+   modal) — scrolling is never disabled during the tour. The modal surface re-enables
+   pointer events for its own controls. */
 .tour-modal-overlay {
   z-index: 2100;
   background: transparent;
+  pointer-events: none;
 }
 
 .tour-modal {
   box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
 }
 
 .tour-modal-body {
@@ -116,28 +129,51 @@
 /* ── Playback bar (tour session views, sessions 06/07) ───────────────────── */
 
 /* Floats over the inert session view; it is the only clickable surface during a
-   playback step, so it sits above the app but below the exit chip. */
+   playback step, so it sits above the app but below the exit chip. Pinned to the top
+   of the window, horizontally centred so it lines up with the TopBar's title / Leave
+   Session row (the bar's own top padding is small enough to sit within it) and never
+   overlaps the conversation as it fills the chat panel below. */
 .tour-playback-bar {
   position: fixed;
-  bottom: 20px;
+  top: 8px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 2100;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
   justify-content: center;
-  padding: 8px 12px;
+  padding: 5px 8px;
   background: var(--surface2);
   border: 1px solid var(--border);
   border-radius: 999px;
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
 }
 
-/* Tour session chat panels are read-only: the animated script is the whole
-   show, so the live input row is hidden. */
+/* Compact controls so the whole bar clears the ~52px TopBar height. */
+.tour-playback-bar button {
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+/* The two icon-only step buttons (◀ ▶) are square and a touch tighter. */
+.tour-playback-bar .tour-step-btn {
+  padding: 0 10px;
+  font-weight: 700;
+}
+
+.tour-playback-bar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Tour session chat panels mirror a real exercise: the message input and send
+   button are shown exactly as they normally appear, but the whole row is inert
+   (`pointer-events: none`) so the visitor can't type into the scripted demo. */
 .tour-chat .chat-input-row {
-  display: none;
+  pointer-events: none;
 }
 
 /* Layout-neutral wrappers that give the pair-coding interface-highlight steps a

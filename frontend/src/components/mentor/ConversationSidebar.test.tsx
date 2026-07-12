@@ -105,6 +105,39 @@ describe('ConversationSidebar — inline rename', () => {
   });
 });
 
+describe('ConversationSidebar — ordering and starred filter', () => {
+  const MIXED = [
+    { conv_id: 'a', title: 'Oldest', created_at: '2024-01-01T00:00:00Z', last_message_at: '2024-01-01T00:00:00Z' },
+    { conv_id: 'b', title: 'Newest starred', created_at: '2024-01-05T00:00:00Z', last_message_at: '2024-01-05T00:00:00Z', starred: true },
+    { conv_id: 'c', title: 'Middle', created_at: '2024-01-03T00:00:00Z', last_message_at: '2024-01-03T00:00:00Z' },
+  ];
+
+  function renderedTitles(): string[] {
+    return Array.from(document.querySelectorAll('.conv-sidebar__title')).map(
+      (el) => el.textContent?.replace('★', '').trim() ?? '',
+    );
+  }
+
+  it('orders conversations newest-first regardless of input order (no starred pinning)', async () => {
+    await renderSidebar({ conversations: MIXED });
+    // Starred "Newest starred" leads only because it is the most recent — not because it is starred.
+    expect(renderedTitles()).toEqual(['Newest starred', 'Middle', 'Oldest']);
+  });
+
+  it('offers a "Starred only" filter when a starred conversation exists, and applies it newest-first', async () => {
+    const user = userEvent.setup();
+    await renderSidebar({ conversations: MIXED });
+    const toggle = screen.getByRole('checkbox', { name: /starred only/i });
+    await user.click(toggle);
+    expect(renderedTitles()).toEqual(['Newest starred']);
+  });
+
+  it('does not offer the starred filter when nothing is starred', async () => {
+    await renderSidebar({ conversations: CONVERSATIONS });
+    expect(screen.queryByRole('checkbox', { name: /starred only/i })).toBeNull();
+  });
+});
+
 describe('ConversationSidebar — empty-string title', () => {
   it('renders fallback title when title is an empty string', async () => {
     const { ConversationSidebar } = await import('./ConversationSidebar');
