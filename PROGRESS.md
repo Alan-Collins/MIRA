@@ -1,5 +1,69 @@
 # Progress
 
+## ✅ Guided tour — Session 13: Date "-1 days" fix, run-output timing, typing indicator after tool calls (2026-07-12)
+
+Three follow-up playtest fixes.
+
+- **✅ "-1 days ago" on the current conversation (`demoData.ts`, `ConversationSidebar.tsx`).** Root cause:
+  `daysAgoIso` anchored to a fixed wall-clock hour (16:42), which lands in the *future* for a viewer
+  earlier in the day / across a timezone boundary — and `relativeDate` (elapsed-ms, timezone-agnostic)
+  then floored a negative diff to `-1`. Replaced with `agoIso(days, minutes)` = `Date.now() - offset`,
+  so every canned timestamp is strictly in the past regardless of timezone or time of day (active chat
+  = 10 min ago → "today"). Also clamped `relativeDate` to `Math.max(0, …)` as a defensive guard against
+  real client/server clock skew.
+- **✅ Terminal output renders at the student's turn, not the tool call (`scripts.ts`).** Reordered both
+  run blocks to `set-code → terminal → user-message → system(run_hidden_tests) → peer`. The student's
+  own Run populates the terminal *before* they send, so the output is clearly theirs — not something
+  the hidden-test tool call produced. A user message straight after a run now gets the quick `SHARE_MS`
+  beat.
+- **✅ Typing indicator persists across a tool call (`useChatHistory.ts`, `MessageList.tsx`, both tour
+  views).** Added a `pending` flag to system chat entries; `MessageList` keeps the "Waiting for reply"
+  indicator up while the latest entry is a pending (tool-use) notice, not just a user message. The tour
+  marks all its tool-notice pills pending. Live error/"History cleared" system messages stay
+  non-pending, so they still end the wait.
+- **Verification.** `tsc --noEmit` + eslint clean on touched files; MessageList/useChatHistory/tour/
+  sidebar suites green (76). Pre-existing steps/tourState/finale-copy failures untouched.
+
+## ✅ Guided tour — Session 12: Stepped playback, top pill, never-block scroll, live input, dynamic dates, sidebar sort (2026-07-12)
+
+Third playtest round — eight asks.
+
+- **✅ Scroll is never disabled (`tour.css`, `TourSpotlight.tsx`).** The spotlight blocker bands and the
+  modal overlay were `pointer-events: auto`, so a mouse wheel over them (post-exercise chat, My Skills
+  under the `skills-intro` modal, mentor chat) hit a non-scrollable overlay and did nothing. Took the
+  bands and `.tour-modal-overlay` to `pointer-events: none` (with `.tour-modal` re-enabling its own
+  controls); linearity is now enforced solely by the capture-phase click/keydown guard, which a
+  physical overlay can't provide for scroll without also eating it.
+- **✅ Playback pill moved to the top (`tour.css`).** Pinned the transport to `top: 8px` centred, so it
+  sits on the TopBar's title/Leave-Session line instead of overlapping the conversation as it fills the
+  chat panel. Compacted the buttons to clear the ~52px bar.
+- **✅ Stepped playback with a 5-control transport (`useTourScript.ts` rewrite, new `TourPlaybackBar.tsx`,
+  both views).** The engine is now beat-oriented: it applies the first turn on mount then holds paused.
+  Controls read `◀ · Auto-play · Pause · Skip to end · ▶`. Forward/back apply/rebuild one whole beat
+  (back resets the sinks and instantly replays up to the target — never before the first turn). Added a
+  `reset` sink (chat `clear` + starter code + empty terminal). Extracted the duplicated bar into one
+  shared component.
+- **✅ Chat input shown but inert (`tour.css`).** Swapped `.tour-chat .chat-input-row{display:none}` for
+  `pointer-events:none`, so the panel shows the real message box + send button exactly like a live
+  exercise but can't be typed into.
+- **✅ Callout no longer runs off-screen (`TourSpotlight.tsx`).** The "Click here to continue" label is
+  measured and centred under its target, then clamped inside the viewport — fixes the pair-coding
+  Leave-Session callout bleeding off the right edge.
+- **✅ 2 s beat before a tool-use pill (`scripts.ts`).** `withHumanPacing` now inserts a 2 s pause when a
+  `system` (tool-notice) event follows a user turn, so the AI "reads then reaches for a tool" instead
+  of snapping the pill in instantly.
+- **✅ Tour conversation dates are relative to the tour day (`demoData.ts`).** `daysAgoIso` anchors the
+  canned mentor history to now: the active "Comparing DNA sequences" chat is today, the others 2/5/8
+  days back — no more frozen "20 days ago".
+- **✅ Sidebar newest-first + starred filter (`ConversationSidebar.tsx`, `mentor-standalone.css`).**
+  Replaced starred-pinning with a pure newest-first order (by `last_message_at ?? created_at`) plus a
+  "★ Starred only" checkbox (shown only when a starred conversation exists) that filters the list,
+  still newest-first. Applies to the real mentor view and the tour alike.
+- **Verification.** `tsc --noEmit` clean; new/updated suites green (useTourScript 8, pair 10, mentor 6,
+  sidebar 14). Pre-existing failures from the uncommitted `steps.ts`/`tourState.ts`/finale-copy
+  iteration remain (stale wording assertions) — untouched, not from this work. Wants an in-browser look
+  for the stepping UX and scroll behaviour.
+
 ## ✅ Guided tour — Session 11: Transparent overlay, chat-stick scroll, human pacing, terminal prompt (2026-07-10)
 
 Second round of playtest polish (four asks).

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { TourController } from './TourController';
 import { getTourStepId, isTourActive, setTourStepId } from './tourState';
+import { TOUR_STEPS } from './steps';
 
 // navigate() is a fire-and-forget event dispatch; capture the calls instead.
 // tourState.endTour also routes through this mock.
@@ -16,30 +17,36 @@ beforeEach(() => {
 });
 
 describe('TourController — modal steps', () => {
-  it('renders the current step’s modal with its markdown body', () => {
-    setTourStepId('welcome-dashboard');
+  const firstStep = TOUR_STEPS[0];
+
+  it('renders the current step’s modal with its markdown body rendered to HTML', () => {
+    setTourStepId(firstStep.id);
     render(
-      <TourController route="user-home">
+      <TourController route={firstStep.route}>
         <div>app</div>
       </TourController>,
     );
     const dialog = screen.getByRole('dialog');
-    expect(dialog).toHaveTextContent('Welcome to MIRA');
-    // Markdown is rendered to HTML (bold + the "dashboard" copy).
-    expect(dialog.querySelector('strong')).not.toBeNull();
+    // Title comes straight from the step table (no copy duplicated here).
+    expect(dialog).toHaveTextContent(firstStep.modal!.title);
+    // The markdown body is converted to HTML, not shown as raw text: the body
+    // container holds at least one rendered block element (<p>/<ul>/…).
+    const body = dialog.querySelector('.tour-modal-body');
+    expect(body?.children.length).toBeGreaterThan(0);
   });
 
-  it('advancing via the CTA persists the next step id and swaps the modal', () => {
-    setTourStepId('welcome-dashboard');
+  it('advancing via the CTA persists the next step id and swaps the modal away', () => {
+    const nextStep = TOUR_STEPS[1];
+    setTourStepId(firstStep.id);
     render(
-      <TourController route="user-home">
+      <TourController route={firstStep.route}>
         <div>app</div>
       </TourController>,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Start the tour' }));
-    expect(getTourStepId()).toBe('goto-practice');
-    // goto-practice is a highlight step — the welcome modal is gone.
-    expect(screen.queryByText('Welcome to MIRA')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: firstStep.modal!.cta! }));
+    expect(getTourStepId()).toBe(nextStep.id);
+    // The first step's modal is gone (a new step is showing).
+    expect(screen.queryByText(firstStep.modal!.title)).toBeNull();
   });
 });
 
@@ -104,7 +111,9 @@ describe('TourController — route watching', () => {
 });
 
 describe('TourController — finale copy branches on auth', () => {
-  it('shows the logged-out call to action when no token is stored', () => {
+  // 'finale' is a magic id the controller special-cases to swap in the
+  // auth-aware body; steps.test.ts pins it as the last step's id.
+  it('invites a logged-out viewer to log in', () => {
     localStorage.clear();
     setTourStepId('finale');
     render(
@@ -112,10 +121,10 @@ describe('TourController — finale copy branches on auth', () => {
         <div>app</div>
       </TourController>,
     );
-    expect(screen.getByRole('dialog')).toHaveTextContent(/log in or sign up/i);
+    expect(screen.getByRole('dialog')).toHaveTextContent(/log ?in/i);
   });
 
-  it('shows the “you’re all set” copy for a logged-in replay', () => {
+  it('drops the log-in invitation for a logged-in replay', () => {
     localStorage.setItem('mira:token', 'good-token');
     setTourStepId('finale');
     render(
@@ -123,7 +132,7 @@ describe('TourController — finale copy branches on auth', () => {
         <div>app</div>
       </TourController>,
     );
-    expect(screen.getByRole('dialog')).toHaveTextContent(/all set/i);
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(/log ?in/i);
     localStorage.clear();
   });
 });

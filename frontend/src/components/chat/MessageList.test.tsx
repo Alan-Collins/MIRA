@@ -197,4 +197,17 @@ describe('MessageList — live region and typing indicator', () => {
     );
     expect(screen.queryByLabelText(/waiting for reply/i)).not.toBeInTheDocument();
   });
+
+  it('keeps the typing indicator visible after a pending tool-use notice', () => {
+    render(
+      <MessageList
+        entries={[
+          { kind: 'chat', id: 'e1', role: 'user', senderName: 'You', text: 'x', ts: 't1' },
+          { kind: 'system', id: 'e2', text: 'using a_tool to do the thing', pending: true },
+        ]}
+      />
+    );
+    // The AI called a tool and is still composing its reply — the indicator stays up.
+    expect(screen.getByLabelText(/waiting for reply/i)).toBeInTheDocument();
+  });
 });

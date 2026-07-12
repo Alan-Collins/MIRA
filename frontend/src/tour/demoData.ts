@@ -48,65 +48,88 @@ export const TOUR_OBJECTIVES: ObjectivesResponse = {
           objectives: [
             {
               objective: {
-                slug: 'compare-sequences',
-                label: 'Compare two sequences position by position',
-                description: 'Iterate over equal-length sequences and count positional mismatches.',
+                slug: 'dna-alphabet',
+                label: 'Use the DNA alphabet to compare DNA sequences data',
+                description: '',
               },
               objective_id: 101,
               student_state: 'mastered',
-              can_test_out: false,
+              can_test_out: true,
               opted_out: false,
               language: 'python',
-              targeting_exercises: [],
+              targeting_exercises: [
+                {
+                  exercise_id: 1,
+                  title: 'Count mismatches',
+                  kind: 'pair_coding',
+                  student_completed: true,
+                },
+              ],
               criteria: [
-                { label: 'Iterate over paired positions', position: 0, student_state: 'mastered' },
-                { label: 'Count positional mismatches', position: 1, student_state: 'mastered' },
+                { label: 'Student writes a loop to iterate over paired positions of two sequences', position: 0, student_state: 'mastered' },
+                { label: 'Student implements a counter of positional mismatches', position: 1, student_state: 'mastered' },
+                { label: 'Student treats A, T, C, and G as different bases', position: 2, student_state: 'mastered'}
               ],
             },
             {
               objective: {
                 slug: 'loop-accumulation',
                 label: 'Accumulate a running count in a loop',
-                description: 'Build up a result across iterations without off-by-one errors.',
+                description: 'Build up a result across iterations to track loop processing.',
               },
               objective_id: 102,
               student_state: 'partial',
               can_test_out: true,
               opted_out: false,
               language: 'python',
-              targeting_exercises: [],
+              targeting_exercises: [
+                {
+                  exercise_id: 1,
+                  title: 'Count mismatches',
+                  kind: 'pair_coding',
+                  student_completed: true,
+                },
+              ],
               criteria: [
-                { label: 'Initialise the accumulator', position: 0, student_state: 'mastered' },
-                { label: 'Update it on each mismatch', position: 1, student_state: 'partial' },
-                { label: 'Return the total after the loop', position: 2, student_state: 'not_observed' },
+                { label: 'Student writes an initialisation of an accumulator', position: 0, student_state: 'mastered' },
+                { label: 'Student implements an update of an accumulator when a condition is met', position: 1, student_state: 'mastered' },
+                { label: 'Student interprets the total count of an accumulator after building it in a loop', position: 2, student_state: 'not_observed' },
               ],
             },
             {
               objective: {
                 slug: 'ambiguous-bases',
-                label: 'Handle ambiguous or unknown bases',
-                description: 'Treat an unknown base (N) as never a mismatch when comparing sequences.',
+                label: 'Understand ambiguous or unknown bases',
+                description: 'Treat an N as an unknown base or missing data within sequences.',
               },
               objective_id: 103,
               student_state: 'partial',
-              can_test_out: false,
+              can_test_out: true,
               opted_out: false,
               language: 'python',
               targeting_exercises: [
                 {
-                  exercise_id: 501,
-                  title: 'Ignoring unknown bases (solo practice)',
+                  exercise_id: 1,
+                  title: 'Count mismatches',
                   kind: 'pair_coding',
-                  student_completed: false,
+                  student_completed: true,
                 },
               ],
               criteria: [
-                { label: 'Recognise N as an unknown base', position: 0, student_state: 'mastered' },
-                {
-                  label: 'Exclude N positions from the mismatch count',
-                  position: 1,
+                { label: 'Student interprets N in a sequence as indicating the base is not known',
+                  position: 0,
                   student_state: 'partial',
                   pending_unassisted: true,
+                },
+                {
+                  label: 'Student writes a comparison that excludes N positions from a mismatch count',
+                  position: 1,
+                  student_state: 'mastered',
+                },
+                {
+                  label: 'Student writes a comparison that correctly handles at least one of the bases RYSWKM in a mismatch count',
+                  position: 1,
+                  student_state: 'not_observed',
                 },
               ],
             },
@@ -118,34 +141,50 @@ export const TOUR_OBJECTIVES: ObjectivesResponse = {
 };
 
 /**
+ * An ISO timestamp a whole number of `days` plus `minutes` before *now*. Anchoring off the current
+ * instant (rather than a fixed wall-clock hour) keeps every canned timestamp strictly in the past
+ * regardless of the viewer's timezone or the time of day the tour is taken — a fixed hour like 16:42
+ * could otherwise land in the future for a morning viewer and render as "-1 days ago". So the active
+ * "Comparing DNA sequences" chat (a few minutes ago) always reads as "today", and the others as a
+ * clean "N days ago". `relativeDate` measures elapsed time, which is timezone-independent.
+ */
+function agoIso(days: number, minutes: number): string {
+  return new Date(Date.now() - days * 86_400_000 - minutes * 60_000).toISOString();
+}
+
+/**
  * Canned mentor sidebar history (design §4). Used by the tour mentor view
- * (session 07); defined here alongside the other tour data.
+ * (session 07); defined here alongside the other tour data. Dates are computed
+ * relative to the day the tour runs: the active "Comparing DNA sequences" chat is
+ * today and the earlier ones are spread across the preceding days, still ordered
+ * oldest → newest so the sidebar's newest-first sort surfaces the current
+ * conversation at the top.
  */
 export const TOUR_CONVERSATIONS: ConversationMeta[] = [
   {
     conv_id: 'tour-conv-1',
     title: 'Getting started with Python loops',
-    created_at: '2026-06-01T09:00:00Z',
-    last_message_at: '2026-06-01T09:20:00Z',
+    created_at: agoIso(8, 60),
+    last_message_at: agoIso(8, 40),
   },
   {
     conv_id: 'tour-conv-2',
     title: 'Slicing and indexing sequences',
-    created_at: '2026-06-08T14:00:00Z',
-    last_message_at: '2026-06-08T14:35:00Z',
+    created_at: agoIso(5, 60),
+    last_message_at: agoIso(5, 40),
   },
   {
     conv_id: 'tour-conv-3',
     title: 'Debugging an off-by-one error',
-    created_at: '2026-06-15T11:00:00Z',
-    last_message_at: '2026-06-15T11:18:00Z',
+    created_at: agoIso(2, 60),
+    last_message_at: agoIso(2, 40),
     starred: true,
   },
   {
     conv_id: 'tour-conv-4',
     title: 'Comparing DNA sequences',
-    created_at: '2026-06-22T16:00:00Z',
-    last_message_at: '2026-06-22T16:42:00Z',
+    created_at: agoIso(0, 30),
+    last_message_at: agoIso(0, 10),
   },
 ];
 

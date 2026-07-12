@@ -24,8 +24,13 @@ describe('TOUR_STEPS table invariants', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('starts at the first step tourState begins on', () => {
-    expect(TOUR_STEPS[0].id).toBe('welcome-dashboard');
+  it('opens on a welcome modal step', () => {
+    // Structural, not name-based: the tour must begin on a dismissable modal
+    // that carries copy. tourState.test.ts checks startTour lands on this step.
+    const first = TOUR_STEPS[0];
+    expect(first.advance.on).toBe('modal-close');
+    expect(first.modal?.title).toBeTruthy();
+    expect(first.modal?.body).toBeTruthy();
   });
 
   it('every route-advance targets the very next step’s route', () => {
@@ -75,9 +80,17 @@ describe('routeForStep', () => {
 });
 
 describe('finaleBody', () => {
-  it('invites logged-out viewers to sign up and reassures logged-in ones', () => {
-    expect(finaleBody(false)).toMatch(/log in or sign up/i);
-    expect(finaleBody(true)).toMatch(/all set/i);
+  it('branches on auth around a shared recap', () => {
+    const loggedOut = finaleBody(false);
+    const loggedIn = finaleBody(true);
+    // The two variants differ...
+    expect(loggedOut).not.toBe(loggedIn);
+    // ...but only in the closing line — both open with the identical recap.
+    expect(loggedIn.slice(0, 40)).toBe(loggedOut.slice(0, 40));
+    // The behavioural distinction: only the logged-out variant invites the
+    // viewer to log in. (Exact wording is free to change without breaking this.)
+    expect(loggedOut).toMatch(/log ?in/i);
+    expect(loggedIn).not.toMatch(/log ?in/i);
   });
 });
 

@@ -71,6 +71,7 @@ export function TourController({ route, children }: TourControllerProps) {
   // Drive route-conditioned steps and keep the tour on its anchor route.
   useEffect(() => {
     if (!step) return;
+    if (step.floating) return; // floating steps render wherever the user is
     if (route === step.route) return; // already where this step lives
     if (step.advance.on === 'route' && route === step.advance.route) {
       advance();

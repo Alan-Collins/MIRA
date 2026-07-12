@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, act } from '@testing-library/react';
+import { TOUR_STEPS } from './tour/steps';
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
@@ -246,6 +247,24 @@ describe('App tour mode', () => {
     });
   }
 
+  it('starts the tour from the login page: the welcome modal mounts without leaving login', async () => {
+    // Regression: the first step is anchored to 'login', the page the user is
+    // already on. Activating the tour must mount the overlay even though the
+    // route doesn't change, so the welcome modal appears over the login view.
+    routeFetch(200);
+    await renderApp();
+    expect(await screen.findByRole('button', { name: /take a tour/i })).toBeInTheDocument();
+
+    act(() => {
+      screen.getByRole('button', { name: /take a tour/i }).click();
+    });
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(TOUR_STEPS[0].modal!.title);
+    // Still on login (its form is behind the modal), not bounced elsewhere.
+    expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('login');
+  });
+
   it('remaps a pair-coding navigation to the tour session view while the tour is active', async () => {
     // The tour is at the step whose highlighted action is the pair-coding card,
     // so it resumes on the Practice landing.
@@ -282,9 +301,12 @@ describe('App tour mode', () => {
 
     await renderApp();
 
-    // The practice-intro modal (title "Practice") confirms the tour resumed at
-    // this step, rendered over the real Practice landing.
-    expect(await screen.findByRole('dialog', { name: /^practice$/i })).toBeInTheDocument();
+    // The practice-intro modal (its title comes from the step table, not pinned
+    // here) confirms the tour resumed at this step, over the real Practice landing.
+    const practiceIntro = TOUR_STEPS.find((s) => s.id === 'practice-intro')!;
+    expect(
+      await screen.findByRole('dialog', { name: practiceIntro.modal!.title }),
+    ).toBeInTheDocument();
     expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('practice');
     expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
     expect(mockFetch).not.toHaveBeenCalledWith('/auth/me', expect.anything());

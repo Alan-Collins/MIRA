@@ -66,10 +66,13 @@ export function MessageList({
     // stream or fight a reader who scrolled up.
   }, [entries, stickToBottom]);
 
-  // The reply is being generated whenever the user spoke last; any peer reply
-  // or system notice (errors, rate limits) ends the wait.
+  // The reply is being generated whenever the user spoke last, or while a mid-turn tool-use notice
+  // is the latest entry (the AI called a tool and is still composing its reply). A peer reply or a
+  // terminal system notice (errors, rate limits) ends the wait.
   const last = entries[entries.length - 1];
-  const awaitingReply = last !== undefined && last.kind === 'chat' && last.role === 'user';
+  const awaitingReply =
+    last !== undefined &&
+    ((last.kind === 'chat' && last.role === 'user') || (last.kind === 'system' && last.pending === true));
 
   return (
     <div className="chat-messages" ref={ref} role="log" aria-live="polite">

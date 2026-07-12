@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 interface Rect {
   top: number;
@@ -40,6 +40,8 @@ function findTarget(highlight: string | undefined): Element | null {
 export function TourSpotlight({ highlight, label = 'Click here to continue' }: TourSpotlightProps) {
   const [target, setTarget] = useState<Element | null>(() => findTarget(highlight));
   const [rect, setRect] = useState<Rect | null>(null);
+  const calloutRef = useRef<HTMLDivElement>(null);
+  const [calloutWidth, setCalloutWidth] = useState(0);
 
   // Poll for the target: canned fetches resolve a microtask late, so the element
   // the step highlights may mount after this component does.
@@ -89,6 +91,11 @@ export function TourSpotlight({ highlight, label = 'Click here to continue' }: T
     };
   }, [target]);
 
+  // Measure the rendered callout so it can be centred/clamped without wrapping.
+  useLayoutEffect(() => {
+    if (calloutRef.current) setCalloutWidth(calloutRef.current.offsetWidth);
+  }, [label, rect]);
+
   // Linearity guard: only the highlighted target (or the tour's own UI) may be
   // clicked or keyboard-activated while a step is showing.
   useEffect(() => {
@@ -136,6 +143,16 @@ export function TourSpotlight({ highlight, label = 'Click here to continue' }: T
   const ringRight = Math.min(holeRight, viewW - EDGE);
   const ringWidth = Math.max(0, ringRight - ringLeft);
 
+  // Centre the callout under the target, then clamp it inside the viewport so a
+  // near-edge target (e.g. the top-right "Leave Session" button) can't push the
+  // (nowrap) label off-screen. Width is measured post-render; until then it centres
+  // on the target and snaps into place on the next frame.
+  const targetCenter = ringLeft + ringWidth / 2;
+  const calloutLeft = Math.max(
+    EDGE,
+    Math.min(targetCenter - calloutWidth / 2, viewW - calloutWidth - EDGE),
+  );
+
   return (
     <div className="tour-spotlight" data-tour-ui="" aria-hidden="true">
       {/* Four bands around the cutout; each swallows clicks that land on it. */}
@@ -165,7 +182,11 @@ export function TourSpotlight({ highlight, label = 'Click here to continue' }: T
           height: holeBottom - holeTop,
         }}
       />
-      <div className="tour-callout" style={{ top: holeBottom + 8, left: ringLeft }}>
+      <div
+        ref={calloutRef}
+        className="tour-callout"
+        style={{ top: holeBottom + 8, left: calloutLeft, maxWidth: `calc(100vw - ${2 * EDGE}px)` }}
+      >
         {label}
       </div>
     </div>

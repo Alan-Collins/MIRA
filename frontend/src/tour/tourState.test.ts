@@ -6,6 +6,7 @@ import {
   startTour,
   endTour,
 } from './tourState';
+import { TOUR_STEPS } from './steps';
 
 describe('tourState', () => {
   let routes: string[];
@@ -17,6 +18,7 @@ describe('tourState', () => {
     routes = [];
     sessionStorage.clear();
     localStorage.clear();
+    window.history.replaceState(null, '', '/');
     window.addEventListener('mira:navigate', onNav);
   });
 
@@ -29,10 +31,20 @@ describe('tourState', () => {
     expect(getTourStepId()).toBeNull();
   });
 
-  it('startTour sets the flag to the first step and navigates to user-home', () => {
+  it('startTour sets the flag to the tour’s first step and stays on the current page', () => {
+    // The first step is a floating welcome modal, so the tour begins wherever the
+    // user already is (read from the URL hash) rather than jumping to a fixed
+    // page. Cross-check the step id against the head of the TOUR_STEPS table.
+    window.history.replaceState(null, '', '#/practice');
     startTour();
     expect(isTourActive()).toBe(true);
-    expect(getTourStepId()).toBe('welcome-dashboard');
+    expect(getTourStepId()).toBe(TOUR_STEPS[0].id);
+    expect(routes).toEqual(['practice']);
+  });
+
+  it('startTour falls back to user-home when the current route is unknown', () => {
+    window.history.replaceState(null, '', '/');
+    startTour();
     expect(routes).toEqual(['user-home']);
   });
 
