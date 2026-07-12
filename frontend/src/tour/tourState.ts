@@ -8,7 +8,7 @@ import { navigate } from '../lib/navigate';
  * tour without disturbing their auth state.
  */
 const TOUR_KEY = 'mira:tour';
-const FIRST_STEP_ID = 'welcome-dashboard';
+const FIRST_STEP_ID = 'welcome-tour';
 
 export function isTourActive(): boolean {
   return sessionStorage.getItem(TOUR_KEY) !== null;

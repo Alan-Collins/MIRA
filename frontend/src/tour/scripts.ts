@@ -18,20 +18,14 @@ import type { ScriptEvent } from './useTourScript';
 
 /** The Python starter the student is handed (also the editor's initial value). */
 export const PAIR_STARTER_CODE = `def count_mismatches(seq_a, seq_b):
-    """Count the positions where two equal-length DNA sequences differ.
-
-    N marks an unknown base and should never count as a mismatch.
-    """
+    """Count the positions where two equal-length DNA sequences differ."""
     # TODO: implement
     pass
 `;
 
 /** The student's first attempt — correct on plain bases, but silent on N. */
 const PAIR_BASIC_LOOP = `def count_mismatches(seq_a, seq_b):
-    """Count the positions where two equal-length DNA sequences differ.
-
-    N marks an unknown base and should never count as a mismatch.
-    """
+    """Count the positions where two equal-length DNA sequences differ."""
     count = 0
     for a, b in zip(seq_a, seq_b):
         if a != b:
@@ -44,10 +38,7 @@ print("Mismatches:", count_mismatches("ACGTACGT", "ACGAACGA"))
 
 /** The student's finished version — a single guard skips any position with an unknown base. */
 const PAIR_FIXED_LOOP = `def count_mismatches(seq_a, seq_b):
-    """Count the positions where two equal-length DNA sequences differ.
-
-    N marks an unknown base and should never count as a mismatch.
-    """
+    """Count the positions where two equal-length DNA sequences differ."""
     count = 0
     for a, b in zip(seq_a, seq_b):
         if a == "N" or b == "N":
@@ -78,14 +69,14 @@ export const RUN_HIDDEN_TESTS_NOTICE =
 // sharing a snippet you just typed get their own hand-tuned beats. Keeping this a post-process over
 // a bare content timeline leaves the scripts below readable as pure content and the shared
 // `useTourScript` player untouched.
-const REACT_MS = 400; // baseline reaction before a human acts
-const READ_MS_PER_CHAR = 10; // skim-reading the partner's previous message
-const TYPE_MS_PER_CHAR = 14; // typing your own reply
-const THINK_MS = 800; // beat before the AI begins streaming a reply
-const RUN_MS = 1200; // hitting Run and waiting for the program to execute
-const SHARE_MS = 900; // sharing code you just finished typing ("here's my version")
-const MIN_BEAT_MS = 2500; // a student turn never feels quicker than this…
-const MAX_BEAT_MS = 7000; // …nor drags longer, however long the messages are
+const REACT_MS = 1400; // baseline reaction before a human acts
+const READ_MS_PER_CHAR = 15; // skim-reading the partner's previous message
+const TYPE_MS_PER_CHAR = 20; // typing your own reply
+const THINK_MS = 1800; // beat before the AI begins streaming a reply
+const RUN_MS = 2200; // hitting Run and waiting for the program to execute
+const SHARE_MS = 1500; // sharing code you just finished typing ("here's my version")
+const MIN_BEAT_MS = 5000; // a student turn never feels quicker than this…
+const MAX_BEAT_MS = 10000; // …nor drags longer, however long the messages are
 
 const clampBeat = (ms: number) => Math.min(MAX_BEAT_MS, Math.max(MIN_BEAT_MS, ms));
 
@@ -129,8 +120,7 @@ export const PAIR_CODING_SCRIPT: ScriptEvent[] = withHumanPacing([
     sender: 'Pair Coder',
     text:
       "Hi! Let's work through this one together. The goal is to count the mismatches between two " +
-      'equal-length DNA sequences — but treat N, an unknown base, as never a mismatch. You drive; ' +
-      "I'll watch and help you reason it out. How do you want to start?",
+      "equal-length DNA sequences, handling unknown bases. How do you want to start?",
   },
 
   // Beat 2 — the student proposes an approach before writing anything.
@@ -160,20 +150,32 @@ export const PAIR_CODING_SCRIPT: ScriptEvent[] = withHumanPacing([
     kind: 'peer-stream',
     sender: 'Pair Coder',
     text:
-      "Nice — that handles the ordinary bases cleanly. I ran your function on a pair of sequences " +
-      'where one had an N in it and got a result I did not expect. What do you think should happen ' +
-      'at a position where one of the bases is N, an unknown base?',
+      "Nice — that handles the ordinary bases cleanly. However, you code fails a test where one sequence contains 'N'. " +
+      "What do you think an 'N' in a DNA sequence means and how should you handle it in your code?",
   },
 
   // Beat 7 — with the nudge, the student reasons to the fix.
   {
     kind: 'user-message',
     text:
-      "Ah — if a base is N we don't actually know it, so we can't call it a difference. I should skip " +
-      'those positions instead of counting them. Let me add a guard.',
+      "I'm not sure what 'N' means. Is it another base like A, T, C, and G?",
   },
-
-  // Beat 8 — the partner encourages; the student writes the finished version.
+  // Beat 8 — the partner corrects the misconception.
+  {
+    kind: 'peer-stream',
+    sender: 'Pair Coder',
+    text: "No, 'N' isn't another base. It's a character used to indicate that the base at that " +
+    "position is unknown. An 'N' in a sequence means we don't know if the base is A, T, C, or G. " +
+    "How do you think we can handle that in your code?",
+  },
+  // Beat 9 — with the nudge, the student reasons to the fix.
+  {
+    kind: 'user-message',
+    text:
+      "Oh, Ok. So if an 'N' means we don't know what the base is then we shouldn't count it as a difference " +
+      "because the base might be the same. I guess we could skip those bases in the loop.",
+  },
+  // Beat 10 — the partner encourages; the student writes the finished version.
   {
     kind: 'peer-stream',
     sender: 'Pair Coder',
@@ -185,7 +187,7 @@ export const PAIR_CODING_SCRIPT: ScriptEvent[] = withHumanPacing([
     text: 'Added a check that skips a position whenever either base is N, then runs the comparison on the rest.',
   },
 
-  // Beat 9 — the run now ignores the N position; the partner re-checks and confirms it's complete.
+  // Beat 11 — the run now ignores the N position; the partner re-checks and confirms it's complete.
   { kind: 'terminal', lines: [RUN_PROMPT, { stream: 'stdout', text: 'Mismatches: 1' }] },
   { kind: 'system', text: RUN_HIDDEN_TESTS_NOTICE },
   {
@@ -196,7 +198,7 @@ export const PAIR_CODING_SCRIPT: ScriptEvent[] = withHumanPacing([
       "you've finished the exercise.",
   },
 
-  // Beat 10 — hold on the completed session for a few seconds before the tour prompts the exit.
+  // Beat 12 — hold on the completed session for a few seconds before the tour prompts the exit.
   { kind: 'pause', ms: 5000 },
 ]);
 

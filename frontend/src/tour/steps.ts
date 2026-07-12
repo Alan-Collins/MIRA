@@ -32,16 +32,36 @@ export interface TourStep {
  */
 export const TOUR_STEPS: TourStep[] = [
   {
-    id: 'welcome-dashboard',
-    route: 'user-home',
+    id: 'welcome-tour',
+    route: 'login',
     modal: {
       title: 'Welcome to MIRA',
       body:
-        "This is your **dashboard** — where you pick up practice and see your progress at a glance.\n\n" +
-        "MIRA is a place to *practice CS concepts by talking through them* with AI characters: " +
-        "explain ideas, pair-program, and get mentoring. Let's walk through the core loop together.\n\n" +
-        "Only the highlighted element is clickable at each step — just follow along.",
+        "MIRA is a learning platform where you can practice coding concepts through interactive" +
+        " role playing exercises. These exercises include tasks such as explaining concepts," +
+        " writing code, and diagnosing bugs.\n\n" +
+        "After completing an exercise, MIRA uses the transcript and any code you wrote to" +
+        " assess your understanding of learning objectives set by the course manager. The results of" +
+        " that assessment are used to help you to track your progress and see which topics you need" +
+        " to work on. MIRA's 'Mentor' can also create custom exercises for you to target those gaps.\n\n" +
+        "This tour will show you some of the key features of MIRA and give you an idea of how the system" +
+        " works in practice.",
       cta: 'Start the tour',
+    },
+    advance: { on: 'modal-close' },
+  },
+  {
+    id: 'welcome-dashboard',
+    route: 'user-home',
+    modal: {
+      title: 'The dashboard',
+      body:
+        "This is your dashboard. On this page you can check summaries of your progress and quickly reach" +
+        " other parts of the application. As you complete exercises and demonstrate mastery of the course" +
+        " learning objectives, your progress will be reflected here.\n\n" +
+        "Now we'll see what an exercise in MIRA looks like. Close this panel and then click the highlighted" +
+        " button. During the tour, most features are not available; only the highlighted elements are functional.",
+      cta: 'Try an exercise',
     },
     advance: { on: 'modal-close' },
   },
@@ -55,15 +75,16 @@ export const TOUR_STEPS: TourStep[] = [
     id: 'practice-intro',
     route: 'practice',
     modal: {
-      title: 'Practice',
+      title: 'The Practice menu',
       body:
-        "**Practice** is where the learning happens. Each card is a different way to work:\n\n" +
-        "- **TA Office Hours** — explain a concept to an AI student\n" +
-        "- **Pair Coding** — solve a problem with an AI pair programmer\n" +
-        "- **Broken Code** / **Predict & Run** — diagnose and reason about code\n" +
-        "- **Mentor Chat** — reflect on your progress\n\n" +
-        "Let's try **Pair Coding**.",
-      cta: 'Got it',
+        "Practice is where you can access available exercises. There are four types:\n\n" +
+        "- TA Office Hours - role play as a teaching assistant and explain concepts to an AI student\n" +
+        "- Pair Coding — solve a coding problem with an AI pair programmer\n" +
+        "- Broken Code - diagnose and then fix an issue with a code snippet\n" +
+        "- Predict & Run — predict the output of a code snippet\n" +
+        "- Mentor Chat — review exercises, discuss course concepts, and create custom exercises\n\n" +
+        "Let's see an example Pair Coding exercise.",
+      cta: "Yes, let's",
     },
     advance: { on: 'modal-close' },
   },
@@ -77,14 +98,13 @@ export const TOUR_STEPS: TourStep[] = [
     id: 'exercise-brief',
     route: 'tour-pair-coding',
     modal: {
-      title: 'Your pair-coding exercise',
+      title: 'Example pair-coding exercise',
       body:
-        "You've been dropped into a real exercise with an AI **pair programmer**.\n\n" +
-        "**The task:** count the mismatches between two equal-length DNA sequences — but treat " +
-        "`N` (an *unknown* base) as never a mismatch.\n\n" +
-        "You write all the code; your partner won't. Instead it watches, runs hidden tests, and " +
-        "asks the kind of leading questions that help you *find your own bugs*.\n\n" +
-        "First, a quick look at the workspace.",
+        "This is a scripted example of how a pair coding exercise might go.\n\n" +
+        "The task: count the number of mismatches between two DNA sequences of equal length.\n\n" +
+        "To complete the exercise, the student must write code to complete the task and answer any" +
+        " questions the AI pair coder asks.\n\n" +
+        "Before we watch the exercise play out, let's go over the main interface elements.",
       cta: 'Show me around',
     },
     advance: { on: 'modal-close' },
@@ -96,8 +116,12 @@ export const TOUR_STEPS: TourStep[] = [
     modal: {
       title: 'The code editor',
       body:
-        "This is where **you** write your solution. You're the *driver* — all the code is yours.\n\n" +
-        "When you're ready to try it, you'll run it and share it with your partner for feedback.",
+        "This is where you write code to complete the exercise. The code editor panel has many" +
+        " common IDE features such as syntax highlighting and auto-indentation.\n\n" +
+        "In this example, the exercise creator has added some starter code to build on. Starter code" +
+        " is used to indicate function or variable names you should use so that the pair coder AI can" +
+        " run hidden unit tests to check if your code does everything it needs to.\n\n" +
+        "Changes made to code in this panel are only sent to the pair coding AI when you send chat messages",
       cta: 'Next',
     },
     advance: { on: 'modal-close' },
@@ -107,10 +131,11 @@ export const TOUR_STEPS: TourStep[] = [
     route: 'tour-pair-coding',
     highlight: 'pair-terminal',
     modal: {
-      title: 'The output panel',
+      title: 'The terminal panel',
       body:
-        "Run your code and its output shows up here — the same terminal you'd get running Python " +
-        "yourself. It's how you (and your partner) see what your program actually does.",
+        "This panel is a read-only terminal that shows the output and any errors your code produces." +
+        "When you send a message any outputs from running your code are shared with your pair coding" +
+        " partner.",
       cta: 'Next',
     },
     advance: { on: 'modal-close' },
@@ -120,11 +145,13 @@ export const TOUR_STEPS: TourStep[] = [
     route: 'tour-pair-coding',
     highlight: 'pair-chat',
     modal: {
-      title: 'Your pair programmer',
+      title: 'The chat pannel',
       body:
-        "Your partner talks to you here. It **watches your code**, quietly runs hidden tests, and " +
-        "asks leading questions when something looks off — but it never writes the code for you.\n\n" +
-        "That's the whole workspace. Now watch a session play out.",
+        "You can talk to your pair coding AI partner here. In this exercise, the AI can't write any" +
+        " code. Instead, it just asks questions and offers guidance if you need it.\n\n" +
+        "The transcript of this chat panel as well as any code you write are the data that MIRA uses" +
+        " to judge what you did and didn't understand.\n\n" +
+        "Now let's watch an example exercise play out.",
       cta: 'Watch',
     },
     advance: { on: 'modal-close' },
@@ -146,13 +173,19 @@ export const TOUR_STEPS: TourStep[] = [
     modal: {
       title: 'What just happened',
       body:
-        "You **finished** the exercise — and your fix for the unknown base (`N`) was correct. MIRA " +
-        "doesn't leave mistakes lying around: your partner nudged you until you got it working.\n\n" +
-        "Behind the scenes, an AI **silently assessed your transcript** against the objectives your " +
-        "instructor defined for this topic. It noticed you *did* handle `N` — but only after a nudge — " +
-        "so it recorded that skill as **shown with help**, not yet locked in. No quiz, no grade to sit " +
-        "through: it just reads the conversation.\n\n" +
-        "Let's see where that assessment lands.",
+        "The student finished the exercise; the hiddent tests passed and the AI partner's questions" +
+        " were answered. However, the student didn't get the answer first try. The AI personas in MIRA" +
+        " don't ignore mistakes. They try to guide users through to exercise completion using leading" +
+        " questions.\n\n" +
+        "After the exercise is complete, a different AI agent assesses the transcript against objectives" +
+        " the course instructor designed for this topic. That AI agent also records any mistakes or" +
+        " misconceptions. In this case, it saw that the user was able to handle the unknown base 'N'," +
+        " but only after the pair coding partner explained what 'N' meant. Knowing that 'N' means an" +
+        " unknown base was one of the exercise's target objectives, so that objective is marked as" +
+        " having needed help.\n\n" +
+        "There's no passing or failing exercises in MIRA. They are just a way for you to practice course" +
+        " concepts and see which areas need more work.\n\n" +
+        "Let's see what MIRA does with the information from this session.",
       cta: 'Continue',
     },
     advance: { on: 'modal-close' },
@@ -176,13 +209,18 @@ export const TOUR_STEPS: TourStep[] = [
     modal: {
       title: 'My Skills',
       body:
-        "This is your living picture of what you know. Every objective shows as **mastered**, " +
-        "**in progress**, or **not yet observed** — assembled from your sessions, not a one-off test.\n\n" +
-        "Look at the highlighted one — *handling ambiguous / unknown bases*. You got it working, but " +
-        "because your partner's nudge got you there, it's marked **In progress — shown with help**. " +
-        "Demonstrate it on your own and it locks in.\n\n" +
-        "MIRA doesn't just flag that: it can point you at targeted practice, or let you **test out** of " +
-        "things you already know.",
+        "This is the page where you can see your progress and which topics you might want to review." +
+        " You can see all the learning objectives for the course as well as what concrete thing you" +
+        " need to do so that MIRA can judge that you have 'mastered' each objective. If an exercise" +
+        " only suggests you might know something, but doesn't meet the specified check, that gets" +
+        " scored as 'partial'. If MIRA has no evidence, that's recorded as 'not observed'.\n\n" +
+        "You can also see the learning objective that needed help in the example session. The user" +
+        " got the code working, but they needed explanation from the AI partner to get there so it" +
+        " is marked as 'In progress' and 'shown with help'. That just means it needs to be shown again" +
+        " without help next time to demonstrate the lesson has been retained.\n\n" +
+        "MIRA doesn't just record your progress and passively display the data. It can also be an" +
+        " active partner in learning. The 'Mentor' is how MIRA does that. Let's see how the Mentor" +
+        " can be used next.",
       cta: 'Next',
     },
     advance: { on: 'modal-close' },
@@ -197,12 +235,16 @@ export const TOUR_STEPS: TourStep[] = [
     id: 'mentor-intro',
     route: 'practice',
     modal: {
-      title: 'Talk it through with a mentor',
+      title: 'Review and build on an exercise with the Mentor',
       body:
-        "When something isn't locked in yet, you don't have to figure out the next move alone. " +
-        "**Mentor Chat** is an AI mentor that knows your history — your exercises, your objectives, " +
-        "what's still *shown with help*.\n\n" +
-        "Let's open it and really understand that unknown-base idea — so you can own it on your own.",
+        "The Mentor is an AI persona with a range of tools available to it to analyze MIRA data" +
+        " and interact with MIRA systems to tailor the learning experience to you.\n\n" +
+        "The Mentor can see course materials and assignments uploaded by the course instructor," +
+        " see active learning objectives and how you are progressing on each of them, and" +
+        " read the transcripts and summaries of any exercises you have completed. If it seems like" +
+        " you need more practice with a topic, the Mentor can even create custom exercises for you.\n\n" +
+        "Let's see an example conversation where the student reviews the issue they encountered in" +
+        " the pair coding exercise.",
       cta: 'Open Mentor Chat',
     },
     advance: { on: 'modal-close' },
@@ -241,12 +283,17 @@ export const TOUR_STEPS: TourStep[] = [
 /** The finale body, branched on whether the viewer is a logged-in student. */
 export function finaleBody(hasToken: boolean): string {
   const shared =
-    "You've seen the whole loop: **practice** that reads like a real conversation, an AI that " +
-    "**assesses** what you demonstrate, a **skills** picture that stays current, and a **mentor** " +
-    "that closes the gaps by building you targeted practice.\n\n";
+    "Now you've seen the basic MIRA workflow:\n" +
+    "- Complete exercises to reinforce course concepts.\n" +
+    "- MIRA assesses your exercises and identifies things you've mastered and areas that" +
+    " need more work.\n" +
+    "- All of the information MIRA gathers about you is shown to you so you benefit from" +
+    " the insights into your progress.\n" +
+    "- The Mentor can review exercises, discuss course concepts and materials, and provide" +
+    " additional resources for you to build your skils.\n\n";
   return hasToken
-    ? shared + "You're all set — jump back into your dashboard whenever you're ready."
-    : shared + "Ready to try it for real? **Log in or sign up** to get started.";
+    ? shared + "That's the end of the tour! Head back your dashboard whenever you're ready."
+    : shared + "Ready to try it yourself? Log in to get started.";
 }
 
 /** The route a stored step id resumes at (for App's mid-tour reload resume). */
