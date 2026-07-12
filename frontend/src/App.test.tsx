@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, act } from '@testing-library/react';
+import { TOUR_STEPS } from './tour/steps';
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
@@ -282,9 +283,12 @@ describe('App tour mode', () => {
 
     await renderApp();
 
-    // The practice-intro modal (title "Practice") confirms the tour resumed at
-    // this step, rendered over the real Practice landing.
-    expect(await screen.findByRole('dialog', { name: /^practice$/i })).toBeInTheDocument();
+    // The practice-intro modal (its title comes from the step table, not pinned
+    // here) confirms the tour resumed at this step, over the real Practice landing.
+    const practiceIntro = TOUR_STEPS.find((s) => s.id === 'practice-intro')!;
+    expect(
+      await screen.findByRole('dialog', { name: practiceIntro.modal!.title }),
+    ).toBeInTheDocument();
     expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('practice');
     expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
     expect(mockFetch).not.toHaveBeenCalledWith('/auth/me', expect.anything());

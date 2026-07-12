@@ -6,6 +6,7 @@ import {
   startTour,
   endTour,
 } from './tourState';
+import { TOUR_STEPS } from './steps';
 
 describe('tourState', () => {
   let routes: string[];
@@ -29,10 +30,12 @@ describe('tourState', () => {
     expect(getTourStepId()).toBeNull();
   });
 
-  it('startTour sets the flag to the first step and navigates to user-home', () => {
+  it('startTour sets the flag to the tour’s first step and navigates to user-home', () => {
+    // Cross-check the two sources of truth agree: tourState's first-step
+    // constant must match the head of the TOUR_STEPS table, whatever it's named.
     startTour();
     expect(isTourActive()).toBe(true);
-    expect(getTourStepId()).toBe('welcome-dashboard');
+    expect(getTourStepId()).toBe(TOUR_STEPS[0].id);
     expect(routes).toEqual(['user-home']);
   });
 
