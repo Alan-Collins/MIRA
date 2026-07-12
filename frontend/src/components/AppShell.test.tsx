@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AppRoute } from '../lib/navigate';
+import { TOUR_STEPS } from '../tour/steps';
 
 /** Activate the tour flag directly (sessionStorage), avoiding a static tourState import. */
 function activateTour() {
@@ -135,7 +136,8 @@ describe('AppShell — tour replay', () => {
     mockGetUserRole.mockReturnValue('user');
     await renderShell();
     await userEvent.click(screen.getByRole('button', { name: /replay tour/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('user-home');
+    // startTour lands on the first step's anchor route (whatever the table says).
+    expect(mockNavigate).toHaveBeenCalledWith(TOUR_STEPS[0].route);
   });
 
   it('hides the Replay tour button while the tour is already active', async () => {

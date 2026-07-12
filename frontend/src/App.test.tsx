@@ -247,6 +247,24 @@ describe('App tour mode', () => {
     });
   }
 
+  it('starts the tour from the login page: the welcome modal mounts without leaving login', async () => {
+    // Regression: the first step is anchored to 'login', the page the user is
+    // already on. Activating the tour must mount the overlay even though the
+    // route doesn't change, so the welcome modal appears over the login view.
+    routeFetch(200);
+    await renderApp();
+    expect(await screen.findByRole('button', { name: /take a tour/i })).toBeInTheDocument();
+
+    act(() => {
+      screen.getByRole('button', { name: /take a tour/i }).click();
+    });
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(TOUR_STEPS[0].modal!.title);
+    // Still on login (its form is behind the modal), not bounced elsewhere.
+    expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('login');
+  });
+
   it('remaps a pair-coding navigation to the tour session view while the tour is active', async () => {
     // The tour is at the step whose highlighted action is the pair-coding card,
     // so it resumes on the Practice landing.

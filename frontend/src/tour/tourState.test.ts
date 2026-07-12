@@ -30,13 +30,14 @@ describe('tourState', () => {
     expect(getTourStepId()).toBeNull();
   });
 
-  it('startTour sets the flag to the tour’s first step and navigates to user-home', () => {
+  it('startTour sets the flag to the tour’s first step and navigates to its anchor route', () => {
     // Cross-check the two sources of truth agree: tourState's first-step
-    // constant must match the head of the TOUR_STEPS table, whatever it's named.
+    // constant must match the head of the TOUR_STEPS table, whatever it's named,
+    // and startTour must land on that step's own route (not a hardcoded page).
     startTour();
     expect(isTourActive()).toBe(true);
     expect(getTourStepId()).toBe(TOUR_STEPS[0].id);
-    expect(routes).toEqual(['user-home']);
+    expect(routes).toEqual([TOUR_STEPS[0].route]);
   });
 
   it('setTourStepId updates the stored step id without a navigation', () => {

@@ -1,5 +1,6 @@
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
+import { routeForStep } from './steps';
 
 /**
  * Tour mode is a sessionStorage flag storing the current step id. It mirrors the
@@ -29,10 +30,10 @@ export function setTourStepId(id: string): void {
   sessionStorage.setItem(TOUR_KEY, JSON.stringify({ stepId: id }));
 }
 
-/** Begin the tour at the first step and land on the student dashboard. */
+/** Begin the tour at the first step and land on that step's anchor route. */
 export function startTour(): void {
   setTourStepId(FIRST_STEP_ID);
-  navigate('user-home');
+  navigate(routeForStep(FIRST_STEP_ID));
 }
 
 /** Clear the flag; return a logged-in student home, otherwise to login. */

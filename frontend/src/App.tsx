@@ -215,6 +215,11 @@ export default function App() {
   // not depend on (or wait for) a backend `/auth/me` check, and it must work
   // with no token at all (design §7).
   const [validating, setValidating] = useState(() => getToken() !== null && !isTourActive());
+  // Whether the tour overlay is mounted. Kept in state (not read straight from
+  // isTourActive() at render) so that starting the tour re-renders App even when
+  // the first step is anchored to the route we're already on (login) — a plain
+  // navigate() to the current route is a no-op and wouldn't trigger a re-render.
+  const [tourActive, setTourActive] = useState(isTourActive);
 
   useEffect(() => {
     // Seed the current history entry so Back/Forward restore MIRA routes instead
@@ -248,6 +253,9 @@ export default function App() {
       );
       setRoute(next.route);
       setRouteState(next.state);
+      // Sync the overlay to the flag: startTour/endTour both route through here,
+      // and this re-renders App even when next.route matches the current route.
+      setTourActive(isTourActive());
     }
     function handlePopState(e: PopStateEvent) {
       const st = e.state as { miraRoute?: AppRoute; miraState?: unknown } | null;
@@ -307,7 +315,7 @@ export default function App() {
   );
   // While the tour is active, wrap the (canned-data) view in the tour overlay,
   // which layers on the step's modal / spotlight and watches `route` to advance.
-  if (isTourActive()) {
+  if (tourActive) {
     return <TourController route={route}>{shell}</TourController>;
   }
   return shell;
