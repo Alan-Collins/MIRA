@@ -28,7 +28,7 @@ import { SectionLandingView } from './views/SectionLandingView';
 import { AppShell } from './components/AppShell';
 import { findSectionByLandingRoute } from './components/appShellNav';
 import { isTourActive, getTourStepId } from './tour/tourState';
-import { remapRouteForTour, routeForStep } from './tour/steps';
+import { remapRouteForTour, routeForStep, TOUR_STEPS } from './tour/steps';
 import { TourController } from './tour/TourController';
 
 // ReportingView pulls in Recharts (~140 KB gzipped). It's a manager-only page,
@@ -192,7 +192,13 @@ function getStartup(): Startup {
   // Resume at the stored step's anchor route (playback steps restart their
   // script on reload, which is acceptable — design §3).
   if (isTourActive()) {
-    return { route: routeForStep(getTourStepId()), state: undefined, pendingHash: null };
+    // A floating first step has no fixed anchor, so resume it on whatever page
+    // the URL still points at (that's where the tour was launched); other steps
+    // resume at their own anchor route.
+    const stepId = getTourStepId();
+    const step = TOUR_STEPS.find((s) => s.id === stepId);
+    const route = step?.floating ? (parsed?.route ?? 'user-home') : routeForStep(stepId);
+    return { route, state: undefined, pendingHash: null };
   }
   const token = getToken();
   if (!token) return { route: 'login', state: undefined, pendingHash: intendedHash };

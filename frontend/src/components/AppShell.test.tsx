@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AppRoute } from '../lib/navigate';
-import { TOUR_STEPS } from '../tour/steps';
 
 /** Activate the tour flag directly (sessionStorage), avoiding a static tourState import. */
 function activateTour() {
@@ -132,12 +131,15 @@ describe('AppShell — tour replay', () => {
     expect(screen.getByRole('button', { name: /replay tour/i })).toBeInTheDocument();
   });
 
-  it('starts the tour when Replay tour is clicked', async () => {
+  it('starts the tour on the current page when Replay tour is clicked', async () => {
+    // A logged-in student replaying the tour should stay on their current page
+    // (the welcome modal floats over it) rather than being bounced to login.
     mockGetUserRole.mockReturnValue('user');
-    await renderShell();
+    window.history.replaceState(null, '', '#/my-progress');
+    await renderShell('my-progress');
     await userEvent.click(screen.getByRole('button', { name: /replay tour/i }));
-    // startTour lands on the first step's anchor route (whatever the table says).
-    expect(mockNavigate).toHaveBeenCalledWith(TOUR_STEPS[0].route);
+    expect(mockNavigate).toHaveBeenCalledWith('my-progress', undefined);
+    window.history.replaceState(null, '', '/');
   });
 
   it('hides the Replay tour button while the tour is already active', async () => {

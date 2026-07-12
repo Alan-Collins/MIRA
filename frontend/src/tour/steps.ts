@@ -17,6 +17,13 @@ export interface TourStep {
   id: string;
   /** The route this step is anchored to; a snap-back target if the user strays. */
   route: AppRoute;
+  /**
+   * A floating step has no fixed anchor: its modal renders over whatever page the
+   * user is already on and the controller never snaps them back. Used for the
+   * generic welcome modal so the tour can begin from the login page (logged-out)
+   * or wherever a logged-in student replays it, without a jarring redirect.
+   */
+  floating?: boolean;
   /** Rendered as a `.modal` when present (markdown body). */
   modal?: { title: string; body: string; cta?: string };
   /** A `data-tour-id` the spotlight cuts a hole around; only this is clickable. */
@@ -33,7 +40,10 @@ export interface TourStep {
 export const TOUR_STEPS: TourStep[] = [
   {
     id: 'welcome-tour',
-    route: 'login',
+    // Floating: the welcome modal shows over whatever page the tour was launched
+    // from. `route` is only a reload fallback, so a neutral home is fine.
+    route: 'user-home',
+    floating: true,
     modal: {
       title: 'Welcome to MIRA',
       body:
