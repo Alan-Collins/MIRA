@@ -182,3 +182,54 @@ describe('TourPairCodingView', () => {
     expect(screen.getByRole('button', { name: 'Step back' })).toBeDisabled();
   });
 });
+
+describe('TourPairCodingView — phone layout', () => {
+  const originalMatchMedia = window.matchMedia;
+  beforeEach(() => {
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true, // phone
+      media: '(max-width: 700px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }) as unknown as typeof window.matchMedia;
+  });
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+  });
+
+  const wrapperFor = (id: string) => document.querySelector(`[data-tour-id="${id}"]`)!;
+  const isHidden = (id: string) => wrapperFor(id).classList.contains('tour-hidden');
+
+  it('renders a Chat|Code|Terminal toggle only on phones', () => {
+    render(<TourPairCodingView />);
+    expect(screen.getByRole('button', { name: 'Chat' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Code' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Terminal' })).toBeInTheDocument();
+  });
+
+  it('auto-selects the code panel while the code-intro step is highlighted', () => {
+    mockStepId = 'pair-ui-code';
+    render(<TourPairCodingView />);
+    expect(isHidden('pair-code')).toBe(false);
+    expect(isHidden('pair-terminal')).toBe(true);
+    expect(isHidden('pair-chat')).toBe(true);
+  });
+
+  it('auto-selects the terminal panel while the terminal-intro step is highlighted', () => {
+    mockStepId = 'pair-ui-terminal';
+    render(<TourPairCodingView />);
+    expect(isHidden('pair-terminal')).toBe(false);
+    expect(isHidden('pair-code')).toBe(true);
+    expect(isHidden('pair-chat')).toBe(true);
+  });
+
+  it('shows the chat panel during playback and lets the visitor switch panels via the toggle', () => {
+    mockStepId = 'exercise-playback';
+    render(<TourPairCodingView />);
+    expect(isHidden('pair-chat')).toBe(false);
+
+    clickButton('Code');
+    expect(isHidden('pair-code')).toBe(false);
+    expect(isHidden('pair-chat')).toBe(true);
+  });
+});

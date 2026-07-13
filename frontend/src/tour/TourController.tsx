@@ -17,19 +17,35 @@ import { TourSpotlight } from './TourSpotlight';
 interface TourContextValue {
   /** The id of the step currently showing; lets a session view gate its playback. */
   stepId: string | null;
+  /**
+   * The `data-tour-id` the current step highlights, or null on modal-only /
+   * playback steps. Read by chrome that must reveal the target before the user
+   * can reach it — e.g. AppShell opening the phone nav drawer for a `nav-*` step.
+   */
+  highlight: string | null;
   /** Move to the next step (or finish the tour if this was the last). */
   advance: () => void;
   /** Abandon the tour immediately. */
   exitTour: () => void;
 }
 
-const TourContext = createContext<TourContextValue | null>(null);
+/** Exported so tests can supply a tour context without mounting the controller. */
+export const TourContext = createContext<TourContextValue | null>(null);
 
 /** Access the tour controls from within a tour session view (e.g. playback). */
 export function useTour(): TourContextValue {
   const ctx = useContext(TourContext);
   if (!ctx) throw new Error('useTour must be used inside <TourController>');
   return ctx;
+}
+
+/**
+ * The `data-tour-id` the active step highlights, or null when not touring or on
+ * a step with no highlight. Safe to call outside a `<TourController>` (returns
+ * null) so shared chrome like AppShell can consult it unconditionally.
+ */
+export function useTourHighlight(): string | null {
+  return useContext(TourContext)?.highlight ?? null;
 }
 
 function stepById(id: string | null): TourStep | undefined {
@@ -87,7 +103,7 @@ export function TourController({ route, children }: TourControllerProps) {
     step.modal && step.id === 'finale' ? finaleBody(getToken() !== null) : step.modal?.body;
 
   return (
-    <TourContext.Provider value={{ stepId, advance, exitTour }}>
+    <TourContext.Provider value={{ stepId, highlight: step.highlight ?? null, advance, exitTour }}>
       {children}
       {/* Highlight steps cut a hole; modal steps get a full blocker beneath the
           modal. Playback steps get neither — the tour session view is inert by

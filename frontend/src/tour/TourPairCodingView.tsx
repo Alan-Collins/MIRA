@@ -1,9 +1,11 @@
-import { useCallback, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { TopBar } from '../components/TopBar';
 import { EditableCodePanel } from '../components/code/EditableCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
+import { PanelToggle } from '../components/PanelToggle';
 import { useChatHistory } from '../hooks/useChatHistory';
+import { useIsPhone } from '../hooks/useIsPhone';
 import type { TerminalLine } from '../lib/protocol';
 import { navigate } from '../lib/navigate';
 import { useTour } from './TourController';
@@ -43,6 +45,21 @@ export function TourPairCodingView(): ReactElement {
   // runs behind those still-open modals.
   const active = stepId === 'exercise-playback';
 
+  // On phones the three panels stack into one, switched by a top toggle (as in
+  // the real PairCodingView). Auto-select the panel the current step describes so
+  // its highlight ring always lands on a visible panel; the visitor can still
+  // switch freely via the toggle (which is tour-UI, so the guard permits it).
+  const isPhone = useIsPhone();
+  const [activePanel, setActivePanel] = useState<'chat' | 'code' | 'terminal'>('chat');
+  useEffect(() => {
+    if (stepId === 'pair-ui-code') setActivePanel('code');
+    else if (stepId === 'pair-ui-terminal') setActivePanel('terminal');
+    else if (stepId === 'pair-ui-chat' || stepId === 'exercise-playback') setActivePanel('chat');
+  }, [stepId]);
+
+  const phoneHide = (panel: 'chat' | 'code' | 'terminal') =>
+    isPhone && activePanel !== panel ? ' tour-hidden' : '';
+
   const player = useTourScript(
     PAIR_CODING_SCRIPT,
     {
@@ -67,21 +84,44 @@ export function TourPairCodingView(): ReactElement {
         logoSuffix="- Mentored Interactive Roleplay Assistant"
         onLeave={() => navigate('user-home')}
       />
+      {isPhone && (
+        <div className="phone-panel-bar" data-tour-ui="">
+          <PanelToggle
+            options={[
+              { key: 'chat', label: 'Chat' },
+              { key: 'code', label: 'Code' },
+              { key: 'terminal', label: 'Terminal' },
+            ]}
+            value={activePanel}
+            onChange={setActivePanel}
+          />
+        </div>
+      )}
       <div className="main">
-        <div className="left-col" style={{ width: '52%' }}>
+        <div
+          className={`left-col${isPhone && activePanel === 'chat' ? ' hidden' : ''}`}
+          style={{ width: '52%' }}
+        >
           {/* Read-only: the driver never lets the student type here mid-playback, and the animated
               script owns the buffer. onChange is inert. The `tour-anchor` wrappers give the
               interface-highlight steps a stable `data-tour-id` to spotlight without disturbing the
-              panels' own flex layout. */}
-          <div className="tour-anchor tour-anchor--grow" data-tour-id="pair-code">
+              panels' own flex layout. `tour-hidden` collapses the off-panel wrappers on phones. */}
+          <div className={`tour-anchor tour-anchor--grow${phoneHide('code')}`} data-tour-id="pair-code">
             <EditableCodePanel language="python" value={code} onChange={() => {}} readOnly />
           </div>
-          <div className="tour-anchor" data-tour-id="pair-terminal">
-            <TerminalPanel lines={termLines} lastRunAt={null} style={{ height: 180 }} />
+          <div
+            className={`tour-anchor${isPhone && activePanel === 'terminal' ? ' tour-anchor--grow' : ''}${phoneHide('terminal')}`}
+            data-tour-id="pair-terminal"
+          >
+            <TerminalPanel
+              lines={termLines}
+              lastRunAt={null}
+              style={{ height: isPhone && activePanel === 'terminal' ? '100%' : 180 }}
+            />
           </div>
         </div>
         {/* `tour-chat` hides the input row (tour.css); onSend is a no-op safety net. */}
-        <div className="tour-anchor tour-anchor--grow" data-tour-id="pair-chat">
+        <div className={`tour-anchor tour-anchor--grow${phoneHide('chat')}`} data-tour-id="pair-chat">
           <ChatPanel convId="" entries={entries} onSend={() => {}} className="tour-chat" stickToBottom />
         </div>
       </div>

@@ -4,6 +4,8 @@ import { navigate, type AppRoute } from '../lib/navigate';
 import { ManagerBanner } from './ManagerBanner';
 import { IssueNotificationBell } from './manager/IssueNotificationBell';
 import { isTourActive, startTour } from '../tour/tourState';
+import { useTourHighlight } from '../tour/TourController';
+import { useIsPhone } from '../hooks/useIsPhone';
 import {
   MANAGER_SECTIONS,
   STUDENT_SECTIONS,
@@ -29,6 +31,16 @@ interface AppShellProps {
  */
 export function AppShell({ route, routeState, children }: AppShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const isPhone = useIsPhone();
+  // A tour step that highlights a sidebar entry (`nav-*`) needs that entry
+  // reachable. On phones the sidebar is a closed drawer and the hamburger that
+  // opens it is inert during the tour (the linearity guard blocks every click
+  // outside the highlighted target), so force the drawer open for the duration
+  // of such a step. The user taps the highlighted entry to advance; every other
+  // entry and the footer stay guard-blocked, so they still can't stray.
+  const tourHighlight = useTourHighlight();
+  const forceNavDrawer = isPhone && (tourHighlight?.startsWith('nav-') ?? false);
+  const drawerVisible = drawerOpen || forceNavDrawer;
   const role = getUserRole();
   const impersonating = sessionStorage.getItem(IMPERSONATING_KEY) === 'true';
   // Treat an active tour like impersonation: a manager replaying the tour sees
@@ -54,7 +66,7 @@ export function AppShell({ route, routeState, children }: AppShellProps) {
 
   return (
     <div className="app-shell">
-      <aside className={drawerOpen ? 'sidebar sidebar--open' : 'sidebar'}>
+      <aside className={drawerVisible ? 'sidebar sidebar--open' : 'sidebar'}>
         <button className="sidebar-brand" onClick={() => navigate(homeRoute, undefined)}>
           MIRA
         </button>
@@ -91,7 +103,7 @@ export function AppShell({ route, routeState, children }: AppShellProps) {
           </button>
         </div>
       </aside>
-      {drawerOpen && <div className="sidebar-backdrop" onClick={() => setDrawerOpen(false)} />}
+      {drawerVisible && <div className="sidebar-backdrop" onClick={() => setDrawerOpen(false)} />}
       <div className="app-shell__content">
         <div className="app-shell__mobile-bar">
           <button

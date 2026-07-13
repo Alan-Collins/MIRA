@@ -150,3 +150,35 @@ describe('TourMentorView', () => {
     expect(screen.queryByRole('button', { name: 'Skip to end' })).toBeNull();
   });
 });
+
+describe('TourMentorView — phone layout', () => {
+  const originalMatchMedia = window.matchMedia;
+  beforeEach(() => {
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true, // phone
+      media: '(max-width: 700px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }) as unknown as typeof window.matchMedia;
+  });
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+  });
+
+  it('renders a History|Chat toggle and shows the chat (playback) panel by default', () => {
+    const { container } = render(<TourMentorView />);
+    expect(screen.getByRole('button', { name: 'History' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chat' })).toBeInTheDocument();
+    const body = container.querySelector('.mentor-standalone-body')!;
+    expect(body.classList.contains('phone-show-chat')).toBe(true);
+    expect(body.classList.contains('phone-show-history')).toBe(false);
+  });
+
+  it('switches to the conversation history when the History toggle is tapped', () => {
+    const { container } = render(<TourMentorView />);
+    clickButton('History');
+    const body = container.querySelector('.mentor-standalone-body')!;
+    expect(body.classList.contains('phone-show-history')).toBe(true);
+    expect(body.classList.contains('phone-show-chat')).toBe(false);
+  });
+});

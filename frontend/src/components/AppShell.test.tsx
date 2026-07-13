@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AppRoute } from '../lib/navigate';
@@ -239,5 +239,52 @@ describe('AppShell — mobile drawer', () => {
 
     await userEvent.click(container.querySelector('.sidebar-backdrop')!);
     expect(sidebar.classList.contains('sidebar--open')).toBe(false);
+  });
+});
+
+describe('AppShell — tour nav drawer on phone', () => {
+  const originalMatchMedia = window.matchMedia;
+  beforeEach(() => {
+    mockGetUserRole.mockReturnValue('user');
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true, // phone
+      media: '(max-width: 700px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }) as unknown as typeof window.matchMedia;
+  });
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+  });
+
+  async function renderWithTour(highlight: string | null) {
+    const { AppShell } = await import('./AppShell');
+    const { TourContext } = await import('../tour/TourController');
+    return render(
+      <TourContext.Provider
+        value={{ stepId: 'x', highlight, advance: vi.fn(), exitTour: vi.fn() }}
+      >
+        <AppShell route="user-home" routeState={undefined}>
+          <div>content</div>
+        </AppShell>
+      </TourContext.Provider>,
+    );
+  }
+
+  it('force-opens the drawer while a nav-* step is highlighted so the entry is reachable', async () => {
+    const { container } = await renderWithTour('nav-practice');
+    expect(container.querySelector('.sidebar')!.classList.contains('sidebar--open')).toBe(true);
+    // The backdrop is present so the drawer reads as a modal overlay.
+    expect(container.querySelector('.sidebar-backdrop')).toBeInTheDocument();
+  });
+
+  it('leaves the drawer closed on a modal-only (non-highlight) tour step', async () => {
+    const { container } = await renderWithTour(null);
+    expect(container.querySelector('.sidebar')!.classList.contains('sidebar--open')).toBe(false);
+  });
+
+  it('leaves the drawer closed when a non-nav element is highlighted', async () => {
+    const { container } = await renderWithTour('card-pair-coding');
+    expect(container.querySelector('.sidebar')!.classList.contains('sidebar--open')).toBe(false);
   });
 });

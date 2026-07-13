@@ -192,3 +192,10 @@
 .tour-anchor--grow {
   flex: 1;
 }
+
+/* Phone single-panel layout: collapse the off-screen panel wrappers entirely so
+   the active one fills the row (the tour session views switch panels via the
+   same top toggle as the real exercise views). */
+.tour-hidden {
+  display: none !important;
+}

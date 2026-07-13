@@ -1,5 +1,33 @@
 # Progress
 
+## ✅ Guided tour — Session 14: Phone support (nav drawer, session-view panel toggles) (2026-07-13)
+
+The tour was unusable on phones: after landing on the dashboard, the `goto-practice` step highlighted
+the `nav-practice` sidebar entry, but on phones the sidebar is a closed off-canvas drawer and the
+hamburger that opens it is inert during the tour (the `TourSpotlight` linearity guard blocks every
+click outside the highlighted target). Dead end. The two scripted session views also had no phone
+layout, so their panels were cramped and unswitchable.
+
+- **✅ Auto-open the nav drawer for `nav-*` steps (`AppShell.tsx`, `TourController.tsx`).** Exposed the
+  active step's `highlight` through the tour context (new `useTourHighlight()`, returns null outside a
+  `<TourController>`). On phones, when the highlight is a `nav-*` id, AppShell force-opens the drawer
+  (`drawerVisible = drawerOpen || forceNavDrawer`) so the highlighted entry is on-screen and tappable.
+  Every other entry and the footer stay guard-blocked, so the visitor still can't stray off the tour.
+- **✅ Spotlight re-measures on `transitionend` (`TourSpotlight.tsx`).** A CSS transform (the drawer
+  sliding in) moves the target without firing scroll/resize or tripping ResizeObserver, so the ring
+  would stick at the off-screen start position. Added a capture-phase `transitionend` listener that
+  re-measures once the slide settles, snapping the ring onto the entry.
+- **✅ Phone panel toggles in the session views (`TourPairCodingView.tsx`, `TourMentorView.tsx`,
+  `tour.css`).** Both now render the same `PanelToggle` the real views use on phones (Chat|Code|Terminal
+  and History|Chat) and collapse to a single active panel. The pair-coding view auto-selects the panel
+  each interface-highlight step describes (`pair-ui-code`→Code, `pair-ui-terminal`→Terminal,
+  `pair-ui-chat`/`exercise-playback`→Chat) so each ring lands on a visible panel; the toggle is marked
+  `data-tour-ui` so the guard permits free switching. New `.tour-hidden` utility collapses off-panel
+  anchors.
+- **Verification.** `tsc --noEmit` clean; full frontend suite green (1249). New tests: AppShell forced
+  drawer for nav vs. modal/card/non-phone steps; pair-coding auto-select + manual toggle; mentor
+  History|Chat toggle.
+
 ## ✅ Guided tour — Session 13: Date "-1 days" fix, run-output timing, typing indicator after tool calls (2026-07-12)
 
 Three follow-up playtest fixes.

@@ -81,12 +81,17 @@ export function TourSpotlight({ highlight, label = 'Click here to continue' }: T
     update();
     window.addEventListener('resize', update);
     window.addEventListener('scroll', update, true); // capture: catch nested scrollers
+    // A CSS transform (e.g. the phone nav drawer sliding in for a `nav-*` step)
+    // moves the target without firing scroll/resize or tripping ResizeObserver,
+    // so re-measure once any transition settles to snap the ring onto it.
+    document.addEventListener('transitionend', update, true);
     // ResizeObserver is absent in some test environments; degrade to resize/scroll.
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
     ro?.observe(target);
     return () => {
       window.removeEventListener('resize', update);
       window.removeEventListener('scroll', update, true);
+      document.removeEventListener('transitionend', update, true);
       ro?.disconnect();
     };
   }, [target]);

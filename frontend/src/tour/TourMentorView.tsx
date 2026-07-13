@@ -1,8 +1,10 @@
-import { type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { TopBar } from '../components/TopBar';
 import { ChatPanel } from '../components/chat/ChatPanel';
+import { PanelToggle } from '../components/PanelToggle';
 import { ConversationSidebar } from '../components/mentor/ConversationSidebar';
 import { useChatHistory } from '../hooks/useChatHistory';
+import { useIsPhone } from '../hooks/useIsPhone';
 import { navigate } from '../lib/navigate';
 import { useTour } from './TourController';
 import { useTourScript } from './useTourScript';
@@ -45,10 +47,33 @@ export function TourMentorView(): ReactElement {
     onDone: advance,
   });
 
+  // On phones the conversation list and the chat stack into one panel switched by
+  // a top toggle (as in the real MentorStandaloneView). Default to the chat, where
+  // the scripted playback runs; the toggle is tour-UI so the guard permits it.
+  const isPhone = useIsPhone();
+  const [activePanel, setActivePanel] = useState<'history' | 'chat'>('chat');
+  const bodyPhoneClass = !isPhone
+    ? ''
+    : activePanel === 'history'
+      ? ' phone-show-history'
+      : ' phone-show-chat';
+
   return (
     <div className="mentor-standalone-view">
       <TopBar logoLabel="MIRA Mentor" onLeave={() => navigate('user-home')} />
-      <div className="mentor-standalone-body">
+      {isPhone && (
+        <div className="phone-panel-bar" data-tour-ui="">
+          <PanelToggle
+            options={[
+              { key: 'history', label: 'History' },
+              { key: 'chat', label: 'Chat' },
+            ]}
+            value={activePanel}
+            onChange={setActivePanel}
+          />
+        </div>
+      )}
+      <div className={`mentor-standalone-body${bodyPhoneClass}`}>
         <ConversationSidebar
           conversations={TOUR_CONVERSATIONS}
           activeConvId={ACTIVE_CONV_ID}
