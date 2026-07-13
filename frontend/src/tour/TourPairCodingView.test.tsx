@@ -106,6 +106,26 @@ describe('TourPairCodingView', () => {
     expect(screen.getByRole('textbox', { name: /code/i })).toBeInTheDocument();
   });
 
+  it('diffs each edit against the previous code state, not the original starter', () => {
+    render(<TourPairCodingView />);
+    skipToEnd(); // two scripted edits: the basic loop, then the N-guard fix
+    clickButton('Diff');
+
+    // The guard added in the *final* edit shows as an addition…
+    const addRows = Array.from(document.querySelectorAll('tr.diff-add')).map((r) => r.textContent ?? '');
+    expect(addRows.some((t) => t.includes('== "N"'))).toBe(true);
+
+    // …but the loop body already present in the prior (basic-loop) version is
+    // unchanged *context*, not an addition. If the baseline were still pinned to
+    // the empty starter, `count = 0` would show as an added line — this proves the
+    // comparator advanced to the previous code state after the first edit.
+    const bodyRow = Array.from(document.querySelectorAll('tr')).find((r) =>
+      (r.textContent ?? '').includes('count = 0'),
+    );
+    expect(bodyRow).toBeDefined();
+    expect(bodyRow).not.toHaveClass('diff-add');
+  });
+
   it('holds the conversation until the playback step is active', () => {
     mockStepId = 'exercise-brief';
     render(<TourPairCodingView />);

@@ -1,5 +1,23 @@
 # Progress
 
+## ✅ Guided tour — Diff comparator advances per edit, not pinned to starter (2026-07-13)
+
+Bugfix on the Session-15 Source/Diff toggle. The tour code panel's diff hardcoded
+`oldContent={PAIR_STARTER_CODE}`, so both scripted edits (basic loop, then the N-guard fix) diffed
+against the empty starter — the final Diff showed the *whole* program instead of just the guard the
+student added.
+
+- **✅ Advancing baseline (`TourPairCodingView.tsx`).** Added a `codeBase` diff comparator that freezes
+  the previous completed code at the start of each new edit. Detection is at the sink level: a run of
+  consecutive `setCode` ticks is the line-by-line typing of one edit; the first `setCode` after any
+  other sink activity marks a new edit and snapshots `codeRef.current` as the baseline. `reset()`
+  returns it to the starter. Diff now shows starter→basic for the first edit and basic→fixed (just the
+  `N` guard) for the second. Notice copy updated "starter code"→"previous version".
+- **Verification.** New test asserts the loop body already present in the prior version (`count = 0`)
+  renders as *context*, not a `.diff-add` — proving the comparator advanced. `tsc --noEmit` clean; tour
+  file green (18); full suite green apart from one pre-existing MentorStandalone flake that passes in
+  isolation.
+
 ## ✅ Guided tour — Session 15: Exit-button placement, phone playback focus, code Source/Diff toggle (2026-07-13)
 
 Three playtest follow-ups.

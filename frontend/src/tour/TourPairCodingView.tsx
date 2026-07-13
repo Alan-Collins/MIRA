@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { TopBar } from '../components/TopBar';
 import { EditableCodePanel } from '../components/code/EditableCodePanel';
 import { DiffView } from '../components/code/DiffView';
@@ -31,12 +31,26 @@ export function TourPairCodingView(): ReactElement {
   const [code, setCode] = useState(PAIR_STARTER_CODE);
   const [termLines, setTermLines] = useState<TerminalLine[]>([]);
 
+  // The diff comparator: the code as it stood *before* the current edit began. It advances to the
+  // latest completed version each time a new edit starts (see the `setCode` sink), so the diff
+  // shows only what this edit changed — not everything since the empty starter. Refs mirror the two
+  // values so the script's sink closures read fresh state without re-subscribing the player.
+  const [codeBase, setCodeBase] = useState(PAIR_STARTER_CODE);
+  const codeRef = useRef(PAIR_STARTER_CODE);
+  // Whether the previous scripted sink call was itself a code edit. A run of consecutive `setCode`
+  // ticks is the line-by-line typing of one edit; the first `setCode` after any *other* sink
+  // activity marks the start of a new edit, the moment to freeze the previous code as the baseline.
+  const lastSinkWasCodeRef = useRef(false);
+
   const { entries, appendUser, appendPeerDelta, endPeerStream, appendSystem, clear } = history;
 
   // Return every panel to its pristine state so a step-back can rebuild the beats from scratch.
   const reset = useCallback(() => {
     clear();
     setCode(PAIR_STARTER_CODE);
+    codeRef.current = PAIR_STARTER_CODE;
+    setCodeBase(PAIR_STARTER_CODE);
+    lastSinkWasCodeRef.current = false;
     setTermLines([]);
   }, [clear]);
 
@@ -62,12 +76,13 @@ export function TourPairCodingView(): ReactElement {
     isPhone && activePanel !== panel ? ' tour-hidden' : '';
 
   // The code panel defaults to a live editor view (the typing animation reads
-  // best there); the visitor can flip to a diff of their changes against the
-  // starter. Falls back to source whenever the code is back at the starter (e.g.
-  // stepping playback back to the beginning) so an empty diff is never shown.
+  // best there); the visitor can flip to a diff of the current edit against the
+  // previous version (`codeBase`). Falls back to source whenever there is nothing
+  // to diff (e.g. stepping playback back to the beginning) so an empty diff is
+  // never shown.
   const [codeMode, setCodeMode] = useState<'source' | 'diff'>('source');
-  const hasDiff = code !== PAIR_STARTER_CODE;
-  // When the code is back at the starter there is no diff to show — fall back to
+  const hasDiff = code !== codeBase;
+  // When the code matches the baseline there is no diff to show — fall back to
   // source during render (React's recommended alternative to a setState effect).
   if (!hasDiff && codeMode !== 'source') setCodeMode('source');
 
@@ -83,25 +98,37 @@ export function TourPairCodingView(): ReactElement {
     PAIR_CODING_SCRIPT,
     {
       appendUser: (text) => {
+        lastSinkWasCodeRef.current = false;
         focusPanel('chat');
         appendUser(text);
       },
       appendPeerDelta: (sender, delta) => {
+        lastSinkWasCodeRef.current = false;
         focusPanel('chat');
         appendPeerDelta(sender, delta);
       },
-      endPeerStream,
+      endPeerStream: (ts) => {
+        lastSinkWasCodeRef.current = false;
+        endPeerStream(ts);
+      },
       // Tour system messages are all tool-use pills: mark them pending so the typing indicator
       // stays visible between the pill and the AI's reply.
       appendSystem: (text) => {
+        lastSinkWasCodeRef.current = false;
         focusPanel('chat');
         appendSystem(text, undefined, true);
       },
       setCode: (next) => {
         focusPanel('code');
+        // First edit-tick after any non-code activity: freeze the current code as the diff
+        // baseline so this edit diffs against the previous completed version, not the starter.
+        if (!lastSinkWasCodeRef.current) setCodeBase(codeRef.current);
+        lastSinkWasCodeRef.current = true;
+        codeRef.current = next;
         setCode(next);
       },
       setTermLines: (updater) => {
+        lastSinkWasCodeRef.current = false;
         focusPanel('terminal');
         setTermLines(updater);
       },
@@ -174,9 +201,9 @@ export function TourPairCodingView(): ReactElement {
                   <span className="panel-title">Code</span>
                   {codeToggle}
                 </div>
-                <div className="readonly-notice">Changes from the starter code</div>
+                <div className="readonly-notice">Changes from the previous version</div>
                 <div className="code-scroll">
-                  <DiffView oldContent={PAIR_STARTER_CODE} newContent={code} language="python" />
+                  <DiffView oldContent={codeBase} newContent={code} language="python" />
                 </div>
               </div>
             )}
