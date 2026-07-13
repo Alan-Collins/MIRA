@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { TopBar } from '../components/TopBar';
 import { EditableCodePanel } from '../components/code/EditableCodePanel';
+import { DiffView } from '../components/code/DiffView';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { PanelToggle } from '../components/PanelToggle';
@@ -60,22 +61,74 @@ export function TourPairCodingView(): ReactElement {
   const phoneHide = (panel: 'chat' | 'code' | 'terminal') =>
     isPhone && activePanel !== panel ? ' tour-hidden' : '';
 
+  // The code panel defaults to a live editor view (the typing animation reads
+  // best there); the visitor can flip to a diff of their changes against the
+  // starter. Falls back to source whenever the code is back at the starter (e.g.
+  // stepping playback back to the beginning) so an empty diff is never shown.
+  const [codeMode, setCodeMode] = useState<'source' | 'diff'>('source');
+  const hasDiff = code !== PAIR_STARTER_CODE;
+  // When the code is back at the starter there is no diff to show — fall back to
+  // source during render (React's recommended alternative to a setState effect).
+  if (!hasDiff && codeMode !== 'source') setCodeMode('source');
+
+  // On phones a beat only touches one panel; the desktop layout shows all three at
+  // once, but here we follow the action so "step forward" always reveals what just
+  // changed (a code edit, terminal output, or a new chat turn) rather than leaving
+  // the visitor on a panel where nothing appears to happen.
+  const focusPanel = (panel: 'chat' | 'code' | 'terminal') => {
+    if (isPhone) setActivePanel(panel);
+  };
+
   const player = useTourScript(
     PAIR_CODING_SCRIPT,
     {
-      appendUser,
-      appendPeerDelta,
+      appendUser: (text) => {
+        focusPanel('chat');
+        appendUser(text);
+      },
+      appendPeerDelta: (sender, delta) => {
+        focusPanel('chat');
+        appendPeerDelta(sender, delta);
+      },
       endPeerStream,
       // Tour system messages are all tool-use pills: mark them pending so the typing indicator
       // stays visible between the pill and the AI's reply.
-      appendSystem: (text) => appendSystem(text, undefined, true),
-      setCode,
-      setTermLines,
+      appendSystem: (text) => {
+        focusPanel('chat');
+        appendSystem(text, undefined, true);
+      },
+      setCode: (next) => {
+        focusPanel('code');
+        setCode(next);
+      },
+      setTermLines: (updater) => {
+        focusPanel('terminal');
+        setTermLines(updater);
+      },
       reset,
       onDone: advance,
     },
     { start: active },
   );
+
+  const codeToggle = hasDiff ? (
+    <div className="mode-toggle" data-tour-ui="">
+      <button
+        type="button"
+        className={`mode-btn ${codeMode === 'source' ? 'active' : ''}`}
+        onClick={() => setCodeMode('source')}
+      >
+        Source
+      </button>
+      <button
+        type="button"
+        className={`mode-btn ${codeMode === 'diff' ? 'active' : ''}`}
+        onClick={() => setCodeMode('diff')}
+      >
+        Diff
+      </button>
+    </div>
+  ) : null;
 
   return (
     <>
@@ -107,7 +160,26 @@ export function TourPairCodingView(): ReactElement {
               interface-highlight steps a stable `data-tour-id` to spotlight without disturbing the
               panels' own flex layout. `tour-hidden` collapses the off-panel wrappers on phones. */}
           <div className={`tour-anchor tour-anchor--grow${phoneHide('code')}`} data-tour-id="pair-code">
-            <EditableCodePanel language="python" value={code} onChange={() => {}} readOnly />
+            {codeMode === 'source' ? (
+              <EditableCodePanel
+                language="python"
+                value={code}
+                onChange={() => {}}
+                readOnly
+                headerActions={codeToggle}
+              />
+            ) : (
+              <div className="code-panel">
+                <div className="panel-header">
+                  <span className="panel-title">Code</span>
+                  {codeToggle}
+                </div>
+                <div className="readonly-notice">Changes from the starter code</div>
+                <div className="code-scroll">
+                  <DiffView oldContent={PAIR_STARTER_CODE} newContent={code} language="python" />
+                </div>
+              </div>
+            )}
           </div>
           <div
             className={`tour-anchor${isPhone && activePanel === 'terminal' ? ' tour-anchor--grow' : ''}${phoneHide('terminal')}`}

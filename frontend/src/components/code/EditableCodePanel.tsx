@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -21,6 +22,8 @@ export interface EditableCodePanelProps {
   historyLength?: number;
   onBack?: () => void;
   onForward?: () => void;
+  /** Optional controls rendered at the right of the panel header (e.g. a view toggle). */
+  headerActions?: ReactNode;
 }
 
 export function EditableCodePanel({
@@ -32,6 +35,7 @@ export function EditableCodePanel({
   historyLength,
   onBack,
   onForward,
+  headerActions,
 }: EditableCodePanelProps) {
   const showNavBar = historyLength !== undefined && historyLength >= 2;
   return (
@@ -59,6 +63,7 @@ export function EditableCodePanel({
       )}
       <div className="panel-header">
         <span className="panel-title">Code</span>
+        {headerActions}
       </div>
       {readOnly && (
         <div className="readonly-notice">Viewing past code — editing disabled</div>

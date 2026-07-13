@@ -137,7 +137,7 @@ describe('TourController — finale copy branches on auth', () => {
   });
 });
 
-describe('TourController — exit chip', () => {
+describe('TourController — exit control', () => {
   it('clears the tour flag and navigates away', () => {
     setTourStepId('practice-intro');
     render(
@@ -148,5 +148,34 @@ describe('TourController — exit chip', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Exit tour' }));
     expect(isTourActive()).toBe(false);
     expect(nav).toHaveBeenCalled();
+  });
+
+  it('hosts Exit tour inside the modal (not as a floating chip) on modal steps', () => {
+    setTourStepId('practice-intro'); // a modal step
+    const { container } = render(
+      <TourController route="practice">
+        <div>app</div>
+      </TourController>,
+    );
+    // The exit button sits within the modal action row so it can't overlap the
+    // bottom-right corner where the floating chip would collide with the CTA.
+    const exit = screen.getByRole('button', { name: 'Exit tour' });
+    expect(exit.closest('.tour-modal')).not.toBeNull();
+    expect(exit).toHaveClass('tour-modal-exit');
+    expect(container.querySelector('.tour-exit-chip')).toBeNull();
+  });
+
+  it('shows the floating chip (and no modal) on a highlight-only step', () => {
+    setTourStepId('goto-practice'); // highlight nav-practice, no modal
+    const { container } = render(
+      <TourController route="user-home">
+        <button data-tour-id="nav-practice">Practice</button>
+      </TourController>,
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const chip = container.querySelector('.tour-exit-chip');
+    expect(chip).not.toBeNull();
+    fireEvent.click(chip!);
+    expect(isTourActive()).toBe(false);
   });
 });

@@ -1,5 +1,29 @@
 # Progress
 
+## ✅ Guided tour — Session 15: Exit-button placement, phone playback focus, code Source/Diff toggle (2026-07-13)
+
+Three playtest follow-ups.
+
+- **✅ Exit control no longer overlaps the modal CTA (`TourController.tsx`, `tour.css`).** On tall/narrow
+  modals the floating bottom-right "Exit tour" chip sat over the primary CTA. Chosen fix (user picked
+  option A): on **modal** steps the Exit control moves *inside* the modal action row (secondary button,
+  left, via `.tour-modal-exit { margin-right:auto }`), and the floating chip renders **only** on
+  highlight/playback steps that have no modal to host it. The two affordances never share a corner.
+- **✅ Phone playback follows the action (`TourPairCodingView.tsx`).** On phones one beat only touches one
+  of the stacked panels, so a visitor sitting on Chat saw nothing when a beat only edited the code. The
+  script sinks now call a `focusPanel(...)` that switches the active phone panel to match each beat —
+  `set-code`→Code, `terminal`→Terminal, chat events→Chat — so "step forward" always reveals what
+  changed. No-op on desktop (all panels visible at once).
+- **✅ Source/Diff toggle in the tour code panel (`TourPairCodingView.tsx`, `EditableCodePanel.tsx`,
+  `DiffView`).** Added an optional `headerActions` slot to `EditableCodePanel`; the tour renders a
+  Source/Diff toggle there once the code diverges from the starter (hidden while it's the untouched
+  stub). Source (the live editor) stays the default; Diff shows a starter→current line diff. Mode falls
+  back to source via the render-time adjust pattern when a step-back returns code to the starter (no
+  setState-in-effect added — net-new eslint delta is zero).
+- **Verification.** `tsc --noEmit` clean; full suite green (1254, +5); eslint on touched files back to the
+  pre-existing baseline count. New tests: exit in-modal vs floating chip; phone focus-follow onto a
+  code beat; Source/Diff toggle appearance + switching.
+
 ## ✅ Guided tour — Session 14: Phone support (nav drawer, session-view panel toggles) (2026-07-13)
 
 The tour was unusable on phones: after landing on the dashboard, the `goto-practice` step highlighted

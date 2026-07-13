@@ -81,6 +81,31 @@ describe('TourPairCodingView', () => {
     expect(document.querySelector('[data-tour-id="pair-chat"]')).not.toBeNull();
   });
 
+  it('shows no Source/Diff toggle while the code is still the untouched starter', () => {
+    mockStepId = 'pair-ui-code'; // interface intro — playback has not started, code == starter
+    render(<TourPairCodingView />);
+    expect(screen.queryByRole('button', { name: 'Diff' })).toBeNull();
+  });
+
+  it('offers a Source/Diff toggle once code is written, defaulting to the source editor', () => {
+    render(<TourPairCodingView />);
+    skipToEnd(); // writes the student's solution, so a diff against the starter exists
+
+    // The editor (source) is the default view; the toggle is now available.
+    expect(screen.getByRole('button', { name: 'Source' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Diff' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: /code/i })).toBeInTheDocument();
+
+    // Diff replaces the editor with a starter→final line diff (added lines present).
+    clickButton('Diff');
+    expect(screen.queryByRole('textbox', { name: /code/i })).toBeNull();
+    expect(document.querySelector('.diff-add')).not.toBeNull();
+
+    // …and back to the source editor.
+    clickButton('Source');
+    expect(screen.getByRole('textbox', { name: /code/i })).toBeInTheDocument();
+  });
+
   it('holds the conversation until the playback step is active', () => {
     mockStepId = 'exercise-brief';
     render(<TourPairCodingView />);
@@ -231,5 +256,19 @@ describe('TourPairCodingView — phone layout', () => {
     clickButton('Code');
     expect(isHidden('pair-code')).toBe(false);
     expect(isHidden('pair-chat')).toBe(true);
+  });
+
+  it('follows the action: stepping onto a code-editing beat reveals the code panel', () => {
+    mockStepId = 'exercise-playback';
+    render(<TourPairCodingView />);
+    // Playback opens on the chat; nothing is on the code panel yet.
+    expect(isHidden('pair-chat')).toBe(false);
+
+    // Step forward until the first code edit lands; the view should follow to code.
+    for (let i = 0; i < 8 && !editorText().includes('count += 1'); i++) stepForward();
+    expect(editorText()).toContain('count += 1');
+    expect(isHidden('pair-code')).toBe(false);
+    expect(isHidden('pair-chat')).toBe(true);
+    expect(isHidden('pair-terminal')).toBe(true);
   });
 });

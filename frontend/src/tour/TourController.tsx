@@ -115,16 +115,23 @@ export function TourController({ route, children }: TourControllerProps) {
           body={modalBody ?? ''}
           cta={step.modal.cta ?? 'Next'}
           onClose={advance}
+          onExit={exitTour}
         />
       )}
-      <button
-        type="button"
-        className="tour-exit-chip"
-        data-tour-ui=""
-        onClick={exitTour}
-      >
-        Exit tour
-      </button>
+      {/* On modal steps the Exit control lives inside the modal (below), so the
+          floating chip — which sits bottom-right, where a tall modal's primary
+          CTA also lands — only shows on highlight/playback steps that have no
+          modal to host it. */}
+      {!step.modal && (
+        <button
+          type="button"
+          className="tour-exit-chip"
+          data-tour-ui=""
+          onClick={exitTour}
+        >
+          Exit tour
+        </button>
+      )}
     </TourContext.Provider>
   );
 }
@@ -134,9 +141,10 @@ interface TourModalProps {
   body: string;
   cta: string;
   onClose: () => void;
+  onExit: () => void;
 }
 
-function TourModal({ title, body, cta, onClose }: TourModalProps) {
+function TourModal({ title, body, cta, onClose, onExit }: TourModalProps) {
   const backdrop = useBackdropClose(onClose);
   return (
     <div className="modal-overlay tour-modal-overlay" data-tour-ui="" {...backdrop}>
@@ -148,7 +156,13 @@ function TourModal({ title, body, cta, onClose }: TourModalProps) {
           className="tour-modal-body"
           dangerouslySetInnerHTML={{ __html: renderMarkdown(body) }}
         />
+        {/* Exit sits left, the proceed CTA right (modal-actions is flex-end, so the
+            Exit button's margin-right:auto pushes them apart). This keeps the
+            proceed button clear of the exit affordance on tall modals. */}
         <div className="modal-actions">
+          <button type="button" className="btn-secondary tour-modal-exit" onClick={onExit}>
+            Exit tour
+          </button>
           <button className="btn-primary" onClick={onClose}>
             {cta}
           </button>
