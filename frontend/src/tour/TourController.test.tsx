@@ -48,6 +48,31 @@ describe('TourController — modal steps', () => {
     // The first step's modal is gone (a new step is showing).
     expect(screen.queryByText(firstStep.modal!.title)).toBeNull();
   });
+
+  it('advances the modal when Enter is pressed', () => {
+    const nextStep = TOUR_STEPS[1];
+    setTourStepId(firstStep.id);
+    render(
+      <TourController route={firstStep.route}>
+        <div>app</div>
+      </TourController>,
+    );
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' });
+    // Exactly one advance (not two): landing on the next step, not the one after.
+    expect(getTourStepId()).toBe(nextStep.id);
+  });
+
+  it('advances the modal when Space is pressed', () => {
+    const nextStep = TOUR_STEPS[1];
+    setTourStepId(firstStep.id);
+    render(
+      <TourController route={firstStep.route}>
+        <div>app</div>
+      </TourController>,
+    );
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: ' ' });
+    expect(getTourStepId()).toBe(nextStep.id);
+  });
 });
 
 describe('TourController — highlight linearity guard', () => {

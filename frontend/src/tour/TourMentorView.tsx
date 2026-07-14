@@ -45,7 +45,7 @@ export function TourMentorView(): ReactElement {
     appendSystem: (text) => appendSystem(text, undefined, true),
     reset: clear,
     onDone: advance,
-  });
+  }, { autoPlay: true });
 
   // On phones the conversation list and the chat stack into one panel switched by
   // a top toggle (as in the real MentorStandaloneView). Default to the chat, where

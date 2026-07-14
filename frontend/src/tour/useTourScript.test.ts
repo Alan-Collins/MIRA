@@ -63,6 +63,44 @@ describe('useTourScript — stepped playback', () => {
     expect(sinks.appendUser).not.toHaveBeenCalled();
   });
 
+  it('autoPlay begins streaming from the first beat on mount, without any play() call', () => {
+    const sinks = makeSinks();
+    const { result } = renderHook(() => useTourScript(convo(), sinks, { autoPlay: true }));
+
+    // The gate opened on mount: the first beat is applied and playback is already running.
+    expect(result.current.playing).toBe(true);
+    expect(sinks.appendUser).not.toHaveBeenCalled();
+
+    // Left to run, it streams the remaining beats to completion and fires onDone once.
+    act(() => { vi.runAllTimers(); });
+    expect(sinks.appendUser).toHaveBeenCalledWith('How should I handle N?');
+    const streamed = vi.mocked(sinks.appendPeerDelta).mock.calls.map((c) => c[1]).join('');
+    expect(streamed).toBe('one two three four five sixseven eight nine');
+    expect(result.current.done).toBe(true);
+    expect(sinks.onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('autoPlay waits for the start gate before streaming', () => {
+    const sinks = makeSinks();
+    const events = convo();
+    const { result, rerender } = renderHook(
+      ({ start }) => useTourScript(events, sinks, { start, autoPlay: true }),
+      { initialProps: { start: false } },
+    );
+
+    // Gated off: nothing runs and playback has not begun.
+    act(() => { vi.advanceTimersByTime(20000); });
+    expect(sinks.appendPeerDelta).not.toHaveBeenCalled();
+    expect(result.current.playing).toBe(false);
+
+    // Opening the gate applies the first beat and auto-streams onward.
+    rerender({ start: true });
+    expect(result.current.playing).toBe(true);
+    act(() => { vi.runAllTimers(); });
+    expect(sinks.appendUser).toHaveBeenCalledWith('How should I handle N?');
+    expect(result.current.done).toBe(true);
+  });
+
   it('play() auto-streams the remaining beats to completion, firing onDone once', () => {
     const sinks = makeSinks();
     const { result } = renderHook(() => useTourScript(convo(), sinks));

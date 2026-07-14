@@ -7,8 +7,8 @@ import type { TourScriptController } from './useTourScript';
  * by construction — the surrounding session view is otherwise inert, so this is the only
  * interactive surface during a playback step. Disappears once the script has finished.
  *
- * Controls, left → right: step back a beat · auto-play (stream on) · pause · skip to the end · step
- * forward a beat. Auto-play and Pause are each disabled when they'd be a no-op, so the pair reads
+ * Controls, left → right: step back a beat · play (stream on) · pause · skip to the end · step
+ * forward a beat. Play and Pause are each disabled when they'd be a no-op, so the pair reads
  * as a single play/pause state without hiding either affordance.
  */
 export function TourPlaybackBar({ player }: { player: TourScriptController }): ReactElement | null {
@@ -31,7 +31,7 @@ export function TourPlaybackBar({ player }: { player: TourScriptController }): R
         onClick={player.play}
         disabled={player.playing}
       >
-        Auto-play
+        Play
       </button>
       <button
         type="button"

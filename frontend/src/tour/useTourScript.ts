@@ -8,11 +8,12 @@ import type { TerminalLine } from '../lib/protocol';
  * replayed over the caller's state sinks via a chained-`setTimeout` cursor. See
  * `.scratch/guided_tour/design.md` §5–§6.
  *
- * Playback is *stepped*: the first beat is applied on mount and then the player holds paused, so
- * the visitor drives it with the controls — auto-play (stream on), pause, step forward/back one
- * beat, or skip to the end. Stepping back rebuilds state from scratch (a `reset` sink clears the
- * chat/editor/terminal) and instantly replays the beats up to the target, which keeps the beat
- * cursor the single source of truth.
+ * Playback is *stepped*: the first beat is applied once the gate opens, then the player either
+ * holds paused (the default) or — when `autoPlay` is set — streams straight on from that first
+ * beat. Either way the visitor keeps full control via the transport: play (stream on), pause, step
+ * forward/back one beat, or skip to the end. Stepping back rebuilds state from scratch (a `reset`
+ * sink clears the chat/editor/terminal) and instantly replays the beats up to the target, which
+ * keeps the beat cursor the single source of truth.
  */
 export type ScriptEvent =
   | { kind: 'user-message'; text: string }
@@ -170,6 +171,13 @@ export interface UseTourScriptOptions {
    * still-open modals.
    */
   start?: boolean;
+  /**
+   * When `true`, begin animated playback automatically as soon as the gate opens (right after the
+   * first beat is applied) rather than holding paused. The visitor can still pause and step. Both
+   * tour conversation views set this so the transcript plays on arrival — user testing found the
+   * paused-on-open state unintuitive. Defaults to `false`.
+   */
+  autoPlay?: boolean;
 }
 
 export function useTourScript(
@@ -178,6 +186,7 @@ export function useTourScript(
   options: UseTourScriptOptions = {},
 ): TourScriptController {
   const start = options.start ?? true;
+  const autoPlay = options.autoPlay ?? false;
 
   // Keep the latest sinks reachable from tick closures (which fire from effects/handlers, never
   // render) without recompiling the timeline.
@@ -272,6 +281,13 @@ export function useTourScript(
     if (cursorRef.current === 0) {
       applyRange(0, firstBoundary);
       setCursor(firstBoundary);
+    }
+    // Opt-in auto-play: stream on from the first beat rather than holding paused. Kept outside the
+    // first-beat guard (and idempotent via scheduleNext's own timer guard) so a StrictMode remount
+    // — whose cleanup clears the pending timer — reschedules instead of stalling paused.
+    if (autoPlay && cursorRef.current < ticks.length) {
+      setPlaying(true);
+      scheduleNext();
     }
     return clearPending;
     // Playback is driven imperatively via refs; the gate is a one-way latch.

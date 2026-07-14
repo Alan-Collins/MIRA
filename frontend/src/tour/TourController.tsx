@@ -146,6 +146,21 @@ interface TourModalProps {
 
 function TourModal({ title, body, cta, onClose, onExit }: TourModalProps) {
   const backdrop = useBackdropClose(onClose);
+  // Space or Enter advances the modal, so a visitor can page through the tour from the keyboard
+  // (user testing asked for this). Capture-phase + preventDefault/stopPropagation so it fires
+  // exactly once — ahead of TourSpotlight's linearity guard, and pre-empting the native activation
+  // of any focused modal button (which would otherwise advance a second time).
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    }
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [onClose]);
   return (
     <div className="modal-overlay tour-modal-overlay" data-tour-ui="" {...backdrop}>
       <div className="modal tour-modal" role="dialog" aria-modal="true" aria-label={title}>

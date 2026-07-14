@@ -130,7 +130,7 @@ describe('TourPairCodingView', () => {
     mockStepId = 'exercise-brief';
     render(<TourPairCodingView />);
 
-    expect(screen.queryByRole('button', { name: 'Auto-play' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Skip to end' })).toBeNull();
     const before = document.body.textContent;
     tick(20000);
@@ -138,14 +138,15 @@ describe('TourPairCodingView', () => {
     expect(mockAdvance).not.toHaveBeenCalled();
   });
 
-  it('opens paused after the AI restates the task, then steps through the human approach before any code', () => {
+  it('opens on the AI restating the task, then steps through the human approach before any code', () => {
     render(<TourPairCodingView />);
 
-    // Beat 0 (the partner restating the task) is shown on mount; playback is paused.
+    // Beat 0 (the partner restating the task) is shown on mount; nothing past it has streamed yet.
     expect(screen.getByText(/count the mismatches between two/i)).toBeInTheDocument();
     expect(screen.queryByText(/loop over both sequences together with zip/i)).toBeNull();
 
-    // Step forward through the student's approach and the partner's go-ahead — still no code typed.
+    // Step forward (which pauses the auto-play) through the student's approach and the partner's
+    // go-ahead — still no code typed.
     stepForward();
     expect(screen.getByText(/loop over both sequences together with zip/i)).toBeInTheDocument();
     stepForward();
@@ -193,11 +194,20 @@ describe('TourPairCodingView', () => {
     expect(mockAdvance).toHaveBeenCalledTimes(1);
   });
 
-  it('auto-play then pause halts playback; skip flushes the full transcript, advancing once', () => {
+  it('begins streaming automatically on open, with no play click', () => {
     render(<TourPairCodingView />);
 
-    // Start streaming, then pause partway.
-    clickButton('Auto-play');
+    // Only beat 0 is on screen at first…
+    expect(screen.queryByText(/loop over both sequences together with zip/i)).toBeNull();
+    // …but the conversation advances on its own as the clock runs — nobody pressed Play.
+    tick(20000);
+    expect(screen.getByText(/loop over both sequences together with zip/i)).toBeInTheDocument();
+  });
+
+  it('auto-plays on open; pause halts playback; skip flushes the full transcript, advancing once', () => {
+    render(<TourPairCodingView />);
+
+    // Playback starts on its own — let it stream a little, then pause partway.
     tick(1000);
     clickButton('Pause');
     const bodyAtPause = document.body.textContent;

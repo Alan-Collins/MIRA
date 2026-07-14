@@ -1,5 +1,28 @@
 # Progress
 
+## ✅ Guided tour — Conversations auto-play on open; Space/Enter advance modals (2026-07-14)
+
+Two playtest follow-ups. Testers found the two tour conversations unintuitive because they opened
+paused and had to be manually played/stepped, and asked to page modals from the keyboard.
+
+- **✅ Conversations auto-play (`useTourScript.ts`, `TourPairCodingView.tsx`, `TourMentorView.tsx`).**
+  Added an `autoPlay` option to `useTourScript` (default `false`, preserving the hook's paused-on-mount
+  contract). When set, the mount-init effect begins animated playback right after applying the first
+  beat instead of holding paused. Kept the play kick outside the first-beat guard and idempotent via
+  `scheduleNext`'s timer guard, so a StrictMode remount (whose cleanup clears the pending timer)
+  reschedules rather than stalling paused. Both conversation views pass `autoPlay: true`; the visitor
+  keeps full pause/step/skip control.
+- **✅ "Auto-play" → "Play" (`TourPlaybackBar.tsx`).** Renamed the transport's play button and its doc
+  comment.
+- **✅ Space/Enter advance modals (`TourController.tsx`).** `TourModal` now installs a capture-phase
+  `keydown` listener that advances on Enter or Space, with `preventDefault`/`stopPropagation` so it
+  fires exactly once — ahead of `TourSpotlight`'s linearity guard and pre-empting the native activation
+  of any focused modal button.
+- **Verification.** New `useTourScript` tests (auto-plays from the first beat on mount; waits for the
+  start gate); updated both view tests to drop the manual play click and assert a later beat streams on
+  its own; new `TourController` tests for Enter/Space advance (landing on exactly the next step, not
+  double-advancing). `tsc --noEmit` clean; net-new eslint delta zero; full suite green (1261).
+
 ## ✅ Guided tour — Diff comparator advances per edit, not pinned to starter (2026-07-13)
 
 Bugfix on the Session-15 Source/Diff toggle. The tour code panel's diff hardcoded

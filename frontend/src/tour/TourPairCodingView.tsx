@@ -135,7 +135,7 @@ export function TourPairCodingView(): ReactElement {
       reset,
       onDone: advance,
     },
-    { start: active },
+    { start: active, autoPlay: true },
   );
 
   const codeToggle = hasDiff ? (

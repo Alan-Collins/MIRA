@@ -124,11 +124,21 @@ describe('TourMentorView', () => {
     expect(mockAdvance).toHaveBeenCalledTimes(1);
   });
 
-  it('auto-play then pause halts playback; skip flushes the full transcript, advancing once', () => {
+  it('auto-plays on open, streaming past the greeting without any play click', () => {
     render(<TourMentorView />);
 
-    // Start streaming past the greeting, then pause.
-    clickButton('Auto-play');
+    // The greeting (beat 0) shows on mount, but the student's follow-up question has not streamed…
+    expect(screen.getByText(/What would you like to go over/i)).toBeInTheDocument();
+    expect(screen.queryByText(/why N is not a different base/i)).toBeNull();
+    // …until the clock runs on its own — nobody pressed Play.
+    tick(20000);
+    expect(screen.getByText(/why N is not a different base/i)).toBeInTheDocument();
+  });
+
+  it('auto-plays on open; pause halts playback; skip flushes the full transcript, advancing once', () => {
+    render(<TourMentorView />);
+
+    // Playback starts on its own — let it stream past the greeting, then pause.
     tick(800);
     clickButton('Pause');
     const bodyAtPause = document.body.textContent ?? '';
