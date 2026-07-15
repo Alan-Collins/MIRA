@@ -63,10 +63,14 @@ describe('TourChatbotView', () => {
     expect(document.querySelector('.chat-messages pre code')).not.toBeNull();
   });
 
-  it('advances the tour exactly once when the answer lands', () => {
+  it('holds on the landed answer, then advances the tour exactly once', () => {
     render(<TourChatbotView />);
     expect(mockAdvance).not.toHaveBeenCalled();
     playToAnswer();
+    // The answer stays uncovered for a reading beat before the tour moves on
+    // (advancing immediately would pop the reflection modal over it).
+    expect(mockAdvance).not.toHaveBeenCalled();
+    tick(6000);
     expect(mockAdvance).toHaveBeenCalledTimes(1);
     // Idle time after completion never re-advances.
     tick(20000);
