@@ -1,0 +1,91 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, act } from '@testing-library/react';
+import { WHY_MIRA_USER_PROMPT } from './whyMiraScript';
+
+// The view reads `stepId`/`advance` from the TourController context. Mock the module so we can
+// spy on advance and vary the active step without mounting the whole controller.
+const mockAdvance = vi.fn();
+let mockStepId = 'why-chatbot';
+vi.mock('./TourController', () => ({
+  useTour: () => ({ stepId: mockStepId, advance: mockAdvance, exitTour: vi.fn() }),
+}));
+
+import { TourChatbotView } from './TourChatbotView';
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  mockAdvance.mockClear();
+  mockStepId = 'why-chatbot';
+});
+afterEach(() => vi.useRealTimers());
+
+/** Advance the playback clock inside act() so React flushes the resulting state updates. */
+function tick(ms: number) {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+}
+
+/** The thinking pause, then the chained zero-delay dump tick. */
+function playToAnswer() {
+  tick(1500);
+  tick(1);
+}
+
+describe('TourChatbotView', () => {
+  it('opens with the student prompt and a typing indicator, but no answer yet', () => {
+    render(<TourChatbotView />);
+    expect(screen.getByText(WHY_MIRA_USER_PROMPT)).toBeInTheDocument();
+    expect(screen.getByLabelText('Waiting for reply')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('count_mismatches');
+  });
+
+  it('lands the complete answer at once after the thinking beat — a dump, not a stream', () => {
+    render(<TourChatbotView />);
+
+    // Right up to the end of the pause, nothing has streamed.
+    tick(1499);
+    expect(document.body.textContent).not.toContain('count_mismatches');
+
+    tick(1);
+    tick(1);
+    // The beginning and the end of the long answer are present simultaneously,
+    // the moment it appears: one complete message, no gradual streaming.
+    const body = document.body.textContent ?? '';
+    expect(body).toContain('separate the problem into clear rules');
+    expect(body).toContain('compact Python idioms');
+  });
+
+  it('renders the answer as markdown: table and highlighted code blocks', () => {
+    render(<TourChatbotView />);
+    playToAnswer();
+    expect(document.querySelector('.chat-messages table')).not.toBeNull();
+    expect(document.querySelector('.chat-messages pre code')).not.toBeNull();
+  });
+
+  it('advances the tour exactly once when the answer lands', () => {
+    render(<TourChatbotView />);
+    expect(mockAdvance).not.toHaveBeenCalled();
+    playToAnswer();
+    expect(mockAdvance).toHaveBeenCalledTimes(1);
+    // Idle time after completion never re-advances.
+    tick(20000);
+    expect(mockAdvance).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds playback until the tour reaches the chatbot step', () => {
+    mockStepId = 'why-intro';
+    render(<TourChatbotView />);
+    tick(20000);
+    expect(document.body.textContent).not.toContain(WHY_MIRA_USER_PROMPT.slice(0, 20));
+    expect(mockAdvance).not.toHaveBeenCalled();
+  });
+
+  it('reads as a generic chatbot, not MIRA: no MIRA branding, no live text input', () => {
+    render(<TourChatbotView />);
+    playToAnswer();
+    expect(document.body.textContent).not.toMatch(/MIRA/);
+    // The input bar is decorative only — there is no real editable field.
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+});

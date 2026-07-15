@@ -43,6 +43,7 @@ const SEGMENT_BY_ROUTE: Record<AppRoute, string> = {
   'code-playground': 'code-playground',
   'tour-pair-coding': 'tour-pair-coding',
   'tour-mentor': 'tour-mentor',
+  'tour-chatbot': 'tour-chatbot',
 };
 
 const ROUTE_BY_SEGMENT: Record<string, AppRoute> = Object.fromEntries(
@@ -73,6 +74,7 @@ const DEEP_LINK_FALLBACK: Partial<Record<AppRoute, ParsedRoute>> = {
   // has no tour context, so fall back to login.
   'tour-pair-coding': { route: 'login' },
   'tour-mentor': { route: 'login' },
+  'tour-chatbot': { route: 'login' },
 };
 
 /** Serialize a route + its URL-safe state to a location hash (e.g. `#/help/pair-coding`). */

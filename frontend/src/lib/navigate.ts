@@ -29,7 +29,8 @@ export type AppRoute =
   | 'issue-reports'
   | 'code-playground'
   | 'tour-pair-coding'
-  | 'tour-mentor';
+  | 'tour-mentor'
+  | 'tour-chatbot';
 
 export function navigate(route: AppRoute, state?: unknown): void {
   window.dispatchEvent(new CustomEvent('mira:navigate', { detail: { route, state } }));

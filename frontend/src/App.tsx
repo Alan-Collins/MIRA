@@ -45,6 +45,9 @@ const TourPairCodingView = lazy(() =>
 const TourMentorView = lazy(() =>
   import('./tour/TourMentorView').then((m) => ({ default: m.TourMentorView })),
 );
+const TourChatbotView = lazy(() =>
+  import('./tour/TourChatbotView').then((m) => ({ default: m.TourChatbotView })),
+);
 
 // Routes only reachable from the manager home. A student deep-linking to one
 // falls back to their own home rather than loading a page they can't use.
@@ -78,6 +81,7 @@ const FULL_SCREEN: ReadonlySet<AppRoute> = new Set<AppRoute>([
   'code-playground',
   'tour-pair-coding',
   'tour-mentor',
+  'tour-chatbot',
 ]);
 
 /**
@@ -173,6 +177,12 @@ function renderRoute(route: AppRoute, routeState: unknown): ReactElement {
       return (
         <Suspense fallback={<div className="route-loading">Loading…</div>}>
           <TourMentorView />
+        </Suspense>
+      );
+    case 'tour-chatbot':
+      return (
+        <Suspense fallback={<div className="route-loading">Loading…</div>}>
+          <TourChatbotView />
         </Suspense>
       );
     default: return <LoginView />;
