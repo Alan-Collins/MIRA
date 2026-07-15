@@ -6,9 +6,14 @@ import userEvent from '@testing-library/user-event';
 const mockNavigate = vi.fn();
 vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
 
-// Mock the tour entry point — the "Take a tour" button calls startTour()
+// Mock the tour entry points — "Take a tour" calls startTour(), "Why use
+// MIRA?" calls startWhyMira()
 const mockStartTour = vi.fn();
-vi.mock('../tour/tourState', () => ({ startTour: () => mockStartTour() }));
+const mockStartWhyMira = vi.fn();
+vi.mock('../tour/tourState', () => ({
+  startTour: () => mockStartTour(),
+  startWhyMira: () => mockStartWhyMira(),
+}));
 
 // Mock fetch so we control login responses
 const mockFetch = vi.fn();
@@ -33,6 +38,7 @@ describe('LoginView — rendering', () => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
     mockStartTour.mockReset();
+    mockStartWhyMira.mockReset();
     localStorage.clear();
   });
 
@@ -54,6 +60,17 @@ describe('LoginView — rendering', () => {
     expect(tourBtn).toBeInTheDocument();
     await user.click(tourBtn);
     expect(mockStartTour).toHaveBeenCalled();
+    expect(mockStartWhyMira).not.toHaveBeenCalled();
+  });
+
+  it('renders a "Why use MIRA?" button that starts the prologue', async () => {
+    const user = userEvent.setup();
+    await renderLoginView();
+    const whyBtn = screen.getByRole('button', { name: /why use mira/i });
+    expect(whyBtn).toBeInTheDocument();
+    await user.click(whyBtn);
+    expect(mockStartWhyMira).toHaveBeenCalled();
+    expect(mockStartTour).not.toHaveBeenCalled();
   });
 });
 

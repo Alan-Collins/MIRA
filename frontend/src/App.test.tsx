@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, act } from '@testing-library/react';
-import { TOUR_STEPS } from './tour/steps';
+import { TOUR_STEPS, TOUR_FIRST_STEP_ID } from './tour/steps';
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
@@ -260,7 +260,8 @@ describe('App tour mode', () => {
     });
 
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent(TOUR_STEPS[0].modal!.title);
+    const welcomeStep = TOUR_STEPS.find((s) => s.id === TOUR_FIRST_STEP_ID)!;
+    expect(dialog).toHaveTextContent(welcomeStep.modal!.title);
     // Still on login (its form is behind the modal), not bounced elsewhere.
     expect((window.history.state as { miraRoute?: string })?.miraRoute).toBe('login');
   });

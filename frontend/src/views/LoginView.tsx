@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { setToken, setUserRole, setUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
-import { startTour } from '../tour/tourState';
+import { startTour, startWhyMira } from '../tour/tourState';
 
 export function LoginView() {
   const [username, setUsernameInput] = useState('');
@@ -80,9 +80,14 @@ export function LoginView() {
           </button>
         </form>
       </div>
-      <button className="btn-secondary login-tour" onClick={() => startTour()}>
-        Take a tour
-      </button>
+      <div className="login-actions">
+        <button className="btn-secondary login-tour" onClick={() => startWhyMira()}>
+          Why use MIRA?
+        </button>
+        <button className="btn-secondary login-tour" onClick={() => startTour()}>
+          Take a tour
+        </button>
+      </div>
     </div>
   );
 }
