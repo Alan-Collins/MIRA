@@ -222,6 +222,36 @@ describe('useTourScript — stepped playback', () => {
     expect(sinks.endPeerStream).toHaveBeenCalledTimes(1);
   });
 
+  it('peer-message lands the complete reply in a single tick after its leading pause', () => {
+    const sinks = makeSinks();
+    const answer = 'A long complete answer with many many words that must not be chunked.';
+    const events: ScriptEvent[] = [
+      { kind: 'user-message', text: 'Explain this task.' },
+      { kind: 'pause', ms: 1500 },
+      { kind: 'peer-message', sender: 'Assistant', text: answer },
+    ];
+    const { result } = renderHook(() => useTourScript(events, sinks));
+
+    // Beat 0: only the user's question is up.
+    expect(sinks.appendUser).toHaveBeenCalledWith('Explain this task.');
+    expect(sinks.appendPeerDelta).not.toHaveBeenCalled();
+
+    act(() => { result.current.play(); });
+    // During the "thinking" pause nothing streams…
+    act(() => { vi.advanceTimersByTime(1499); });
+    expect(sinks.appendPeerDelta).not.toHaveBeenCalled();
+
+    // …then the whole reply lands at once: one delta with the full text, one end.
+    // (Two advances: the pause tick fires first, then its chained zero-delay dump tick.)
+    act(() => { vi.advanceTimersByTime(1); });
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(sinks.appendPeerDelta).toHaveBeenCalledTimes(1);
+    expect(sinks.appendPeerDelta).toHaveBeenCalledWith('Assistant', answer);
+    expect(sinks.endPeerStream).toHaveBeenCalledTimes(1);
+    expect(result.current.done).toBe(true);
+    expect(sinks.onDone).toHaveBeenCalledTimes(1);
+  });
+
   it('holds everything until the start gate opens', () => {
     const sinks = makeSinks();
     const events = convo();

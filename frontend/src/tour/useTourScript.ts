@@ -18,6 +18,7 @@ import type { TerminalLine } from '../lib/protocol';
 export type ScriptEvent =
   | { kind: 'user-message'; text: string }
   | { kind: 'peer-stream'; sender: string; text: string } // token-streamed reply
+  | { kind: 'peer-message'; sender: string; text: string } // complete reply landing at once
   | { kind: 'system'; text: string } // tool-use pill (verbatim TOOL_NOTICES copy)
   | { kind: 'set-code'; code: string } // editor stage
   | { kind: 'terminal'; lines: TerminalLine[] } // stdout/stderr lines
@@ -99,6 +100,16 @@ function contentTicks(ev: Exclude<ScriptEvent, { kind: 'pause' }>, sinksRef: { c
       ticks.push({ delay: CHUNK_MS, apply: () => sinksRef.current.endPeerStream() });
       break;
     }
+    case 'peer-message':
+      // The whole reply in one tick — the Why-MIRA chatbot's "instant dump".
+      ticks.push({
+        delay: 0,
+        apply: () => {
+          sinksRef.current.appendPeerDelta(ev.sender, ev.text);
+          sinksRef.current.endPeerStream();
+        },
+      });
+      break;
     case 'system':
       ticks.push({ delay: SYSTEM_MS, apply: () => sinksRef.current.appendSystem(ev.text) });
       break;
