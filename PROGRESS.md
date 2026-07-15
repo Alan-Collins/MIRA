@@ -1,5 +1,35 @@
 # Progress
 
+## ✅ Why-use-MIRA prologue — login-page persuasion demo that chains into the tour (2026-07-15)
+
+New "Why use MIRA?" button on the login page (beside "Take a tour") answering the student objection
+"why not just ChatGPT?": a 4-step prologue on the existing tour engine — hedged claim modal with
+**placeholder** study citations (grep `REPLACE WITH REAL CITATION`), a generic-chatbot scene where the
+DNA-mismatch prompt gets a complete wall-of-text answer landing at once, a reflection modal, and a
+mechanism modal whose CTA chains straight into the main tour (which plays the same task as a MIRA
+exercise). Secondary "No thanks, exit" CTA on the closing modal.
+
+- **✅ Steps table (`steps.ts`, `TourController.tsx`).** Four prologue steps prepended to `TOUR_STEPS`;
+  two entry constants (`TOUR_FIRST_STEP_ID`/`WHY_MIRA_FIRST_STEP_ID`) so `startTour` skips the prologue
+  and the new `startWhyMira` (`tourState.ts`) enters at it. Modal steps gain optional `secondaryCta`
+  rendered as a `.btn-secondary` that exits the tour.
+- **✅ Instant dump (`useTourScript.ts`).** New `peer-message` script event: the whole reply in one
+  zero-delay tick (existing sinks; no view API change). `WHY_MIRA_SCRIPT` (`whyMiraScript.ts` +
+  `whyMiraGptAnswer.md` via `?raw`) is deliberately not `withHumanPacing`-wrapped: user prompt →
+  1.5 s thinking beat → complete answer → 5 s hold so the answer sits uncovered before the
+  reflection modal (the hold was a browser-playtest finding).
+- **✅ Chatbot scene (`TourChatbotView.tsx`, `styles/why-mira.css`, route `tour-chatbot`).** Chat-only,
+  no MIRA chrome ("◆ Assistant — a typical AI chatbot" header, decorative input bar), reuses
+  `MessageList`/`useChatHistory`/`useTourScript`, auto-plays (no transport), zero-network.
+- **✅ External links (`lib/markdown.ts`).** `renderMarkdown` now gives `http(s)` links
+  `target="_blank" rel="noopener noreferrer"` (DOMPurify `ADD_ATTR: ['target']`); `#anchor`/`mira://`
+  links unchanged — citation clicks leave the tour tab intact.
+- **Verification.** Full suite 1260 green; `tsc` clean; eslint clean on new code (5 pre-existing tour
+  errors untouched). Playwright drive of the real dev server: full prologue→tour chain, exit paths,
+  reload-resume, browser-Back snap, "Take a tour" prologue skip, zero non-dev-server requests.
+- **📋 Next.** Replace placeholder citations; consider an instructor-facing pitch (expert-designed
+  courses / teacher steering-wheel argument) as help content or a separate login link.
+
 ## ✅ Guided tour — Conversations auto-play on open; Space/Enter advance modals (2026-07-14)
 
 Two playtest follow-ups. Testers found the two tour conversations unintuitive because they opened
