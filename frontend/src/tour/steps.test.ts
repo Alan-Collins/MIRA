@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { remapRouteForTour, TOUR_STEPS, routeForStep, finaleBody } from './steps';
+import {
+  remapRouteForTour,
+  TOUR_STEPS,
+  TOUR_FIRST_STEP_ID,
+  WHY_MIRA_FIRST_STEP_ID,
+  routeForStep,
+  finaleBody,
+} from './steps';
 import type { ParsedRoute } from '../lib/routeUrl';
 import { STUDENT_SECTIONS } from '../components/appShellNav';
 import { slugify } from '../lib/slugify';
@@ -63,6 +70,47 @@ describe('TOUR_STEPS table invariants', () => {
     const last = TOUR_STEPS[TOUR_STEPS.length - 1];
     expect(last.id).toBe('finale');
     expect(last.advance.on).toBe('modal-close');
+  });
+});
+
+describe('Why-use-MIRA prologue', () => {
+  const idx = (id: string) => TOUR_STEPS.findIndex((s) => s.id === id);
+
+  it('exposes two entry points that both resolve to real steps', () => {
+    expect(idx(TOUR_FIRST_STEP_ID)).toBeGreaterThanOrEqual(0);
+    expect(idx(WHY_MIRA_FIRST_STEP_ID)).toBeGreaterThanOrEqual(0);
+  });
+
+  it('opens on a floating, dismissable modal that carries copy', () => {
+    const first = TOUR_STEPS[idx(WHY_MIRA_FIRST_STEP_ID)];
+    expect(first.floating).toBe(true);
+    expect(first.advance.on).toBe('modal-close');
+    expect(first.modal?.title).toBeTruthy();
+    expect(first.modal?.body).toBeTruthy();
+  });
+
+  it('cites at least one external study link in the opening claim', () => {
+    const first = TOUR_STEPS[idx(WHY_MIRA_FIRST_STEP_ID)];
+    expect(first.modal?.body).toMatch(/\[[^\]]+\]\(https?:\/\//);
+  });
+
+  it('precedes the main tour and chains into it via its closing modal', () => {
+    const tourStart = idx(TOUR_FIRST_STEP_ID);
+    expect(idx(WHY_MIRA_FIRST_STEP_ID)).toBeLessThan(tourStart);
+    // The step immediately before the main tour's entry is the prologue's
+    // closing modal: dismissing it IS the chain into the tour.
+    const closing = TOUR_STEPS[tourStart - 1];
+    expect(closing.route).toBe('tour-chatbot');
+    expect(closing.advance.on).toBe('modal-close');
+    // It also offers a quieter way out for viewers who stop here.
+    expect(closing.modal?.secondaryCta).toBeTruthy();
+  });
+
+  it('contains exactly one chatbot playback step, anchored to tour-chatbot', () => {
+    const playback = TOUR_STEPS.filter(
+      (s) => s.route === 'tour-chatbot' && s.advance.on === 'playback',
+    );
+    expect(playback).toHaveLength(1);
   });
 });
 

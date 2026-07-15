@@ -116,6 +116,7 @@ export function TourController({ route, children }: TourControllerProps) {
           cta={step.modal.cta ?? 'Next'}
           onClose={advance}
           onExit={exitTour}
+          secondaryCta={step.modal.secondaryCta}
         />
       )}
       {/* On modal steps the Exit control lives inside the modal (below), so the
@@ -142,9 +143,14 @@ interface TourModalProps {
   cta: string;
   onClose: () => void;
   onExit: () => void;
+  /**
+   * Optional label override for the in-modal exit button (e.g. the prologue's
+   * closing modal uses "No thanks, exit"). Defaults to "Exit tour".
+   */
+  secondaryCta?: string;
 }
 
-function TourModal({ title, body, cta, onClose, onExit }: TourModalProps) {
+function TourModal({ title, body, cta, onClose, onExit, secondaryCta }: TourModalProps) {
   const backdrop = useBackdropClose(onClose);
   // Space or Enter advances the modal, so a visitor can page through the tour from the keyboard
   // (user testing asked for this). Capture-phase + preventDefault/stopPropagation so it fires
@@ -176,7 +182,7 @@ function TourModal({ title, body, cta, onClose, onExit }: TourModalProps) {
             proceed button clear of the exit affordance on tall modals. */}
         <div className="modal-actions">
           <button type="button" className="btn-secondary tour-modal-exit" onClick={onExit}>
-            Exit tour
+            {secondaryCta ?? 'Exit tour'}
           </button>
           <button className="btn-primary" onClick={onClose}>
             {cta}

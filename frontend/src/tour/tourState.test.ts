@@ -4,9 +4,10 @@ import {
   getTourStepId,
   setTourStepId,
   startTour,
+  startWhyMira,
   endTour,
 } from './tourState';
-import { TOUR_STEPS } from './steps';
+import { TOUR_FIRST_STEP_ID, WHY_MIRA_FIRST_STEP_ID } from './steps';
 
 describe('tourState', () => {
   let routes: string[];
@@ -31,15 +32,29 @@ describe('tourState', () => {
     expect(getTourStepId()).toBeNull();
   });
 
-  it('startTour sets the flag to the tour’s first step and stays on the current page', () => {
-    // The first step is a floating welcome modal, so the tour begins wherever the
+  it('startTour sets the flag to the main tour’s entry step and stays on the current page', () => {
+    // The entry step is a floating welcome modal, so the tour begins wherever the
     // user already is (read from the URL hash) rather than jumping to a fixed
-    // page. Cross-check the step id against the head of the TOUR_STEPS table.
+    // page. The prologue steps ahead of it in TOUR_STEPS are skipped.
     window.history.replaceState(null, '', '#/practice');
     startTour();
     expect(isTourActive()).toBe(true);
-    expect(getTourStepId()).toBe(TOUR_STEPS[0].id);
+    expect(getTourStepId()).toBe(TOUR_FIRST_STEP_ID);
     expect(routes).toEqual(['practice']);
+  });
+
+  it('startWhyMira sets the flag to the prologue’s entry step and stays on the current page', () => {
+    window.history.replaceState(null, '', '#/login');
+    startWhyMira();
+    expect(isTourActive()).toBe(true);
+    expect(getTourStepId()).toBe(WHY_MIRA_FIRST_STEP_ID);
+    expect(routes).toEqual(['login']);
+  });
+
+  it('startWhyMira falls back to user-home when the current route is unknown', () => {
+    window.history.replaceState(null, '', '/');
+    startWhyMira();
+    expect(routes).toEqual(['user-home']);
   });
 
   it('startTour falls back to user-home when the current route is unknown', () => {

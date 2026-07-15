@@ -1,6 +1,7 @@
 import { getToken } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { parseHash } from '../lib/routeUrl';
+import { TOUR_FIRST_STEP_ID, WHY_MIRA_FIRST_STEP_ID } from './steps';
 
 /**
  * Tour mode is a sessionStorage flag storing the current step id. It mirrors the
@@ -9,7 +10,6 @@ import { parseHash } from '../lib/routeUrl';
  * tour without disturbing their auth state.
  */
 const TOUR_KEY = 'mira:tour';
-const FIRST_STEP_ID = 'welcome-tour';
 
 export function isTourActive(): boolean {
   return sessionStorage.getItem(TOUR_KEY) !== null;
@@ -38,7 +38,19 @@ export function setTourStepId(id: string): void {
  * overlay (App re-renders on the navigate event even when the route is unchanged).
  */
 export function startTour(): void {
-  setTourStepId(FIRST_STEP_ID);
+  startAt(TOUR_FIRST_STEP_ID);
+}
+
+/**
+ * Begin the Why-use-MIRA prologue (same floating-start mechanics as
+ * `startTour`); its closing modal chains into the main tour.
+ */
+export function startWhyMira(): void {
+  startAt(WHY_MIRA_FIRST_STEP_ID);
+}
+
+function startAt(stepId: string): void {
+  setTourStepId(stepId);
   const current = parseHash(window.location.hash);
   navigate(current?.route ?? 'user-home', current?.state);
 }

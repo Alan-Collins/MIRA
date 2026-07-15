@@ -24,20 +24,97 @@ export interface TourStep {
    * or wherever a logged-in student replays it, without a jarring redirect.
    */
   floating?: boolean;
-  /** Rendered as a `.modal` when present (markdown body). */
-  modal?: { title: string; body: string; cta?: string };
+  /**
+   * Rendered as a `.modal` when present (markdown body). `secondaryCta`, when
+   * set, adds a quieter second button that exits the tour — used by the
+   * Why-use-MIRA prologue's closing modal so "continue into the tour" and
+   * "stop here" are both explicit.
+   */
+  modal?: { title: string; body: string; cta?: string; secondaryCta?: string };
   /** A `data-tour-id` the spotlight cuts a hole around; only this is clickable. */
   highlight?: string;
   advance: Advance;
 }
 
+/** Entry step for "Take a tour" (`startTour`). */
+export const TOUR_FIRST_STEP_ID = 'welcome-tour';
+/** Entry step for "Why use MIRA?" (`startWhyMira`) — the prologue that chains into the tour. */
+export const WHY_MIRA_FIRST_STEP_ID = 'why-intro';
+
 /**
- * The 18-step guided-tour sequence (design §3). Modal steps advance when the
- * user dismisses the modal; highlight steps advance when the user's click drives
+ * The guided-tour sequence (design §3). Modal steps advance when the user
+ * dismisses the modal; highlight steps advance when the user's click drives
  * the app to the next step's route; playback steps advance when a tour session
  * view finishes animating its scripted conversation.
+ *
+ * One ordered table, two entry points: "Why use MIRA?" enters at index 0 and
+ * runs the persuasion prologue (chatbot contrast demo), whose closing modal
+ * chains straight into the main tour; "Take a tour" enters at
+ * `TOUR_FIRST_STEP_ID` and skips the prologue.
  */
 export const TOUR_STEPS: TourStep[] = [
+  {
+    id: 'why-intro',
+    // Floating: shows over the login page (or wherever the tour was launched);
+    // `route` is only a reload fallback.
+    route: 'login',
+    floating: true,
+    modal: {
+      title: 'Why use MIRA?',
+      body:
+        "Students everywhere now lean on AI chatbots for coursework — and researchers have begun" +
+        " to measure what that does to learning. Studies have linked *unstructured* AI help —" +
+        " having answers handed to you — with weaker learning outcomes" +
+        " ([Author et al., 2025 — REPLACE WITH REAL CITATION](https://example.org/PLACEHOLDER-1)," +
+        " [Author et al., 2024 — REPLACE WITH REAL CITATION](https://example.org/PLACEHOLDER-2)).\n\n" +
+        "So what does that kind of help actually look like? Let's watch a student hand a course" +
+        " task to a general-purpose AI chatbot.",
+      cta: 'Show me',
+    },
+    advance: { on: 'modal-close' },
+  },
+  {
+    id: 'why-chatbot',
+    route: 'tour-chatbot',
+    advance: { on: 'playback' },
+  },
+  {
+    id: 'why-reflection',
+    route: 'tour-chatbot',
+    modal: {
+      title: 'So… did you learn it?',
+      body:
+        "You now have a working, well-explained function — ready to hand in.\n\n" +
+        "But pause for a moment: what can *you* do now that you couldn't five minutes ago? If" +
+        " the next assignment is a variation on this one, could you write it without asking" +
+        " again?\n\n" +
+        "Reading a finished answer *feels* like learning, but the feeling is misleading: the" +
+        " chatbot did the thinking. It optimized for answering your question — not for your" +
+        " learning.",
+      cta: 'Good question',
+    },
+    advance: { on: 'modal-close' },
+  },
+  {
+    id: 'why-mechanism',
+    route: 'tour-chatbot',
+    modal: {
+      title: 'What MIRA does differently',
+      body:
+        "MIRA uses the same kind of AI, but puts it inside exercises designed for your course:\n\n" +
+        "- **You do the work.** You write the code and explain the ideas yourself; the AI is a" +
+        " partner in the exercise, not an answer machine.\n" +
+        "- **The AI asks instead of tells.** It nudges you toward the next step and probes your" +
+        " reasoning rather than handing over a finished solution.\n" +
+        "- **Practice targets your course.** Your work is assessed against learning objectives" +
+        " your instructor set, so you can see — and close — the gaps that actually matter.\n\n" +
+        "See for yourself: the tour includes a MIRA exercise on exactly the task you just watched" +
+        " the chatbot answer.",
+      cta: 'See the same task inside MIRA',
+      secondaryCta: 'No thanks, exit',
+    },
+    advance: { on: 'modal-close' },
+  },
   {
     id: 'welcome-tour',
     // Floating: the welcome modal shows over whatever page the tour was launched

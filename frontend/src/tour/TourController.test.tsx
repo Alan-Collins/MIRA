@@ -162,6 +162,24 @@ describe('TourController — finale copy branches on auth', () => {
   });
 });
 
+describe('TourController — secondary modal CTA', () => {
+  it('renders the optional secondary CTA and clicking it exits the tour', () => {
+    // The prologue's closing modal is (currently) the only step declaring one;
+    // the test stays prose-free by reading the label off the step table.
+    const step = TOUR_STEPS.find((s) => s.modal?.secondaryCta);
+    expect(step).toBeDefined();
+    setTourStepId(step!.id);
+    render(
+      <TourController route={step!.route}>
+        <div>app</div>
+      </TourController>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: step!.modal!.secondaryCta! }));
+    expect(isTourActive()).toBe(false);
+    expect(nav).toHaveBeenCalled();
+  });
+});
+
 describe('TourController — exit control', () => {
   it('clears the tour flag and navigates away', () => {
     setTourStepId('practice-intro');
