@@ -57,6 +57,32 @@ describe('renderMarkdown', () => {
     expect(result).toContain('<em>fancy</em>');
   });
 
+  it('opens external http(s) links in a new tab with rel protection', () => {
+    const result = renderMarkdown('[a study](https://example.org/paper)');
+    expect(result).toContain('href="https://example.org/paper"');
+    expect(result).toContain('target="_blank"');
+    expect(result).toContain('rel="noopener noreferrer"');
+  });
+
+  it('leaves in-page anchor links without target or rel', () => {
+    const result = renderMarkdown('[jump](#some-heading)');
+    expect(result).toContain('href="#some-heading"');
+    expect(result).not.toContain('target=');
+    expect(result).not.toContain('rel=');
+  });
+
+  it('leaves mira:// links without target or rel', () => {
+    const result = renderMarkdown('[Transcript](mira://evidence?conv_id=1)');
+    expect(result).not.toContain('target=');
+    expect(result).not.toContain('rel=');
+  });
+
+  it('preserves link titles on external links', () => {
+    const result = renderMarkdown('[a study](https://example.org/paper "Smith 2025")');
+    expect(result).toContain('title="Smith 2025"');
+    expect(result).toContain('target="_blank"');
+  });
+
   it('returns a string (never throws) for empty input', () => {
     expect(() => renderMarkdown('')).not.toThrow();
     expect(typeof renderMarkdown('')).toBe('string');

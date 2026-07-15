@@ -19,8 +19,21 @@ marked.use({
       const id = slugify(this.parser.parseInline(tokens, this.parser.textRenderer));
       return `<h${depth} id="${id}">${text}</h${depth}>\n`;
     },
+    // External links leave the SPA, so open them in a new tab; in-page anchors
+    // and mira:// deep links keep default navigation.
+    link({ href, title, tokens }) {
+      const text = this.parser.parseInline(tokens);
+      const titleAttr = title ? ` title="${escapeAttr(title)}"` : '';
+      const external = /^https?:\/\//i.test(href);
+      const targetAttr = external ? ' target="_blank" rel="noopener noreferrer"' : '';
+      return `<a href="${escapeAttr(href)}"${titleAttr}${targetAttr}>${text}</a>`;
+    },
   },
 });
+
+function escapeAttr(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
 
 const ALLOWED_URI_REGEXP =
   /^(?:(?:(?:mira|(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|[^a-z]|[a-z+.\-.]+(?:[^a-z+.\-:]|$)))/i;
@@ -30,6 +43,9 @@ export function renderMarkdown(text: string): string {
   return DOMPurify.sanitize(raw, {
     USE_PROFILES: { html: true },
     ALLOWED_URI_REGEXP,
+    // DOMPurify strips `target` by default; the link renderer only emits it
+    // (with rel="noopener noreferrer") on external http(s) links.
+    ADD_ATTR: ['target'],
   });
 }
 
