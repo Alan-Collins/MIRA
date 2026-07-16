@@ -93,6 +93,36 @@ class Settings(BaseSettings):
         default=50 * 1024 * 1024, alias="MIRA_MAX_SINGLE_FILE_BYTES"
     )
 
+    # --- Canvas LTI 1.3 SSO (all optional; feature is dormant unless a key is set) ---
+    # The tool's RSA private key (PEM) used to sign LTI service/Deep-Link JWTs and
+    # whose public half is published at /lti/jwks. Provide EITHER the PEM inline
+    # (MIRA_LTI_PRIVATE_KEY) or a path to a PEM file (MIRA_LTI_PRIVATE_KEY_PATH).
+    # Never commit a real key; generate one with backend/scripts/generate_lti_keypair.py.
+    lti_private_key: str | None = Field(default=None, alias="MIRA_LTI_PRIVATE_KEY")
+    lti_private_key_path: Path | None = Field(
+        default=None, alias="MIRA_LTI_PRIVATE_KEY_PATH"
+    )
+    # Stable key id advertised in the published JWK and each signed JWT header.
+    lti_kid: str = Field(default="mira-lti-1", alias="MIRA_LTI_KID")
+    # Public, Canvas-reachable base URL of this deployment (e.g. https://mira.example.edu).
+    # SECURITY (review V7): every absolute URL the LTI subsystem emits — login/launch/
+    # jwks URLs, the OIDC redirect_uri, the post-launch redirect — MUST be built from
+    # this value, never from the request's Host / X-Forwarded-Host headers, because the
+    # LTI endpoints are unauthenticated and thus Host-header-poisonable.
+    public_base_url: str | None = Field(default=None, alias="MIRA_PUBLIC_BASE_URL")
+    # Optional single-course registration seed (mirrors the admin-account seed): a JSON
+    # object with issuer, client_id, deployment_id, auth_login_url, token_url,
+    # key_set_url, and optional audience / context_id. Inserted once on startup if no
+    # matching row exists. Multi-registration management is out of scope.
+    lti_registration_json: str | None = Field(
+        default=None, alias="MIRA_LTI_REGISTRATION_JSON"
+    )
+
+    @property
+    def lti_enabled(self) -> bool:
+        """LTI is active only when a tool private key is configured (inline or file)."""
+        return bool(self.lti_private_key or self.lti_private_key_path)
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

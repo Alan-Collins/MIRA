@@ -1,5 +1,39 @@
 # Progress
 
+## ✅ Canvas LTI 1.3 — Session 01: security foundations (keypair, registrations, JWKS, state store, verifier) (2026-07-16)
+
+First of four sessions adding Canvas LTI 1.3 **SSO-only** (scope in
+`.scratch/canvas_integration/`). Backend-only; builds the security plumbing in isolation with
+**no** user wiring and **no** usable launch yet (Sessions 02/03 do those). Feature is fully
+**dormant** unless a tool key is configured — existing startup is unaffected.
+
+- **Library decision: `pylti1p3`** (added to `pyproject.toml`; pulls in `pyjwt` + `jwcrypto`).
+  Session 03 will wrap its `MessageLaunch` in thin FastAPI adapters over a DB-backed, cookie-free
+  store. Session 01's standalone verifier is built directly on **PyJWT** (pylti1p3's own JOSE lib)
+  for precise control over the review's security knobs. Rationale in `lti/__init__.py`.
+- **Config & keypair (`config.py`, `lti/keys.py`, `scripts/generate_lti_keypair.py`).** New optional
+  settings: `MIRA_LTI_PRIVATE_KEY`/`_PATH`, `MIRA_LTI_KID`, `MIRA_PUBLIC_BASE_URL`,
+  `MIRA_LTI_REGISTRATION_JSON`; `settings.lti_enabled`. `load_public_jwk` derives the public JWK
+  (kid/use=sig/alg=RS256) via jwcrypto; `None` when unconfigured, raises only on a broken key.
+- **`lti_registrations` table + repo (`storage/schema.sql`, `lti_registration_repository.py`).**
+  One row per Canvas deployment; `get_by_issuer_client` / `get_by_issuer`; idempotent env-seeding
+  (`ensure_seeded` on the unique issuer+client+deployment triple), mirroring the admin seed.
+- **`GET /lti/jwks` (`lti/routes.py`).** Public key set; 404 when dormant. Wired in `server.py`.
+- **Cookie-free state/nonce store (`lti/launch_store.py`).** Mirrors `ws_tickets`: single-use, ≤5-min
+  TTL, prune loop in lifespan. **Review V2:** hard-capped at 5k entries, evict-oldest on overflow —
+  never exceeds the cap under anonymous flood.
+- **Token verifier (`lti/verify.py`).** RS256 pinned (defeats `alg:none`/HS256 key-confusion);
+  `aud`-array requires matching `azp`; validates iss/aud/exp/iat/nonce/deployment_id. Bounded JWKS
+  fetch: TTL cache, one throttled refresh on unknown `kid`, short timeout, size cap, typed error on
+  failure (no hang). **Review V11.**
+- **URL helper (`lti/urls.py`).** All absolute LTI URLs built from `MIRA_PUBLIC_BASE_URL`, never the
+  request Host. **Review V7.**
+- **Tests.** 40 new backend tests (repo/seed idempotency, store single-use/TTL/prune/cap, the full
+  verifier rejection matrix incl. alg-confusion + aud-array/azp + JWKS-fail, JWKS endpoint +
+  forged-Host, URL construction). `.env.example` documents the new vars; no key committed.
+- **📋 Next.** Session 02 (passwordless JIT user provisioning) and Session 03 (`/lti/login` +
+  `/lti/launch` + ticket exchange + SPA landing).
+
 ## ✅ Why-use-MIRA prologue — login-page persuasion demo that chains into the tour (2026-07-15)
 
 New "Why use MIRA?" button on the login page (beside "Take a tour") answering the student objection

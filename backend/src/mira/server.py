@@ -48,7 +48,15 @@ from .manager.issue_routes import router as manager_issue_router
 from .manager.stats_routes import router as manager_stats_router
 from .manager.user_routes import router as manager_user_router
 from .learning.routes import router as learning_router
+from .lti.keys import load_public_jwk
+from .lti.launch_store import LaunchStore
+from .lti.routes import router as lti_router
+from .lti.verify import PlatformKeyCache
 from .mentor.routes import router as mentor_router
+from .storage.lti_registration_repository import (
+    LtiRegistrationRepository,
+    parse_registration_env,
+)
 from .orchestration.chat_service import ChatService
 from .personas.prompt_loader import PromptLoader
 from .personas.registry import build_default_registry
@@ -90,6 +98,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     user_repo = UserRepository(repo._conn)
     await user_repo.initialize(admin_password=settings.admin_password)
+
+    # --- Canvas LTI 1.3 SSO wiring (dormant unless a tool key is configured) ---
+    lti_registration_repo = LtiRegistrationRepository(repo._conn)
+    if settings.lti_registration_json:
+        # Seed the single-course registration from env, mirroring the admin seed.
+        # parse_registration_env raises on a malformed blob so startup fails loudly.
+        await lti_registration_repo.ensure_seeded(
+            parse_registration_env(settings.lti_registration_json)
+        )
+    # Derive the public JWK once; None keeps /lti/jwks dormant (404). load_public_jwk
+    # raises only when a key IS configured but invalid — never on the unconfigured path.
+    lti_public_jwk = load_public_jwk(settings)
+    lti_launch_store = LaunchStore()
+    lti_key_cache = PlatformKeyCache()
 
     exercise_repo = ExerciseRepository(repo._conn)
     exercise_file_repo = ExerciseFileRepository(repo._conn)
@@ -229,6 +251,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.settings = settings
     app.state.repo = repo
     app.state.user_repo = user_repo
+    app.state.lti_registration_repo = lti_registration_repo
+    app.state.lti_public_jwk = lti_public_jwk
+    app.state.lti_kid = settings.lti_kid
+    app.state.lti_launch_store = lti_launch_store
+    app.state.lti_key_cache = lti_key_cache
     app.state.exercise_repo = exercise_repo
     app.state.exercise_drafter = exercise_drafter
     app.state.exercise_file_repo = exercise_file_repo
@@ -298,12 +325,30 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     prune_task = spawn(_prune_ws_tickets_loop(), name="prune-ws-tickets")
     app.state.prune_ws_tickets_task = prune_task
 
+    # Periodically drop expired LTI state/nonce entries. The store is also
+    # hard-capped and evicts on overflow (review V2), so this is a hygiene sweep,
+    # not the primary bound.
+    async def _prune_lti_launch_states_loop() -> None:
+        while True:
+            await asyncio.sleep(60)
+            lti_launch_store.prune_expired()
+
+    lti_prune_task = spawn(
+        _prune_lti_launch_states_loop(), name="prune-lti-launch-states"
+    )
+    app.state.prune_lti_launch_states_task = lti_prune_task
+
     try:
         yield
     finally:
         prune_task.cancel()
         try:
             await prune_task
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
+        lti_prune_task.cancel()
+        try:
+            await lti_prune_task
         except (asyncio.CancelledError, Exception):  # noqa: BLE001
             pass
         sweep_task.cancel()
@@ -340,6 +385,7 @@ def create_app() -> FastAPI:
     app.include_router(manager_issue_router)
     app.include_router(learning_router)
     app.include_router(mentor_router)
+    app.include_router(lti_router)
 
     if FRONTEND_DIST.is_dir():
         app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")

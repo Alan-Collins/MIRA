@@ -745,3 +745,23 @@ CREATE TABLE IF NOT EXISTS module_review_suppressions (
     UNIQUE (module_id, fingerprint),
     FOREIGN KEY (module_id) REFERENCES course_modules(id)
 );
+
+-- Canvas LTI 1.3 platform registrations (Session 01). One row per Canvas
+-- deployment: the OIDC issuer + client_id + deployment_id triple that identifies
+-- a launch, plus the platform's auth/token/JWKS endpoints. audience is the token
+-- endpoint's expected `aud` for later service calls (nullable). context_id is the
+-- mapped Canvas course (nullable; single-course MVP resolves runs[0]). The unique
+-- triple makes env-seeding idempotent across restarts.
+CREATE TABLE IF NOT EXISTS lti_registrations (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    issuer         TEXT NOT NULL,
+    client_id      TEXT NOT NULL,
+    deployment_id  TEXT NOT NULL,
+    auth_login_url TEXT NOT NULL,
+    token_url      TEXT NOT NULL,
+    key_set_url    TEXT NOT NULL,
+    audience       TEXT,
+    context_id     TEXT,
+    created_at     TEXT NOT NULL,
+    UNIQUE (issuer, client_id, deployment_id)
+);

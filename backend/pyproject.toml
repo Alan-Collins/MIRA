@@ -15,6 +15,7 @@ dependencies = [
     "docker>=7.1.0",
     "slowapi>=0.1.9",
     "python-multipart>=0.0.32",
+    "pylti1p3>=2.0.0",
 ]
 
 [build-system]
