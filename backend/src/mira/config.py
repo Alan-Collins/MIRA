@@ -117,6 +117,16 @@ class Settings(BaseSettings):
     lti_registration_json: str | None = Field(
         default=None, alias="MIRA_LTI_REGISTRATION_JSON"
     )
+    # Extra Canvas origins allowed to frame MIRA (comma-separated), added to the
+    # CSP ``frame-ancestors`` list beyond what the registration's issuer/auth host
+    # imply. Needed when the institution's Canvas course pages render on a host that
+    # differs from the LTI issuer (e.g. school.instructure.com vs canvas.instructure.com).
+    # Bare hosts are treated as https. Never a wildcard.
+    lti_frame_ancestors: str = Field(default="", alias="MIRA_LTI_FRAME_ANCESTORS")
+
+    @property
+    def lti_frame_ancestors_list(self) -> list[str]:
+        return [s.strip() for s in self.lti_frame_ancestors.split(",") if s.strip()]
 
     @property
     def lti_enabled(self) -> bool:

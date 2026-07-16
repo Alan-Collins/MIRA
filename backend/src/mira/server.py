@@ -48,6 +48,11 @@ from .manager.issue_routes import router as manager_issue_router
 from .manager.stats_routes import router as manager_stats_router
 from .manager.user_routes import router as manager_user_router
 from .learning.routes import router as learning_router
+from .lti.embedding import (
+    X_FRAME_OPTIONS_VALUE,
+    compute_frame_ancestors,
+    frame_ancestors_header_value,
+)
 from .lti.keys import load_public_jwk
 from .lti.launch_store import LaunchStore
 from .lti.launch_tickets import LaunchTicketStore
@@ -88,6 +93,35 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
 
 
+def _warn_once_if_missing_proxy_headers(request) -> None:
+    """Warn (once) when an ``https://`` public deployment sees plain-``http`` requests.
+
+    A public LTI deployment runs behind a TLS reverse proxy (``MIRA_PUBLIC_BASE_URL``
+    is ``https://…``). If uvicorn is not started with ``--proxy-headers
+    --forwarded-allow-ips=<proxy-ip>`` the app sees the proxy's ``http`` hop and the
+    proxy's IP — collapsing every per-IP rate limit into one global bucket (review G4).
+    We can't see the missing flags directly, but a request whose scheme is ``http`` with
+    no forwarding header while the public base URL is ``https`` is the tell. Logged once
+    so it surfaces in ops logs without spamming.
+    """
+    state = request.app.state
+    if getattr(state, "_proxy_header_warning_emitted", False):
+        return
+    settings = getattr(state, "settings", None)
+    base = getattr(settings, "public_base_url", None) if settings else None
+    if not base or not base.startswith("https://"):
+        return
+    forwarded = "x-forwarded-proto" in request.headers or "forwarded" in request.headers
+    if request.url.scheme == "http" and not forwarded:
+        state._proxy_header_warning_emitted = True
+        logger.warning(
+            "MIRA_PUBLIC_BASE_URL is https but requests arrive as http with no "
+            "forwarding headers — run uvicorn with --proxy-headers "
+            "--forwarded-allow-ips=<proxy-ip> so client IPs (and per-IP rate limits) "
+            "are real. See docs/canvas-lti-setup.md."
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
@@ -111,6 +145,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Derive the public JWK once; None keeps /lti/jwks dormant (404). load_public_jwk
     # raises only when a key IS configured but invalid — never on the unconfigured path.
     lti_public_jwk = load_public_jwk(settings)
+    # Canvas origins permitted to iframe MIRA (clickjacking posture, Session 04).
+    # Derived once at startup from the seeded registration(s) + config: registrations
+    # are static after the env seed (context_id pinning doesn't change the host), so a
+    # per-request DB read would be wasted work.
+    lti_frame_ancestors = compute_frame_ancestors(
+        await lti_registration_repo.list_all(),
+        settings.lti_frame_ancestors_list,
+    )
     lti_launch_store = LaunchStore()
     lti_launch_ticket_store = LaunchTicketStore()
     lti_key_cache = PlatformKeyCache()
@@ -255,6 +297,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.user_repo = user_repo
     app.state.lti_registration_repo = lti_registration_repo
     app.state.lti_public_jwk = lti_public_jwk
+    app.state.lti_frame_ancestors = lti_frame_ancestors
     app.state.lti_kid = settings.lti_kid
     app.state.lti_launch_store = lti_launch_store
     app.state.lti_launch_ticket_store = lti_launch_ticket_store
@@ -371,6 +414,22 @@ def create_app() -> FastAPI:
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
     app.add_middleware(SlowAPIMiddleware)
+
+    @app.middleware("http")
+    async def _frame_embedding_headers(request, call_next):
+        """Stamp the clickjacking posture (Session 04) onto every HTTP response.
+
+        ``frame-ancestors 'self'`` by default (deny-by-default), plus the configured
+        Canvas origin(s) when LTI is set up — never a wildcard. ``X-Frame-Options:
+        SAMEORIGIN`` rides along for legacy chains; modern browsers let the CSP win.
+        """
+        response = await call_next(request)
+        origins = getattr(request.app.state, "lti_frame_ancestors", ())
+        response.headers["Content-Security-Policy"] = frame_ancestors_header_value(origins)
+        response.headers["X-Frame-Options"] = X_FRAME_OPTIONS_VALUE
+        _warn_once_if_missing_proxy_headers(request)
+        return response
+
     app.include_router(auth_router)
     app.include_router(user_router)
     app.include_router(exercise_router)

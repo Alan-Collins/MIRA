@@ -1,5 +1,46 @@
 # Progress
 
+## ✅ Canvas LTI 1.3 — Session 04: iframe embedding headers, cookie posture & deployment doc (2026-07-16)
+
+Final MVP session (spec: `.scratch/canvas_integration/prompts/04_embedding_deploy.md`). Makes MIRA
+**embeddable inside the Canvas iframe** and documents the deployment. Backend-only; the `/ws` Origin
+check and the launch flow are untouched.
+
+- **`lti/embedding.py` (new) — frame-embedding helpers.** `origin_of` reduces a URL/bare host to a
+  `scheme://host[:port]` origin (drops path/query, assumes https for bare hosts, rejects non-http(s));
+  `compute_frame_ancestors` builds the ordered, de-duplicated Canvas origin list from each
+  registration's `issuer` + `auth_login_url` host plus optional config extras;
+  `frame_ancestors_header_value` prepends `'self'`. `X_FRAME_OPTIONS_VALUE = "SAMEORIGIN"` (never DENY).
+- **`server.py` — introduces the clickjacking posture MIRA never had.** A `@app.middleware("http")`
+  stamps **every** response with `Content-Security-Policy: frame-ancestors 'self' [https://<canvas-host>…]`
+  and `X-Frame-Options: SAMEORIGIN`. Unconfigured ⇒ `frame-ancestors 'self'` (deny-by-default, strictly
+  safer than today's *no header*); configured ⇒ `'self'` + the registration's Canvas origin — never a
+  wildcard. The ancestor list is computed **once at startup** (`list_all()` in lifespan → `app.state.
+  lti_frame_ancestors`) since registrations are static after the env seed. Modern browsers let the CSP
+  directive win over XFO, so the Canvas iframe works while legacy proxies still honor XFO.
+  `_warn_once_if_missing_proxy_headers` logs one warning when an `https://` `MIRA_PUBLIC_BASE_URL` sees
+  plain-`http` requests without forwarding headers (the `--proxy-headers` tell, review G4).
+- **`config.py` — `MIRA_LTI_FRAME_ANCESTORS`** (optional, comma-separated) → `lti_frame_ancestors_list`:
+  extra framing hosts for institutions whose course pages render on a host ≠ the LTI issuer
+  (e.g. `school.instructure.com` vs `canvas.instructure.com`). Bare hosts treated as https; no wildcard.
+- **Cookie posture verified (not changed).** New tests confirm the launch round trip's **only**
+  `Set-Cookie` is the Session-03 best-effort `lti_state` state-binding cookie (`SameSite=None; Secure;
+  HttpOnly`), that `/lti/launch` and `/lti/exchange` set no cookie, and that the cookie-free path stays
+  primary (already covered by Session 03's absent-cookie test).
+- **`.env.example`** — documents the reverse-proxy `--proxy-headers --forwarded-allow-ips=<proxy-ip>`
+  requirement (per-IP rate limits collapse into one global bucket otherwise), that `MIRA_PUBLIC_BASE_URL`
+  must be https and its host must be in `MIRA_ALLOWED_ORIGINS` (MIRA's own origin, **not** Canvas's), the
+  new `MIRA_LTI_FRAME_ANCESTORS`, and the proxy-injected-XFO override note. **`docs/canvas-lti-setup.md`
+  (new)** — operator runbook: keypair gen, the exact URLs for Canvas, Developer-Key-field → env/registration
+  mapping, seeding the registration, single-course scoping (+ `context_id` pinning), privacy level,
+  proxy-headers as a hard step with a verify line, and the framing headers.
+- **Tests:** `test_lti_embedding.py` (helper units), `test_security_headers.py` (deny-by-default on the
+  unconfigured app), and additions to `test_lti_launch_flow.py` (configured SPA/LTI headers carry
+  `frame-ancestors 'self' https://canvas.instructure.com` + `SAMEORIGIN`, never DENY/wildcard; cookie
+  posture). Full backend suite green (1886 passed, 27 skipped). No `CORSMiddleware` added; `/ws` Origin
+  check unchanged. *Follow-up:* baseline `default-src` CSP (XSS backstop for localStorage JWTs) deferred —
+  enumerating the built bundle's needs wasn't cheap enough this session.
+
 ## ✅ Canvas LTI 1.3 — Session 03: launch flow (`/lti/login` + `/lti/launch` + ticket exchange) + SPA landing (2026-07-16)
 
 Third session (spec: `.scratch/canvas_integration/prompts/03_launch_flow.md`). Wires the full

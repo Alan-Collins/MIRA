@@ -390,6 +390,63 @@ def test_matching_state_cookie_accepted(lti_app: TestClient, platform: _Platform
 
 
 # ---------------------------------------------------------------------------
+# Frame-embedding headers (Session 04): Canvas must be allowed to iframe MIRA
+# ---------------------------------------------------------------------------
+
+_EXPECTED_CSP = "frame-ancestors 'self' https://canvas.instructure.com"
+
+
+def test_spa_response_allows_canvas_frame_ancestor(lti_app: TestClient):
+    resp = lti_app.get("/")
+    assert resp.status_code == 200
+    assert resp.headers.get("content-security-policy") == _EXPECTED_CSP
+    assert "*" not in resp.headers.get("content-security-policy", "")
+    assert resp.headers.get("x-frame-options") == "SAMEORIGIN"
+    assert resp.headers.get("x-frame-options") != "DENY"
+
+
+def test_lti_response_allows_canvas_frame_ancestor(lti_app: TestClient):
+    resp = lti_app.get("/lti/jwks")
+    assert resp.status_code == 200
+    assert resp.headers.get("content-security-policy") == _EXPECTED_CSP
+    assert resp.headers.get("x-frame-options") == "SAMEORIGIN"
+
+
+def test_launch_redirect_still_carries_frame_headers(lti_app: TestClient, platform: _Platform):
+    state, nonce = _login(lti_app)
+    resp = _launch(lti_app, platform.id_token(nonce=nonce), state)
+    assert resp.status_code == 302
+    assert resp.headers.get("content-security-policy") == _EXPECTED_CSP
+    assert resp.headers.get("x-frame-options") == "SAMEORIGIN"
+
+
+# ---------------------------------------------------------------------------
+# Cookie posture (Session 04): the only Set-Cookie in the flow is lti_state
+# ---------------------------------------------------------------------------
+
+def test_launch_and_exchange_set_no_cookies(lti_app: TestClient, platform: _Platform):
+    state, nonce = _login(lti_app)
+    launch = _launch(lti_app, platform.id_token(nonce=nonce), state)
+    assert "set-cookie" not in {k.lower() for k in launch.headers}
+    ticket = _ticket_from_launch(launch)
+    ex = lti_app.post("/lti/exchange", json={"ticket": ticket})
+    assert ex.status_code == 200
+    assert "set-cookie" not in {k.lower() for k in ex.headers}
+
+
+def test_only_login_sets_the_state_binding_cookie(lti_app: TestClient):
+    resp = lti_app.post(
+        "/lti/login",
+        data={"iss": ISSUER, "client_id": CLIENT_ID},
+        follow_redirects=False,
+    )
+    # Exactly one Set-Cookie, and it is the documented best-effort state cookie.
+    set_cookies = [v for k, v in resp.headers.multi_items() if k.lower() == "set-cookie"]
+    assert len(set_cookies) == 1
+    assert set_cookies[0].lower().startswith("lti_state=")
+
+
+# ---------------------------------------------------------------------------
 # /lti/exchange
 # ---------------------------------------------------------------------------
 
