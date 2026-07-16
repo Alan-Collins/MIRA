@@ -130,6 +130,60 @@ describe('logout', () => {
   });
 });
 
+describe('LTI auth-source + expired-session marker', () => {
+  it('clearToken also wipes the auth-source marker', async () => {
+    const { setAuthSource, getAuthSource, clearToken } = await import('./auth');
+    setAuthSource('lti');
+    expect(getAuthSource()).toBe('lti');
+    clearToken();
+    expect(getAuthSource()).toBeNull();
+  });
+
+  it('markLtiExpiredIfNeeded records expiry only for an LTI session', async () => {
+    const { setAuthSource, markLtiExpiredIfNeeded, ltiSessionExpired } = await import('./auth');
+    // No auth source: nothing recorded.
+    markLtiExpiredIfNeeded();
+    expect(ltiSessionExpired()).toBe(false);
+    // LTI source: recorded.
+    setAuthSource('lti');
+    markLtiExpiredIfNeeded();
+    expect(ltiSessionExpired()).toBe(true);
+  });
+
+  it('the expired flag survives clearToken (so login can explain it)', async () => {
+    const { setAuthSource, markLtiExpiredIfNeeded, clearToken, ltiSessionExpired } =
+      await import('./auth');
+    setAuthSource('lti');
+    markLtiExpiredIfNeeded();
+    clearToken();
+    expect(ltiSessionExpired()).toBe(true);
+  });
+
+  it('a 401 from authedFetch records the LTI expiry before clearing', async () => {
+    const { setToken, setAuthSource, authedFetch, ltiSessionExpired } = await import('./auth');
+    setToken('stale');
+    setAuthSource('lti');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401 }));
+
+    await authedFetch('/exercises/counts');
+
+    expect(ltiSessionExpired()).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it('logout by an LTI user records the expiry', async () => {
+    const { setToken, setAuthSource, logout, ltiSessionExpired } = await import('./auth');
+    setToken('tok');
+    setAuthSource('lti');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
+
+    await logout();
+
+    expect(ltiSessionExpired()).toBe(true);
+    vi.unstubAllGlobals();
+  });
+});
+
 describe('validateToken', () => {
   it('returns false without calling fetch when no token is stored', async () => {
     const { validateToken } = await import('./auth');

@@ -150,6 +150,20 @@ class LtiRegistrationRepository:
             row = await cur.fetchone()
         return _row_to_registration(row) if row is not None else None
 
+    async def set_context_id(self, reg_id: int, context_id: str) -> None:
+        """Pin the Canvas course (``context_id``) onto a registration (review V1).
+
+        Called on the first successful launch. Fences JIT provisioning to the one
+        registered course: subsequent launches whose ``context_id`` differs are
+        rejected by the launch flow even if the Developer Key is enabled
+        account-wide. Idempotent — writing the same value again is a no-op.
+        """
+        await self._conn.execute(
+            "UPDATE lti_registrations SET context_id = ? WHERE id = ?",
+            (context_id, reg_id),
+        )
+        await self._conn.commit()
+
     async def get_by_issuer(self, issuer: str) -> list[LtiRegistration]:
         """All registrations for an issuer (Canvas cloud shares one issuer)."""
         async with self._conn.execute(

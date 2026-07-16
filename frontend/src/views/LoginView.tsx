@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import { setToken, setUserRole, setUsername } from '../lib/auth';
+import {
+  setToken,
+  setUserRole,
+  setUsername,
+  ltiSessionExpired,
+  clearLtiSessionExpired,
+} from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { startTour, startWhyMira } from '../tour/tourState';
 
@@ -8,6 +14,10 @@ export function LoginView() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // A prior LTI (passwordless) session expired or was logged out. The password form
+  // is a dead end for those users, so surface a "re-open from Canvas" notice. Read
+  // once at mount; it's cleared when any login succeeds.
+  const [ltiExpired] = useState(ltiSessionExpired);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -36,6 +46,7 @@ export function LoginView() {
       setToken(data.token);
       setUserRole(data.role);
       setUsername(username);
+      clearLtiSessionExpired();
       navigate(data.role === 'manager' ? 'manager-home' : 'user-home');
     } catch {
       setError('Network error');
@@ -51,6 +62,11 @@ export function LoginView() {
           <div className="login-logo">MIRA</div>
           <div className="login-tagline">Mentored Interactive Roleplay Assistant</div>
         </div>
+        {ltiExpired && (
+          <p className="login-lti-expired" role="status">
+            Your session expired — re-open MIRA from your Canvas course to continue.
+          </p>
+        )}
         <form className="login-body" onSubmit={handleSubmit}>
           <div className="login-field">
             <label htmlFor="username">Username</label>

@@ -3,6 +3,7 @@ import { getToken, getUserRole, validateToken } from './lib/auth';
 import type { AppRoute } from './lib/navigate';
 import { routeToHash, parseHash, deepLinkFallback, type ParsedRoute } from './lib/routeUrl';
 import { LoginView } from './views/LoginView';
+import { LtiLaunchView } from './views/LtiLaunchView';
 import { UserHomeView } from './views/UserHomeView';
 import { ManagerHomeView } from './views/ManagerHomeView';
 import { OfficeHoursView } from './views/OfficeHoursView';
@@ -72,6 +73,7 @@ const MANAGER_ONLY: ReadonlySet<AppRoute> = new Set<AppRoute>([
 // their TopBar Home/Leave-Session affordances as the way back.
 const FULL_SCREEN: ReadonlySet<AppRoute> = new Set<AppRoute>([
   'login',
+  'lti-launch',
   'ta-office-hours',
   'pair-coding',
   'broken-code',
@@ -103,6 +105,7 @@ function resolveTarget(parsed: ParsedRoute | null, role: 'user' | 'manager' | nu
 function renderRoute(route: AppRoute, routeState: unknown): ReactElement {
   switch (route) {
     case 'login': return <LoginView />;
+    case 'lti-launch': return <LtiLaunchView />;
     case 'user-home': return <UserHomeView />;
     case 'manager-home': return <ManagerHomeView />;
     case 'practice':
@@ -197,6 +200,12 @@ interface Startup extends ParsedRoute {
 function getStartup(): Startup {
   const parsed = parseHash(window.location.hash);
   const intendedHash = parsed ? window.location.hash : null;
+  // A Canvas LTI launch lands here with a one-time ticket but no token yet, so it
+  // must not be gated by the normal auth check (which would bounce it to login
+  // before LtiLaunchView can exchange the ticket). Render the landing route as-is.
+  if (parsed?.route === 'lti-launch') {
+    return { route: 'lti-launch', state: undefined, pendingHash: null };
+  }
   // A mid-tour reload (with or without a token) must resume the tour rather than
   // bounce to login, so the tour flag wins over the normal auth-gated startup.
   // Resume at the stored step's anchor route (playback steps restart their
@@ -230,7 +239,12 @@ export default function App() {
   // Skip the token-validation gate while the tour is active: a tour resume must
   // not depend on (or wait for) a backend `/auth/me` check, and it must work
   // with no token at all (design §7).
-  const [validating, setValidating] = useState(() => getToken() !== null && !isTourActive());
+  // Skip the token-validation gate on the LTI landing route: a stale token in
+  // localStorage must not trigger an /auth/me check that races (and could bounce to
+  // login) while LtiLaunchView is exchanging its ticket for the fresh session.
+  const [validating, setValidating] = useState(
+    () => getToken() !== null && !isTourActive() && startup.route !== 'lti-launch',
+  );
   // Whether the tour overlay is mounted. Kept in state (not read straight from
   // isTourActive() at render) so that starting the tour re-renders App even when
   // the first step is anchored to the route we're already on (login) — a plain

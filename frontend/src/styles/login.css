@@ -103,6 +103,16 @@
   padding: 8px 12px;
 }
 
+.login-lti-expired {
+  margin: 0 24px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface2);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
 .login-submit {
   width: 100%;
   padding: 9px 16px;

@@ -1,5 +1,50 @@
 # Progress
 
+## ✅ Canvas LTI 1.3 — Session 03: launch flow (`/lti/login` + `/lti/launch` + ticket exchange) + SPA landing (2026-07-16)
+
+Third session (spec: `.scratch/canvas_integration/prompts/03_launch_flow.md`). Wires the full
+LTI 1.3 SSO launch **end-to-end**, tying Session 01 (verify/registration/state store/keypair) and
+Session 02 (JIT provisioning) into a working browser round trip. Feature stays **dormant** unless
+`MIRA_PUBLIC_BASE_URL` is set (launch endpoints 404 otherwise, like `/lti/jwks` without a key).
+
+- **`lti/routes.py` — three new endpoints (rate-limited `20/minute` per IP; the only unauthenticated
+  POST surfaces besides `/auth/login`):**
+  - `GET|POST /lti/login` — resolves the registration by `(iss[, client_id])`, **rejects an unknown
+    issuer with 400 *before* minting any state** (review V2), then mints cookie-free `state`/`nonce`
+    (Session 01 `LaunchStore`) and 302s to the platform auth URL with the OIDC params (`scope=openid`,
+    `response_type=id_token`, `response_mode=form_post`, `prompt=none`, `redirect_uri` from config).
+    Also sets a best-effort `SameSite=None; Secure; HttpOnly` cookie carrying `sha256(state)` (V3).
+  - `POST /lti/launch` — verifies the `id_token` (Session 01 verifier), consumes+matches `state`/`nonce`
+    (unknown/replay/expiry → 401), checks message type is `LtiResourceLinkRequest` (else 400),
+    **pins the Canvas `context_id` on first launch and 403s a different course thereafter** (V1),
+    **ignores `target_link_uri`** (always lands on the fixed SPA route — no open redirect, V6),
+    JIT-provisions the user (**always role `user`** — role claims ignored), mints the app JWT, and
+    302s to `…/#/lti-launch?ticket=…` (JWT never in the URL). State cookie, *if present*, must match
+    the posted state (else 401); absent → cookie-free path still succeeds.
+  - `POST /lti/exchange` — SPA redeems the one-time launch ticket (JSON body) for `{token, role,
+    username}`. Consumed on **every** lookup incl. failures, so a retry 401s.
+- **`lti/launch_tickets.py` — `LaunchTicketStore`** mirroring `ws_tickets.py`: single-use, TTL ≤60 s,
+  consume-pops-first. `set_context_id` added to `LtiRegistrationRepository`. Both stores wired onto
+  `app.state` + swept by the existing LTI prune loop.
+- **Frontend `LtiLaunchView` (`views/`, new route `lti-launch`).** Full-screen (no sidebar). On mount
+  reads `?ticket=` from the hash, **strips it via `history.replaceState` immediately**, POSTs
+  `/lti/exchange`, stores token/role/username **+ `mira:auth-source='lti'`**, then `navigate`s by role.
+  `getStartup`/the token-validation gate now **skip** this route so a stale token can't bounce it to
+  login before the exchange resolves. `parseHash` drops a hash query string so `#/lti-launch?ticket=`
+  resolves. `/lti` added to the vite dev proxy.
+- **Expired-session UX for passwordless LTI users (review G1/G5).** `lib/auth.ts` records
+  `mira:lti-session-expired` (read *before* `clearToken` wipes `auth-source`) on any 401 (`authedFetch`
+  / `validateToken`) and on explicit `logout`; `LoginView` shows a "re-open MIRA from your Canvas
+  course" notice, cleared on the next successful login (either front door). No auto-redirect loop — a
+  tool can't self-initiate an LTI login, so re-clicking the Canvas link is the recovery path.
+- **Not weakened:** `require_auth`, the `/ws` Origin allowlist (the iframe's document origin is still
+  MIRA's own host, so `/ws` keeps working — no code change), and password login are untouched.
+- **Tests.** Backend `test_lti_launch_flow.py` (19: happy path, instructor-role→plain-`user`,
+  reuse-same-`sub`, bad-sig/replay/unknown-state/wrong-msg-type/foreign-target-uri/context-403/
+  cookie-mismatch/cookie-absent negatives, single-use exchange) + `test_lti_launch_tickets.py` (5).
+  Frontend `LtiLaunchView.test.tsx` (6) + `LoginView`/`auth`/`routeUrl` additions. **Full backend
+  (1869 passed, 27 skipped) + frontend (1297) suites green.**
+
 ## ✅ Canvas LTI 1.3 — Session 02: passwordless JIT user provisioning (always role `user`) (2026-07-16)
 
 Second session (spec: `.scratch/canvas_integration/prompts/02_user_provisioning.md`). Prepares the

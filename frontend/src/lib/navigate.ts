@@ -1,5 +1,6 @@
 export type AppRoute =
   | 'login'
+  | 'lti-launch'
   | 'user-home'
   | 'manager-home'
   | 'practice'

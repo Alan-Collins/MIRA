@@ -176,6 +176,44 @@ describe('LoginView — failed login', () => {
   });
 });
 
+describe('LoginView — expired LTI session notice', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    localStorage.clear();
+  });
+
+  it('shows the re-open-from-Canvas notice when the lti-expired flag is set', async () => {
+    localStorage.setItem('mira:lti-session-expired', '1');
+    await renderLoginView();
+    expect(
+      screen.getByText(/re-open mira from your canvas course/i),
+    ).toBeInTheDocument();
+  });
+
+  it('does not show the notice for a normal (password) login screen', async () => {
+    await renderLoginView();
+    expect(
+      screen.queryByText(/re-open mira from your canvas course/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it('clears the lti-expired flag after a successful password login', async () => {
+    localStorage.setItem('mira:lti-session-expired', '1');
+    mockFetch.mockReturnValueOnce(
+      makeLoginResponse(true, { token: 'jwt-tok', role: 'user' }),
+    );
+    const user = userEvent.setup();
+    await renderLoginView();
+    await user.type(screen.getByLabelText(/username/i), 'alice');
+    await user.type(screen.getByLabelText(/password/i), 'secret');
+    await user.click(screen.getByRole('button', { name: /log in/i }));
+    await waitFor(() =>
+      expect(localStorage.getItem('mira:lti-session-expired')).toBeNull(),
+    );
+  });
+});
+
 describe('LoginView — rate limited (429)', () => {
   beforeEach(() => {
     mockFetch.mockReset();

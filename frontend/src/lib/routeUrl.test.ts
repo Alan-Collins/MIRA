@@ -50,6 +50,12 @@ describe('parseHash', () => {
     expect(parseHash('#/tour-mentor')).toEqual({ route: 'tour-mentor' });
   });
 
+  it('parses the LTI landing route, ignoring the one-time ticket query', () => {
+    expect(parseHash('#/lti-launch')).toEqual({ route: 'lti-launch' });
+    // The `?ticket=` query must not prevent the segment from resolving.
+    expect(parseHash('#/lti-launch?ticket=abc123')).toEqual({ route: 'lti-launch' });
+  });
+
   it('parses the help section', () => {
     expect(parseHash('#/help/pair-coding')).toEqual({ route: 'help', state: { section: 'pair-coding' } });
     expect(parseHash('#/help')).toEqual({ route: 'help' });

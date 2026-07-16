@@ -13,6 +13,7 @@ import type { AppRoute } from './navigate';
 /** One URL segment per route. Must be unique so the reverse map is unambiguous. */
 const SEGMENT_BY_ROUTE: Record<AppRoute, string> = {
   login: 'login',
+  'lti-launch': 'lti-launch',
   'user-home': 'home',
   'manager-home': 'manager',
   practice: 'practice',
@@ -97,7 +98,10 @@ export function routeToHash(route: AppRoute, state?: unknown): string {
 export function parseHash(hash: string): ParsedRoute | null {
   const trimmed = hash.replace(/^#/, '').replace(/^\/+/, '');
   if (!trimmed) return null;
-  const [seg, rawParam] = trimmed.split('/');
+  // Drop any hash query string (e.g. the one-time `?ticket=` on `#/lti-launch`) so
+  // the segment still resolves; route-specific state is not carried in the hash query.
+  const [pathAndParam] = trimmed.split('?');
+  const [seg, rawParam] = pathAndParam.split('/');
   const route = ROUTE_BY_SEGMENT[seg];
   if (!route) return null;
   const param = rawParam ? decodeURIComponent(rawParam) : undefined;

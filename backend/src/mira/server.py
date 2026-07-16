@@ -50,6 +50,7 @@ from .manager.user_routes import router as manager_user_router
 from .learning.routes import router as learning_router
 from .lti.keys import load_public_jwk
 from .lti.launch_store import LaunchStore
+from .lti.launch_tickets import LaunchTicketStore
 from .lti.routes import router as lti_router
 from .lti.verify import PlatformKeyCache
 from .mentor.routes import router as mentor_router
@@ -111,6 +112,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # raises only when a key IS configured but invalid — never on the unconfigured path.
     lti_public_jwk = load_public_jwk(settings)
     lti_launch_store = LaunchStore()
+    lti_launch_ticket_store = LaunchTicketStore()
     lti_key_cache = PlatformKeyCache()
 
     exercise_repo = ExerciseRepository(repo._conn)
@@ -255,6 +257,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.lti_public_jwk = lti_public_jwk
     app.state.lti_kid = settings.lti_kid
     app.state.lti_launch_store = lti_launch_store
+    app.state.lti_launch_ticket_store = lti_launch_ticket_store
     app.state.lti_key_cache = lti_key_cache
     app.state.exercise_repo = exercise_repo
     app.state.exercise_drafter = exercise_drafter
@@ -332,6 +335,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         while True:
             await asyncio.sleep(60)
             lti_launch_store.prune_expired()
+            lti_launch_ticket_store.prune_expired()
 
     lti_prune_task = spawn(
         _prune_lti_launch_states_loop(), name="prune-lti-launch-states"

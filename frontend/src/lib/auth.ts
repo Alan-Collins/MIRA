@@ -5,6 +5,12 @@ import { resolveTourFetch } from '../tour/demoData';
 const TOKEN_KEY = 'mira:token';
 const ROLE_KEY = 'mira:role';
 const USERNAME_KEY = 'mira:username';
+const AUTH_SOURCE_KEY = 'mira:auth-source';
+// Survives clearToken() so the login view can explain an expired/ended LTI session
+// even after auth state is wiped. Cleared on the next successful login (either front door).
+const LTI_EXPIRED_KEY = 'mira:lti-session-expired';
+
+export type AuthSource = 'lti';
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -30,10 +36,42 @@ export function setUsername(username: string): void {
   localStorage.setItem(USERNAME_KEY, username);
 }
 
+/**
+ * How the current session was established. `'lti'` means the user arrived via a
+ * Canvas LTI launch and has no password — so a 401/logout must send them back to
+ * their Canvas course, not to the (dead-end) password form. Read it *before*
+ * `clearToken` runs, since clearing wipes it.
+ */
+export function getAuthSource(): AuthSource | null {
+  return localStorage.getItem(AUTH_SOURCE_KEY) as AuthSource | null;
+}
+
+export function setAuthSource(source: AuthSource): void {
+  localStorage.setItem(AUTH_SOURCE_KEY, source);
+}
+
 export function clearToken(): void {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(ROLE_KEY);
   localStorage.removeItem(USERNAME_KEY);
+  localStorage.removeItem(AUTH_SOURCE_KEY);
+}
+
+/**
+ * If the session being torn down was an LTI launch, record that so the login view
+ * can tell the (passwordless) user to re-open MIRA from Canvas. Must be called
+ * *before* `clearToken`, which wipes the auth-source marker.
+ */
+export function markLtiExpiredIfNeeded(): void {
+  if (getAuthSource() === 'lti') localStorage.setItem(LTI_EXPIRED_KEY, '1');
+}
+
+export function ltiSessionExpired(): boolean {
+  return localStorage.getItem(LTI_EXPIRED_KEY) === '1';
+}
+
+export function clearLtiSessionExpired(): void {
+  localStorage.removeItem(LTI_EXPIRED_KEY);
 }
 
 export async function logout(): Promise<void> {
@@ -48,6 +86,9 @@ export async function logout(): Promise<void> {
       // Ignore network errors — clear local state regardless
     }
   }
+  // An explicit logout by an LTI user is still a dead end for the password form, so
+  // flag it before wiping auth state (mirrors the 401 path).
+  markLtiExpiredIfNeeded();
   clearToken();
 }
 
@@ -66,6 +107,7 @@ export async function validateToken(): Promise<boolean> {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (resp.status === 401) {
+      markLtiExpiredIfNeeded();
       clearToken();
       return false;
     }
@@ -94,6 +136,7 @@ export async function authedFetch(
   if (token) headers.set('Authorization', `Bearer ${token}`);
   const resp = await fetch(input, { ...init, headers });
   if (resp.status === 401) {
+    markLtiExpiredIfNeeded();
     clearToken();
     navigate('login');
   }
