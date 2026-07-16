@@ -1,13 +1,32 @@
 CREATE TABLE IF NOT EXISTS users (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     username        TEXT UNIQUE NOT NULL,
-    hashed_password TEXT NOT NULL,
+    -- Nullable: externally-authenticated (Canvas LTI) users have no password and
+    -- cannot use password login. A NULL/empty hash means "password login disabled"
+    -- (authenticate returns None via the constant-time dummy path).
+    hashed_password TEXT,
     role            TEXT NOT NULL CHECK (role IN ('user', 'manager')),
     preferred_name  TEXT,
     mentor_personality TEXT,
     token_version   INTEGER NOT NULL DEFAULT 0,
     created_at      TEXT NOT NULL
 );
+
+-- External identity bindings (Canvas LTI 1.3). One row per (issuer, subject) pair,
+-- mapping a Platform's stable per-issuer LTI `sub` to a MIRA users.id. Kept separate
+-- from users so a single MIRA account could later hold both a password and an LTI
+-- identity, and so the users table stays lean. Removed in delete_user's cascade.
+CREATE TABLE IF NOT EXISTS user_identities (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    issuer     TEXT NOT NULL,
+    subject    TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (issuer, subject)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_identities_user
+    ON user_identities(user_id);
 
 CREATE TABLE IF NOT EXISTS sessions (
     conv_id             TEXT PRIMARY KEY,

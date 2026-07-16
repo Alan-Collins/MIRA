@@ -2,8 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 
 from fastapi.testclient import TestClient
+
+from mira.auth.tokens import create_access_token
+
+
+def _run(coro):
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_closed():
+            raise RuntimeError("closed")
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+    return loop.run_until_complete(coro)
 
 
 def manager_headers(client: TestClient) -> dict:
@@ -103,3 +117,20 @@ def test_change_password_requires_auth(client: TestClient):
         json={"current_password": "StrongAdminPass1", "new_password": "newpassword123"},
     )
     assert resp.status_code == 401
+
+
+def test_change_password_passwordless_user_returns_400(client: TestClient):
+    """A passwordless (LTI) user cannot use password login; change-password must
+    return a clean 400, not crash with a 500 when the stored hash is NULL."""
+    user_repo = client.app.state.user_repo
+    user = _run(
+        user_repo.create_external_user("lti:abc:123", "user", preferred_name="Ada")
+    )
+    token = create_access_token(user)
+    resp = client.post(
+        "/auth/change-password",
+        json={"current_password": "whatever12345", "new_password": "newpassword123"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 400
+    assert "password login is not enabled" in resp.json()["detail"].lower()

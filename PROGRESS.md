@@ -1,5 +1,36 @@
 # Progress
 
+## ✅ Canvas LTI 1.3 — Session 02: passwordless JIT user provisioning (always role `user`) (2026-07-16)
+
+Second session (spec: `.scratch/canvas_integration/prompts/02_user_provisioning.md`). Prepares the
+**user model** to accept externally-authenticated Canvas users; no launch wiring yet (Session 03).
+Everything user-scoped still keys off the integer `users.id`.
+
+- **`user_identities` table (`schema.sql`).** `(id, user_id FK, issuer, subject, created_at)` with
+  `UNIQUE(issuer, subject)` + `idx_user_identities_user`. Separate table (not columns on `users`) so
+  a single MIRA account can later hold both a password and an LTI identity. Added to `delete_user`'s
+  cascade (the introspection test in `test_user_deletion_cascade.py` already enforces this).
+- **Passwordless users (`schema.sql`, `repository.py`).** `users.hashed_password` is now nullable.
+  New `create_external_user(username, role, preferred_name)` inserts a NULL-hash row (keeps the
+  ≥12-char rule intact for `create_user`). `authenticate` treats a NULL/empty hash as "cannot
+  password-login" — returns `None` via the constant-time `_DUMMY_HASH` path, never crashes.
+- **JIT helper `get_or_create_lti_user(issuer, subject, *, preferred_name)`.** Looks up
+  `user_identities`; existing binding returns that user (refreshes `preferred_name`, **never touches
+  `role`** — manual manager elevation survives every launch); new binding creates a passwordless
+  role-`user` row + identity atomically. No Canvas-role→MIRA-role mapping (decision V4). Synthetic
+  collision-free username `lti:{sha256(issuer)[:12]}:{subject}`; human name lives in `preferred_name`.
+- **Claim sanitization (review V10).** `sanitize_preferred_name`: strips control/format chars
+  (newlines, tabs, NULs), collapses whitespace, caps at 60 chars, empty → `None`. Applied at the JIT
+  boundary before the value reaches storage or mentor prompts.
+- **Passwordless guard on `POST /auth/change-password` (review G2).** NULL hash → clean **400**
+  ("Password login is not enabled for this account"), not a 500 from `verify_password` on `None`.
+- **Tests.** New `test_external_user_provisioning.py` (13) + passwordless change-password 400 case.
+  Full backend suite green.
+- **📋 Session 03 note (cosmetic G6).** Manager user-list / patch API already carry `preferred_name`,
+  so the synthetic `lti:…` usernames can be hidden in favor of the display name. A frontend tweak to
+  actually *prefer* `preferred_name` in the user-management / stats / export views is deferred to
+  Session 03 — no backend change needed here.
+
 ## ✅ Canvas LTI 1.3 — Session 01: security foundations (keypair, registrations, JWKS, state store, verifier) (2026-07-16)
 
 First of four sessions adding Canvas LTI 1.3 **SSO-only** (scope in

@@ -135,6 +135,11 @@ async def change_password(
     if result is None:
         raise HTTPException(status_code=401, detail="User not found")
     _, hashed = result
+    if not hashed:
+        raise HTTPException(
+            status_code=400,
+            detail="Password login is not enabled for this account",
+        )
     if not verify_password(body.current_password, hashed):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
     new_hashed = hash_password(body.new_password)

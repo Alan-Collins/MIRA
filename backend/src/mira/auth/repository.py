@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -12,9 +15,45 @@ from .password import hash_password, verify_password
 
 _DUMMY_HASH: str = hash_password("dummy-timing-constant-value-not-a-real-password")
 
+# Hard cap on externally-supplied display names. Canvas display names are
+# student-controlled at many institutions and preferred_name is interpolated into
+# mentor system prompts (see orchestration/tools/mentor.py), so the defense is a
+# hard format limit, not content filtering.
+_MAX_PREFERRED_NAME = 60
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def sanitize_preferred_name(name: str | None) -> str | None:
+    """Clamp an untrusted display name to a safe, single-line form.
+
+    Strips control characters (newlines, tabs, NULs, format chars), collapses
+    runs of whitespace to a single space, caps length, and maps an empty result
+    to None. Used at the JIT-provisioning boundary before an LTI claim reaches
+    storage or any LLM prompt.
+    """
+    if name is None:
+        return None
+    # Drop Unicode control/format characters (category starts with "C"), which
+    # covers \n, \r, \t, \x00 and friends.
+    stripped = "".join(ch for ch in name if unicodedata.category(ch)[0] != "C")
+    collapsed = re.sub(r"\s+", " ", stripped).strip()
+    if not collapsed:
+        return None
+    return collapsed[:_MAX_PREFERRED_NAME].strip() or None
+
+
+def _synthetic_lti_username(issuer: str, subject: str) -> str:
+    """Collision-free synthetic username for an LTI user.
+
+    Uses a short hash of the issuer so distinct issuers can't collide on a shared
+    subject, without leaking the (possibly URL) issuer verbatim into the username.
+    The human name is carried in preferred_name, never here.
+    """
+    issuer_hash = hashlib.sha256(issuer.encode("utf-8")).hexdigest()[:12]
+    return f"lti:{issuer_hash}:{subject}"
 
 
 @dataclass
@@ -113,12 +152,78 @@ class UserRepository:
         await self._conn.commit()
         return User(id=user_id, username=username, role=role)
 
+    async def create_external_user(
+        self, username: str, role: str, preferred_name: str | None = None
+    ) -> User:
+        """Insert a password-less user (e.g. a Canvas LTI account).
+
+        Distinct from ``create_user`` so the ≥12-char password rule stays intact
+        for password accounts. The stored hash is NULL, so ``authenticate`` will
+        always reject a password login for this row.
+        """
+        clean_name = sanitize_preferred_name(preferred_name)
+        created_at = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO users (username, hashed_password, role, preferred_name, created_at)"
+            " VALUES (?, NULL, ?, ?, ?)",
+            (username, role, clean_name, created_at),
+        ) as cur:
+            user_id = cur.lastrowid
+        await self._conn.commit()
+        return User(id=user_id, username=username, role=role, preferred_name=clean_name)
+
+    async def get_or_create_lti_user(
+        self, issuer: str, subject: str, *, preferred_name: str | None = None
+    ) -> User:
+        """JIT-provision (or return) the MIRA user bound to an LTI identity.
+
+        Looked up by ``(issuer, subject)`` in ``user_identities``. An existing
+        binding returns that user (refreshing ``preferred_name`` if a new one is
+        supplied) and **never** touches ``role`` — a manual elevation to manager
+        must survive every subsequent launch. A new binding creates a passwordless
+        user with role ``user`` (LTI role claims never grant privilege) plus its
+        identity row atomically.
+        """
+        clean_name = sanitize_preferred_name(preferred_name)
+        async with self._conn.execute(
+            "SELECT user_id FROM user_identities WHERE issuer = ? AND subject = ?",
+            (issuer, subject),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is not None:
+            user = await self.get_by_id(row[0])
+            if clean_name is not None and clean_name != user.preferred_name:
+                await self.update_preferred_name(user.id, clean_name)
+                user = await self.get_by_id(user.id)
+            return user
+
+        username = _synthetic_lti_username(issuer, subject)
+        created_at = _now_iso()
+        async with self._conn.execute(
+            "INSERT INTO users (username, hashed_password, role, preferred_name, created_at)"
+            " VALUES (?, NULL, 'user', ?, ?)",
+            (username, clean_name, created_at),
+        ) as cur:
+            user_id = cur.lastrowid
+        await self._conn.execute(
+            "INSERT INTO user_identities (user_id, issuer, subject, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (user_id, issuer, subject, created_at),
+        )
+        await self._conn.commit()
+        return User(id=user_id, username=username, role="user", preferred_name=clean_name)
+
     async def authenticate(self, username: str, password: str) -> User | None:
         result = await self.get_by_username_with_hash(username)
         if result is None:
             verify_password(password, _DUMMY_HASH)  # constant-time dummy; result discarded
             return None
         user, hashed = result
+        if not hashed:
+            # Passwordless (LTI) account: cannot password-login. Exercise the dummy
+            # hash so timing matches the "user exists" branch, then reject.
+            verify_password(password, _DUMMY_HASH)
+            return None
         if not verify_password(password, hashed):
             return None
         return user
@@ -213,6 +318,7 @@ class UserRepository:
             "user_exercise_state",
             "issue_reports",
             "user_shared_exercises",
+            "user_identities",
         ):
             await self._conn.execute(
                 f"DELETE FROM {table} WHERE user_id = ?", (uid,)
