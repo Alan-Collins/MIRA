@@ -1,5 +1,28 @@
 # Progress
 
+## ✅ Sandbox setup-script: env propagation, debug-tool fix, mentor smoke test (2026-07-17)
+
+Investigated a manager report that the setup (before_script) "didn't do what I expected" — files
+it created weren't visible to hidden tests, and env vars didn't propagate. Root causes + fixes:
+
+- **Debug tool skipped setup entirely (the reported bug).** The manager "Run hidden tests"
+  diagnostic (`POST /exercises/debug/hidden-tests`, ad-hoc and saved-exercise) explicitly
+  `pop`ped `before_script`, so the setup script never ran there — `touch a.txt b.txt` + `ls`
+  showed nothing; a tarball created in setup was absent for the candidate. Now both endpoints
+  forward the setup script (stored value for saved; editor's unsaved text for ad-hoc, sent from
+  `ExerciseConfigView`), and the internal setup-failure marker is stripped from returned output.
+- **Env vars didn't propagate (design gap).** `run.sh` ran setup as a child (`sh before.sh`), so
+  exported vars died with it. Now setup is sourced inside a child `sh -c` that dumps its exported
+  env (`export -p`) for `run.sh` to re-import before exec'ing the student. Vars propagate (incl. to
+  a Python student across exec); classification is preserved; a stray `exit` in setup can't
+  silently skip the student (safe degradation).
+- **Mentor gate.** `create_exercise` now smoke-tests before_script end-to-end (setup + trivial
+  student marker) before reporting success; a broken sandbox blocks creation with an actionable
+  error instead of reaching the first student.
+- Verified all three user scenarios in a real container (ls, tarball untar, env var). Expanded the
+  sandbox-script mouseover help. TDD throughout; backend 1897 passed (1 unrelated flaky Docker
+  teardown), frontend ExerciseConfigView 52 passed, tsc clean.
+
 ## ✅ Theme the native datetime-picker popup (color-scheme) (2026-07-17)
 
 Follow-up to the form-control styling: clicking the calendar glyph opened a light-mode native
