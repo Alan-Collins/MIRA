@@ -1,5 +1,28 @@
 # Progress
 
+## 🔄 Exercise-form code panels: fix highlighting/all-caps/autocomplete + language tiers (2026-07-17)
+
+Manager feedback on the code-entry fields in exercise creation forms (`CodeField`, a CodeMirror 6
+editor shared with the live `EditableCodePanel`): text showed all-caps, syntax highlighting was
+absent, and the autocomplete dropdown suggested language keywords / shell commands instead of
+anything useful.
+
+- **Root causes found.** (1) All-caps + wrong typography: every `CodeField` renders inside an
+  `.exercise-form label`, whose `text-transform: uppercase` / `letter-spacing` / `font-weight: 600`
+  cascaded into `.cm-content`. (2) No syntax highlighting: `miraTheme` was built with `styles: []`,
+  an empty highlight style that suppresses token colours entirely (verified red→green in tests).
+- **Part A done.** `codeSetup.ts` `miraTheme.styles` now maps the common lezer tags to a GitHub-dark
+  palette (fixes highlighting in the forms *and* the live panels, which share the theme).
+  `CodeField` basicSetup sets `autocompletion: false` (kills the dropdown) but keeps
+  `closeBrackets: true` (so "(" still auto-closes). `exercise-config.css` `.code-field` resets
+  `text-transform`/`letter-spacing`/`font-weight`/`color` so the editor shows native code styling.
+  Tests: CodeField gains highlight-span + no-autocomplete-tooltip assertions; code + ExerciseConfig
+  suites green (96 passing).
+- **Part B (in progress): language tiers.** Section gets a concrete `language` (default python),
+  module gets a nullable `language` (null = inherit section), exercise keeps its concrete
+  `starter_code_language` but the form pre-fills it (copy-down default) from module ?? section ??
+  python. Sandbox setup script stays bash. Predict&Run snippets default to the resolved language.
+
 ## ✅ Easier exercise testing: card "Test" button + "Return to exercise configuration" (2026-07-17)
 
 A manager reported that while test-driving an exercise there was no quick way back to the config

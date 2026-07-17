@@ -160,13 +160,20 @@
 }
 
 /* CodeField: a CodeMirror editor styled to sit in the form like a textarea,
-   with syntax highlighting and auto-indentation. */
+   with syntax highlighting and auto-indentation. The wrapper resets the
+   typographic properties the enclosing <label> sets (uppercase, letter-spacing,
+   bold, muted color) so the editor renders with its own native code styling
+   instead of inheriting the form-label look. */
 .code-field {
   margin-top: 4px;
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
   transition: border-color 0.15s, box-shadow 0.15s;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
+  color: var(--text);
 }
 
 .code-field:focus-within {

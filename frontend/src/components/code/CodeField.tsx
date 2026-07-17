@@ -48,6 +48,11 @@ export function CodeField({
           tabSize: 4,
           indentOnInput: true,
           lineNumbers: true,
+          // No completion dropdown in a form field — it surfaced language keyword /
+          // shell-command suggestions that aren't useful for authoring. Bracket/quote
+          // auto-closing stays on (closeBrackets) so typing "(" still inserts ")".
+          autocompletion: false,
+          closeBrackets: true,
           // A form field doesn't want the editor grabbing global search/fold keys.
           highlightActiveLine: false,
           highlightActiveLineGutter: false,

@@ -42,4 +42,19 @@ describe('CodeField', () => {
     render(<CodeField language="bash" value="ls" onChange={() => {}} ariaLabel="Sandbox setup script" />);
     expect(document.querySelector('.cm-content')).toHaveAttribute('contenteditable', 'true');
   });
+
+  it('syntax-highlights tokens (keywords get a colored span, not plain text)', () => {
+    render(<CodeField language="python" value="def f(): return 1" onChange={() => {}} ariaLabel="Starter code" />);
+    // A populated highlight style wraps recognised tokens in colored spans; an
+    // empty style would leave the content as bare text nodes.
+    const colored = document.querySelector('.cm-content span[class]');
+    expect(colored).toBeInTheDocument();
+  });
+
+  it('does not mount the autocomplete tooltip container', () => {
+    render(<CodeField language="python" value="pri" onChange={() => {}} ariaLabel="Starter code" />);
+    // basicSetup.autocompletion:false means no completion plugin, so the editor
+    // never creates a .cm-tooltip-autocomplete host.
+    expect(document.querySelector('.cm-tooltip-autocomplete')).not.toBeInTheDocument();
+  });
 });
