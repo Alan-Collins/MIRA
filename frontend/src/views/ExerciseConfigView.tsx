@@ -237,7 +237,12 @@ function authHeaders(): Record<string, string> {
 // The open exercise-config form is snapshotted to localStorage so that launching
 // a test session (which navigates away to the live view) and returning later
 // restores the form in exactly the state it was left.
-const FORM_SNAPSHOT_KEY = 'mira:exercise-config-form:v1';
+//
+// Bump the version suffix whenever the persisted form shape changes: a snapshot
+// written by an older build is simply ignored (readFormSnapshot returns null)
+// rather than restored into an incompatible render. v2 = per-topic TA objectives
+// + expected_answers (replacing the old expected_components shape).
+const FORM_SNAPSHOT_KEY = 'mira:exercise-config-form:v2';
 
 type FormSnapshot = {
   activeTab: TabKind;
@@ -1058,7 +1063,7 @@ export function ExerciseConfigView() {
   // slug -> selected criterion_uids for one topic; key presence marks it linked.
   function taCriteriaSelection(topic: TaTopic): Record<string, string[]> {
     const sel: Record<string, string[]> = {};
-    for (const ref of topic.objective_references) sel[ref.objective_slug] = ref.criterion_uids;
+    for (const ref of topic.objective_references ?? []) sel[ref.objective_slug] = ref.criterion_uids;
     return sel;
   }
 
@@ -1374,7 +1379,7 @@ export function ExerciseConfigView() {
                           Expected answers
                           <HelpIcon text="Free-text points the student must cover for the AI to consider the question answered. These control the AI's stopping point and the completion flag only — they are never scored for mastery, so phrase them as the natural scope of a good answer." />
                         </span>
-                        {topic.expected_answers.map((answer, index) => (
+                        {(topic.expected_answers ?? []).map((answer, index) => (
                           <div key={index} className="objective-row__entry">
                             <textarea
                               aria-label={`Expected answer ${index + 1}`}
@@ -1385,7 +1390,7 @@ export function ExerciseConfigView() {
                             <button
                               type="button"
                               className="btn-secondary btn-sm"
-                              disabled={topic.expected_answers.length === 1}
+                              disabled={(topic.expected_answers ?? []).length === 1}
                               onClick={() => taRemoveAnswer(i, index)}
                             >
                               Remove
