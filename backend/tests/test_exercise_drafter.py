@@ -58,12 +58,8 @@ def _ta_response() -> str:
             "ta_topics": [
                 {
                     "question": "Why can't I change a tuple?",
-                    "expected_components": [
-                        {
-                            "objective_slug": "tuple-mutability",
-                            "component": "Item assignment raises TypeError.",
-                        }
-                    ],
+                    "objective_slugs": ["tuple-mutability"],
+                    "expected_answers": ["Item assignment raises TypeError."],
                 }
             ],
             "manager_prompt": None,
@@ -144,7 +140,8 @@ async def test_draft_ta_office_hours_parses_and_passes_no_cache(
     )
 
     assert result["title"] == "Teach tuple immutability"
-    assert result["ta_topics"][0]["expected_components"][0]["objective_slug"] == "tuple-mutability"
+    assert result["ta_topics"][0]["objective_slugs"] == ["tuple-mutability"]
+    assert result["ta_topics"][0]["expected_answers"] == ["Item assignment raises TypeError."]
     # Pipeline worker: must not cache, must use the kind's output_config + section.
     assert llm.calls[0]["kwargs"].get("cache", False) is False
     assert llm.calls[0]["kwargs"]["output_config"]["format"]["type"] == "json_schema"

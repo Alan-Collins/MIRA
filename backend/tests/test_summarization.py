@@ -209,15 +209,12 @@ async def _seed_ta_evidence_exercise(conn) -> int:
         {
             "uid": "base-case",
             "question": "Why does recursion need a base case?",
-            "expected_components": [
-                {
-                    "objective_slug": "recursion-base-case",
-                    "component": "A base case stops recursive calls.",
-                },
-                {
-                    "objective_slug": "recursion-base-case",
-                    "component": "Without a base case recursion may not terminate.",
-                },
+            "objective_references": [
+                {"objective_slug": "recursion-base-case", "criterion_uids": []}
+            ],
+            "expected_answers": [
+                "A base case stops recursive calls.",
+                "Without a base case recursion may not terminate.",
             ],
         }
     ]
@@ -1053,7 +1050,6 @@ async def test_ta_topic_completion_requires_each_component_resolved(
                     "rationale": "The student addressed one point.",
                     "components": [
                         {
-                            "objective_slug": "recursion-base-case",
                             "component": "A base case stops recursive calls.",
                             "status": "addressed",
                             "evidence_excerpt": "The base case stops the calls.",

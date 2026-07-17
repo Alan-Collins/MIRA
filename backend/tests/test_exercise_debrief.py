@@ -185,7 +185,22 @@ async def _misconception_event(
 
 
 def _topic(uid: str, *, question: str = "Why do lists do that?", components: list[dict]) -> dict:
-    return {"uid": uid, "question": question, "expected_components": components}
+    # `components` is the legacy {objective_slug, component} shape; map it to the
+    # per-topic split: objectives drive mastery scope, component texts are the
+    # (decoupled) expected answers used only for completion/debrief.
+    slugs: list[str] = []
+    for c in components:
+        slug = c["objective_slug"]
+        if slug not in slugs:
+            slugs.append(slug)
+    return {
+        "uid": uid,
+        "question": question,
+        "objective_references": [
+            {"objective_slug": slug, "criterion_uids": []} for slug in slugs
+        ],
+        "expected_answers": [c["component"] for c in components],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -952,10 +967,10 @@ def _make_ta_exercise(client: TestClient, mgr_token: str, refs: dict) -> int:
             {
                 "uid": "t1",
                 "question": "Why do lists do that?",
-                "expected_components": [
-                    {"objective_slug": "lists-objective", "component": "idea one"},
-                    {"objective_slug": "lists-objective", "component": "idea two"},
+                "objective_references": [
+                    {"objective_slug": "lists-objective", "criterion_uids": []}
                 ],
+                "expected_answers": ["idea one", "idea two"],
             }
         ],
     }

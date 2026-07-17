@@ -76,12 +76,10 @@ def _ta_payload(client: TestClient, token: str) -> dict:
             {
                 "uid": "recursion",
                 "question": "Why does recursion need a base case?",
-                "expected_components": [
-                    {
-                        "objective_slug": "recursion-base-case",
-                        "component": "Student explains base cases.",
-                    }
+                "objective_references": [
+                    {"objective_slug": "recursion-base-case", "criterion_uids": []}
                 ],
+                "expected_answers": ["Student explains base cases."],
             }
         ],
     }

@@ -198,23 +198,26 @@ async def test_auto_greeting_uses_topic_index_in_system_prompt() -> None:
             {
                 "uid": "lists",
                 "question": "Why use lists?",
-                "expected_components": [
-                    {"objective_slug": "tuple-mutability", "component": "Lists are mutable."}
+                "objective_references": [
+                    {"objective_slug": "tuple-mutability", "criterion_uids": []}
                 ],
+                "expected_answers": ["Lists are mutable."],
             },
             {
                 "uid": "tuples",
                 "question": "Why use tuples?",
-                "expected_components": [
-                    {"objective_slug": "tuple-mutability", "component": "Tuples are immutable."}
+                "objective_references": [
+                    {"objective_slug": "tuple-mutability", "criterion_uids": []}
                 ],
+                "expected_answers": ["Tuples are immutable."],
             },
             {
                 "uid": "dicts",
                 "question": "Why use dicts?",
-                "expected_components": [
-                    {"objective_slug": "tuple-mutability", "component": "Dicts map keys to values."}
+                "objective_references": [
+                    {"objective_slug": "tuple-mutability", "criterion_uids": []}
                 ],
+                "expected_answers": ["Dicts map keys to values."],
             },
         ]),
         created_at="t", updated_at="t",

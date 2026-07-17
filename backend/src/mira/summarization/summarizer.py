@@ -1057,7 +1057,7 @@ class Summarizer:
                 lines.append(f"- `{topic.topic_uid}`: {topic.status} — {topic.rationale}")
                 for component in topic.components:
                     lines.append(
-                        f"  - `{component.objective_slug}` {component.status}: {component.component}"
+                        f"  - {component.status}: {component.component}"
                     )
         else:
             lines.append("- None.")

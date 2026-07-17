@@ -75,9 +75,10 @@ def _ta_topic(uid: str, question: str = "Why?") -> dict:
     return {
         "uid": uid,
         "question": question,
-        "expected_components": [
-            {"objective_slug": "lists-objective", "component": "x"}
+        "objective_references": [
+            {"objective_slug": "lists-objective", "criterion_uids": []}
         ],
+        "expected_answers": ["x"],
     }
 
 

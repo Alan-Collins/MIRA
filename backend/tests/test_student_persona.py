@@ -12,12 +12,10 @@ def _topic(uid: str, question: str, component: str) -> dict:
     return {
         "uid": uid,
         "question": question,
-        "expected_components": [
-            {
-                "objective_slug": "tuple-mutability",
-                "component": component,
-            }
+        "objective_references": [
+            {"objective_slug": "tuple-mutability", "criterion_uids": []}
         ],
+        "expected_answers": [component],
     }
 
 
