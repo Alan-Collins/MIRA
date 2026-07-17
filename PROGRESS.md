@@ -1,5 +1,37 @@
 # Progress
 
+## ✅ Sliding sessions (keep active authors logged in) + redirect-to-login on 401 (2026-07-17)
+
+A manager reported anxiety about losing exercise-authoring progress: the JWT had a **hard 2 h
+absolute TTL** with no renewal, so even an actively-used long authoring session was cut off, and the
+manager CRUD views only surfaced the resulting 401 as a silent `Save failed (401)` error string
+rather than routing to login.
+
+- **Backend — sliding session (`auth/tokens.py`).** Replaced the fixed `EXPIRY_HOURS = 2` with two
+  clocks: `IDLE_TIMEOUT_MINUTES = 60` (the token `exp`, renewed on activity) and
+  `ABSOLUTE_CAP_HOURS = 12` (a `cap` claim baked at first login). `create_access_token(user, cap=None)`
+  clamps `exp` to never exceed `cap`. New `refresh_access_token(token)` re-issues a token that resets
+  the idle window but **preserves the original cap** (so the session still dies at 12 h), returning
+  `None` (→ 401) when the idle window has lapsed or the cap is reached. `_decode_valid` factored out
+  and shared by decode + refresh. New `POST /auth/refresh` endpoint (`auth/routes.py`).
+- **Frontend — activity keepalive.** `auth.refreshSession()` calls `/auth/refresh`, stores the new
+  token, and on 401 clears auth + navigates to login (mirrors `authedFetch`). New
+  `lib/sessionKeepalive.ts` listens for user activity (throttled to ≤1 refresh / 5 min, well inside
+  the 60 min idle window) and slides the session forward; started/stopped in `App.tsx`. Going idle
+  stops refreshes, so an abandoned tab still expires.
+- **Frontend — redirect on 401.** The manager authoring/CRUD views (`ExerciseConfigView`,
+  `CourseConfigView`, `SystemConfigView`, `UserManagementView`, `CoursePackagesView`,
+  `IssueReportsView`, `IssueNotificationBell`) bypassed the centralized 401 handling by calling raw
+  `fetch` with a local `authHeaders()`. Swapped all ~70 call sites to `authedFetch` (a strict
+  superset — same headers, adds clear-token + redirect-to-login on 401). `ExerciseConfigView` already
+  snapshots the open form to localStorage, so a 401→login→return round-trip preserves the draft.
+- **Tests.** Backend: idle-exp/cap-clamp, refresh cap-preservation, refresh-None for idle-expired and
+  cap-reached tokens, `/auth/refresh` endpoint (valid/missing/invalid); updated `test_2h_ttl` →
+  `test_sliding_session_ttls`. Frontend: `refreshSession` (success/401/network/no-token) +
+  `sessionKeepalive` (throttle, no-token, tour, stop); added `authedFetch` to the affected view-test
+  auth mocks. Full suites green: backend 1914 passed (1 pre-existing unrelated LTI teardown flake,
+  passes in isolation), frontend 1305 passed.
+
 ## ✅ Remove LLM screening of exercise `manager_prompt` (keep runtime wrapping) (2026-07-17)
 
 A manager reported a legitimate TA-office-hours `manager_prompt` ("Push the user towards stating

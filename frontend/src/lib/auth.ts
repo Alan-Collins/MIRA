@@ -119,6 +119,39 @@ export async function validateToken(): Promise<boolean> {
 }
 
 /**
+ * Slide the session forward. Exchanges the stored token for a fresh one (resetting
+ * the backend's idle window while preserving its absolute cap) so an actively-used
+ * session never lapses mid-task. Called by the activity-driven keepalive
+ * (`sessionKeepalive.ts`), throttled — not on every request.
+ *
+ * A 401 means the idle window already lapsed or the absolute cap was hit: clear
+ * auth state and route to login, mirroring `authedFetch`. A network error is
+ * transient — keep the token and let the next activity retry.
+ */
+export async function refreshSession(): Promise<boolean> {
+  const token = getToken();
+  if (!token) return false;
+  try {
+    const resp = await fetch('/auth/refresh', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (resp.status === 401) {
+      markLtiExpiredIfNeeded();
+      clearToken();
+      navigate('login');
+      return false;
+    }
+    if (!resp.ok) return false;
+    const data = (await resp.json()) as { token?: string };
+    if (data.token) setToken(data.token);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * `fetch` wrapper for authenticated REST calls. Attaches the bearer token and
  * centralizes 401 handling: a rejected token clears local auth state and routes
  * to login (mirroring `openWebSocket` in `hooks/useWebSocket.ts`). The response

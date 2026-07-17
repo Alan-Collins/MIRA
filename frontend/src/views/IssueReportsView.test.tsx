@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 
 const mockNavigate = vi.fn();
 vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
-vi.mock('../lib/auth', () => ({ getToken: () => 'test-token' }));
+vi.mock('../lib/auth', () => ({ getToken: () => 'test-token', authedFetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init) }));
 vi.mock('../components/manager/EvidenceModal', () => ({
   EvidenceModal: ({ convId, onClose }: { convId: string; onClose: () => void }) => (
     <div role="dialog" aria-label="Evidence">

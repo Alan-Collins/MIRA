@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactElement } from 'react';
 import { getToken, getUserRole, validateToken } from './lib/auth';
+import { startSessionKeepalive, stopSessionKeepalive } from './lib/sessionKeepalive';
 import type { AppRoute } from './lib/navigate';
 import { routeToHash, parseHash, deepLinkFallback, type ParsedRoute } from './lib/routeUrl';
 import { LoginView } from './views/LoginView';
@@ -309,6 +310,13 @@ export default function App() {
       window.removeEventListener('popstate', handlePopState);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Slide the session forward while the app is open and the user is active, so a
+  // long authoring session isn't cut off by the idle-window expiry mid-task.
+  useEffect(() => {
+    startSessionKeepalive();
+    return () => stopSessionKeepalive();
   }, []);
 
   useEffect(() => {

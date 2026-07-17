@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, field_validator
 
 from ..rate_limit import limiter
@@ -13,8 +14,10 @@ from .backoff import get_retry_after, record_failure, record_success
 from .middleware import require_auth
 from .models import User
 from .password import hash_password, verify_password
-from .tokens import create_access_token
+from .tokens import create_access_token, refresh_access_token
 from .ws_tickets import issue_ticket
+
+_bearer = HTTPBearer(auto_error=False)
 
 router = APIRouter(prefix="/auth")
 
@@ -84,6 +87,25 @@ async def login(body: LoginRequest, request: Request) -> LoginResponse:
 
     record_success(body.username)
     token = create_access_token(user)
+    return LoginResponse(token=token, role=user.role)
+
+
+@router.post("/refresh", response_model=LoginResponse)
+async def refresh(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+) -> LoginResponse:
+    """Slide the session forward: exchange a still-valid token for a fresh one whose
+    idle window restarts but whose absolute cap is unchanged. Returns 401 once the
+    idle window has lapsed or the absolute cap is reached, so the client routes to
+    login instead of continuing to fail."""
+    if credentials is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    user_repo = request.app.state.user_repo
+    result = await refresh_access_token(credentials.credentials, user_repo)
+    if result is None:
+        raise HTTPException(status_code=401, detail="Session expired")
+    token, user = result
     return LoginResponse(token=token, role=user.role)
 
 

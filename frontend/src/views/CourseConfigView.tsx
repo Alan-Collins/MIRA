@@ -4,7 +4,7 @@ import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { ModuleReviewPanel } from '../components/manager/ModuleReviewPanel';
 import { Tooltip } from '../components/Tooltip';
 import { renderMarkdown } from '../lib/markdown';
-import { getToken } from '../lib/auth';
+import { getToken, authedFetch } from '../lib/auth';
 import { formatDateTime, isoToLocalInput, localInputToIso } from '../lib/datetime';
 import { navigate } from '../lib/navigate';
 import { NotebookParseError, ipynbToMarkdown } from '../lib/notebook';
@@ -437,13 +437,13 @@ async function errorDetail(resp: Response): Promise<string | null> {
 }
 
 async function fetchCourses(): Promise<CourseRun[]> {
-  const resp = await fetch('/courses', { headers: authHeaders() });
+  const resp = await authedFetch('/courses', { headers: authHeaders() });
   if (!resp.ok) throw new Error(`Failed to load courses (${resp.status})`);
   return resp.json();
 }
 
 async function fetchCourse(slug: string): Promise<CourseDetail> {
-  const resp = await fetch(`/courses/${slug}`, { headers: authHeaders() });
+  const resp = await authedFetch(`/courses/${slug}`, { headers: authHeaders() });
   if (!resp.ok) throw new Error(`Failed to load course (${resp.status})`);
   return resp.json();
 }
@@ -1148,7 +1148,7 @@ export function CourseConfigView() {
   async function publishCourse() {
     if (!selectedSlug) return;
     setPublishError(null);
-    const resp = await fetch(`/courses/${selectedSlug}/publish`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/publish`, {
       method: 'POST',
       headers: authHeaders(),
     });
@@ -1171,7 +1171,7 @@ export function CourseConfigView() {
 
   async function setObjectiveExcluded(objective: CourseObjective, excluded: boolean) {
     if (!selectedSlug) return;
-    const resp = await fetch(`/courses/${selectedSlug}/objectives/${objective.id}`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/objectives/${objective.id}`, {
       method: 'PUT',
       headers: authHeaders(),
       body: JSON.stringify({ practice_excluded: excluded }),
@@ -1205,7 +1205,7 @@ export function CourseConfigView() {
 
   async function loadReconciliationFindings(slug: string) {
     try {
-      const resp = await fetch(`/courses/${slug}/objective-candidates/findings`, {
+      const resp = await authedFetch(`/courses/${slug}/objective-candidates/findings`, {
         headers: authHeaders(),
       });
       if (!resp || !resp.ok) {
@@ -1228,7 +1228,7 @@ export function CourseConfigView() {
     if (expandedCriteria[objective.id] !== undefined || !selectedSlug) return;
     setLoadingCriteriaId(objective.id);
     try {
-      const resp = await fetch(
+      const resp = await authedFetch(
         `/courses/${selectedSlug}/objectives/${objective.id}/criteria`,
         { headers: authHeaders() },
       );
@@ -1250,7 +1250,7 @@ export function CourseConfigView() {
       return;
     }
     try {
-      const resp = await fetch(
+      const resp = await authedFetch(
         `/courses/${selectedSlug}/objectives/${objective.id}/criteria`,
         { headers: authHeaders() },
       );
@@ -1276,7 +1276,7 @@ export function CourseConfigView() {
       setError('Title must contain at least one letter or number.');
       return;
     }
-    const resp = await fetch('/courses', {
+    const resp = await authedFetch('/courses', {
       method: 'POST',
       headers: authHeaders(),
       body: jsonBody({ slug, title: courseForm.title, timezone: courseForm.timezone }),
@@ -1306,7 +1306,7 @@ export function CourseConfigView() {
       return;
     }
     const tz = detail?.run.timezone ?? DEFAULT_TIMEZONE;
-    const resp = await fetch(`/courses/${selectedSlug}/modules`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/modules`, {
       method: 'POST',
       headers: authHeaders(),
       body: JSON.stringify({
@@ -1339,7 +1339,7 @@ export function CourseConfigView() {
       setError('Section title must contain at least one letter or number.');
       return;
     }
-    const resp = await fetch(`/courses/${selectedSlug}/sections`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/sections`, {
       method: 'POST',
       headers: authHeaders(),
       body: JSON.stringify({ slug, title, position: detail?.sections?.length ?? 0 }),
@@ -1357,7 +1357,7 @@ export function CourseConfigView() {
     if (title === null) return;
     const trimmed = title.trim();
     if (!trimmed || !selectedSlug) return;
-    const resp = await fetch(`/courses/${selectedSlug}/sections/${section.id}`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/sections/${section.id}`, {
       method: 'PUT',
       headers: authHeaders(),
       body: JSON.stringify({ title: trimmed }),
@@ -1377,7 +1377,7 @@ export function CourseConfigView() {
         ? `Delete section "${section.title}"? This also deletes its ${memberCount} module(s) and all their content.`
         : `Delete section "${section.title}"?`;
     if (!window.confirm(warning)) return;
-    const resp = await fetch(`/courses/${selectedSlug}/sections/${section.id}`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/sections/${section.id}`, {
       method: 'DELETE',
       headers: authHeaders(),
     });
@@ -1395,7 +1395,7 @@ export function CourseConfigView() {
     const swap = dir === 'up' ? idx - 1 : idx + 1;
     if (idx < 0 || swap < 0 || swap >= ordered.length) return;
     [ordered[idx], ordered[swap]] = [ordered[swap], ordered[idx]];
-    const resp = await fetch(`/courses/${selectedSlug}/sections/reorder`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/sections/reorder`, {
       method: 'PUT',
       headers: authHeaders(),
       body: JSON.stringify({ section_ids: ordered.map((s) => s.id) }),
@@ -1427,7 +1427,7 @@ export function CourseConfigView() {
       return;
     }
     const tz = detail?.run.timezone ?? DEFAULT_TIMEZONE;
-    const resp = await fetch(`/courses/${selectedSlug}/modules/${editingModule.id}`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/modules/${editingModule.id}`, {
       method: 'PUT',
       headers: authHeaders(),
       body: JSON.stringify({
@@ -1453,7 +1453,7 @@ export function CourseConfigView() {
       { id: b.id, position: a.position },
     ];
     for (const u of updates) {
-      const resp = await fetch(`/courses/${selectedSlug}/modules/${u.id}`, {
+      const resp = await authedFetch(`/courses/${selectedSlug}/modules/${u.id}`, {
         method: 'PUT',
         headers: authHeaders(),
         body: JSON.stringify({ position: u.position }),
@@ -1486,7 +1486,7 @@ export function CourseConfigView() {
       setError('Material title must contain at least one letter or number.');
       return;
     }
-    const resp = await fetch(`/courses/${selectedSlug}/materials`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/materials`, {
       method: 'POST',
       headers: authHeaders(),
       body: jsonBody({ ...materialForm, slug, module_id: selectedModuleId }),
@@ -1507,7 +1507,7 @@ export function CourseConfigView() {
       setError('Assignment title must contain at least one letter or number.');
       return;
     }
-    const resp = await fetch(`/courses/${selectedSlug}/assignments`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/assignments`, {
       method: 'POST',
       headers: authHeaders(),
       body: jsonBody({ ...assignmentForm, slug, module_id: selectedModuleId }),
@@ -1524,7 +1524,7 @@ export function CourseConfigView() {
     if (!selectedSlug) return;
     setIndexingAssignmentSlugs((prev) => new Set(prev).add(assignment.slug));
     try {
-      const resp = await fetch(
+      const resp = await authedFetch(
         `/courses/${selectedSlug}/assignments/${assignment.slug}/index`,
         { method: 'POST', headers: authHeaders() },
       );
@@ -1547,7 +1547,7 @@ export function CourseConfigView() {
     body: Partial<Pick<AssignmentDigest, 'status' | 'overview' | 'sections' | 'assessed_objective_slugs'>>,
   ) {
     if (!selectedSlug) return;
-    const resp = await fetch(`/courses/${selectedSlug}/assignment-digests/${digestUid}`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/assignment-digests/${digestUid}`, {
       method: 'PATCH',
       headers: authHeaders(),
       body: JSON.stringify(body),
@@ -1561,7 +1561,7 @@ export function CourseConfigView() {
 
   async function deleteAssignmentDigest(digestUid: string) {
     if (!selectedSlug) return;
-    const resp = await fetch(`/courses/${selectedSlug}/assignment-digests/${digestUid}`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/assignment-digests/${digestUid}`, {
       method: 'DELETE',
       headers: authHeaders(),
     });
@@ -1587,7 +1587,7 @@ export function CourseConfigView() {
       setError('An objective needs at least one mastery criterion — it is the rubric the objective is graded against.');
       return;
     }
-    const resp = await fetch(`/courses/${selectedSlug}/objectives`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/objectives`, {
       method: 'POST',
       headers: authHeaders(),
       body: jsonBody({ ...objectiveForm, slug, module_id: selectedModuleId, criteria }),
@@ -1610,7 +1610,7 @@ export function CourseConfigView() {
       setError('An objective needs at least one mastery criterion — it is the rubric the objective is graded against.');
       return;
     }
-    const resp = await fetch(`/courses/${selectedSlug}/objectives/${editingObjective.id}`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/objectives/${editingObjective.id}`, {
       method: 'PUT',
       headers: authHeaders(),
       body: JSON.stringify({
@@ -1677,7 +1677,7 @@ export function CourseConfigView() {
     }
     setError(null);
     try {
-      const resp = await fetch(`/courses/${selectedSlug}/modules/${module.id}/objective-extraction`, {
+      const resp = await authedFetch(`/courses/${selectedSlug}/modules/${module.id}/objective-extraction`, {
         method: 'POST',
         headers: authHeaders(),
       });
@@ -1717,7 +1717,7 @@ export function CourseConfigView() {
   async function loadModuleSummaries(module: CourseModule) {
     if (!selectedSlug) return;
     try {
-      const resp = await fetch(`/courses/${selectedSlug}/modules/${module.slug}/summaries`, {
+      const resp = await authedFetch(`/courses/${selectedSlug}/modules/${module.slug}/summaries`, {
         headers: authHeaders(),
       });
       if (!resp.ok) return;
@@ -1756,7 +1756,7 @@ export function CourseConfigView() {
     }
     try {
       const qs = force ? '?force=true' : '';
-      const resp = await fetch(`/courses/${selectedSlug}/modules/${module.slug}/material-indexing${qs}`, {
+      const resp = await authedFetch(`/courses/${selectedSlug}/modules/${module.slug}/material-indexing${qs}`, {
         method: 'POST',
         headers: authHeaders(),
       });
@@ -1784,7 +1784,7 @@ export function CourseConfigView() {
 
   async function reindexObjective(objectiveSlug: string, module: CourseModule) {
     if (!selectedSlug) return;
-    const resp = await fetch(`/courses/${selectedSlug}/objectives/${objectiveSlug}/reindex`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/objectives/${objectiveSlug}/reindex`, {
       method: 'POST',
       headers: authHeaders(),
     });
@@ -1798,7 +1798,7 @@ export function CourseConfigView() {
 
   async function patchSummary(summaryUid: string, body: Partial<Pick<MaterialSummary, 'summary_body' | 'source_anchor' | 'support_status' | 'status'>>) {
     if (!selectedSlug) return null;
-    const resp = await fetch(`/courses/${selectedSlug}/summaries/${summaryUid}`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/summaries/${summaryUid}`, {
       method: 'PATCH',
       headers: authHeaders(),
       body: JSON.stringify(body),
@@ -1830,7 +1830,7 @@ export function CourseConfigView() {
 
   async function deleteSummary(summaryUid: string, module: CourseModule) {
     if (!selectedSlug) return;
-    const resp = await fetch(`/courses/${selectedSlug}/summaries/${summaryUid}`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/summaries/${summaryUid}`, {
       method: 'DELETE',
       headers: authHeaders(),
     });
@@ -1843,7 +1843,7 @@ export function CourseConfigView() {
 
   async function deleteSpan(summaryUid: string, spanUid: string, module: CourseModule) {
     if (!selectedSlug) return;
-    const resp = await fetch(
+    const resp = await authedFetch(
       `/courses/${selectedSlug}/summaries/${summaryUid}/spans/${spanUid}`,
       { method: 'DELETE', headers: authHeaders() },
     );
@@ -1870,7 +1870,7 @@ export function CourseConfigView() {
     if (!selectedSlug || uids.length === 0) return;
     const results = await Promise.allSettled(
       uids.map((uid) =>
-        fetch(`/courses/${selectedSlug}/summaries/${uid}`, {
+        authedFetch(`/courses/${selectedSlug}/summaries/${uid}`, {
           method: 'PATCH',
           headers: authHeaders(),
           body: JSON.stringify({ status: 'approved' }),
@@ -1886,7 +1886,7 @@ export function CourseConfigView() {
     if (!selectedSlug || uids.length === 0) return;
     const results = await Promise.allSettled(
       uids.map((uid) =>
-        fetch(`/courses/${selectedSlug}/summaries/${uid}`, {
+        authedFetch(`/courses/${selectedSlug}/summaries/${uid}`, {
           method: 'DELETE',
           headers: authHeaders(),
         }),
@@ -1901,7 +1901,7 @@ export function CourseConfigView() {
     setPendingDelete(target);
     if (target.kind === 'module' && selectedSlug) {
       setPendingDeleteCounts(null);
-      const resp = await fetch(`/courses/${selectedSlug}/modules/${target.id}/delete-impact`, {
+      const resp = await authedFetch(`/courses/${selectedSlug}/modules/${target.id}/delete-impact`, {
         headers: authHeaders(),
       });
       setPendingDeleteCounts(resp.ok ? await resp.json() : {});
@@ -1923,7 +1923,7 @@ export function CourseConfigView() {
     } else {
       url = `/courses/${selectedSlug}/objectives/${target.id}`;
     }
-    const resp = await fetch(url, { method: 'DELETE', headers: authHeaders() });
+    const resp = await authedFetch(url, { method: 'DELETE', headers: authHeaders() });
     if (!resp.ok) {
       setError(`Delete failed (${resp.status})`);
       return;
@@ -1952,7 +1952,7 @@ export function CourseConfigView() {
   async function saveCandidatePatch(candidate: ObjectiveCandidate, patch: CandidatePatch) {
     if (!selectedSlug) return null;
     setError(null);
-    const resp = await fetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}`, {
       method: 'PUT',
       headers: authHeaders(),
       body: JSON.stringify(patch),
@@ -2038,7 +2038,7 @@ export function CourseConfigView() {
 
   async function loadSeeds(slug: string, moduleId: number) {
     try {
-      const resp = await fetch(`/courses/${slug}/modules/${moduleId}/objective-seeds`, {
+      const resp = await authedFetch(`/courses/${slug}/modules/${moduleId}/objective-seeds`, {
         headers: authHeaders(),
       });
       if (!resp?.ok) return;
@@ -2054,7 +2054,7 @@ export function CourseConfigView() {
     setSeedsSaving(true);
     setSeedsMessage(null);
     try {
-      const resp = await fetch(
+      const resp = await authedFetch(
         `/courses/${selectedSlug}/modules/${selectedModuleId}/objective-seeds`,
         { method: 'PUT', headers: authHeaders(), body: JSON.stringify(draftToSeedsBody(seedsDraft)) },
       );
@@ -2117,7 +2117,7 @@ export function CourseConfigView() {
 
   async function candidateAction(candidate: ObjectiveCandidate, action: 'approve' | 'reject') {
     if (!selectedSlug) return;
-    const resp = await fetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}/${action}`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}/${action}`, {
       method: 'POST',
       headers: authHeaders(),
     });
@@ -2136,7 +2136,7 @@ export function CourseConfigView() {
     if (!selectedSlug || candidates.length === 0) return;
     const results = await Promise.allSettled(
       candidates.map((c) =>
-        fetch(`/courses/${selectedSlug}/objective-candidates/${c.id}/${action}`, {
+        authedFetch(`/courses/${selectedSlug}/objective-candidates/${c.id}/${action}`, {
           method: 'POST',
           headers: authHeaders(),
         }),
@@ -2151,7 +2151,7 @@ export function CourseConfigView() {
 
   async function viewCandidateDebug(candidate: ObjectiveCandidate) {
     if (!selectedSlug) return;
-    const resp = await fetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}/debug`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/objective-candidates/${candidate.id}/debug`, {
       headers: authHeaders(),
     });
     if (!resp.ok) {
@@ -2163,7 +2163,7 @@ export function CourseConfigView() {
 
   async function refreshVisibility() {
     if (!selectedSlug) return;
-    const resp = await fetch(
+    const resp = await authedFetch(
       `/courses/${selectedSlug}/debug/visibility?at=${encodeURIComponent(debugAt)}`,
       { headers: authHeaders() },
     );
@@ -2179,7 +2179,7 @@ export function CourseConfigView() {
     const params = new URLSearchParams({ at: debugAt });
     if (mentorPreviewUserId.trim()) params.set('user_id', mentorPreviewUserId.trim());
     if (mentorPreviewAssignment.trim()) params.set('assignment_slug', mentorPreviewAssignment.trim());
-    const resp = await fetch(`/courses/${selectedSlug}/debug/mentor-tools?${params.toString()}`, {
+    const resp = await authedFetch(`/courses/${selectedSlug}/debug/mentor-tools?${params.toString()}`, {
       headers: authHeaders(),
     });
     if (!resp.ok) {

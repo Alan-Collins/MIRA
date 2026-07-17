@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { getToken, getUsername } from '../lib/auth';
+import { getToken, getUsername, authedFetch } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { HelpIcon } from '../components/HelpIcon';
 import { CodeField } from '../components/code/CodeField';
@@ -281,20 +281,20 @@ function clearFormSnapshot(): void {
 }
 
 async function fetchExercises(kind: TabKind): Promise<Exercise[]> {
-  const resp = await fetch(`/exercises?kind=${kind}`, { headers: authHeaders() });
+  const resp = await authedFetch(`/exercises?kind=${kind}`, { headers: authHeaders() });
   if (!resp.ok) throw new Error(`Failed to load exercises (${resp.status})`);
   return resp.json();
 }
 
 async function fetchCourseRuns(): Promise<CourseRun[]> {
-  const resp = await fetch('/courses', { headers: authHeaders() });
+  const resp = await authedFetch('/courses', { headers: authHeaders() });
   if (!resp.ok) throw new Error(`Failed to load course runs (${resp.status})`);
   const data = await resp.json();
   return Array.isArray(data) ? data : [];
 }
 
 async function fetchCourseDetail(slug: string): Promise<CourseDetail> {
-  const resp = await fetch(`/courses/${slug}`, { headers: authHeaders() });
+  const resp = await authedFetch(`/courses/${slug}`, { headers: authHeaders() });
   if (!resp.ok) throw new Error(`Failed to load course detail (${resp.status})`);
   return resp.json();
 }
@@ -315,7 +315,7 @@ type CoverageEntry = {
 };
 
 async function fetchCoverage(slug: string): Promise<CoverageEntry[]> {
-  const resp = await fetch(`/courses/${slug}/coverage`, { headers: authHeaders() });
+  const resp = await authedFetch(`/courses/${slug}/coverage`, { headers: authHeaders() });
   if (!resp.ok) return [];
   const data = await resp.json();
   return Array.isArray(data?.objectives) ? data.objectives : [];
@@ -480,7 +480,7 @@ export function ExerciseConfigView() {
     if (!excludeConfirm) return;
     const slug = currentRunSlug();
     if (slug) {
-      await fetch(`/courses/${slug}/objectives/${excludeConfirm.objective.id}`, {
+      await authedFetch(`/courses/${slug}/objectives/${excludeConfirm.objective.id}`, {
         method: 'PUT',
         headers: authHeaders(),
         body: JSON.stringify({ practice_excluded: false }),
@@ -582,7 +582,7 @@ export function ExerciseConfigView() {
   async function handleSave() {
     if (editingId !== null) {
       // Check active session count before saving an edit
-      const countResp = await fetch(`/exercises/${editingId}/session-count`, { headers: authHeaders() });
+      const countResp = await authedFetch(`/exercises/${editingId}/session-count`, { headers: authHeaders() });
       if (countResp.ok) {
         const { active_count } = await countResp.json() as { active_count: number };
         if (active_count > 0) {
@@ -680,7 +680,7 @@ export function ExerciseConfigView() {
     }
     const url = editingId === null ? '/exercises' : `/exercises/${editingId}`;
     const method = editingId === null ? 'POST' : 'PUT';
-    const resp = await fetch(url, { method, headers: authHeaders(), body: JSON.stringify(shared) });
+    const resp = await authedFetch(url, { method, headers: authHeaders(), body: JSON.stringify(shared) });
     if (!resp) {
       setError('Save failed');
       return;
@@ -748,7 +748,7 @@ export function ExerciseConfigView() {
       for (const [slug, uids] of Object.entries(draftSelection)) {
         if (uids.length) criterion_uids[slug] = uids;
       }
-      const resp = await fetch('/exercises/draft', {
+      const resp = await authedFetch('/exercises/draft', {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({
@@ -931,7 +931,7 @@ export function ExerciseConfigView() {
 
   async function handleDeleteConfirm() {
     if (!deleteTarget) return;
-    const resp = await fetch(`/exercises/${deleteTarget.id}`, { method: 'DELETE', headers: authHeaders() });
+    const resp = await authedFetch(`/exercises/${deleteTarget.id}`, { method: 'DELETE', headers: authHeaders() });
     if (!resp.ok) {
       setError(`Delete failed (${resp.status})`);
       setDeleteTarget(null);
@@ -1134,7 +1134,7 @@ export function ExerciseConfigView() {
     try {
       // Ad-hoc endpoint: needs no saved exercise and runs the editor's current
       // (unsaved) hidden-test text, so it works while creating or editing.
-      const resp = await fetch('/exercises/debug/hidden-tests', {
+      const resp = await authedFetch('/exercises/debug/hidden-tests', {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({
@@ -1163,7 +1163,7 @@ export function ExerciseConfigView() {
   async function loadAvailabilityDebug() {
     if (!debugExerciseId) return;
     const qs = debugAt ? `?at=${encodeURIComponent(debugAt)}` : '';
-    const resp = await fetch(`/exercises/${debugExerciseId}/debug/availability${qs}`, {
+    const resp = await authedFetch(`/exercises/${debugExerciseId}/debug/availability${qs}`, {
       headers: authHeaders(),
     });
     if (!resp.ok) {

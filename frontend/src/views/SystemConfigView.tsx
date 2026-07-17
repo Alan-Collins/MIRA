@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getToken, getUsername } from '../lib/auth';
+import { getToken, getUsername, authedFetch } from '../lib/auth';
 import { HelpIcon } from '../components/HelpIcon';
 
 type ConfigMap = Record<string, string>;
@@ -67,8 +67,8 @@ export function SystemConfigView() {
 
   useEffect(() => {
     Promise.all([
-      fetch('/manager/config', { headers: authHeaders() }).then((r) => r.json()),
-      fetch('/manager/users', { headers: authHeaders() }).then((r) => r.json()),
+      authedFetch('/manager/config', { headers: authHeaders() }).then((r) => r.json()),
+      authedFetch('/manager/users', { headers: authHeaders() }).then((r) => r.json()),
     ])
       .then(([cfgResp, usersResp]) => {
         setConfig(cfgResp.config ?? {});
@@ -91,7 +91,7 @@ export function SystemConfigView() {
     setSaving(true);
     setSaveError(null);
     setSaveOk(false);
-    const resp = await fetch('/manager/config', {
+    const resp = await authedFetch('/manager/config', {
       method: 'PATCH',
       headers: authHeaders(),
       body: JSON.stringify({ updates: draft }),
@@ -111,7 +111,7 @@ export function SystemConfigView() {
   async function handleBannerSave() {
     setBannerSaving(true);
     setBannerStatus(null);
-    const resp = await fetch('/manager/banner', {
+    const resp = await authedFetch('/manager/banner', {
       method: 'PUT',
       headers: authHeaders(),
       body: JSON.stringify({ text: bannerDraft }),
@@ -129,7 +129,7 @@ export function SystemConfigView() {
 
   async function handleRoleChange(user: UserRecord, newRole: string) {
     setRoleError(null);
-    const resp = await fetch(`/manager/users/${user.id}`, {
+    const resp = await authedFetch(`/manager/users/${user.id}`, {
       method: 'PATCH',
       headers: authHeaders(),
       body: JSON.stringify({ role: newRole }),

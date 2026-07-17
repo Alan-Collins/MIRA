@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
-import { getToken } from '../lib/auth';
+import { getToken, authedFetch } from '../lib/auth';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
 
@@ -37,7 +37,7 @@ export function IssueReportsView() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${API_BASE}/manager/issue-reports`, { headers: authHeaders() })
+    authedFetch(`${API_BASE}/manager/issue-reports`, { headers: authHeaders() })
       .then((resp) => {
         if (!resp.ok) throw new Error(`Failed to load issue reports: ${resp.status}`);
         return resp.json() as Promise<IssueReport[]>;
@@ -60,7 +60,7 @@ export function IssueReportsView() {
     );
 
     try {
-      const resp = await fetch(`${API_BASE}/manager/issue-reports/${report.id}`, {
+      const resp = await authedFetch(`${API_BASE}/manager/issue-reports/${report.id}`, {
         method: 'PATCH',
         headers: authHeaders(true),
         body: JSON.stringify({ read }),

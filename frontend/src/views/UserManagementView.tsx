@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getToken } from '../lib/auth';
+import { getToken, authedFetch } from '../lib/auth';
 
 type UserRecord = {
   id: number;
@@ -14,7 +14,7 @@ function authHeaders(): Record<string, string> {
 }
 
 async function fetchUsers(): Promise<UserRecord[]> {
-  const resp = await fetch('/manager/users', { headers: authHeaders() });
+  const resp = await authedFetch('/manager/users', { headers: authHeaders() });
   if (!resp.ok) throw new Error(`Failed to load users (${resp.status})`);
   return resp.json();
 }
@@ -63,7 +63,7 @@ export function UserManagementView() {
     setDeleteTarget(null);
     setDeleteError(null);
 
-    const resp = await fetch(`/users/${target}`, {
+    const resp = await authedFetch(`/users/${target}`, {
       method: 'DELETE',
       headers: authHeaders(),
     });
@@ -90,7 +90,7 @@ export function UserManagementView() {
       return;
     }
 
-    const resp = await fetch('/users', {
+    const resp = await authedFetch('/users', {
       method: 'POST',
       headers: authHeaders(),
       body: JSON.stringify({ username, password, role }),
@@ -125,7 +125,7 @@ export function UserManagementView() {
   async function savePreferredName(userId: number) {
     setNameSaving(true);
     setNameError(null);
-    const resp = await fetch(`/manager/users/${userId}`, {
+    const resp = await authedFetch(`/manager/users/${userId}`, {
       method: 'PATCH',
       headers: authHeaders(),
       body: JSON.stringify({ preferred_name: nameDraft }),

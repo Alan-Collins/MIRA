@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getToken } from '../lib/auth';
+import { getToken, authedFetch } from '../lib/auth';
 
 type CourseRun = {
   id: number;
@@ -77,7 +77,7 @@ export function CoursePackagesView() {
   async function loadCourses() {
     setError(null);
     try {
-      const resp = await fetch('/courses', { headers: authHeaders() });
+      const resp = await authedFetch('/courses', { headers: authHeaders() });
       if (!resp.ok) throw new Error(`Failed to load courses (${resp.status})`);
       setCourses(await resp.json());
     } catch (e) {
@@ -86,7 +86,7 @@ export function CoursePackagesView() {
   }
 
   async function exportPackage(slug: string) {
-    const resp = await fetch(`/courses/${slug}/package`, {
+    const resp = await authedFetch(`/courses/${slug}/package`, {
       headers: { Authorization: `Bearer ${getToken()}` },
     });
     if (!resp.ok) {
@@ -127,7 +127,7 @@ export function CoursePackagesView() {
 
   async function previewPackageImport() {
     if (!packageBase64) return;
-    const resp = await fetch('/courses/packages/preview', {
+    const resp = await authedFetch('/courses/packages/preview', {
       method: 'POST',
       headers: authHeaders(),
       body: JSON.stringify(packagePayload()),
@@ -147,7 +147,7 @@ export function CoursePackagesView() {
 
   async function executePackageImport() {
     if (!packageBase64) return;
-    const resp = await fetch('/courses/packages/import', {
+    const resp = await authedFetch('/courses/packages/import', {
       method: 'POST',
       headers: authHeaders(),
       body: JSON.stringify(packagePayload()),

@@ -235,6 +235,63 @@ describe('validateToken', () => {
   });
 });
 
+describe('refreshSession', () => {
+  it('returns false without calling fetch when no token is stored', async () => {
+    const { refreshSession } = await import('./auth');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await refreshSession()).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    vi.unstubAllGlobals();
+  });
+
+  it('stores the new token and returns true on success', async () => {
+    const { setToken, refreshSession, getToken } = await import('./auth');
+    setToken('old');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ token: 'fresh', role: 'manager' }) }),
+    );
+
+    expect(await refreshSession()).toBe(true);
+    expect(getToken()).toBe('fresh');
+
+    vi.unstubAllGlobals();
+  });
+
+  it('clears the token and redirects to login on 401', async () => {
+    const { setToken, refreshSession, getToken } = await import('./auth');
+    setToken('stale');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401 }));
+    const onNavigate = vi.fn();
+    window.addEventListener('mira:navigate', onNavigate);
+
+    expect(await refreshSession()).toBe(false);
+    expect(getToken()).toBeNull();
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect((onNavigate.mock.calls[0][0] as CustomEvent).detail).toEqual({
+      route: 'login',
+      state: undefined,
+    });
+
+    window.removeEventListener('mira:navigate', onNavigate);
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps the token and returns false on a network error', async () => {
+    const { setToken, refreshSession, getToken } = await import('./auth');
+    setToken('keep');
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+
+    expect(await refreshSession()).toBe(false);
+    expect(getToken()).toBe('keep');
+
+    vi.unstubAllGlobals();
+  });
+});
+
 describe('authedFetch', () => {
   it('attaches the Authorization header from the stored token', async () => {
     const { setToken, authedFetch } = await import('./auth');

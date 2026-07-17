@@ -8,8 +8,19 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
+from datetime import datetime, timedelta, timezone
+
+from jose import jwt
+
 from mira.auth.password import hash_password, verify_password
-from mira.auth.tokens import create_access_token, decode_access_token
+from mira.auth import tokens as tokens_mod
+from mira.auth.tokens import (
+    ABSOLUTE_CAP_HOURS,
+    IDLE_TIMEOUT_MINUTES,
+    create_access_token,
+    decode_access_token,
+    refresh_access_token,
+)
 from mira.auth.repository import UserRepository, _DUMMY_HASH
 from mira.storage.sqlite import SqliteRepository
 
@@ -57,6 +68,75 @@ async def test_decode_tampered_token_returns_none(user_repo: UserRepository):
     token = create_access_token(user)
     tampered = token[:-5] + "XXXXX"
     assert await decode_access_token(tampered, user_repo) is None
+
+
+def _claims(token: str) -> dict:
+    return jwt.decode(token, tokens_mod._secret(), algorithms=[tokens_mod.ALGORITHM])
+
+
+async def test_token_idle_exp_is_idle_timeout_when_cap_is_far(user_repo: UserRepository):
+    user = await user_repo.create_user("slide1", "securepass12345", "user")
+    now = datetime.now(timezone.utc)
+    claims = _claims(create_access_token(user))
+    exp = datetime.fromtimestamp(claims["exp"], tz=timezone.utc)
+    # exp sits at ~now + IDLE_TIMEOUT_MINUTES, well before the absolute cap.
+    delta_min = (exp - now).total_seconds() / 60
+    assert IDLE_TIMEOUT_MINUTES - 2 <= delta_min <= IDLE_TIMEOUT_MINUTES + 1
+    cap = datetime.fromtimestamp(claims["cap"], tz=timezone.utc)
+    assert cap > exp
+
+
+async def test_token_exp_never_exceeds_absolute_cap(user_repo: UserRepository):
+    user = await user_repo.create_user("slide2", "securepass12345", "user")
+    # A cap only 5 minutes out must clamp the idle-window exp down to the cap.
+    near_cap = datetime.now(timezone.utc) + timedelta(minutes=5)
+    claims = _claims(create_access_token(user, cap=near_cap))
+    exp = datetime.fromtimestamp(claims["exp"], tz=timezone.utc)
+    assert exp <= near_cap + timedelta(seconds=1)
+
+
+async def test_refresh_preserves_absolute_cap(user_repo: UserRepository):
+    user = await user_repo.create_user("slide3", "securepass12345", "user")
+    original = create_access_token(user)
+    original_cap = _claims(original)["cap"]
+    refreshed = await refresh_access_token(original, user_repo)
+    assert refreshed is not None
+    new_token, new_user = refreshed
+    assert new_user.id == user.id
+    # The absolute cap must not move forward on refresh — that's what bounds the session.
+    assert _claims(new_token)["cap"] == original_cap
+
+
+async def test_refresh_returns_none_for_idle_expired_token(user_repo: UserRepository):
+    user = await user_repo.create_user("slide4", "securepass12345", "user")
+    now = datetime.now(timezone.utc)
+    # Hand-craft a token whose idle window has already elapsed but cap is still ahead.
+    payload = {
+        "sub": str(user.id),
+        "username": user.username,
+        "role": user.role,
+        "tv": user.token_version,
+        "cap": int((now + timedelta(hours=ABSOLUTE_CAP_HOURS)).timestamp()),
+        "exp": now - timedelta(minutes=1),
+    }
+    expired = jwt.encode(payload, tokens_mod._secret(), algorithm=tokens_mod.ALGORITHM)
+    assert await refresh_access_token(expired, user_repo) is None
+
+
+async def test_refresh_returns_none_when_absolute_cap_reached(user_repo: UserRepository):
+    user = await user_repo.create_user("slide5", "securepass12345", "user")
+    now = datetime.now(timezone.utc)
+    # Valid (unexpired) idle window, but the absolute cap is already in the past.
+    payload = {
+        "sub": str(user.id),
+        "username": user.username,
+        "role": user.role,
+        "tv": user.token_version,
+        "cap": int((now - timedelta(minutes=1)).timestamp()),
+        "exp": now + timedelta(minutes=30),
+    }
+    capped = jwt.encode(payload, tokens_mod._secret(), algorithm=tokens_mod.ALGORITHM)
+    assert await refresh_access_token(capped, user_repo) is None
 
 
 # ---------------------------------------------------------------------------
@@ -296,6 +376,29 @@ def test_patch_me_rejects_unknown_mentor_personality(client: TestClient):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 422
+
+
+def test_refresh_returns_new_token(client: TestClient):
+    login = client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
+    token = login.json()["token"]
+    resp = client.post("/auth/refresh", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["token"]
+    assert data["role"] == "manager"
+    # The refreshed token is accepted by a protected endpoint.
+    me = client.get("/auth/me", headers={"Authorization": f"Bearer {data['token']}"})
+    assert me.status_code == 200
+
+
+def test_refresh_missing_token_returns_401(client: TestClient):
+    resp = client.post("/auth/refresh")
+    assert resp.status_code == 401
+
+
+def test_refresh_invalid_token_returns_401(client: TestClient):
+    resp = client.post("/auth/refresh", headers={"Authorization": "Bearer nope"})
+    assert resp.status_code == 401
 
 
 def test_auth_me_missing_token(client: TestClient):

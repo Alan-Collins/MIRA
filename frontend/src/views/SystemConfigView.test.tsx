@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 
 const mockNavigate = vi.fn();
 vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
-vi.mock('../lib/auth', () => ({ getToken: () => 'manager-token', getUsername: () => 'admin' }));
+vi.mock('../lib/auth', () => ({ getToken: () => 'manager-token', getUsername: () => 'admin', authedFetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init) }));
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);

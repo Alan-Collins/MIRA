@@ -9,7 +9,14 @@ from fastapi.testclient import TestClient
 from jose import jwt
 
 from mira.auth.repository import UserRepository
-from mira.auth.tokens import ALGORITHM, EXPIRY_HOURS, _secret, create_access_token, decode_access_token
+from mira.auth.tokens import (
+    ABSOLUTE_CAP_HOURS,
+    ALGORITHM,
+    IDLE_TIMEOUT_MINUTES,
+    _secret,
+    create_access_token,
+    decode_access_token,
+)
 from mira.storage.sqlite import SqliteRepository
 
 TEST_ADMIN_PASSWORD = "StrongAdminPass1"
@@ -54,8 +61,10 @@ async def test_token_version_in_jwt(user_repo: UserRepository):
     assert payload["tv"] == user.token_version
 
 
-def test_2h_ttl():
-    assert EXPIRY_HOURS == 2
+def test_sliding_session_ttls():
+    # Sessions slide: a short idle window renewed on activity, under a hard cap.
+    assert IDLE_TIMEOUT_MINUTES == 60
+    assert ABSOLUTE_CAP_HOURS == 12
 
 
 # ---------------------------------------------------------------------------

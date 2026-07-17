@@ -41,6 +41,7 @@ vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
 const mockGetToken = vi.fn(() => 'manager-token');
 vi.mock('../lib/auth', () => ({
   getToken: () => mockGetToken(),
+  authedFetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
 }));
 
 const mockFetch = vi.fn();

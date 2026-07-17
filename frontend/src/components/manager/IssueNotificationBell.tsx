@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getToken } from '../../lib/auth';
+import { getToken, authedFetch } from '../../lib/auth';
 import { navigate } from '../../lib/navigate';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
@@ -28,7 +28,7 @@ export function IssueNotificationBell() {
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetch(`${API_BASE}/manager/issue-reports/unread-count`, { headers: authHeaders() })
+    authedFetch(`${API_BASE}/manager/issue-reports/unread-count`, { headers: authHeaders() })
       .then((resp) => (resp.ok ? resp.json() as Promise<{ unread_count: number }> : null))
       .then((data) => setCount(data?.unread_count ?? 0))
       .catch(() => setCount(0));
@@ -47,7 +47,7 @@ export function IssueNotificationBell() {
 
   async function loadUnread() {
     try {
-      const resp = await fetch(`${API_BASE}/manager/issue-reports`, { headers: authHeaders() });
+      const resp = await authedFetch(`${API_BASE}/manager/issue-reports`, { headers: authHeaders() });
       if (!resp.ok) return;
       const reports = await resp.json() as IssueNotification[];
       setItems(reports.filter((item) => !item.read_at));
@@ -60,7 +60,7 @@ export function IssueNotificationBell() {
     setItems((prev) => prev.filter((candidate) => candidate.id !== item.id));
     setCount((prev) => Math.max(0, prev - 1));
     try {
-      await fetch(`${API_BASE}/manager/issue-reports/${item.id}`, {
+      await authedFetch(`${API_BASE}/manager/issue-reports/${item.id}`, {
         method: 'PATCH',
         headers: authHeaders(true),
         body: JSON.stringify({ read: true }),
