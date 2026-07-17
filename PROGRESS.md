@@ -1,5 +1,20 @@
 # Progress
 
+## ✅ Theme the native datetime-picker popup (color-scheme) (2026-07-17)
+
+Follow-up to the form-control styling: clicking the calendar glyph opened a light-mode native
+picker on dark themes. The popup/scrollbars/`<select>` option lists are UA-rendered and only obey
+the CSS `color-scheme` property, so regular CSS couldn't reach them.
+
+- `tokens.css`: `:root` now declares `color-scheme: dark` (Carbon default + slate/ember/obsidian
+  inherit it); the four light themes (daylight, parchment, studio, chalk) set `color-scheme: light`.
+  This keeps every native control — datetime pickers, select popups, scrollbars, spin buttons — in
+  sync with the active theme app-wide, not just the availability panel.
+- Removed the now-obsolete `::-webkit-calendar-picker-indicator { filter: invert(1) }` hack from
+  `exercise-config.css`: with `color-scheme` set, the browser renders the glyph correctly for the
+  theme, and the invert would have double-flipped it (invisible on dark, wrong on light).
+- Pure CSS; frontend `vite build` green.
+
 ## ✅ Fix unstyled/overflowing form controls in config UIs (2026-07-17)
 
 Manager-reported styling gaps after the section code-language work:

@@ -1,4 +1,8 @@
 :root {
+  /* Tells the browser to render native controls (datetime pickers, <select>
+     popups, scrollbars, spin buttons) dark by default. Light themes below flip
+     this to `light`, keeping every native surface in sync with the theme. */
+  color-scheme: dark;
   --bg:           #0d1117;
   --surface:      #161b22;
   --surface2:     #1c2128;
@@ -103,6 +107,7 @@ html[data-theme="obsidian"] {
 }
 
 html[data-theme="daylight"] {
+  color-scheme: light;
   --bg:           #f6f8fa;
   --surface:      #ffffff;
   --surface2:     #eef1f4;
@@ -127,6 +132,7 @@ html[data-theme="daylight"] {
 }
 
 html[data-theme="parchment"] {
+  color-scheme: light;
   --bg:           #fdf6ef;
   --surface:      #ffffff;
   --surface2:     #f5e8d8;
@@ -151,6 +157,7 @@ html[data-theme="parchment"] {
 }
 
 html[data-theme="studio"] {
+  color-scheme: light;
   --bg:           #ffffff;
   --surface:      #ffffff;
   --surface2:     #f7f7f8;
@@ -175,6 +182,7 @@ html[data-theme="studio"] {
 }
 
 html[data-theme="chalk"] {
+  color-scheme: light;
   --bg:           #ffffff;
   --surface:      #ffffff;
   --surface2:     #f0f0f0;
