@@ -24,6 +24,12 @@ from ...execution.hidden_tests import (
     generate_nonce,
     hidden_test_status,
 )
+from ...execution.types import is_setup_failure, strip_setup_marker
+
+# Printed by the trivial student program the before_script smoke test runs; its
+# presence in stdout proves the setup script ran AND the student program still
+# executed afterwards (see MentorToolExecutor._before_script_error).
+SETUP_SMOKE_MARKER = "__MIRA_SETUP_SMOKE_OK__"
 from ...learning.mentor_tools import (
     get_assignment_context,
     get_current_course_context,
@@ -743,6 +749,47 @@ class MentorStandaloneToolExecutor:
             )
         return None
 
+    async def _before_script_error(self, *, before_script: str) -> str | None:
+        """Smoke-test the setup script end to end before reporting success.
+
+        Runs the before-script followed by a trivial student program and
+        confirms both that setup exits cleanly and that the student program
+        still runs afterwards (its marker reaches stdout). This catches a setup
+        script that fails outright, and one that would swallow the student run,
+        so a mentor never hands a student an exercise whose sandbox is broken.
+        Skipped when no runner is wired (unit tests without Docker); a runner
+        error (as opposed to a setup failure) is inconclusive and does not block.
+        """
+        if self._runner is None or not before_script.strip():
+            return None
+        # Mentor-created coding exercises run as python (see the student-facing
+        # tool); match that for the smoke test.
+        language = "python"
+        try:
+            result = await self._runner.run(
+                f"print({SETUP_SMOKE_MARKER!r})\n",
+                language,
+                "",
+                before_script=before_script,
+            )
+        except Exception as exc:
+            logger.error("before_script smoke test failed to run: %s", exc)
+            return None
+        if is_setup_failure(result):
+            detail = strip_setup_marker(result.stderr).strip()
+            msg = (
+                "Error: the sandbox setup script (before_script) failed to run, so students "
+                "could not use this exercise. Fix the setup script and try again."
+            )
+            return f"{msg} Setup error: {detail}" if detail else msg
+        if SETUP_SMOKE_MARKER not in result.stdout:
+            return (
+                "Error: the sandbox setup script (before_script) stopped the student's code "
+                "from running (its output never appeared). Ensure the setup script does not "
+                "exit before the student's program runs, then try again."
+            )
+        return None
+
     async def execute(self, tool_name: str, tool_input: dict) -> str:
         dispatch = {
             "create_exercise": self._create_exercise,
@@ -981,6 +1028,12 @@ class MentorStandaloneToolExecutor:
             )
             if verb_error is not None:
                 return verb_error
+            # Smoke-test the setup script end to end before creating the exercise
+            # so a broken sandbox is caught here, not by the first student.
+            before_script = tool_input.get("before_script") or ""
+            before_error = await self._before_script_error(before_script=before_script)
+            if before_error is not None:
+                return before_error
             criteria_fields: dict[str, Any] = {}
             if objective_references:
                 criteria_fields["objective_ids_json"] = objective_ids_json

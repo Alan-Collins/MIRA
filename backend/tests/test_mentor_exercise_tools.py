@@ -65,8 +65,26 @@ class FakeRepo:
 
 
 class FakeRunner:
-    async def run(self, script, language, args=""):
+    async def run(self, script, language, args="", **kwargs):
         from mira.execution.types import RunResult
+        # Simulate a real successful execution: echo any printed marker so the
+        # before_script smoke test (which prints SETUP_SMOKE_MARKER) sees it.
+        from mira.orchestration.tools.mentor import SETUP_SMOKE_MARKER
+        stdout = f"{SETUP_SMOKE_MARKER}\n" if SETUP_SMOKE_MARKER in script else ""
+        return RunResult(stdout=stdout, stderr="", exit_code=0)
+
+
+class SetupFailingRunner:
+    """Runner whose sandbox setup (before_script) always fails."""
+
+    async def run(self, script, language, args="", **kwargs):
+        from mira.execution.types import RunResult, SETUP_FAILED_MARKER
+        if kwargs.get("before_script"):
+            return RunResult(
+                stdout="",
+                stderr=f"mkdir: cannot create directory\n{SETUP_FAILED_MARKER}\n",
+                exit_code=1,
+            )
         return RunResult(stdout="", stderr="", exit_code=0)
 
 
@@ -285,13 +303,13 @@ class FakeExerciseRepo:
         )
 
 
-def _make_service_with_exercise_repo(llm, exercise_repo) -> tuple[ChatService, FakeWS]:
+def _make_service_with_exercise_repo(llm, exercise_repo, runner=None) -> tuple[ChatService, FakeWS]:
     repo = FakeRepo()
     conn_manager = ConnectionManager()
     service = ChatService(
         repo=repo,
         llm=llm,
-        runner=FakeRunner(),
+        runner=runner or FakeRunner(),
         prompt_loader=PromptLoader(PROMPTS_DIR),
         personas=build_default_registry(),
         conn_manager=conn_manager,
@@ -400,6 +418,44 @@ async def test_create_exercise_tool_forwards_before_script() -> None:
     assert llm.tool_result.startswith("Exercise created with ID 1.")
     assert "#/exercise/1)" in llm.tool_result
     assert exercise_repo.created[0]["before_script"] == "mkdir data\necho seed > data/in.txt\n"
+
+
+async def test_create_exercise_blocks_and_reports_when_before_script_fails() -> None:
+    """A setup script that fails its smoke test must not create the exercise;
+    the tool returns an actionable error instead of a success link."""
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "pair_coding",
+            "title": "Broken Setup",
+            "description": "Practice with seeded input.",
+            "before_script": "mkdir /root/nope\n",
+        },
+    )
+    service, ws = _make_service_with_exercise_repo(
+        llm, exercise_repo, runner=SetupFailingRunner()
+    )
+    service._conns.register("mentor-standalone-badsetup", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-badsetup",
+        is_popup=False,
+        parent_conv_id=None,
+        user=UserRef(id=42, username="42"),
+        ws=ws,
+    )
+    await service.on_chat_message(
+        conv_id="mentor-standalone-badsetup",
+        content="make me an exercise",
+        user=UserRef(id=42, username="42"),
+    )
+
+    assert llm.tool_result is not None
+    assert "error" in llm.tool_result.lower()
+    assert "before_script" in llm.tool_result or "setup script" in llm.tool_result
+    # The broken exercise must not be persisted.
+    assert len(exercise_repo.created) == 0
 
 
 async def test_create_exercise_tool_validates_before_script_limit() -> None:
