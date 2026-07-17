@@ -1,8 +1,7 @@
 """Unit tests for MentorStandaloneToolExecutor at the post-refactor seam.
 
 These exercise the executor class directly with fake repos (no ChatService),
-pinning the W4 fail-closed screening on the student-reachable create_exercise
-path so the guarantee survives the A2 decomposition.
+pinning the create_exercise behaviour so it survives the A2 decomposition.
 """
 
 from __future__ import annotations
@@ -51,14 +50,9 @@ class FakeExerciseRepo:
         )
 
 
-class ScreenerOutageLLM:
-    """`complete` (called only by screen_exercise_content) always errors."""
-
-    async def complete(self, **kwargs) -> str:
-        raise RuntimeError("screener down")
-
-
 class SafeScreenerLLM:
+    """`complete` is not exercised by create_exercise (screening removed)."""
+
     async def complete(self, **kwargs) -> str:
         return json.dumps({"is_safe": True, "reason": ""})
 
@@ -134,28 +128,7 @@ async def test_get_exercise_authoring_guide_returns_full_spec() -> None:
     assert "navigator" in guide
 
 
-async def test_create_exercise_fails_closed_when_screener_unavailable() -> None:
-    repo = FakeExerciseRepo()
-    executor, broadcasts = _make_executor(ScreenerOutageLLM(), repo)
-
-    result = await executor.execute(
-        "create_exercise",
-        {
-            "kind": "ta_office_hours",
-            "title": "Recursion practice",
-            "manager_prompt": "Focus on base cases.",
-            "ta_topics": _TA_TOPICS,
-        },
-    )
-
-    assert result.startswith("Error:")
-    assert "unsafe" in result
-    # Fail-closed: a screener outage must not create an exercise or broadcast.
-    assert repo.created == []
-    assert broadcasts == []
-
-
-async def test_create_exercise_succeeds_when_screener_passes() -> None:
+async def test_create_exercise_succeeds() -> None:
     repo = FakeExerciseRepo()
     executor, broadcasts = _make_executor(SafeScreenerLLM(), repo)
 

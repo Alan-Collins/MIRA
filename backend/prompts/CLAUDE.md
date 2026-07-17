@@ -14,7 +14,7 @@ Templates are grouped into subdirectories by role:
 - `mentor/` — the mentor personas and authoring guide, plus `mentor/personalities/` (the
   selectable mentor voices: `warm`, `formal`, `socratic`, `mentor`).
 - `pipeline_workers/` — single-shot background LLM calls (evidence/objective extraction, material
-  indexing, manager-prompt screening, exercise drafting).
+  indexing, exercise drafting).
 - `shared/` — consumer-neutral fragments injected into several prompts via a `{name}` placeholder
   so a shared standard has one source of truth (e.g. `verb_evidence_standards.md`, the verb →
   evidence-floor table injected into both `extract_learning_evidence.md` and `draft_exercise.md`).
@@ -65,7 +65,6 @@ Pipeline workers (`pipeline_workers/`; structured output, no caching):
   spans the backend resolves to exact material slices).
 - `index_assignment.md` — the assignment section router: per section, keep the instructor's
   wording verbatim or compress background to a topic summary, and link assessed objectives.
-- `screen_manager_prompt.md` — pre-save safety screen for manager-authored exercise prompts.
 - `draft_exercise.md` — drafts a new exercise from a manager brief.
 - `review_exercise_evidence.md` — module-review AI check: judges, per targeted criterion,
   whether an exercise's actual content can elicit clear mastery evidence.

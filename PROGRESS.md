@@ -1,5 +1,29 @@
 # Progress
 
+## ✅ Remove LLM screening of exercise `manager_prompt` (keep runtime wrapping) (2026-07-17)
+
+A manager reported a legitimate TA-office-hours `manager_prompt` ("Push the user towards stating
+the functional significance… be careful not to reveal the answer") being rejected on save by the
+Haiku screener as "commands to an AI". That is exactly what `manager_prompt` is *for* — behavioural
+guidance from a privileged author — so the save-time content screener was a category error:
+managers already have full exercise CRUD, and the mentor-tool path self-scopes created exercises to
+the author (`target_user_id=user_id`), so injection there can only affect the author's own sessions.
+
+- **Removed Layer B (save-time screener).** Deleted `exercise/service.py`
+  (`screen_exercise_content`) and `prompts/pipeline_workers/screen_manager_prompt.md`. Dropped the
+  three call sites: `POST /exercises`, `PUT /exercises/{id}` (`exercise/routes.py`), and the mentor
+  `create_exercise` tool (`orchestration/tools/mentor.py`). Removed now-dead `_llm_client` /
+  `_prompt_loader` route helpers.
+- **Kept Layer A (runtime containment).** `manager_prompt_block()` still wraps the prompt in
+  `<exercise_instructions>` with the "core persona instructions take precedence" preamble — the
+  durable defense that actually protects persona instructions at inference time.
+- **Tests.** Rewrote `test_manager_prompt_screening.py`: retained the wrapping assertions; added
+  Part B proving the screener module is gone and that a behavioural-guidance prompt now saves via
+  HTTP (create + update) and the mentor tool without any screening LLM call. Removed the obsolete
+  fail-closed screener test in `test_mentor_standalone_tool_executor.py`. Updated `backend/CLAUDE.md`
+  and `backend/prompts/CLAUDE.md` pipeline-worker notes. Full suite: 1906 passed (1 pre-existing
+  unrelated LTI teardown-ordering error, passes in isolation).
+
 ## ✅ TA office hours — decouple mastery scope from completion (per-topic objectives/criteria + expected answers) (2026-07-17)
 
 Reworked TA office-hours authoring so a topic's **mastery scope** (objectives/criteria) and its

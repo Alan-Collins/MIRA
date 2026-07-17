@@ -27,7 +27,6 @@ from ..storage.user_exercise_state_repository import (
 )
 from .drafter import DraftError
 from .file_service import InvalidFilename, build_run_kwargs, sanitize_filename
-from .service import screen_exercise_content
 from .utils import (
     assign_persona_names as _assign_persona_names,
     assign_persona_names_for_ta_topics as _assign_persona_names_for_ta_topics,
@@ -654,14 +653,6 @@ def _chat_service(request: Request):
     return request.app.state.chat_service
 
 
-def _llm_client(request: Request):
-    return request.app.state.llm_client
-
-
-def _prompt_loader(request: Request):
-    return request.app.state.prompt_loader
-
-
 def _exercise_drafter(request: Request):
     return request.app.state.exercise_drafter
 
@@ -1022,14 +1013,6 @@ async def create_exercise(
     repo = _exercise_repo(request)
     if await repo.title_exists_for_kind(kind=body.kind, title=body.title):
         raise HTTPException(status_code=409, detail="Exercise title already exists for this kind")
-    is_safe, reason = await screen_exercise_content(
-        _llm_client(request), _prompt_loader(request), body.manager_prompt
-    )
-    if not is_safe:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Exercise prompt was flagged as potentially unsafe: {reason}. Please rephrase.",
-        )
     if body.kind == "broken_code":
         if not (body.starter_code or "").strip():
             raise HTTPException(
@@ -1137,15 +1120,6 @@ async def update_exercise(
     _user: User = Depends(require_role("manager")),
 ) -> ExerciseResponse:
     fields = body.model_dump(exclude_unset=True)
-    if "manager_prompt" in fields:
-        is_safe, reason = await screen_exercise_content(
-            _llm_client(request), _prompt_loader(request), fields["manager_prompt"]
-        )
-        if not is_safe:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Exercise prompt was flagged as potentially unsafe: {reason}. Please rephrase.",
-            )
     repo = _exercise_repo(request)
     existing = await repo.get(exercise_id)
     if existing is None:

@@ -18,7 +18,6 @@ from pydantic import BaseModel
 
 from ...course.verb_kind_fit import evaluate_verb_kind_fit
 from ...exercise.constants import EXERCISE_FIELD_LIMITS as _EXERCISE_FIELD_LIMITS
-from ...exercise.service import screen_exercise_content
 from ...execution.base import CodeRunner
 from ...execution.hidden_tests import (
     build_hidden_test_script,
@@ -890,16 +889,6 @@ class MentorStandaloneToolExecutor:
             value = tool_input.get(field)
             if isinstance(value, str) and len(value) > limit:
                 return f"Error: {field} exceeds maximum length of {limit} characters."
-        is_safe, reason = await screen_exercise_content(
-            self._llm, self._prompts, tool_input.get("manager_prompt"),
-            # Student-reachable path: a screener outage must block, not allow.
-            fail_open=False,
-        )
-        if not is_safe:
-            return (
-                f"Error: the manager_prompt was flagged as potentially unsafe "
-                f"({reason}). Please revise it."
-            )
         try:
             kind = tool_input.get("kind", "ta_office_hours")
             description = (

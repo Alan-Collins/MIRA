@@ -80,9 +80,8 @@ All **conversation personas** (`student`, `pair_coder`, `mentor`, `mentor_standa
 pass `cache=True` to `AnthropicClient.complete()` or `complete_with_tools()`. Conversation
 message lists grow with each turn, making them the primary beneficiaries of caching.
 
-**Pipeline workers** (summarizer, course-setup pipelines, exercise-content
-screener) **must not** use `cache=True` — the 5-minute TTL is unlikely to yield savings at
-current usage levels.
+**Pipeline workers** (summarizer, course-setup pipelines) **must not** use `cache=True` — the
+5-minute TTL is unlikely to yield savings at current usage levels.
 
 `cache=True` does **not** use a top-level `cache_control` (that auto-anchors the one breakpoint on
 the volatile final turn, so tool turns blow it away). Instead it places two explicit breakpoints —
