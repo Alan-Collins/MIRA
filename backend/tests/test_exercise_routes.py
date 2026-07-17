@@ -637,9 +637,11 @@ class _StubRunner:
     def __init__(self, result):
         self.result = result
         self.calls: list[tuple[str, str, str]] = []
+        self.kwargs: list[dict] = []
 
-    async def run(self, script: str, language: str, args: str = ""):
+    async def run(self, script: str, language: str, args: str = "", **kwargs):
         self.calls.append((script, language, args))
+        self.kwargs.append(kwargs)
         if self.result.exit_code == 0:
             from mira.execution.types import RunResult
             return RunResult(
@@ -714,6 +716,29 @@ def test_debug_hidden_tests_runs_candidate_solution_and_reports_passed(client: T
     assert language == "python"
     assert "def solve():" in script
     assert "assert solve() == 42" in script
+
+
+def test_debug_hidden_tests_runs_the_stored_before_script(client: TestClient):
+    """The saved-exercise diagnostic must run the exercise's setup script so it
+    exercises the same before-script -> student path a real session does."""
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    ex_id = _create_pair_with_hidden_tests(
+        client, token, before_script="touch a.txt b.txt\n",
+    )
+    stub, original = _install_runner(
+        client, RunResult(stdout="", stderr="", exit_code=0),
+    )
+    try:
+        resp = client.post(
+            f"/exercises/{ex_id}/debug/hidden-tests",
+            json={"candidate_solution": "def solve():\n    return 42\n"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    assert stub.kwargs[0].get("before_script") == "touch a.txt b.txt\n"
 
 
 def test_debug_hidden_tests_reports_failed_with_stderr(client: TestClient):
@@ -872,6 +897,51 @@ def test_adhoc_debug_hidden_tests_defaults_language_to_python(client: TestClient
     assert resp.status_code == 200, resp.text
     assert resp.json()["language"] == "python"
     assert stub.calls[0][1] == "python"
+
+
+def test_adhoc_debug_hidden_tests_forwards_before_script(client: TestClient):
+    """The ad-hoc diagnostic forwards the editor's (possibly unsaved) setup
+    script so a manager can iterate on before_script + tests together."""
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    stub, original = _install_runner(
+        client, RunResult(stdout="", stderr="", exit_code=0),
+    )
+    try:
+        resp = client.post(
+            "/exercises/debug/hidden-tests",
+            json={
+                "hidden_tests": "assert solve() == 42",
+                "candidate_solution": "def solve():\n    return 42\n",
+                "before_script": "touch a.txt b.txt\n",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    assert stub.kwargs[0].get("before_script") == "touch a.txt b.txt\n"
+
+
+def test_adhoc_debug_hidden_tests_omits_before_script_when_absent(client: TestClient):
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    stub, original = _install_runner(
+        client, RunResult(stdout="", stderr="", exit_code=0),
+    )
+    try:
+        resp = client.post(
+            "/exercises/debug/hidden-tests",
+            json={
+                "hidden_tests": "assert solve() == 42",
+                "candidate_solution": "def solve():\n    return 42\n",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    assert "before_script" not in stub.kwargs[0]
 
 
 def test_adhoc_debug_hidden_tests_rejects_blank_hidden_tests(client: TestClient):

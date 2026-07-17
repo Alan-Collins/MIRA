@@ -1463,6 +1463,7 @@ class AdhocHiddenTestsDebugBody(BaseModel):
     hidden_tests: Annotated[str, Field(min_length=1, max_length=32000)]
     candidate_solution: Annotated[str, Field(min_length=1, max_length=32000)]
     language: str = "python"
+    before_script: Annotated[str | None, Field(max_length=32000)] = None
 
 
 async def _run_hidden_tests_debug(
@@ -1471,6 +1472,7 @@ async def _run_hidden_tests_debug(
     hidden_tests: str,
     candidate: str,
     language: str,
+    before_script: str | None = None,
     exercise: Exercise | None = None,
 ) -> dict:
     """Concatenate a candidate solution with hidden tests and run it sandboxed.
@@ -1478,6 +1480,11 @@ async def _run_hidden_tests_debug(
     Shared by both the saved-exercise and ad-hoc debug endpoints. Mirrors the
     pair-coder ``run_hidden_tests`` tool path (minus evidence persistence) and
     returns raw stdout/stderr/exit code so a manager can iterate on tests.
+
+    ``before_script`` is passed explicitly by the caller — the stored value for
+    the saved-exercise path, the editor's current (possibly unsaved) text for
+    the ad-hoc path — so the diagnostic runs the same setup script the real
+    session runs, rather than silently skipping it.
     """
     from ..execution.hidden_tests import (
         build_hidden_test_script,
@@ -1485,6 +1492,7 @@ async def _run_hidden_tests_debug(
         hidden_test_status,
         strip_sentinel,
     )
+    from ..execution.types import strip_setup_marker
 
     if not candidate.strip():
         raise HTTPException(status_code=422, detail="candidate_solution must not be blank.")
@@ -1499,16 +1507,21 @@ async def _run_hidden_tests_debug(
     nonce = generate_nonce()
     script = build_hidden_test_script(candidate, hidden_tests, language, nonce=nonce)
     runner = request.app.state.runner
+    # Data files + resource overrides come from the exercise; the setup script
+    # is supplied explicitly (so the ad-hoc path can use the editor's unsaved
+    # text). ``build_run_kwargs`` may add the exercise's stored before_script —
+    # override it with the caller's value so the two paths behave identically.
     run_kwargs = await build_run_kwargs(exercise, _exercise_file_store(request))
-    # The debug path supplies hidden_tests/candidate directly, so drop any
-    # before_script the exercise carries — keep only data files + resource limits.
-    run_kwargs.pop("before_script", None)
+    if before_script:
+        run_kwargs["before_script"] = before_script
+    else:
+        run_kwargs.pop("before_script", None)
     result = await runner.run(script, language, "", **run_kwargs)
     return {
         "status": hidden_test_status(result, nonce=nonce),
         "exit_code": result.exit_code,
-        "stdout": strip_sentinel(result.stdout, nonce),
-        "stderr": strip_sentinel(result.stderr, nonce),
+        "stdout": strip_setup_marker(strip_sentinel(result.stdout, nonce)),
+        "stderr": strip_setup_marker(strip_sentinel(result.stderr, nonce)),
         "language": language,
     }
 
@@ -1530,6 +1543,7 @@ async def debug_hidden_tests_adhoc(
         hidden_tests=body.hidden_tests,
         candidate=body.candidate_solution,
         language=body.language or "python",
+        before_script=body.before_script,
     )
 
 
@@ -1563,6 +1577,7 @@ async def debug_hidden_tests(
         hidden_tests=exercise.hidden_tests,
         candidate=body.candidate_solution,
         language=exercise.starter_code_language or "python",
+        before_script=exercise.before_script,
         exercise=exercise,
     )
 

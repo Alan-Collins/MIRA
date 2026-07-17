@@ -1196,6 +1196,10 @@ export function ExerciseConfigView() {
           hidden_tests: metaForm.hidden_tests,
           candidate_solution: hiddenTestsCandidate,
           language: pairForm.starter_code_language,
+          // Send the editor's current (possibly unsaved) setup script so the
+          // diagnostic runs the same before-script -> student path a real
+          // session does. Omit when blank.
+          before_script: pairForm.before_script || null,
         }),
       });
       if (!resp.ok) {

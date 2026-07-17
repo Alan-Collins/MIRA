@@ -1065,6 +1065,9 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
     expect(screen.getByRole('button', { name: /^run hidden tests$/i })).toBeInTheDocument();
 
     setCodeField(/candidate solution/i, 'def solve():\n    return 42\n');
+    // The editor's current (unsaved) setup script must ride along so the
+    // diagnostic runs the same before-script -> student path as a real session.
+    setCodeField(/sandbox setup script/i, 'touch a.txt b.txt\n');
     await user.click(screen.getByRole('button', { name: /^run hidden tests$/i }));
 
     await waitFor(() => {
@@ -1077,6 +1080,7 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
       expect(body.hidden_tests).toBe('assert solve() == 42');
       expect(body.candidate_solution).toBe('def solve():\n    return 42\n');
       expect(body.language).toBe('python');
+      expect(body.before_script).toBe('touch a.txt b.txt\n');
     });
     const result = await screen.findByLabelText(/hidden tests result/i);
     expect(within(result).getByText('passed')).toBeInTheDocument();
