@@ -64,3 +64,23 @@ describe('TopBar — Leave Session button', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
+
+describe('TopBar — Return to exercise configuration button', () => {
+  it('is absent when onReturnToConfig is not provided', () => {
+    render(<TopBar logoLabel="MIRA" status={mockStatus} onLeave={vi.fn()} />);
+    expect(
+      screen.queryByRole('button', { name: /return to exercise configuration/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('renders and calls onReturnToConfig when provided', async () => {
+    const onReturnToConfig = vi.fn();
+    render(
+      <TopBar logoLabel="MIRA" status={mockStatus} onLeave={vi.fn()} onReturnToConfig={onReturnToConfig} />
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: /return to exercise configuration/i }),
+    );
+    expect(onReturnToConfig).toHaveBeenCalledOnce();
+  });
+});

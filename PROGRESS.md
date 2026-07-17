@@ -1,5 +1,29 @@
 # Progress
 
+## ✅ Easier exercise testing: card "Test" button + "Return to exercise configuration" (2026-07-17)
+
+A manager reported that while test-driving an exercise there was no quick way back to the config
+form (they had to go Content → Exercise configuration by hand), and that testing an exercise
+required opening its edit form and scrolling to the Test button.
+
+- **"Return to exercise configuration" button while test-driving.** `TopBar` gained an optional
+  `onReturnToConfig` prop rendering the button. Each live test-session view (`OfficeHoursView`,
+  `PairCodingView`, `BrokenCodeView`, `PredictRunView`) detects test mode via
+  `routeState.exercise.testDraftId != null` and wires the button to `navigate('exercise-config')`
+  (the open form is already snapshotted to localStorage, so it restores exactly as left).
+  `PersonaSelectView` (the TA test-mode landing between sessions) shows the same button in its
+  header when `testDraftId` is set.
+- **Carry `testDraftId` through pair/broken/predict launches.** `ExerciseConfigView.launchTest`
+  now includes `testDraftId` on the exercise object for those kinds too (TA already did), so the
+  views can distinguish a manager test-run from a real student session.
+- **Card "Test" button.** Exercise cards now have Edit · **Test** · Delete. `startTestFromCard`
+  calls `openEdit(ex)` then sets `pendingTestId`; an effect launches the test once the form state
+  has settled (so `buildExercisePayload` sees the populated form), testing the *saved* row
+  (`source_exercise_id` = card id) with one click.
+- **Tests.** `TopBar` (button present/absent + click), `PersonaSelectView` (return button in/out of
+  test mode), `OfficeHoursView` (button gated on `testDraftId` + navigates), `ExerciseConfigView`
+  (card Test → test-draft with `source_exercise_id` → navigate). Full suite: 1312 passing, tsc clean.
+
 ## ✅ Sliding sessions (keep active authors logged in) + redirect-to-login on 401 (2026-07-17)
 
 A manager reported anxiety about losing exercise-authoring progress: the JWT had a **hard 2 h

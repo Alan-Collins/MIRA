@@ -8,10 +8,14 @@ interface TopBarProps {
   status?: WsStatusKind;
   onLeave?: () => void;
   onEnd?: () => void;
+  /** When set, renders a "Return to exercise configuration" button — shown while
+   *  a manager is test-driving an exercise so they can jump straight back to the
+   *  config form instead of navigating Content → Exercise configuration by hand. */
+  onReturnToConfig?: () => void;
   children?: ReactNode;
 }
 
-export function TopBar({ logoLabel, logoSuffix, status, onLeave, onEnd, children }: TopBarProps) {
+export function TopBar({ logoLabel, logoSuffix, status, onLeave, onEnd, onReturnToConfig, children }: TopBarProps) {
   const [showLeaveModal, setShowLeaveModal] = useState(false);
 
   function handleLeaveClick() {
@@ -31,6 +35,14 @@ export function TopBar({ logoLabel, logoSuffix, status, onLeave, onEnd, children
           {logoSuffix && <span> {logoSuffix}</span>}
         </div>
         {children}
+        {onReturnToConfig && (
+          <button
+            className="btn-secondary return-to-config-btn"
+            onClick={onReturnToConfig}
+          >
+            Return to exercise configuration
+          </button>
+        )}
         {onLeave && (
           <button
             className="btn-secondary leave-btn"

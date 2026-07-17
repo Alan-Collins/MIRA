@@ -1269,6 +1269,50 @@ describe('ExerciseConfigView — test exercise', () => {
       ),
     );
   });
+
+  it('card "Test" button tests the saved exercise without opening the form first', async () => {
+    const user = userEvent.setup();
+    const SAVED = {
+      id: 7, kind: 'pair_coding', title: 'Saved Pair', status: 'draft',
+      mode: 'driver', focus: 'medium', ta_topics: [], allow_student_reset: true,
+      created_at: 't', updated_at: 't',
+    };
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/exercises?kind=pair_coding') return makeResponse([SAVED]);
+      if (url === '/exercises/7/test-sessions') return makeResponse([]);
+      if (url === '/exercises/test-draft' && opts?.method === 'POST') {
+        return makeResponse({ draft_exercise_id: 99 });
+      }
+      if (url === '/exercises/99/test-sessions' && opts?.method === 'POST') {
+        return makeResponse({ conv_id: 'pair-abc', seq: 1, name: 'test_session_1', created_at: 't' });
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByText('Saved Pair'));
+
+    await user.click(screen.getByRole('button', { name: /^test$/i }));
+
+    await waitFor(() => {
+      const draftCall = mockFetch.mock.calls.find(
+        (a) => a[0] === '/exercises/test-draft' && (a[1] as RequestInit)?.method === 'POST',
+      );
+      expect(draftCall).toBeDefined();
+      // Tests the SAVED row: source_exercise_id is the card's id.
+      expect(JSON.parse((draftCall![1] as RequestInit).body as string)).toMatchObject({
+        kind: 'pair_coding', title: 'Saved Pair', source_exercise_id: 7,
+      });
+    });
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'pair-coding',
+        expect.objectContaining({ exerciseId: 99, convId: 'pair-abc' }),
+      ),
+    );
+  });
 });
 
 describe('ExerciseConfigView — Draft with AI', () => {

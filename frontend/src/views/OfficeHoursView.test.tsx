@@ -442,6 +442,24 @@ describe('OfficeHoursView — Leave Session', () => {
     expect(screen.getByRole('button', { name: /leave session/i })).toBeInTheDocument();
   });
 
+  it('shows "Return to exercise configuration" only when test-driving (exercise.testDraftId set)', async () => {
+    await renderOfficeHoursView();
+    expect(
+      screen.queryByRole('button', { name: /return to exercise configuration/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('return-to-config button navigates to exercise-config in test mode', async () => {
+    const user = userEvent.setup();
+    const events: CustomEvent[] = [];
+    const listener = (e: Event) => events.push(e as CustomEvent);
+    window.addEventListener('mira:navigate', listener);
+    await renderOfficeHoursView({ exercise: { ...MOCK_EXERCISE, testDraftId: 42 } });
+    await user.click(screen.getByRole('button', { name: /return to exercise configuration/i }));
+    window.removeEventListener('mira:navigate', listener);
+    expect(events.map((e) => e.detail.route)).toContain('exercise-config');
+  });
+
   it("clicking Leave Session shows modal with Still in progress and I'm finished options", async () => {
     const user = userEvent.setup();
     await renderOfficeHoursView();

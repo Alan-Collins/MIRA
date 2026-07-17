@@ -125,6 +125,7 @@ function DiagnosisPanel({ onSubmit }: DiagnosisPanelProps) {
 }
 
 export function BrokenCodeView({ routeState }: Props) {
+  const isTest = routeState?.exercise?.testDraftId != null;
   const hasRouteConvId = Boolean(routeState?.convId);
   const loadState: 'ready' | 'no-exercise' = hasRouteConvId ? 'ready' : 'no-exercise';
   const [convId, setConvId] = useState(routeState?.convId ?? '');
@@ -486,6 +487,7 @@ export function BrokenCodeView({ routeState }: Props) {
         status={status}
         onLeave={handleLeaveInProgress}
         onEnd={handleFinishExercise}
+        onReturnToConfig={isTest ? () => navigate('exercise-config') : undefined}
       >
         {description && (
           <Tooltip text="View a description of this exercise." placement="below">

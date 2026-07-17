@@ -156,6 +156,20 @@ describe('PersonaSelectView — manager test mode', () => {
     await renderView(TEST_EXERCISE);
     expect(screen.queryByRole('button', { name: /back/i })).not.toBeInTheDocument();
   });
+
+  it('offers a "Return to exercise configuration" button that navigates to the config form', async () => {
+    await renderView(TEST_EXERCISE);
+    const btn = screen.getByRole('button', { name: /return to exercise configuration/i });
+    await userEvent.click(btn);
+    expect(mockNavigate).toHaveBeenCalledWith('exercise-config');
+  });
+
+  it('does not show the return-to-config button outside test mode', async () => {
+    await renderView();
+    expect(
+      screen.queryByRole('button', { name: /return to exercise configuration/i }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe('PersonaSelectView — topic progress labels', () => {

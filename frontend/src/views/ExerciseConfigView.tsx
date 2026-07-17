@@ -347,6 +347,10 @@ export function ExerciseConfigView() {
   const [testSessions, setTestSessions] = useState<TestSessionItem[]>([]);
   const [showTestConfirm, setShowTestConfirm] = useState(false);
   const [testError, setTestError] = useState<string | null>(null);
+  // Set by a card's "Test" button: openEdit loads the saved exercise into the
+  // form, then this effect launches the test once the form state has settled so
+  // buildExercisePayload sees the populated form.
+  const [pendingTestId, setPendingTestId] = useState<number | null>(null);
   const [transcriptConv, setTranscriptConv] = useState<string | null>(null);
   const firstRun = useRef(true);
   const [courseRuns, setCourseRuns] = useState<CourseRun[]>([]);
@@ -426,6 +430,22 @@ export function ExerciseConfigView() {
     if (!showForm) return;
     writeFormSnapshot({ activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject, predictionItems });
   }, [showForm, activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject, predictionItems]);
+
+  // Once the card-triggered edit form is populated for the pending exercise,
+  // launch its test session. Guarded so it fires exactly once per request.
+  useEffect(() => {
+    if (pendingTestId === null) return;
+    if (!showForm || editingId !== pendingTestId) return;
+    setPendingTestId(null);
+    void launchTest();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingTestId, showForm, editingId]);
+
+  // Card "Test" button: load the saved exercise into the form, then test it.
+  function startTestFromCard(ex: Exercise) {
+    openEdit(ex);
+    setPendingTestId(ex.id);
+  }
 
   async function loadTestSessions(exerciseId: number) {
     setTestSessions(await listTestSessions(exerciseId));
@@ -903,17 +923,17 @@ export function ExerciseConfigView() {
       if (activeTab === 'broken_code') {
         navigate('broken-code', {
           exerciseId: draftId, convId: session.conv_id,
-          exercise: { id: draftId, kind: 'broken_code', title: pairForm.title, updated_at: '' },
+          exercise: { id: draftId, kind: 'broken_code', title: pairForm.title, updated_at: '', testDraftId: draftId },
         });
       } else if (activeTab === 'predict_run') {
         navigate('predict-run', {
           exerciseId: draftId, convId: session.conv_id,
-          exercise: { id: draftId, kind: 'predict_run', title: pairForm.title, updated_at: '' },
+          exercise: { id: draftId, kind: 'predict_run', title: pairForm.title, updated_at: '', testDraftId: draftId },
         });
       } else {
         navigate('pair-coding', {
           exerciseId: draftId, mode: pairForm.mode, convId: session.conv_id,
-          exercise: { id: draftId, kind: 'pair_coding', title: pairForm.title, updated_at: '' },
+          exercise: { id: draftId, kind: 'pair_coding', title: pairForm.title, updated_at: '', testDraftId: draftId },
         });
       }
     } catch (e: unknown) {
@@ -1880,6 +1900,7 @@ export function ExerciseConfigView() {
                 )}
                 <div className="exercise-card__actions">
                   <button className="btn-secondary" onClick={() => openEdit(ex)}>Edit</button>
+                  <button className="btn-secondary" onClick={() => startTestFromCard(ex)}>Test</button>
                   <button className="btn-danger" onClick={() => setDeleteTarget(ex)}>Delete</button>
                 </div>
               </li>

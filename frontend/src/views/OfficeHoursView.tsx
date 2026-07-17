@@ -46,6 +46,9 @@ export function OfficeHoursView({ routeState }: Props) {
     }
   }
 
+  // Manager test-drive: the exercise is a private test-draft. Surface a shortcut
+  // back to the config form so the manager isn't stranded in the live session.
+  const isTest = routeState?.exercise?.testDraftId != null;
   const hasRouteConvId = Boolean(routeState?.convId);
   const loadState: 'ready' | 'no-exercise' = hasRouteConvId ? 'ready' : 'no-exercise';
   const [convId, setConvId] = useState(routeState?.convId ?? '');
@@ -363,6 +366,7 @@ export function OfficeHoursView({ routeState }: Props) {
         status={status}
         onLeave={handleLeaveInProgress}
         onEnd={handleFinishExercise}
+        onReturnToConfig={isTest ? () => navigate('exercise-config') : undefined}
       >
         {description && (
           <Tooltip text="View a description of this exercise." placement="below">
