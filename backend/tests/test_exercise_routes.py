@@ -53,12 +53,10 @@ def _ta_topic(uid: str = "tuple-mutability-topic", question: str | None = None) 
     return {
         "uid": uid,
         "question": question or "Why are tuples immutable?",
-        "expected_components": [
-            {
-                "objective_slug": "tuple-mutability",
-                "component": "Student predicts tuple assignment raises TypeError.",
-            }
+        "objective_references": [
+            {"objective_slug": "tuple-mutability", "criterion_uids": []}
         ],
+        "expected_answers": ["Tuples cannot be reassigned after creation."],
     }
 
 
@@ -105,6 +103,58 @@ def test_create_exercise_success(client: TestClient):
     ]
 
 
+def test_create_ta_exercise_per_topic_criteria_round_trip(client: TestClient):
+    token = _manager_token(client)
+    refs = _create_course_with_objective(client, token)
+    coverage = client.get(
+        f"/courses/{refs['course']['slug']}/coverage",
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    crit_uid = coverage["objectives"][0]["criteria"][0]["criterion_uid"]
+
+    payload = _ta_exercise_payload(refs, title="Per Topic Criteria")
+    payload["ta_topics"][0]["objective_references"] = [
+        {"objective_slug": "tuple-mutability", "criterion_uids": [crit_uid]}
+    ]
+    resp = client.post(
+        "/exercises", json=payload, headers={"Authorization": f"Bearer {token}"}
+    )
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    # Exercise-level references are the union of the per-topic references, so a
+    # topic that narrows to a criterion subset keeps that subset at exercise level.
+    assert data["objective_references"] == [
+        {"objective_slug": "tuple-mutability", "criterion_uids": [crit_uid]}
+    ]
+    # Per-topic references + expected answers round-trip in the manager view.
+    topic = data["ta_topics"][0]
+    assert topic["objective_references"] == [
+        {"objective_slug": "tuple-mutability", "criterion_uids": [crit_uid]}
+    ]
+    assert topic["expected_answers"] == ["Tuples cannot be reassigned after creation."]
+
+
+def test_create_ta_exercise_requires_topic_objective_and_answer(client: TestClient):
+    token = _manager_token(client)
+    refs = _create_course_with_objective(client, token)
+
+    no_objective = _ta_exercise_payload(refs)
+    no_objective["ta_topics"][0]["objective_references"] = []
+    resp = client.post(
+        "/exercises", json=no_objective, headers={"Authorization": f"Bearer {token}"}
+    )
+    assert resp.status_code == 422
+    assert "objective" in resp.json()["detail"]
+
+    no_answer = _ta_exercise_payload(refs)
+    no_answer["ta_topics"][0]["expected_answers"] = []
+    resp = client.post(
+        "/exercises", json=no_answer, headers={"Authorization": f"Bearer {token}"}
+    )
+    assert resp.status_code == 422
+    assert "expected answer" in resp.json()["detail"]
+
+
 def test_create_ta_exercise_rejects_legacy_topics(client: TestClient):
     token = _manager_token(client)
     resp = client.post(
@@ -120,7 +170,7 @@ def test_create_ta_exercise_requires_approved_objective_links(client: TestClient
     token = _manager_token(client)
     refs = _create_course_with_objective(client, token)
     missing_link = _ta_exercise_payload(refs)
-    missing_link["ta_topics"][0]["expected_components"][0]["objective_slug"] = "missing-objective"
+    missing_link["ta_topics"][0]["objective_references"][0]["objective_slug"] = "missing-objective"
     resp = client.post(
         "/exercises",
         json=missing_link,
@@ -142,7 +192,7 @@ def test_create_ta_exercise_requires_approved_objective_links(client: TestClient
     ).json()
     assert pending["status"] == "candidate"
     unapproved_link = _ta_exercise_payload(refs)
-    unapproved_link["ta_topics"][0]["expected_components"][0]["objective_slug"] = "candidate-objective"
+    unapproved_link["ta_topics"][0]["objective_references"][0]["objective_slug"] = "candidate-objective"
     resp = client.post(
         "/exercises",
         json=unapproved_link,
@@ -491,7 +541,10 @@ def test_student_ta_exercise_response_omits_expected_components(client: TestClie
     ]
     assert item["objective_references"] == []
     assert item["completion_criteria"] is None
-    assert "expected_components" not in json.dumps(item)
+    blob = json.dumps(item)
+    assert "expected_components" not in blob
+    assert "expected_answers" not in blob
+    assert "Tuples cannot be reassigned" not in blob
 
 
 def test_completion_criterion_uids_subset_validation(client: TestClient):

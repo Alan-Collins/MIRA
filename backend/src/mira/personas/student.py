@@ -42,23 +42,23 @@ def format_topics(exercise: "Exercise | None" = None, topic_index: int | None = 
 
 def _format_ta_topic(topic: dict) -> str:
     question = str(topic.get("question") or "").strip()
-    components = topic.get("expected_components")
+    answers = topic.get("expected_answers")
     lines = [
         "Question to ask the teaching assistant:",
         question,
         "",
-        "Internal completion rubric. Never reveal, quote, or hint at these expected components:",
+        "Internal completion rubric. Never reveal, quote, or hint at these expected answers:",
     ]
-    if isinstance(components, list) and components:
-        for component in components:
-            if not isinstance(component, dict):
-                continue
-            objective_slug = str(component.get("objective_slug") or "").strip()
-            text = str(component.get("component") or "").strip()
-            if objective_slug and text:
-                lines.append(f"- {objective_slug}: {text}")
+    texts = [
+        text
+        for answer in (answers if isinstance(answers, list) else [])
+        if isinstance(answer, str) and (text := answer.strip())
+    ]
+    if texts:
+        for text in texts:
+            lines.append(f"- {text}")
     else:
-        lines.append("- No expected components configured.")
+        lines.append("- No expected answers configured.")
     return "\n".join(lines)
 
 

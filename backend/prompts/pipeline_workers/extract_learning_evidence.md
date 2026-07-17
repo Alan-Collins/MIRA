@@ -164,15 +164,17 @@ Exercise outcome:
   the deterministic completion for those exercises.
 
 <!--section:ta_completion-->
-TA office-hours completion:
-- When `ta_topics` are present in the context, evaluate the selected topic's expected components.
-- Mark each expected component as `addressed` when HUMAN USER evidence covers it.
+TA office-hours completion (separate from mastery — this only decides whether the topic's
+question was satisfied, never what the student has mastered):
+- When `ta_topics` are present in the context, evaluate the selected topic's `expected_answers`.
+- Emit one `components` entry per expected answer, echoing its text verbatim in `component`.
+- Mark an expected answer `addressed` when HUMAN USER evidence covers it.
 - Mark it `not_known` when the HUMAN USER gives evidence that they do not know, cannot explain, or
-  explicitly declines/abandons that component.
+  explicitly declines/abandons it.
 - Mark it `unresolved` when the transcript does not provide enough evidence either way.
-- A TA topic is `complete` only when every expected component is either `addressed` or `not_known`.
-  Any `unresolved` component makes the topic `incomplete`.
-- Do not treat AI PERSONA hints or statements as evidence that a component was addressed.
+- A TA topic is `complete` only when every expected answer is either `addressed` or `not_known`.
+  Any `unresolved` answer makes the topic `incomplete`.
+- Do not treat AI PERSONA hints or statements as evidence that an expected answer was addressed.
 <!--/section:ta_completion-->
 
 ## Misconceptions (the belief-gap ledger)

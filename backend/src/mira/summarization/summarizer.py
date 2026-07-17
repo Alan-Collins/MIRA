@@ -287,7 +287,6 @@ LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
                                 "items": {
                                     "type": "object",
                                     "properties": {
-                                        "objective_slug": {"type": "string", "minLength": 1},
                                         "component": {"type": "string", "minLength": 1},
                                         "status": {"type": "string", "enum": _TA_COMPONENT_STATUS_ENUM},
                                         "evidence_excerpt": {"type": "string", "minLength": 1},
@@ -295,7 +294,6 @@ LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
                                         "confidence": {"type": "string", "enum": _CONFIDENCE_ENUM},
                                     },
                                     "required": [
-                                        "objective_slug",
                                         "component",
                                         "status",
                                         "evidence_excerpt",
@@ -397,7 +395,9 @@ class ExtractedExerciseOutcome(BaseModel):
 
 
 class ExtractedTaTopicComponentCompletion(BaseModel):
-    objective_slug: str = Field(min_length=1)
+    # The expected-answer text this completion result is for. Named `component` for
+    # backward-compatible source_json/debrief keys; it is a free-text answer, not an
+    # objective — office-hours completion is decoupled from mastery scoring.
     component: str = Field(min_length=1)
     status: Literal["addressed", "not_known", "unresolved"]
     evidence_excerpt: str = Field(min_length=1)
@@ -743,13 +743,15 @@ class Summarizer:
         )
         for topic in extracted.ta_topic_completion:
             for component in topic.components:
-                objective = objective_by_slug.get(component.objective_slug)
+                # Completion signals are decoupled from mastery: no objective/criterion
+                # linkage, so the criterion-based objective roll-up ignores them (they
+                # drive only the per-topic completion flag and the debrief view).
                 events.append(
                     await self._evidence_repo.append_event(
                         event_uid=f"ev_{uuid4().hex}",
                         user_id=user_id,
                         course_run_id=course_run_id,
-                        objective_id=objective.id if objective is not None else None,
+                        objective_id=None,
                         exercise_id=exercise_id,
                         conv_id=conv_id,
                         session_id=session_id,
@@ -761,7 +763,6 @@ class Summarizer:
                         source_json={
                             "pipeline": LEARNING_EVIDENCE_PIPELINE_NAME,
                             "audit_log_id": audit_id,
-                            "objective_slug": component.objective_slug,
                             "session_kind": session_kind,
                             "ta_topic_uid": topic.topic_uid,
                             "ta_topic_status": topic.status,
@@ -1107,6 +1108,11 @@ class Summarizer:
         if session_kind == "mentor" and exercise_id is None:
             exercise_id = await self._resolve_exercise_via_parent(conv_id)
         exercise = await self._exercise_repo.get(exercise_id) if self._exercise_repo and exercise_id else None
+        # Office-hours sessions are per-topic: scope mastery to the objectives that
+        # this topic targets, not the exercise-wide union, so questions targeting a
+        # subset don't flood the extractor with not_observed criteria.
+        topic_uid = await self._profile_repo.get_session_topic_uid(conv_id)
+        topic_refs = self._ta_topic_objective_refs(exercise, topic_uid)
         snapshot = await self._get_code_snapshot(conv_id)
         hidden_runs = (
             await self._evidence_repo.list_hidden_test_runs(conv_id=conv_id)
@@ -1129,7 +1135,10 @@ class Summarizer:
                 user_id, named_slugs
             )
         else:
-            primary, secondary = await self._tiered_objectives_for_exercise(exercise)
+            primary, secondary = await self._tiered_objectives_for_exercise(
+                exercise,
+                primary_slugs=set(topic_refs.keys()) if topic_refs is not None else None,
+            )
         mentor_popup_evidence: list[dict] = []
         if session_kind != "mentor":
             mentor_popup_evidence = await self._load_popup_evidence_for_parent(conv_id)
@@ -1191,11 +1200,16 @@ class Summarizer:
         # Per-exercise criterion selection ({slug: [criterion_uid]}). When an
         # exercise targets a subset of an objective's criteria, only those are fed
         # to the extractor; an empty/absent selection means the whole rubric.
-        selected_uids_by_slug = (
-            self._decode_json_object(exercise.objective_criteria_uids_json)
-            if exercise is not None
-            else {}
-        )
+        if topic_refs is not None:
+            # Per-topic scope: narrow to the topic's own selected criteria (a slug
+            # with an empty selection targets its whole rubric).
+            selected_uids_by_slug = {slug: uids for slug, uids in topic_refs.items() if uids}
+        else:
+            selected_uids_by_slug = (
+                self._decode_json_object(exercise.objective_criteria_uids_json)
+                if exercise is not None
+                else {}
+            )
         criteria_by_objective_id: dict[int, list] = {}
         if self._course_repo is not None:
             for objective in all_objectives.values():
@@ -1317,12 +1331,56 @@ class Summarizer:
     async def _get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:
         return await self._profile_repo.get_session_code_snapshot(conv_id)
 
+    def _ta_topic_objective_refs(
+        self, exercise, topic_uid: str | None
+    ) -> dict[str, list[str]] | None:
+        """For an office-hours session bound to a topic, that topic's per-objective
+        criterion selection (``{slug: criterion_uids}``); None for any other session.
+
+        An empty list for a slug means the whole rubric (no narrowing). If a slug
+        appears more than once in the topic, a whole-rubric reference wins over a
+        subset one, otherwise the subsets union.
+        """
+        if (
+            exercise is None
+            or getattr(exercise, "kind", None) != "ta_office_hours"
+            or not topic_uid
+        ):
+            return None
+        for topic in self._decode_json_array(exercise.ta_topics_json):
+            if not isinstance(topic, dict):
+                continue
+            if str(topic.get("uid") or "").strip() != topic_uid:
+                continue
+            refs: dict[str, list[str]] = {}
+            whole: set[str] = set()
+            for ref in topic.get("objective_references", []):
+                if not isinstance(ref, dict):
+                    continue
+                slug = str(ref.get("objective_slug") or "").strip()
+                if not slug:
+                    continue
+                uids = [str(u) for u in ref.get("criterion_uids", []) if isinstance(u, str)]
+                acc = refs.setdefault(slug, [])
+                if not uids:
+                    whole.add(slug)
+                else:
+                    for u in uids:
+                        if u not in acc:
+                            acc.append(u)
+            for slug in whole:
+                refs[slug] = []
+            return refs
+        return None
+
     async def _tiered_objectives_for_exercise(
-        self, exercise
+        self, exercise, primary_slugs: set[str] | None = None
     ) -> tuple[dict[str, object], dict[str, object]]:
         """Return (primary_by_slug, secondary_by_slug).
 
-        Primary: approved objectives directly linked to the exercise.
+        Primary: approved objectives directly linked to the exercise. ``primary_slugs``
+        overrides that link set — used for per-topic office-hours scoping, where the
+        session's primary objectives are just the ones its topic targets.
         Secondary: approved objectives that (a) live in a *section* containing at least
                    one of the exercise's primary objectives, and (b) belong to a module
                    that has already started. Deriving the section set from the primary
@@ -1335,7 +1393,8 @@ class Summarizer:
             return {}, {}
         all_objectives = await self._course_repo.list_objectives(exercise.course_run_id)
         approved = [o for o in all_objectives if o.status == "approved"]
-        primary_slugs = set(self._decode_json_list(exercise.objective_ids_json))
+        if primary_slugs is None:
+            primary_slugs = set(self._decode_json_list(exercise.objective_ids_json))
         primary = {o.slug: o for o in approved if o.slug in primary_slugs}
 
         modules = await self._course_repo.list_modules(exercise.course_run_id)
@@ -1491,12 +1550,6 @@ class Summarizer:
                 for item in extracted.objective_evidence
                 if item.objective_slug not in known
             }
-            | {
-                component.objective_slug
-                for topic in extracted.ta_topic_completion
-                for component in topic.components
-                if component.objective_slug not in known
-            }
         )
         if unknown:
             raise ValueError(f"unknown objective_slug(s): {', '.join(unknown)}")
@@ -1606,31 +1659,23 @@ class Summarizer:
         normalized: list[ExtractedTaTopicCompletion] = []
         for topic in extracted.ta_topic_completion:
             configured = configured_topics[topic.topic_uid]
-            expected_components = [
-                component for component in configured.get("expected_components", [])
-                if isinstance(component, dict)
+            expected_answers = [
+                text
+                for answer in configured.get("expected_answers", [])
+                if isinstance(answer, str) and (text := answer.strip())
             ]
-            extracted_by_key = {
-                (
-                    component.objective_slug.strip(),
-                    component.component.strip(),
-                ): component
-                for component in topic.components
+            extracted_by_text = {
+                component.component.strip(): component for component in topic.components
             }
             components: list[ExtractedTaTopicComponentCompletion] = []
-            for expected in expected_components:
-                objective_slug = str(expected.get("objective_slug") or "").strip()
-                component_text = str(expected.get("component") or "").strip()
-                if not objective_slug or not component_text:
-                    continue
-                component = extracted_by_key.get((objective_slug, component_text))
+            for answer_text in expected_answers:
+                component = extracted_by_text.get(answer_text)
                 if component is None:
                     component = ExtractedTaTopicComponentCompletion(
-                        objective_slug=objective_slug,
-                        component=component_text,
+                        component=answer_text,
                         status="unresolved",
-                        evidence_excerpt="No direct evidence for this expected component.",
-                        interpretation="The session did not resolve this expected component.",
+                        evidence_excerpt="No direct evidence for this expected answer.",
+                        interpretation="The session did not resolve this expected answer.",
                         confidence="medium",
                     )
                 components.append(component)

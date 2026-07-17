@@ -54,14 +54,13 @@ class DraftError(Exception):
 # --- Per-kind output models (validate the schema-constrained LLM output) ------
 
 
-class _ExpectedComponent(BaseModel):
-    objective_slug: str
-    component: str
-
-
 class _TaTopicDraft(BaseModel):
     question: str
-    expected_components: list[_ExpectedComponent] = Field(default_factory=list)
+    # Objectives this topic targets for mastery (a subset of the provided slugs).
+    objective_slugs: list[str] = Field(default_factory=list)
+    # Free-text answers the AI student must hear to consider the question satisfied.
+    # Decoupled from mastery scoring.
+    expected_answers: list[str] = Field(default_factory=list)
 
 
 class _TaDraft(BaseModel):
@@ -146,21 +145,18 @@ _OUTPUT_CONFIGS: dict[str, dict] = {
                             "type": "object",
                             "properties": {
                                 "question": {"type": "string", "minLength": 1},
-                                "expected_components": {
+                                "objective_slugs": {
                                     "type": "array",
                                     "minItems": 1,
-                                    "items": {
-                                        "type": "object",
-                                        "properties": {
-                                            "objective_slug": {"type": "string", "minLength": 1},
-                                            "component": {"type": "string", "minLength": 1},
-                                        },
-                                        "required": ["objective_slug", "component"],
-                                        "additionalProperties": False,
-                                    },
+                                    "items": {"type": "string", "minLength": 1},
+                                },
+                                "expected_answers": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": {"type": "string", "minLength": 1},
                                 },
                             },
-                            "required": ["question", "expected_components"],
+                            "required": ["question", "objective_slugs", "expected_answers"],
                             "additionalProperties": False,
                         },
                     },

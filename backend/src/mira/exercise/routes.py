@@ -69,15 +69,18 @@ class ObjectiveReference(BaseModel):
     criterion_uids: list[str] = Field(default_factory=list)
 
 
-class TaExpectedComponent(BaseModel):
-    objective_slug: Annotated[str, Field(max_length=120)]
-    component: Annotated[str, Field(max_length=500)]
-
-
 class TaTopic(BaseModel):
     uid: Annotated[str, Field(max_length=120)]
     question: Annotated[str, Field(max_length=1000)]
-    expected_components: list[TaExpectedComponent] = Field(default_factory=list)
+    # Mastery scope for this topic's session: the objectives/criteria the extractor
+    # scores against. Decoupled from `expected_answers` — an objective/criterion is
+    # the instructor's sole source of truth for the evidence floor.
+    objective_references: list[ObjectiveReference] = Field(default_factory=list)
+    # Free-text answers the AI persona must hear before it stops probing, and the
+    # basis of the per-topic completion flag. Never used for mastery scoring.
+    expected_answers: list[Annotated[str, Field(max_length=500)]] = Field(
+        default_factory=list
+    )
 
 
 class StudentTaTopic(BaseModel):
@@ -315,21 +318,34 @@ def _ta_topics_to_storage(topics: list[TaTopic]) -> str:
     )
 
 
-async def _ta_topics_to_objective_storage(
+async def _ta_topics_to_reference_storage(
     *,
     course_repo: CourseRepository,
     course_run_id: int | None,
     topics: list[TaTopic],
-) -> str:
+) -> tuple[str, str]:
+    """Validate a TA office-hours exercise's topics and derive the exercise-level
+    objective storage columns from their per-topic objective references.
+
+    Each topic carries its own mastery scope (``objective_references``) and its own
+    free-text ``expected_answers``. The extractor scopes a topic's *session* to that
+    topic's references, but exercise-level consumers (coverage, module review,
+    verb-fit, reporting) read the aggregate — so the returned
+    ``(objective_ids_json, objective_criteria_uids_json)`` is the union across topics:
+    a slug any topic targets whole (empty ``criterion_uids``) is whole at exercise
+    level; otherwise its criteria are the union of the per-topic subsets.
+    """
     if not topics:
         raise HTTPException(status_code=422, detail="TA office hours require at least one topic")
     if course_run_id is None:
         raise HTTPException(
             status_code=422,
-            detail="TA office hours expected components require a course_run_id",
+            detail="TA office hours topics require a course_run_id",
         )
     seen_uids: set[str] = set()
-    slugs: list[str] = []
+    # slug -> (targets_whole, ordered criterion_uids) accumulated across topics.
+    aggregated: dict[str, tuple[bool, list[str]]] = {}
+    order: list[str] = []
     for topic in topics:
         uid = topic.uid.strip()
         question = topic.question.strip()
@@ -340,23 +356,22 @@ async def _ta_topics_to_objective_storage(
         seen_uids.add(uid)
         if not question:
             raise HTTPException(status_code=422, detail=f"TA topic {uid} question is required")
-        if not topic.expected_components:
+        if not topic.objective_references:
             raise HTTPException(
                 status_code=422,
-                detail=f"TA topic {uid} requires at least one expected component",
+                detail=f"TA topic {uid} must target at least one objective",
             )
-        for component in topic.expected_components:
-            objective_slug = component.objective_slug.strip()
-            text = component.component.strip()
+        if not any(answer.strip() for answer in topic.expected_answers):
+            raise HTTPException(
+                status_code=422,
+                detail=f"TA topic {uid} requires at least one expected answer",
+            )
+        for ref in topic.objective_references:
+            objective_slug = ref.objective_slug.strip()
             if not objective_slug:
                 raise HTTPException(
                     status_code=422,
-                    detail=f"TA topic {uid} component requires an objective_slug",
-                )
-            if not text:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"TA topic {uid} component text is required",
+                    detail=f"TA topic {uid} objective reference requires an objective_slug",
                 )
             objective = await course_repo.get_objective_by_slug(course_run_id, objective_slug)
             if objective is None:
@@ -367,11 +382,27 @@ async def _ta_topics_to_objective_storage(
             if getattr(objective, "status", None) != "approved":
                 raise HTTPException(
                     status_code=422,
-                    detail=f"TA topic component objective_slug must reference an approved objective: {objective_slug}",
+                    detail=f"TA topic objective_slug must reference an approved objective: {objective_slug}",
                 )
-            if objective_slug not in slugs:
-                slugs.append(objective_slug)
-    return json.dumps(slugs, separators=(",", ":"))
+            if objective_slug not in aggregated:
+                aggregated[objective_slug] = (False, [])
+                order.append(objective_slug)
+            whole, uids = aggregated[objective_slug]
+            if not ref.criterion_uids:
+                whole = True
+            else:
+                for cuid in ref.criterion_uids:
+                    if cuid not in uids:
+                        uids.append(cuid)
+            aggregated[objective_slug] = (whole, uids)
+    merged = [
+        ObjectiveReference(
+            objective_slug=slug,
+            criterion_uids=[] if aggregated[slug][0] else aggregated[slug][1],
+        )
+        for slug in order
+    ]
+    return _references_to_storage(merged)
 
 
 class ExerciseResponse(BaseModel):
@@ -1018,12 +1049,13 @@ async def create_exercise(
     if body.kind == "ta_office_hours":
         if body.topics is not None:
             raise HTTPException(status_code=422, detail="Use ta_topics for TA office hours")
-        objective_ids_json = await _ta_topics_to_objective_storage(
-            course_repo=_course_repo(request),
-            course_run_id=body.course_run_id,
-            topics=body.ta_topics,
+        objective_ids_json, objective_criteria_uids_json = (
+            await _ta_topics_to_reference_storage(
+                course_repo=_course_repo(request),
+                course_run_id=body.course_run_id,
+                topics=body.ta_topics,
+            )
         )
-        objective_criteria_uids_json = "{}"
         # TA office-hours completion is topic-based, not criterion-linked.
         completion_criterion_uids_json = "[]"
         ta_topics_json = _ta_topics_to_storage(body.ta_topics)
@@ -1148,14 +1180,16 @@ async def update_exercise(
         fields.pop("topics", None)
         ta_topics = body.ta_topics if body.ta_topics is not None else _ta_topics_from_storage(existing.ta_topics_json)
         course_run_id = fields.get("course_run_id", existing.course_run_id)
-        if "ta_topics" in fields or "course_run_id" in fields or "objective_references" in fields:
-            objective_ids_json = await _ta_topics_to_objective_storage(
-                course_repo=_course_repo(request),
-                course_run_id=course_run_id,
-                topics=ta_topics,
+        if "ta_topics" in fields or "course_run_id" in fields:
+            objective_ids_json, objective_criteria_uids_json = (
+                await _ta_topics_to_reference_storage(
+                    course_repo=_course_repo(request),
+                    course_run_id=course_run_id,
+                    topics=ta_topics,
+                )
             )
             fields["objective_ids_json"] = objective_ids_json
-            fields["objective_criteria_uids_json"] = "{}"
+            fields["objective_criteria_uids_json"] = objective_criteria_uids_json
         if "ta_topics" in fields:
             fields["ta_topics_json"] = _ta_topics_to_storage(ta_topics)
             fields["persona_names"] = _assign_persona_names_for_ta_topics(fields["ta_topics_json"])
@@ -1227,12 +1261,13 @@ async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
     ta_topics_json = "[]"
     persona_names = _assign_persona_names(body.topics)
     if body.kind == "ta_office_hours":
-        objective_ids_json = await _ta_topics_to_objective_storage(
-            course_repo=_course_repo(request),
-            course_run_id=body.course_run_id,
-            topics=body.ta_topics,
+        objective_ids_json, objective_criteria_uids_json = (
+            await _ta_topics_to_reference_storage(
+                course_repo=_course_repo(request),
+                course_run_id=body.course_run_id,
+                topics=body.ta_topics,
+            )
         )
-        objective_criteria_uids_json = "{}"
         completion_criterion_uids_json = "[]"
         ta_topics_json = _ta_topics_to_storage(body.ta_topics)
         persona_names = _assign_persona_names_for_ta_topics(ta_topics_json)

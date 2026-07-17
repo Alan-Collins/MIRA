@@ -84,6 +84,19 @@ class ProfileRepository:
             return None
         return row[0], row[1]
 
+    async def get_session_topic_uid(self, conv_id: str) -> str | None:
+        """The TA office-hours topic a session is bound to, or None.
+
+        Each office-hours topic runs as its own session, so this identifies which
+        topic's per-objective mastery scope the extractor should use.
+        """
+        async with self._conn.execute(
+            "SELECT topic_uid FROM sessions WHERE conv_id = ?",
+            (conv_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row is not None else None
+
     async def get_session_testout_objective_id(self, conv_id: str) -> int | None:
         """The objective a test-out (assessor) session is assessing, or None."""
         async with self._conn.execute(

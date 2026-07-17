@@ -90,7 +90,7 @@ Apply these design rules:
   code that happens to be correct — it needs a moment where the student states the result first. A
   `writes` criterion needs the student authoring code — never route it to a mode where the AI writes.
   Build the specific act the verb requires into the task, into the persona guidance (`manager_prompt`
-  / `expected_components`), and into `completion_criteria`.
+  / TA `expected_answers`), and into `completion_criteria`.
 - **Don't reveal the answer before the student commits.** For `predicts` / `traces`, never pre-print
   or pre-compute the value the student is meant to predict (e.g. do not put `print(...)` of the
   answer in the starter code before they have predicted it). Sequence the task so prediction precedes
@@ -127,7 +127,7 @@ how intensely to guide, enforces the broken-code diagnosis gate, and — for pre
 never reveals or confirms a snippet's output before the student has run it. **You do not need to
 tell it any of this, and repeating it wastes space and risks contradicting the persona.**
 
-So `manager_prompt` (and TA `expected_components`) must carry **only exercise-specific guidance the
+So `manager_prompt` (and TA `expected_answers`) must carry **only exercise-specific guidance the
 persona cannot infer from the exercise itself**: what to watch for in *this* task, the specific
 criteria beats to enforce (e.g. "require the student to say their prediction before running each
 expression"), and the particular misconceptions to probe. Keep it short — a few targeted lines — and
@@ -145,10 +145,13 @@ the whole job.
   - `question` — the exact opening question the AI student asks to start the session (e.g. "Hey,
     I'm confused about recursion — could you explain how it works?"). Make it natural and specific
     to the targeted objectives.
-  - `expected_components` — the specific sub-concepts or common misconceptions the AI student should
-    try to draw out, each tagged with the `objective_slug` it belongs to. Cover the targeted
-    mastery criteria here: every selected criterion should map to at least one expected component
-    phrased as something the human teacher should articulate. Use only the provided objective slugs.
+  - `objective_slugs` — the objectives this question targets for mastery. Use only the provided
+    objective slugs. These control which criteria the session is scored against; they are the
+    instructor's rubric, so do not paraphrase or add to them.
+  - `expected_answers` — free-text points the human teacher must articulate for the AI student to
+    consider the question answered. These control the AI's stopping point and the completion flag
+    **only** — they are never scored for mastery, so phrase them as the natural scope of a good
+    answer (e.g. "Lists are mutable; tuples are immutable"), not as a restatement of the criteria.
 - `manager_prompt` is optional behavioural guidance for the AI student that applies regardless of
   topic (e.g. how persistent to be, how to react to a contradiction). Omit it (return `null` or an
   empty string) unless such guidance genuinely helps. Never put success or completion criteria in it.
