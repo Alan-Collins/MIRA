@@ -196,12 +196,41 @@ async def test_run_sh_chains_before_script_before_student_script(runner, fake_co
     await runner.run('print("hi")', "python", before_script="mkdir data\n")
     _, data = fake_container.put_archive_calls[0]
     run_sh = _extract_tar(data)["sandbox/run.sh"].decode()
-    # before.sh runs first, with sh regardless of the exercise language
+    # before.sh runs first, sourced in a child sh regardless of the exercise language
     before_pos = run_sh.find("/sandbox/before.sh")
     script_pos = run_sh.find("python3 /sandbox/script.py")
     assert before_pos != -1 and script_pos != -1
     assert before_pos < script_pos
-    assert "sh /sandbox/before.sh" in run_sh
+    assert "sh -c" in run_sh
+    assert ". /sandbox/before.sh" in run_sh
+
+
+async def test_before_script_runs_in_child_shell_so_stray_exit_cannot_skip_student(
+    runner, fake_container
+) -> None:
+    """Setup is sourced inside `sh -c`, not into run.sh, so an `exit` in the
+    setup script kills only the child and can never silently skip the student
+    script (which would otherwise report a bogus empty success)."""
+    await runner.run('print("hi")', "python", before_script="exit 0\n")
+    _, data = fake_container.put_archive_calls[0]
+    run_sh = _extract_tar(data)["sandbox/run.sh"].decode()
+    assert "sh -c" in run_sh
+    # The student command is still reachable after the setup child returns.
+    assert run_sh.index("python3 /sandbox/script.py") > run_sh.index("sh -c")
+
+
+async def test_before_script_exported_env_propagates_to_student(runner, fake_container) -> None:
+    """Vars exported by setup must reach the student process: run.sh dumps the
+    setup child's exported env and re-imports it before exec'ing the student."""
+    await runner.run('print("hi")', "python", before_script="export FOO=bar\n")
+    _, data = fake_container.put_archive_calls[0]
+    run_sh = _extract_tar(data)["sandbox/run.sh"].decode()
+    assert "export -p" in run_sh
+    source_pos = run_sh.rfind(". /tmp/.mira_env")
+    student_pos = run_sh.find("python3 /sandbox/script.py")
+    assert source_pos != -1
+    # The env dump is sourced before the student script runs.
+    assert source_pos < student_pos
 
 
 async def test_run_sh_emits_setup_marker_and_stops_on_before_failure(runner, fake_container) -> None:

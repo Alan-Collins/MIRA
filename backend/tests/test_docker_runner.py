@@ -181,6 +181,30 @@ async def test_before_script_failure_marks_setup_and_skips_student_script() -> N
     assert "permission denied" in result.stderr
 
 
+async def test_before_script_exported_env_visible_to_student() -> None:
+    # A variable exported by the setup script must be visible in the student
+    # process's environment (env-dump/re-import across the setup child).
+    result = await _runner().run(
+        "import os\nprint(os.environ.get('SEED_TOKEN', 'MISSING'))\n",
+        "python",
+        before_script="export SEED_TOKEN=hello-123\n",
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.strip() == "hello-123"
+
+
+async def test_before_script_exit_zero_does_not_skip_student() -> None:
+    # A setup script that ends in `exit 0` must NOT silently swallow the student
+    # run: because setup is sourced in a child sh, the exit kills only the child.
+    result = await _runner().run(
+        "print('STUDENT-RAN')\n",
+        "python",
+        before_script="touch marker\nexit 0\n",
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.strip() == "STUDENT-RAN"
+
+
 async def test_before_script_runs_with_sh_for_bash_exercise() -> None:
     result = await _runner().run(
         "cat data/seed.txt\n",

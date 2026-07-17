@@ -296,16 +296,31 @@ class DockerCodeRunner:
                     # server-side logging). On nonzero exit, emit a marker so
                     # callers distinguish "setup failed" from "student code
                     # failed" and never run the student script.
+                    #
+                    # Setup is *sourced inside a child `sh -c`*, not into run.sh
+                    # itself. That gives two properties at once:
+                    #   1. A stray `exit` in the setup script terminates only the
+                    #      child, so it can never silently skip the student script
+                    #      (which would surface as a bogus empty success).
+                    #   2. On success the child dumps its exported environment
+                    #      (`export -p`) to a file that run.sh re-imports before
+                    #      exec'ing the student, so vars the setup script exports
+                    #      propagate into the student process (and, across exec,
+                    #      into a Python student's os.environ). `&&` means an
+                    #      early `exit 0` skips the dump but still lets the
+                    #      student run — the safe degradation.
                     run_sh = (
                         "#!/bin/sh\n"
                         f"{cd_data}"
-                        "sh /sandbox/before.sh >/dev/null 2>/tmp/.mira_setup_err\n"
+                        "sh -c '. /sandbox/before.sh && export -p > /tmp/.mira_env'"
+                        " >/dev/null 2>/tmp/.mira_setup_err\n"
                         "__mira_setup_status=$?\n"
                         'if [ "$__mira_setup_status" -ne 0 ]; then\n'
                         "  cat /tmp/.mira_setup_err 1>&2\n"
                         f"  echo {SETUP_FAILED_MARKER} 1>&2\n"
                         '  exit "$__mira_setup_status"\n'
                         "fi\n"
+                        "[ -f /tmp/.mira_env ] && . /tmp/.mira_env\n"
                         f"{student_cmd}\n"
                     )
                 else:
