@@ -520,7 +520,7 @@ def test_active_list_uses_scheduled_availability_and_hides_private_fields(client
     assert future_id not in {item["id"] for item in time_travel.json()}
 
 
-def test_student_ta_exercise_response_omits_expected_components(client: TestClient):
+def test_student_ta_exercise_response_omits_answer_key(client: TestClient):
     mgr = _manager_token(client)
     refs = _create_course_with_objective(client, mgr)
     client.post(

@@ -153,12 +153,10 @@ def _seed_custom_exercise(client: TestClient, username: str = "testuser") -> Non
                 {
                     "uid": "recursion",
                     "question": "Why does recursion need a base case?",
-                    "expected_components": [
-                        {
-                            "objective_slug": "recursion-base-case",
-                            "component": "Student explains base cases.",
-                        }
+                    "objective_references": [
+                        {"objective_slug": "recursion-base-case", "criterion_uids": []}
                     ],
+                    "expected_answers": ["Student explains base cases."],
                 }
             ]),
             created_by_user_id=uid,

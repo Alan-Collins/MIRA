@@ -259,8 +259,8 @@ async def test_create_user_exercise_with_ta_topics_assigns_persona_names(repo: E
         kind="ta_office_hours",
         title="Topic Exercise",
         ta_topics_json=json.dumps([
-            {"uid": "recursion", "question": "Recursion?", "expected_components": []},
-            {"uid": "sorting", "question": "Sorting?", "expected_components": []},
+            {"uid": "recursion", "question": "Recursion?", "objective_references": [], "expected_answers": []},
+            {"uid": "sorting", "question": "Sorting?", "objective_references": [], "expected_answers": []},
         ]),
         created_by_user_id=1,
         target_user_id=1,
@@ -278,7 +278,7 @@ async def test_create_user_exercise_single_ta_topic_assigns_one_persona_name(rep
         kind="ta_office_hours",
         title="Single Topic",
         ta_topics_json=json.dumps([
-            {"uid": "linked-lists", "question": "Linked lists?", "expected_components": []},
+            {"uid": "linked-lists", "question": "Linked lists?", "objective_references": [], "expected_answers": []},
         ]),
         created_by_user_id=1,
         target_user_id=1,

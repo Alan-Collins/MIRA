@@ -1,5 +1,40 @@
 # Progress
 
+## ✅ TA office hours — decouple mastery scope from completion (per-topic objectives/criteria + expected answers) (2026-07-17)
+
+Reworked TA office-hours authoring so a topic's **mastery scope** (objectives/criteria) and its
+**expected answers** (AI stopping point + completion flag) are fully independent. Mastery is scored
+only against the instructor's criteria; expected answers never re-define the evidence floor. Each
+office-hours topic now carries its own scope, matching how each topic runs as its own AI session.
+Greenfield — no data migration (no existing exercises in production).
+
+- **Data model (`exercise/routes.py`).** `TaTopic` gains `objective_references: [{objective_slug,
+  criterion_uids}]` (per-topic mastery scope) and `expected_answers: [str]`; the old
+  `TaExpectedComponent` (`{objective_slug, component}`) is gone. `_ta_topics_to_reference_storage`
+  validates each topic (≥1 objective, ≥1 expected answer, approved slugs) and derives the
+  exercise-level `objective_ids_json` + `objective_criteria_uids_json` as the **union** across topics
+  (whole-rubric wins over a subset for a shared slug). The three `objective_criteria_uids_json = "{}"`
+  overrides (create/update/test-draft) are removed.
+- **Per-topic extraction scope (`summarization/summarizer.py`).** New `ProfileRepository.
+  get_session_topic_uid` + `_ta_topic_objective_refs` resolve the session's topic to its own
+  objective_references; `_tiered_objectives_for_exercise(..., primary_slugs=…)` and `selected_uids_by_slug`
+  now scope each office-hours session to that topic's criteria (no more whole-exercise `not_observed`
+  flooding). `ta_topic_completion` drops `objective_slug`; completion signals are written with **no
+  objective/criterion link** (the criterion roll-up ignores them — they drive only the completion flag
+  and debrief). `_normalize_ta_topic_completion` keys by expected-answer text.
+- **Persona + prompts.** `student.py` `_format_ta_topic` lists expected answers as plain bullets; the
+  `ta_completion` section of `extract_learning_evidence.md` and the `kind_ta_office_hours` section of
+  `draft_exercise.md` describe answers vs. objectives; the drafter emits per-topic `objective_slugs` +
+  `expected_answers`. The mentor `create_exercise` tool takes per-topic `objective_slugs` +
+  `expected_answers` (whole-objective scope; the manager form offers criteria).
+- **Frontend (`ExerciseConfigView.tsx`).** Each topic renders its own criteria-mode `ObjectivePicker`
+  (mastery scope) plus a plain expected-answers text list (add/remove). The now-unused `multi` mode is
+  deleted from `ObjectivePicker`; the Draft-with-AI apply maps the new per-topic draft shape.
+- **Tests.** Migrated every `ta_topics` fixture across ~18 backend files + 1 frontend file to the new
+  shape; added route tests (per-topic union columns, ≥1 objective/answer validation, criterion
+  round-trip), a frontend per-topic criterion test, and a mentor-tool stored-shape assertion. Backend
+  1915 passed (1 pre-existing unrelated LTI teardown error); frontend 1297 passed; tsc clean.
+
 ## ✅ Canvas LTI 1.3 — Session 04: iframe embedding headers, cookie posture & deployment doc (2026-07-16)
 
 Final MVP session (spec: `.scratch/canvas_integration/prompts/04_embedding_deploy.md`). Makes MIRA
