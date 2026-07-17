@@ -1074,6 +1074,70 @@ async def test_ta_topic_completion_requires_each_component_resolved(
     assert "- Status: in_progress" in summary
 
 
+async def test_office_hours_session_scopes_extraction_to_its_topic(make_summarizer, conn) -> None:
+    course_repo = CourseRepository(conn)
+    run = await course_repo.create_run(
+        run_uid="run_scope", template_id=None, slug="scope-course", title="Scope"
+    )
+    module = await course_repo.create_module(
+        module_uid="mod_scope", course_run_id=run.id, slug="m", title="M"
+    )
+    obj1 = await course_repo.create_objective(
+        objective_uid="o1", course_run_id=run.id, module_id=module.id,
+        slug="loops-impl", label="Loops", status="approved",
+    )
+    obj2 = await course_repo.create_objective(
+        objective_uid="o2", course_run_id=run.id, module_id=module.id,
+        slug="sorting", label="Sorting", status="approved",
+    )
+    crit_a = await course_repo.create_criterion(obj1.id, position=0, label="Writes a loop")
+    await course_repo.create_criterion(obj1.id, position=1, label="Explains iteration")
+    await course_repo.create_criterion(obj2.id, position=0, label="Sorts a list")
+    ta_topics = [
+        {
+            "uid": "topic-a", "question": "Loops?",
+            "objective_references": [
+                {"objective_slug": "loops-impl", "criterion_uids": [crit_a.criterion_uid]}
+            ],
+            "expected_answers": ["a loop runs a block repeatedly"],
+        },
+        {
+            "uid": "topic-b", "question": "Sorting?",
+            "objective_references": [{"objective_slug": "sorting", "criterion_uids": []}],
+            "expected_answers": ["sorting orders elements"],
+        },
+    ]
+    exercise = await ExerciseRepository(conn).create(
+        kind="ta_office_hours", title="OH", course_run_id=run.id, module_id=module.id,
+        ta_topics_json=json.dumps(ta_topics),
+        objective_ids_json='["loops-impl","sorting"]',
+    )
+    await conn.execute(
+        "UPDATE sessions SET kind='student', exercise_id=?, topic_uid='topic-a' WHERE conv_id='conv-1'",
+        (exercise.id,),
+    )
+    await conn.commit()
+
+    response = json.dumps({
+        "exercise_outcome": {"status": "in_progress", "rationale": "ongoing"},
+        "objective_evidence": [],
+        "freeform_observations": [], "anchors": [], "open_threads": [],
+        "ta_topic_completion": [],
+    })
+    summarizer, _ = make_summarizer([response], full=True)
+    await summarizer.run_pipeline("conv-1", "alice", "student", _MESSAGES)
+
+    logs = await PipelineAuditRepository(conn).list_logs(
+        pipeline_name="learning_evidence_extraction", conv_id="conv-1"
+    )
+    assert len(logs) == 1
+    primary = logs[0].input_json["primary_objectives"]
+    # Only this topic's objective is in scope (not the exercise-wide union), and its
+    # criteria are narrowed to the topic's selection.
+    assert [o["slug"] for o in primary] == ["loops-impl"]
+    assert [c["criterion_uid"] for c in primary[0]["criteria"]] == [crit_a.criterion_uid]
+
+
 async def test_run_pipeline_audit_log_written_on_success(make_summarizer, conn) -> None:
     await _seed_evidence_exercise(conn)
     summarizer, _ = make_summarizer([_EVIDENCE_RESPONSE], full=True)
