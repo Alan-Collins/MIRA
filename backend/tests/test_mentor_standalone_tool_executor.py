@@ -27,9 +27,8 @@ _TA_TOPICS = [
     {
         "uid": "recursion",
         "question": "Why does recursion need a base case?",
-        "expected_components": [
-            {"objective_slug": "recursion-base-case", "component": "Explains base cases."}
-        ],
+        "objective_slugs": ["recursion-base-case"],
+        "expected_answers": ["Explains base cases."],
     }
 ]
 
@@ -174,6 +173,14 @@ async def test_create_exercise_succeeds_when_screener_passes() -> None:
     assert "#/exercise/1)" in result
     assert len(repo.created) == 1
     assert repo.created[0]["kind"] == "ta_office_hours"
+    # Mentor authoring stores the per-topic shape: whole-objective mastery scope +
+    # decoupled free-text expected answers.
+    stored = json.loads(repo.created[0]["ta_topics_json"])
+    assert stored[0]["objective_references"] == [
+        {"objective_slug": "recursion-base-case", "criterion_uids": []}
+    ]
+    assert stored[0]["expected_answers"] == ["Explains base cases."]
+    assert repo.created[0]["objective_ids_json"] == '["recursion-base-case"]'
     assert len(broadcasts) == 1
     conv_id, msg = broadcasts[0]
     assert conv_id == "mentor-standalone-1"

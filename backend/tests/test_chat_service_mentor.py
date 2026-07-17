@@ -196,9 +196,8 @@ def _make_service_with_exercise_repo(exercise_repo):
                 {
                     "uid": "recursion",
                     "question": "How does recursion bottom out?",
-                    "expected_components": [
-                        {"objective_slug": "recursion-base-case", "component": "Explains base cases."}
-                    ],
+                    "objective_slugs": ["recursion-base-case"],
+                    "expected_answers": ["Explains base cases."],
                 }
             ],
         },
@@ -300,9 +299,8 @@ async def test_mentor_standalone_forwards_manager_prompt() -> None:
                     {
                         "uid": "recursion",
                         "question": "How does recursion bottom out?",
-                        "expected_components": [
-                            {"objective_slug": "recursion-base-case", "component": "Explains base cases."}
-                        ],
+                        "objective_slugs": ["recursion-base-case"],
+                        "expected_answers": ["Explains base cases."],
                     }
                 ],
                 "manager_prompt": "Require the student to explain base cases before completing.",

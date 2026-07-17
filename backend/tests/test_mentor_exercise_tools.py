@@ -936,12 +936,10 @@ async def test_create_exercise_rejects_ta_office_hours_targeting_writes_criterio
                 {
                     "uid": "t1",
                     "question": "How do loops work?",
-                    "expected_components": [
-                        {"objective_slug": "loops-impl", "component": "the loop body"}
-                    ],
+                    "objective_slugs": ["loops-impl"],
+                    "expected_answers": ["the loop body"],
                 }
             ],
-            "objective_references": [{"objective_slug": "loops-impl"}],
         },
     )
     service, ws = _make_service_with_course_and_exercise(
@@ -972,12 +970,10 @@ async def test_create_exercise_warns_predicts_in_ta_office_hours_but_creates(tmp
                 {
                     "uid": "t1",
                     "question": "What does this print?",
-                    "expected_components": [
-                        {"objective_slug": "trace-obj", "component": "the output"}
-                    ],
+                    "objective_slugs": ["trace-obj"],
+                    "expected_answers": ["the output"],
                 }
             ],
-            "objective_references": [{"objective_slug": "trace-obj"}],
         },
     )
     service, ws = _make_service_with_course_and_exercise(

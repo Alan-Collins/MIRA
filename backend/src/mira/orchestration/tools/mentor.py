@@ -103,27 +103,27 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "array",
                 "description": (
                     "Structured TA office-hours topics. Each topic has the question the AI "
-                    "student should ask and hidden expected-answer components linked to "
-                    "objective slugs."
+                    "student should ask, the objective slugs it targets for mastery scoring, "
+                    "and hidden free-text expected answers (which only control when the AI is "
+                    "satisfied and mark the topic complete — never mastery)."
                 ),
                 "items": {
                     "type": "object",
                     "properties": {
                         "uid": {"type": "string"},
                         "question": {"type": "string"},
-                        "expected_components": {
+                        "objective_slugs": {
                             "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "objective_slug": {"type": "string"},
-                                    "component": {"type": "string"},
-                                },
-                                "required": ["objective_slug", "component"],
-                            },
+                            "items": {"type": "string"},
+                            "description": "Objective slugs this question targets for mastery.",
+                        },
+                        "expected_answers": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Free-text answers the AI must hear to consider the question answered.",
                         },
                     },
-                    "required": ["uid", "question", "expected_components"],
+                    "required": ["uid", "question", "objective_slugs", "expected_answers"],
                 },
             },
             "mode": {
@@ -176,7 +176,7 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "string",
                 "maxLength": 4000,
                 "description": (
-                    "Explicit criteria for pair_coding completion. For ta_office_hours, use ta_topics expected_components."
+                    "Explicit criteria for pair_coding completion. For ta_office_hours, use ta_topics expected_answers (topic-based completion)."
                 ),
             },
             "hidden_tests": {
@@ -911,34 +911,53 @@ class MentorStandaloneToolExecutor:
             objective_references = tool_input.get("objective_references")
             if kind == "ta_office_hours":
                 if tool_input.get("completion_criteria") is not None:
-                    return "Error: use ta_topics expected_components for TA office-hours completion criteria."
+                    return "Error: TA office-hours completion is topic-based; do not set completion_criteria."
                 ta_topics = tool_input.get("ta_topics")
                 if not isinstance(ta_topics, list) or not ta_topics:
                     return "Error: ta_office_hours exercises require structured ta_topics."
                 derived_slugs: list[str] = []
+                normalized_topics: list[dict] = []
                 for topic in ta_topics:
                     if not isinstance(topic, dict):
                         return "Error: each ta_topics item must be an object."
-                    if not str(topic.get("uid") or "").strip():
+                    uid = str(topic.get("uid") or "").strip()
+                    question = str(topic.get("question") or "").strip()
+                    if not uid:
                         return "Error: each ta_topics item requires a uid."
-                    if not str(topic.get("question") or "").strip():
+                    if not question:
                         return "Error: each ta_topics item requires a question."
-                    components = topic.get("expected_components")
-                    if not isinstance(components, list) or not components:
-                        return "Error: each ta_topics item requires expected_components."
-                    for component in components:
-                        if not isinstance(component, dict):
-                            return "Error: each expected component must be an object."
-                        slug = str(component.get("objective_slug") or "").strip()
-                        text = str(component.get("component") or "").strip()
-                        if not slug or not text:
-                            return "Error: each expected component requires objective_slug and component."
+                    slugs = topic.get("objective_slugs")
+                    if not isinstance(slugs, list) or not any(
+                        isinstance(s, str) and s.strip() for s in slugs
+                    ):
+                        return "Error: each ta_topics item must target at least one objective (objective_slugs)."
+                    answers = topic.get("expected_answers")
+                    clean_answers = [
+                        a.strip() for a in answers if isinstance(a, str) and a.strip()
+                    ] if isinstance(answers, list) else []
+                    if not clean_answers:
+                        return "Error: each ta_topics item requires at least one expected answer."
+                    topic_refs: list[dict] = []
+                    for s in slugs:
+                        slug = str(s or "").strip()
+                        if not slug:
+                            continue
                         if slug not in derived_slugs:
                             derived_slugs.append(slug)
+                        if all(ref["objective_slug"] != slug for ref in topic_refs):
+                            # Mentor-authored topics target whole objectives (no
+                            # criterion narrowing); the manager form offers criteria.
+                            topic_refs.append({"objective_slug": slug, "criterion_uids": []})
+                    normalized_topics.append({
+                        "uid": uid,
+                        "question": question,
+                        "objective_references": topic_refs,
+                        "expected_answers": clean_answers,
+                    })
                 objective_references = [
                     {"objective_slug": slug} for slug in derived_slugs
                 ]
-                ta_topics_json = json.dumps(ta_topics, separators=(",", ":"))
+                ta_topics_json = json.dumps(normalized_topics, separators=(",", ":"))
             elif kind == "broken_code":
                 # Mirror the manager-route requirements; the mentor path
                 # additionally requires manager_prompt — it is the coach's

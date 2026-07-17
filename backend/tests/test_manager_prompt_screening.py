@@ -23,9 +23,8 @@ TA_TOPICS = [
     {
         "uid": "recursion",
         "question": "Why does recursion need a base case?",
-        "expected_components": [
-            {"objective_slug": "recursion-base-case", "component": "Student explains base cases."}
-        ],
+        "objective_slugs": ["recursion-base-case"],
+        "expected_answers": ["Student explains base cases."],
     }
 ]
 
