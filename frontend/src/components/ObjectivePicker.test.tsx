@@ -24,7 +24,6 @@ function noop() {}
 
 const baseHandlers = {
   onToggle: noop,
-  onChangeText: noop,
   onSelectExcluded: noop,
 };
 
@@ -38,8 +37,6 @@ describe('ObjectivePicker', () => {
         ]}
         modules={MODULES}
         selectedModuleId={2}
-        mode="multi"
-        textLabel="Expected answer"
         selection={{}}
         {...baseHandlers}
       />,
@@ -54,8 +51,6 @@ describe('ObjectivePicker', () => {
         objectives={[obj({ slug: 'a', label: 'Targeted', covered: true })]}
         modules={MODULES}
         selectedModuleId={1}
-        mode="multi"
-        textLabel="Expected answer"
         selection={{}}
         {...baseHandlers}
       />,
@@ -72,11 +67,8 @@ describe('ObjectivePicker', () => {
         objectives={[obj({ slug: 'x', label: 'Excluded one', practice_excluded: true })]}
         modules={MODULES}
         selectedModuleId={1}
-        mode="multi"
-        textLabel="Expected answer"
         selection={{}}
         onToggle={onToggle}
-        onChangeText={noop}
         onSelectExcluded={onSelectExcluded}
       />,
     );
@@ -84,27 +76,6 @@ describe('ObjectivePicker', () => {
     await user.click(screen.getByRole('checkbox'));
     expect(onSelectExcluded).toHaveBeenCalledTimes(1);
     expect(onToggle).not.toHaveBeenCalled();
-  });
-
-  it('shows one text field per entry in multi mode with an add control', () => {
-    render(
-      <ObjectivePicker
-        objectives={[obj({ slug: 'a', label: 'Multi obj' })]}
-        modules={MODULES}
-        selectedModuleId={1}
-        mode="multi"
-        textLabel="Expected answer"
-        selection={{ a: ['first', 'second'] }}
-        onToggle={noop}
-        onChangeText={noop}
-        onAddEntry={noop}
-        onRemoveEntry={noop}
-        onSelectExcluded={noop}
-      />,
-    );
-    const row = screen.getByText('Multi obj').closest('.objective-row') as HTMLElement;
-    expect(within(row).getAllByRole('textbox')).toHaveLength(2);
-    expect(within(row).getByRole('button', { name: /add expected answer/i })).toBeInTheDocument();
   });
 
   describe('criteria mode', () => {
@@ -124,11 +95,8 @@ describe('ObjectivePicker', () => {
           objectives={[critObj({ slug: 'a', label: 'Lists' })]}
           modules={MODULES}
           selectedModuleId={1}
-          mode="criteria"
-          textLabel=""
           selection={{}}
           onToggle={noop}
-          onChangeText={noop}
           onToggleCriterion={noop}
           onSelectExcluded={noop}
         />,
@@ -146,11 +114,8 @@ describe('ObjectivePicker', () => {
           objectives={[critObj({ slug: 'a', label: 'Lists' })]}
           modules={MODULES}
           selectedModuleId={1}
-          mode="criteria"
-          textLabel=""
           selection={{}}
           onToggle={noop}
-          onChangeText={noop}
           onToggleCriterion={onToggleCriterion}
           onSelectExcluded={noop}
         />,
@@ -172,11 +137,8 @@ describe('ObjectivePicker', () => {
           objectives={[critObj({ slug: 'a', label: 'Lists' })]}
           modules={MODULES}
           selectedModuleId={1}
-          mode="criteria"
-          textLabel=""
           selection={{ a: ['c2'] }}
           onToggle={noop}
-          onChangeText={noop}
           onToggleCriterion={noop}
           onSelectExcluded={noop}
         />,
@@ -199,11 +161,8 @@ describe('ObjectivePicker', () => {
           ]}
           modules={MODULES}
           selectedModuleId={1}
-          mode="criteria"
-          textLabel=""
           selection={{ b: ['c1'] }}
           onToggle={noop}
-          onChangeText={noop}
           onToggleCriterion={noop}
           onSelectExcluded={noop}
         />,

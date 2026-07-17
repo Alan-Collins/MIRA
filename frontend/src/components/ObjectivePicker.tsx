@@ -5,9 +5,9 @@ import { useMemo, useState } from 'react';
 // sidebar), color-coded by whether an existing exercise already targets them,
 // and excluded-from-practice objectives live in a nested collapsible sub-section.
 //
-// `multi` mode (TA office hours) allows several expected-answer entries per
-// objective, represented as slug -> list of texts. `criteria` mode (exercise
-// authoring) renders a mastery-criterion checkbox tree instead.
+// Each objective is expandable into a mastery-criterion checkbox tree; the
+// exercise (or TA topic) targets the selected `criterion_uid`s, or all of them
+// when the objective is linked with none selected.
 
 export type PickableCriterion = {
   criterion_uid: string;
@@ -34,17 +34,10 @@ type Props = {
   objectives: PickableObjective[];
   modules: PickerModule[];
   selectedModuleId: number | null;
-  // 'multi' renders per-objective expected-answer textareas; 'criteria' renders a
-  // collapsible criterion checkbox tree instead.
-  mode: 'multi' | 'criteria';
-  textLabel: string;
-  // slug -> texts ('multi') or selected criterion_uids ('criteria').
-  // In 'criteria' mode an objective is linked iff its slug is a key (even with []).
+  // slug -> selected criterion_uids. An objective is linked iff its slug is a key
+  // (even with []); a linked objective with no criteria selected targets all of them.
   selection: Record<string, string[]>;
   onToggle: (objective: PickableObjective, checked: boolean) => void;
-  onChangeText: (slug: string, index: number, text: string) => void;
-  onAddEntry?: (slug: string) => void;
-  onRemoveEntry?: (slug: string, index: number) => void;
   onToggleCriterion?: (objective: PickableObjective, criterionUid: string, checked: boolean) => void;
   onSelectExcluded: (objective: PickableObjective) => void;
 };
@@ -57,13 +50,8 @@ export function ObjectivePicker({
   objectives,
   modules,
   selectedModuleId,
-  mode,
-  textLabel,
   selection,
   onToggle,
-  onChangeText,
-  onAddEntry,
-  onRemoveEntry,
   onToggleCriterion,
   onSelectExcluded,
 }: Props) {
@@ -98,7 +86,7 @@ export function ObjectivePicker({
     return initial;
   });
   const [excludedOpen, setExcludedOpen] = useState<Record<number, boolean>>({});
-  // 'criteria' mode: which objectives have their criterion list expanded (keyed by slug).
+  // Which objectives have their criterion list expanded (keyed by slug).
   const [criteriaOpen, setCriteriaOpen] = useState<Record<string, boolean>>({});
 
   const isModuleCollapsed = (key: number) =>
@@ -128,64 +116,7 @@ export function ObjectivePicker({
     return <p className="exercise-card__meta">No approved objectives loaded.</p>;
   }
 
-  function renderObjectiveRow(obj: PickableObjective) {
-    const texts = selection[obj.slug] ?? [];
-    const checked = texts.length > 0;
-    return (
-      <div
-        key={obj.slug}
-        className={`objective-row objective-row--${obj.covered ? 'covered' : 'uncovered'}`}
-      >
-        <label className="checkbox-label">
-          <input
-            type="checkbox"
-            checked={checked}
-            onChange={(e) => {
-              if (obj.practice_excluded && e.target.checked) {
-                onSelectExcluded(obj);
-              } else {
-                onToggle(obj, e.target.checked);
-              }
-            }}
-          />
-          {obj.label}
-          {obj.covered && <span className="objective-row__badge">targeted</span>}
-        </label>
-        {checked && (
-          <div className="objective-row__entries">
-            {texts.map((text, index) => (
-              <div key={index} className="objective-row__entry">
-                <label>
-                  {textLabel}
-                  <textarea
-                    value={text}
-                    onChange={(e) => onChangeText(obj.slug, index, e.target.value)}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="btn-secondary btn-sm"
-                  disabled={texts.length === 1}
-                  onClick={() => onRemoveEntry?.(obj.slug, index)}
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="btn-secondary btn-sm"
-              onClick={() => onAddEntry?.(obj.slug)}
-            >
-              + add expected answer
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  function renderCriteriaObjectiveRow(obj: PickableObjective) {
+  function renderRow(obj: PickableObjective) {
     const selectedUids = selection[obj.slug] ?? [];
     const linked = obj.slug in selection;
     const criteria = [...(obj.criteria ?? [])].sort((a, b) => a.position - b.position);
@@ -247,19 +178,15 @@ export function ObjectivePicker({
     );
   }
 
-  const renderRow = mode === 'criteria' ? renderCriteriaObjectiveRow : renderObjectiveRow;
-
   return (
     <div className="objective-picker">
-      {mode === 'criteria' && (
-        <button
-          type="button"
-          className="objective-picker__expand-selected btn-secondary btn-sm"
-          onClick={expandAllSelected}
-        >
-          Expand all selected
-        </button>
-      )}
+      <button
+        type="button"
+        className="objective-picker__expand-selected btn-secondary btn-sm"
+        onClick={expandAllSelected}
+      >
+        Expand all selected
+      </button>
       {groups.map((group) => {
         const normal = group.objectives.filter((o) => !o.practice_excluded);
         const excluded = group.objectives.filter((o) => o.practice_excluded);

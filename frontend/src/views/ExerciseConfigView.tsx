@@ -99,15 +99,14 @@ type ObjectiveReferenceDraft = {
   criterion_uids: string[];
 };
 
-type TaExpectedComponent = {
-  objective_slug: string;
-  component: string;
-};
-
 type TaTopic = {
   uid: string;
   question: string;
-  expected_components: TaExpectedComponent[];
+  // Per-topic mastery scope (objectives/criteria the session is scored against).
+  objective_references: ObjectiveReferenceDraft[];
+  // Free-text answers the AI persona must hear before it stops probing; also the
+  // basis of the completion flag. Never used for mastery scoring.
+  expected_answers: string[];
 };
 
 type MetaFormState = {
@@ -171,22 +170,9 @@ function makeTaTopic(): TaTopic {
   return {
     uid: `topic-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     question: '',
-    expected_components: [],
+    objective_references: [],
+    expected_answers: [''],
   };
-}
-
-// Array index of the n-th component for a given objective slug (n is 0-based
-// among that slug's entries), or -1. Maps the picker's per-objective entry index
-// back to the flat expected_components array.
-function nthSlugIndex(components: TaExpectedComponent[], slug: string, n: number): number {
-  let count = 0;
-  for (let idx = 0; idx < components.length; idx++) {
-    if (components[idx].objective_slug === slug) {
-      if (count === n) return idx;
-      count += 1;
-    }
-  }
-  return -1;
 }
 
 function emptyTaForm(): TaFormState {
@@ -531,7 +517,14 @@ export function ExerciseConfigView() {
     if (activeTab === 'ta_office_hours') {
       setTaForm({
         title: ex.title,
-        ta_topics: ex.ta_topics?.length ? ex.ta_topics : [makeTaTopic()],
+        ta_topics: ex.ta_topics?.length
+          ? ex.ta_topics.map((t) => ({
+              uid: t.uid,
+              question: t.question,
+              objective_references: t.objective_references ?? [],
+              expected_answers: t.expected_answers?.length ? t.expected_answers : [''],
+            }))
+          : [makeTaTopic()],
         manager_prompt: ex.manager_prompt ?? '',
         allow_student_reset: ex.allow_student_reset ?? true,
       });
@@ -638,14 +631,15 @@ export function ExerciseConfigView() {
           title: taForm.title,
           description: null,
           ta_topics: taForm.ta_topics.map((topic) => ({
-            ...topic,
+            uid: topic.uid,
             question: topic.question.trim(),
-            expected_components: topic.expected_components
-              .map((component) => ({
-                objective_slug: component.objective_slug.trim(),
-                component: component.component.trim(),
-              }))
-              .filter((component) => component.objective_slug && component.component),
+            objective_references: topic.objective_references.map((ref) => ({
+              objective_slug: ref.objective_slug,
+              criterion_uids: ref.criterion_uids,
+            })),
+            expected_answers: topic.expected_answers
+              .map((answer) => answer.trim())
+              .filter((answer) => answer),
           })),
           manager_prompt: taForm.manager_prompt || null,
           allow_student_reset: taForm.allow_student_reset,
@@ -790,20 +784,23 @@ export function ExerciseConfigView() {
         manager_prompt: s(draft.manager_prompt),
         ta_topics: topics.length
           ? topics.map((t) => {
-              const topic = t as { question?: unknown; expected_components?: unknown };
-              const comps = Array.isArray(topic.expected_components) ? topic.expected_components : [];
+              const topic = t as { question?: unknown; objective_slugs?: unknown; expected_answers?: unknown };
+              const slugs = sa(topic.objective_slugs);
+              const answers = sa(topic.expected_answers);
               return {
                 ...makeTaTopic(),
                 question: s(topic.question),
-                expected_components: comps.map((c) => {
-                  const comp = c as { objective_slug?: unknown; component?: unknown };
-                  return { objective_slug: s(comp.objective_slug), component: s(comp.component) };
-                }),
+                // Carry the modal's per-objective criterion picks into each topic
+                // the drafter tied to that objective.
+                objective_references: slugs.map((slug) => ({
+                  objective_slug: slug,
+                  criterion_uids: draftSelection[slug] ?? [],
+                })),
+                expected_answers: answers.length ? answers : [''],
               };
             })
           : f.ta_topics,
       }));
-      setMetaForm((f) => ({ ...f, objective_references: refs }));
     } else if (activeTab === 'predict_run') {
       const rawItems = Array.isArray(draft.prediction_items) ? draft.prediction_items : [];
       setPairForm((f) => ({
@@ -1057,51 +1054,72 @@ export function ExerciseConfigView() {
     [activeTab, pairForm.mode, metaForm.objective_references, pickableObjectives],
   );
 
-  // ---- Multi-mode (TA) per-topic picker selection + handlers ----------------
-  function taSelection(topic: TaTopic): Record<string, string[]> {
+  // ---- Per-topic objective/criteria picker (mastery scope) ------------------
+  // slug -> selected criterion_uids for one topic; key presence marks it linked.
+  function taCriteriaSelection(topic: TaTopic): Record<string, string[]> {
     const sel: Record<string, string[]> = {};
-    for (const comp of topic.expected_components) {
-      if (!comp.objective_slug) continue;
-      (sel[comp.objective_slug] ??= []).push(comp.component);
-    }
+    for (const ref of topic.objective_references) sel[ref.objective_slug] = ref.criterion_uids;
     return sel;
   }
 
-  function mutateTopicComponents(i: number, fn: (components: TaExpectedComponent[]) => TaExpectedComponent[]) {
+  function mutateTopicRefs(
+    i: number,
+    fn: (refs: ObjectiveReferenceDraft[]) => ObjectiveReferenceDraft[],
+  ) {
     setTaForm((f) => {
       const ta_topics = [...f.ta_topics];
-      ta_topics[i] = { ...ta_topics[i], expected_components: fn(ta_topics[i].expected_components) };
+      ta_topics[i] = { ...ta_topics[i], objective_references: fn(ta_topics[i].objective_references) };
       return { ...f, ta_topics };
     });
   }
 
-  function taToggleObjective(i: number, obj: PickableObjective, checked: boolean) {
-    mutateTopicComponents(i, (components) =>
-      checked
-        ? [...components, { objective_slug: obj.slug, component: '' }]
-        : components.filter((c) => c.objective_slug !== obj.slug),
-    );
-  }
-
-  function taAddEntry(i: number, slug: string) {
-    mutateTopicComponents(i, (components) => [...components, { objective_slug: slug, component: '' }]);
-  }
-
-  function taRemoveEntry(i: number, slug: string, index: number) {
-    mutateTopicComponents(i, (components) => {
-      const target = nthSlugIndex(components, slug, index);
-      return target < 0 ? components : components.filter((_, idx) => idx !== target);
+  function taToggleObjective(i: number, objectiveSlug: string, checked: boolean) {
+    mutateTopicRefs(i, (refs) => {
+      if (!checked) return refs.filter((ref) => ref.objective_slug !== objectiveSlug);
+      if (refs.some((ref) => ref.objective_slug === objectiveSlug)) return refs;
+      // Linked with no criteria selected = target the whole rubric.
+      return [...refs, { objective_slug: objectiveSlug, criterion_uids: [] }];
     });
   }
 
-  function taChangeText(i: number, slug: string, index: number, text: string) {
-    mutateTopicComponents(i, (components) => {
-      const target = nthSlugIndex(components, slug, index);
-      if (target < 0) return components;
-      const next = [...components];
-      next[target] = { ...next[target], component: text };
-      return next;
+  function taToggleCriterion(i: number, objectiveSlug: string, criterionUid: string, checked: boolean) {
+    mutateTopicRefs(i, (refs) => {
+      const existing = refs.find((ref) => ref.objective_slug === objectiveSlug);
+      if (!existing) {
+        return checked ? [...refs, { objective_slug: objectiveSlug, criterion_uids: [criterionUid] }] : refs;
+      }
+      return refs.map((ref) =>
+        ref.objective_slug === objectiveSlug
+          ? {
+              ...ref,
+              criterion_uids: checked
+                ? [...ref.criterion_uids, criterionUid]
+                : ref.criterion_uids.filter((uid) => uid !== criterionUid),
+            }
+          : ref,
+      );
     });
+  }
+
+  // ---- Per-topic expected answers (AI control + completion, not mastery) -----
+  function mutateTopicAnswers(i: number, fn: (answers: string[]) => string[]) {
+    setTaForm((f) => {
+      const ta_topics = [...f.ta_topics];
+      ta_topics[i] = { ...ta_topics[i], expected_answers: fn(ta_topics[i].expected_answers) };
+      return { ...f, ta_topics };
+    });
+  }
+
+  function taChangeAnswer(i: number, index: number, text: string) {
+    mutateTopicAnswers(i, (answers) => answers.map((a, j) => (j === index ? text : a)));
+  }
+
+  function taAddAnswer(i: number) {
+    mutateTopicAnswers(i, (answers) => [...answers, '']);
+  }
+
+  function taRemoveAnswer(i: number, index: number) {
+    mutateTopicAnswers(i, (answers) => answers.filter((_, j) => j !== index));
   }
 
   async function runHiddenTestsDebug() {
@@ -1272,11 +1290,8 @@ export function ExerciseConfigView() {
                       objectives={pickableObjectives}
                       modules={safeModules}
                       selectedModuleId={selectedModuleId}
-                      mode="criteria"
-                      textLabel=""
                       selection={criteriaSelection}
                       onToggle={(obj, checked) => toggleObjective(obj, checked)}
-                      onChangeText={() => {}}
                       onToggleCriterion={(obj, uid, checked) =>
                         toggleObjectiveCriterion(obj.slug, uid, checked)
                       }
@@ -1318,7 +1333,7 @@ export function ExerciseConfigView() {
                 <div className="topics-field">
                   <span className="topics-field__label">
                     Office-hours topics
-                    <HelpIcon text="Each topic becomes a separate AI student. Expected answer components are hidden from students and must link to approved objectives." />
+                    <HelpIcon text="Each topic becomes a separate AI student session. Pick the objectives/criteria the question targets (used for mastery scoring), then list the expected answers that tell the AI when to stop and mark the topic complete." />
                   </span>
                   {pickableObjectives.length === 0 && (
                     <p className="exercise-card__meta">Select a course run with approved objectives before saving TA topics.</p>
@@ -1338,22 +1353,52 @@ export function ExerciseConfigView() {
                         />
                       </label>
                       <div className="objectives-field">
-                        <span className="topics-field__label">Expected answer components</span>
+                        <span className="topics-field__label">
+                          Objectives &amp; criteria
+                          <HelpIcon text="The objectives (and, if you expand them, specific mastery criteria) this question is scored against. Check an objective to target its whole rubric, or expand it to pick criteria. This is the sole basis for mastery — expected answers below never affect it." />
+                        </span>
                         <ObjectivePicker
                           objectives={pickableObjectives}
                           modules={safeModules}
                           selectedModuleId={selectedModuleId}
-                          mode="multi"
-                          textLabel="Expected answer"
-                          selection={taSelection(topic)}
-                          onToggle={(obj, checked) => taToggleObjective(i, obj, checked)}
-                          onChangeText={(slug, index, text) => taChangeText(i, slug, index, text)}
-                          onAddEntry={(slug) => taAddEntry(i, slug)}
-                          onRemoveEntry={(slug, index) => taRemoveEntry(i, slug, index)}
+                          selection={taCriteriaSelection(topic)}
+                          onToggle={(obj, checked) => taToggleObjective(i, obj.slug, checked)}
+                          onToggleCriterion={(obj, uid, checked) => taToggleCriterion(i, obj.slug, uid, checked)}
                           onSelectExcluded={(obj) =>
-                            setExcludeConfirm({ objective: obj, apply: () => taToggleObjective(i, obj, true) })
+                            setExcludeConfirm({ objective: obj, apply: () => taToggleObjective(i, obj.slug, true) })
                           }
                         />
+                      </div>
+                      <div className="objectives-field">
+                        <span className="topics-field__label">
+                          Expected answers
+                          <HelpIcon text="Free-text points the student must cover for the AI to consider the question answered. These control the AI's stopping point and the completion flag only — they are never scored for mastery, so phrase them as the natural scope of a good answer." />
+                        </span>
+                        {topic.expected_answers.map((answer, index) => (
+                          <div key={index} className="objective-row__entry">
+                            <textarea
+                              aria-label={`Expected answer ${index + 1}`}
+                              value={answer}
+                              placeholder="e.g. Lists are mutable; tuples are immutable"
+                              onChange={(e) => taChangeAnswer(i, index, e.target.value)}
+                            />
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              disabled={topic.expected_answers.length === 1}
+                              onClick={() => taRemoveAnswer(i, index)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          onClick={() => taAddAnswer(i)}
+                        >
+                          + add expected answer
+                        </button>
                       </div>
                       <div className="topics-field__row-controls">
                         <button

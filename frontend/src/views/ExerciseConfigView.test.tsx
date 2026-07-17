@@ -64,12 +64,14 @@ const EXERCISES = [
       {
         uid: 'lists',
         question: 'Why use lists?',
-        expected_components: [{ objective_slug: 'tuple-mutability', component: 'Lists are mutable.' }],
+        objective_references: [{ objective_slug: 'tuple-mutability', criterion_uids: [] }],
+        expected_answers: ['Lists are mutable.'],
       },
       {
         uid: 'tuples',
         question: 'Why use tuples?',
-        expected_components: [{ objective_slug: 'tuple-mutability', component: 'Tuples are immutable.' }],
+        objective_references: [{ objective_slug: 'tuple-mutability', criterion_uids: [] }],
+        expected_answers: ['Tuples are immutable.'],
       },
     ],
     status: 'available',
@@ -87,7 +89,8 @@ const EXERCISES = [
       {
         uid: 'stdin',
         question: 'What is stdin?',
-        expected_components: [{ objective_slug: 'tuple-mutability', component: 'Explains input stream.' }],
+        objective_references: [{ objective_slug: 'tuple-mutability', criterion_uids: [] }],
+        expected_answers: ['Explains input stream.'],
       },
     ],
     status: 'draft',
@@ -236,7 +239,7 @@ describe('ExerciseConfigView — create form', () => {
     expect((topicInputs[1] as HTMLTextAreaElement).value).toBe('Why use tuples?');
   });
 
-  it('saves structured TA topics with objective-linked expected components', async () => {
+  it('saves structured TA topics with per-topic objectives and expected answers', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
       if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
@@ -253,10 +256,11 @@ describe('ExerciseConfigView — create form', () => {
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.type(screen.getByLabelText(/title/i), 'New One');
     await user.type(screen.getByPlaceholderText(/ask the TA/i), 'Why are tuples immutable?');
-    // Expand the module group, then select the objective and fill its expected answer.
+    // Expand the module group, then select the objective (mastery scope) and fill
+    // the separate, decoupled expected answer.
     await user.click(await screen.findByRole('button', { name: /tuples \(1\)/i }));
     await user.click(screen.getByRole('checkbox', { name: /tuple mutability/i }));
-    await user.type(screen.getByLabelText(/expected answer/i), 'Tuple item assignment raises TypeError.');
+    await user.type(screen.getByLabelText(/expected answer 1/i), 'Tuple item assignment raises TypeError.');
     await user.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
@@ -269,12 +273,8 @@ describe('ExerciseConfigView — create form', () => {
         {
           uid: expect.any(String),
           question: 'Why are tuples immutable?',
-          expected_components: [
-            {
-              objective_slug: 'tuple-mutability',
-              component: 'Tuple item assignment raises TypeError.',
-            },
-          ],
+          objective_references: [{ objective_slug: 'tuple-mutability', criterion_uids: [] }],
+          expected_answers: ['Tuple item assignment raises TypeError.'],
         },
       ]);
     });
@@ -314,7 +314,7 @@ describe('ExerciseConfigView — create form', () => {
     expect(screen.queryByLabelText(/completion criteria/i)).not.toBeInTheDocument();
   });
 
-  it('submits TA expected components instead of global objective references', async () => {
+  it('submits per-topic objective references and expected answers', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
       if (url === '/exercises' && opts?.method === 'POST') {
@@ -334,8 +334,8 @@ describe('ExerciseConfigView — create form', () => {
     await user.type(screen.getByPlaceholderText(/ask the TA/i), 'Why are tuples immutable?');
     await user.click(screen.getByRole('button', { name: /tuples \(1\)/i }));
     await user.click(screen.getByRole('checkbox', { name: /tuple mutability/i }));
-    const component = screen.getByLabelText(/expected answer/i);
-    fireEvent.change(component, {
+    const answer = screen.getByLabelText(/expected answer 1/i);
+    fireEvent.change(answer, {
       target: { value: 'Student predicts tuple item assignment raises TypeError.' },
     });
     await user.selectOptions(screen.getByLabelText(/status/i), 'scheduled');
@@ -348,13 +348,50 @@ describe('ExerciseConfigView — create form', () => {
       expect(postCall).toBeDefined();
       const body = JSON.parse(postCall![1].body as string);
       expect(body.course_run_id).toBe(10);
-      expect(body.ta_topics[0].expected_components).toEqual([
-        {
-          objective_slug: 'tuple-mutability',
-          component: 'Student predicts tuple item assignment raises TypeError.',
-        },
+      expect(body.ta_topics[0].objective_references).toEqual([
+        { objective_slug: 'tuple-mutability', criterion_uids: [] },
+      ]);
+      expect(body.ta_topics[0].expected_answers).toEqual([
+        'Student predicts tuple item assignment raises TypeError.',
       ]);
       expect(body.status).toBe('scheduled');
+    });
+  });
+
+  it('sends a per-topic mastery criterion in the topic objective_references', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises' && opts?.method === 'POST') {
+        return makeResponse({ ...EXERCISES[0], id: 3, title: 'Tuple Drill' }, true, 201);
+      }
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.type(screen.getByLabelText(/title/i), 'Tuple Drill');
+    await user.type(screen.getByPlaceholderText(/ask the TA/i), 'Why are tuples immutable?');
+    await user.click(await screen.findByRole('button', { name: /tuples \(1\)/i }));
+    // Expand this topic's objective criteria and check one (auto-links the objective).
+    await user.click(screen.getByRole('button', { name: /2 criteria/i }));
+    await user.click(screen.getByRole('checkbox', { name: /predict typeerror/i }));
+    await user.type(screen.getByLabelText(/expected answer 1/i), 'Tuples cannot be reassigned.');
+    await user.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find((args) =>
+        args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(postCall).toBeDefined();
+      const body = JSON.parse(postCall![1].body as string);
+      expect(body.ta_topics[0].objective_references).toEqual([
+        { objective_slug: 'tuple-mutability', criterion_uids: ['crit-typeerror'] },
+      ]);
+      expect(body.ta_topics[0].expected_answers).toEqual(['Tuples cannot be reassigned.']);
     });
   });
 

@@ -81,11 +81,8 @@ export function DraftExerciseModal({
               objectives={objectives}
               modules={modules}
               selectedModuleId={selectedModuleId}
-              mode="criteria"
-              textLabel=""
               selection={selection}
               onToggle={onToggle}
-              onChangeText={() => {}}
               onToggleCriterion={onToggleCriterion}
               onSelectExcluded={onSelectExcluded}
             />
