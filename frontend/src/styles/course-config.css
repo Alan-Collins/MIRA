@@ -69,6 +69,7 @@
 .section-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 4px 6px;
   background: var(--surface2);
@@ -77,30 +78,73 @@
 }
 
 .section-row__title {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 600;
   font-size: 0.9rem;
 }
 
 .section-row__actions {
   display: flex;
+  flex: 0 0 auto;
+  margin-left: auto;
   gap: 2px;
   align-items: center;
 }
 
+/* Icon-only controls: keep them compact so the whole row fits the sidebar. */
+.section-row__actions .btn-sm {
+  padding: 4px 6px;
+  min-width: 26px;
+}
+
+.section-row__actions .record-delete-btn {
+  min-width: 26px;
+  min-height: 26px;
+}
+
 .section-row__lang {
+  flex: 0 0 auto;
+  max-width: 96px;
   font-size: 11px;
   padding: 2px 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--font-ui);
 }
 
 .section-add {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin-bottom: 16px;
 }
 
+.section-add input,
+.section-add select {
+  min-width: 0;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 8px 10px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
 .section-add input {
-  flex: 1;
+  flex: 1 1 120px;
+}
+
+.section-add input:focus,
+.section-add select:focus,
+.section-row__lang:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
 .module-list {

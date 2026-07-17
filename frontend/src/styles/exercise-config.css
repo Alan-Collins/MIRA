@@ -271,6 +271,46 @@
   color: var(--text-muted);
 }
 
+.availability-debug-panel label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  font-family: var(--font-code);
+}
+
+.availability-debug-panel input,
+.availability-debug-panel select {
+  width: 100%;
+  min-width: 0;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 8px 12px;
+  font-size: 14px;
+  font-family: var(--font-ui);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.availability-debug-panel input:focus,
+.availability-debug-panel select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+/* Normalise the native datetime-local picker so it isn't a white chip on dark UI. */
+.availability-debug-panel input[type='datetime-local']::-webkit-calendar-picker-indicator {
+  filter: invert(1);
+  opacity: 0.6;
+  cursor: pointer;
+}
+
 .debug-details {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

@@ -1,5 +1,26 @@
 # Progress
 
+## ✅ Fix unstyled/overflowing form controls in config UIs (2026-07-17)
+
+Manager-reported styling gaps after the section code-language work:
+
+- **Availability Debug panel (`ExerciseConfigView`).** Its `<select>` (Exercise) and
+  `<input type=datetime-local>` (Datetime) rendered as white-bg/black-text native controls because
+  the panel is a sibling of `.exercise-form`, not a child, so the form-scoped control styling never
+  reached it. Added `.availability-debug-panel` label/select/input rules (surface2 bg, border, token
+  colours, focus ring) in `exercise-config.css`, plus an inverted `::-webkit-calendar-picker-indicator`
+  so the date picker glyph is visible on dark UI.
+- **Course sidebar section controls (`CourseConfigView`).** `.course-modules-sidebar` lives outside
+  `.course-panel`, so the section-language `<select>`, the "New section title" `<input>`, and the
+  add-form language `<select>` were all unstyled native white. Styled `.section-row__lang` and
+  `.section-add input/select` with tokens + focus ring in `course-config.css`.
+- **Section-row overflow.** After the language select was added, `.section-row` (title + lang select +
+  ▲▼✎× buttons) overflowed the narrow sidebar. Row now `flex-wrap`s, title is `flex: 1 1 auto;
+  min-width: 0`, actions are `flex: 0 0 auto; margin-left: auto`, icon buttons/`.record-delete-btn`
+  shrunk to ~26px, and the lang select is capped at `max-width: 96px`. Actions wrap below the title
+  when space is tight instead of spilling past the container.
+- All changes are token-based (theme-aware for light + dark). Pure CSS; frontend `vite build` green.
+
 ## ✅ Exercise-form code panels: fix highlighting/all-caps/autocomplete + language tiers (2026-07-17)
 
 Manager feedback on the code-entry fields in exercise creation forms (`CodeField`, a CodeMirror 6
