@@ -1646,7 +1646,7 @@ export function ExerciseConfigView() {
                   </select>
                 </label>
                 <label>
-                  <span className="label-header">Sandbox setup script <HelpIcon text="Optional. Runs with sh inside the sandbox before the student's code on every execution (and before hidden tests) — use it to create files/directories or seed input data the exercise expects. Never shown to students; its output is hidden on success. If it fails, the student sees a generic 'setup failed' message and their code does not run." /></span>
+                  <span className="label-header">Sandbox setup script <HelpIcon text="Optional. Runs with sh inside the sandbox before the student's code on every run — including when you or the student run hidden tests. Use it to prepare the environment: create files and directories, unpack archives, or seed input data the exercise expects. It runs in the same container and same working directory as the student's code, so any files it creates are there for the student's code (and the hidden tests) to read, and any environment variables it exports are visible to the student's code. It is never shown to students, and its output is hidden when it succeeds. If it exits with an error, the student sees a generic 'setup failed' message and their code does not run. Use 'Run hidden tests' to confirm your setup works end to end." /></span>
                   <CodeField
                     language="bash"
                     value={pairForm.before_script}
