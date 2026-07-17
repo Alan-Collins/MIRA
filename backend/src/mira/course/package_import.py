@@ -366,6 +366,7 @@ class CoursePackageImporter:
                 slug=section["slug"],
                 title=section["title"],
                 position=int(section.get("position") or 0),
+                language=section.get("language") or "python",
             )
             section_by_slug[created_section.slug] = created_section
             created.append({"kind": "section", "slug": created_section.slug})
@@ -384,6 +385,7 @@ class CoursePackageImporter:
                 position=int(module.get("position") or 0),
                 starts_at=_shift_dt(module.get("starts_at"), options.date_shift_days),
                 ends_at=_shift_dt(module.get("ends_at"), options.date_shift_days),
+                language=module.get("language"),
             )
             module_by_slug[created_module.slug] = created_module
             created.append({"kind": "module", "slug": created_module.slug})

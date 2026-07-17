@@ -205,16 +205,22 @@ class CourseRunUpdateRequest(BaseModel):
     timezone: str | None = None
 
 
+# The only code languages the sandbox runner and CodeField editor support.
+CodeLanguage = Literal["python", "bash"]
+
+
 class SectionRequest(BaseModel):
     slug: Annotated[str, Field(max_length=120)]
     title: Annotated[str, Field(max_length=200)]
     position: int = 0
+    language: CodeLanguage = "python"
 
 
 class SectionUpdateRequest(BaseModel):
     slug: Annotated[str | None, Field(max_length=120)] = None
     title: Annotated[str | None, Field(max_length=200)] = None
     position: int | None = None
+    language: CodeLanguage | None = None
 
 
 class SectionReorderRequest(BaseModel):
@@ -228,6 +234,8 @@ class ModuleRequest(BaseModel):
     position: int = 0
     starts_at: str | None = None
     ends_at: str | None = None
+    # None = inherit the section's language.
+    language: CodeLanguage | None = None
 
 
 class ModuleUpdateRequest(BaseModel):
@@ -237,6 +245,7 @@ class ModuleUpdateRequest(BaseModel):
     position: int | None = None
     starts_at: str | None = None
     ends_at: str | None = None
+    language: CodeLanguage | None = None
 
 
 class MaterialRequest(BaseModel):
@@ -686,6 +695,7 @@ async def create_section(
             slug=body.slug,
             title=body.title,
             position=body.position,
+            language=body.language,
         )
     except aiosqlite.IntegrityError as exc:
         raise HTTPException(
@@ -794,6 +804,7 @@ async def create_module(
         position=body.position,
         starts_at=body.starts_at,
         ends_at=body.ends_at,
+        language=body.language,
     )
     return _dump(module)
 

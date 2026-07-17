@@ -678,6 +678,65 @@ def test_delete_module_returns_204_and_leaves_sibling_module(client: TestClient)
     assert [m["slug"] for m in detail.json()["materials"]] == ["notes-b"]
 
 
+def test_section_and_module_language_round_trip(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+
+    # Section language defaults to python when omitted.
+    default_section = _create_section(client, headers, course, slug="sec-default", title="Default")
+    assert default_section["language"] == "python"
+
+    # Section can be created with an explicit language.
+    bash_section = client.post(
+        f"/courses/{course['slug']}/sections",
+        json={"slug": "sec-bash", "title": "Shell", "language": "bash"},
+        headers=headers,
+    )
+    assert bash_section.status_code == 201
+    assert bash_section.json()["language"] == "bash"
+
+    # Module language defaults to None (inherit section) and can override.
+    inheriting = client.post(
+        f"/courses/{course['slug']}/modules",
+        json={"section_id": bash_section.json()["id"], "slug": "m-inherit", "title": "Inherit"},
+        headers=headers,
+    )
+    assert inheriting.json()["language"] is None
+
+    override = client.post(
+        f"/courses/{course['slug']}/modules",
+        json={"section_id": bash_section.json()["id"], "slug": "m-py", "title": "Py", "language": "python"},
+        headers=headers,
+    )
+    assert override.json()["language"] == "python"
+
+    # Updates round-trip.
+    upd_section = client.put(
+        f"/courses/{course['slug']}/sections/{default_section['id']}",
+        json={"language": "bash"},
+        headers=headers,
+    )
+    assert upd_section.json()["language"] == "bash"
+
+    upd_module = client.put(
+        f"/courses/{course['slug']}/modules/{inheriting.json()['id']}",
+        json={"language": "bash"},
+        headers=headers,
+    )
+    assert upd_module.json()["language"] == "bash"
+
+
+def test_section_language_rejects_unsupported_value(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    resp = client.post(
+        f"/courses/{course['slug']}/sections",
+        json={"slug": "sec-x", "title": "X", "language": "ruby"},
+        headers=headers,
+    )
+    assert resp.status_code == 422
+
+
 def test_update_module_renames_title_and_slug(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)

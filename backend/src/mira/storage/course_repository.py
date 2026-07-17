@@ -58,6 +58,8 @@ class CourseSection:
     position: int
     created_at: str
     updated_at: str
+    # Concrete default code language for exercises authored under this section.
+    language: str = "python"
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,8 @@ class CourseModule:
     ends_at: str | None
     created_at: str
     updated_at: str
+    # Optional language override; None means inherit the section's language.
+    language: str | None = None
 
 
 @dataclass(frozen=True)
@@ -265,8 +269,8 @@ _RUN_COLS = (
     "id, run_uid, template_id, slug, title, starts_at, ends_at, timezone,"
     " published, published_at, created_at, updated_at"
 )
-_SECTION_COLS = "id, section_uid, course_run_id, slug, title, position, created_at, updated_at"
-_MODULE_COLS = "id, module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at, created_at, updated_at"
+_SECTION_COLS = "id, section_uid, course_run_id, slug, title, position, created_at, updated_at, language"
+_MODULE_COLS = "id, module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at, created_at, updated_at, language"
 _MATERIAL_COLS = (
     "id, material_uid, course_run_id, module_id, slug, title, content_type, body,"
     " status, available_from, available_until, archived_at, created_at, updated_at"
@@ -700,13 +704,14 @@ class CourseRepository:
         slug: str,
         title: str,
         position: int = 0,
+        language: str = "python",
     ) -> CourseSection:
         now = _now_iso()
         async with self._conn.execute(
             "INSERT INTO course_sections"
-            " (section_uid, course_run_id, slug, title, position, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (section_uid, course_run_id, slug, title, position, now, now),
+            " (section_uid, course_run_id, slug, title, position, created_at, updated_at, language)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (section_uid, course_run_id, slug, title, position, now, now, language),
         ) as cur:
             row_id = cur.lastrowid
         await self._conn.commit()
@@ -738,7 +743,7 @@ class CourseRepository:
             "course_sections",
             section_id,
             fields,
-            {"slug", "title", "position"},
+            {"slug", "title", "position", "language"},
             self.get_section,
         )
 
@@ -804,13 +809,14 @@ class CourseRepository:
         position: int = 0,
         starts_at: str | None = None,
         ends_at: str | None = None,
+        language: str | None = None,
     ) -> CourseModule:
         now = _now_iso()
         async with self._conn.execute(
             "INSERT INTO course_modules"
-            " (module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at, now, now),
+            " (module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at, created_at, updated_at, language)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at, now, now, language),
         ) as cur:
             row_id = cur.lastrowid
         await self._conn.commit()
@@ -840,7 +846,7 @@ class CourseRepository:
             "course_modules",
             module_id,
             fields,
-            {"section_id", "slug", "title", "position", "starts_at", "ends_at"},
+            {"section_id", "slug", "title", "position", "starts_at", "ends_at", "language"},
             self.get_module,
         )
 

@@ -183,6 +183,11 @@ CREATE TABLE IF NOT EXISTS course_sections (
     position INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    -- Default code language for exercises authored under this section. Concrete
+    -- value; the exercise form copies it down as the starter-code default (a
+    -- module may override it, an exercise may then override the module). Sections
+    -- are already used as language groupings (e.g. "Bash", "Python").
+    language TEXT NOT NULL DEFAULT 'python',
     UNIQUE(course_run_id, slug),
     FOREIGN KEY (course_run_id) REFERENCES course_runs(id)
 );
@@ -202,6 +207,9 @@ CREATE TABLE IF NOT EXISTS course_modules (
     ends_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    -- Optional per-module language override; NULL means inherit the section's
+    -- language. Only set when a section deliberately mixes languages.
+    language TEXT,
     UNIQUE(course_run_id, slug),
     FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
     FOREIGN KEY (section_id) REFERENCES course_sections(id)

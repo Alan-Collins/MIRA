@@ -182,6 +182,44 @@ async def test_create_get_list_update_course_run_and_modules(repo: CourseReposit
     assert updated_module.title == "Week 1: Values"
 
 
+async def test_section_and_module_language(repo: CourseRepository) -> None:
+    run = await repo.create_run(
+        run_uid="run-lang", template_id=None, slug="lang-run", title="Lang Run"
+    )
+    # Section language defaults to python and is a concrete value.
+    section = await repo.create_section(
+        section_uid="sec-py", course_run_id=run.id, slug="python-basics", title="Python Basics"
+    )
+    assert section.language == "python"
+
+    bash_section = await repo.create_section(
+        section_uid="sec-sh", course_run_id=run.id, slug="shell", title="Shell",
+        language="bash",
+    )
+    assert bash_section.language == "bash"
+
+    # Module language is nullable (null = inherit its section) but can override.
+    inheriting = await repo.create_module(
+        module_uid="mod-inherit", course_run_id=run.id, section_id=section.id,
+        slug="m-inherit", title="Inherit",
+    )
+    assert inheriting.language is None
+
+    overriding = await repo.create_module(
+        module_uid="mod-override", course_run_id=run.id, section_id=section.id,
+        slug="m-override", title="Override", language="bash",
+    )
+    assert overriding.language == "bash"
+
+    # Updates round-trip and re-fetch confirms persistence.
+    updated_section = await repo.update_section(section.id, language="bash")
+    assert updated_section.language == "bash"
+    updated_module = await repo.update_module(inheriting.id, language="python")
+    assert updated_module.language == "python"
+    assert (await repo.get_section(section.id)).language == "bash"
+    assert (await repo.get_module(inheriting.id)).language == "python"
+
+
 async def test_create_get_list_materials_and_assignments(repo: CourseRepository) -> None:
     run = await repo.create_run(
         run_uid="run-python",
