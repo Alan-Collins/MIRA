@@ -575,6 +575,64 @@ describe('ExerciseConfigView — create form', () => {
     });
   });
 
+  it('copy-down: starter-code language follows the selected module/section, until overridden', async () => {
+    const user = userEvent.setup();
+    // python section (id 1) with an inheriting module (20); bash section (id 2)
+    // with an inheriting module (21); and a bash-override module (22) in the python section.
+    const detail = {
+      run: COURSE_RUN,
+      sections: [
+        { id: 1, language: 'python' },
+        { id: 2, language: 'bash' },
+      ],
+      modules: [
+        { id: 20, course_run_id: 10, section_id: 1, slug: 'py-mod', title: 'Py Module', language: null },
+        { id: 21, course_run_id: 10, section_id: 2, slug: 'sh-mod', title: 'Shell Module', language: null },
+        { id: 22, course_run_id: 10, section_id: 1, slug: 'ovr-mod', title: 'Override Module', language: 'bash' },
+      ],
+      objectives: [],
+    };
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/exercises?kind=pair_coding') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(detail);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse({ objectives: [] });
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+
+    const langSelect = () => screen.getByRole('combobox', { name: /^language/i }) as HTMLSelectElement;
+    // No course selected yet → default python.
+    expect(langSelect().value).toBe('python');
+
+    await user.selectOptions(screen.getByLabelText(/course run/i), '10');
+    await waitFor(() => screen.getByRole('option', { name: 'Shell Module' }));
+
+    // Bash section, inheriting module → bash.
+    await user.selectOptions(screen.getByLabelText(/^module/i), '21');
+    await waitFor(() => expect(langSelect().value).toBe('bash'));
+
+    // Python section, inheriting module → python.
+    await user.selectOptions(screen.getByLabelText(/^module/i), '20');
+    await waitFor(() => expect(langSelect().value).toBe('python'));
+
+    // Module override wins over its python section → bash.
+    await user.selectOptions(screen.getByLabelText(/^module/i), '22');
+    await waitFor(() => expect(langSelect().value).toBe('bash'));
+
+    // Author overrides to python; switching modules no longer changes it.
+    await user.selectOptions(langSelect(), 'python');
+    await user.selectOptions(screen.getByLabelText(/^module/i), '21');
+    // Give the copy-down effect a chance to (not) fire.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(langSelect().value).toBe('python');
+  });
+
   it('saves the pair-coding sandbox setup script as before_script', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {

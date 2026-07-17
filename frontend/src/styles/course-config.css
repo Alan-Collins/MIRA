@@ -85,6 +85,12 @@
 .section-row__actions {
   display: flex;
   gap: 2px;
+  align-items: center;
+}
+
+.section-row__lang {
+  font-size: 11px;
+  padding: 2px 4px;
 }
 
 .section-add {

@@ -67,8 +67,16 @@ type CourseRun = {
 type CourseModule = {
   id: number;
   course_run_id: number;
+  section_id: number;
   slug: string;
   title: string;
+  // null = inherit the section's language.
+  language: string | null;
+};
+
+type CourseSection = {
+  id: number;
+  language: string;
 };
 
 type CourseObjective = {
@@ -82,6 +90,7 @@ type CourseObjective = {
 
 type CourseDetail = {
   run: CourseRun;
+  sections: CourseSection[];
   modules: CourseModule[];
   objectives: CourseObjective[];
 };
@@ -127,8 +136,8 @@ type MetaFormState = {
 
 type TabKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run';
 
-function makePredictionItem(): PredictionItemDraft {
-  return { language: 'python', code: '', question: '' };
+function makePredictionItem(language = 'python'): PredictionItemDraft {
+  return { language, code: '', question: '' };
 }
 
 type TaFormState = {
@@ -336,6 +345,9 @@ export function ExerciseConfigView() {
   const [editingId, setEditingId] = useState<number | null>(restored?.editingId ?? null);
   const [taForm, setTaForm] = useState<TaFormState>(() => restored?.taForm ?? emptyTaForm());
   const [pairForm, setPairForm] = useState<PairFormState>(restored?.pairForm ?? EMPTY_PAIR_FORM);
+  // Whether the author has explicitly chosen the starter-code language. Until they
+  // do, a new exercise's language follows its module/section default (copy-down).
+  const [langOverridden, setLangOverridden] = useState(restored != null);
   // predict_run only: the ordered snippet items (reuses pairForm for title /
   // description / manager_prompt / allow_student_reset).
   const [predictionItems, setPredictionItems] = useState<PredictionItemDraft[]>(restored?.predictionItems ?? [makePredictionItem()]);
@@ -392,6 +404,26 @@ export function ExerciseConfigView() {
     [coverage],
   );
   const selectedModuleId = metaForm.module_id ? Number(metaForm.module_id) : null;
+
+  // Copy-down language default: a module override wins, else the module's section
+  // language, else python. Feeds a new exercise's starter_code_language until the
+  // author overrides it (langOverridden) — existing exercises keep their stored
+  // value (guarded by editingId below).
+  const resolvedDefaultLanguage = useMemo(() => {
+    const mod = safeModules.find((m) => m.id === selectedModuleId);
+    if (mod?.language) return mod.language;
+    const section = courseDetail?.sections?.find((s) => s.id === mod?.section_id);
+    return section?.language ?? 'python';
+  }, [safeModules, selectedModuleId, courseDetail]);
+
+  useEffect(() => {
+    if (editingId !== null || langOverridden) return;
+    setPairForm((f) =>
+      f.starter_code_language === resolvedDefaultLanguage
+        ? f
+        : { ...f, starter_code_language: resolvedDefaultLanguage },
+    );
+  }, [resolvedDefaultLanguage, editingId, langOverridden]);
 
   // On a real tab switch (not the initial mount), tear down the open form and
   // show the loading state. Adjusting state during render is React's recommended
@@ -513,6 +545,7 @@ export function ExerciseConfigView() {
 
   function openCreate() {
     setEditingId(null);
+    setLangOverridden(false);
     setTaForm(emptyTaForm());
     setPairForm(EMPTY_PAIR_FORM);
     setPredictionItems([makePredictionItem()]);
@@ -531,6 +564,8 @@ export function ExerciseConfigView() {
 
   function openEdit(ex: Exercise) {
     setEditingId(ex.id);
+    // An existing exercise's stored language is authoritative — never copy-down over it.
+    setLangOverridden(true);
     setHiddenTestsCandidate(ex.starter_code ?? '');
     setHiddenTestsResult(null);
     setHiddenTestsError(null);
@@ -1558,7 +1593,7 @@ export function ExerciseConfigView() {
                       <button
                         type="button"
                         className="btn-secondary btn-sm"
-                        onClick={() => setPredictionItems((items) => [...items, makePredictionItem()])}
+                        onClick={() => setPredictionItems((items) => [...items, makePredictionItem(resolvedDefaultLanguage)])}
                       >Add Snippet</button>
                     </div>
                     <label>
@@ -1600,8 +1635,8 @@ export function ExerciseConfigView() {
                   />
                 </label>
                 <label>
-                  Language
-                  <select value={pairForm.starter_code_language} onChange={(e) => setPairForm((f) => ({ ...f, starter_code_language: e.target.value }))}>
+                  <span className="label-header">Language{!langOverridden && editingId === null ? ` (default from ${selectedModuleId ? 'module' : 'course'}: ${resolvedDefaultLanguage})` : ''}</span>
+                  <select value={pairForm.starter_code_language} onChange={(e) => { setLangOverridden(true); setPairForm((f) => ({ ...f, starter_code_language: e.target.value })); }}>
                     <option value="python">Python</option>
                     <option value="bash">Bash</option>
                   </select>

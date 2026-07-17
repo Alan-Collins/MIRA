@@ -1,6 +1,6 @@
 # Progress
 
-## 🔄 Exercise-form code panels: fix highlighting/all-caps/autocomplete + language tiers (2026-07-17)
+## ✅ Exercise-form code panels: fix highlighting/all-caps/autocomplete + language tiers (2026-07-17)
 
 Manager feedback on the code-entry fields in exercise creation forms (`CodeField`, a CodeMirror 6
 editor shared with the live `EditableCodePanel`): text showed all-caps, syntax highlighting was
@@ -18,10 +18,25 @@ anything useful.
   `text-transform`/`letter-spacing`/`font-weight`/`color` so the editor shows native code styling.
   Tests: CodeField gains highlight-span + no-autocomplete-tooltip assertions; code + ExerciseConfig
   suites green (96 passing).
-- **Part B (in progress): language tiers.** Section gets a concrete `language` (default python),
+- **Part B done: language tiers (copy-down).** Section gets a concrete `language` (default python),
   module gets a nullable `language` (null = inherit section), exercise keeps its concrete
   `starter_code_language` but the form pre-fills it (copy-down default) from module ?? section ??
-  python. Sandbox setup script stays bash. Predict&Run snippets default to the resolved language.
+  python until the author overrides it (existing exercises keep their stored value). Backend:
+  schema + repo + `CodeLanguage` literal on Section/Module request models (422 on bad value) +
+  package import round-trip. Frontend: section language select (row + add-form) and module
+  language select ("Inherit from section (X)") in CourseConfigView; ExerciseConfigView resolves
+  and copy-downs the default, marks manual overrides, and defaults new Predict&Run snippets to the
+  resolved language. Sandbox setup script stays bash.
+- **Verified end-to-end.** Backend on a fresh DB: real HTTP drive of section/module language
+  create/update/inherit/override + 422 on unsupported language + course-detail payload. Browser
+  (Playwright): the Pair Coding starter-code panel renders lowercase (text-transform:none),
+  syntax-highlighted (def/return red, string blue), auto-indented, with bracket auto-close intact
+  and **no** autocomplete dropdown. Full suites: backend 1917 passing (1 unrelated Docker-teardown
+  flake), frontend 1315 passing, tsc clean.
+- **Heads-up for existing DBs.** The project dropped migrations (schema.sql is the source of
+  truth), so the two new columns won't appear on an already-created `mira.sqlite` — recreate the
+  dev DB (or manually `ALTER TABLE … ADD COLUMN`) or the course-detail/section/module endpoints
+  will error on the missing `language` column.
 
 ## ✅ Easier exercise testing: card "Test" button + "Return to exercise configuration" (2026-07-17)
 

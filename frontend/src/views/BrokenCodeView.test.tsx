@@ -236,7 +236,9 @@ describe('BrokenCodeView — diagnosis gate', () => {
         content: MOCK_EXERCISE.starter_code,
       });
     });
-    expect(screen.getByText(/sum\(range\(n\)\)/)).toBeInTheDocument();
+    // Syntax highlighting splits the line across token spans, so assert on the
+    // editor's concatenated textContent rather than a single text node.
+    expect(document.querySelector('.cm-content')?.textContent).toContain('sum(range(n))');
   });
 
   it('labels coach replies with the Debugging Coach sender', () => {

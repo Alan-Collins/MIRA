@@ -42,6 +42,7 @@ type CourseSection = {
   position: number;
   created_at: string;
   updated_at: string;
+  language: string;
 };
 
 type CourseModule = {
@@ -56,6 +57,7 @@ type CourseModule = {
   ends_at: string | null;
   created_at: string;
   updated_at: string;
+  language: string | null;
 };
 
 type CourseMaterial = {
@@ -379,7 +381,8 @@ const MATERIAL_FILE_ACCEPT = '.md,.markdown,.txt,.ipynb,text/plain,text/markdown
 const MATERIAL_FILE_EXTENSIONS = new Set(['.md', '.markdown', '.txt', '.ipynb']);
 
 const EMPTY_COURSE_FORM = { title: '', timezone: DEFAULT_TIMEZONE };
-const EMPTY_MODULE_MODAL = { title: '', position: 0, starts_at: '', ends_at: '', section_id: 0 };
+// language '' = inherit the section's language.
+const EMPTY_MODULE_MODAL = { title: '', position: 0, starts_at: '', ends_at: '', section_id: 0, language: '' };
 const EMPTY_MATERIAL = {
   title: '',
   content_type: 'markdown' as 'markdown' | 'text',
@@ -1010,10 +1013,11 @@ export function CourseConfigView() {
   const [courseForm, setCourseForm] = useState(EMPTY_COURSE_FORM);
 
   const [newSectionTitle, setNewSectionTitle] = useState('');
+  const [newSectionLanguage, setNewSectionLanguage] = useState('python');
   const [showAddModuleModal, setShowAddModuleModal] = useState(false);
   const [moduleForm, setModuleForm] = useState(EMPTY_MODULE_MODAL);
   const [editingModule, setEditingModule] = useState<CourseModule | null>(null);
-  const [editModuleForm, setEditModuleForm] = useState({ title: '', slug: '', starts_at: '', ends_at: '' });
+  const [editModuleForm, setEditModuleForm] = useState({ title: '', slug: '', starts_at: '', ends_at: '', language: '' });
 
   const [showDebugPanel, setShowDebugPanel] = useState(false);
 
@@ -1316,6 +1320,7 @@ export function CourseConfigView() {
         position: moduleForm.position,
         starts_at: localInputToIso(moduleForm.starts_at, tz),
         ends_at: localInputToIso(moduleForm.ends_at, tz),
+        language: moduleForm.language || null,
       }),
     });
     if (!resp.ok) {
@@ -1342,13 +1347,28 @@ export function CourseConfigView() {
     const resp = await authedFetch(`/courses/${selectedSlug}/sections`, {
       method: 'POST',
       headers: authHeaders(),
-      body: JSON.stringify({ slug, title, position: detail?.sections?.length ?? 0 }),
+      body: JSON.stringify({ slug, title, position: detail?.sections?.length ?? 0, language: newSectionLanguage }),
     });
     if (!resp.ok) {
       setError(`Add section failed (${resp.status}) — title may collide with an existing section.`);
       return;
     }
     setNewSectionTitle('');
+    setNewSectionLanguage('python');
+    await loadDetail(selectedSlug);
+  }
+
+  async function changeSectionLanguage(section: CourseSection, language: string) {
+    if (!selectedSlug) return;
+    const resp = await authedFetch(`/courses/${selectedSlug}/sections/${section.id}`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ language }),
+    });
+    if (!resp.ok) {
+      setError(`Set section language failed (${resp.status}).`);
+      return;
+    }
     await loadDetail(selectedSlug);
   }
 
@@ -1415,6 +1435,7 @@ export function CourseConfigView() {
       slug: module.slug,
       starts_at: isoToLocalInput(module.starts_at, tz),
       ends_at: isoToLocalInput(module.ends_at, tz),
+      language: module.language ?? '',
     });
   }
 
@@ -1435,6 +1456,7 @@ export function CourseConfigView() {
         slug,
         starts_at: localInputToIso(editModuleForm.starts_at, tz),
         ends_at: localInputToIso(editModuleForm.ends_at, tz),
+        language: editModuleForm.language || null,
       }),
     });
     if (!resp.ok) {
@@ -2730,6 +2752,15 @@ export function CourseConfigView() {
                     <div className="section-row" key={section.id}>
                       <span className="section-row__title">{section.title}</span>
                       <div className="section-row__actions">
+                        <select
+                          className="section-row__lang"
+                          aria-label={`Language for section ${section.title}`}
+                          value={section.language}
+                          onChange={(e) => changeSectionLanguage(section, e.target.value)}
+                        >
+                          <option value="python">Python</option>
+                          <option value="bash">Bash</option>
+                        </select>
                         <button
                           type="button"
                           className="btn-secondary btn-sm"
@@ -2779,6 +2810,14 @@ export function CourseConfigView() {
                   value={newSectionTitle}
                   onChange={(e) => setNewSectionTitle(e.target.value)}
                 />
+                <select
+                  aria-label="New section language"
+                  value={newSectionLanguage}
+                  onChange={(e) => setNewSectionLanguage(e.target.value)}
+                >
+                  <option value="python">Python</option>
+                  <option value="bash">Bash</option>
+                </select>
                 <button type="submit" className="btn-secondary btn-sm">+ Add Section</button>
               </form>
               <h3>Modules</h3>
@@ -3804,6 +3843,21 @@ export function CourseConfigView() {
                 </select>
               </label>
               <label>
+                Language
+                <select
+                  value={moduleForm.language}
+                  onChange={(e) => setModuleForm((f) => ({ ...f, language: e.target.value }))}
+                >
+                  <option value="">
+                    Inherit from section ({(detail?.sections ?? []).find(
+                      (s) => s.id === (moduleForm.section_id || detail?.sections?.[0]?.id),
+                    )?.language ?? 'python'})
+                  </option>
+                  <option value="python">Python</option>
+                  <option value="bash">Bash</option>
+                </select>
+              </label>
+              <label>
                 Module title
                 <input
                   value={moduleForm.title}
@@ -3886,6 +3940,21 @@ export function CourseConfigView() {
                   Will be saved as: <code>{slugify(editModuleForm.slug) || '(invalid slug)'}</code>
                 </p>
               )}
+              <label>
+                Language
+                <select
+                  value={editModuleForm.language}
+                  onChange={(e) => setEditModuleForm((f) => ({ ...f, language: e.target.value }))}
+                >
+                  <option value="">
+                    Inherit from section ({(detail?.sections ?? []).find(
+                      (s) => s.id === editingModule.section_id,
+                    )?.language ?? 'python'})
+                  </option>
+                  <option value="python">Python</option>
+                  <option value="bash">Bash</option>
+                </select>
+              </label>
               <label>
                 Starts at
                 <input
