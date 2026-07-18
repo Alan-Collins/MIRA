@@ -95,6 +95,28 @@ def test_response_output_config_response_message_precedes_code_fields():
     assert keys.index("planned_code") > keys.index("code")
 
 
+def test_response_output_config_has_scratchpad_property():
+    """The navigator can leave itself free-form private strategy notes (distinct
+    from planned_code, which holds withheld code itself)."""
+    schema = RESPONSE_OUTPUT_CONFIG["format"]["schema"]
+    assert "scratchpad" in schema["properties"]
+    assert schema["properties"]["scratchpad"]["type"] == "string"
+
+
+def test_response_output_config_scratchpad_is_optional():
+    """Optional on purpose (unlike planned_code): emitting a note is a
+    deliberate act, not a slot to habitually fill every turn."""
+    schema = RESPONSE_OUTPUT_CONFIG["format"]["schema"]
+    assert "scratchpad" not in schema["required"]
+
+
+def test_response_output_config_scratchpad_ordered_last():
+    """Keep scratchpad after response_message so stream prefix extraction is
+    unaffected."""
+    keys = list(RESPONSE_OUTPUT_CONFIG["format"]["schema"]["properties"].keys())
+    assert keys.index("scratchpad") > keys.index("response_message")
+
+
 # ---------------------------------------------------------------------------
 # Prompt templates exist and have required placeholders
 # ---------------------------------------------------------------------------

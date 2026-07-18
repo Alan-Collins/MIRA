@@ -1,5 +1,34 @@
 # Progress
 
+## ✅ Private scratchpad field for JSON personas (2026-07-18)
+
+Gave the `student` (office hours) and `pair_coder` navigator personas a private, cross-turn
+memory: an optional `scratchpad` string field in their structured-output schemas. Notes written
+there are invisible to the human user but replay to the LLM on later turns, so the persona can
+e.g. plant a bug deliberately and not "helpfully" fix it next turn. Planned with the user; shape
+chosen over a `write_scratchpad` tool (extra full-context round trip per note) because the repo's
+`planned_code` field already proved the pattern: raw assistant JSON is persisted verbatim
+(`handlers/student.py` / `handlers/pair.py`) and replayed by `_to_llm_history`, while
+`_display_content`, `ResponseMessageExtractor` (streaming), and the chat_service transcript all
+surface only `response_message`. So the whole change is schemas + prompts + tests — no new
+storage, protocol, or frontend work, and the cached prefix stays byte-stable.
+
+- **Schemas**: `personas/student.py` + `personas/pair_coder.py` — `scratchpad` added last
+  (after `response_message`, so stream prefix extraction is unaffected) and **optional** (not in
+  `required`) to add deliberate-use friction against habitual filling.
+- **Prompts**: `student_persona.md` + `pair_coder_nav_persona.md` — use for deliberate choices the
+  future self must not undo (planted bugs, roleplayed misconceptions, multi-step plans); keep
+  brief; omit most turns; never allude to it in `response_message`. Nav prompt distinguishes it
+  from `planned_code` (withheld code vs. free-form strategy).
+- **Tests**: schema shape/order/optionality (red→green), plus regression guards pinning that
+  scratchpad-bearing payloads don't stream (`test_json_stream.py`), don't display
+  (`test_chat_service_pair.py`), and do replay verbatim to the LLM (`test_popup_marker.py`).
+  Full suite: 2073 passed; same 3+1 pre-existing failures as `main` (course-material CLIs, LTI).
+- **Known/accepted**: summarizer `_format_transcript` and auto-title send raw assistant JSON to
+  pipeline LLM calls, so scratchpad flows there like `planned_code` already does (never
+  student-visible). Exports include raw JSON (user's explicit choice). Deferred: mentor scratchpad
+  via a silent `write_scratchpad` tool if observed need arises (see plan's Deferred section).
+
 ## ✅ Add OpenAI Responses API provider + deployment-wide reasoning-effort knob (2026-07-18)
 
 Added a third built-in LLM provider, **OpenAI (Responses)** (`openai_responses`, `/v1/responses`),

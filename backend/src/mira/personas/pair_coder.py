@@ -34,6 +34,16 @@ RESPONSE_OUTPUT_CONFIG: dict = {
                 # persona remembers its plan on the next turn. Must stay after
                 # response_message so the streaming prefix extraction is unaffected.
                 "planned_code": {"type": "string"},
+                # Free-form private strategy notes for the persona's future self,
+                # never displayed or executed. Distinct from planned_code (which
+                # holds the withheld code itself): scratchpad records why/what the
+                # persona is doing across turns — a deliberate bug, a misconception
+                # it's roleplaying, where it is in a multi-turn plan. It round-trips
+                # in the stored assistant JSON and replays next turn. Optional
+                # (unlike planned_code) — omit it when there's nothing to record.
+                # Must stay after response_message so streaming extraction is
+                # unaffected.
+                "scratchpad": {"type": "string"},
             },
             "required": ["response_message", "code", "planned_code"],
             "additionalProperties": False,

@@ -1050,6 +1050,28 @@ async def test_display_content_leaves_plain_user_message_unchanged():
     assert result == raw
 
 
+async def test_display_content_hides_scratchpad_from_json_assistant_turns():
+    """The persona's private scratchpad note must never surface in the UI
+    snapshot or student-facing transcript — only response_message does."""
+    import json as _json
+
+    from mira.orchestration.chat_service import _display_content, _format_transcript
+    from mira.storage.base import Message
+
+    raw = _json.dumps({
+        "response_message": "I think this loop is fine?",
+        "code": {"language": "python", "content": "for i in range(len(xs) + 1): ...", "args": ""},
+        "scratchpad": "Planted an off-by-one; keep defending it until the TA spots it.",
+    })
+    msg = Message(role="assistant", content=raw, ts="2024-01-01T00:00:00", hidden=False)
+    for kind in ("student", "pair_coder"):
+        result = _display_content(kind, msg)
+        assert result == "I think this loop is fine?"
+    transcript = _format_transcript([msg])
+    assert "Planted an off-by-one" not in transcript
+    assert "I think this loop is fine?" in transcript
+
+
 # ---------------------------------------------------------------------------
 # Hidden test source in the system prompt
 # ---------------------------------------------------------------------------

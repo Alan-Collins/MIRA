@@ -97,6 +97,22 @@ def test_to_llm_history_drops_popup_marker_and_editor_unlocked():
     ]
 
 
+def test_to_llm_history_replays_json_row_with_scratchpad_verbatim():
+    """A JSON persona's stored reply — including its private scratchpad note —
+    must return to the LLM unchanged so the persona remembers its own plan."""
+    raw = (
+        '{"response_message": "Hmm, looks right to me.",'
+        ' "code": {"language": "none", "content": "", "args": ""},'
+        ' "scratchpad": "Planted bug in line 3; do not fix it yet."}'
+    )
+    messages = [
+        Message(role="user", content="hi", ts="1", id=1),
+        Message(role="assistant", content=raw, ts="2", id=2),
+    ]
+    history = _to_llm_history(messages)
+    assert history[1] == {"role": "assistant", "content": raw}
+
+
 # ---------------------------------------------------------------------------
 # Route: read-only popup transcript
 # ---------------------------------------------------------------------------

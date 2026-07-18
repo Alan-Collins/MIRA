@@ -83,6 +83,15 @@ RESPONSE_OUTPUT_CONFIG: dict = {
                     "required": ["language", "content", "args"],
                     "additionalProperties": False,
                 },
+                # Private note to the persona's future self, never displayed to
+                # the TA (the human user) or executed. It round-trips in the
+                # stored assistant JSON and is replayed into the next turn's
+                # context, so the persona remembers deliberate choices its future
+                # self must not undo (a planted bug, a roleplayed misconception, a
+                # multi-turn plan). Optional on purpose — the model omits it when
+                # there's nothing to record. Must stay after response_message so
+                # the streaming prefix extraction is unaffected.
+                "scratchpad": {"type": "string"},
             },
             "required": ["response_message", "code"],
             "additionalProperties": False,

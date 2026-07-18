@@ -1,10 +1,10 @@
-"""Tests for the student persona format_topics helper."""
+"""Tests for the student persona format_topics helper and output config."""
 
 from __future__ import annotations
 
 import json
 
-from mira.personas.student import format_topics
+from mira.personas.student import RESPONSE_OUTPUT_CONFIG, format_topics
 from mira.storage.exercise_repository import Exercise
 
 
@@ -110,6 +110,34 @@ def test_format_topics_question_may_contain_internal_newlines():
     assert "Lists are sequences" in result
     assert "Why use them?" in result
     assert "Why use tuples?" not in result
+
+
+# ---------------------------------------------------------------------------
+# Response output config (structured outputs schema)
+# ---------------------------------------------------------------------------
+
+
+def test_response_output_config_has_scratchpad_property():
+    """The student can leave itself private notes (planted bugs, roleplayed
+    misconceptions) that future turns replay but the TA never sees."""
+    schema = RESPONSE_OUTPUT_CONFIG["format"]["schema"]
+    assert "scratchpad" in schema["properties"]
+    assert schema["properties"]["scratchpad"]["type"] == "string"
+
+
+def test_response_output_config_scratchpad_is_optional():
+    """Optional on purpose: emitting a note is a deliberate act, not a slot to
+    habitually fill every turn."""
+    schema = RESPONSE_OUTPUT_CONFIG["format"]["schema"]
+    assert "scratchpad" not in schema["required"]
+
+
+def test_response_output_config_response_message_precedes_scratchpad():
+    """response_message must stay first so the JSON stream parser can extract it
+    as a prefix; scratchpad goes after code, not before."""
+    keys = list(RESPONSE_OUTPUT_CONFIG["format"]["schema"]["properties"].keys())
+    assert keys.index("response_message") == 0
+    assert keys.index("scratchpad") > keys.index("code")
 
 
 def test_format_topics_invalid_topic_records_skipped():

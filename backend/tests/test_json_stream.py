@@ -60,6 +60,20 @@ def test_unicode_escapes_split_across_deltas():
         assert _feed_all(ex, raw, chunk) == "héllo 😀", f"chunk={chunk}"
 
 
+def test_ignores_trailing_scratchpad_field():
+    """The private scratchpad note must never reach the streamed reply."""
+    raw = json.dumps({
+        "response_message": "Here's my attempt!",
+        "code": {"language": "python", "content": "x = [1, 2, 3]\nprint(x[3])", "args": ""},
+        "scratchpad": "Planted an off-by-one index on purpose; don't fix it next turn.",
+    })
+    for chunk in (1, 7, len(raw)):
+        ex = ResponseMessageExtractor()
+        out = _feed_all(ex, raw, chunk)
+        assert out == "Here's my attempt!", f"chunk={chunk}"
+        assert "Planted" not in out
+
+
 def test_no_response_message_key_yields_nothing():
     ex = ResponseMessageExtractor()
     assert ex.feed('{"something_else": "x"}') == ""
