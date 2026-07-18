@@ -7,11 +7,17 @@ from pydantic import BaseModel
 
 from ..auth.middleware import require_role
 from ..auth.models import User
-from ..llm.base import DEFAULT_MODEL_TIER, MODEL_TIER_NAMES
+from ..llm.base import (
+    DEFAULT_MODEL_TIER,
+    DEFAULT_REASONING_EFFORT,
+    MODEL_TIER_NAMES,
+    REASONING_EFFORT_LEVELS,
+)
 from ..llm.service import (
     DEFAULT_PROVIDER_NAME,
     MODEL_TIER_CONFIG_KEY,
     PROVIDER_CONFIG_KEY,
+    REASONING_EFFORT_CONFIG_KEY,
 )
 
 router = APIRouter(prefix="/manager/config")
@@ -42,6 +48,10 @@ class ProvidersResponse(BaseModel):
     # Ordered tier names (fast/balanced/best) and the currently selected tier.
     model_tier_names: list[str]
     model_tier: str
+    # Ordered reasoning-effort levels and the currently selected value. The
+    # "default" sentinel means "use the model's own default effort".
+    reasoning_effort_levels: list[str]
+    reasoning_effort: str
 
 
 @router.get("", response_model=ConfigResponse)
@@ -88,6 +98,16 @@ async def patch_config(
                     f"{', '.join(MODEL_TIER_NAMES)}."
                 ),
             )
+    if REASONING_EFFORT_CONFIG_KEY in body.updates:
+        effort = body.updates[REASONING_EFFORT_CONFIG_KEY]
+        if effort not in REASONING_EFFORT_LEVELS:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Unknown reasoning effort {effort!r}; expected one of "
+                    f"{', '.join(REASONING_EFFORT_LEVELS)}."
+                ),
+            )
     for key, value in body.updates.items():
         await config_repo.set(key, value)
     return ConfigResponse(config=await config_repo.list_all())
@@ -121,6 +141,9 @@ async def list_providers(
     tier = await config_repo.get(MODEL_TIER_CONFIG_KEY)
     if tier not in MODEL_TIER_NAMES:
         tier = DEFAULT_MODEL_TIER
+    effort = await config_repo.get(REASONING_EFFORT_CONFIG_KEY)
+    if effort not in REASONING_EFFORT_LEVELS:
+        effort = DEFAULT_REASONING_EFFORT
     return ProvidersResponse(
         providers=[
             ProviderInfoResponse(
@@ -134,4 +157,6 @@ async def list_providers(
         ],
         model_tier_names=list(MODEL_TIER_NAMES),
         model_tier=tier,
+        reasoning_effort_levels=list(REASONING_EFFORT_LEVELS),
+        reasoning_effort=effort,
     )

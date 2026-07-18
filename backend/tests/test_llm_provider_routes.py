@@ -85,6 +85,40 @@ def test_list_providers_exposes_tier_selection(client: TestClient):
     assert body["model_tier"] == "balanced"
 
 
+def test_list_providers_exposes_reasoning_effort(client: TestClient):
+    token = _manager_token(client)
+    body = client.get("/manager/llm/providers", headers=_auth(token)).json()
+    assert body["reasoning_effort_levels"] == ["default", "minimal", "low", "medium", "high"]
+    # Defaults to the "default" sentinel until a manager changes it.
+    assert body["reasoning_effort"] == "default"
+
+
+def test_patch_config_accepts_valid_reasoning_effort(client: TestClient):
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"llm_reasoning_effort": "high"}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["config"]["llm_reasoning_effort"] == "high"
+    body = client.get("/manager/llm/providers", headers=_auth(token)).json()
+    assert body["reasoning_effort"] == "high"
+
+
+def test_patch_config_rejects_unknown_reasoning_effort(client: TestClient):
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"llm_reasoning_effort": "ludicrous"}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 400
+    assert "ludicrous" in resp.json()["detail"]
+    cfg = client.get("/manager/config", headers=_auth(token)).json()["config"]
+    assert cfg.get("llm_reasoning_effort") != "ludicrous"
+
+
 def test_patch_config_accepts_valid_model_tier(client: TestClient):
     token = _manager_token(client)
     resp = client.patch(
