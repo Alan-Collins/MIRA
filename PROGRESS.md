@@ -1,5 +1,35 @@
 # Progress
 
+## ✅ Add OpenAI Responses API provider + deployment-wide reasoning-effort knob (2026-07-18)
+
+Added a third built-in LLM provider, **OpenAI (Responses)** (`openai_responses`, `/v1/responses`),
+alongside the existing Anthropic and OpenAI (Chat Completions) providers. Motivation: on Chat
+Completions the gpt-5.6 family rejects function tools unless `reasoning_effort="none"`, so every
+tool-using MIRA persona loses reasoning; the Responses API supports tools **and** reasoning at once.
+
+Design (planned with the user before coding, scratchpad idea decoupled as a separate future feature):
+- **Provider** `providers/openai_responses.py`: stateless replay aligned with MIRA's principles —
+  `store:false`, no `previous_response_id`, **no hosted tools** (web_search/file_search/
+  code_interpreter/computer_use/image_generation/MCP never added to `tools`), reasoning items
+  discarded (no `reasoning.encrypted_content`), no reasoning summaries. Translation: `system`→
+  `instructions`, messages→typed `input` items (`function_call`/`function_call_output` linked by
+  `call_id`, which is surfaced as the internal `tool_use.id`), tools→flat internally-tagged function
+  shape (non-strict), `output_config`→`text.format` (non-strict), `max_tokens`→`max_output_tokens`.
+  Typed-SSE streaming with the stop-at-first-tool-call rule; usage + incomplete→`max_tokens` mapping.
+- **Shared helpers** extracted to `providers/_openai_shared.py` (flatten_system, content_to_text,
+  parse_arguments, strip_cache_control), imported by both OpenAI providers.
+- **Reasoning effort** is a new deployment-wide config knob (`llm_reasoning_effort`:
+  default/minimal/low/medium/high, default `default`). Threaded provider-agnostically:
+  `LLMRequest.reasoning_effort` (new field) ← `LLMService._resolve_reasoning_effort` (sentinel
+  `default`→None) → Responses provider `reasoning.effort` (omitted on None); other providers ignore
+  it. Exposed + validated in `config_routes.py`; selector added to SystemConfigView next to the
+  model-quality dropdown. Auto-appears in the provider dropdown via the existing registry endpoint —
+  no other FE change. Pricing already matches by model substring, so it covers the new provider.
+- **Tests**: `test_openai_responses_provider.py` (37, mirrors the CC provider suite), service
+  reasoning-effort resolution (6), route exposure/validation (3), FE selector (2). Full FE suite
+  1338 passed, tsc clean. Backend LLM suites green; the 3 pre-existing full-suite failures
+  (course-material CLIs, LTI) are unrelated and present on `main`.
+
 ## ✅ Anchor-to-top chat scroll with reserved tail room (2026-07-18)
 
 Reworked `MessageList` auto-scroll to fix two regressions: (1) old jump-to-bottom forced phone

@@ -1,43 +1,26 @@
 """OpenAI provider — the only module (besides ``anthropic.py``) allowed to
 import the ``openai`` SDK.
 
-Uses **Chat Completions** (``AsyncOpenAI().chat.completions.create``), not the
-Responses API, for two reasons:
+Uses **Chat Completions** (``AsyncOpenAI().chat.completions.create``). This is
+the compatibility surface for in-house servers: it is the de-facto wire format
+implemented by vLLM, Ollama, LiteLLM proxies, and most gateways, so combined with
+``OPENAI_BASE_URL`` this single provider covers an institution's OpenAI-compatible
+server. It also maps cleanly onto MIRA's stateless replay: MIRA sends the whole
+``messages`` array each call (tool cycles are persisted and replayed — design
+decision #2), which is exactly Chat Completions' request shape.
 
-1. MIRA replays a full, stateless message list on every call (tool cycles are
-   persisted and replayed — see the design overview, decision #2). That maps 1:1
-   onto Chat Completions, which takes the whole ``messages`` array each request;
-   the Responses API's server-side conversation state would be redundant.
-2. Chat Completions is the de-facto compatibility surface implemented by vLLM,
-   Ollama, LiteLLM proxies, and most in-house gateways. Combined with
-   ``OPENAI_BASE_URL``, this single provider also covers an institution's
-   OpenAI-compatible server.
-
-Why NOT the Responses API (``/v1/responses``), despite OpenAI recommending it
-for new projects (decision revisited 2026-07-18, kept Chat Completions):
-
-- Its OpenAI-native strengths — an agentic-by-default loop, hosted tools
-  (web_search/code_interpreter/MCP), and server-side stateful context
-  (``store``/``previous_response_id``) — are things MIRA deliberately does not
-  use: MIRA owns its tool-use loop (``LLMService``), executes code in its own
-  Docker sandbox, and persists a provider-agnostic, Anthropic-shaped transcript
-  it replays in full each turn (design decision #2). Adopting Responses' state
-  model would bypass MIRA's daily caps / ``on_tool_cycle`` persistence and break
-  provider-agnosticism.
-- ``/v1/responses`` is not broadly implemented by the OpenAI-compatible in-house
-  servers this provider targets (point 2); switching would drop that coverage.
-- Reasoning + tools: the gpt-5.6 family *rejects* function tools on Chat
-  Completions unless ``reasoning_effort`` is explicitly ``"none"`` (the model's
-  default effort is non-none, and ``/v1/chat/completions`` errors 400 on the
-  combination — pointing at ``/v1/responses`` instead). ``_build_params`` sends
-  ``reasoning_effort="none"`` **only** when the request carries tools, so the
-  tool-using personas work while tool-less calls (pipeline workers, tool-less
-  turns) keep the model's default reasoning. Buying reasoning *and* tools would
-  mean the Responses API, which this provider avoids for the reasons above.
-
-Deployments that specifically want OpenAI-native features can ship a separate
-Responses-based drop-in provider under ``MIRA_LLM_PROVIDER_DIR`` (session-2
-plugin system) without touching this built-in.
+For **real OpenAI**, prefer the sibling ``openai_responses.py``
+(``OpenAIResponsesProvider``, ``/v1/responses``). The Responses API is the only
+way to get function tools *and* reasoning together on the gpt-5.6 family: Chat
+Completions *rejects* function tools unless ``reasoning_effort`` is explicitly
+``"none"`` (the model default is non-none, and ``/v1/chat/completions`` errors
+400 on the combination). This provider works around that below by sending
+``reasoning_effort="none"`` **only** when the request carries tools — so the
+tool-using personas work, but with reasoning off. Tool-less calls (pipeline
+workers, tool-less turns) keep the model's default reasoning. If you want tools
+*with* reasoning, select the Responses provider; if you target an
+OpenAI-compatible in-house server (which rarely implements ``/v1/responses``),
+stay on this one.
 
 Translation is MIRA-internal (Anthropic-shaped) ⇄ OpenAI:
 

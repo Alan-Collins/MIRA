@@ -45,11 +45,14 @@ Dependencies: `uv` for Python (`backend/`), `npm` for Node (`frontend/`). Tests:
 
 ### Using a different LLM provider
 
-MIRA ships with **Anthropic** (default, `ANTHROPIC_API_KEY`) and **OpenAI** (`OPENAI_API_KEY`;
-`OPENAI_BASE_URL` also points it at an OpenAI-compatible in-house server) built in. Set the key(s)
-in `.env`, then choose the active provider and quality tier in-app under System Configuration → "LLM
-Provider & Model" (no restart). Any other API is a drop-in Python plugin — see
-`backend/llm_providers/README.md` and the `_example_provider.py` skeleton.
+MIRA ships with three built-in providers: **Anthropic** (default, `ANTHROPIC_API_KEY`), **OpenAI**
+(Chat Completions, `OPENAI_API_KEY`; `OPENAI_BASE_URL` also points it at an OpenAI-compatible
+in-house server), and **OpenAI (Responses)** (the `/v1/responses` API, same `OPENAI_API_KEY` — use
+it against real OpenAI when you want function tools *and* reasoning together, which Chat Completions
+can't do on the gpt-5.6 family). Set the key(s) in `.env`, then choose the active provider, quality
+tier, and reasoning effort in-app under System Configuration → "LLM Provider & Model" (no restart).
+Any other API is a drop-in Python plugin — see `backend/llm_providers/README.md` and the
+`_example_provider.py` skeleton.
 
 ## Architecture
 

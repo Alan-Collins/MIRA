@@ -10,8 +10,10 @@ what MIRA hands you, exactly what it wants back, and which corners bite.
 > **Do you even need a plugin?** If your in-house server speaks the **OpenAI Chat
 > Completions** wire format (vLLM, Ollama, LiteLLM, most gateways do), you need **no plugin
 > at all**. Just set `OPENAI_API_KEY` (any non-empty value if your server ignores it) and
-> `OPENAI_BASE_URL=https://your-server/v1`, and select the built-in **OpenAI** provider.
-> Write a plugin only for an API that is *not* OpenAI-compatible.
+> `OPENAI_BASE_URL=https://your-server/v1`, and select the built-in **OpenAI** provider. For
+> real OpenAI there is also a built-in **OpenAI (Responses)** provider (`/v1/responses`, same
+> `OPENAI_API_KEY`) — pick it when you want function tools *and* reasoning at once. Write a
+> plugin only for an API that is *not* OpenAI-compatible.
 
 ---
 
