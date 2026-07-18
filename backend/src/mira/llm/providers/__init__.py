@@ -7,5 +7,6 @@ registration explicit — list each provider module here; no directory magic.
 
 from .anthropic import AnthropicProvider
 from .openai import OpenAIProvider
+from .openai_responses import OpenAIResponsesProvider
 
-__all__ = ["AnthropicProvider", "OpenAIProvider"]
+__all__ = ["AnthropicProvider", "OpenAIProvider", "OpenAIResponsesProvider"]

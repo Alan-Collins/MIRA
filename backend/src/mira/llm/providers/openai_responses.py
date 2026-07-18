@@ -1,0 +1,357 @@
+"""OpenAI **Responses** provider (``/v1/responses``).
+
+A sibling of ``openai.py`` (Chat Completions), not a replacement. Chat
+Completions stays the target for OpenAI-compatible in-house servers (vLLM,
+Ollama, gateways) that rarely implement ``/v1/responses``; this provider targets
+real OpenAI, where the Responses API is the recommended surface and — crucially
+for MIRA — lets a reasoning model call **function tools and reason at the same
+time**. On Chat Completions the gpt-5.6 family rejects function tools unless
+``reasoning_effort`` is forced to ``"none"``, so every tool-using MIRA persona
+loses reasoning; Responses removes that tradeoff.
+
+MIRA's design principles shape what we send. MIRA owns its tool-use loop, runs
+code in its own Docker sandbox, and replays a provider-agnostic, Anthropic-shaped
+transcript in full on every turn, so the Responses API's agentic extras are all
+deliberately left **off**:
+
+- **Hosted tools** (``web_search``, ``file_search``, ``code_interpreter``,
+  ``computer_use``, ``image_generation``, remote MCP) are never added to
+  ``tools`` — only MIRA's own function tools are sent, so none of them can fire.
+- **``store: False``** — no server-side retention; MIRA replays its own state and
+  must not have OpenAI persist conversation data.
+- **``previous_response_id`` / Conversations API** — unused; every call replays
+  the full transcript statelessly, exactly as the Anthropic and CC providers do.
+- **Reasoning items are discarded**, not preserved across the tool loop (we do
+  not request ``reasoning.encrypted_content``). Reasoning still helps *within* a
+  turn; MIRA's Anthropic-shaped wire format only carries ``text`` and
+  ``tool_use``, so nothing model-private crosses turns — provider-agnosticism
+  intact. ``reasoning.summary`` is likewise not requested (students never see
+  chain-of-thought).
+
+Translation (MIRA-internal, Anthropic-shaped ⇄ Responses):
+
+- ``system`` (str or block list) → top-level ``instructions`` (flattened). Resent
+  every call since we are stateless.
+- messages → typed ``input`` items: assistant ``tool_use`` → a ``function_call``
+  item (linked by ``call_id``); user ``tool_result`` → a ``function_call_output``
+  item; plain text → ``role``/``content`` message items.
+- The Responses ``call_id`` (not the ``fc_...`` item id) is surfaced as the
+  internal ``tool_use.id`` so replayed ``function_call_output`` items link back.
+- ``tools`` ``input_schema`` → the flat, internally-tagged function shape,
+  shipped ``strict: False`` (MIRA's schemas use keywords strict mode forbids —
+  same rationale as the CC provider's non-strict ``response_format``).
+- ``output_config`` json_schema → ``text.format`` (non-strict).
+- ``max_tokens`` → ``max_output_tokens``.
+- ``reasoning_effort`` (deployment-wide, from ``LLMService``) → ``reasoning.effort``;
+  ``None`` omits it (model default).
+- ``cache`` hint is ignored (OpenAI caches shared prefixes automatically); any
+  ``cache_control`` in replayed history is stripped.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Awaitable, Callable
+from typing import ClassVar
+
+import openai
+from openai import AsyncOpenAI
+
+from ..base import LLMProvider, LLMProviderError, LLMRequest, LLMResponse, LLMUsage
+from ..registry import register_provider
+from ._openai_shared import (
+    content_to_text as _content_to_text,
+)
+from ._openai_shared import (
+    flatten_system as _flatten_system,
+)
+from ._openai_shared import (
+    parse_arguments as _parse_arguments,
+)
+from ._openai_shared import (
+    strip_cache_control as _strip_cache_control,
+)
+from .openai import OpenAIProvider
+
+
+def _translate_input(messages: list[dict]) -> list[dict]:
+    """Translate internal (Anthropic-shaped) messages to Responses input items.
+
+    String content passes through as a message item. Assistant list content
+    becomes an optional preamble message plus one ``function_call`` item per
+    ``tool_use``. User list content becomes one ``function_call_output`` item per
+    ``tool_result`` (in order), with any trailing user text as its own message.
+    """
+    out: list[dict] = []
+    for msg in messages:
+        role = msg.get("role")
+        content = msg.get("content")
+        if not isinstance(content, list):
+            out.append({"role": role, "content": content})
+            continue
+        if role == "assistant":
+            out.extend(_translate_assistant_content(content))
+        else:
+            out.extend(_translate_user_content(content))
+    return out
+
+
+def _translate_assistant_content(content: list[dict]) -> list[dict]:
+    text_parts: list[str] = []
+    calls: list[dict] = []
+    for raw in content:
+        block = _strip_cache_control(raw)
+        btype = block.get("type")
+        if btype == "text":
+            text_parts.append(block.get("text", ""))
+        elif btype == "tool_use":
+            calls.append(
+                {
+                    "type": "function_call",
+                    "call_id": block.get("id"),
+                    "name": block.get("name"),
+                    "arguments": json.dumps(block.get("input", {})),
+                }
+            )
+    items: list[dict] = []
+    text = "".join(text_parts)
+    if text:
+        items.append({"role": "assistant", "content": text})
+    items.extend(calls)
+    return items
+
+
+def _translate_user_content(content: list[dict]) -> list[dict]:
+    outputs: list[dict] = []
+    text_parts: list[str] = []
+    for raw in content:
+        block = _strip_cache_control(raw)
+        btype = block.get("type")
+        if btype == "tool_result":
+            outputs.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": block.get("tool_use_id"),
+                    "output": _content_to_text(block.get("content", "")),
+                }
+            )
+        elif btype == "text":
+            text_parts.append(block.get("text", ""))
+    items = list(outputs)
+    text = "".join(text_parts)
+    if text:
+        items.append({"role": "user", "content": text})
+    return items
+
+
+def _translate_tools(tools: list[dict] | None) -> list[dict] | None:
+    if tools is None:
+        return None
+    # Responses function tools are internally tagged (flat), unlike Chat
+    # Completions' nested ``function`` object. Non-strict on purpose.
+    return [
+        {
+            "type": "function",
+            "name": tool["name"],
+            "description": tool.get("description", ""),
+            "parameters": tool.get("input_schema", {}),
+            "strict": False,
+        }
+        for tool in tools
+    ]
+
+
+def _translate_text_format(output_config: dict | None) -> dict | None:
+    if output_config is None:
+        return None
+    fmt = output_config.get("format", {})
+    if fmt.get("type") != "json_schema":
+        return None
+    # Non-strict (see module docstring / CC provider rationale).
+    return {
+        "type": "json_schema",
+        "name": "response",
+        "schema": fmt.get("schema", {}),
+        "strict": False,
+    }
+
+
+def _map_usage(usage: object) -> LLMUsage:
+    if usage is None:
+        return LLMUsage(input_tokens=0, output_tokens=0)
+    in_details = getattr(usage, "input_tokens_details", None)
+    cached = getattr(in_details, "cached_tokens", 0) if in_details is not None else 0
+    return LLMUsage(
+        # output_tokens already includes any reasoning tokens (billed as output).
+        input_tokens=getattr(usage, "input_tokens", 0) or 0,
+        output_tokens=getattr(usage, "output_tokens", 0) or 0,
+        cache_read_input_tokens=cached or 0,
+        cache_creation_input_tokens=0,
+    )
+
+
+@register_provider
+class OpenAIResponsesProvider(LLMProvider):
+    """OpenAI Responses translation layer, ``base_url``-overridable."""
+
+    name: ClassVar[str] = "openai_responses"
+    display_name: ClassVar[str] = "OpenAI (Responses)"
+    # Same model family as the Chat Completions provider; reuse the map so the
+    # two never drift.
+    default_model: ClassVar[str] = OpenAIProvider.default_model
+    MODEL_TIERS: ClassVar[dict[str, str]] = dict(OpenAIProvider.MODEL_TIERS)
+
+    def __init__(
+        self, *, api_key: str, base_url: str | None = None, model: str | None = None
+    ) -> None:
+        kwargs: dict = {"api_key": api_key}
+        if base_url:
+            kwargs["base_url"] = base_url
+        self._client = AsyncOpenAI(**kwargs)
+        self._model_pin = model or None
+
+    @classmethod
+    def is_configured(cls) -> bool:
+        return bool(os.environ.get("OPENAI_API_KEY"))
+
+    @classmethod
+    def create(cls) -> "LLMProvider":
+        return cls(
+            api_key=os.environ["OPENAI_API_KEY"],
+            base_url=os.environ.get("OPENAI_BASE_URL"),
+            model=os.environ.get("MIRA_OPENAI_MODEL"),
+        )
+
+    async def generate(
+        self,
+        request: LLMRequest,
+        *,
+        on_delta: Callable[[str], Awaitable[None]] | None = None,
+    ) -> LLMResponse:
+        params = self._build_params(request)
+        try:
+            if on_delta is None:
+                response = await self._client.responses.create(**params)
+                return self._to_response(response)
+            return await self._stream(params, on_delta)
+        except openai.APIError as exc:
+            raise self._wrap_error(exc) from exc
+
+    def _build_params(self, request: LLMRequest) -> dict:
+        params: dict = {
+            "model": request.model,
+            "max_output_tokens": request.max_tokens,
+            "input": _translate_input(request.messages),
+            # MIRA replays its own transcript and must not have OpenAI retain
+            # conversation state; keeps the flow stateless / ZDR-friendly.
+            "store": False,
+        }
+        instructions = _flatten_system(request.system)
+        if instructions is not None:
+            params["instructions"] = instructions
+        tools = _translate_tools(request.tools)
+        if tools is not None:
+            params["tools"] = tools
+        text_format = _translate_text_format(request.output_config)
+        if text_format is not None:
+            params["text"] = {"format": text_format}
+        if request.reasoning_effort:
+            params["reasoning"] = {"effort": request.reasoning_effort}
+        return params
+
+    def _to_response(self, response: object) -> LLMResponse:
+        text_parts: list[str] = []
+        tool_uses: list[dict] = []
+        for item in getattr(response, "output", None) or []:
+            itype = getattr(item, "type", None)
+            if itype == "message":
+                for part in getattr(item, "content", None) or []:
+                    if getattr(part, "type", None) == "output_text":
+                        text_parts.append(getattr(part, "text", "") or "")
+            elif itype == "function_call":
+                tool_uses.append(
+                    {
+                        "type": "tool_use",
+                        # call_id (not the fc_... item id) links to the output.
+                        "id": item.call_id,
+                        "name": item.name,
+                        "input": _parse_arguments(item.arguments, tool_name=item.name),
+                    }
+                )
+            # reasoning (and any other) item types are intentionally discarded.
+        content: list[dict] = []
+        joined = "".join(text_parts)
+        if joined:
+            content.append({"type": "text", "text": joined})
+        content.extend(tool_uses)
+        return LLMResponse(
+            content=content,
+            stop_reason=self._stop_reason(response, bool(tool_uses)),
+            usage=_map_usage(getattr(response, "usage", None)),
+            model=getattr(response, "model", None),  # type: ignore[arg-type]
+        )
+
+    async def _stream(
+        self,
+        params: dict,
+        on_delta: Callable[[str], Awaitable[None]],
+    ) -> LLMResponse:
+        """Stream one turn over typed Responses events.
+
+        Text deltas are forwarded through ``on_delta`` until a tool call begins
+        (``response.output_item.added`` for a ``function_call``), after which
+        forwarding stops — any preamble already forwarded is finalized by the
+        service. The full content and usage are read from the terminal
+        ``response.completed`` / ``response.incomplete`` event's ``response``.
+        """
+        stream = await self._client.responses.create(**params, stream=True)
+        final_response: object = None
+        tool_seen = False
+
+        async for event in stream:
+            etype = getattr(event, "type", None)
+            if etype == "response.output_text.delta":
+                if not tool_seen:
+                    delta = getattr(event, "delta", "") or ""
+                    if delta:
+                        await on_delta(delta)
+            elif etype == "response.output_item.added":
+                item = getattr(event, "item", None)
+                if getattr(item, "type", None) == "function_call":
+                    tool_seen = True
+            elif etype == "response.function_call_arguments.delta":
+                tool_seen = True
+            elif etype in ("response.completed", "response.incomplete"):
+                final_response = getattr(event, "response", None)
+            elif etype == "response.failed":
+                resp = getattr(event, "response", None)
+                err = getattr(resp, "error", None)
+                raise LLMProviderError(
+                    str(getattr(err, "message", None) or "Responses stream failed"),
+                    error_type=getattr(err, "code", None),
+                )
+
+        if final_response is None:
+            raise LLMProviderError(
+                "Responses stream ended without a terminal response event"
+            )
+        return self._to_response(final_response)
+
+    @staticmethod
+    def _stop_reason(response: object, has_tool_use: bool) -> str:
+        if getattr(response, "status", None) == "incomplete":
+            details = getattr(response, "incomplete_details", None)
+            if getattr(details, "reason", None) == "max_output_tokens":
+                return "max_tokens"
+        if has_tool_use:
+            return "tool_use"
+        return "end_turn"
+
+    def _wrap_error(self, exc: openai.APIError) -> LLMProviderError:
+        return LLMProviderError(
+            str(getattr(exc, "message", None) or exc),
+            status_code=getattr(exc, "status_code", None),
+            error_type=getattr(exc, "type", None),
+            request_id=getattr(exc, "request_id", None),
+        )
