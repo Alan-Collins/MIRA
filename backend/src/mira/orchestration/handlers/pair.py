@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from ...llm.anthropic_client import MaxTokensExceededError
+from ...llm.base import MaxTokensExceededError
 from ...personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
 from ...ws.protocol import SystemMessage
 from ..streaming import JsonReplyStream, ReplyStream

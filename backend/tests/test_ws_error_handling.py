@@ -11,10 +11,8 @@ from __future__ import annotations
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
-from anthropic import APIError
-
 from mira.config import Settings
+from mira.llm.base import LLMProviderError
 
 
 class _FakeUser:
@@ -101,9 +99,7 @@ def _system_frames(ws: _FakeWS) -> list[dict]:
 
 
 async def test_api_error_sends_notice_and_keeps_socket_alive():
-    api_error = APIError(
-        "overloaded", request=httpx.Request("POST", "https://api.anthropic.com"), body=None
-    )
+    api_error = LLMProviderError("overloaded", status_code=529)
     messages = [
         {"type": "chat_message", "conv_id": "office_hours-u", "content": "first"},
         {"type": "chat_message", "conv_id": "office_hours-u", "content": "second"},

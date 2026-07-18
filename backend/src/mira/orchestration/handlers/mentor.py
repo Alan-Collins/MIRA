@@ -12,7 +12,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from ...course.active_assignment_policies import render_active_assignment_block
-from ...llm.anthropic_client import MaxTokensExceededError
+from ...llm.base import MaxTokensExceededError
 from ...tasks import spawn
 from ..prompt_context import with_session_context
 from ..streaming import ReplyStream

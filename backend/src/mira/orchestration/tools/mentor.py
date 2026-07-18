@@ -43,7 +43,7 @@ from ...learning.mentor_tools import (
     get_student_learning_brief,
 )
 from ...learning.state_service import LearningStateService
-from ...llm.anthropic_client import AnthropicClient
+from ...llm.service import LLMService
 from ...personas.prompt_loader import PromptLoader
 from ...storage.base import ConversationRepository
 from ...storage.course_repository import CourseRepository
@@ -688,7 +688,7 @@ class MentorStandaloneToolExecutor:
         evidence_repo: EvidenceRepository | None,
         course_repo: CourseRepository | None,
         learning_state_service: LearningStateService | None,
-        llm: AnthropicClient,
+        llm: LLMService,
         prompts: PromptLoader,
         broadcast: Callable[[str, BaseModel], Awaitable[None]],
         set_preferred_name: Callable[[str], None],

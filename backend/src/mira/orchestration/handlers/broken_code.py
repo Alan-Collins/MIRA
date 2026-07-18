@@ -3,7 +3,7 @@ hidden-test tool gated on the exercise carrying hidden tests)."""
 
 from __future__ import annotations
 
-from ...llm.anthropic_client import MaxTokensExceededError
+from ...llm.base import MaxTokensExceededError
 from ..streaming import ReplyStream
 from ..tools.pair import RUN_HIDDEN_TESTS_TOOL, UNLOCK_EDITOR_TOOL
 from .base import (

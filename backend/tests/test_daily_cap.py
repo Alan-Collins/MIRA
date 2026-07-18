@@ -1,12 +1,18 @@
-"""Tests for daily token spend cap (Layer C) and usage tracking."""
+"""Tests for daily token spend cap (Layer C) and usage tracking.
+
+The cap math (config-driven weights, effective-input weighting) is service-level
+policy, so these tests drive ``LLMService`` with a hand-written fake provider —
+the provider never runs when a call is capped pre-flight.
+"""
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from datetime import datetime, timezone
 
 import pytest
 
-from mira.llm.anthropic_client import AnthropicClient, DailyCapExceededError
+from mira.llm.base import DailyCapExceededError, LLMResponse, LLMUsage
+from mira.llm.service import LLMService
 
 
 # ---------------------------------------------------------------------------
@@ -14,16 +20,48 @@ from mira.llm.anthropic_client import AnthropicClient, DailyCapExceededError
 # ---------------------------------------------------------------------------
 
 
-def _make_mock_response(text: str, input_tokens: int = 100, output_tokens: int = 50) -> MagicMock:
-    block = MagicMock()
-    block.type = "text"
-    block.text = text
-    response = MagicMock()
-    response.content = [block]
-    response.usage = MagicMock()
-    response.usage.input_tokens = input_tokens
-    response.usage.output_tokens = output_tokens
-    return response
+def _response(
+    text: str = "ok",
+    *,
+    input_tokens: int = 100,
+    output_tokens: int = 50,
+    stop_reason: str = "end_turn",
+    model: str = "claude-test",
+) -> LLMResponse:
+    return LLMResponse(
+        content=[{"type": "text", "text": text}],
+        stop_reason=stop_reason,
+        usage=LLMUsage(input_tokens=input_tokens, output_tokens=output_tokens),
+        model=model,
+    )
+
+
+def _tool_response(model: str = "claude-test") -> LLMResponse:
+    return LLMResponse(
+        content=[{"type": "tool_use", "id": "tu-1", "name": "do_thing", "input": {}}],
+        stop_reason="tool_use",
+        usage=LLMUsage(input_tokens=10, output_tokens=5),
+        model=model,
+    )
+
+
+class FakeProvider:
+    """Returns a fixed response (or a queue of responses); records call count."""
+
+    name = "fake"
+    display_name = "Fake"
+
+    def __init__(self, *, response: LLMResponse | None = None, responses=None) -> None:
+        self._response = response
+        self._responses = list(responses) if responses is not None else None
+        self.calls = 0
+
+    async def generate(self, request, *, on_delta=None) -> LLMResponse:
+        self.calls += 1
+        if self._responses is not None:
+            return self._responses.pop(0)
+        assert self._response is not None
+        return self._response
 
 
 class FakeUsageRepo:
@@ -75,6 +113,10 @@ class FakeConfigRepo:
         return self._values.get(key)
 
 
+def _today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
 # ---------------------------------------------------------------------------
 # Layer C: daily cap enforcement
 # ---------------------------------------------------------------------------
@@ -88,26 +130,21 @@ def client_with_repos():
         "daily_output_token_cap": "200",
         "tool_use_loop_cap": "10",
     })
-    with patch("mira.llm.anthropic_client.AsyncAnthropic") as MockAnthropic:
-        mock_api = MockAnthropic.return_value
-        mock_api.messages.create = AsyncMock()
-        svc = AnthropicClient(
-            api_key="test-key",
-            model="claude-test",
-            config_repo=config_repo,
-            usage_repo=usage_repo,
-        )
-        yield svc, mock_api, usage_repo
+    provider = FakeProvider(response=_response())
+    svc = LLMService(
+        provider=provider,
+        model="claude-test",
+        config_repo=config_repo,
+        usage_repo=usage_repo,
+    )
+    return svc, provider, usage_repo
 
 
 async def test_daily_cap_blocks_after_limit(client_with_repos):
     """After seeding llm_usage at the cap, next LLM call raises DailyCapExceededError."""
-    svc, mock_api, usage_repo = client_with_repos
+    svc, provider, usage_repo = client_with_repos
 
-    # Seed usage at exactly the input cap
-    from datetime import datetime, timezone
-    today = datetime.now(timezone.utc).date().isoformat()
-    await usage_repo.increment_usage(user_id=1, date=today, model="test", input_tokens=500, output_tokens=0)
+    await usage_repo.increment_usage(user_id=1, date=_today(), model="test", input_tokens=500, output_tokens=0)
 
     with pytest.raises(DailyCapExceededError):
         await svc.complete(
@@ -116,16 +153,14 @@ async def test_daily_cap_blocks_after_limit(client_with_repos):
             user_id=1,
         )
 
-    mock_api.messages.create.assert_not_called()
+    assert provider.calls == 0
 
 
 async def test_daily_cap_blocks_on_output_cap(client_with_repos):
     """Output token cap also triggers DailyCapExceededError."""
-    svc, mock_api, usage_repo = client_with_repos
+    svc, provider, usage_repo = client_with_repos
 
-    from datetime import datetime, timezone
-    today = datetime.now(timezone.utc).date().isoformat()
-    await usage_repo.increment_usage(user_id=2, date=today, model="test", input_tokens=0, output_tokens=200)
+    await usage_repo.increment_usage(user_id=2, date=_today(), model="test", input_tokens=0, output_tokens=200)
 
     with pytest.raises(DailyCapExceededError):
         await svc.complete(
@@ -134,15 +169,13 @@ async def test_daily_cap_blocks_on_output_cap(client_with_repos):
             user_id=2,
         )
 
-    mock_api.messages.create.assert_not_called()
+    assert provider.calls == 0
 
 
 async def test_usage_incremented_after_call(client_with_repos):
     """After a successful complete() call, llm_usage is updated with token counts."""
-    svc, mock_api, usage_repo = client_with_repos
-    mock_api.messages.create.return_value = _make_mock_response(
-        "hi", input_tokens=42, output_tokens=17
-    )
+    svc, provider, usage_repo = client_with_repos
+    provider._response = _response("hi", input_tokens=42, output_tokens=17)
 
     await svc.complete(
         system="sys",
@@ -150,19 +183,14 @@ async def test_usage_incremented_after_call(client_with_repos):
         user_id=3,
     )
 
-    from datetime import datetime, timezone
-    today = datetime.now(timezone.utc).date().isoformat()
-    inp, out = await usage_repo.get_usage(user_id=3, date=today)
+    inp, out = await usage_repo.get_usage(user_id=3, date=_today())
     assert inp == 42
     assert out == 17
 
 
 async def test_usage_not_tracked_without_user_id(client_with_repos):
     """When user_id is None, no usage is recorded (background auto-title calls, etc.)."""
-    svc, mock_api, usage_repo = client_with_repos
-    mock_api.messages.create.return_value = _make_mock_response(
-        "hi", input_tokens=100, output_tokens=50
-    )
+    svc, provider, usage_repo = client_with_repos
 
     await svc.complete(
         system="sys",
@@ -170,19 +198,16 @@ async def test_usage_not_tracked_without_user_id(client_with_repos):
         user_id=None,
     )
 
-    # Nothing stored for any user
     assert not usage_repo._data
 
 
 async def test_daily_cap_trips_on_weighted_cache_read(client_with_repos):
     """Cache-read tokens count toward the cap at 0.10× by default; 5000 cache_read = 500 effective."""
-    svc, mock_api, usage_repo = client_with_repos
+    svc, provider, usage_repo = client_with_repos
 
-    from datetime import datetime, timezone
-    today = datetime.now(timezone.utc).date().isoformat()
     # 5000 cache_read tokens × 0.10 = 500 effective input, equal to the configured cap (500).
     await usage_repo.increment_usage(
-        user_id=10, date=today, model="test",
+        user_id=10, date=_today(), model="test",
         input_tokens=0, output_tokens=0,
         cache_read_tokens=5000, cache_creation_tokens=0,
     )
@@ -194,18 +219,16 @@ async def test_daily_cap_trips_on_weighted_cache_read(client_with_repos):
             user_id=10,
         )
 
-    mock_api.messages.create.assert_not_called()
+    assert provider.calls == 0
 
 
 async def test_daily_cap_trips_on_weighted_cache_creation(client_with_repos):
     """Cache-creation tokens count toward the cap at 1.25× by default; 400 cache_creation = 500 effective."""
-    svc, mock_api, usage_repo = client_with_repos
+    svc, provider, usage_repo = client_with_repos
 
-    from datetime import datetime, timezone
-    today = datetime.now(timezone.utc).date().isoformat()
     # 400 cache_creation tokens × 1.25 = 500 effective input, equal to the configured cap (500).
     await usage_repo.increment_usage(
-        user_id=11, date=today, model="test",
+        user_id=11, date=_today(), model="test",
         input_tokens=0, output_tokens=0,
         cache_read_tokens=0, cache_creation_tokens=400,
     )
@@ -217,19 +240,17 @@ async def test_daily_cap_trips_on_weighted_cache_creation(client_with_repos):
             user_id=11,
         )
 
-    mock_api.messages.create.assert_not_called()
+    assert provider.calls == 0
 
 
 async def test_daily_cap_below_weighted_threshold_does_not_trip(client_with_repos):
     """Cache tokens whose weighted total stays below cap do not block calls."""
-    svc, mock_api, usage_repo = client_with_repos
-    mock_api.messages.create.return_value = _make_mock_response("ok", input_tokens=1, output_tokens=1)
+    svc, provider, usage_repo = client_with_repos
+    provider._response = _response("ok", input_tokens=1, output_tokens=1)
 
-    from datetime import datetime, timezone
-    today = datetime.now(timezone.utc).date().isoformat()
     # 4990 cache_read × 0.10 = 499 effective input, just under the 500 cap.
     await usage_repo.increment_usage(
-        user_id=12, date=today, model="test",
+        user_id=12, date=_today(), model="test",
         input_tokens=0, output_tokens=0,
         cache_read_tokens=4990, cache_creation_tokens=0,
     )
@@ -252,45 +273,38 @@ async def test_daily_cap_weights_overridable_via_config():
         "cap_cache_read_weight": "0.0",
         "cap_cache_creation_weight": "0.0",
     })
-    with patch("mira.llm.anthropic_client.AsyncAnthropic") as MockAnthropic:
-        mock_api = MockAnthropic.return_value
-        mock_api.messages.create = AsyncMock(
-            return_value=_make_mock_response("ok", input_tokens=1, output_tokens=1)
-        )
-        svc = AnthropicClient(
-            api_key="test-key",
-            model="claude-test",
-            config_repo=config_repo,
-            usage_repo=usage_repo,
-        )
+    provider = FakeProvider(response=_response("ok", input_tokens=1, output_tokens=1))
+    svc = LLMService(
+        provider=provider,
+        model="claude-test",
+        config_repo=config_repo,
+        usage_repo=usage_repo,
+    )
 
-        from datetime import datetime, timezone
-        today = datetime.now(timezone.utc).date().isoformat()
-        await usage_repo.increment_usage(
-            user_id=13, date=today, model="test",
-            input_tokens=0, output_tokens=0,
-            cache_read_tokens=1_000_000, cache_creation_tokens=1_000_000,
-        )
+    await usage_repo.increment_usage(
+        user_id=13, date=_today(), model="test",
+        input_tokens=0, output_tokens=0,
+        cache_read_tokens=1_000_000, cache_creation_tokens=1_000_000,
+    )
 
-        # Should NOT raise; cache weights are zero so effective input stays at 0.
-        result = await svc.complete(
-            system="sys",
-            messages=[{"role": "user", "content": "hello"}],
-            user_id=13,
-        )
-        assert result == "ok"
+    # Should NOT raise; cache weights are zero so effective input stays at 0.
+    result = await svc.complete(
+        system="sys",
+        messages=[{"role": "user", "content": "hello"}],
+        user_id=13,
+    )
+    assert result == "ok"
 
 
 async def test_cap_not_enforced_without_user_id(client_with_repos):
     """When user_id is None, daily cap is skipped and the LLM is always called."""
-    svc, mock_api, usage_repo = client_with_repos
+    svc, provider, usage_repo = client_with_repos
     # Configure repos with a zero cap so any usage would trigger it
-    config_repo = FakeConfigRepo({
+    svc._config_repo = FakeConfigRepo({
         "daily_input_token_cap": "0",
         "daily_output_token_cap": "0",
     })
-    svc._config_repo = config_repo
-    mock_api.messages.create.return_value = _make_mock_response("hi")
+    provider._response = _response("hi")
 
     # Should NOT raise even though cap is 0
     result = await svc.complete(
@@ -299,26 +313,12 @@ async def test_cap_not_enforced_without_user_id(client_with_repos):
         user_id=None,
     )
     assert result == "hi"
-    mock_api.messages.create.assert_called_once()
+    assert provider.calls == 1
 
 
 # ---------------------------------------------------------------------------
 # Layer B: tool-use loop cap
 # ---------------------------------------------------------------------------
-
-
-def _make_tool_use_response() -> MagicMock:
-    tool_block = MagicMock()
-    tool_block.type = "tool_use"
-    tool_block.id = "tu-1"
-    tool_block.name = "do_thing"
-    tool_block.input = {}
-    response = MagicMock()
-    response.content = [tool_block]
-    response.usage = MagicMock()
-    response.usage.input_tokens = 10
-    response.usage.output_tokens = 5
-    return response
 
 
 async def test_tool_loop_cap_terminates():
@@ -329,48 +329,44 @@ async def test_tool_loop_cap_terminates():
         "daily_input_token_cap": "999999",
         "daily_output_token_cap": "999999",
     })
+    provider = FakeProvider(response=_tool_response())
+    svc = LLMService(
+        provider=provider,
+        model="claude-test",
+        config_repo=config_repo,
+        usage_repo=usage_repo,
+    )
 
-    with patch("mira.llm.anthropic_client.AsyncAnthropic") as MockAnthropic:
-        mock_api = MockAnthropic.return_value
-        # Always return a tool-use response (infinite loop without cap)
-        mock_api.messages.create = AsyncMock(return_value=_make_tool_use_response())
+    async def tool_executor(name, tool_input):
+        return "tool result"
 
-        svc = AnthropicClient(
-            api_key="test-key",
-            model="claude-test",
-            config_repo=config_repo,
-            usage_repo=usage_repo,
-        )
+    result = await svc.complete_with_tools(
+        system="sys",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[{"name": "do_thing", "description": "does thing", "input_schema": {}}],
+        tool_executor=tool_executor,
+        user_id=None,
+    )
 
-        tool_executor = AsyncMock(return_value="tool result")
-        result = await svc.complete_with_tools(
-            system="sys",
-            messages=[{"role": "user", "content": "go"}],
-            tools=[{"name": "do_thing", "description": "does thing", "input_schema": {}}],
-            tool_executor=tool_executor,
-            user_id=None,
-        )
-
-        # Should have terminated after 3 iterations (cap=3, so iterations 1,2,3 pass, 4th would exceed)
-        assert mock_api.messages.create.call_count == 3
-        assert "[Response truncated" in result
+    # Should have terminated after 3 iterations (cap=3, so iterations 1,2,3 pass, 4th would exceed)
+    assert provider.calls == 3
+    assert "[Response truncated" in result
 
 
 async def test_tool_loop_cap_default_is_twenty():
     """Without config, tool-use loop cap defaults to 20."""
-    with patch("mira.llm.anthropic_client.AsyncAnthropic") as MockAnthropic:
-        mock_api = MockAnthropic.return_value
-        mock_api.messages.create = AsyncMock(return_value=_make_tool_use_response())
+    provider = FakeProvider(response=_tool_response())
+    svc = LLMService(provider=provider, model="claude-test")
 
-        svc = AnthropicClient(api_key="test-key", model="claude-test")
-        tool_executor = AsyncMock(return_value="result")
+    async def tool_executor(name, tool_input):
+        return "result"
 
-        await svc.complete_with_tools(
-            system="sys",
-            messages=[{"role": "user", "content": "go"}],
-            tools=[],
-            tool_executor=tool_executor,
-            user_id=None,
-        )
+    await svc.complete_with_tools(
+        system="sys",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[],
+        tool_executor=tool_executor,
+        user_id=None,
+    )
 
-        assert mock_api.messages.create.call_count == 20
+    assert provider.calls == 20

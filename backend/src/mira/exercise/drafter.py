@@ -21,7 +21,7 @@ from ..execution.hidden_tests import (
     generate_nonce,
     hidden_test_status,
 )
-from ..llm.anthropic_client import AnthropicClient
+from ..llm.service import LLMService
 from ..personas.prompt_loader import PromptLoader
 from ..storage.course_repository import CourseRepository
 from .constants import EXERCISE_FIELD_LIMITS
@@ -284,7 +284,7 @@ class ExerciseDrafter:
     def __init__(
         self,
         *,
-        llm: AnthropicClient,
+        llm: LLMService,
         loader: PromptLoader,
         course_repo: CourseRepository | None = None,
         model: str | None = None,

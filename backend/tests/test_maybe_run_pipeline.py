@@ -460,7 +460,7 @@ class CapThenSucceedSummarizer:
                            prior_events=None) -> None:
         self.calls += 1
         if self.calls == 1:
-            from mira.llm.anthropic_client import DailyCapExceededError
+            from mira.llm.base import DailyCapExceededError
             raise DailyCapExceededError()
 
 

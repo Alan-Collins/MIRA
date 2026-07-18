@@ -1,0 +1,116 @@
+"""Provider-agnostic LLM contract.
+
+Everything an ``LLMProvider`` implementation needs — the request/response
+dataclasses (MIRA's internal, Anthropic-shaped wire format), the provider ABC,
+and the errors that cross the provider boundary — lives here so no call site
+depends on a vendor SDK. ``DailyCapExceededError`` and ``MaxTokensExceededError``
+are MIRA-level policy signals raised by ``LLMService`` rather than a provider,
+but this module is their natural shared home (they are imported widely).
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import ClassVar
+
+
+@dataclass
+class LLMRequest:
+    """One turn's worth of input, in MIRA's internal (Anthropic-shaped) format.
+
+    ``messages`` are Anthropic-shaped message dicts and ``tools`` use the
+    Anthropic ``input_schema`` tool schema. ``cache`` is a hint: providers with
+    explicit prompt-cache control (Anthropic) act on it; others may ignore it.
+    """
+
+    model: str
+    max_tokens: int
+    messages: list[dict]
+    system: str | list[dict] | None = None
+    tools: list[dict] | None = None
+    output_config: dict | None = None
+    cache: bool = False
+
+
+@dataclass
+class LLMUsage:
+    """Token accounting for one turn (feeds daily-cap weighting and pricing)."""
+
+    input_tokens: int
+    output_tokens: int
+    cache_read_input_tokens: int = 0
+    cache_creation_input_tokens: int = 0
+
+
+@dataclass
+class LLMResponse:
+    """One turn's output. ``content`` is a list of plain Anthropic-shaped block
+    dicts — ``{"type": "text", "text": ...}`` and
+    ``{"type": "tool_use", "id": ..., "name": ..., "input": {...}}`` — never SDK
+    objects, so it persists and replays without further serialization.
+    """
+
+    content: list[dict]
+    stop_reason: str
+    usage: LLMUsage
+    model: str
+
+
+class LLMProviderError(Exception):
+    """Raised by a provider when the underlying API call fails.
+
+    Wraps the vendor SDK error so callers can guard on transport failures
+    without importing that SDK. Carries the fields MIRA logs and reacts to.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        error_type: str | None = None,
+        request_id: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.error_type = error_type
+        self.request_id = request_id
+
+
+class DailyCapExceededError(Exception):
+    """Raised when a user has exhausted their daily token budget."""
+
+
+class MaxTokensExceededError(Exception):
+    """Raised when the API response was cut short by the max_tokens limit."""
+
+    def __init__(self, partial_text: str) -> None:
+        super().__init__("Response truncated: stop_reason was max_tokens")
+        self.partial_text = partial_text
+
+
+class LLMProvider(ABC):
+    """A single-turn LLM transport.
+
+    Implementations translate an ``LLMRequest`` (MIRA internal format) to their
+    API, make exactly one model call, and return an ``LLMResponse``. The MIRA
+    policy layer (daily caps, usage recording, the tool-use loop, callbacks)
+    lives in ``LLMService`` and is provider-independent.
+    """
+
+    name: ClassVar[str]
+    display_name: ClassVar[str]
+
+    @abstractmethod
+    async def generate(
+        self,
+        request: LLMRequest,
+        *,
+        on_delta: Callable[[str], Awaitable[None]] | None = None,
+    ) -> LLMResponse:
+        """Run one turn. When ``on_delta`` is given, stream text deltas through
+        it; once a tool call starts in the stream, stop forwarding (the preamble
+        already forwarded is left intact for the service to finalize)."""
+        ...

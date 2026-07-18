@@ -1,5 +1,36 @@
 # Progress
 
+## ✅ Multi-provider LLM Session 1: split AnthropicClient into LLMService + LLMProvider (2026-07-18)
+
+Ran `.scratch/additional_apis/01_provider_abstraction.md` — pure refactor, no behavior/DB/frontend
+change. Split the old `llm/anthropic_client.py` into three seams:
+
+- **`llm/base.py`** — internal wire contract: `LLMRequest`/`LLMResponse`/`LLMUsage` dataclasses
+  (Anthropic-shaped, plain dicts), the `LLMProvider` ABC (`generate(request, on_delta) -> LLMResponse`,
+  one turn), and the MIRA errors `LLMProviderError` / `DailyCapExceededError` / `MaxTokensExceededError`.
+- **`llm/service.py`** — `LLMService` (injected everywhere as `llm`). Owns all MIRA policy:
+  daily-cap check (incl. the per-iteration re-check in the tool loop), usage recording + trace,
+  config-driven defaults, the whole `complete_with_tools` loop + callbacks, max-tokens raising,
+  structured error logging (now keyed off `LLMProviderError` fields). `complete()` /
+  `complete_with_tools()` keep **identical signatures/semantics** — call sites only changed type hints.
+- **`llm/providers/anthropic.py`** — `AnthropicProvider`, the only module that imports `anthropic`.
+  Owns SDK param assembly, the `cache=True` breakpoints (`_system_with_cache`/`_messages_with_cache`
+  moved verbatim), streaming (delta suppression once `tool_use` starts), SDK-content → plain-dict
+  conversion via `model_dump(mode="json")`, and `APIError` → `LLMProviderError` wrapping.
+
+Footguns handled: tool-loop now appends plain-dict content directly (persisted `content_json` shape
+stays byte-identical — proven by a service test asserting exact `type/id/name/input` +
+`type/tool_use_id/content` keys); `request_logger._response_to_dict` now serialises the `LLMResponse`
+dataclass via `asdict` (still never raises). Wired `server.py` + 3 CLI scripts to
+`LLMService(provider=AnthropicProvider(...))`; retooled the `except APIError` guards in
+`chat_service.py` / `ws/routes.py` (and their fakes) to `LLMProviderError`.
+
+Tests restructured: new `test_llm_service.py` (fake-provider service behavior) +
+`test_anthropic_provider.py` (patched-SDK translation) replace `test_anthropic_client.py`;
+`test_daily_cap.py` ported to `LLMService`. Full suite green: **1905 passed, 29 skipped**.
+`import anthropic` now appears only in `llm/providers/anthropic.py`; no `AnthropicClient` remains.
+📋 Next: session 2 (`02_registry_and_selection.md`) — provider registry + in-app selection.
+
 ## ✅ Multi-provider LLM support: design settled + implementation plan written (2026-07-17)
 
 Planning-only session (no code changes). Goal: let a deployment use OpenAI, an

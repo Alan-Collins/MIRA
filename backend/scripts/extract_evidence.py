@@ -4,7 +4,8 @@ import argparse
 import asyncio
 
 from mira.config import get_settings
-from mira.llm.anthropic_client import AnthropicClient
+from mira.llm.providers import AnthropicProvider
+from mira.llm.service import LLMService
 from mira.storage.config_repository import ConfigRepository
 from mira.storage.course_repository import CourseRepository
 from mira.storage.evidence_repository import EvidenceRepository
@@ -38,8 +39,8 @@ async def run(argv: list[str] | None = None, *, llm=None) -> int:
             print(f"conversation has no user_id: {args.conv_id}")
             return 1
 
-        llm_client = llm or AnthropicClient(
-            api_key=settings.anthropic_api_key,
+        llm_client = llm or LLMService(
+            provider=AnthropicProvider(api_key=settings.anthropic_api_key),
             model=settings.model,
             config_repo=ConfigRepository(repo._conn),
             usage_repo=UsageRepository(repo._conn),

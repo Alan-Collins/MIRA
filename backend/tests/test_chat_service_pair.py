@@ -20,7 +20,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 from mira.execution.types import RunResult
-from mira.llm.anthropic_client import MaxTokensExceededError
+from mira.llm.base import MaxTokensExceededError
 from mira.orchestration.chat_service import ChatService
 from mira.auth.models import UserRef
 from mira.personas.prompt_loader import PromptLoader

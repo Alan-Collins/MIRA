@@ -17,11 +17,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
-import anthropic
-import httpx
-
 from mira.execution.types import RunResult
-from mira.llm.anthropic_client import MaxTokensExceededError
+from mira.llm.base import LLMProviderError, MaxTokensExceededError
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -94,7 +91,7 @@ class FakeRunner:
 
 
 class StreamingLLM:
-    """Fake AnthropicClient that drives on_delta like the streaming path would.
+    """Fake LLMService that drives on_delta like the streaming path would.
 
     ``script`` is a list of ("delta", text) / ("preamble", raw_text) actions
     performed before returning ``reply``. A ("preamble", raw_text) entry mimics
@@ -128,13 +125,12 @@ class StreamingLLM:
         return await self._run(kwargs)
 
 
-def _api_error() -> anthropic.APIStatusError:
-    response = httpx.Response(
-        529,
-        json={"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}},
-        request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"),
+def _api_error() -> LLMProviderError:
+    # The real LLMService surfaces provider transport failures as
+    # LLMProviderError (the provider wraps the vendor SDK error).
+    return LLMProviderError(
+        "Overloaded", status_code=529, error_type="overloaded_error"
     )
-    return anthropic.APIStatusError("overloaded", response=response, body=response.json())
 
 
 def _pair_exercise(**overrides: Any) -> Exercise:

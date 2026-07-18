@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ...llm.anthropic_client import MaxTokensExceededError
+from ...llm.base import MaxTokensExceededError
 from ...personas.student import RESPONSE_OUTPUT_CONFIG as STUDENT_OUTPUT_CONFIG
 from ...personas.student import format_topics
 from ..prompt_context import criteria_block, manager_prompt_block

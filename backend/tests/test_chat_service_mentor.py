@@ -866,7 +866,7 @@ async def test_new_tools_not_offered_to_student_or_pair_coder() -> None:
 
 
 def test_max_tool_iterations_default_is_twenty() -> None:
-    from mira.llm.anthropic_client import MAX_TOOL_ITERATIONS_DEFAULT
+    from mira.llm.service import MAX_TOOL_ITERATIONS_DEFAULT
     assert MAX_TOOL_ITERATIONS_DEFAULT == 20
 
 

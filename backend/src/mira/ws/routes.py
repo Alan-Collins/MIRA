@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import logging
 
-from anthropic import APIError
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from ..auth.models import UserRef
 from ..auth.ws_tickets import consume_ticket
 from ..config import get_settings
+from ..llm.base import LLMProviderError
 from ..ws import rate_limiter
 from ..ws.protocol import RateLimitedMessage, SystemMessage
 
@@ -96,7 +96,7 @@ async def websocket_endpoint(ws: WebSocket, ticket: str | None = None) -> None:
                 conv_id = await handler.dispatch(ws, raw, user=user_ref)
             except WebSocketDisconnect:
                 raise
-            except APIError:
+            except LLMProviderError:
                 logger.exception("LLM call failed while handling a /ws frame")
                 await ws.send_json(SystemMessage(content=_LLM_ERROR_NOTICE).model_dump())
                 continue

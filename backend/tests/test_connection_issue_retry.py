@@ -1,16 +1,15 @@
-"""A chat turn whose LLM call fails with a transient connection issue (APIError)
-must be rolled back like a daily-cap rejection — no persisted user message left
-behind — and the client must be told the failure is retryable so it can offer a
-Retry button that resends the same text once the API recovers."""
+"""A chat turn whose LLM call fails with a transient connection issue
+(LLMProviderError) must be rolled back like a daily-cap rejection — no persisted
+user message left behind — and the client must be told the failure is retryable
+so it can offer a Retry button that resends the same text once the API recovers."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import httpx
 import pytest
-from anthropic import APIError
 
+from mira.llm.base import LLMProviderError
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -24,14 +23,10 @@ PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
 
 class FlakyLLM:
-    """Every completion fails with a transient Anthropic API connection error."""
+    """Every completion fails with a transient LLM provider connection error."""
 
-    def _boom(self) -> APIError:
-        return APIError(
-            "overloaded",
-            request=httpx.Request("POST", "https://api.anthropic.com"),
-            body=None,
-        )
+    def _boom(self) -> LLMProviderError:
+        return LLMProviderError("overloaded", status_code=529)
 
     async def complete(self, **kwargs):
         raise self._boom()

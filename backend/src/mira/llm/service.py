@@ -1,4 +1,11 @@
-"""Async Anthropic SDK wrapper — non-blocking inside the async handler."""
+"""MIRA policy layer over an ``LLMProvider``.
+
+``LLMService`` is the object injected everywhere as ``llm``. It owns everything
+that is *not* API transport: daily token-cap enforcement, per-user usage
+recording and tracing, config-driven defaults, the tool-use loop with its
+callbacks, and the ``max_tokens`` truncation signal. The actual model call is
+delegated to a provider via ``generate(LLMRequest) -> LLMResponse``.
+"""
 
 from __future__ import annotations
 
@@ -7,8 +14,14 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from anthropic import APIError, AsyncAnthropic
-
+from .base import (
+    DailyCapExceededError,
+    LLMProvider,
+    LLMProviderError,
+    LLMRequest,
+    LLMResponse,
+    MaxTokensExceededError,
+)
 from .request_logger import trace_llm_call
 
 if TYPE_CHECKING:
@@ -41,105 +54,31 @@ def _messages_char_count(messages: list[dict]) -> int:
     return sum(_content_char_count(message.get("content")) for message in messages)
 
 
-_EPHEMERAL = {"type": "ephemeral"}
-
-
-def _system_with_cache(system: str | list[dict] | None) -> str | list[dict] | None:
-    """Return ``system`` as a block list with a cache breakpoint on its last block.
-
-    Marking the end of the system prompt caches the stable ``tools + system``
-    prefix (render order is tools → system → messages), so it is reused every
-    turn regardless of tool use. A plain string is wrapped into one text block.
-    """
-    if system is None:
-        return None
-    if isinstance(system, str):
-        return [{"type": "text", "text": system, "cache_control": _EPHEMERAL}]
-    blocks = [dict(b) for b in system]
-    if blocks:
-        blocks[-1] = {**blocks[-1], "cache_control": _EPHEMERAL}
-    return blocks
-
-
-def _messages_with_cache(messages: list[dict]) -> list[dict]:
-    """Copy ``messages`` with a cache breakpoint on the last block of the
-    second-to-last message.
-
-    Anchoring on ``messages[-2]`` (not the final turn) keeps the volatile last
-    user turn — which carries the per-request ``<session_context>`` — out of the
-    cached prefix, so the conversation history caches incrementally across turns.
-    Skips messages whose content is neither a string nor a list of dict blocks
-    (e.g. raw SDK ``tool_use`` objects mid-loop); the system breakpoint still
-    covers the bulk in that case.
-    """
-    if len(messages) < 2:
-        return messages
-    out = [dict(m) for m in messages]
-    target = out[-2]
-    content = target.get("content")
-    if isinstance(content, str):
-        target["content"] = [
-            {"type": "text", "text": content, "cache_control": _EPHEMERAL}
-        ]
-    elif isinstance(content, list) and content and isinstance(content[-1], dict):
-        new_content = list(content)
-        new_content[-1] = {**content[-1], "cache_control": _EPHEMERAL}
-        target["content"] = new_content
-    return out
-
-
 def _system_char_count(system: str | list[dict] | None) -> int:
     return _content_char_count(system)
 
 
-def _error_body_field(exc: APIError, key: str) -> object | None:
-    body = getattr(exc, "body", None)
-    if not isinstance(body, dict):
-        return None
-    error = body.get("error")
-    if not isinstance(error, dict):
-        return None
-    return error.get(key)
-
-
-class DailyCapExceededError(Exception):
-    """Raised when a user has exhausted their daily token budget."""
-
-
-class MaxTokensExceededError(Exception):
-    """Raised when the API response was cut short by the max_tokens limit."""
-
-    def __init__(self, partial_text: str) -> None:
-        super().__init__("Response truncated: stop_reason was max_tokens")
-        self.partial_text = partial_text
-
-
-class AnthropicClient:
-    """Thin wrapper over ``AsyncAnthropic.messages.create``.
-
-    ``prefill`` injects an assistant-role seed as the last message so the model
-    continues from it; the returned text is prepended with the seed so the
-    caller gets back a complete, well-formed string.
-    """
+class LLMService:
+    """Provider-agnostic LLM entry point used by every MIRA service."""
 
     def __init__(
         self,
         *,
-        api_key: str,
+        provider: LLMProvider,
         model: str,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         config_repo: "ConfigRepository | None" = None,
         usage_repo: "UsageRepository | None" = None,
     ) -> None:
-        self._client = AsyncAnthropic(api_key=api_key)
+        self._provider = provider
         self._model = model
         self._max_tokens = max_tokens
         self._config_repo = config_repo
         self._usage_repo = usage_repo
 
-    def _log_api_error(
+    def _log_error(
         self,
-        exc: APIError,
+        exc: LLMProviderError,
         *,
         operation: str,
         model: str,
@@ -153,15 +92,8 @@ class AnthropicClient:
         tools_count: int | None = None,
         iteration: int | None = None,
     ) -> None:
-        body = getattr(exc, "body", None)
-        request_id = None
-        if isinstance(body, dict):
-            request_id = body.get("request_id")
-        status = getattr(exc, "status_code", None)
-        error_type = _error_body_field(exc, "type") or getattr(exc, "type", None)
-        error_message = _error_body_field(exc, "message")
         logger.error(
-            "Anthropic API request failed operation=%s label=%s user_id=%s "
+            "LLM API request failed operation=%s label=%s user_id=%s "
             "model=%s status=%s request_id=%s error_type=%s error_message=%s "
             "cache=%s output_config=%s max_tokens=%d messages=%d message_chars=%d "
             "system_chars=%d tools=%s iteration=%s",
@@ -169,10 +101,10 @@ class AnthropicClient:
             label or "(unlabeled)",
             user_id,
             model,
-            status,
-            request_id,
-            error_type,
-            error_message,
+            exc.status_code,
+            exc.request_id,
+            exc.error_type,
+            str(exc),
             cache,
             output_config is not None,
             max_tokens,
@@ -227,22 +159,32 @@ class AnthropicClient:
     async def _record_usage(
         self,
         user_id: int | None,
-        response: object,
+        response: LLMResponse,
         label: str = "",
-        params: dict | None = None,
+        request: LLMRequest | None = None,
     ) -> None:
-        usage = response.usage  # type: ignore[attr-defined]
-        model = getattr(response, "model", self._model)
-        cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
-        cache_create = getattr(usage, "cache_creation_input_tokens", 0) or 0
+        usage = response.usage
+        model = response.model or self._model
+        cache_read = usage.cache_read_input_tokens or 0
+        cache_create = usage.cache_creation_input_tokens or 0
         logger.info(
             "LLM call label=%s user_id=%s model=%s in=%d out=%d cache_read=%d cache_create=%d",
             label or "(unlabeled)", user_id, model,
             usage.input_tokens, usage.output_tokens, cache_read, cache_create,
         )
         # Optional full request/response trace (no-op unless MIRA_LLM_TRACE_ENABLED).
+        trace_params = None
+        if request is not None:
+            trace_params = {
+                "model": request.model,
+                "max_tokens": request.max_tokens,
+                "system": request.system,
+                "messages": request.messages,
+                "tools": request.tools,
+                "output_config": request.output_config,
+            }
         trace_llm_call(
-            label=label, user_id=user_id, model=model, params=params, response=response,
+            label=label, user_id=user_id, model=model, params=trace_params, response=response,
         )
         if self._usage_repo is None or user_id is None:
             return
@@ -253,37 +195,6 @@ class AnthropicClient:
             cache_read, cache_create,
             label=label,
         )
-
-    # ---- Streaming helper ----------------------------------------------------
-
-    async def _stream_message(
-        self,
-        *,
-        params: dict,
-        on_delta: Callable[[str], Awaitable[None]],
-    ) -> object:
-        """Stream one message, forwarding text deltas, and return the final message.
-
-        Deltas are forwarded optimistically until a ``tool_use`` block starts —
-        from then on the message is an internal tool iteration and no further
-        deltas are forwarded. Any preamble forwarded before the tool block is
-        left intact for the caller to finalize via ``on_preamble``.
-        """
-        tool_seen = False
-        async with self._client.messages.stream(**params) as stream:
-            async for event in stream:
-                etype = getattr(event, "type", None)
-                if etype == "content_block_start" and getattr(
-                    event.content_block, "type", None
-                ) == "tool_use":
-                    tool_seen = True
-                elif (
-                    etype == "content_block_delta"
-                    and getattr(event.delta, "type", None) == "text_delta"
-                    and not tool_seen
-                ):
-                    await on_delta(event.delta.text)
-            return await stream.get_final_message()
 
     # ---- Public API --------------------------------------------------------
 
@@ -303,33 +214,20 @@ class AnthropicClient:
         if user_id is not None and await self._is_over_cap(user_id):
             raise DailyCapExceededError()
 
-        kwargs: dict = {}
-        if output_config is not None:
-            kwargs["output_config"] = output_config
-        # Prompt caching: an explicit breakpoint on the system prefix and on the
-        # second-to-last message — never a top-level auto-breakpoint, which would
-        # anchor on the volatile final turn (see _system_with_cache / _messages_with_cache).
-        system_param = _system_with_cache(system) if cache else system
-        messages_param = _messages_with_cache(messages) if cache else messages
-        # The API rejects an explicit null system; omit the field instead.
-        if system_param is not None:
-            kwargs["system"] = system_param
-
         resolved_model = model or self._model
         resolved_max_tokens = max_tokens or self._max_tokens
-        params: dict = {
-            "model": resolved_model,
-            "max_tokens": resolved_max_tokens,
-            "messages": messages_param,
-            **kwargs,
-        }
+        request = LLMRequest(
+            model=resolved_model,
+            max_tokens=resolved_max_tokens,
+            messages=messages,
+            system=system,
+            output_config=output_config,
+            cache=cache,
+        )
         try:
-            if on_delta is None:
-                response = await self._client.messages.create(**params)
-            else:
-                response = await self._stream_message(params=params, on_delta=on_delta)
-        except APIError as exc:
-            self._log_api_error(
+            response = await self._provider.generate(request, on_delta=on_delta)
+        except LLMProviderError as exc:
+            self._log_error(
                 exc,
                 operation="complete",
                 model=resolved_model,
@@ -343,10 +241,10 @@ class AnthropicClient:
             )
             raise
 
-        await self._record_usage(user_id, response, label, params=params)
+        await self._record_usage(user_id, response, label, request=request)
 
         partial = "".join(
-            block.text for block in response.content if getattr(block, "type", None) == "text"
+            block["text"] for block in response.content if block.get("type") == "text"
         )
         if response.stop_reason == "max_tokens":
             raise MaxTokensExceededError(partial)
@@ -379,9 +277,9 @@ class AnthropicClient:
         returns only the final no-tool-use iteration's text.
 
         ``on_tool_cycle(tool_use_blocks, tool_results)`` is invoked once per
-        tool-requesting iteration with both sides serialized as plain dicts, so
-        the caller can persist the structured turn. Replaying it on the next turn
-        keeps the whole tool exchange in the cached prefix.
+        tool-requesting iteration with both sides as plain dicts, so the caller
+        can persist the structured turn. Replaying it on the next turn keeps the
+        whole tool exchange in the cached prefix.
 
         ``on_tool_use(tool_name)`` is invoked once per requested tool *before* it
         executes, so the caller can surface a "using <tool>" notice while the user
@@ -390,13 +288,6 @@ class AnthropicClient:
         max_iterations = await self._get_config_int(
             "tool_use_loop_cap", MAX_TOOL_ITERATIONS_DEFAULT
         )
-        kwargs: dict = {}
-        if output_config is not None:
-            kwargs["output_config"] = output_config
-        # Prompt caching: explicit breakpoint on the static system+tools prefix
-        # (computed once) plus a per-iteration breakpoint on the growing message
-        # list — never a top-level auto-breakpoint.
-        system_param = _system_with_cache(system) if cache else system
         msgs = list(messages)
         iterations = 0
         last_text = ""
@@ -412,25 +303,19 @@ class AnthropicClient:
 
             resolved_model = model or self._model
             resolved_max_tokens = max_tokens or self._max_tokens
-            messages_param = _messages_with_cache(msgs) if cache else msgs
-            params: dict = {
-                "model": resolved_model,
-                "max_tokens": resolved_max_tokens,
-                "system": system_param,
-                "messages": messages_param,
-                "tools": tools,
-                **kwargs,
-            }
+            request = LLMRequest(
+                model=resolved_model,
+                max_tokens=resolved_max_tokens,
+                messages=msgs,
+                system=system,
+                tools=tools,
+                output_config=output_config,
+                cache=cache,
+            )
             try:
-                if on_delta is None:
-                    response = await self._client.messages.create(**params)
-                else:
-                    response = await self._stream_message(
-                        params=params,
-                        on_delta=on_delta,
-                    )
-            except APIError as exc:
-                self._log_api_error(
+                response = await self._provider.generate(request, on_delta=on_delta)
+            except LLMProviderError as exc:
+                self._log_error(
                     exc,
                     operation="complete_with_tools",
                     model=resolved_model,
@@ -446,41 +331,41 @@ class AnthropicClient:
                 )
                 raise
 
-            await self._record_usage(user_id, response, label, params=params)
+            await self._record_usage(user_id, response, label, request=request)
 
-            tool_use_blocks = [b for b in response.content if getattr(b, "type", None) == "tool_use"]
+            tool_use_blocks = [b for b in response.content if b.get("type") == "tool_use"]
             if not tool_use_blocks:
                 final_text = "".join(
-                    b.text for b in response.content if getattr(b, "type", None) == "text"
+                    b["text"] for b in response.content if b.get("type") == "text"
                 )
                 if response.stop_reason == "max_tokens":
                     raise MaxTokensExceededError(final_text)
                 return final_text
 
             last_text = "".join(
-                b.text for b in response.content if getattr(b, "type", None) == "text"
+                b["text"] for b in response.content if b.get("type") == "text"
             )
             if last_text and on_preamble is not None:
                 await on_preamble(last_text)
 
             if on_tool_use is not None:
                 for block in tool_use_blocks:
-                    await on_tool_use(block.name)
+                    await on_tool_use(block["name"])
 
             tool_results = []
             for block in tool_use_blocks:
-                result = await tool_executor(block.name, block.input)
+                result = await tool_executor(block["name"], block["input"])
                 tool_results.append({
                     "type": "tool_result",
-                    "tool_use_id": block.id,
+                    "tool_use_id": block["id"],
                     "content": result,
                 })
 
             if on_tool_cycle is not None:
-                serialized_tool_use = [
-                    b.model_dump(mode="json") for b in tool_use_blocks
-                ]
-                await on_tool_cycle(serialized_tool_use, tool_results)
+                # response.content blocks are already plain dicts (each produced
+                # by the provider via model_dump), so the persisted/replayed shape
+                # is byte-identical to the old model_dump(mode="json") output.
+                await on_tool_cycle(tool_use_blocks, tool_results)
 
             msgs.append({"role": "assistant", "content": response.content})
             msgs.append({"role": "user", "content": tool_results})

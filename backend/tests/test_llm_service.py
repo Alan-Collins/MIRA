@@ -1,0 +1,488 @@
+"""Service-level behavior of ``LLMService`` with a hand-written fake provider.
+
+Covers everything the service owns independent of any vendor: the tool-use loop
+(multi-iteration, loop cap, per-iteration cap re-check), the callback contract
+(on_preamble / on_tool_cycle / on_tool_use ordering and shapes), the max-tokens
+truncation signal, usage recording, model/max_tokens override resolution, and
+provider-error logging.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+
+import pytest
+
+from mira.llm.base import (
+    DailyCapExceededError,
+    LLMProviderError,
+    LLMRequest,
+    LLMResponse,
+    LLMUsage,
+    MaxTokensExceededError,
+)
+from mira.llm.service import LLMService
+
+
+# ---------------------------------------------------------------------------
+# Response builders + fakes
+# ---------------------------------------------------------------------------
+
+
+def _text_response(
+    text: str,
+    *,
+    stop_reason: str = "end_turn",
+    model: str = "claude-test",
+    input_tokens: int = 10,
+    output_tokens: int = 5,
+    cache_read: int = 0,
+    cache_create: int = 0,
+) -> LLMResponse:
+    return LLMResponse(
+        content=[{"type": "text", "text": text}] if text else [],
+        stop_reason=stop_reason,
+        usage=LLMUsage(input_tokens, output_tokens, cache_read, cache_create),
+        model=model,
+    )
+
+
+def _tool_use_response(
+    tool_id: str,
+    name: str,
+    tool_input: dict,
+    *,
+    text: str = "",
+    stop_reason: str = "tool_use",
+    model: str = "claude-test",
+    input_tokens: int = 10,
+    output_tokens: int = 5,
+) -> LLMResponse:
+    content: list[dict] = []
+    if text:
+        content.append({"type": "text", "text": text})
+    content.append({"type": "tool_use", "id": tool_id, "name": name, "input": tool_input})
+    return LLMResponse(
+        content=content,
+        stop_reason=stop_reason,
+        usage=LLMUsage(input_tokens, output_tokens),
+        model=model,
+    )
+
+
+class FakeProvider:
+    """Serves a queue of canned responses, recording each request it receives.
+
+    ``deltas_for`` maps a call index → list of text deltas to emit through
+    ``on_delta`` before returning that call's response, so streaming pass-through
+    can be exercised without a real stream.
+    """
+
+    name = "fake"
+    display_name = "Fake"
+
+    def __init__(self, responses) -> None:
+        self._responses = list(responses)
+        self.requests: list[LLMRequest] = []
+        self.deltas_for: dict[int, list[str]] = {}
+
+    async def generate(self, request, *, on_delta=None) -> LLMResponse:
+        idx = len(self.requests)
+        self.requests.append(request)
+        if on_delta is not None:
+            for delta in self.deltas_for.get(idx, []):
+                await on_delta(delta)
+        if not self._responses:
+            raise AssertionError("FakeProvider ran out of canned responses")
+        return self._responses.pop(0)
+
+
+class RaisingProvider:
+    name = "fake"
+    display_name = "Fake"
+
+    def __init__(self, error: LLMProviderError) -> None:
+        self._error = error
+        self.calls = 0
+
+    async def generate(self, request, *, on_delta=None) -> LLMResponse:
+        self.calls += 1
+        raise self._error
+
+
+class FakeConfigRepo:
+    def __init__(self, values: dict[str, str]) -> None:
+        self._values = values
+
+    async def get(self, key: str) -> str | None:
+        return self._values.get(key)
+
+
+class RecordingUsageRepo:
+    def __init__(self) -> None:
+        self.increments: list[tuple] = []
+        self._data: dict[tuple[int, str], tuple[int, int, int, int]] = {}
+
+    async def increment_usage(
+        self, user_id, date, model, input_tokens, output_tokens,
+        cache_read_tokens=0, cache_creation_tokens=0, label="",
+    ) -> None:
+        self.increments.append(
+            (user_id, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, label)
+        )
+        existing = self._data.get((user_id, date), (0, 0, 0, 0))
+        self._data[(user_id, date)] = (
+            existing[0] + input_tokens,
+            existing[1] + output_tokens,
+            existing[2] + cache_read_tokens,
+            existing[3] + cache_creation_tokens,
+        )
+
+    async def get_effective_input_usage(
+        self, user_id, date, *, cache_read_weight=0.10, cache_creation_weight=1.25,
+    ) -> tuple[int, int]:
+        inp, out, cr, cc = self._data.get((user_id, date), (0, 0, 0, 0))
+        effective = inp + int(round(cr * cache_read_weight)) + int(round(cc * cache_creation_weight))
+        return (effective, out)
+
+
+def _service(responses, *, model="claude-default", max_tokens=8096, config=None, usage_repo=None):
+    provider = FakeProvider(responses)
+    svc = LLMService(
+        provider=provider,
+        model=model,
+        max_tokens=max_tokens,
+        config_repo=FakeConfigRepo(config) if config is not None else None,
+        usage_repo=usage_repo,
+    )
+    return svc, provider
+
+
+class _Recorder:
+    def __init__(self) -> None:
+        self.deltas: list[str] = []
+        self.preambles: list[str] = []
+        self.events: list[str] = []
+        self.cycles: list[tuple] = []
+
+    async def on_delta(self, text: str) -> None:
+        self.deltas.append(text)
+
+    async def on_preamble(self, text: str) -> None:
+        self.preambles.append(text)
+        self.events.append(f"preamble:{text}")
+
+    async def on_tool_use(self, name: str) -> None:
+        self.events.append(f"notice:{name}")
+
+    async def on_tool_cycle(self, tool_use, tool_results) -> None:
+        self.cycles.append((tool_use, tool_results))
+        self.events.append("cycle")
+
+
+# ---------------------------------------------------------------------------
+# complete()
+# ---------------------------------------------------------------------------
+
+
+async def test_complete_returns_joined_text():
+    svc, provider = _service([_text_response("hello there")])
+    result = await svc.complete(system="sys", messages=[{"role": "user", "content": "hi"}])
+    assert result == "hello there"
+
+
+async def test_complete_builds_request_from_args():
+    svc, provider = _service([_text_response("ok")])
+    output_config = {"format": {"type": "json_schema"}}
+    await svc.complete(
+        system="sys",
+        messages=[{"role": "user", "content": "hi"}],
+        output_config=output_config,
+        cache=True,
+    )
+    req = provider.requests[0]
+    assert req.system == "sys"
+    assert req.messages == [{"role": "user", "content": "hi"}]
+    assert req.output_config == output_config
+    assert req.cache is True
+    assert req.tools is None
+
+
+async def test_complete_resolves_default_model_and_max_tokens():
+    svc, provider = _service([_text_response("ok")], model="claude-default", max_tokens=4096)
+    await svc.complete(system="sys", messages=[])
+    assert provider.requests[0].model == "claude-default"
+    assert provider.requests[0].max_tokens == 4096
+
+
+async def test_complete_applies_model_and_max_tokens_override():
+    svc, provider = _service([_text_response("ok")], model="claude-default", max_tokens=4096)
+    await svc.complete(
+        system="sys", messages=[], model="claude-override", max_tokens=123
+    )
+    assert provider.requests[0].model == "claude-override"
+    assert provider.requests[0].max_tokens == 123
+
+
+async def test_complete_raises_max_tokens_when_truncated():
+    svc, provider = _service([_text_response("cut of", stop_reason="max_tokens")])
+    with pytest.raises(MaxTokensExceededError) as exc_info:
+        await svc.complete(system="sys", messages=[])
+    assert exc_info.value.partial_text == "cut of"
+
+
+async def test_complete_does_not_raise_on_end_turn():
+    svc, provider = _service([_text_response("full", stop_reason="end_turn")])
+    assert await svc.complete(system="sys", messages=[]) == "full"
+
+
+async def test_complete_forwards_deltas_to_provider():
+    svc, provider = _service([_text_response("Hello there", stop_reason="end_turn")])
+    provider.deltas_for[0] = ["Hello", " there"]
+    rec = _Recorder()
+    result = await svc.complete(system="sys", messages=[], on_delta=rec.on_delta)
+    assert rec.deltas == ["Hello", " there"]
+    assert result == "Hello there"
+
+
+async def test_complete_records_usage():
+    usage_repo = RecordingUsageRepo()
+    svc, provider = _service(
+        [_text_response("hi", input_tokens=42, output_tokens=17, cache_read=3, cache_create=2, model="claude-x")],
+        usage_repo=usage_repo,
+    )
+    await svc.complete(system="sys", messages=[], user_id=7, label="student")
+    assert usage_repo.increments == [(7, "claude-x", 42, 17, 3, 2, "student")]
+
+
+async def test_complete_logs_provider_error_and_reraises(caplog):
+    error = LLMProviderError(
+        "Internal server error", status_code=500, error_type="api_error", request_id="req_test_123"
+    )
+    svc = LLMService(provider=RaisingProvider(error), model="claude-test")
+    with caplog.at_level(logging.ERROR, logger="mira.llm.service"):
+        with pytest.raises(LLMProviderError):
+            await svc.complete(
+                system="sys", messages=[{"role": "user", "content": "hello"}],
+                cache=True, label="student",
+            )
+    message = next(r.message for r in caplog.records if "LLM API request failed" in r.message)
+    assert "status=500" in message
+    assert "request_id=req_test_123" in message
+    assert "error_type=api_error" in message
+    assert "error_message=Internal server error" in message
+    assert "label=student" in message
+    assert "cache=True" in message
+    assert "messages=1" in message
+
+
+# ---------------------------------------------------------------------------
+# complete_with_tools()
+# ---------------------------------------------------------------------------
+
+
+async def test_complete_with_tools_returns_text_when_no_tool_called():
+    svc, provider = _service([_text_response("Here is my answer.")])
+    result = await svc.complete_with_tools(
+        system="sys",
+        messages=[{"role": "user", "content": "help"}],
+        tools=[{"name": "do_thing", "description": "x", "input_schema": {}}],
+        tool_executor=_never_executor,
+    )
+    assert result == "Here is my answer."
+    assert len(provider.requests) == 1
+
+
+async def _never_executor(name, tool_input):
+    raise AssertionError("tool_executor should not run")
+
+
+async def test_complete_with_tools_loops_until_text_response():
+    svc, provider = _service([
+        _tool_use_response("tu-1", "create_exercise", {"kind": "x", "title": "T"}),
+        _text_response("Exercise created!"),
+    ])
+    calls: list[tuple] = []
+
+    async def executor(name, tool_input):
+        calls.append((name, tool_input))
+        return "Exercise created with ID 42."
+
+    result = await svc.complete_with_tools(
+        system="sys",
+        messages=[{"role": "user", "content": "make one"}],
+        tools=[{"name": "create_exercise", "description": "x", "input_schema": {}}],
+        tool_executor=executor,
+    )
+    assert result == "Exercise created!"
+    assert len(provider.requests) == 2
+    assert calls == [("create_exercise", {"kind": "x", "title": "T"})]
+
+
+async def test_complete_with_tools_passes_tool_result_back():
+    svc, provider = _service([
+        _tool_use_response("tu-1", "create_exercise", {"title": "Recursion"}),
+        _text_response("Done!"),
+    ])
+
+    async def executor(name, tool_input):
+        return "Exercise created with ID 7."
+
+    await svc.complete_with_tools(
+        system="sys",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[],
+        tool_executor=executor,
+    )
+    second_call_msgs = provider.requests[1].messages
+    user_turn = second_call_msgs[-1]
+    assert user_turn["role"] == "user"
+    assert any(
+        item.get("type") == "tool_result" and item.get("tool_use_id") == "tu-1"
+        for item in user_turn["content"]
+    )
+    # The assistant turn appended between calls is plain dicts (already model_dumped).
+    assistant_turn = second_call_msgs[-2]
+    assert assistant_turn["role"] == "assistant"
+    assert assistant_turn["content"] == [
+        {"type": "tool_use", "id": "tu-1", "name": "create_exercise", "input": {"title": "Recursion"}}
+    ]
+
+
+async def test_complete_with_tools_on_tool_cycle_has_exact_persisted_shape():
+    """Footgun 1: the serialized tool_use/tool_result dicts handlers persist must
+    carry exactly the expected keys so replayed content_json stays byte-identical."""
+    svc, provider = _service([
+        _tool_use_response("tu-9", "do_thing", {"x": 1}),
+        _text_response("finished"),
+    ])
+    rec = _Recorder()
+
+    async def executor(name, tool_input):
+        return "the result"
+
+    await svc.complete_with_tools(
+        system="sys",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[],
+        tool_executor=executor,
+        on_tool_cycle=rec.on_tool_cycle,
+    )
+    assert len(rec.cycles) == 1
+    tool_use, tool_results = rec.cycles[0]
+    assert tool_use == [{"type": "tool_use", "id": "tu-9", "name": "do_thing", "input": {"x": 1}}]
+    assert set(tool_use[0]) == {"type", "id", "name", "input"}
+    assert tool_results == [{"type": "tool_result", "tool_use_id": "tu-9", "content": "the result"}]
+    assert set(tool_results[0]) == {"type", "tool_use_id", "content"}
+
+
+async def test_complete_with_tools_callback_ordering():
+    """Preamble is handed over, then a notice per tool before it runs, then the
+    cycle callback fires once the results are in."""
+    svc, provider = _service([
+        _tool_use_response("tu-1", "run_tests", {}, text="Let me check"),
+        _text_response("All done"),
+    ])
+    rec = _Recorder()
+
+    async def executor(name, tool_input):
+        rec.events.append(f"exec:{name}")
+        return "tests passed"
+
+    result = await svc.complete_with_tools(
+        system="sys",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[{"name": "run_tests", "description": "x", "input_schema": {}}],
+        tool_executor=executor,
+        on_preamble=rec.on_preamble,
+        on_tool_use=rec.on_tool_use,
+        on_tool_cycle=rec.on_tool_cycle,
+    )
+    assert result == "All done"
+    assert rec.events == ["preamble:Let me check", "notice:run_tests", "exec:run_tests", "cycle"]
+    assert rec.preambles == ["Let me check"]
+
+
+async def test_complete_with_tools_no_preamble_when_tool_iteration_has_no_text():
+    svc, provider = _service([
+        _tool_use_response("tu-1", "run_tests", {}),
+        _text_response("Done"),
+    ])
+    rec = _Recorder()
+
+    async def executor(name, tool_input):
+        return "ok"
+
+    await svc.complete_with_tools(
+        system="sys",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[],
+        tool_executor=executor,
+        on_preamble=rec.on_preamble,
+    )
+    assert rec.preambles == []
+
+
+async def test_complete_with_tools_raises_max_tokens_on_final():
+    svc, provider = _service([_text_response("trunc", stop_reason="max_tokens")])
+    with pytest.raises(MaxTokensExceededError) as exc_info:
+        await svc.complete_with_tools(
+            system="sys",
+            messages=[{"role": "user", "content": "go"}],
+            tools=[],
+            tool_executor=_never_executor,
+        )
+    assert exc_info.value.partial_text == "trunc"
+
+
+async def test_complete_with_tools_rechecks_cap_each_iteration():
+    """The daily cap is re-checked at the top of every loop iteration, so usage
+    recorded during the loop can abort the next iteration."""
+    usage_repo = RecordingUsageRepo()
+    svc, provider = _service(
+        [
+            _tool_use_response("tu-1", "do_thing", {}, input_tokens=100, output_tokens=0),
+            _text_response("should not be reached"),
+        ],
+        config={
+            "daily_input_token_cap": "100",
+            "daily_output_token_cap": "999999",
+            "tool_use_loop_cap": "20",
+        },
+        usage_repo=usage_repo,
+    )
+
+    async def executor(name, tool_input):
+        return "result"
+
+    with pytest.raises(DailyCapExceededError):
+        await svc.complete_with_tools(
+            system="sys",
+            messages=[{"role": "user", "content": "go"}],
+            tools=[{"name": "do_thing", "description": "x", "input_schema": {}}],
+            tool_executor=executor,
+            user_id=99,
+        )
+    # First iteration ran (recorded 100 input tokens); second iteration's cap
+    # check tripped before any further provider call.
+    assert len(provider.requests) == 1
+
+
+async def test_complete_with_tools_logs_provider_error_with_iteration(caplog):
+    error = LLMProviderError("Overloaded", status_code=529, error_type="overloaded_error")
+    svc = LLMService(provider=RaisingProvider(error), model="claude-test")
+    with caplog.at_level(logging.ERROR, logger="mira.llm.service"):
+        with pytest.raises(LLMProviderError):
+            await svc.complete_with_tools(
+                system="sys",
+                messages=[{"role": "user", "content": "go"}],
+                tools=[{"name": "t", "description": "x", "input_schema": {}}],
+                tool_executor=_never_executor,
+                label="mentor",
+            )
+    message = next(r.message for r in caplog.records if "LLM API request failed" in r.message)
+    assert "operation=complete_with_tools" in message
+    assert "status=529" in message
+    assert "iteration=1" in message
+    assert "tools=1" in message

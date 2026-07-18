@@ -21,7 +21,7 @@ Broadcast = Callable[[str, BaseModel], Awaitable[None]]
 class ReplyStream:
     """Broadcast-side state for one streamed assistant reply.
 
-    Bridges AnthropicClient's on_delta callback (plus ``commit_segment`` for
+    Bridges LLMService's on_delta callback (plus ``commit_segment`` for
     tool-use preambles and ``on_reset`` for discarded attempts) to the
     ChatChunk/ChatDone wire contract (see ws/protocol.py). ``end()`` reports
     whether chunks were actually broadcast so callers can fall back to the

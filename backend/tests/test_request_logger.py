@@ -9,6 +9,7 @@ import pytest
 
 import mira.config as config
 from mira.llm import request_logger
+from mira.llm.base import LLMResponse, LLMUsage
 
 
 class FakeResp:
@@ -58,6 +59,30 @@ def test_trace_writes_request_and_response(monkeypatch, tmp_path: Path):
     assert rec["request"]["system"] == "you are a tutor"
     assert rec["request"]["messages"] == [{"role": "user", "content": "hi"}]
     assert rec["response"]["stop_reason"] == "end_turn"
+
+
+def test_trace_serialises_llm_response_dataclass(monkeypatch, tmp_path: Path):
+    """An LLMResponse (dict blocks, no model_dump) serialises via dataclass asdict
+    rather than silently degrading."""
+    _enable(monkeypatch, tmp_path)
+    response = LLMResponse(
+        content=[{"type": "text", "text": "hi"}],
+        stop_reason="end_turn",
+        usage=LLMUsage(input_tokens=10, output_tokens=3),
+        model="claude-test",
+    )
+    request_logger.trace_llm_call(
+        label="student", user_id=7, model="claude-test",
+        params={"messages": [{"role": "user", "content": "hi"}]}, response=response,
+    )
+    rec = json.loads((tmp_path / "traces" / "llm_trace.jsonl").read_text().strip())
+    assert rec["response"]["stop_reason"] == "end_turn"
+    assert rec["response"]["content"] == [{"type": "text", "text": "hi"}]
+    assert rec["response"]["usage"] == {
+        "input_tokens": 10, "output_tokens": 3,
+        "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+    }
+    assert rec["response"]["model"] == "claude-test"
 
 
 def test_trace_noop_when_disabled(monkeypatch, tmp_path: Path):

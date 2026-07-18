@@ -8,7 +8,7 @@ Two failure modes are covered:
    stored messages"), while the in-flight lock still prevents two simultaneous
    joins from producing two replies.
 
-2. The greeting LLM call hits a transient ``APIError``. A bounded retry recovers
+2. The greeting LLM call hits a transient ``LLMProviderError``. A bounded retry recovers
    silently; if every retry fails, the retryable connection notice is broadcast
    so the UI is not silently dead, and the seed is left in place so the next join
    tries again.
@@ -20,10 +20,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
-import httpx
-from anthropic import APIError
-
 from mira.auth.models import UserRef
+from mira.llm.base import LLMProviderError
 from mira.orchestration import chat_service as chat_service_module
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
@@ -37,12 +35,8 @@ PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 _GREETING_JSON = '{"response_message": "Hi!", "code": {"language": "none", "content": "", "args": ""}}'
 
 
-def _api_error() -> APIError:
-    return APIError(
-        "overloaded",
-        request=httpx.Request("POST", "https://api.anthropic.com"),
-        body=None,
-    )
+def _api_error() -> LLMProviderError:
+    return LLMProviderError("overloaded", status_code=529)
 
 
 class FakeRunner:
@@ -104,7 +98,7 @@ async def test_greeting_refires_when_seed_exists_but_no_assistant(tmp_path) -> N
 
 
 async def test_greeting_retries_on_api_error_then_succeeds(tmp_path, monkeypatch) -> None:
-    """Two transient APIErrors then a success yields exactly one assistant reply."""
+    """Two transient LLMProviderErrors then a success yields exactly one assistant reply."""
     monkeypatch.setattr(chat_service_module, "_GREETING_RETRY_BACKOFF", (0.0, 0.0))
     repo = await _seeded_repo(tmp_path)
     try:

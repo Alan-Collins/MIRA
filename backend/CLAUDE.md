@@ -20,7 +20,7 @@ See the root `CLAUDE.md` for the TDD workflow, commit conventions, and architect
 - `manager/` — `config_routes.py` (system config key-value store), `stats_routes.py` (usage summary + per-user detail), `user_routes.py` (role + preferred_name updates), `analytics_routes.py` + `analytics_service.py` (manager analytics surface, computed deterministically from learning-evidence/state tables — no manager-only LLM pass)
 - `summarization/summarizer.py` — Post-session pipeline worker: extracts structured learning evidence into `learning_evidence_events` and writes a Markdown debug summary into `session_summaries`
 - `storage/` — `sqlite.py` (async SQLite repo), `schema.sql` (auto-created on first connect), `exercise_repository.py`, `config_repository.py`, `profile_repository.py` (session summaries), `evidence_repository.py` (learning evidence events + objective states), `usage_repository.py` (daily per-user token tracking), `module_review_repository.py` (reviews, findings, per-module suppressions)
-- `llm/anthropic_client.py` — Thin `AsyncAnthropic` wrapper; per-call model/max_tokens overrides driven by system config; daily spend cap enforcement and per-user usage tracking; tool-use loop cap; `complete_with_tools()` implements the Claude tool-use loop (call → execute tools → repeat until text response); both methods accept `cache=True` (places explicit ephemeral `cache_control` breakpoints on the system prefix and the second-to-last message) and `user_id` for cap checking
+- `llm/` — provider-agnostic LLM stack. `base.py` defines the internal wire contract (`LLMRequest`/`LLMResponse`/`LLMUsage` dataclasses, Anthropic-shaped), the `LLMProvider` ABC, and the MIRA-level errors (`LLMProviderError`, `DailyCapExceededError`, `MaxTokensExceededError`). `service.py` — `LLMService`, injected everywhere as `llm`: MIRA policy only (per-call model/max_tokens overrides driven by system config; daily spend cap enforcement + per-user usage tracking; tool-use loop cap; `complete_with_tools()` runs the tool-use loop — call → execute tools → repeat until text response; both methods accept `cache=True` and `user_id`). `providers/anthropic.py` — `AnthropicProvider`, the **only** module allowed to `import anthropic`: translates a request to the SDK, places the explicit ephemeral `cache_control` breakpoints on the system prefix and second-to-last message when `cache=True`, streams, and wraps `anthropic.APIError` in `LLMProviderError`. Additional providers drop into `providers/`
 - `execution/docker_runner.py` — Docker-based Python/Bash code runner with pre-warmed container pool; network-disabled, memory/CPU/PID limited, runs as nobody; 12 s timeout
 - `export/` — ZIP builder; `GET /export/me` (own data), `GET /export/all` (manager, all users)
 
@@ -77,7 +77,7 @@ Tests live in `backend/tests/`, named `test_<module>.py`. Conventions:
 ### Prompt caching
 
 All **conversation personas** (`student`, `pair_coder`, `mentor`, `mentor_standalone`) **must**
-pass `cache=True` to `AnthropicClient.complete()` or `complete_with_tools()`. Conversation
+pass `cache=True` to `LLMService.complete()` or `complete_with_tools()`. Conversation
 message lists grow with each turn, making them the primary beneficiaries of caching.
 
 **Pipeline workers** (summarizer, course-setup pipelines) **must not** use `cache=True` — the
@@ -87,7 +87,7 @@ message lists grow with each turn, making them the primary beneficiaries of cach
 the volatile final turn, so tool turns blow it away). Instead it places two explicit breakpoints —
 on the last `system` block (caches the static `tools + system` prefix) and on the second-to-last
 message (incremental conversation caching that skips the volatile last user turn carrying
-`<session_context>`); see `_system_with_cache` / `_messages_with_cache` in `anthropic_client.py`.
+`<session_context>`); see `_system_with_cache` / `_messages_with_cache` in `llm/providers/anthropic.py`.
 For this to pay off across turns, tool exchanges must replay identically: `complete_with_tools`
 surfaces each cycle via `on_tool_cycle`, and the handlers persist it as hidden `content_json` rows
 (`persist_tool_cycle`) that `_history_entry` replays. If the signatures change, keep both the

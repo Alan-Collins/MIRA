@@ -12,7 +12,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from ...learning.testout_rubric import build_testout_rubric
-from ...llm.anthropic_client import MaxTokensExceededError
+from ...llm.base import MaxTokensExceededError
 from ..streaming import ReplyStream
 from ..tools.assessor import ASSESSOR_TOOLS, AssessorToolExecutor
 from .base import (

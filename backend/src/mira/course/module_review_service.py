@@ -31,7 +31,7 @@ from .verb_kind_fit import evaluate_verb_kind_fit
 from .verbs import infer_verb
 
 if TYPE_CHECKING:
-    from ..llm.anthropic_client import AnthropicClient
+    from ..llm.service import LLMService
     from ..personas.prompt_loader import PromptLoader
     from ..storage.config_repository import ConfigRepository
     from ..storage.course_repository import (
@@ -234,7 +234,7 @@ class ModuleReviewService:
         course_repo: "CourseRepository",
         exercise_repo: "ExerciseRepository",
         audit_repo: "PipelineAuditRepository",
-        llm: "AnthropicClient | None" = None,
+        llm: "LLMService | None" = None,
         prompt_loader: "PromptLoader | None" = None,
         model: str | None = None,
         config_repo: "ConfigRepository | None" = None,

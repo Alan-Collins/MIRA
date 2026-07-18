@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from mira.llm.anthropic_client import DailyCapExceededError
+from mira.llm.base import DailyCapExceededError
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry

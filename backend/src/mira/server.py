@@ -35,7 +35,8 @@ from .export.routes import router as export_router
 from .execution.docker_runner import DockerCodeRunner
 from .exercise.routes import router as exercise_router
 from .learning.state_service import LearningStateService
-from .llm.anthropic_client import AnthropicClient
+from .llm.providers import AnthropicProvider
+from .llm.service import LLMService
 from .logging_setup import configure_logging
 from .manager.analytics_routes import router as manager_analytics_router
 from .manager.analytics_service import ManagerAnalyticsService
@@ -177,8 +178,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         course_repo=course_repo,
     )
 
-    llm = AnthropicClient(
-        api_key=settings.anthropic_api_key,
+    llm = LLMService(
+        provider=AnthropicProvider(api_key=settings.anthropic_api_key),
         model=settings.model,
         config_repo=config_repo,
         usage_repo=usage_repo,

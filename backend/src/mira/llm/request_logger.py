@@ -14,6 +14,7 @@ log line carries token counts only).
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 from datetime import datetime, timezone
@@ -64,11 +65,20 @@ def _writer() -> _TraceWriter | None:
 
 
 def _response_to_dict(response: object) -> Any:
-    """Best-effort serialisation of an Anthropic response object."""
+    """Best-effort serialisation of an LLM response.
+
+    Handles both a raw SDK response object (``model_dump``) and MIRA's
+    ``LLMResponse`` dataclass, whose blocks are already plain dicts.
+    """
     dump = getattr(response, "model_dump", None)
     if callable(dump):
         try:
             return dump(mode="json")
+        except Exception:
+            pass
+    if dataclasses.is_dataclass(response) and not isinstance(response, type):
+        try:
+            return dataclasses.asdict(response)
         except Exception:
             pass
     # Fallback: pull the fields we care about.

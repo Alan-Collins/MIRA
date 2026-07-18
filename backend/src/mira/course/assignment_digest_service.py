@@ -21,7 +21,7 @@ from uuid import uuid4
 from pydantic import BaseModel, Field, ValidationError
 from typing import TYPE_CHECKING
 
-from ..llm.anthropic_client import AnthropicClient
+from ..llm.service import LLMService
 from ..personas.prompt_loader import PromptLoader
 from ..storage.course_repository import AssignmentDigest, CourseRepository
 from ..storage.pipeline_audit_repository import PipelineAuditRepository
@@ -89,7 +89,7 @@ class AssignmentDigestService:
     def __init__(
         self,
         *,
-        llm: AnthropicClient,
+        llm: LLMService,
         course_repo: CourseRepository,
         audit_repo: PipelineAuditRepository,
         prompt_loader: PromptLoader,

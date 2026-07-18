@@ -14,7 +14,7 @@ from uuid import uuid4
 from mira.learning.mentor_tools import _module_started
 from mira.learning.state_service import _status_rank
 from mira.learning.testout_rubric import build_testout_rubric
-from mira.llm.anthropic_client import AnthropicClient
+from mira.llm.service import LLMService
 from mira.personas.prompt_loader import PromptLoader
 from mira.predict_run import run_output_item_uid
 from mira.storage.base import Message
@@ -429,7 +429,7 @@ class Summarizer:
     def __init__(
         self,
         *,
-        llm: AnthropicClient,
+        llm: LLMService,
         profile_repo: ProfileRepository,
         prompts_dir: str | Path,
         evidence_repo: EvidenceRepository | None = None,

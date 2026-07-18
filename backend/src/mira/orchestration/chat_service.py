@@ -13,7 +13,6 @@ if TYPE_CHECKING:
     from ..summarization.summarizer import Summarizer
     from ..exercise.file_service import ExerciseFileStore
 
-from anthropic import APIError
 from pydantic import BaseModel
 
 from ..auth.models import UserRef
@@ -22,7 +21,7 @@ from ..execution.base import CodeRunner
 from ..execution.types import is_setup_failure, strip_setup_marker
 from ..tasks import spawn
 from ..course.objective_extraction_service import ObjectiveExtractionService
-from ..llm.anthropic_client import AnthropicClient
+from ..llm.service import LLMService
 from ..predict_run import prediction_item_uid, run_output_item_uid
 from ..learning.mentor_tools import truncate_summary_body
 from ..learning.state_service import LearningStateService
@@ -60,7 +59,11 @@ from ..storage.evidence_repository import EvidenceRepository
 from ..storage.profile_repository import ProfileRepository
 from ..storage.user_exercise_state_repository import UserExerciseStateRepository
 from ..ws.connection_manager import ConnectionManager
-from ..llm.anthropic_client import DailyCapExceededError, MaxTokensExceededError
+from ..llm.base import (
+    DailyCapExceededError,
+    LLMProviderError,
+    MaxTokensExceededError,
+)
 from ..ws.protocol import (
     CodeClear,
     CodeSnapshot,
@@ -127,7 +130,7 @@ _CONNECTION_ISSUE_NOTICE = (
     "Use the Retry button below to resend your message."
 )
 
-# Backoff (seconds) between auto-greeting LLM retries on a transient APIError.
+# Backoff (seconds) between auto-greeting LLM retries on a transient LLMProviderError.
 # Its length is the retry count: two entries means up to two retries after the
 # initial attempt. Patched to zeros in tests.
 _GREETING_RETRY_BACKOFF: tuple[float, ...] = (0.5, 1.0)
@@ -189,7 +192,7 @@ class ChatService:
         self,
         *,
         repo: ConversationRepository,
-        llm: AnthropicClient,
+        llm: LLMService,
         runner: CodeRunner,
         prompt_loader: PromptLoader,
         personas: PersonaRegistry,
@@ -635,8 +638,8 @@ class ChatService:
             if user_message is not None:
                 await self._repo.delete_message(user_message.id)
             await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
-        except APIError:
-            # Transient Anthropic API failure (outage/overload). The error is
+        except LLMProviderError:
+            # Transient LLM provider failure (outage/overload). The error is
             # raised by the LLM call before any reply is persisted, so — exactly
             # like the daily-cap path — roll back the just-persisted user message
             # and tell the client the failure is retryable. The client keeps the
@@ -1226,7 +1229,7 @@ class ChatService:
 
         ``factory`` is a zero-arg coroutine function returning the raw reply.
         Returns the reply, or None when the greeting should be abandoned: a
-        truncated (MaxTokens) reply is skipped silently; an ``APIError`` that
+        truncated (MaxTokens) reply is skipped silently; an ``LLMProviderError`` that
         survives every retry broadcasts the retryable connection notice (the
         seed is left in place so the next join re-fires).
         """
@@ -1236,7 +1239,7 @@ class ChatService:
             except MaxTokensExceededError:
                 logger.warning("auto-greeting truncated for %s; skipping", conv_id)
                 return None
-            except APIError:
+            except LLMProviderError:
                 if attempt < len(_GREETING_RETRY_BACKOFF):
                     await asyncio.sleep(_GREETING_RETRY_BACKOFF[attempt])
                     continue
@@ -1543,7 +1546,7 @@ class ChatService:
             )
         except DailyCapExceededError:
             await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
-        except APIError:
+        except LLMProviderError:
             logger.exception("predict_run reconciliation LLM call failed for %s", conv_id)
             await self._broadcast(
                 conv_id, SystemMessage(content=_CONNECTION_ISSUE_NOTICE, retryable=False)
@@ -1629,7 +1632,7 @@ class ChatService:
         The hidden seed turn (and any ``[SHARED EXERCISE]`` markers) are the final
         user turn(s) in the replayed history, so the handler streams, persists, and
         broadcasts the reply exactly as it would for a typed message. A transient
-        ``APIError`` broadcasts the retryable notice; because the join trigger is
+        ``LLMProviderError`` broadcasts the retryable notice; because the join trigger is
         "no assistant message yet", the next join re-fires this turn.
         """
         history = [_history_entry(m) for m in await self._repo.list_messages(conv_id)]
@@ -1640,7 +1643,7 @@ class ChatService:
             )
         except DailyCapExceededError:
             await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
-        except APIError:
+        except LLMProviderError:
             logger.exception("auto first-turn LLM call failed for %s", conv_id)
             await self._broadcast(
                 conv_id, SystemMessage(content=_CONNECTION_ISSUE_NOTICE, retryable=True)

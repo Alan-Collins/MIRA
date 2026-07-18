@@ -8,7 +8,7 @@ commitments and the ``[RUN OUTPUT item-N]`` reveals, and responds accordingly.
 
 from __future__ import annotations
 
-from ...llm.anthropic_client import MaxTokensExceededError
+from ...llm.base import MaxTokensExceededError
 from ..streaming import ReplyStream
 from .base import DispatchContext, PersonaHandler, finalize_reply, notify_too_long
 
