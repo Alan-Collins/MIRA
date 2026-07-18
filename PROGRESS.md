@@ -1,5 +1,19 @@
 # Progress
 
+## ✅ Course-config: scope the Modules pane to a selected section (2026-07-18)
+
+Feature 2 of 3. The Modules pane in Course Configuration listed every module flat across all
+sections; now a section can scope it, paralleling how a module scopes materials/objectives.
+
+- **CourseConfigView** — section titles are now selectable buttons (`aria-pressed`) that set a new
+  `sectionFilterId`; `orderedModules` filters to that section (null = all). The Modules heading
+  shows "Modules — {section}" with a "Show all sections" button when scoped, and the empty state is
+  section-aware. Selecting a deleted section is dropped on reload. "+ Add Module" pre-selects the
+  scoped section in the modal. Section rows gain an `--active` style; `.section-row__title` is now a
+  reset button.
+- **Tests** — 1 new test (all modules shown, select a section → only its module, "Show all" clears).
+  Full FE suite 1327 passed; tsc clean.
+
 ## ✅ Exercise-config list: module-scoped filter + create-form prefill (2026-07-18)
 
 Feature 1 of 3 (manager QoL). The Exercise Configuration list previously rendered every exercise

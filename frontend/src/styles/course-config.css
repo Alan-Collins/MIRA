@@ -77,12 +77,42 @@
   border-radius: 6px;
 }
 
+.section-row--active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-glow);
+}
+
 .section-row__title {
   flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
   font-weight: 600;
   font-size: 0.9rem;
+  /* Button reset — the title selects the section to scope the module list. */
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text);
+  font-family: inherit;
+  border-radius: 4px;
+}
+
+.section-row__title:hover {
+  color: var(--accent);
+}
+
+.section-row--active .section-row__title {
+  color: var(--accent);
+}
+
+.module-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .section-row__actions {

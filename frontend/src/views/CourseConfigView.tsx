@@ -1004,6 +1004,9 @@ export function CourseConfigView() {
   const [publishError, setPublishError] = useState<string | null>(null);
 
   const [selectedModuleId, setSelectedModuleId] = useState<number | null>(null);
+  // null = show every section's modules; otherwise the Modules pane is scoped to
+  // this section (parallels how modules scope materials/objectives).
+  const [sectionFilterId, setSectionFilterId] = useState<number | null>(null);
   // Distinct from "no selection" (selectedModuleId === null): true means the
   // synthetic "Unassigned objectives" group is selected in the Modules pane.
   const [unassignedSelected, setUnassignedSelected] = useState(false);
@@ -1195,6 +1198,10 @@ export function CourseConfigView() {
       // Keep the currently-selected module if it still exists; otherwise clear.
       setSelectedModuleId((prev) =>
         prev && fresh.modules.some((m) => m.id === prev) ? prev : null,
+      );
+      // Drop a section scope whose section was deleted.
+      setSectionFilterId((prev) =>
+        prev && fresh.sections.some((s) => s.id === prev) ? prev : null,
       );
       if ((fresh.objective_candidates ?? []).length > 0) {
         await loadReconciliationFindings(slug);
@@ -2278,10 +2285,19 @@ export function CourseConfigView() {
 
   const orderedModules = useMemo(() => {
     if (!detail) return [];
-    return [...detail.modules].sort((a, b) =>
+    const modules =
+      sectionFilterId == null
+        ? detail.modules
+        : detail.modules.filter((m) => m.section_id === sectionFilterId);
+    return [...modules].sort((a, b) =>
       a.position - b.position || a.slug.localeCompare(b.slug),
     );
-  }, [detail]);
+  }, [detail, sectionFilterId]);
+
+  const filterSection = useMemo(
+    () => detail?.sections.find((s) => s.id === sectionFilterId) ?? null,
+    [detail, sectionFilterId],
+  );
 
   const selectedModule = useMemo(
     () => orderedModules.find((m) => m.id === selectedModuleId) ?? null,
@@ -2749,8 +2765,23 @@ export function CourseConfigView() {
                 {[...detail.sections]
                   .sort((a, b) => a.position - b.position)
                   .map((section, index, arr) => (
-                    <div className="section-row" key={section.id}>
-                      <span className="section-row__title">{section.title}</span>
+                    <div
+                      className={
+                        section.id === sectionFilterId ? 'section-row section-row--active' : 'section-row'
+                      }
+                      key={section.id}
+                    >
+                      <button
+                        type="button"
+                        className="section-row__title"
+                        aria-pressed={section.id === sectionFilterId}
+                        title="Show only this section's modules"
+                        onClick={() =>
+                          setSectionFilterId((prev) => (prev === section.id ? null : section.id))
+                        }
+                      >
+                        {section.title}
+                      </button>
                       <div className="section-row__actions">
                         <select
                           className="section-row__lang"
@@ -2820,10 +2851,23 @@ export function CourseConfigView() {
                 </select>
                 <button type="submit" className="btn-secondary btn-sm">+ Add Section</button>
               </form>
-              <h3>Modules</h3>
+              <div className="module-list-heading">
+                <h3>{filterSection ? `Modules — ${filterSection.title}` : 'Modules'}</h3>
+                {filterSection && (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => setSectionFilterId(null)}
+                  >
+                    Show all sections
+                  </button>
+                )}
+              </div>
               <div className="module-list">
                 {orderedModules.length === 0 && (
-                  <p className="empty-state">No modules yet.</p>
+                  <p className="empty-state">
+                    {filterSection ? 'No modules in this section yet.' : 'No modules yet.'}
+                  </p>
                 )}
                 {orderedModules.map((module, index) => (
                   <div
@@ -2936,7 +2980,13 @@ export function CourseConfigView() {
                 type="button"
                 className="btn-primary"
                 onClick={() => {
-                  setModuleForm({ ...EMPTY_MODULE_MODAL, position: orderedModules.length });
+                  setModuleForm({
+                    ...EMPTY_MODULE_MODAL,
+                    position: orderedModules.length,
+                    // Pre-select the scoped section so building a section's
+                    // modules doesn't require re-picking it each time.
+                    section_id: sectionFilterId ?? 0,
+                  });
                   setShowAddModuleModal(true);
                 }}
               >

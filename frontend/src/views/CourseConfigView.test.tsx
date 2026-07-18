@@ -235,6 +235,33 @@ describe('CourseConfigView', () => {
     expect(screen.getByText('Lists Notes')).toBeInTheDocument();
   });
 
+  it('scopes the module list to the selected section', async () => {
+    const SECTION_2 = { ...SECTION, id: 6, section_uid: 'sec_unit_2', slug: 'unit-2', title: 'Unit 2', position: 1 };
+    const MODULE_3 = { ...MODULE_2, id: 4, module_uid: 'mod_week_03', section_id: 6, slug: 'week-03', title: 'Week 3', position: 3 };
+    const DETAIL = { ...FULL_DETAIL, sections: [SECTION, SECTION_2], modules: [MODULE_1, MODULE_2, MODULE_3] };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    const sidebar = await screen.findByLabelText(/module list/i);
+    // All modules across both sections show before any section is selected.
+    expect(within(sidebar).getByText('Week 1')).toBeInTheDocument();
+    expect(within(sidebar).getByText('Week 2')).toBeInTheDocument();
+    expect(within(sidebar).getByText('Week 3')).toBeInTheDocument();
+
+    // Select the second section: only its module remains.
+    await userEvent.click(within(sidebar).getByRole('button', { name: 'Unit 2' }));
+    expect(within(sidebar).queryByText('Week 1')).not.toBeInTheDocument();
+    expect(within(sidebar).queryByText('Week 2')).not.toBeInTheDocument();
+    expect(within(sidebar).getByText('Week 3')).toBeInTheDocument();
+
+    // "Show all sections" clears the scope.
+    await userEvent.click(within(sidebar).getByRole('button', { name: /show all sections/i }));
+    expect(within(sidebar).getByText('Week 1')).toBeInTheDocument();
+    expect(within(sidebar).getByText('Week 3')).toBeInTheDocument();
+  });
+
   it('switching tabs renders the matching panel without re-fetching the course detail', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
