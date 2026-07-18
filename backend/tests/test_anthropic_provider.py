@@ -109,6 +109,81 @@ async def test_generate_converts_content_to_plain_dicts(provider):
     assert resp.usage.cache_creation_input_tokens == 2
 
 
+async def test_output_only_fields_stripped_from_response_content(provider):
+    # The SDK models use extra="allow", so the API can attach output-only fields
+    # (e.g. structured-output `parsed_output`) to a returned block. Those must be
+    # stripped: the block is replayed as *input* on the next tool-loop iteration
+    # (and persisted for future turns), where Anthropic rejects unknown keys with
+    # "Extra inputs are not permitted".
+    text = MagicMock()
+    text.model_dump.return_value = {
+        "type": "text",
+        "text": "ok, unlocking the editor",
+        "citations": None,
+        "parsed_output": {"x": 1},
+    }
+    tool = MagicMock()
+    tool.model_dump.return_value = {
+        "type": "tool_use",
+        "id": "tu-1",
+        "name": "unlock_editor",
+        "input": {},
+        "parsed_output": {"y": 2},
+    }
+    prov, mock_api = provider
+    mock_api.messages.create.return_value = _sdk_response(
+        [text, tool], stop_reason="tool_use"
+    )
+
+    resp = await prov.generate(_request())
+
+    for block in resp.content:
+        assert "parsed_output" not in block, block
+    assert resp.content[0]["text"] == "ok, unlocking the editor"
+    assert resp.content[1] == {
+        "type": "tool_use",
+        "id": "tu-1",
+        "name": "unlock_editor",
+        "input": {},
+    }
+
+
+async def test_replayed_history_blocks_stripped_of_output_only_fields(provider):
+    # A conversation persisted before the source fix still holds `parsed_output`
+    # on stored assistant blocks; outbound sanitation lets it recover rather than
+    # 400 forever. tool_result / non-whitelisted blocks pass through untouched.
+    prov, mock_api = provider
+    mock_api.messages.create.return_value = _sdk_response([_sdk_text_block("ok")])
+    dirty_history = [
+        {"role": "user", "content": "why does this fail?"},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "text", "text": "let me check", "parsed_output": {"x": 1}},
+                {"type": "tool_use", "id": "tu-1", "name": "run", "input": {},
+                 "parsed_output": {"y": 2}},
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": "tu-1", "content": "pass"},
+            ],
+        },
+    ]
+    await prov.generate(_request(messages=dirty_history, cache=False))
+
+    sent = mock_api.messages.create.call_args.kwargs["messages"]
+    assert sent[1]["content"][0] == {"type": "text", "text": "let me check"}
+    assert sent[1]["content"][1] == {
+        "type": "tool_use", "id": "tu-1", "name": "run", "input": {},
+    }
+    # tool_result is not in the whitelist → passed through unchanged.
+    assert sent[2]["content"][0] == {
+        "type": "tool_result", "tool_use_id": "tu-1", "content": "pass",
+    }
+
+
 async def test_generate_defaults_missing_cache_usage_to_zero(provider):
     prov, mock_api = provider
     resp_mock = _sdk_response([_sdk_text_block("hi")])

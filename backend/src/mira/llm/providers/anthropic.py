@@ -19,6 +19,52 @@ from ..registry import register_provider
 
 _EPHEMERAL = {"type": "ephemeral"}
 
+# Content-block keys the Anthropic *input* schema accepts, per block type. SDK
+# response models use ``extra="allow"``, so a returned block can carry
+# output-only fields (e.g. structured-output ``parsed_output``) that the API
+# rejects — "Extra inputs are not permitted" — when the same block is replayed as
+# input on the next tool-loop iteration or on a later turn. We persist and replay
+# exactly what ``_to_response`` produces, so strip response blocks down to
+# input-valid keys here, at the source. Block types MIRA does not generate are
+# passed through untouched (their required fields, e.g. a thinking signature,
+# must survive).
+_INPUT_BLOCK_KEYS: dict[str, frozenset[str]] = {
+    "text": frozenset({"type", "text", "citations", "cache_control"}),
+    "tool_use": frozenset({"type", "id", "name", "input", "cache_control"}),
+}
+
+
+def _sanitize_block(block: dict) -> dict:
+    """Drop output-only fields from a response content block (see ``_INPUT_BLOCK_KEYS``)."""
+    allowed = _INPUT_BLOCK_KEYS.get(block.get("type"))
+    if allowed is None:
+        return block
+    return {k: v for k, v in block.items() if k in allowed}
+
+
+def _sanitize_outbound_messages(messages: list[dict]) -> list[dict]:
+    """Strip output-only fields from replayed message content blocks.
+
+    ``_to_response`` now cleans blocks at the source, but conversations whose tool
+    cycles were persisted *before* that fix still carry e.g. ``parsed_output`` in
+    the stored history. Cleaning outbound too lets those sessions recover instead
+    of 400ing forever. Block types outside ``_INPUT_BLOCK_KEYS`` (``tool_result``,
+    images, thinking, …) pass through ``_sanitize_block`` untouched, so this only
+    ever removes fields the input schema would reject.
+    """
+    out: list[dict] = []
+    for msg in messages:
+        content = msg.get("content")
+        if isinstance(content, list) and any(isinstance(b, dict) for b in content):
+            msg = {
+                **msg,
+                "content": [
+                    _sanitize_block(b) if isinstance(b, dict) else b for b in content
+                ],
+            }
+        out.append(msg)
+    return out
+
 
 def _system_with_cache(system: str | list[dict] | None) -> str | list[dict] | None:
     """Return ``system`` as a block list with a cache breakpoint on its last block.
@@ -127,10 +173,9 @@ class AnthropicProvider(LLMProvider):
         system_param = (
             _system_with_cache(request.system) if request.cache else request.system
         )
+        outbound = _sanitize_outbound_messages(request.messages)
         messages_param = (
-            _messages_with_cache(request.messages)
-            if request.cache
-            else request.messages
+            _messages_with_cache(outbound) if request.cache else outbound
         )
         params: dict = {
             "model": request.model,
@@ -178,7 +223,8 @@ class AnthropicProvider(LLMProvider):
 
     def _to_response(self, sdk_response: object) -> LLMResponse:
         content = [
-            block.model_dump(mode="json") for block in sdk_response.content  # type: ignore[attr-defined]
+            _sanitize_block(block.model_dump(mode="json"))  # type: ignore[attr-defined]
+            for block in sdk_response.content  # type: ignore[attr-defined]
         ]
         usage = sdk_response.usage  # type: ignore[attr-defined]
         return LLMResponse(

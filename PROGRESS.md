@@ -1,5 +1,27 @@
 # Progress
 
+## ✅ Strip output-only fields from Anthropic content blocks (2026-07-18)
+
+Bug: after the AI called the unlock_editor tool, `complete_with_tools` iteration 2 hit
+`400 messages.3.content.0.text.parsed_output: Extra inputs are not permitted`. Cause: the
+Anthropic API attaches an output-only `parsed_output` field to returned **text** blocks, and the
+SDK response models use `extra="allow"`, so `_to_response`'s `block.model_dump(mode="json")`
+serialized it verbatim. That block is appended to `msgs` and replayed as **input** on the next
+tool-loop iteration (and persisted via `on_tool_cycle` for future turns) — Anthropic's input schema
+rejects the unknown key. Not the tool "ok" signal or an auto user-turn; the tool call is just what
+forces the second round-trip that replays the freshly-produced assistant block. Independent of
+`output_config` (the field rode along regardless).
+
+- `providers/anthropic.py`: `_to_response` now runs each block through `_sanitize_block`, a per-type
+  input-key whitelist (`text`→type/text/citations/cache_control; `tool_use`→type/id/name/input/
+  cache_control; other types pass through so thinking-signatures etc. survive). Covers streaming too
+  (both paths return via `_to_response`).
+- Also `_sanitize_outbound_messages` in `_build_params`: cleans replayed history blocks so
+  conversations whose tool cycles were persisted **before** this fix recover instead of 400ing
+  forever. `tool_result` and other non-whitelisted blocks pass through untouched.
+- **Tests** — 2 new (response-content strip; replayed-history strip with tool_result passthrough).
+  Full run 2018 passed; the 3 CLI + 1 LTI failures remain pre-existing (`FakeLLM.current_model`).
+
 ## ✅ Classify LLM 401/403 as non-retryable config error (2026-07-18)
 
 Follow-up after diagnosing a mid-conversation `401 invalid_request_error "insufficient
