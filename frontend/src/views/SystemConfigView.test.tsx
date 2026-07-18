@@ -32,6 +32,22 @@ const USERS_RESPONSE = [
   { id: 2, username: 'alice', role: 'user', created_at: '2024-01-02T00:00:00Z' },
 ];
 
+const PROVIDERS_RESPONSE = {
+  providers: [
+    { name: 'anthropic', display_name: 'Anthropic (Claude)', configured: true, active: true },
+    { name: 'openai', display_name: 'OpenAI', configured: false, active: false },
+  ],
+};
+
+function routedFetch(overrides: Record<string, unknown> = {}) {
+  return (url: string) => {
+    if (url === '/manager/config') return makeResponse(CONFIG_RESPONSE);
+    if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+    if (url === '/manager/llm/providers') return makeResponse(PROVIDERS_RESPONSE);
+    return makeResponse(overrides[url] ?? {});
+  };
+}
+
 async function renderView() {
   vi.resetModules();
   const { SystemConfigView } = await import('./SystemConfigView');
@@ -232,6 +248,46 @@ describe('SystemConfigView — user management table', () => {
     expect(patchCall).toBeDefined();
     const body = JSON.parse(patchCall![1].body as string);
     expect(body.role).toBe('manager');
+  });
+});
+
+describe('SystemConfigView — LLM provider section', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('renders the provider selector from GET /manager/llm/providers', async () => {
+    mockFetch.mockImplementation(routedFetch());
+    await renderView();
+    const select = await screen.findByRole('combobox', { name: /active llm provider/i });
+    expect(select).toHaveValue('anthropic');
+    expect(screen.getByRole('option', { name: /Anthropic \(Claude\)/ })).toBeInTheDocument();
+  });
+
+  it('disables providers with no API key configured', async () => {
+    mockFetch.mockImplementation(routedFetch());
+    await renderView();
+    await screen.findByRole('combobox', { name: /active llm provider/i });
+    const openaiOption = screen.getByRole('option', { name: /OpenAI/ }) as HTMLOptionElement;
+    expect(openaiOption.disabled).toBe(true);
+    expect(openaiOption.textContent).toMatch(/no API key configured/i);
+  });
+
+  it('saves the selection via PATCH /manager/config with llm_provider', async () => {
+    mockFetch.mockImplementation(routedFetch());
+    await renderView();
+    await screen.findByRole('combobox', { name: /active llm provider/i });
+
+    const saveBtn = screen.getByRole('button', { name: /save provider/i });
+    await userEvent.click(saveBtn);
+
+    const patchCall = mockFetch.mock.calls.find(
+      ([url, opts]: any[]) => url === '/manager/config' && opts?.method === 'PATCH'
+    );
+    expect(patchCall).toBeDefined();
+    const body = JSON.parse(patchCall![1].body as string);
+    expect(body.updates.llm_provider).toBe('anthropic');
   });
 });
 

@@ -102,6 +102,29 @@ class LLMProvider(ABC):
 
     name: ClassVar[str]
     display_name: ClassVar[str]
+    # Last-resort model when neither the call site nor system config supplies one.
+    default_model: ClassVar[str]
+
+    @classmethod
+    @abstractmethod
+    def is_configured(cls) -> bool:
+        """Whether this provider's required env is present (e.g. an API key).
+
+        Checked without instantiating the provider; the manager UI surfaces it
+        and ``LLMService`` guards on it before selecting a provider. Reads env
+        only — the registry never handles secrets.
+        """
+        ...
+
+    @classmethod
+    @abstractmethod
+    def create(cls) -> "LLMProvider":
+        """Construct an instance from the environment.
+
+        Only called when ``is_configured()`` is true, so implementations may
+        assume their env vars are present.
+        """
+        ...
 
     @abstractmethod
     async def generate(

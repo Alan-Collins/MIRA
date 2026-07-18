@@ -16,12 +16,14 @@ import pytest
 
 from mira.llm.base import (
     DailyCapExceededError,
+    LLMProvider,
     LLMProviderError,
     LLMRequest,
     LLMResponse,
     LLMUsage,
     MaxTokensExceededError,
 )
+from mira.llm.registry import ProviderRegistry
 from mira.llm.service import LLMService
 
 
@@ -486,3 +488,168 @@ async def test_complete_with_tools_logs_provider_error_with_iteration(caplog):
     assert "status=529" in message
     assert "iteration=1" in message
     assert "tools=1" in message
+
+
+# ---------------------------------------------------------------------------
+# Provider resolution (registry-backed)
+# ---------------------------------------------------------------------------
+
+
+def _provider_class(pname, instance, *, configured=True, default_model="m-default"):
+    """A registrable provider class whose ``create()`` yields a given fake."""
+
+    class _P(LLMProvider):
+        name = pname
+        display_name = pname.title()
+
+        @classmethod
+        def is_configured(cls) -> bool:
+            return configured
+
+        @classmethod
+        def create(cls) -> "LLMProvider":
+            return instance
+
+        async def generate(self, request, *, on_delta=None):  # pragma: no cover
+            raise NotImplementedError("registry hands out the fake instance")
+
+    _P.default_model = default_model
+    return _P
+
+
+class MutatingConfigRepo:
+    """Serves a queue of values for ``llm_provider`` (one per read), fixed rest."""
+
+    def __init__(self, provider_values, other=None) -> None:
+        self._provider_values = list(provider_values)
+        self._other = other or {}
+
+    async def get(self, key: str) -> str | None:
+        if key == "llm_provider":
+            if self._provider_values:
+                return self._provider_values.pop(0)
+            return None
+        return self._other.get(key)
+
+
+async def test_resolution_config_beats_env_and_default():
+    p_config = FakeProvider([_text_response("from-config")])
+    p_env = FakeProvider([_text_response("from-env")])
+    reg = ProviderRegistry()
+    reg.register(_provider_class("cfg_provider", p_config))
+    reg.register(_provider_class("env_provider", p_env))
+    svc = LLMService(
+        registry=reg,
+        env_provider="env_provider",
+        model="m",
+        config_repo=FakeConfigRepo({"llm_provider": "cfg_provider"}),
+    )
+    result = await svc.complete(system="s", messages=[])
+    assert result == "from-config"
+    assert len(p_config.requests) == 1
+    assert len(p_env.requests) == 0
+
+
+async def test_resolution_env_beats_default_when_no_config():
+    p_env = FakeProvider([_text_response("from-env")])
+    p_anthropic = FakeProvider([_text_response("from-anthropic")])
+    reg = ProviderRegistry()
+    reg.register(_provider_class("anthropic", p_anthropic))
+    reg.register(_provider_class("env_provider", p_env))
+    svc = LLMService(
+        registry=reg,
+        env_provider="env_provider",
+        model="m",
+        config_repo=FakeConfigRepo({}),
+    )
+    assert await svc.complete(system="s", messages=[]) == "from-env"
+
+
+async def test_resolution_falls_back_to_anthropic_default():
+    p_anthropic = FakeProvider([_text_response("default-anthropic")])
+    reg = ProviderRegistry()
+    reg.register(_provider_class("anthropic", p_anthropic))
+    svc = LLMService(registry=reg, model="m", config_repo=FakeConfigRepo({}))
+    assert await svc.complete(system="s", messages=[]) == "default-anthropic"
+
+
+async def test_resolution_unconfigured_selection_falls_back_and_logs(caplog):
+    p_unconfigured = FakeProvider([_text_response("should-not-run")])
+    p_configured = FakeProvider([_text_response("fallback-ran")])
+    reg = ProviderRegistry()
+    # anthropic (configured, built-ins-first) registered before the picked one.
+    reg.register(_provider_class("anthropic", p_configured, configured=True))
+    reg.register(_provider_class("plugin_x", p_unconfigured, configured=False))
+    svc = LLMService(
+        registry=reg,
+        model="m",
+        config_repo=FakeConfigRepo({"llm_provider": "plugin_x"}),
+    )
+    with caplog.at_level(logging.ERROR, logger="mira.llm.service"):
+        result = await svc.complete(system="s", messages=[])
+    assert result == "fallback-ran"
+    assert len(p_unconfigured.requests) == 0
+    assert any("plugin_x" in r.message for r in caplog.records)
+
+
+async def test_resolution_unknown_selection_falls_back():
+    p_configured = FakeProvider([_text_response("fallback")])
+    reg = ProviderRegistry()
+    reg.register(_provider_class("anthropic", p_configured))
+    svc = LLMService(
+        registry=reg,
+        model="m",
+        config_repo=FakeConfigRepo({"llm_provider": "ghost_provider"}),
+    )
+    assert await svc.complete(system="s", messages=[]) == "fallback"
+
+
+async def test_resolution_raises_when_no_provider_configured():
+    reg = ProviderRegistry()
+    reg.register(_provider_class("anthropic", FakeProvider([]), configured=False))
+    svc = LLMService(registry=reg, model="m", config_repo=FakeConfigRepo({}))
+    with pytest.raises(LLMProviderError) as exc_info:
+        await svc.complete(system="s", messages=[])
+    assert "ANTHROPIC_API_KEY" in str(exc_info.value)
+
+
+async def test_resolution_once_per_call_across_tool_loop():
+    """A config flip mid-tool-loop must not switch providers between iterations."""
+    p1 = FakeProvider([
+        _tool_use_response("tu-1", "do_thing", {}),
+        _text_response("p1 finished"),
+    ])
+    p2 = FakeProvider([_text_response("p2 should never run")])
+    reg = ProviderRegistry()
+    reg.register(_provider_class("p1", p1))
+    reg.register(_provider_class("p2", p2))
+    # llm_provider reads "p1" first (resolution) then "p2" (a later cap re-check
+    # read) — resolution must have latched p1 for the whole loop.
+    svc = LLMService(
+        registry=reg,
+        model="m",
+        config_repo=MutatingConfigRepo(
+            ["p1", "p2", "p2", "p2"],
+            other={"tool_use_loop_cap": "20"},
+        ),
+    )
+
+    async def executor(name, tool_input):
+        return "result"
+
+    result = await svc.complete_with_tools(
+        system="s",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[{"name": "do_thing", "description": "x", "input_schema": {}}],
+        tool_executor=executor,
+    )
+    assert result == "p1 finished"
+    assert len(p1.requests) == 2
+    assert len(p2.requests) == 0
+
+
+async def test_directly_injected_provider_ignores_registry_path():
+    """No registry ⇒ the injected provider is always used (test/single path)."""
+    svc, provider = _service([_text_response("direct")])
+    assert await svc.complete(system="s", messages=[]) == "direct"
+    assert len(provider.requests) == 1

@@ -11,6 +11,13 @@ type UserRecord = {
   created_at: string;
 };
 
+type ProviderInfo = {
+  name: string;
+  display_name: string;
+  configured: boolean;
+  active: boolean;
+};
+
 const PERSONALITY_OPTIONS = [
   { value: 'warm', label: 'Warm — Dr. Avery (collegial, encouraging)' },
   { value: 'formal', label: 'Formal — Professor Whitfield (precise, professional)' },
@@ -45,6 +52,9 @@ const HIDDEN_KEYS = new Set([
   'student_banner_updated_at',
   // Rendered as a dedicated toggle, not the generic number field.
   OPTOUT_KEY,
+  // Managed by the dedicated LLM Provider section below; otherwise the generic
+  // settings loop would render it as a type="number" input.
+  'llm_provider',
 ]);
 
 function authHeaders(): Record<string, string> {
@@ -64,17 +74,27 @@ export function SystemConfigView() {
   const [bannerDraft, setBannerDraft] = useState('');
   const [bannerSaving, setBannerSaving] = useState(false);
   const [bannerStatus, setBannerStatus] = useState<string | null>(null);
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [providerDraft, setProviderDraft] = useState('');
+  const [providerSaving, setProviderSaving] = useState(false);
+  const [providerError, setProviderError] = useState<string | null>(null);
+  const [providerOk, setProviderOk] = useState(false);
 
   useEffect(() => {
     Promise.all([
       authedFetch('/manager/config', { headers: authHeaders() }).then((r) => r.json()),
       authedFetch('/manager/users', { headers: authHeaders() }).then((r) => r.json()),
+      authedFetch('/manager/llm/providers', { headers: authHeaders() }).then((r) => r.json()),
     ])
-      .then(([cfgResp, usersResp]) => {
+      .then(([cfgResp, usersResp, providersResp]) => {
         setConfig(cfgResp.config ?? {});
         setDraft(cfgResp.config ?? {});
         setBannerDraft(cfgResp.config?.student_banner_text ?? '');
         setUsers(usersResp);
+        const list: ProviderInfo[] = providersResp?.providers ?? [];
+        setProviders(list);
+        const active = list.find((p) => p.active) ?? list[0];
+        setProviderDraft(active?.name ?? '');
         setLoading(false);
       })
       .catch((e: Error) => {
@@ -106,6 +126,32 @@ export function SystemConfigView() {
     setDraft(data.config ?? {});
     setSaveOk(true);
     setSaving(false);
+  }
+
+  async function handleProviderSave() {
+    setProviderSaving(true);
+    setProviderError(null);
+    setProviderOk(false);
+    const resp = await authedFetch('/manager/config', {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({ updates: { llm_provider: providerDraft } }),
+    });
+    if (!resp.ok) {
+      let detail = `Save failed (${resp.status})`;
+      try {
+        const data = await resp.json();
+        if (data?.detail) detail = data.detail;
+      } catch {
+        /* keep the status-only message */
+      }
+      setProviderError(detail);
+      setProviderSaving(false);
+      return;
+    }
+    setProviders((prev) => prev.map((p) => ({ ...p, active: p.name === providerDraft })));
+    setProviderOk(true);
+    setProviderSaving(false);
   }
 
   async function handleBannerSave() {
@@ -153,6 +199,39 @@ export function SystemConfigView() {
 
       <main>
         {error && <p className="alert alert--error">{error}</p>}
+
+        <section className="config-section">
+          <h2>
+            LLM Provider
+            <HelpIcon text="Sets the deployment-wide AI provider for every persona and pipeline. API keys are configured through server environment variables, not here — a provider without its key shows as disabled. Per-persona model settings must name models the chosen provider understands." />
+          </h2>
+          <div className="config-field">
+            <label htmlFor="cfg-llm-provider">Active LLM provider</label>
+            <select
+              id="cfg-llm-provider"
+              value={providerDraft}
+              onChange={(e) => setProviderDraft(e.target.value)}
+            >
+              {providers.map((p) => (
+                <option key={p.name} value={p.name} disabled={!p.configured}>
+                  {p.display_name}
+                  {p.configured ? '' : ' (no API key configured)'}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="config-actions">
+            {providerError && <p className="alert alert--error">{providerError}</p>}
+            {providerOk && <p className="alert alert--success">Saved.</p>}
+            <button
+              className="btn-primary"
+              onClick={handleProviderSave}
+              disabled={providerSaving || !providerDraft}
+            >
+              {providerSaving ? 'Saving…' : 'Save provider'}
+            </button>
+          </div>
+        </section>
 
         <section className="config-section">
           <h2>Settings</h2>

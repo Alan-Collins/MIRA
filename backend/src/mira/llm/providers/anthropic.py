@@ -8,12 +8,14 @@ and converts the SDK response into plain dicts.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Awaitable, Callable
 from typing import ClassVar
 
 from anthropic import APIError, AsyncAnthropic
 
 from ..base import LLMProvider, LLMProviderError, LLMRequest, LLMResponse, LLMUsage
+from ..registry import register_provider
 
 _EPHEMERAL = {"type": "ephemeral"}
 
@@ -71,14 +73,24 @@ def _error_body_field(exc: APIError, key: str) -> object | None:
     return error.get(key)
 
 
+@register_provider
 class AnthropicProvider(LLMProvider):
     """Thin translation layer over ``AsyncAnthropic.messages``."""
 
     name: ClassVar[str] = "anthropic"
     display_name: ClassVar[str] = "Anthropic (Claude)"
+    default_model: ClassVar[str] = "claude-sonnet-4-6"
 
     def __init__(self, *, api_key: str) -> None:
         self._client = AsyncAnthropic(api_key=api_key)
+
+    @classmethod
+    def is_configured(cls) -> bool:
+        return bool(os.environ.get("ANTHROPIC_API_KEY"))
+
+    @classmethod
+    def create(cls) -> "LLMProvider":
+        return cls(api_key=os.environ["ANTHROPIC_API_KEY"])
 
     async def generate(
         self,

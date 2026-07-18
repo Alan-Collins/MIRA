@@ -35,7 +35,7 @@ from .export.routes import router as export_router
 from .execution.docker_runner import DockerCodeRunner
 from .exercise.routes import router as exercise_router
 from .learning.state_service import LearningStateService
-from .llm.providers import AnthropicProvider
+from .llm.registry import get_default_registry
 from .llm.service import LLMService
 from .logging_setup import configure_logging
 from .manager.analytics_routes import router as manager_analytics_router
@@ -44,6 +44,7 @@ from .manager.calibration_routes import router as manager_calibration_router
 from .learning.calibration_service import CalibrationService
 from .storage.calibration_repository import CalibrationLabelRepository
 from .manager.banner_routes import router as banner_router
+from .manager.config_routes import llm_router as manager_llm_router
 from .manager.config_routes import router as manager_config_router
 from .manager.issue_routes import router as manager_issue_router
 from .manager.stats_routes import router as manager_stats_router
@@ -178,12 +179,30 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         course_repo=course_repo,
     )
 
+    # Provider registry: built-ins register on import; drop-in plugins are
+    # discovered from MIRA_LLM_PROVIDER_DIR (a missing dir is a no-op). A plugin
+    # that raises on import is logged and skipped — it can't block startup.
+    provider_registry = get_default_registry()
+    provider_registry.load_external_providers(settings.llm_provider_dir)
+    if provider_registry.first_configured() is None:
+        available = ", ".join(
+            f"{info.display_name} ({info.name})"
+            for info in provider_registry.available()
+        )
+        raise RuntimeError(
+            "No LLM provider is configured. Set the API-key environment variable "
+            "for one of the registered providers and restart. "
+            "AnthropicProvider looks for ANTHROPIC_API_KEY. "
+            f"Registered providers: {available or '(none)'}."
+        )
     llm = LLMService(
-        provider=AnthropicProvider(api_key=settings.anthropic_api_key),
+        registry=provider_registry,
+        env_provider=settings.llm_provider,
         model=settings.model,
         config_repo=config_repo,
         usage_repo=usage_repo,
     )
+    app.state.provider_registry = provider_registry
     objective_extraction_service = ObjectiveExtractionService(
         llm=llm,
         course_repo=course_repo,
@@ -441,6 +460,7 @@ def create_app() -> FastAPI:
     app.include_router(export_router)
     app.include_router(ws_router)
     app.include_router(manager_config_router)
+    app.include_router(manager_llm_router)
     app.include_router(banner_router)
     app.include_router(manager_stats_router)
     app.include_router(manager_user_router)

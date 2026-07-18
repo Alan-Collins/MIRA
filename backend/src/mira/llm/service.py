@@ -27,6 +27,11 @@ from .request_logger import trace_llm_call
 if TYPE_CHECKING:
     from ..storage.config_repository import ConfigRepository
     from ..storage.usage_repository import UsageRepository
+    from .registry import ProviderRegistry
+
+# System-config key holding the deployment-wide active provider name.
+PROVIDER_CONFIG_KEY = "llm_provider"
+DEFAULT_PROVIDER_NAME = "anthropic"
 
 logger = logging.getLogger(__name__)
 
@@ -64,17 +69,66 @@ class LLMService:
     def __init__(
         self,
         *,
-        provider: LLMProvider,
+        provider: LLMProvider | None = None,
+        registry: "ProviderRegistry | None" = None,
+        env_provider: str | None = None,
         model: str,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         config_repo: "ConfigRepository | None" = None,
         usage_repo: "UsageRepository | None" = None,
     ) -> None:
+        if provider is None and registry is None:
+            raise ValueError("LLMService requires either a provider or a registry")
         self._provider = provider
+        self._registry = registry
+        self._env_provider = env_provider
         self._model = model
         self._max_tokens = max_tokens
         self._config_repo = config_repo
         self._usage_repo = usage_repo
+
+    # ---- Provider resolution -----------------------------------------------
+
+    async def _resolve_provider(self) -> LLMProvider:
+        """Pick the active provider for this call.
+
+        With no registry, the directly-injected provider is always used (the
+        test/single-provider path). With a registry, the name is resolved
+        **once per public call** — config repo ``llm_provider`` → env
+        ``MIRA_LLM_PROVIDER`` → ``"anthropic"`` — and validated. If the selected
+        name is unknown or unconfigured (a plugin was removed, or env changed
+        under a stale config row), log an ERROR and fall back to the first
+        configured registered provider; if none is configured, raise.
+        """
+        if self._registry is None:
+            assert self._provider is not None  # guaranteed by __init__
+            return self._provider
+
+        name: str | None = None
+        if self._config_repo is not None:
+            name = await self._config_repo.get(PROVIDER_CONFIG_KEY)
+        if not name:
+            name = self._env_provider
+        if not name:
+            name = DEFAULT_PROVIDER_NAME
+
+        if self._registry.is_registered(name) and self._registry.is_configured(name):
+            return self._registry.get(name)
+
+        fallback = self._registry.first_configured()
+        if fallback is None:
+            raise LLMProviderError(
+                "No LLM provider is configured. Set the API-key environment "
+                "variable for a registered provider (e.g. ANTHROPIC_API_KEY) "
+                "and restart the server."
+            )
+        logger.error(
+            "selected LLM provider %r is unknown or not configured; "
+            "falling back to first configured provider %r",
+            name,
+            fallback,
+        )
+        return self._registry.get(fallback)
 
     def _log_error(
         self,
@@ -214,7 +268,8 @@ class LLMService:
         if user_id is not None and await self._is_over_cap(user_id):
             raise DailyCapExceededError()
 
-        resolved_model = model or self._model
+        provider = await self._resolve_provider()
+        resolved_model = model or self._model or provider.default_model
         resolved_max_tokens = max_tokens or self._max_tokens
         request = LLMRequest(
             model=resolved_model,
@@ -225,7 +280,7 @@ class LLMService:
             cache=cache,
         )
         try:
-            response = await self._provider.generate(request, on_delta=on_delta)
+            response = await provider.generate(request, on_delta=on_delta)
         except LLMProviderError as exc:
             self._log_error(
                 exc,
@@ -288,6 +343,9 @@ class LLMService:
         max_iterations = await self._get_config_int(
             "tool_use_loop_cap", MAX_TOOL_ITERATIONS_DEFAULT
         )
+        # Resolve the provider once for the whole tool loop: a mid-turn config
+        # flip must not split a single tool exchange across two providers.
+        provider = await self._resolve_provider()
         msgs = list(messages)
         iterations = 0
         last_text = ""
@@ -301,7 +359,7 @@ class LLMService:
                 logger.warning("tool-use loop cap reached (%d iterations)", max_iterations)
                 return (last_text or "") + "\n\n[Response truncated: tool-use loop safety limit reached]"
 
-            resolved_model = model or self._model
+            resolved_model = model or self._model or provider.default_model
             resolved_max_tokens = max_tokens or self._max_tokens
             request = LLMRequest(
                 model=resolved_model,
@@ -313,7 +371,7 @@ class LLMService:
                 cache=cache,
             )
             try:
-                response = await self._provider.generate(request, on_delta=on_delta)
+                response = await provider.generate(request, on_delta=on_delta)
             except LLMProviderError as exc:
                 self._log_error(
                     exc,

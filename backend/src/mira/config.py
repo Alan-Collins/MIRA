@@ -16,7 +16,10 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    anthropic_api_key: str = Field(alias="ANTHROPIC_API_KEY")
+    # No longer required: a deployment may run a non-Anthropic provider whose key
+    # lives in a different env var. The lifespan fails fast if *no* registered
+    # provider is configured. AnthropicProvider reads ANTHROPIC_API_KEY itself.
+    anthropic_api_key: str | None = Field(default=None, alias="ANTHROPIC_API_KEY")
     jwt_secret: str = Field(default="change-me-in-production", alias="MIRA_JWT_SECRET")
 
     @property
@@ -50,6 +53,16 @@ class Settings(BaseSettings):
         alias="MIRA_ALLOWED_ORIGINS",
     )
     model: str = Field(default="claude-sonnet-4-6", alias="MIRA_MODEL")
+    # Deployment-wide active LLM provider. The system-config store's
+    # `llm_provider` key takes precedence; this env var is the next fallback,
+    # then "anthropic". Resolved per-call by LLMService (no restart to switch).
+    llm_provider: str | None = Field(default=None, alias="MIRA_LLM_PROVIDER")
+    # Drop-in provider plugin directory, scanned once at startup. Resolved
+    # relative to the backend working directory like `prompts_dir`. A missing
+    # directory is a no-op.
+    llm_provider_dir: Path = Field(
+        default=Path("llm_providers"), alias="MIRA_LLM_PROVIDER_DIR"
+    )
     db_path: Path = Field(default=Path("mira.sqlite"), alias="MIRA_DB_PATH")
     host: str = Field(default="localhost", alias="MIRA_HOST")
     port: int = Field(default=8765, alias="MIRA_PORT")

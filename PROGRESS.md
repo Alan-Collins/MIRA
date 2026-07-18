@@ -1,5 +1,46 @@
 # Progress
 
+## ✅ Multi-provider LLM Session 2: registry, drop-in discovery, in-app selection (2026-07-18)
+
+Ran `.scratch/additional_apis/02_registry_and_selection.md` (step 2 of 4). No DB/protocol change.
+
+- **`llm/registry.py`** (new) — `ProviderRegistry` holds provider *classes* by `name`, order-
+  preserving, and instantiates lazily via `cls.create()` (one cached instance each). `register()`
+  is a decorator that rejects duplicate names; `get()` raises `KeyError` for unknowns;
+  `available()` → `[ProviderInfo(name, display_name, configured)]`; `first_configured()` picks the
+  earliest configured provider (built-ins first). `load_external_providers(dir)` scans `*.py`
+  (skips `_`-prefixed), imports each via `importlib.util` under a unique `mira_llm_plugin_<stem>`
+  module name, logs one INFO per loaded provider / one ERROR+traceback per broken file — a plugin
+  that raises on import is skipped, never fatal. Process-wide default registry + a redirectable
+  `register_provider` decorator (a scan retargets it via a stack, so plugins write plain
+  `@register_provider` while tests discover into isolated registries).
+- **ABC (`base.py`)** — added `default_model` + abstract classmethods `is_configured()` / `create()`.
+  `AnthropicProvider` checks `ANTHROPIC_API_KEY`, builds itself from env, carries
+  `@register_provider`; built-ins register on import of `llm/providers`.
+- **Selection (`service.py`)** — `LLMService` now takes a `registry` + `env_provider`; resolves the
+  provider **once per public call** (config `llm_provider` → env `MIRA_LLM_PROVIDER` → `"anthropic"`),
+  falling back to the first configured provider (ERROR-logged) on an unknown/unconfigured selection,
+  and raising `LLMProviderError` when none is configured. Resolve-once holds across a whole tool loop.
+  Directly-injected `provider=` still works (test/single path). Model default now chains to the
+  active provider's `default_model`.
+- **Settings** — `anthropic_api_key` is now `str | None`; new `MIRA_LLM_PROVIDER` /
+  `MIRA_LLM_PROVIDER_DIR` (default `llm_providers`). `server.py` lifespan builds the registry, scans
+  the plugin dir, and **fails fast** if no provider is configured (message lists what it looked for).
+- **REST** — `GET /manager/llm/providers` (manager-gated) returns `{name, display_name, configured,
+  active}` using the same resolution order; `PATCH /manager/config` now rejects (400) an
+  `llm_provider` value that isn't a registered *and configured* provider.
+- **Frontend** — `SystemConfigView` gains an "LLM Provider" section (above Settings): a `<select>`
+  fed by the new endpoint, unconfigured providers `disabled` with "(no API key configured)", saving
+  PATCHes `/manager/config`; `llm_provider` added to `HIDDEN_KEYS`; HelpIcon notes keys are env-only.
+
+Tests: new `test_llm_registry.py` (15) + `test_llm_provider_routes.py` (8) + resolution cases added
+to `test_llm_service.py`; frontend `SystemConfigView.test.tsx` provider-section cases. Backend
+**1936 passed, 29 skipped**; frontend **1318 passed**; `tsc` clean. Manual flow (verified via the
+route tests through the app lifespan): manager opens System Configuration → sees "Anthropic (Claude)"
+configured + active. With no `llm_providers/` dir the startup scan is a no-op. `.env.example` updated.
+📋 Next: session 3 (`03_openai_provider.md`) — built-in OpenAI provider (translation, streaming,
+tools, structured output, usage, pricing); it will surface in this same UI as a second option.
+
 ## ✅ Multi-provider LLM Session 1: split AnthropicClient into LLMService + LLMProvider (2026-07-18)
 
 Ran `.scratch/additional_apis/01_provider_abstraction.md` — pure refactor, no behavior/DB/frontend
