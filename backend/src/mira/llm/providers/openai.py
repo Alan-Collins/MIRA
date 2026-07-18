@@ -13,6 +13,27 @@ Responses API, for two reasons:
    ``OPENAI_BASE_URL``, this single provider also covers an institution's
    OpenAI-compatible server.
 
+Why NOT the Responses API (``/v1/responses``), despite OpenAI recommending it
+for new projects (decision revisited 2026-07-18, kept Chat Completions):
+
+- Its OpenAI-native strengths — an agentic-by-default loop, hosted tools
+  (web_search/code_interpreter/MCP), and server-side stateful context
+  (``store``/``previous_response_id``) — are things MIRA deliberately does not
+  use: MIRA owns its tool-use loop (``LLMService``), executes code in its own
+  Docker sandbox, and persists a provider-agnostic, Anthropic-shaped transcript
+  it replays in full each turn (design decision #2). Adopting Responses' state
+  model would bypass MIRA's daily caps / ``on_tool_cycle`` persistence and break
+  provider-agnosticism.
+- ``/v1/responses`` is not broadly implemented by the OpenAI-compatible in-house
+  servers this provider targets (point 2); switching would drop that coverage.
+- Watch item (not a current bug): from GPT-5.4 on, Chat Completions omits tool
+  calling only when ``reasoning: none`` is set — MIRA sets no reasoning param,
+  so the tool-using personas keep working on the model's default reasoning.
+
+Deployments that specifically want OpenAI-native features can ship a separate
+Responses-based drop-in provider under ``MIRA_LLM_PROVIDER_DIR`` (session-2
+plugin system) without touching this built-in.
+
 Translation is MIRA-internal (Anthropic-shaped) ⇄ OpenAI:
 
 - ``system`` (str or block list) → one leading ``{"role": "system"}`` message
