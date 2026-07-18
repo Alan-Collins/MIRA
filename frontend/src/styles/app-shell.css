@@ -16,11 +16,33 @@
   flex-direction: column;
 }
 
-.sidebar-brand {
+.sidebar-top {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar-toggle {
   background: none;
   border: none;
-  border-bottom: 1px solid var(--border);
-  padding: 14px 16px;
+  cursor: pointer;
+  padding: 14px 12px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.sidebar-toggle:hover {
+  color: var(--text);
+}
+
+.sidebar-brand {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  padding: 14px 16px 14px 4px;
   text-align: left;
   cursor: pointer;
   font-family: var(--font-code);
@@ -62,6 +84,17 @@
   color: var(--text-muted);
   text-decoration: none;
   transition: background 0.15s, color 0.15s;
+}
+
+.sidebar-link__icon {
+  flex: 0 0 auto;
+}
+
+.sidebar-link__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar-link:hover {
@@ -111,8 +144,44 @@
   display: none;
 }
 
+/* Desktop collapse: the burger shrinks the sidebar to an icon rail wide enough
+   for the burger itself; the burger stays to expand it. Gated above the phone
+   breakpoint so it never fights the slide-in drawer. */
+@media (min-width: 701px) {
+  .sidebar--collapsed {
+    width: 60px;
+  }
+
+  .sidebar--collapsed .sidebar-brand,
+  .sidebar--collapsed .sidebar-link__label {
+    display: none;
+  }
+
+  .sidebar--collapsed .sidebar-top {
+    justify-content: center;
+  }
+
+  .sidebar--collapsed .sidebar-link {
+    justify-content: center;
+    gap: 0;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  /* Footer actions (log out, bell, view-as-user) don't fit the rail; expand to
+     reach them. */
+  .sidebar--collapsed .sidebar-footer {
+    display: none;
+  }
+}
+
 /* Phone: sidebar becomes a slide-in drawer behind a hamburger bar. */
 @media (max-width: 700px) {
+  /* The desktop collapse toggle is meaningless inside the drawer. */
+  .sidebar-toggle {
+    display: none;
+  }
+
   .app-shell__mobile-bar {
     display: flex;
     align-items: center;

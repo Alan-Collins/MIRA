@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+// ReactNode is used for both the children prop and the SectionIcon path map.
 import { getUserRole, logout } from '../lib/auth';
 import { navigate, type AppRoute } from '../lib/navigate';
 import { ManagerBanner } from './ManagerBanner';
@@ -16,6 +17,86 @@ import {
 } from './appShellNav';
 
 const IMPERSONATING_KEY = 'mira:impersonating';
+const COLLAPSED_KEY = 'mira:sidebar-collapsed';
+
+function readCollapsed(): boolean {
+  try {
+    return localStorage.getItem(COLLAPSED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Per-section rail icon, keyed by NavSection.id. Decorative (aria-hidden): the
+ * button's aria-label carries the section name for assistive tech, so the icon
+ * never contributes to the accessible name whether the rail is open or collapsed.
+ */
+function SectionIcon({ id }: { id: string }) {
+  const paths: Record<string, ReactNode> = {
+    home: (
+      <>
+        <path d="M3 11l9-8 9 8" />
+        <path d="M5 10v10h14V10" />
+      </>
+    ),
+    practice: (
+      <>
+        <path d="M22 10L12 5 2 10l10 5 10-5z" />
+        <path d="M6 12v5c0 1 2.7 3 6 3s6-2 6-3v-5" />
+      </>
+    ),
+    'my-progress': (
+      <>
+        <path d="M3 3v18h18" />
+        <path d="M7 14l4-4 3 3 5-6" />
+      </>
+    ),
+    content: (
+      <>
+        <path d="M12 2l9 5-9 5-9-5 9-5z" />
+        <path d="M3 12l9 5 9-5" />
+        <path d="M3 17l9 5 9-5" />
+      </>
+    ),
+    'people-progress': (
+      <>
+        <circle cx="9" cy="8" r="3" />
+        <path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" />
+        <path d="M16 3.5a3 3 0 0 1 0 5.5" />
+        <path d="M21 20c0-2.7-1.6-5-4-5.7" />
+      </>
+    ),
+    system: (
+      <>
+        <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3" />
+        <path d="M1 14h6M9 8h6M17 16h6" />
+      </>
+    ),
+    account: (
+      <>
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </>
+    ),
+  };
+  return (
+    <svg
+      className="sidebar-link__icon"
+      aria-hidden="true"
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {paths[id] ?? <circle cx="12" cy="12" r="8" />}
+    </svg>
+  );
+}
 
 interface AppShellProps {
   route: AppRoute;
@@ -31,6 +112,7 @@ interface AppShellProps {
  */
 export function AppShell({ route, routeState, children }: AppShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(readCollapsed);
   const isPhone = useIsPhone();
   // A tour step that highlights a sidebar entry (`nav-*`) needs that entry
   // reachable. On phones the sidebar is a closed drawer and the hamburger that
@@ -64,24 +146,59 @@ export function AppShell({ route, routeState, children }: AppShellProps) {
     navigate('user-home');
   }
 
+  function toggleCollapsed() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(COLLAPSED_KEY, String(next));
+      } catch {
+        /* ignore quota errors */
+      }
+      return next;
+    });
+  }
+
+  const sidebarClass = [
+    'sidebar',
+    drawerVisible ? 'sidebar--open' : '',
+    collapsed ? 'sidebar--collapsed' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <div className="app-shell">
-      <aside className={drawerVisible ? 'sidebar sidebar--open' : 'sidebar'}>
-        <button className="sidebar-brand" onClick={() => navigate(homeRoute, undefined)}>
-          MIRA
-        </button>
+      <aside className={sidebarClass}>
+        <div className="sidebar-top">
+          <button
+            type="button"
+            className="sidebar-toggle"
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-expanded={!collapsed}
+            onClick={toggleCollapsed}
+          >
+            ☰
+          </button>
+          <button className="sidebar-brand" onClick={() => navigate(homeRoute, undefined)}>
+            MIRA
+          </button>
+        </div>
         <nav className="sidebar-nav" aria-label="Main navigation">
           {sections.map((section) => {
             const active = isSectionActive(section, route);
+            const label = sectionNavLabel(section);
             return (
               <button
                 key={section.id}
                 className={active ? 'sidebar-link active' : 'sidebar-link'}
                 data-tour-id={`nav-${section.id}`}
                 aria-current={active ? 'page' : undefined}
+                aria-label={label}
+                title={label}
                 onClick={() => navigate(sectionTargetRoute(section), sectionTargetState(section))}
               >
-                {sectionNavLabel(section)}
+                <SectionIcon id={section.id} />
+                <span className="sidebar-link__label">{label}</span>
               </button>
             );
           })}

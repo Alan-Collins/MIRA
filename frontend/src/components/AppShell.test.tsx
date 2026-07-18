@@ -225,6 +225,42 @@ describe('AppShell — manager navigation', () => {
   });
 });
 
+describe('AppShell — desktop collapse', () => {
+  beforeEach(() => {
+    mockGetUserRole.mockReturnValue('user');
+    localStorage.clear();
+  });
+
+  it('collapses and expands the sidebar via the toggle, persisting the choice', async () => {
+    const { container } = await renderShell();
+    const sidebar = container.querySelector('.sidebar')!;
+    expect(sidebar.classList.contains('sidebar--collapsed')).toBe(false);
+
+    await userEvent.click(screen.getByRole('button', { name: /collapse sidebar/i }));
+    expect(sidebar.classList.contains('sidebar--collapsed')).toBe(true);
+    expect(localStorage.getItem('mira:sidebar-collapsed')).toBe('true');
+
+    // The same control now expands it back.
+    await userEvent.click(screen.getByRole('button', { name: /expand sidebar/i }));
+    expect(sidebar.classList.contains('sidebar--collapsed')).toBe(false);
+    expect(localStorage.getItem('mira:sidebar-collapsed')).toBe('false');
+  });
+
+  it('starts collapsed when the persisted state says so', async () => {
+    localStorage.setItem('mira:sidebar-collapsed', 'true');
+    const { container } = await renderShell();
+    expect(container.querySelector('.sidebar')!.classList.contains('sidebar--collapsed')).toBe(true);
+  });
+
+  it('keeps an accessible label on section buttons when collapsed', async () => {
+    await renderShell();
+    await userEvent.click(screen.getByRole('button', { name: /collapse sidebar/i }));
+    // Labels are visually hidden in the rail but the accessible name survives.
+    expect(screen.getByRole('button', { name: /^practice$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^my progress$/i })).toBeInTheDocument();
+  });
+});
+
 describe('AppShell — mobile drawer', () => {
   beforeEach(() => {
     mockGetUserRole.mockReturnValue('user');

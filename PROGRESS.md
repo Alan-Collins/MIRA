@@ -1,5 +1,22 @@
 # Progress
 
+## ✅ Collapsible desktop sidebar (burger toggle, icon rail, tooltips) (2026-07-18)
+
+Feature 3 of 3. The desktop sidebar could not be collapsed; managers/users wanted more horizontal
+space.
+
+- **AppShell** — a burger toggle (`.sidebar-toggle`) in a new `.sidebar-top` row collapses the
+  sidebar to a ~60px icon rail (`sidebar--collapsed`) and expands it back (the burger stays in the
+  rail). State persists to `localStorage` (`mira:sidebar-collapsed`). Each section renders a
+  per-`NavSection.id` `SectionIcon` (house / grad-cap / trend / layers / people / sliders / cog,
+  aria-hidden) plus a label span; the button carries `aria-label`+`title` so the accessible name and
+  a hover tooltip survive when labels are hidden in the rail. Collapse is gated above the phone
+  breakpoint so it never fights the existing slide-in drawer; the toggle is hidden on phone. Footer
+  actions hide in the rail (expand to reach them).
+- **Tests** — 3 new AppShell tests (toggle collapses/expands + persists; restores persisted collapsed
+  state; section buttons keep an accessible label when collapsed). Full FE suite 1330 passed; tsc
+  clean; production build OK.
+
 ## ✅ Course-config: scope the Modules pane to a selected section (2026-07-18)
 
 Feature 2 of 3. The Modules pane in Course Configuration listed every module flat across all
