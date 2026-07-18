@@ -26,9 +26,14 @@ for new projects (decision revisited 2026-07-18, kept Chat Completions):
   provider-agnosticism.
 - ``/v1/responses`` is not broadly implemented by the OpenAI-compatible in-house
   servers this provider targets (point 2); switching would drop that coverage.
-- Watch item (not a current bug): from GPT-5.4 on, Chat Completions omits tool
-  calling only when ``reasoning: none`` is set — MIRA sets no reasoning param,
-  so the tool-using personas keep working on the model's default reasoning.
+- Reasoning + tools: the gpt-5.6 family *rejects* function tools on Chat
+  Completions unless ``reasoning_effort`` is explicitly ``"none"`` (the model's
+  default effort is non-none, and ``/v1/chat/completions`` errors 400 on the
+  combination — pointing at ``/v1/responses`` instead). ``_build_params`` sends
+  ``reasoning_effort="none"`` **only** when the request carries tools, so the
+  tool-using personas work while tool-less calls (pipeline workers, tool-less
+  turns) keep the model's default reasoning. Buying reasoning *and* tools would
+  mean the Responses API, which this provider avoids for the reasons above.
 
 Deployments that specifically want OpenAI-native features can ship a separate
 Responses-based drop-in provider under ``MIRA_LLM_PROVIDER_DIR`` (session-2
@@ -312,6 +317,11 @@ class OpenAIProvider(LLMProvider):
         tools = _translate_tools(request.tools)
         if tools is not None:
             params["tools"] = tools
+            # gpt-5.6+ rejects function tools on Chat Completions unless
+            # reasoning_effort is explicitly 'none' (the model default is
+            # non-none). Scope it to tool calls: tool-less calls keep the
+            # model's default reasoning. See the module docstring.
+            params["reasoning_effort"] = "none"
         response_format = _translate_response_format(request.output_config)
         if response_format is not None:
             params["response_format"] = response_format

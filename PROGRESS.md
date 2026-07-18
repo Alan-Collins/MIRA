@@ -1,5 +1,23 @@
 # Progress
 
+## ✅ Fix OpenAI tool calls on gpt-5.6 (reasoning_effort=none) (2026-07-18)
+
+Bug: `complete_with_tools` failed against gpt-5.6 models (luna/terra/sol) with a 400 —
+"Function tools with reasoning_effort are not supported … in /v1/chat/completions … set
+reasoning_effort to 'none'". MIRA sends no reasoning param, so this was the model's non-none
+*default* colliding with function tools on Chat Completions; only the tool-using personas
+(`broken_code`, `pair_coder`, `mentor`) were affected.
+
+- **Option A** (chosen over switching to the Responses API — that would drop the in-house /
+  OpenAI-compatible-server coverage this provider exists to cover). `_build_params` now sends
+  `reasoning_effort="none"` **only** when the request carries tools; tool-less calls (pipeline
+  workers, tool-less turns) keep the model's default reasoning.
+- Rewrote the now-inverted "watch item" docstring in `providers/openai.py` to record that gpt-5.6+
+  *requires* the param with tools.
+- **Tests** — 2 new (param present with tools; absent without). Full OpenAI suite 36 passed. The 3
+  CLI + 1 LTI failures in the wider run are pre-existing (`FakeLLM.current_model`), reproduced on a
+  clean tree — unrelated to this change.
+
 ## ✅ Sidebar footer action icons + accessible notification bell (2026-07-18)
 
 Follow-up to the collapsible sidebar: the footer actions now survive the icon rail, and the

@@ -212,6 +212,25 @@ async def test_tools_omitted_when_none(provider):
     assert "tools" not in _last_kwargs(fake)
 
 
+async def test_reasoning_effort_none_when_tools_present(provider):
+    # gpt-5.6+ rejects function tools unless reasoning_effort is explicitly
+    # 'none' on Chat Completions (the model default is non-none).
+    prov, fake = provider
+    fake.completions.result = _completion(content="hi")
+    tools = [{"name": "lookup", "description": "find it", "input_schema": {"type": "object"}}]
+    await prov.generate(_request(tools=tools))
+    assert _last_kwargs(fake)["reasoning_effort"] == "none"
+
+
+async def test_reasoning_effort_omitted_when_no_tools(provider):
+    # Tool-less calls (pipeline workers, tool-less turns) keep the model's
+    # default reasoning — no reasoning_effort is sent.
+    prov, fake = provider
+    fake.completions.result = _completion(content="hi")
+    await prov.generate(_request(tools=None))
+    assert "reasoning_effort" not in _last_kwargs(fake)
+
+
 async def test_output_config_mapped_to_response_format(provider):
     prov, fake = provider
     fake.completions.result = _completion(content="{}")
