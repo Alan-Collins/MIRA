@@ -1,5 +1,25 @@
 # Progress
 
+## ✅ Multi-provider LLM support: design settled + implementation plan written (2026-07-17)
+
+Planning-only session (no code changes). Goal: let a deployment use OpenAI, an
+OpenAI-compatible in-house server, or a custom institutional API instead of Anthropic.
+Decisions approved by Alan: env-var-only API keys; the existing Anthropic message/tool-block
+shape becomes MIRA's internal wire format (zero migration — persisted `content_json` tool
+cycles already use it); one active provider per deployment, selected in-app via config key
+`llm_provider` (no restart); plugin discovery via a drop-in `backend/llm_providers/` dir.
+
+Architecture: split `AnthropicClient` into a provider-neutral `LLMService` (daily caps,
+usage/trace, tool loop, callbacks — unchanged public `complete`/`complete_with_tools`
+signatures) over an `LLMProvider` ABC (`generate()` = one turn); built-in `anthropic` and
+`openai` providers (OpenAI via Chat Completions + `OPENAI_BASE_URL`, which also covers
+vLLM-style in-house servers).
+
+Wrote the plan + 4 self-contained session prompts to `.scratch/additional_apis/`
+(`00_overview.md` through `04_docs_and_verification.md`): 1 refactor/abstraction,
+2 registry + discovery + in-app selection UI, 3 OpenAI provider, 4 docs/plugin
+guide/end-to-end verification. 📋 Next: run session 1 (`01_provider_abstraction.md`).
+
 ## ✅ Sandbox setup-script: env propagation, debug-tool fix, mentor smoke test (2026-07-17)
 
 Investigated a manager report that the setup (before_script) "didn't do what I expected" — files
