@@ -20,7 +20,7 @@ See the root `CLAUDE.md` for the TDD workflow, commit conventions, and architect
 - `manager/` — `config_routes.py` (system config key-value store), `stats_routes.py` (usage summary + per-user detail), `user_routes.py` (role + preferred_name updates), `analytics_routes.py` + `analytics_service.py` (manager analytics surface, computed deterministically from learning-evidence/state tables — no manager-only LLM pass)
 - `summarization/summarizer.py` — Post-session pipeline worker: extracts structured learning evidence into `learning_evidence_events` and writes a Markdown debug summary into `session_summaries`
 - `storage/` — `sqlite.py` (async SQLite repo), `schema.sql` (auto-created on first connect), `exercise_repository.py`, `config_repository.py`, `profile_repository.py` (session summaries), `evidence_repository.py` (learning evidence events + objective states), `usage_repository.py` (daily per-user token tracking), `module_review_repository.py` (reviews, findings, per-module suppressions)
-- `llm/` — provider-agnostic LLM stack. `base.py` defines the internal wire contract (`LLMRequest`/`LLMResponse`/`LLMUsage` dataclasses, Anthropic-shaped), the `LLMProvider` ABC, and the MIRA-level errors (`LLMProviderError`, `DailyCapExceededError`, `MaxTokensExceededError`). `service.py` — `LLMService`, injected everywhere as `llm`: MIRA policy only (per-call model/max_tokens overrides driven by system config; daily spend cap enforcement + per-user usage tracking; tool-use loop cap; `complete_with_tools()` runs the tool-use loop — call → execute tools → repeat until text response; both methods accept `cache=True` and `user_id`). `providers/anthropic.py` — `AnthropicProvider`, the **only** module allowed to `import anthropic`: translates a request to the SDK, places the explicit ephemeral `cache_control` breakpoints on the system prefix and second-to-last message when `cache=True`, streams, and wraps `anthropic.APIError` in `LLMProviderError`. Additional providers drop into `providers/`
+- `llm/` — provider-agnostic LLM stack (`base`, `service`, `registry`, `providers/`, `pricing`). `base.py` defines the internal wire contract (`LLMRequest`/`LLMResponse`/`LLMUsage` dataclasses, Anthropic-shaped), the `LLMProvider` ABC (incl. the `MODEL_TIERS` map + `model_for_tier`/`tier_models` quality-tier resolution), and the MIRA-level errors (`LLMProviderError`, `DailyCapExceededError`, `MaxTokensExceededError`). `service.py` — `LLMService`, injected everywhere as `llm`: MIRA policy only (per-call provider resolution from system config `llm_provider`; model resolution from the deployment-wide `llm_model_tier` via the active provider, or the `MIRA_MODEL` exact-pin; daily spend cap enforcement + per-user usage tracking; tool-use loop cap; `complete_with_tools()` runs the tool-use loop — call → execute tools → repeat until text response; both methods accept `cache=True` and `user_id`). `registry.py` — `ProviderRegistry` + `@register_provider` decorator + drop-in discovery (`load_external_providers` scans `MIRA_LLM_PROVIDER_DIR`, skipping `_`-prefixed files). `providers/anthropic.py` — `AnthropicProvider`, the **only** module allowed to `import anthropic`: translates a request to the SDK, places the explicit ephemeral `cache_control` breakpoints on the system prefix and second-to-last message when `cache=True`, streams, and wraps `anthropic.APIError` in `LLMProviderError`. `providers/openai.py` — built-in `OpenAIProvider` (Chat Completions translation; `OPENAI_BASE_URL` also covers OpenAI-compatible in-house servers). `pricing.py` — per-model token pricing. Additional providers drop into `providers/` (built-ins) or the external plugin dir — see `backend/llm_providers/README.md`.
 - `execution/docker_runner.py` — Docker-based Python/Bash code runner with pre-warmed container pool; network-disabled, memory/CPU/PID limited, runs as nobody; 12 s timeout
 - `export/` — ZIP builder; `GET /export/me` (own data), `GET /export/all` (manager, all users)
 
@@ -83,23 +83,70 @@ message lists grow with each turn, making them the primary beneficiaries of cach
 **Pipeline workers** (summarizer, course-setup pipelines) **must not** use `cache=True` — the
 5-minute TTL is unlikely to yield savings at current usage levels.
 
-`cache=True` does **not** use a top-level `cache_control` (that auto-anchors the one breakpoint on
-the volatile final turn, so tool turns blow it away). Instead it places two explicit breakpoints —
-on the last `system` block (caches the static `tools + system` prefix) and on the second-to-last
-message (incremental conversation caching that skips the volatile last user turn carrying
-`<session_context>`); see `_system_with_cache` / `_messages_with_cache` in `llm/providers/anthropic.py`.
-For this to pay off across turns, tool exchanges must replay identically: `complete_with_tools`
-surfaces each cycle via `on_tool_cycle`, and the handlers persist it as hidden `content_json` rows
+`cache=True` is now a **provider hint**, not an API detail: `LLMService` passes it through on the
+`LLMRequest`, and each provider decides what to do with it. Providers without explicit prompt-cache
+control (OpenAI, most in-house APIs) ignore it and rely on automatic prefix caching. The Anthropic
+implementation lives in `providers/anthropic.py`: rather than a top-level `cache_control` (which
+auto-anchors the one breakpoint on the volatile final turn, so tool turns blow it away) it places
+two explicit breakpoints — on the last `system` block (caches the static `tools + system` prefix)
+and on the second-to-last message (incremental conversation caching that skips the volatile last
+user turn carrying `<session_context>`); see `_system_with_cache` / `_messages_with_cache` there.
+
+The persisted-tool-cycle replay rationale is **provider-independent**: replaying identical prefixes
+is what makes caching pay off on Anthropic *and* OpenAI (and any prefix-caching API) alike. So the
+rule stands regardless of provider — conversation personas pass `cache=True`, pipeline workers
+don't. To keep those prefixes byte-identical across turns, `complete_with_tools` surfaces each tool
+exchange via `on_tool_cycle`, and the handlers persist it as hidden `content_json` rows
 (`persist_tool_cycle`) that `_history_entry` replays. If the signatures change, keep both the
-explicit breakpoints and the structured tool-turn persistence.
+provider cache handling and the structured tool-turn persistence.
 
 ### Structured output
 
 Whenever an LLM call must return a specific format (JSON, schema-constrained), pass the schema
 via the `output_config` parameter — do **not** rely on prompt instructions alone. `output_config`
-enforces the format at the Anthropic API level. See `backend/src/mira/personas/pair_coder.py`
+stays in MIRA's internal, **Anthropic-shaped** format (`{"format": {"type": "json_schema",
+"schema": {...}}}`); the active provider translates it (the Anthropic provider passes it through;
+`providers/openai.py` maps it to `response_format`). See `backend/src/mira/personas/pair_coder.py`
 `RESPONSE_OUTPUT_CONFIG` for a reference example.
 Docs: https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+
+**Strict-mode caveat (session 3):** OpenAI's *strict* json_schema mode requires
+`additionalProperties: false`, every property required at every level, and forbids keywords like
+`minLength` (which MIRA's summarizer schema uses). The built-in OpenAI provider therefore ships
+**non-strict** on purpose — do not edit persona schemas to chase strict mode.
+
+### Model selection (quality tiers)
+
+MIRA does **not** select models per persona or per call. A manager picks **one deployment-wide
+quality tier** — `fast` / `balanced` / `best` — in SystemConfigView → "Model quality" (config key
+`llm_model_tier`, default `balanced`). `LLMService` resolves that tier against the **active
+provider's** `MODEL_TIERS` map (`_resolve_tier` → `provider.model_for_tier`) to a concrete model
+id, and every LLM call — live personas *and* background pipelines — uses it. The former per-persona
+/ per-pipeline `*_model` config keys (`student_model`, `pair_coder_model`, …) are **gone**; any
+stale rows left in an existing DB are inert (no code reads them). `MIRA_MODEL` is now only an
+optional deployment-wide **exact-model pin** that bypasses tiers entirely (debugging / forcing a
+build). Provider `MODEL_TIERS` maps live in `providers/{anthropic,openai}.py`; the resolution logic
+is in `llm/base.py` (`model_for_tier` / `tier_models`) and `llm/service.py` (`_resolve_model`).
+
+## Adding an LLM provider
+
+Built-in providers live in `llm/providers/` and register via `@register_provider` on import of
+`mira.llm.providers`. A deployment adds its own without touching core code by dropping a `*.py`
+file into `MIRA_LLM_PROVIDER_DIR` (default `backend/llm_providers/`), scanned once at startup.
+Touch points to implement a provider:
+1. Subclass `LLMProvider` (`llm/base.py`): set `name` / `display_name` / `default_model` /
+   `MODEL_TIERS`, and implement `is_configured()` / `create()` (env-only key handling) plus
+   `generate(request, on_delta=...)` — one turn, translating MIRA's internal (Anthropic-shaped)
+   `LLMRequest` ⇄ the vendor API and back to an `LLMResponse`. Never loop over tools (the loop is
+   `LLMService`'s); raise `LLMProviderError` for transport failures.
+2. Decorate the class with `@register_provider`.
+3. For a built-in, add the module under `llm/providers/` and ensure it's imported by
+   `llm/providers/__init__.py`; for a deployment plugin, drop it in `MIRA_LLM_PROVIDER_DIR`.
+
+The full contract — message/tool/response JSON shapes, streaming rules, usage accounting, the
+strict-output caveat, and git hygiene — is documented for plugin authors in
+`backend/llm_providers/README.md`, with a runnable skeleton in
+`backend/llm_providers/_example_provider.py`. `providers/openai.py` is the reference translation.
 
 ## Key Conventions
 

@@ -13,3 +13,7 @@ dist/
 # Per-exercise data-file bytes (metadata lives in SQLite; bytes are local state)
 exercise_data_files/
 backend/exercise_data_files/
+# LLM provider drop-in plugins are per-deployment local state — only the shipped
+# example (+ its README) is tracked; real plugins must not pollute git status.
+backend/llm_providers/*.py
+!backend/llm_providers/_example_provider.py

@@ -12,8 +12,11 @@ workflow. This file covers backend-specific orientation and change patterns.
 - `backend/src/mira/personas/registry.py` maps `conv_id` prefixes to persona kinds.
 - `backend/src/mira/personas/prompt_loader.py` loads prompt templates from `backend/prompts/`.
 - `backend/src/mira/ws/protocol.py` is the backend source of truth for WebSocket message shapes.
-- `backend/src/mira/llm/anthropic_client.py` contains the Anthropic wrapper, cache handling,
-  structured-output support, and usage enforcement.
+- `backend/src/mira/llm/` is the provider-agnostic LLM stack: `service.py` (`LLMService` — MIRA
+  policy: provider/model-tier resolution, daily caps, usage, tool-use loop), `base.py` (internal
+  Anthropic-shaped wire contract + `LLMProvider` ABC + errors), `registry.py` (provider registry +
+  drop-in plugin discovery), and `providers/` (built-in `anthropic.py` / `openai.py`; the only
+  modules allowed to import a vendor SDK). Add a provider via `backend/llm_providers/README.md`.
 
 ## Key Conventions
 

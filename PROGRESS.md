@@ -1,5 +1,49 @@
 # Progress
 
+## ✅ Multi-provider LLM: plugin author kit, docs, end-to-end verification (session 4/4) (2026-07-18)
+
+Final session of the multi-provider LLM plan (`.scratch/additional_apis/`). Sessions 1–3 built
+`LLMService`/`LLMProvider`/registry/discovery + built-in `anthropic`/`openai` + model tiers; this
+session is the plugin author kit, doc reconciliation, and verification. Mostly docs — only new code
+is the example skeleton.
+
+- **Plugin author kit (`backend/llm_providers/`)** — `README.md`: the drop-in provider guide for an
+  in-house-API developer (60-second version, model-tier contract incl. `MODEL_TIERS`/`default_model`
+  + `MIRA_MODEL` escape hatch, the full Anthropic-shaped format contract with JSON examples for
+  message/tool/response/usage/`output_config` shapes, the easy-to-get-wrong semantics — optional
+  streaming, stop-forwarding-at-first-tool-call, ignorable `cache` hint, `LLMProviderError`-only
+  failures, one-turn-`generate`, env-only keys + `_`-skip rule, strict-output caveat, git hygiene,
+  and the "OpenAI-compatible in-house server needs no plugin — just `OPENAI_BASE_URL`" note).
+  `_example_provider.py`: a runnable httpx-based skeleton with TODO markers at every
+  institution-specific point, underscore-named so the scanner ignores it (ruff-clean, imports +
+  registers when copied without the underscore).
+- **Gitignore** — added `backend/llm_providers/*.py` + `!backend/llm_providers/_example_provider.py`
+  so real per-deployment plugins stay out of git status noise while the example + README stay
+  tracked (verified: `acme.py` ignored, example negated, `README.md` tracked).
+- **Docs reconciled** — `backend/CLAUDE.md`: rewrote the `llm/` structure bullet (base/service/
+  registry/providers/pricing + tiers + discovery), the prompt-caching section (`cache=True` is now a
+  provider hint whose Anthropic impl lives in `providers/anthropic.py`; replay rationale stated
+  provider-independently), structured-output (internal Anthropic-shaped `output_config`; providers
+  translate; strict-mode caveat), a new "Model selection (quality tiers)" subsection (one
+  `llm_model_tier`; old `*_model` keys gone/inert; `MIRA_MODEL` = exact pin), and a new "Adding an
+  LLM provider" section pointing at the plugin README. Root `CLAUDE.md`: architecture line + diagram
+  now say "LLM provider layer (Anthropic/OpenAI/plugin)" instead of "Claude API (async anthropic
+  SDK)", plus a "Using a different LLM provider" note in Running the Application. `.env.example`
+  already carried the new env vars (sessions 2–3). Also synced the parallel `AGENTS.md` / `backend/
+  AGENTS.md` and removed the stale `test_anthropic_client.py` mention in `tests/conftest.py`; the
+  completion-criteria stale grep (`anthropic_client`/`AnthropicClient`) now finds nothing.
+- **Verification** — (1) `uv run pytest` 1984 passed / 29 skipped; frontend `npm test` 1321 passed.
+  (2) Startup matrix logic verified for all four key combos (only-anthropic / only-openai / both →
+  correct `first_configured`; neither → server fail-fast `RuntimeError`). (3) Discovery: copied the
+  example to `zz_test_provider.py`, fresh-registry scan picked it up, underscore original skipped,
+  deleted. (5) Provider switch resolved from config `llm_provider` (anthropic/openai/None-default),
+  incl. fallback when the named provider is unconfigured. (6) Tier mapping per provider
+  (anthropic fast/balanced/best → haiku/sonnet/opus; openai → luna/terra/sol; bogus → balanced;
+  `MIRA_MODEL` pin bypasses). **Skipped (recorded honestly):** item 4 live student/mentor/pipeline
+  turns and the *live* no-restart confirmations of 5–6 — no exported API keys and to avoid unprompted
+  billed calls; the routing/recording code paths those turns exercise are covered by the suite +
+  deterministic resolution checks above. No bugs surfaced.
+
 ## ✅ Model quality tiers: single deployment-wide fast/balanced/best selector (2026-07-18)
 
 Replaced the ~10 hardcoded per-persona/per-pipeline `*_model` config keys (all `claude-sonnet-4-6`,

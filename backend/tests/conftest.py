@@ -250,9 +250,9 @@ def _reset_app_db_state(request):
     """Reset DB + in-memory state before each test that uses the shared TestClient.
 
     Runs pre-test (not post-test) so we don't reach into already-torn-down
-    function-scoped client fixtures defined elsewhere (e.g.,
-    test_anthropic_client.py uses a same-named ``client`` fixture for a mocked
-    Anthropic service — we detect by attribute and skip those).
+    function-scoped ``client`` fixtures defined elsewhere that are not the shared
+    TestClient (a module may bind ``client`` to something else entirely) — we
+    detect the real one by attribute (``_mira_db_path``) and skip the rest.
     """
     if "client" in request.fixturenames:
         c = request.getfixturevalue("client")

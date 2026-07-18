@@ -43,14 +43,22 @@ npm run dev                   # Vite dev server on http://localhost:5173
 
 Dependencies: `uv` for Python (`backend/`), `npm` for Node (`frontend/`). Tests: `cd backend && uv run pytest` / `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test`.
 
+### Using a different LLM provider
+
+MIRA ships with **Anthropic** (default, `ANTHROPIC_API_KEY`) and **OpenAI** (`OPENAI_API_KEY`;
+`OPENAI_BASE_URL` also points it at an OpenAI-compatible in-house server) built in. Set the key(s)
+in `.env`, then choose the active provider and quality tier in-app under System Configuration → "LLM
+Provider & Model" (no restart). Any other API is a drop-in Python plugin — see
+`backend/llm_providers/README.md` and the `_example_provider.py` skeleton.
+
 ## Architecture
 
-MIRA (Mentored Interactive Roleplay Assistant) is an educational web app where students practice CS concepts by interacting with AI personas in role-playing scenarios. A FastAPI/uvicorn backend mediates between the React frontend and the Claude API over WebSocket.
+MIRA (Mentored Interactive Roleplay Assistant) is an educational web app where students practice CS concepts by interacting with AI personas in role-playing scenarios. A FastAPI/uvicorn backend mediates between the React frontend and the active LLM provider (Anthropic or OpenAI built in; others via drop-in plugin) over WebSocket.
 
 ### Communication Flow
 
 ```
-Browser (React/Vite) <-> WebSocket (`/ws`)   <-> FastAPI backend <-> Claude API (async anthropic SDK)
+Browser (React/Vite) <-> WebSocket (`/ws`)   <-> FastAPI backend <-> LLM provider layer (mira/llm: Anthropic/OpenAI/plugin)
                      <-> HTTP REST endpoints  <-> FastAPI backend <-> SQLite
 ```
 

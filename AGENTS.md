@@ -37,7 +37,7 @@ computer science concepts by interacting with AI personas in role-playing scenar
 ### Communication Flow
 
 ```text
-Browser (React/Vite) <-> WebSocket (`/ws`)   <-> FastAPI backend <-> Claude API
+Browser (React/Vite) <-> WebSocket (`/ws`)   <-> FastAPI backend <-> LLM provider layer (mira/llm: Anthropic/OpenAI/plugin)
                      <-> HTTP REST endpoints  <-> FastAPI backend <-> SQLite
 ```
 
