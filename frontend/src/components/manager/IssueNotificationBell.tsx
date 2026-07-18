@@ -76,16 +76,44 @@ export function IssueNotificationBell() {
     if (next) await loadUnread();
   }
 
+  const hasUnread = count > 0;
   return (
     <div className="issue-notification" ref={rootRef}>
       <button
         type="button"
-        className="btn-secondary"
-        aria-label={`Notifications ${count}`}
+        className="btn-secondary sidebar-footer__btn"
+        // State in words so assistive tech announces it without relying on the
+        // badge or colour (WCAG 1.4.1). The numeric badge below is aria-hidden to
+        // avoid a double read-out.
+        aria-label={hasUnread ? `Notifications, ${count} unread` : 'Notifications, none unread'}
         aria-expanded={open}
         onClick={() => { void toggleOpen(); }}
       >
-        Notifications {count}
+        <span
+          className={`issue-notification__bell${hasUnread ? ' issue-notification__bell--active' : ''}`}
+        >
+          <svg
+            className="sidebar-footer__icon"
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
+          {hasUnread && (
+            <span className="issue-notification__badge" aria-hidden="true">
+              {count > 9 ? '9+' : count}
+            </span>
+          )}
+        </span>
+        <span className="sidebar-footer__label">Notifications</span>
       </button>
       {open && (
         <div className="issue-notification__dropdown" role="menu">

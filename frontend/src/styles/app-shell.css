@@ -116,8 +116,29 @@
   gap: 8px;
 }
 
-.sidebar-footer .btn-secondary {
+.sidebar-footer .btn-secondary,
+.sidebar-footer .issue-notification {
   width: 100%;
+}
+
+/* Footer action buttons mirror the nav links: icon + label, left-aligned. */
+.sidebar-footer__btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.sidebar-footer__icon {
+  flex: 0 0 auto;
+}
+
+.sidebar-footer__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The bell dropdown normally opens downward; in the footer it must open up. */
@@ -168,9 +189,21 @@
     padding-right: 0;
   }
 
-  /* Footer actions (log out, bell, view-as-user) don't fit the rail; expand to
-     reach them. */
+  /* Footer actions collapse to centred icon-only buttons; labels drop out but
+     the buttons (and the bell's count badge) stay reachable in the rail. */
   .sidebar--collapsed .sidebar-footer {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .sidebar--collapsed .sidebar-footer__btn {
+    justify-content: center;
+    gap: 0;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  .sidebar--collapsed .sidebar-footer__label {
     display: none;
   }
 }

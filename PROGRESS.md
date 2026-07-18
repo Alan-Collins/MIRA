@@ -1,5 +1,24 @@
 # Progress
 
+## ✅ Sidebar footer action icons + accessible notification bell (2026-07-18)
+
+Follow-up to the collapsible sidebar: the footer actions now survive the icon rail, and the
+notification bell got an accessibility-first redesign.
+
+- **AppShell** — Replay tour / View as User / Log out are now icon+label buttons (`ActionIcon`:
+  refresh / eye / door-arrow) with `aria-label`+`title`. The collapsed rail no longer hides the
+  footer — buttons become centred icon-only (labels drop, `aria-label` preserves the name and the
+  bell's badge stays visible).
+- **IssueNotificationBell** — bell icon with a numeric count **badge** (caps "9+"), accent-tinted
+  when active. Accessibility uses **redundant cues, never colour alone** (WCAG 1.4.1): the badge is a
+  number (reads for colour-blind users / magnifiers), the accent is only reinforcement, and the
+  button's accessible name states the count in words — "Notifications, N unread" / "…none unread".
+  The badge is `aria-hidden` to avoid a double read-out. Badge text `#fff` on `--accent` (matches
+  `.btn-primary`).
+- **Tests** — 4 new (badge number + aria-hidden; 9+ cap with exact count in the name; empty-state
+  name + no badge; footer actions reachable/labelled when collapsed). Full FE suite 1333 passed; tsc
+  clean; build OK.
+
 ## ✅ Collapsible desktop sidebar (burger toggle, icon rail, tooltips) (2026-07-18)
 
 Feature 3 of 3. The desktop sidebar could not be collapsed; managers/users wanted more horizontal

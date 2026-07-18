@@ -34,7 +34,26 @@ describe('IssueNotificationBell', () => {
   it('shows the unread count from the backend', async () => {
     mockFetch.mockReturnValue(makeResponse({ unread_count: 3 }));
     await renderBell();
-    expect(await screen.findByRole('button', { name: /notifications.*3/i })).toBeInTheDocument();
+    // Accessible name states the count in words (not colour/badge alone).
+    const button = await screen.findByRole('button', { name: /notifications, 3 unread/i });
+    // The visible badge shows the number and is aria-hidden to avoid a double read.
+    const badge = button.querySelector('.issue-notification__badge');
+    expect(badge?.textContent).toBe('3');
+    expect(badge).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('caps the badge at 9+ but keeps the exact count in the accessible name', async () => {
+    mockFetch.mockReturnValue(makeResponse({ unread_count: 12 }));
+    await renderBell();
+    const button = await screen.findByRole('button', { name: /notifications, 12 unread/i });
+    expect(button.querySelector('.issue-notification__badge')?.textContent).toBe('9+');
+  });
+
+  it('announces the empty state and renders no badge when there are no unread', async () => {
+    mockFetch.mockReturnValue(makeResponse({ unread_count: 0 }));
+    await renderBell();
+    const button = await screen.findByRole('button', { name: /notifications, none unread/i });
+    expect(button.querySelector('.issue-notification__badge')).toBeNull();
   });
 
   it('shows unread issue notifications and can dismiss one as read', async () => {

@@ -74,6 +74,37 @@
   position: relative;
 }
 
+/* Bell + count badge. The badge (a number, not just colour) is the primary
+   unread signal so it reads for colour-blind users and screen magnifiers; the
+   accent tint is a secondary reinforcement, and the button's aria-label states
+   the count in words. */
+.issue-notification__bell {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.issue-notification__bell--active {
+  color: var(--accent);
+}
+
+.issue-notification__badge {
+  position: absolute;
+  top: -7px;
+  right: -9px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
 .issue-notification__dropdown {
   position: absolute;
   top: calc(100% + 6px);

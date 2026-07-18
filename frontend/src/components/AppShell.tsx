@@ -98,6 +98,50 @@ function SectionIcon({ id }: { id: string }) {
   );
 }
 
+/** Decorative icon for a footer action button (aria-hidden; the button labels it). */
+function ActionIcon({ name }: { name: 'replay' | 'impersonate' | 'logout' }) {
+  const paths: Record<string, ReactNode> = {
+    // Circular-arrow "replay".
+    replay: (
+      <>
+        <path d="M23 4v6h-6" />
+        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+      </>
+    ),
+    // Eye "view as user".
+    impersonate: (
+      <>
+        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+        <circle cx="12" cy="12" r="3" />
+      </>
+    ),
+    // Door-with-arrow "log out".
+    logout: (
+      <>
+        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+        <path d="M16 17l5-5-5-5" />
+        <path d="M21 12H9" />
+      </>
+    ),
+  };
+  return (
+    <svg
+      className="sidebar-footer__icon"
+      aria-hidden="true"
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {paths[name]}
+    </svg>
+  );
+}
+
 interface AppShellProps {
   route: AppRoute;
   routeState: unknown;
@@ -205,18 +249,36 @@ export function AppShell({ route, routeState, children }: AppShellProps) {
         </nav>
         <div className="sidebar-footer">
           {!managerMode && !isTourActive() && (
-            <button className="btn-secondary" onClick={() => startTour()}>
-              Replay tour
+            <button
+              className="btn-secondary sidebar-footer__btn"
+              aria-label="Replay tour"
+              title="Replay tour"
+              onClick={() => startTour()}
+            >
+              <ActionIcon name="replay" />
+              <span className="sidebar-footer__label">Replay tour</span>
             </button>
           )}
           {managerMode && <IssueNotificationBell />}
           {managerMode && (
-            <button className="btn-secondary" onClick={handleViewAsUser}>
-              View as User
+            <button
+              className="btn-secondary sidebar-footer__btn"
+              aria-label="View as User"
+              title="View as User"
+              onClick={handleViewAsUser}
+            >
+              <ActionIcon name="impersonate" />
+              <span className="sidebar-footer__label">View as User</span>
             </button>
           )}
-          <button className="btn-secondary" onClick={() => void handleLogout()}>
-            Log out
+          <button
+            className="btn-secondary sidebar-footer__btn"
+            aria-label="Log out"
+            title="Log out"
+            onClick={() => void handleLogout()}
+          >
+            <ActionIcon name="logout" />
+            <span className="sidebar-footer__label">Log out</span>
           </button>
         </div>
       </aside>

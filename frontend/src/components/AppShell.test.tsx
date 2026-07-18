@@ -259,6 +259,17 @@ describe('AppShell — desktop collapse', () => {
     expect(screen.getByRole('button', { name: /^practice$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^my progress$/i })).toBeInTheDocument();
   });
+
+  it('keeps footer actions reachable with accessible labels when collapsed', async () => {
+    mockGetUserRole.mockReturnValue('manager');
+    await renderShell('manager-home');
+    await userEvent.click(screen.getByRole('button', { name: /collapse sidebar/i }));
+    // Footer icon buttons stay in the rail (unlike section labels, they aren't
+    // removed); their names come from aria-label.
+    expect(await screen.findByRole('button', { name: /notifications/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /view as user/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /log out/i })).toBeInTheDocument();
+  });
 });
 
 describe('AppShell — mobile drawer', () => {
