@@ -70,6 +70,18 @@ from openai import AsyncOpenAI
 
 from ..base import LLMProvider, LLMProviderError, LLMRequest, LLMResponse, LLMUsage
 from ..registry import register_provider
+from ._openai_shared import (
+    content_to_text as _content_to_text,
+)
+from ._openai_shared import (
+    flatten_system as _flatten_system,
+)
+from ._openai_shared import (
+    parse_arguments as _parse_arguments,
+)
+from ._openai_shared import (
+    strip_cache_control as _strip_cache_control,
+)
 
 # OpenAI finish_reason → MIRA stop_reason. Unknown values pass through: the
 # service only special-cases "max_tokens" and detects tool use via response
@@ -79,45 +91,6 @@ _FINISH_REASONS = {
     "tool_calls": "tool_use",
     "length": "max_tokens",
 }
-
-
-def _strip_cache_control(block: dict) -> dict:
-    """Return a copy of ``block`` without a ``cache_control`` key (footgun 1)."""
-    if "cache_control" not in block:
-        return block
-    return {k: v for k, v in block.items() if k != "cache_control"}
-
-
-def _flatten_system(system: str | list[dict] | None) -> str | None:
-    """Collapse a str/block-list system prompt into one string, or ``None``."""
-    if system is None:
-        return None
-    if isinstance(system, str):
-        return system
-    parts: list[str] = []
-    for block in system:
-        if isinstance(block, dict):
-            parts.append(block.get("text", ""))
-        elif isinstance(block, str):
-            parts.append(block)
-    return "\n\n".join(parts)
-
-
-def _content_to_text(content: object) -> str:
-    """Reduce Anthropic-shaped ``tool_result`` content to a plain string."""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts: list[str] = []
-        for item in content:
-            if isinstance(item, str):
-                parts.append(item)
-            elif isinstance(item, dict) and item.get("type") == "text":
-                parts.append(item.get("text", ""))
-            elif isinstance(item, dict):
-                parts.append(json.dumps(item))
-        return "".join(parts)
-    return json.dumps(content)
 
 
 def _translate_messages(messages: list[dict]) -> list[dict]:
@@ -222,19 +195,6 @@ def _translate_response_format(output_config: dict | None) -> dict | None:
         "type": "json_schema",
         "json_schema": {"name": "response", "schema": fmt.get("schema", {})},
     }
-
-
-def _parse_arguments(raw: str | None, *, tool_name: str | None) -> dict:
-    """Parse model-written tool-call arguments, wrapping failures (footgun 4)."""
-    try:
-        return json.loads(raw or "{}")
-    except json.JSONDecodeError as exc:
-        snippet = (raw or "")[:200]
-        raise LLMProviderError(
-            f"OpenAI tool call {tool_name!r} returned unparseable JSON "
-            f"arguments: {snippet!r}",
-            error_type="invalid_tool_arguments",
-        ) from exc
 
 
 def _map_usage(usage: object) -> LLMUsage:
