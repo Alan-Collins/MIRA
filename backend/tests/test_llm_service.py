@@ -701,6 +701,61 @@ async def test_per_call_model_arg_beats_tier():
     assert reg.get("tierprov").requests[0].model == "call-override"
 
 
+# ---------------------------------------------------------------------------
+# Reasoning effort resolution (config llm_reasoning_effort -> LLMRequest)
+# ---------------------------------------------------------------------------
+
+
+async def test_reasoning_effort_defaults_to_none_when_unset():
+    svc, provider = _service([_text_response("ok")], config={})
+    await svc.complete(system="s", messages=[])
+    assert provider.requests[0].reasoning_effort is None
+
+
+async def test_reasoning_effort_default_value_resolves_to_none():
+    # The sentinel "default" means "use the model's own default" — the service
+    # passes None so providers omit the reasoning param entirely.
+    svc, provider = _service([_text_response("ok")], config={"llm_reasoning_effort": "default"})
+    await svc.complete(system="s", messages=[])
+    assert provider.requests[0].reasoning_effort is None
+
+
+async def test_reasoning_effort_explicit_level_passed_through():
+    svc, provider = _service([_text_response("ok")], config={"llm_reasoning_effort": "low"})
+    await svc.complete(system="s", messages=[])
+    assert provider.requests[0].reasoning_effort == "low"
+
+
+async def test_reasoning_effort_unknown_value_falls_back_to_none():
+    svc, provider = _service([_text_response("ok")], config={"llm_reasoning_effort": "ludicrous"})
+    await svc.complete(system="s", messages=[])
+    assert provider.requests[0].reasoning_effort is None
+
+
+async def test_reasoning_effort_none_without_config_repo():
+    svc, provider = _service([_text_response("ok")])  # no config repo
+    await svc.complete(system="s", messages=[])
+    assert provider.requests[0].reasoning_effort is None
+
+
+async def test_reasoning_effort_applied_in_tool_loop():
+    svc, provider = _service(
+        [_tool_use_response("tu-1", "t", {}), _text_response("done")],
+        config={"llm_reasoning_effort": "high", "tool_use_loop_cap": "20"},
+    )
+
+    async def executor(name, tool_input):
+        return "r"
+
+    await svc.complete_with_tools(
+        system="s",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[{"name": "t", "description": "x", "input_schema": {}}],
+        tool_executor=executor,
+    )
+    assert [r.reasoning_effort for r in provider.requests] == ["high", "high"]
+
+
 async def test_resolution_once_per_call_across_tool_loop():
     """A config flip mid-tool-loop must not switch providers between iterations."""
     p1 = FakeProvider([

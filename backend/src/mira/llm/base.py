@@ -32,6 +32,11 @@ class LLMRequest:
     tools: list[dict] | None = None
     output_config: dict | None = None
     cache: bool = False
+    # Deployment-wide reasoning effort for this call, or ``None`` to use the
+    # model's own default. One of ``REASONING_EFFORT_LEVELS`` minus the
+    # ``"default"`` sentinel (which ``LLMService`` resolves to ``None``).
+    # Providers whose API has no reasoning control ignore it.
+    reasoning_effort: str | None = None
 
 
 @dataclass
@@ -96,6 +101,14 @@ class MaxTokensExceededError(Exception):
 # maps these names to concrete model ids via ``LLMProvider.MODEL_TIERS``.
 MODEL_TIER_NAMES: tuple[str, ...] = ("fast", "balanced", "best")
 DEFAULT_MODEL_TIER = "balanced"
+
+# Deployment-wide reasoning-effort levels a manager picks from (system-config
+# key ``llm_reasoning_effort``). ``"default"`` is a sentinel meaning "send no
+# reasoning param, let the model use its own default effort"; the other levels
+# map onto the provider's reasoning control (e.g. OpenAI Responses
+# ``reasoning.effort``). Providers without reasoning control ignore the value.
+REASONING_EFFORT_LEVELS: tuple[str, ...] = ("default", "minimal", "low", "medium", "high")
+DEFAULT_REASONING_EFFORT = "default"
 
 
 class LLMProvider(ABC):

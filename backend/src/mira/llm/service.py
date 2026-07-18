@@ -16,7 +16,9 @@ from typing import TYPE_CHECKING
 
 from .base import (
     DEFAULT_MODEL_TIER,
+    DEFAULT_REASONING_EFFORT,
     MODEL_TIER_NAMES,
+    REASONING_EFFORT_LEVELS,
     DailyCapExceededError,
     LLMProvider,
     LLMProviderError,
@@ -39,6 +41,11 @@ DEFAULT_PROVIDER_NAME = "anthropic"
 # (fast/balanced/best) governs every LLM call; the active provider maps it to a
 # concrete model id (see LLMProvider.model_for_tier).
 MODEL_TIER_CONFIG_KEY = "llm_model_tier"
+
+# System-config key holding the deployment-wide reasoning effort. One value
+# governs every LLM call; providers with reasoning control apply it (see
+# LLMRequest.reasoning_effort). The "default" sentinel resolves to None.
+REASONING_EFFORT_CONFIG_KEY = "llm_reasoning_effort"
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +156,20 @@ class LLMService:
             return DEFAULT_MODEL_TIER
         value = await self._config_repo.get(MODEL_TIER_CONFIG_KEY)
         return value if value in MODEL_TIER_NAMES else DEFAULT_MODEL_TIER
+
+    async def _resolve_reasoning_effort(self) -> str | None:
+        """The active reasoning effort (config ``llm_reasoning_effort``).
+
+        Returns a concrete level (``minimal``/``low``/``medium``/``high``) or
+        ``None`` when unset, set to the ``default`` sentinel, or unrecognized —
+        ``None`` means "send no reasoning param, use the model's own default".
+        """
+        if self._config_repo is None:
+            return None
+        value = await self._config_repo.get(REASONING_EFFORT_CONFIG_KEY)
+        if value not in REASONING_EFFORT_LEVELS or value == DEFAULT_REASONING_EFFORT:
+            return None
+        return value
 
     async def _resolve_model(self, provider: LLMProvider) -> str:
         """Concrete model for a call: exact-model pin, else the active tier.
@@ -275,6 +296,7 @@ class LLMService:
                 "messages": request.messages,
                 "tools": request.tools,
                 "output_config": request.output_config,
+                "reasoning_effort": request.reasoning_effort,
             }
         trace_llm_call(
             label=label, user_id=user_id, model=model, params=trace_params, response=response,
@@ -310,6 +332,7 @@ class LLMService:
         provider = await self._resolve_provider()
         resolved_model = model or await self._resolve_model(provider)
         resolved_max_tokens = max_tokens or self._max_tokens
+        reasoning_effort = await self._resolve_reasoning_effort()
         request = LLMRequest(
             model=resolved_model,
             max_tokens=resolved_max_tokens,
@@ -317,6 +340,7 @@ class LLMService:
             system=system,
             output_config=output_config,
             cache=cache,
+            reasoning_effort=reasoning_effort,
         )
         try:
             response = await provider.generate(request, on_delta=on_delta)
@@ -383,8 +407,10 @@ class LLMService:
             "tool_use_loop_cap", MAX_TOOL_ITERATIONS_DEFAULT
         )
         # Resolve the provider once for the whole tool loop: a mid-turn config
-        # flip must not split a single tool exchange across two providers.
+        # flip must not split a single tool exchange across two providers. Same
+        # for reasoning effort — one value governs the whole exchange.
         provider = await self._resolve_provider()
+        reasoning_effort = await self._resolve_reasoning_effort()
         msgs = list(messages)
         iterations = 0
         last_text = ""
@@ -408,6 +434,7 @@ class LLMService:
                 tools=tools,
                 output_config=output_config,
                 cache=cache,
+                reasoning_effort=reasoning_effort,
             )
             try:
                 response = await provider.generate(request, on_delta=on_delta)
