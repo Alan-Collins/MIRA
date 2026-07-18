@@ -48,6 +48,33 @@
   gap: 8px;
 }
 
+/* Module scoping filter above the exercise list. */
+.exercise-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.exercise-filter label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  font-family: var(--font-code);
+}
+
+.exercise-filter__hint {
+  margin-top: 16px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 /* Create / edit form */
 .exercise-form {
   background: var(--surface);

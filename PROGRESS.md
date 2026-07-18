@@ -1,5 +1,24 @@
 # Progress
 
+## ✅ Exercise-config list: module-scoped filter + create-form prefill (2026-07-18)
+
+Feature 1 of 3 (manager QoL). The Exercise Configuration list previously rendered every exercise
+of a kind flat, with no course/module scoping — unbounded over a full course.
+
+- **ExerciseConfigView** — new list filter (course run + module) above the exercise list, backed by
+  a dedicated `loadFilterData` (course runs + selected run's modules) loaded once on mount, kept
+  separate from the form's own `loadCourseData` so filtering never disturbs an open form. When the
+  course has modules the list is **gated** until a module (or the "No module" bucket) is chosen
+  (`visibleExercises`); a course with no modules shows everything (legacy path, no filter UI). The
+  selection persists to `localStorage` (`mira:exercise-config-filter`) across visits and tab
+  switches, so building a course module-by-module keeps its scope. `openCreate` now **prefills** the
+  new exercise's course run + module from the active filter (the "No module" bucket seeds nothing).
+- **Tests** — 5 new module-filter tests (gate hides list until chosen; filters to the module;
+  "No module" bucket; create-form prefill; degraded no-modules path). Updated 8 existing tests for
+  the new mount `/courses` fetch + gate (module-less fixtures select "No module"; sequence mocks
+  account for the extra fetch; copy-down scopes module-option queries to the form). Full FE suite
+  1326 passed; tsc clean.
+
 ## ✅ Fix: `.env` never loaded into `os.environ` → "No LLM provider is configured" at startup (2026-07-18)
 
 Bug from the multi-provider refactor. Providers detect their API keys by reading `os.environ`

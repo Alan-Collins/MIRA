@@ -611,10 +611,12 @@ describe('ExerciseConfigView — create form', () => {
     expect(langSelect().value).toBe('python');
 
     await user.selectOptions(screen.getByLabelText(/course run/i), '10');
-    await waitFor(() => screen.getByRole('option', { name: 'Shell Module' }));
+    // Scope to the form's own Module select — the list filter also lists modules.
+    const formModule = () => screen.getByLabelText(/^module$/i) as HTMLSelectElement;
+    await waitFor(() => within(formModule()).getByRole('option', { name: 'Shell Module' }));
 
     // Bash section, inheriting module → bash.
-    await user.selectOptions(screen.getByLabelText(/^module/i), '21');
+    await user.selectOptions(formModule(), '21');
     await waitFor(() => expect(langSelect().value).toBe('bash'));
 
     // Python section, inheriting module → python.
@@ -684,6 +686,7 @@ describe('ExerciseConfigView — delete flow', () => {
   it('confirm calls DELETE API and refreshes the list', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    mockFetch.mockReturnValueOnce(makeResponse([])); // mount filter: no course runs
     mockFetch.mockReturnValueOnce(makeResponse(null, true, 204));
     mockFetch.mockReturnValueOnce(makeResponse([EXERCISES[1]]));
     await renderView();
@@ -712,8 +715,10 @@ describe('ExerciseConfigView — delete flow', () => {
     expect(screen.getByText(/this cannot be undone/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /cancel/i }));
     expect(screen.queryByText(/this cannot be undone/i)).not.toBeInTheDocument();
-    // Only the initial GET should have been called
-    expect(mockFetch).toHaveBeenCalledTimes(1);
+    // No DELETE should fire — only the initial exercises GET and the mount
+    // filter's course-runs GET.
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch.mock.calls.some((c) => (c[1] as RequestInit)?.method === 'DELETE')).toBe(false);
   });
 });
 
@@ -1097,6 +1102,9 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
     await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    // Module-less fixtures live in the "No module" bucket; the list is gated
+    // until a module is chosen when the course has modules.
+    await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
     await waitFor(() => screen.getByText('Tuple Drill'));
     await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
     expect(screen.getByRole('button', { name: /^run hidden tests$/i })).toBeInTheDocument();
@@ -1124,6 +1132,9 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
     await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    // Module-less fixtures live in the "No module" bucket; the list is gated
+    // until a module is chosen when the course has modules.
+    await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
     await waitFor(() => screen.getByText('Tuple Drill'));
     await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
     setCodeField(/candidate solution/i, 'def solve():\n    return 42\n');
@@ -1159,6 +1170,9 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
     await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    // Module-less fixtures live in the "No module" bucket; the list is gated
+    // until a module is chosen when the course has modules.
+    await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
     await waitFor(() => screen.getByText('Tuple Drill'));
     await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
     setCodeField(/candidate solution/i, 'whatever');
@@ -1270,6 +1284,7 @@ describe('ExerciseConfigView — broken-code answer-key fields', () => {
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /broken code/i }));
     await user.click(screen.getByRole('button', { name: /broken code/i }));
+    await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
     await waitFor(() => screen.getByText('Off By One'));
     await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
 
@@ -1431,6 +1446,7 @@ describe('ExerciseConfigView — Draft with AI', () => {
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
     await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
     await waitFor(() => screen.getByText('Existing'));
     await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
     await waitFor(() => screen.getByRole('button', { name: /save/i }));
@@ -1492,5 +1508,100 @@ describe('ExerciseConfigView — Draft with AI', () => {
 
     await waitFor(() => expect(within(dialog).getByText(/drafting failed \(502\)/i)).toBeInTheDocument());
     expect(screen.getByRole('dialog', { name: 'Draft exercise with AI' })).toBeInTheDocument();
+  });
+});
+
+describe('ExerciseConfigView — module filter', () => {
+  // Course run with two modules; exercises spread across a module and the
+  // "no module" bucket so the filter has something to narrow.
+  const FILTER_RUN = { id: 10, slug: 'intro-python-spring-2027', title: 'Intro Python Spring 2027' };
+  const FILTER_DETAIL = {
+    run: FILTER_RUN,
+    sections: [{ id: 1, language: 'python' }],
+    modules: [
+      { id: 20, course_run_id: 10, section_id: 1, slug: 'tuples', title: 'Tuples', language: null },
+      { id: 21, course_run_id: 10, section_id: 1, slug: 'lists', title: 'Lists', language: null },
+    ],
+    objectives: [],
+  };
+  const FILTER_EXERCISES = [
+    { id: 1, kind: 'ta_office_hours', title: 'Tuples Exercise', ta_topics: [], status: 'available',
+      module_id: 20, course_run_id: 10, objective_references: [],
+      created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+    { id: 2, kind: 'ta_office_hours', title: 'Lists Exercise', ta_topics: [], status: 'draft',
+      module_id: 21, course_run_id: 10, objective_references: [],
+      created_at: '2026-01-02T00:00:00Z', updated_at: '2026-01-02T00:00:00Z' },
+    { id: 3, kind: 'ta_office_hours', title: 'Orphan Exercise', ta_topics: [], status: 'draft',
+      module_id: null, course_run_id: null, objective_references: [],
+      created_at: '2026-01-03T00:00:00Z', updated_at: '2026-01-03T00:00:00Z' },
+  ];
+
+  function mockWithModules() {
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse(FILTER_EXERCISES);
+      if (url === '/courses') return makeResponse([FILTER_RUN]);
+      if (url === `/courses/${FILTER_RUN.slug}`) return makeResponse(FILTER_DETAIL);
+      if (url === `/courses/${FILTER_RUN.slug}/coverage`) return makeResponse({ objectives: [] });
+      return makeResponse([]);
+    });
+  }
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    localStorage.clear();
+  });
+
+  it('hides the exercise list until a module is chosen when the course has modules', async () => {
+    mockWithModules();
+    await renderView();
+    // The module dropdown appears once course modules load.
+    await waitFor(() => expect(screen.getByLabelText(/filter by module/i)).toBeInTheDocument());
+    // No exercise is shown yet; a prompt asks the manager to pick a module.
+    expect(screen.queryByText('Tuples Exercise')).not.toBeInTheDocument();
+    expect(screen.getByText(/select a module to see/i)).toBeInTheDocument();
+  });
+
+  it('filters the list to the exercises of the selected module', async () => {
+    const user = userEvent.setup();
+    mockWithModules();
+    await renderView();
+    await waitFor(() => expect(screen.getByLabelText(/filter by module/i)).toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText(/filter by module/i), '20');
+    expect(screen.getByText('Tuples Exercise')).toBeInTheDocument();
+    expect(screen.queryByText('Lists Exercise')).not.toBeInTheDocument();
+    expect(screen.queryByText('Orphan Exercise')).not.toBeInTheDocument();
+  });
+
+  it('shows module-less exercises when "No module" is selected', async () => {
+    const user = userEvent.setup();
+    mockWithModules();
+    await renderView();
+    await waitFor(() => expect(screen.getByLabelText(/filter by module/i)).toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText(/filter by module/i), 'unassigned');
+    expect(screen.getByText('Orphan Exercise')).toBeInTheDocument();
+    expect(screen.queryByText('Tuples Exercise')).not.toBeInTheDocument();
+  });
+
+  it('prefills the create form with the module chosen in the filter', async () => {
+    const user = userEvent.setup();
+    mockWithModules();
+    await renderView();
+    await waitFor(() => expect(screen.getByLabelText(/filter by module/i)).toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText(/filter by module/i), '20');
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    // The form's own Module select should open pre-set to the filtered module.
+    await waitFor(() => expect((screen.getByLabelText('Module') as HTMLSelectElement).value).toBe('20'));
+    expect((screen.getByLabelText('Course run') as HTMLSelectElement).value).toBe('10');
+  });
+
+  it('shows all exercises with no filter when the course has no modules', async () => {
+    // Only the exercises call is mocked; course loading degrades to no modules.
+    mockFetch.mockReturnValueOnce(makeResponse(FILTER_EXERCISES));
+    await renderView();
+    await waitFor(() => expect(screen.getByText('Tuples Exercise')).toBeInTheDocument());
+    expect(screen.getByText('Lists Exercise')).toBeInTheDocument();
+    expect(screen.getByText('Orphan Exercise')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/filter by module/i)).not.toBeInTheDocument();
   });
 });

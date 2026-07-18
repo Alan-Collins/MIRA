@@ -289,6 +289,32 @@ function clearFormSnapshot(): void {
   localStorage.removeItem(FORM_SNAPSHOT_KEY);
 }
 
+// The exercise-list module filter is remembered so a manager building a course
+// one module at a time stays scoped to that module across visits and tab
+// switches. moduleId '' = none chosen yet, 'unassigned' = the no-module bucket.
+const FILTER_KEY = 'mira:exercise-config-filter';
+
+type FilterSelection = { courseRunId: string; moduleId: string };
+
+function readFilterSelection(): FilterSelection {
+  try {
+    const raw = localStorage.getItem(FILTER_KEY);
+    if (!raw) return { courseRunId: '', moduleId: '' };
+    const parsed = JSON.parse(raw) as Partial<FilterSelection>;
+    return { courseRunId: parsed.courseRunId ?? '', moduleId: parsed.moduleId ?? '' };
+  } catch {
+    return { courseRunId: '', moduleId: '' };
+  }
+}
+
+function writeFilterSelection(selection: FilterSelection): void {
+  try {
+    localStorage.setItem(FILTER_KEY, JSON.stringify(selection));
+  } catch {
+    /* ignore quota / serialization errors */
+  }
+}
+
 async function fetchExercises(kind: TabKind): Promise<Exercise[]> {
   const resp = await authedFetch(`/exercises?kind=${kind}`, { headers: authHeaders() });
   if (!resp.ok) throw new Error(`Failed to load exercises (${resp.status})`);
@@ -389,6 +415,13 @@ export function ExerciseConfigView() {
   const safeCourseRuns = Array.isArray(courseRuns) ? courseRuns : [];
   const safeModules = Array.isArray(courseDetail?.modules) ? courseDetail.modules : [];
 
+  // Exercise-list module filter (independent of the open form's course/module).
+  const initialFilter = useRef<FilterSelection>(readFilterSelection()).current;
+  const [filterRuns, setFilterRuns] = useState<CourseRun[]>([]);
+  const [filterModules, setFilterModules] = useState<CourseModule[]>([]);
+  const [filterCourseRunId, setFilterCourseRunId] = useState(initialFilter.courseRunId);
+  const [filterModuleId, setFilterModuleId] = useState(initialFilter.moduleId);
+
   // Objectives for the shared picker, sourced from coverage (approved objectives
   // with exclusion + targeting flags). Modules drive grouping order.
   const pickableObjectives = useMemo<PickableObjective[]>(
@@ -404,6 +437,17 @@ export function ExerciseConfigView() {
     [coverage],
   );
   const selectedModuleId = metaForm.module_id ? Number(metaForm.module_id) : null;
+
+  // The list is scoped by module only once the course actually has modules; a
+  // course with none has nothing to narrow, so everything shows (legacy path).
+  const filterHasModules = filterModules.length > 0;
+  const filterModuleChosen = filterModuleId !== '';
+  const visibleExercises = useMemo(() => {
+    if (!filterHasModules) return exercises;
+    if (!filterModuleChosen) return [];
+    if (filterModuleId === 'unassigned') return exercises.filter((ex) => ex.module_id == null);
+    return exercises.filter((ex) => String(ex.module_id) === filterModuleId);
+  }, [exercises, filterHasModules, filterModuleChosen, filterModuleId]);
 
   // Copy-down language default: a module override wins, else the module's section
   // language, else python. Feeds a new exercise's starter_code_language until the
@@ -456,6 +500,18 @@ export function ExerciseConfigView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
 
+  // Load the list-filter course runs + modules once on mount, after the
+  // exercises fetch above so the initial GET /exercises stays first.
+  useEffect(() => {
+    void loadFilterData(initialFilter.courseRunId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Remember the filter selection across visits and tab switches.
+  useEffect(() => {
+    writeFilterSelection({ courseRunId: filterCourseRunId, moduleId: filterModuleId });
+  }, [filterCourseRunId, filterModuleId]);
+
   // Keep the form snapshot in sync so navigating away (to a test session) and
   // back restores the form exactly as left. Cleared on save/cancel/delete.
   useEffect(() => {
@@ -506,6 +562,48 @@ export function ExerciseConfigView() {
     }
   }
 
+  // Load the course runs and the selected run's modules that back the list
+  // filter. Kept separate from loadCourseData so switching the filter never
+  // disturbs an open form's course/module selection.
+  async function loadFilterData(preferredRunId: string) {
+    try {
+      const runs = await fetchCourseRuns();
+      setFilterRuns(runs);
+      if (runs.length === 0) {
+        setFilterModules([]);
+        return;
+      }
+      const chosen = runs.find((r) => String(r.id) === preferredRunId) ?? runs[0];
+      setFilterCourseRunId(String(chosen.id));
+      const detail = await fetchCourseDetail(chosen.slug);
+      const mods = Array.isArray(detail.modules) ? detail.modules : [];
+      setFilterModules(mods);
+      // Drop a remembered module that no longer exists in this run.
+      setFilterModuleId((prev) =>
+        prev === '' || prev === 'unassigned' || mods.some((m) => String(m.id) === prev) ? prev : '',
+      );
+    } catch {
+      setFilterRuns([]);
+      setFilterModules([]);
+    }
+  }
+
+  async function handleFilterRunChange(runId: string) {
+    setFilterCourseRunId(runId);
+    setFilterModuleId('');
+    const run = filterRuns.find((r) => String(r.id) === runId);
+    if (!run) {
+      setFilterModules([]);
+      return;
+    }
+    try {
+      const detail = await fetchCourseDetail(run.slug);
+      setFilterModules(Array.isArray(detail.modules) ? detail.modules : []);
+    } catch {
+      setFilterModules([]);
+    }
+  }
+
   async function handleCourseRunChange(runId: string) {
     setMetaForm((f) => ({ ...f, course_run_id: runId, module_id: '', objective_references: [] }));
     const selected = safeCourseRuns.find((run) => String(run.id) === runId);
@@ -549,7 +647,15 @@ export function ExerciseConfigView() {
     setTaForm(emptyTaForm());
     setPairForm(EMPTY_PAIR_FORM);
     setPredictionItems([makePredictionItem()]);
-    setMetaForm(EMPTY_META_FORM);
+    // Seed the new exercise with the module the list is filtered to, so building
+    // a course module-by-module doesn't require re-picking it every time. The
+    // "No module" bucket seeds nothing.
+    const prefillModule = filterModuleId && filterModuleId !== 'unassigned' ? filterModuleId : '';
+    setMetaForm({
+      ...EMPTY_META_FORM,
+      course_run_id: prefillModule ? filterCourseRunId : '',
+      module_id: prefillModule,
+    });
     setHiddenTestsCandidate('');
     setHiddenTestsResult(null);
     setHiddenTestsError(null);
@@ -559,7 +665,7 @@ export function ExerciseConfigView() {
     resetDraftState();
     clearFormSnapshot();
     setShowForm(true);
-    void loadCourseData();
+    void loadCourseData(prefillModule ? Number(filterCourseRunId) : undefined);
   }
 
   function openEdit(ex: Exercise) {
@@ -1273,6 +1379,31 @@ export function ExerciseConfigView() {
           <button className="btn-primary" onClick={openCreate}>New exercise</button>
         </div>
 
+        {filterHasModules && (
+          <div className="exercise-filter">
+            {filterRuns.length > 1 && (
+              <label>
+                Filter by course
+                <select value={filterCourseRunId} onChange={(e) => handleFilterRunChange(e.target.value)}>
+                  {filterRuns.map((run) => (
+                    <option key={run.id} value={run.id}>{run.title}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>
+              Filter by module
+              <select value={filterModuleId} onChange={(e) => setFilterModuleId(e.target.value)}>
+                <option value="">— Select a module —</option>
+                {filterModules.map((module) => (
+                  <option key={module.id} value={module.id}>{module.title}</option>
+                ))}
+                <option value="unassigned">No module</option>
+              </select>
+            </label>
+          </div>
+        )}
+
         {showForm && (
           <form className="exercise-form" onSubmit={(e) => { e.preventDefault(); handleSave(); }}>
             <h2>{editingId === null ? 'New exercise' : 'Edit exercise'}</h2>
@@ -1904,11 +2035,13 @@ export function ExerciseConfigView() {
           </div>
         )}
 
-        {exercises.length === 0 && !showForm ? (
+        {filterHasModules && !filterModuleChosen && !showForm ? (
+          <p className="exercise-filter__hint">Select a module to see its exercises.</p>
+        ) : visibleExercises.length === 0 && !showForm ? (
           <p>No exercises yet.</p>
         ) : (
           <ul className="exercise-list">
-            {exercises.map((ex) => (
+            {visibleExercises.map((ex) => (
               <li key={ex.id} className={`exercise-card ${ex.status === 'available' ? 'exercise-card--active' : ''}`}>
                 <div className="exercise-card__header">
                   <h3>{ex.title}</h3>
