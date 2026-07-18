@@ -51,6 +51,8 @@ const PROVIDERS_RESPONSE = {
   ],
   model_tier_names: ['fast', 'balanced', 'best'],
   model_tier: 'balanced',
+  reasoning_effort_levels: ['default', 'minimal', 'low', 'medium', 'high'],
+  reasoning_effort: 'default',
 };
 
 function routedFetch(overrides: Record<string, unknown> = {}) {
@@ -335,6 +337,32 @@ describe('SystemConfigView — LLM provider section', () => {
     const providerSelect = screen.getByRole('combobox', { name: /active llm provider/i });
     await userEvent.selectOptions(providerSelect, 'openai');
     expect(screen.getByRole('option', { name: /Balanced — gpt-5.6-terra/ })).toBeInTheDocument();
+  });
+
+  it('renders the reasoning-effort selector defaulting to the model default', async () => {
+    mockFetch.mockImplementation(routedFetch());
+    await renderView();
+    const effortSelect = await screen.findByRole('combobox', { name: /reasoning effort/i });
+    expect(effortSelect).toHaveValue('default');
+    expect(screen.getByRole('option', { name: /Low/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /High/ })).toBeInTheDocument();
+  });
+
+  it('saves the reasoning effort via PATCH /manager/config with llm_reasoning_effort', async () => {
+    mockFetch.mockImplementation(routedFetch());
+    await renderView();
+    const effortSelect = await screen.findByRole('combobox', { name: /reasoning effort/i });
+    await userEvent.selectOptions(effortSelect, 'high');
+
+    const saveBtn = screen.getByRole('button', { name: /save reasoning effort/i });
+    await userEvent.click(saveBtn);
+
+    const patchCall = mockFetch.mock.calls.find(
+      ([url, opts]: any[]) => url === '/manager/config' && opts?.method === 'PATCH'
+    );
+    expect(patchCall).toBeDefined();
+    const body = JSON.parse(patchCall![1].body as string);
+    expect(body.updates.llm_reasoning_effort).toBe('high');
   });
 
   it('saves the tier via PATCH /manager/config with llm_model_tier', async () => {
