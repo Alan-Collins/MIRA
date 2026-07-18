@@ -57,6 +57,10 @@ class FakeLLM:
             raise item
         return item
 
+    async def current_model(self) -> str:
+        # Stands in for the deployment-wide tier → concrete model resolution.
+        return "tier-model"
+
 
 class BlockingLLM:
     """Blocks on the first call until `release` is set, then returns each response in order."""
@@ -181,16 +185,11 @@ def _service(
     )
 
 
-async def test_index_module_uses_config_repo_model_override(
-    sqlite_repo: SqliteRepository,
+async def test_index_module_uses_tier_model_by_default(
     course_repo: CourseRepository,
     audit_repo: PipelineAuditRepository,
 ) -> None:
-    """When material_indexing_model is set in config_repo, the LLM call uses it."""
-    from mira.storage.config_repository import ConfigRepository
-
-    config_repo = ConfigRepository(sqlite_repo._conn)
-    await config_repo.set("material_indexing_model", "claude-opus-4-7")
+    """Unpinned, the indexing call uses the LLMService tier-resolved model."""
     _run, module, _material, objectives = await _seed_module_with_objectives(
         course_repo, objective_count=1
     )
@@ -201,13 +200,12 @@ async def test_index_module_uses_config_repo_model_override(
         course_repo=course_repo,
         audit_repo=audit_repo,
         prompt_loader=PromptLoader(PROMPTS_DIR),
-        model="constructor-fallback",
-        config_repo=config_repo,
+        model=None,
     )
 
     await service.index_module(course_run_slug="cs1-spring", module_slug=module.slug)
 
-    assert llm.calls[0]["kwargs"]["model"] == "claude-opus-4-7"
+    assert llm.calls[0]["kwargs"]["model"] == "tier-model"
 
 
 async def test_index_module_falls_back_to_constructor_model_without_config(

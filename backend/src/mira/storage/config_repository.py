@@ -21,14 +21,11 @@ DEFAULT_MENTOR_PERSONALITY = "socratic"
 
 
 CONFIG_DEFAULTS: dict[str, str] = {
-    "mentor_model": "claude-sonnet-4-6",
-    "student_model": "claude-sonnet-4-6",
-    "pair_coder_model": "claude-sonnet-4-6",
-    "broken_code_model": "claude-sonnet-4-6",
-    "summarizer_model": "claude-sonnet-4-6",
-    "objective_extraction_model": "claude-sonnet-4-6",
-    "material_indexing_model": "claude-sonnet-4-6",
-    "module_review_model": "claude-sonnet-4-6",
+    # Deployment-wide model quality tier (fast/balanced/best). One tier governs
+    # every LLM call; the active provider maps it to a concrete model id. This
+    # replaces the former per-persona/per-pipeline `*_model` keys — those are no
+    # longer read (any stale rows on existing deployments are inert).
+    "llm_model_tier": "balanced",
     "max_tokens": "8096",
     "mentor_personality": DEFAULT_MENTOR_PERSONALITY,
     "ws_min_message_interval": "3.0",

@@ -80,6 +80,11 @@ class AnthropicProvider(LLMProvider):
     name: ClassVar[str] = "anthropic"
     display_name: ClassVar[str] = "Anthropic (Claude)"
     default_model: ClassVar[str] = "claude-sonnet-4-6"
+    MODEL_TIERS: ClassVar[dict[str, str]] = {
+        "fast": "claude-haiku-4-5",
+        "balanced": "claude-sonnet-4-6",
+        "best": "claude-opus-4-8",
+    }
 
     def __init__(self, *, api_key: str) -> None:
         self._client = AsyncAnthropic(api_key=api_key)

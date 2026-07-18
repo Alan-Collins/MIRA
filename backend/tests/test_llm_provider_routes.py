@@ -64,11 +64,51 @@ def test_list_providers_shape_and_anthropic_active(client: TestClient):
     assert resp.status_code == 200
     providers = resp.json()["providers"]
     anthropic = next(p for p in providers if p["name"] == "anthropic")
-    assert set(anthropic) == {"name", "display_name", "configured", "active"}
+    assert set(anthropic) == {"name", "display_name", "configured", "active", "tiers"}
     assert anthropic["display_name"] == "Anthropic (Claude)"
     assert anthropic["configured"] is True
     # No llm_provider config set and no env override ⇒ anthropic is the default active.
     assert anthropic["active"] is True
+    # Tier → concrete model map is surfaced for the model-quality selector.
+    assert anthropic["tiers"] == {
+        "fast": "claude-haiku-4-5",
+        "balanced": "claude-sonnet-4-6",
+        "best": "claude-opus-4-8",
+    }
+
+
+def test_list_providers_exposes_tier_selection(client: TestClient):
+    token = _manager_token(client)
+    body = client.get("/manager/llm/providers", headers=_auth(token)).json()
+    assert body["model_tier_names"] == ["fast", "balanced", "best"]
+    # Default tier is balanced until a manager changes it.
+    assert body["model_tier"] == "balanced"
+
+
+def test_patch_config_accepts_valid_model_tier(client: TestClient):
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"llm_model_tier": "best"}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["config"]["llm_model_tier"] == "best"
+    body = client.get("/manager/llm/providers", headers=_auth(token)).json()
+    assert body["model_tier"] == "best"
+
+
+def test_patch_config_rejects_unknown_model_tier(client: TestClient):
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"llm_model_tier": "turbo"}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 400
+    assert "turbo" in resp.json()["detail"]
+    cfg = client.get("/manager/config", headers=_auth(token)).json()["config"]
+    assert cfg.get("llm_model_tier") != "turbo"
 
 
 def test_list_providers_includes_builtin_openai(client: TestClient, monkeypatch):

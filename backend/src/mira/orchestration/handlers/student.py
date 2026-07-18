@@ -31,7 +31,6 @@ class StudentHandler(PersonaHandler):
             raw = await svc._llm.complete(
                 system=system, messages=history,
                 output_config=STUDENT_OUTPUT_CONFIG,
-                model=await svc._model_for("student_model"),
                 cache=True,
                 user_id=user_id,
                 label=svc.usage_label(conv_id, "student"),

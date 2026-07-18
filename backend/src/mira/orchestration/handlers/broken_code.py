@@ -40,7 +40,6 @@ class BrokenCodeHandler(PersonaHandler):
                     tool_executor=svc._pair_tool_call(
                         conv_id=conv_id, user_id=user_id, exercise=exercise
                     ),
-                    model=await svc._model_for("broken_code_model"),
                     cache=True,
                     user_id=user_id,
                     label=svc.usage_label(conv_id, "broken_code"),
@@ -52,7 +51,6 @@ class BrokenCodeHandler(PersonaHandler):
             else:
                 reply = await svc._llm.complete(
                     system=system, messages=history,
-                    model=await svc._model_for("broken_code_model"),
                     cache=True,
                     user_id=user_id,
                     label=svc.usage_label(conv_id, "broken_code"),

@@ -613,6 +613,94 @@ async def test_resolution_raises_when_no_provider_configured():
     assert "ANTHROPIC_API_KEY" in str(exc_info.value)
 
 
+# ---------------------------------------------------------------------------
+# Model-tier resolution
+# ---------------------------------------------------------------------------
+
+
+class _TierProvider(LLMProvider):
+    """Registrable provider with a fast/balanced/best tier map; records requests."""
+
+    name = "tierprov"
+    display_name = "Tier Prov"
+    default_model = "balanced-model"
+    MODEL_TIERS = {
+        "fast": "fast-model",
+        "balanced": "balanced-model",
+        "best": "best-model",
+    }
+
+    def __init__(self) -> None:
+        self.requests: list[LLMRequest] = []
+
+    @classmethod
+    def is_configured(cls) -> bool:
+        return True
+
+    @classmethod
+    def create(cls) -> "LLMProvider":
+        return cls()
+
+    async def generate(self, request, *, on_delta=None) -> LLMResponse:
+        self.requests.append(request)
+        return _text_response("ok", model=request.model)
+
+
+def _tier_service(tier_value=None):
+    reg = ProviderRegistry()
+    reg.register(_TierProvider)
+    config = {"llm_model_tier": tier_value} if tier_value is not None else {}
+    svc = LLMService(registry=reg, model=None, config_repo=FakeConfigRepo(config))
+    return svc, reg
+
+
+async def test_tier_defaults_to_balanced_when_unset():
+    svc, reg = _tier_service()
+    await svc.complete(system="s", messages=[])
+    assert reg.get("tierprov").requests[0].model == "balanced-model"
+
+
+async def test_tier_best_selects_best_model():
+    svc, reg = _tier_service("best")
+    await svc.complete(system="s", messages=[])
+    assert reg.get("tierprov").requests[0].model == "best-model"
+
+
+async def test_tier_fast_selects_fast_model():
+    svc, reg = _tier_service("fast")
+    await svc.complete(system="s", messages=[])
+    assert reg.get("tierprov").requests[0].model == "fast-model"
+
+
+async def test_unknown_tier_falls_back_to_balanced():
+    svc, reg = _tier_service("turbo")
+    await svc.complete(system="s", messages=[])
+    assert reg.get("tierprov").requests[0].model == "balanced-model"
+
+
+async def test_current_model_reports_resolved_tier_model():
+    svc, _ = _tier_service("best")
+    assert await svc.current_model() == "best-model"
+
+
+async def test_exact_model_pin_overrides_tier():
+    reg = ProviderRegistry()
+    reg.register(_TierProvider)
+    svc = LLMService(
+        registry=reg, model="pinned-exact",
+        config_repo=FakeConfigRepo({"llm_model_tier": "best"}),
+    )
+    await svc.complete(system="s", messages=[])
+    assert reg.get("tierprov").requests[0].model == "pinned-exact"
+    assert await svc.current_model() == "pinned-exact"
+
+
+async def test_per_call_model_arg_beats_tier():
+    svc, reg = _tier_service("best")
+    await svc.complete(system="s", messages=[], model="call-override")
+    assert reg.get("tierprov").requests[0].model == "call-override"
+
+
 async def test_resolution_once_per_call_across_tool_loop():
     """A config flip mid-tool-loop must not switch providers between iterations."""
     p1 = FakeProvider([

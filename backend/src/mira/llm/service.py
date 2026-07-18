@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from .base import (
+    DEFAULT_MODEL_TIER,
+    MODEL_TIER_NAMES,
     DailyCapExceededError,
     LLMProvider,
     LLMProviderError,
@@ -32,6 +34,11 @@ if TYPE_CHECKING:
 # System-config key holding the deployment-wide active provider name.
 PROVIDER_CONFIG_KEY = "llm_provider"
 DEFAULT_PROVIDER_NAME = "anthropic"
+
+# System-config key holding the deployment-wide model quality tier. One tier
+# (fast/balanced/best) governs every LLM call; the active provider maps it to a
+# concrete model id (see LLMProvider.model_for_tier).
+MODEL_TIER_CONFIG_KEY = "llm_model_tier"
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +79,7 @@ class LLMService:
         provider: LLMProvider | None = None,
         registry: "ProviderRegistry | None" = None,
         env_provider: str | None = None,
-        model: str,
+        model: str | None = None,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         config_repo: "ConfigRepository | None" = None,
         usage_repo: "UsageRepository | None" = None,
@@ -129,6 +136,38 @@ class LLMService:
             fallback,
         )
         return self._registry.get(fallback)
+
+    # ---- Model resolution --------------------------------------------------
+
+    async def _resolve_tier(self) -> str:
+        """The active model quality tier (config ``llm_model_tier``).
+
+        One tier governs every call deployment-wide. An unset or unrecognized
+        value falls back to ``balanced``.
+        """
+        if self._config_repo is None:
+            return DEFAULT_MODEL_TIER
+        value = await self._config_repo.get(MODEL_TIER_CONFIG_KEY)
+        return value if value in MODEL_TIER_NAMES else DEFAULT_MODEL_TIER
+
+    async def _resolve_model(self, provider: LLMProvider) -> str:
+        """Concrete model for a call: exact-model pin, else the active tier.
+
+        ``self._model`` (from ``MIRA_MODEL``) is an optional deployment-wide
+        exact-model pin that bypasses tiers; when unset, the active provider maps
+        the selected tier to one of its models.
+        """
+        return self._model or provider.model_for_tier(await self._resolve_tier())
+
+    async def current_model(self) -> str:
+        """Resolve the concrete model a call would use right now.
+
+        For call sites (e.g. background pipelines) that need the model id up
+        front — to record it alongside their own audit rows — before invoking
+        ``complete``. Interactive callers can just omit ``model`` and let the
+        service resolve the tier internally.
+        """
+        return await self._resolve_model(await self._resolve_provider())
 
     def _log_error(
         self,
@@ -269,7 +308,7 @@ class LLMService:
             raise DailyCapExceededError()
 
         provider = await self._resolve_provider()
-        resolved_model = model or self._model or provider.default_model
+        resolved_model = model or await self._resolve_model(provider)
         resolved_max_tokens = max_tokens or self._max_tokens
         request = LLMRequest(
             model=resolved_model,
@@ -359,7 +398,7 @@ class LLMService:
                 logger.warning("tool-use loop cap reached (%d iterations)", max_iterations)
                 return (last_text or "") + "\n\n[Response truncated: tool-use loop safety limit reached]"
 
-            resolved_model = model or self._model or provider.default_model
+            resolved_model = model or await self._resolve_model(provider)
             resolved_max_tokens = max_tokens or self._max_tokens
             request = LLMRequest(
                 model=resolved_model,

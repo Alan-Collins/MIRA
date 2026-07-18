@@ -23,7 +23,6 @@ if TYPE_CHECKING:
 
 
 PIPELINE_NAME = "course_objective_extraction"
-_MODEL_CONFIG_KEY = "objective_extraction_model"
 _USER_TURN = "Extract candidate learning objectives from the provided module materials."
 _MAX_TOKENS = 8096
 
@@ -257,12 +256,11 @@ class ObjectiveExtractionService:
         self._running_modules: set[tuple[str, str]] = set()
         self._running_guard = asyncio.Lock()
 
-    async def _resolve_model(self) -> str | None:
-        if self._config_repo is not None:
-            value = await self._config_repo.get(_MODEL_CONFIG_KEY)
-            if value:
-                return value
-        return self._model
+    async def _resolve_model(self) -> str:
+        # A single deployment-wide quality tier (resolved by LLMService against
+        # the active provider) governs model choice; an explicit constructor
+        # model still pins it for tests/advanced use.
+        return self._model or await self._llm.current_model()
 
     async def extract_for_module(
         self,

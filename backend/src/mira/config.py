@@ -52,7 +52,11 @@ class Settings(BaseSettings):
         ),
         alias="MIRA_ALLOWED_ORIGINS",
     )
-    model: str = Field(default="claude-sonnet-4-6", alias="MIRA_MODEL")
+    # Optional exact-model pin. Normally unset: the model is chosen by the
+    # `llm_model_tier` system-config key (fast/balanced/best), mapped to a
+    # concrete model by the active provider. Set MIRA_MODEL only to force one
+    # exact model id for every call, bypassing tiers.
+    model: str | None = Field(default=None, alias="MIRA_MODEL")
     # Deployment-wide active LLM provider. The system-config store's
     # `llm_provider` key takes precedence; this env var is the next fallback,
     # then "anthropic". Resolved per-call by LLMService (no restart to switch).

@@ -7,7 +7,12 @@ from pydantic import BaseModel
 
 from ..auth.middleware import require_role
 from ..auth.models import User
-from ..llm.service import DEFAULT_PROVIDER_NAME, PROVIDER_CONFIG_KEY
+from ..llm.base import DEFAULT_MODEL_TIER, MODEL_TIER_NAMES
+from ..llm.service import (
+    DEFAULT_PROVIDER_NAME,
+    MODEL_TIER_CONFIG_KEY,
+    PROVIDER_CONFIG_KEY,
+)
 
 router = APIRouter(prefix="/manager/config")
 
@@ -28,10 +33,15 @@ class ProviderInfoResponse(BaseModel):
     display_name: str
     configured: bool
     active: bool
+    # {tier: concrete model id} for the active provider's model-quality selector.
+    tiers: dict[str, str]
 
 
 class ProvidersResponse(BaseModel):
     providers: list[ProviderInfoResponse]
+    # Ordered tier names (fast/balanced/best) and the currently selected tier.
+    model_tier_names: list[str]
+    model_tier: str
 
 
 @router.get("", response_model=ConfigResponse)
@@ -68,6 +78,16 @@ async def patch_config(
                     "server; cannot make it active."
                 ),
             )
+    if MODEL_TIER_CONFIG_KEY in body.updates:
+        tier = body.updates[MODEL_TIER_CONFIG_KEY]
+        if tier not in MODEL_TIER_NAMES:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Unknown model tier {tier!r}; expected one of "
+                    f"{', '.join(MODEL_TIER_NAMES)}."
+                ),
+            )
     for key, value in body.updates.items():
         await config_repo.set(key, value)
     return ConfigResponse(config=await config_repo.list_all())
@@ -98,6 +118,9 @@ async def list_providers(
     registry = request.app.state.provider_registry
     env_provider = request.app.state.settings.llm_provider
     active = await _active_provider_name(config_repo, registry, env_provider)
+    tier = await config_repo.get(MODEL_TIER_CONFIG_KEY)
+    if tier not in MODEL_TIER_NAMES:
+        tier = DEFAULT_MODEL_TIER
     return ProvidersResponse(
         providers=[
             ProviderInfoResponse(
@@ -105,7 +128,10 @@ async def list_providers(
                 display_name=info.display_name,
                 configured=info.configured,
                 active=(info.name == active),
+                tiers=info.tiers,
             )
             for info in registry.available()
-        ]
+        ],
+        model_tier_names=list(MODEL_TIER_NAMES),
+        model_tier=tier,
     )

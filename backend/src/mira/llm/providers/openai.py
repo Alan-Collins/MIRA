@@ -255,6 +255,11 @@ class OpenAIProvider(LLMProvider):
     # Balanced mid-tier of the current generation (parallels the Anthropic
     # default's sonnet tier); override per deployment with MIRA_OPENAI_MODEL.
     default_model: ClassVar[str] = "gpt-5.6-terra"
+    MODEL_TIERS: ClassVar[dict[str, str]] = {
+        "fast": "gpt-5.6-luna",
+        "balanced": "gpt-5.6-terra",
+        "best": "gpt-5.6-sol",
+    }
 
     def __init__(
         self, *, api_key: str, base_url: str | None = None, model: str | None = None
@@ -263,10 +268,9 @@ class OpenAIProvider(LLMProvider):
         if base_url:
             kwargs["base_url"] = base_url
         self._client = AsyncOpenAI(**kwargs)
-        if model:
-            # Shadow the ClassVar on this instance so LLMService picks it up as
-            # the last-resort model.
-            self.default_model = model
+        # An exact-model pin (MIRA_OPENAI_MODEL) overrides every quality tier —
+        # see ``LLMProvider.model_for_tier``.
+        self._model_pin = model or None
 
     @classmethod
     def is_configured(cls) -> bool:

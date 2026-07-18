@@ -1,5 +1,47 @@
 # Progress
 
+## ✅ Model quality tiers: single deployment-wide fast/balanced/best selector (2026-07-18)
+
+Replaced the ~10 hardcoded per-persona/per-pipeline `*_model` config keys (all `claude-sonnet-4-6`,
+provider-specific and inert once the active provider changed) with **one** deployment-wide model
+quality tier that the active provider maps to a concrete model. Manager picks it in SystemConfigView.
+
+- **Tier contract (`llm/base.py`)** — `MODEL_TIER_NAMES = ("fast","balanced","best")`,
+  `DEFAULT_MODEL_TIER = "balanced"`. `LLMProvider` gains `MODEL_TIERS: ClassVar[dict[str,str]]`
+  (empty ⇒ every tier falls back to `default_model`), `model_for_tier(tier)` (an instance-level
+  exact-model pin wins, else the tier map, else `default_model`), and classmethod `tier_models()`
+  for the UI. Built-ins: Anthropic `fast/balanced/best = claude-haiku-4-5 / claude-sonnet-4-6 /
+  claude-opus-4-8`; OpenAI `gpt-5.6-luna / gpt-5.6-terra / gpt-5.6-sol`. OpenAI's `MIRA_OPENAI_MODEL`
+  is now stored as `_model_pin` (overrides all tiers).
+- **Resolution (`llm/service.py`)** — new `llm_model_tier` config key drives it. `_resolve_tier()`
+  (config → validated → balanced), `_resolve_model(provider)` = `self._model` pin or
+  `provider.model_for_tier(tier)`, and `current_model()` for call sites that need the concrete id
+  up front (pipeline audit rows). `complete`/`complete_with_tools` now resolve `model or
+  _resolve_model(provider)`. `LLMService(model=...)` and `MIRA_MODEL` are now an **optional exact
+  pin** (default None) that bypasses tiers; `config.py` `model: str | None = None`.
+- **Call sites** — personas (student/pair/broken_code/predict_run/mentor/assessor handlers +
+  chat_service greetings) no longer pass a `model`; they delegate to the service tier (removed
+  `ChatService._model_for`). Pipeline workers (summarizer, objective extraction, material indexing,
+  module review, assignment digest) `_resolve_model()` now returns `self._model or
+  current_model()`; dropped their `_MODEL_CONFIG_KEY` reads. `CONFIG_DEFAULTS` drops the 8 `*_model`
+  keys, adds `llm_model_tier=balanced` (stale rows on existing DBs are inert — code no longer reads
+  them).
+- **REST (`config_routes.py` + `registry.py`)** — `ProviderInfo`/`GET /manager/llm/providers` now
+  carry each provider's `tiers` map plus top-level `model_tier_names` + current `model_tier`;
+  `PATCH /manager/config` validates `llm_model_tier` ∈ names (400 otherwise).
+- **Frontend** — SystemConfigView's LLM section becomes "LLM Provider & Model": a **Model quality**
+  `<select>` (fast/balanced/best) whose option labels show the *active provider's* concrete model
+  (e.g. "Balanced — claude-sonnet-4-6") and re-label when the provider draft changes; saves
+  `llm_model_tier` via PATCH. Dead per-role keys removed from `HIDDEN_KEYS`, `llm_model_tier` added.
+
+Decisions (Alan): **one tier for everything** (batch pipelines follow the same selection, not pinned
+to fast); Anthropic "best" = Opus 4.8. Tests: rewrote the former per-role override tests
+(config_repository, summarization, material_indexing, objective_extraction, broken_code) to tier
+behavior; added tier resolution cases to `test_llm_service.py`, tier map to `test_openai_provider.py`
++ `test_pricing`-adjacent, route tier cases to `test_llm_provider_routes.py`, and 3 SystemConfigView
+cases. Backend **1984 passed, 29 skipped**; frontend **1321 passed**; `tsc` clean. `.env.example`
+`MIRA_MODEL` note updated; next-session prompt (`.scratch/…/04`, untracked) extended to document tiers.
+
 ## ✅ Multi-provider LLM Session 3: built-in OpenAI provider (2026-07-18)
 
 Ran `.scratch/additional_apis/03_openai_provider.md` (step 3 of 4). No DB/protocol change. Added

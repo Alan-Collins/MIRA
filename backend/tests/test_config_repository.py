@@ -68,19 +68,25 @@ async def test_set_then_list_reflects_change(repo: ConfigRepository):
     assert all_config["mentor_model"] == "claude-sonnet-4-6"
 
 
-async def test_persona_model_defaults_are_sonnet(repo: ConfigRepository):
-    """Conversation personas must default to Sonnet for reliable persona maintenance over long sessions."""
-    assert await repo.get("student_model") == "claude-sonnet-4-6"
-    assert await repo.get("pair_coder_model") == "claude-sonnet-4-6"
-    assert await repo.get("broken_code_model") == "claude-sonnet-4-6"
-    assert await repo.get("mentor_model") == "claude-sonnet-4-6"
+async def test_model_tier_defaults_to_balanced(repo: ConfigRepository):
+    """Model choice is one deployment-wide quality tier, defaulting to balanced."""
+    assert await repo.get("llm_model_tier") == "balanced"
 
 
-async def test_pipeline_worker_model_defaults_exist_and_are_sonnet(repo: ConfigRepository):
-    """Pipeline workers (summarizer, extraction, indexing) must be runtime-overridable via config keys."""
-    assert await repo.get("summarizer_model") == "claude-sonnet-4-6"
-    assert await repo.get("objective_extraction_model") == "claude-sonnet-4-6"
-    assert await repo.get("material_indexing_model") == "claude-sonnet-4-6"
+async def test_legacy_per_role_model_keys_are_not_seeded(repo: ConfigRepository):
+    """The former per-persona/per-pipeline `*_model` keys were replaced by the
+    single `llm_model_tier` and are no longer seeded."""
+    for key in (
+        "student_model",
+        "mentor_model",
+        "pair_coder_model",
+        "broken_code_model",
+        "summarizer_model",
+        "objective_extraction_model",
+        "material_indexing_model",
+        "module_review_model",
+    ):
+        assert await repo.get(key) is None
 
 
 async def test_defaults_not_overwritten_on_reconnect(tmp_path: Path):

@@ -623,5 +623,14 @@ def test_create_reads_env(monkeypatch):
     monkeypatch.setenv("MIRA_OPENAI_MODEL", "gpt-custom")
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
     prov = OpenAIProvider.create()
-    # MIRA_OPENAI_MODEL overrides the class default_model on the instance.
-    assert prov.default_model == "gpt-custom"
+    # MIRA_OPENAI_MODEL is an exact-model pin that overrides every quality tier.
+    assert prov.model_for_tier("balanced") == "gpt-custom"
+    assert prov.model_for_tier("fast") == "gpt-custom"
+
+
+def test_model_tiers_map_to_current_generation():
+    assert OpenAIProvider.tier_models() == {
+        "fast": "gpt-5.6-luna",
+        "balanced": "gpt-5.6-terra",
+        "best": "gpt-5.6-sol",
+    }

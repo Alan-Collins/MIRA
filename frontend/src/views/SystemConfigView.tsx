@@ -16,6 +16,7 @@ type ProviderInfo = {
   display_name: string;
   configured: boolean;
   active: boolean;
+  tiers: Record<string, string>;
 };
 
 const PERSONALITY_OPTIONS = [
@@ -39,13 +40,6 @@ const FIELD_TOOLTIPS: Record<string, string> = {
 const HIDDEN_KEYS = new Set([
   'max_tokens',
   'ws_min_message_interval',
-  'student_model',
-  'mentor_model',
-  'pair_coder_model',
-  'broken_code_model',
-  'summarizer_model',
-  'objective_extraction_model',
-  'material_indexing_model',
   'mentor_tool_use_cap',
   // Managed by the dedicated Student Banner section below.
   'student_banner_text',
@@ -53,8 +47,9 @@ const HIDDEN_KEYS = new Set([
   // Rendered as a dedicated toggle, not the generic number field.
   OPTOUT_KEY,
   // Managed by the dedicated LLM Provider section below; otherwise the generic
-  // settings loop would render it as a type="number" input.
+  // settings loop would render them as type="number" inputs.
   'llm_provider',
+  'llm_model_tier',
 ]);
 
 function authHeaders(): Record<string, string> {
@@ -79,6 +74,11 @@ export function SystemConfigView() {
   const [providerSaving, setProviderSaving] = useState(false);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [providerOk, setProviderOk] = useState(false);
+  const [tierNames, setTierNames] = useState<string[]>([]);
+  const [tierDraft, setTierDraft] = useState('');
+  const [tierSaving, setTierSaving] = useState(false);
+  const [tierError, setTierError] = useState<string | null>(null);
+  const [tierOk, setTierOk] = useState(false);
 
   useEffect(() => {
     Promise.all([
@@ -95,6 +95,8 @@ export function SystemConfigView() {
         setProviders(list);
         const active = list.find((p) => p.active) ?? list[0];
         setProviderDraft(active?.name ?? '');
+        setTierNames(providersResp?.model_tier_names ?? []);
+        setTierDraft(providersResp?.model_tier ?? '');
         setLoading(false);
       })
       .catch((e: Error) => {
@@ -154,6 +156,31 @@ export function SystemConfigView() {
     setProviderSaving(false);
   }
 
+  async function handleTierSave() {
+    setTierSaving(true);
+    setTierError(null);
+    setTierOk(false);
+    const resp = await authedFetch('/manager/config', {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({ updates: { llm_model_tier: tierDraft } }),
+    });
+    if (!resp.ok) {
+      let detail = `Save failed (${resp.status})`;
+      try {
+        const data = await resp.json();
+        if (data?.detail) detail = data.detail;
+      } catch {
+        /* keep the status-only message */
+      }
+      setTierError(detail);
+      setTierSaving(false);
+      return;
+    }
+    setTierOk(true);
+    setTierSaving(false);
+  }
+
   async function handleBannerSave() {
     setBannerSaving(true);
     setBannerStatus(null);
@@ -202,8 +229,8 @@ export function SystemConfigView() {
 
         <section className="config-section">
           <h2>
-            LLM Provider
-            <HelpIcon text="Sets the deployment-wide AI provider for every persona and pipeline. API keys are configured through server environment variables, not here — a provider without its key shows as disabled. Per-persona model settings must name models the chosen provider understands." />
+            LLM Provider &amp; Model
+            <HelpIcon text="Sets the deployment-wide AI provider and model quality for every persona and pipeline. API keys are configured through server environment variables, not here — a provider without its key shows as disabled. Model quality is a single tier (fast/balanced/best); each tier maps to a concrete model of the active provider." />
           </h2>
           <div className="config-field">
             <label htmlFor="cfg-llm-provider">Active LLM provider</label>
@@ -229,6 +256,35 @@ export function SystemConfigView() {
               disabled={providerSaving || !providerDraft}
             >
               {providerSaving ? 'Saving…' : 'Save provider'}
+            </button>
+          </div>
+          <div className="config-field">
+            <label htmlFor="cfg-llm-tier">Model quality</label>
+            <select
+              id="cfg-llm-tier"
+              value={tierDraft}
+              onChange={(e) => setTierDraft(e.target.value)}
+            >
+              {tierNames.map((tier) => {
+                const model = providers.find((p) => p.name === providerDraft)?.tiers?.[tier];
+                return (
+                  <option key={tier} value={tier}>
+                    {formatKey(tier)}
+                    {model ? ` — ${model}` : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+          <div className="config-actions">
+            {tierError && <p className="alert alert--error">{tierError}</p>}
+            {tierOk && <p className="alert alert--success">Saved.</p>}
+            <button
+              className="btn-primary"
+              onClick={handleTierSave}
+              disabled={tierSaving || !tierDraft}
+            >
+              {tierSaving ? 'Saving…' : 'Save model quality'}
             </button>
           </div>
         </section>

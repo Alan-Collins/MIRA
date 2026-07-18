@@ -91,6 +91,13 @@ class MaxTokensExceededError(Exception):
         self.partial_text = partial_text
 
 
+# Coarse, provider-independent quality tiers a deployment picks from. MIRA uses
+# one tier deployment-wide (system-config key ``llm_model_tier``); each provider
+# maps these names to concrete model ids via ``LLMProvider.MODEL_TIERS``.
+MODEL_TIER_NAMES: tuple[str, ...] = ("fast", "balanced", "best")
+DEFAULT_MODEL_TIER = "balanced"
+
+
 class LLMProvider(ABC):
     """A single-turn LLM transport.
 
@@ -102,8 +109,35 @@ class LLMProvider(ABC):
 
     name: ClassVar[str]
     display_name: ClassVar[str]
-    # Last-resort model when neither the call site nor system config supplies one.
+    # Last-resort model when neither the call site nor a tier supplies one; by
+    # convention equal to the "balanced" tier.
     default_model: ClassVar[str]
+    # Quality tier -> concrete model id. Empty means every tier resolves to
+    # ``default_model`` — a minimal plugin need not define tiers.
+    MODEL_TIERS: ClassVar[dict[str, str]] = {}
+
+    def model_for_tier(self, tier: str) -> str:
+        """Concrete model id for a quality tier on this provider.
+
+        An instance-level exact-model pin (e.g. an env override such as
+        ``MIRA_OPENAI_MODEL``) wins over the tier map; otherwise the tier is
+        looked up, falling back to ``default_model`` for any tier this provider
+        (or a minimal plugin) does not define.
+        """
+        pin = getattr(self, "_model_pin", None)
+        if pin:
+            return pin
+        return self.MODEL_TIERS.get(tier) or self.default_model
+
+    @classmethod
+    def tier_models(cls) -> dict[str, str]:
+        """The ``{tier: model}`` map for the manager UI to display.
+
+        Every tier name is present; tiers a provider does not define show
+        ``default_model``. Instance-level pins are not reflected here (this is a
+        class-level, display-oriented view).
+        """
+        return {tier: cls.MODEL_TIERS.get(tier, cls.default_model) for tier in MODEL_TIER_NAMES}
 
     @classmethod
     @abstractmethod

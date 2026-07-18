@@ -58,6 +58,10 @@ class MockLLM:
         self._index += 1
         return response
 
+    async def current_model(self) -> str:
+        # Stands in for the deployment-wide tier → concrete model resolution.
+        return "tier-model"
+
 
 # ---------------------------------------------------------------------------
 # ProfileRepository
@@ -1390,55 +1394,29 @@ async def test_format_transcript_produces_role_colon_content() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Per-role model override via config_repo
+# Model selection: deployment-wide tier, with an optional constructor pin
 # ---------------------------------------------------------------------------
 
 
-async def test_summarizer_uses_config_repo_model_override(
+async def test_summarizer_uses_tier_model_by_default(
     make_summarizer, repo: ProfileRepository, conn
 ) -> None:
-    """When summarizer_model is set in config_repo, run_pipeline passes it to the LLM."""
-    from mira.storage.config_repository import ConfigRepository
-
+    """Unpinned, the summarizer records/passes the LLMService tier-resolved model."""
     await _seed_evidence_exercise(conn)
-    config_repo = ConfigRepository(conn)
-    await config_repo.set("summarizer_model", "claude-opus-4-7")
     summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
-    summarizer._config_repo = config_repo
-    summarizer._model = "constructor-fallback"
+    summarizer._model = None  # no exact-model pin → use the deployment tier
 
     await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
-    assert llm.calls[0]["kwargs"]["model"] == "claude-opus-4-7"
+    assert llm.calls[0]["kwargs"]["model"] == "tier-model"
 
 
-async def test_summarizer_falls_back_to_constructor_model_without_config(
+async def test_summarizer_constructor_model_pins_exact_model(
     make_summarizer, repo: ProfileRepository, conn
 ) -> None:
-    """When no config_repo is supplied, run_pipeline uses the constructor model."""
+    """An explicit constructor model pins that exact id, bypassing the tier."""
     await _seed_evidence_exercise(conn)
     summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
-    # full=True already sets model="test-model"; override to assert fallback explicitly.
-    summarizer._config_repo = None
-    summarizer._model = "constructor-fallback"
+    summarizer._model = "pinned-model"
 
     await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
-    assert llm.calls[0]["kwargs"]["model"] == "constructor-fallback"
-
-
-async def test_summarizer_falls_back_when_config_key_missing(
-    make_summarizer, repo: ProfileRepository, conn
-) -> None:
-    """When config_repo lacks the summarizer_model key, fall back to constructor model."""
-    from mira.storage.config_repository import ConfigRepository
-
-    await _seed_evidence_exercise(conn)
-    config_repo = ConfigRepository(conn)
-    # The test conn fixture runs schema.sql but does not seed CONFIG_DEFAULTS,
-    # so summarizer_model is absent from system_config — get() returns None.
-    assert await config_repo.get("summarizer_model") is None
-    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
-    summarizer._config_repo = config_repo
-    summarizer._model = "constructor-fallback"
-
-    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
-    assert llm.calls[0]["kwargs"]["model"] == "constructor-fallback"
+    assert llm.calls[0]["kwargs"]["model"] == "pinned-model"

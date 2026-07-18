@@ -130,7 +130,6 @@ class AssessorHandler(PersonaHandler):
                 system=system, messages=history,
                 tools=ASSESSOR_TOOLS,
                 tool_executor=executor.execute,
-                model=await svc._model_for("mentor_model"),
                 cache=True,
                 user_id=user_id,
                 label="testout",

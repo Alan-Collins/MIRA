@@ -263,11 +263,6 @@ class ChatService:
         # supplies that, so two simultaneous joins still yield exactly one reply.
         self._greeting_in_flight: set[str] = set()
 
-    async def _model_for(self, config_key: str) -> str | None:
-        if self._config_repo is None:
-            return None
-        return await self._config_repo.get(config_key)
-
     def _session_uid(self, conv_id: str) -> int | None:
         """Numeric users.id for the conversation's joined owner, or None."""
         user = self._session_user.get(conv_id)
@@ -671,7 +666,6 @@ class ChatService:
         on_preamble=None,
     ) -> str:
         """One pair-coder LLM call, with the hidden-test tool when the exercise has one."""
-        model = await self._model_for("pair_coder_model")
         if self._has_hidden_test_tool(exercise):
             return await self._llm.complete_with_tools(
                 system=system,
@@ -681,7 +675,6 @@ class ChatService:
                     conv_id=conv_id, user_id=user_id, exercise=exercise
                 ),
                 output_config=output_config,
-                model=model,
                 cache=True,
                 user_id=user_id,
                 label=self.usage_label(conv_id, "pair_coder"),
@@ -693,7 +686,6 @@ class ChatService:
             system=system,
             messages=messages,
             output_config=output_config,
-            model=model,
             cache=True,
             user_id=user_id,
             label=self.usage_label(conv_id, "pair_coder"),
@@ -1265,12 +1257,10 @@ class ChatService:
             system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
             if exercise and exercise.manager_prompt:
                 system += "\n\n" + manager_prompt_block(exercise.manager_prompt)
-            model = await self._model_for("student_model")
             raw = await self._run_greeting_llm(conv_id, lambda: self._llm.complete(
                 system=system,
                 messages=[{"role": "user", "content": greeting}],
                 output_config=STUDENT_OUTPUT_CONFIG,
-                model=model,
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label=self.usage_label(conv_id, "student"),
@@ -1312,12 +1302,10 @@ class ChatService:
             exercise = self._session_exercise.get(conv_id)
             mode = (exercise.mode or "driver") if exercise else "driver"
             system = self._render_pair_system(conv_id)
-            model = await self._model_for("pair_coder_model")
             raw = await self._run_greeting_llm(conv_id, lambda: self._llm.complete(
                 system=system,
                 messages=[{"role": "user", "content": greeting}],
                 output_config=PAIR_OUTPUT_CONFIG if mode == "navigator" else None,
-                model=model,
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label=self.usage_label(conv_id, "pair_coder"),
@@ -1356,11 +1344,9 @@ class ChatService:
             return
         try:
             system = self._render_broken_code_system(conv_id)
-            model = await self._model_for("broken_code_model")
             reply = await self._run_greeting_llm(conv_id, lambda: self._llm.complete(
                 system=system,
                 messages=[{"role": "user", "content": greeting}],
-                model=model,
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label=self.usage_label(conv_id, "broken_code"),
@@ -1453,11 +1439,9 @@ class ChatService:
             return
         try:
             system = self._render_predict_run_system(conv_id)
-            model = await self._model_for("predict_run_model")
             reply = await self._run_greeting_llm(conv_id, lambda: self._llm.complete(
                 system=system,
                 messages=[{"role": "user", "content": greeting}],
-                model=model,
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label=self.usage_label(conv_id, "predict_run"),
@@ -1576,11 +1560,9 @@ class ChatService:
                     evidence_repo=self._evidence_repo,
                 ),
             )
-            model = await self._model_for("mentor_model")
             reply = await self._run_greeting_llm(conv_id, lambda: self._llm.complete(
                 system=system,
                 messages=[{"role": "user", "content": greeting}],
-                model=model,
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label="testout",

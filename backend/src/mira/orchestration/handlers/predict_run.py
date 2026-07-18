@@ -26,7 +26,6 @@ class PredictRunHandler(PersonaHandler):
             reply = await svc._llm.complete(
                 system=system,
                 messages=ctx.history,
-                model=await svc._model_for("predict_run_model"),
                 cache=True,
                 user_id=user_id,
                 label=svc.usage_label(conv_id, "predict_run"),

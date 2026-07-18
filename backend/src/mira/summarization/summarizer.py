@@ -28,7 +28,6 @@ from pydantic import BaseModel, Field, ValidationError
 if TYPE_CHECKING:
     from mira.storage.config_repository import ConfigRepository
 
-_MODEL_CONFIG_KEY = "summarizer_model"
 
 logger = logging.getLogger(__name__)
 
@@ -449,12 +448,11 @@ class Summarizer:
         self._config_repo = config_repo
         self._loader = PromptLoader(prompts_dir)
 
-    async def _resolve_model(self) -> str | None:
-        if self._config_repo is not None:
-            value = await self._config_repo.get(_MODEL_CONFIG_KEY)
-            if value:
-                return value
-        return self._model
+    async def _resolve_model(self) -> str:
+        # A single deployment-wide quality tier (resolved by LLMService against
+        # the active provider) governs model choice; an explicit constructor
+        # model still pins it for tests/advanced use.
+        return self._model or await self._llm.current_model()
 
     # ------------------------------------------------------------------
     # Public API

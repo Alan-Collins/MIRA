@@ -254,21 +254,11 @@ async def test_chat_turn_without_hidden_tests_uses_plain_complete():
     assert llm.complete_with_tools.await_count == 0
 
 
-class FakeConfigRepo:
-    def __init__(self, values: dict[str, str]) -> None:
-        self._values = values
-
-    async def get(self, key: str):
-        return self._values.get(key)
-
-
-async def test_broken_code_turn_uses_broken_code_model_config():
+async def test_broken_code_turn_delegates_model_to_service_tier():
+    """The handler no longer selects a per-persona model — model choice is the
+    deployment-wide tier resolved inside LLMService, so no `model` is passed."""
     exercise = _broken_exercise()
     service, repo, conns, llm = _make_service(exercise)
-    service._config_repo = FakeConfigRepo({
-        "broken_code_model": "model-bc",
-        "pair_coder_model": "model-pair",
-    })
     ws = FakeWS()
     conns.register("broken-code-m", ws)
     await repo.ensure_session("broken-code-m", "broken_code", user_id=1)
@@ -280,16 +270,12 @@ async def test_broken_code_turn_uses_broken_code_model_config():
 
     await service.on_chat_message(conv_id="broken-code-m", content="diagnosis?", user=UserRef(id=1, username="alice"))
 
-    assert llm.complete_with_tools.call_args.kwargs["model"] == "model-bc"
+    assert "model" not in llm.complete_with_tools.call_args.kwargs
 
 
-async def test_broken_code_greeting_uses_broken_code_model_config():
+async def test_broken_code_greeting_delegates_model_to_service_tier():
     exercise = _broken_exercise()
     service, repo, conns, llm = _make_service(exercise)
-    service._config_repo = FakeConfigRepo({
-        "broken_code_model": "model-bc",
-        "pair_coder_model": "model-pair",
-    })
     ws = FakeWS()
     conns.register("broken-code-mg", ws)
 
@@ -300,7 +286,7 @@ async def test_broken_code_greeting_uses_broken_code_model_config():
     await _drain_background_tasks()
 
     assert llm.complete.await_count == 1
-    assert llm.complete.call_args.kwargs["model"] == "model-bc"
+    assert "model" not in llm.complete.call_args.kwargs
 
 
 async def test_auto_greeting_fires_for_fresh_broken_code_session():

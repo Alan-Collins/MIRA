@@ -34,9 +34,23 @@ const USERS_RESPONSE = [
 
 const PROVIDERS_RESPONSE = {
   providers: [
-    { name: 'anthropic', display_name: 'Anthropic (Claude)', configured: true, active: true },
-    { name: 'openai', display_name: 'OpenAI', configured: false, active: false },
+    {
+      name: 'anthropic',
+      display_name: 'Anthropic (Claude)',
+      configured: true,
+      active: true,
+      tiers: { fast: 'claude-haiku-4-5', balanced: 'claude-sonnet-4-6', best: 'claude-opus-4-8' },
+    },
+    {
+      name: 'openai',
+      display_name: 'OpenAI',
+      configured: false,
+      active: false,
+      tiers: { fast: 'gpt-5.6-luna', balanced: 'gpt-5.6-terra', best: 'gpt-5.6-sol' },
+    },
   ],
+  model_tier_names: ['fast', 'balanced', 'best'],
+  model_tier: 'balanced',
 };
 
 function routedFetch(overrides: Record<string, unknown> = {}) {
@@ -288,6 +302,56 @@ describe('SystemConfigView — LLM provider section', () => {
     expect(patchCall).toBeDefined();
     const body = JSON.parse(patchCall![1].body as string);
     expect(body.updates.llm_provider).toBe('anthropic');
+  });
+
+  it('renders the model-quality selector with the active provider models', async () => {
+    mockFetch.mockImplementation(routedFetch());
+    await renderView();
+    const tierSelect = await screen.findByRole('combobox', { name: /model quality/i });
+    expect(tierSelect).toHaveValue('balanced');
+    // Options are labeled with the active (anthropic) provider's concrete models.
+    expect(
+      screen.getByRole('option', { name: /Balanced — claude-sonnet-4-6/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Fast — claude-haiku-4-5/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Best — claude-opus-4-8/ })).toBeInTheDocument();
+  });
+
+  it('model-quality options follow the selected provider', async () => {
+    // Both providers configured so OpenAI can be selected as the draft provider.
+    const bothConfigured = {
+      ...PROVIDERS_RESPONSE,
+      providers: PROVIDERS_RESPONSE.providers.map((p) => ({ ...p, configured: true })),
+    };
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/manager/config') return makeResponse(CONFIG_RESPONSE);
+      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+      if (url === '/manager/llm/providers') return makeResponse(bothConfigured);
+      return makeResponse({});
+    });
+    await renderView();
+    await screen.findByRole('combobox', { name: /model quality/i });
+    // Switch the provider draft to OpenAI; tier labels should show its models.
+    const providerSelect = screen.getByRole('combobox', { name: /active llm provider/i });
+    await userEvent.selectOptions(providerSelect, 'openai');
+    expect(screen.getByRole('option', { name: /Balanced — gpt-5.6-terra/ })).toBeInTheDocument();
+  });
+
+  it('saves the tier via PATCH /manager/config with llm_model_tier', async () => {
+    mockFetch.mockImplementation(routedFetch());
+    await renderView();
+    const tierSelect = await screen.findByRole('combobox', { name: /model quality/i });
+    await userEvent.selectOptions(tierSelect, 'best');
+
+    const saveBtn = screen.getByRole('button', { name: /save model quality/i });
+    await userEvent.click(saveBtn);
+
+    const patchCall = mockFetch.mock.calls.find(
+      ([url, opts]: any[]) => url === '/manager/config' && opts?.method === 'PATCH'
+    );
+    expect(patchCall).toBeDefined();
+    const body = JSON.parse(patchCall![1].body as string);
+    expect(body.updates.llm_model_tier).toBe('best');
   });
 });
 

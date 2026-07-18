@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -34,6 +34,8 @@ class ProviderInfo:
     name: str
     display_name: str
     configured: bool
+    # {tier: concrete model id} for the manager's model-quality selector.
+    tiers: dict[str, str] = field(default_factory=dict)
 
 
 class ProviderRegistry:
@@ -73,7 +75,9 @@ class ProviderRegistry:
     def available(self) -> list[ProviderInfo]:
         """List every registered provider with its configured flag, in order."""
         return [
-            ProviderInfo(cls.name, cls.display_name, cls.is_configured())
+            ProviderInfo(
+                cls.name, cls.display_name, cls.is_configured(), cls.tier_models()
+            )
             for cls in self._classes.values()
         ]
 
