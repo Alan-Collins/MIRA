@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
+from dotenv import load_dotenv
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -153,4 +155,17 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
+    # Populate os.environ from .env before anything reads it. pydantic-settings
+    # loads .env only into the Settings object, but the LLM providers detect
+    # their API keys straight off os.environ (env-only key handling per the
+    # plugin contract). Without this, a valid .env yields "No LLM provider is
+    # configured" at startup. Real environment variables take precedence (no
+    # override), matching pydantic's own env > .env ordering.
+    #
+    # Tests set MIRA_DISABLE_DOTENV=1 so the suite stays isolated from whatever
+    # a developer happens to have in their local .env (provider selection, model
+    # pins, etc.).
+    if not os.environ.get("MIRA_DISABLE_DOTENV"):
+        env_file = Settings.model_config.get("env_file") or ".env"
+        load_dotenv(env_file)
     return Settings()  # type: ignore[call-arg]

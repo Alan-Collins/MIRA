@@ -213,6 +213,9 @@ def _reset_ws_rate_limit_state():
 
 
 def _set_test_env(db_path: Path) -> None:
+    # Keep the suite isolated from a developer's local backend/.env (provider
+    # selection, model pins, extra keys) — get_settings() honors this flag.
+    os.environ["MIRA_DISABLE_DOTENV"] = "1"
     os.environ["ANTHROPIC_API_KEY"] = "test-key"
     os.environ["MIRA_JWT_SECRET"] = "test-secret-for-testing-purposes-only"
     os.environ["MIRA_ADMIN_PASSWORD"] = TEST_ADMIN_PASSWORD

@@ -1,5 +1,26 @@
 # Progress
 
+## ✅ Fix: `.env` never loaded into `os.environ` → "No LLM provider is configured" at startup (2026-07-18)
+
+Bug from the multi-provider refactor. Providers detect their API keys by reading `os.environ`
+directly (`AnthropicProvider.is_configured` → `os.environ.get("ANTHROPIC_API_KEY")`, likewise
+`OpenAIProvider`), but nothing ever loaded `.env` into the process environment. pydantic-settings
+reads `.env` only into the `Settings` object, so a valid `backend/.env` yielded the fail-fast
+`RuntimeError: No LLM provider is configured` even with both keys set. Pre-refactor this worked
+because the key came off the `Settings` object.
+
+- **Fix** — `config.py`: `get_settings()` now calls `load_dotenv()` (python-dotenv, already present
+  via pydantic-settings) before constructing `Settings`, populating `os.environ` from `.env`. Real
+  environment variables still win (no override), matching pydantic's env > .env ordering. Guarded by
+  `MIRA_DISABLE_DOTENV` so tests stay isolated from a developer's local `.env`.
+- **Test isolation** — `tests/conftest.py` `_set_test_env` sets `MIRA_DISABLE_DOTENV=1`. Without it,
+  loading the real `.env` (which has `MIRA_LLM_PROVIDER=openai`) leaked into the global `os.environ`
+  and flipped the default-active provider, breaking `test_llm_provider_routes`.
+- **Tests** — new `tests/test_dotenv_loading.py`: `.env` populates `os.environ`; real env wins over
+  `.env`. TDD red→green. Full suite 2015 passed (1 pre-existing Docker-teardown flake in
+  `test_lti_routes`, unrelated). End-to-end: simulated startup against the real `.env` →
+  `first_configured()` returns `anthropic`, server no longer raises.
+
 ## ✅ Multi-provider LLM: plugin author kit, docs, end-to-end verification (session 4/4) (2026-07-18)
 
 Final session of the multi-provider LLM plan (`.scratch/additional_apis/`). Sessions 1–3 built
