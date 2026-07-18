@@ -1,5 +1,29 @@
 # Progress
 
+## ✅ Anchor-to-top chat scroll with reserved tail room (2026-07-18)
+
+Reworked `MessageList` auto-scroll to fix two regressions: (1) old jump-to-bottom forced phone
+users to scroll up to read the top of long replies; (2) the "don't scroll" fix left short replies on
+large screens streaming in below the fold, so every message needed a manual scroll down. Adopted the
+ChatGPT/Claude pattern.
+
+- **Turn anchor**: when the *student's* message is appended, `scrollIntoView({block:'start'})` lifts
+  its top to the top of the viewport; the reply streams into the room below it. A peer/system append
+  no longer re-anchors (it appears just under the pinned prompt).
+- **Reserved tail room**: a new `.chat-scroll-spacer` (last child of `.chat-messages`) gets an
+  imperatively-set `min-height = clientHeight − turnHeight` so the current turn can actually reach
+  the top even when the reply is short — the missing piece that caused regression (2). Recomputed on
+  every entries change and on window resize.
+- **Streaming**: no chase by default; carry the reader only while they're pinned to the reply's
+  bottom (`atBottomRef`, tracked via `onScroll`, `BOTTOM_THRESHOLD_PX=40`). A floating
+  `.chat-jump-latest` pill appears when content grows below the fold and jumps to the newest text.
+- `stickToBottom` (tour) path unchanged. Wrapped `.chat-messages` in `.chat-messages-wrap`
+  (transparent flex passthrough) to anchor the pill without it scrolling away.
+- **Tests**: rewrote the auto-scroll block (user-append anchors; peer-append doesn't re-anchor;
+  no-chase when scrolled up; follows when pinned via stubbed metrics) + a jump-to-latest test.
+  MessageList 17/17, full frontend suite 1336 passed, tsc clean, production build OK. In-browser
+  streaming feel is worth a manual eyeball (jsdom can't exercise real offsetTop/scrollIntoView).
+
 ## ✅ Strip output-only fields from Anthropic content blocks (2026-07-18)
 
 Bug: after the AI called the unlock_editor tool, `complete_with_tools` iteration 2 hit

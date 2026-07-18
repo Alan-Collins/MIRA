@@ -26,6 +26,16 @@
   background: var(--surface2);
 }
 
+/* Wraps the scroll region so the "jump to latest" pill can be anchored to it
+   without scrolling away with the content. */
+.chat-messages-wrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
 .chat-messages {
   flex: 1;
   overflow-y: auto;
@@ -39,6 +49,41 @@
 .chat-messages::-webkit-scrollbar { width: 5px; }
 .chat-messages::-webkit-scrollbar-track { background: transparent; }
 .chat-messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+/* Reserved runway below the last message so the current turn can be lifted to the
+   top of the viewport. Its height is set imperatively (see MessageList). */
+.chat-scroll-spacer {
+  flex: 0 0 auto;
+  min-height: 0;
+  margin-top: -10px; /* cancel the column gap so an empty spacer adds no visible gap */
+}
+
+/* Floating control shown while newer content has streamed in below the fold. */
+.chat-jump-latest {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  animation: fadeUp 0.15s ease forwards;
+}
+
+.chat-jump-latest:hover {
+  background: var(--surface2);
+  color: var(--text);
+}
 
 .msg-row {
   display: flex;

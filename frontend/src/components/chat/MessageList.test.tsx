@@ -20,9 +20,9 @@ const systemEntry = (id: string, text: string): ChatEntry => ({
 });
 
 describe('MessageList rendering', () => {
-  it('renders nothing when entries array is empty', () => {
+  it('renders no message rows when entries array is empty', () => {
     const { container } = render(<MessageList entries={[]} />);
-    expect(container.querySelector('.chat-messages')?.children).toHaveLength(0);
+    expect(container.querySelectorAll('.msg-row, .msg-system, .msg-marker')).toHaveLength(0);
   });
 
   it('renders a MessageBubble (msg-row) for each chat entry', () => {
@@ -90,6 +90,26 @@ describe('MessageList — message click', () => {
   });
 });
 
+const userEntry = (id: string, text: string): ChatEntry => ({
+  kind: 'chat',
+  id,
+  role: 'user',
+  senderName: 'You',
+  text,
+  ts: '2024-01-01T12:00:00.000Z',
+});
+
+// Stub the layout metrics the scroll logic reads, which jsdom always reports as 0.
+// `replyBottom` (the end of the message content) is the spacer's offsetTop.
+function stubMetrics(
+  el: HTMLElement,
+  { clientHeight, replyBottom }: { clientHeight: number; replyBottom: number },
+) {
+  Object.defineProperty(el, 'clientHeight', { value: clientHeight, configurable: true });
+  const spacer = el.querySelector('.chat-scroll-spacer') as HTMLElement;
+  Object.defineProperty(spacer, 'offsetTop', { value: replyBottom, configurable: true });
+}
+
 describe('MessageList auto-scroll', () => {
   let scrollIntoView: ReturnType<typeof vi.fn>;
   let originalScrollIntoView: typeof Element.prototype.scrollIntoView;
@@ -121,20 +141,44 @@ describe('MessageList auto-scroll', () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
-  // Appending a message (a user send, or the start of a peer reply) should bring
-  // the top of that new message to the top of the viewport.
-  it('scrolls a newly appended message to the top of the viewport', () => {
+  // The turn anchor: when the student sends, bring the top of their message to the
+  // top of the viewport so the reply that follows reads from its beginning.
+  it('scrolls a newly appended user message to the top of the viewport', () => {
     const { rerender } = render(<MessageList entries={[chatEntry('1', 'a')]} />);
     scrollIntoView.mockClear();
-    rerender(<MessageList entries={[chatEntry('1', 'a'), chatEntry('2', 'b')]} />);
+    rerender(<MessageList entries={[chatEntry('1', 'a'), userEntry('2', 'b')]} />);
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
   });
 
-  // A streaming delta grows the last entry's text but does not add an entry — the
-  // view must not be dragged around while the reader is reading.
-  it('does not scroll when the last message grows (streaming delta)', () => {
-    const { rerender, container } = render(
-      <MessageList entries={[chatEntry('1', 'a'), chatEntry('2', 'hel')]} />,
+  // The peer reply must NOT re-anchor — it appears just below the pinned prompt.
+  // With the reader parked at the top (not at the bottom), nothing should move.
+  it('does not re-anchor or chase when a peer reply is appended below the prompt', () => {
+    const { rerender, container } = render(<MessageList entries={[chatEntry('1', 'a')]} />);
+    // Send: anchors the prompt to the top, leaving the reader away from the bottom.
+    rerender(<MessageList entries={[chatEntry('1', 'a'), userEntry('2', 'q')]} />);
+    const el = container.querySelector('.chat-messages') as HTMLElement;
+    let scrollTopSets = 0;
+    Object.defineProperty(el, 'scrollTop', {
+      get: () => 0,
+      set: () => { scrollTopSets += 1; },
+      configurable: true,
+    });
+    scrollIntoView.mockClear();
+    // Peer reply begins streaming in.
+    rerender(
+      <MessageList entries={[chatEntry('1', 'a'), userEntry('2', 'q'), chatEntry('3', 'hi')]} />,
+    );
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(scrollTopSets).toBe(0);
+  });
+
+  // A streaming delta grows the last entry's text but does not add an entry. While
+  // the reader has scrolled up (is not pinned to the bottom), the view stays put.
+  it('does not chase a streaming delta when the reader has scrolled up', () => {
+    const { rerender, container } = render(<MessageList entries={[chatEntry('1', 'a')]} />);
+    rerender(<MessageList entries={[chatEntry('1', 'a'), userEntry('2', 'q')]} />);
+    rerender(
+      <MessageList entries={[chatEntry('1', 'a'), userEntry('2', 'q'), chatEntry('3', 'hel')]} />,
     );
     const el = container.querySelector('.chat-messages') as HTMLElement;
     let scrollTopSets = 0;
@@ -144,9 +188,50 @@ describe('MessageList auto-scroll', () => {
       configurable: true,
     });
     scrollIntoView.mockClear();
-    rerender(<MessageList entries={[chatEntry('1', 'a'), chatEntry('2', 'hello world')]} />);
-    expect(scrollIntoView).not.toHaveBeenCalled();
+    rerender(
+      <MessageList
+        entries={[chatEntry('1', 'a'), userEntry('2', 'q'), chatEntry('3', 'hello world')]}
+      />,
+    );
     expect(scrollTopSets).toBe(0);
+  });
+
+  // If the reader is pinned to the bottom (watching the newest text appear), a
+  // streaming delta should follow so the reply's bottom stays in view.
+  it('follows a streaming delta when the reader is pinned to the bottom', () => {
+    const { rerender, container } = render(
+      <MessageList entries={[chatEntry('1', 'streaming')]} />,
+    );
+    // Mount lands at the bottom, so the reader starts pinned. Stub the metrics so
+    // the reply overflows and following resolves to a concrete scrollTop target.
+    const el = container.querySelector('.chat-messages') as HTMLElement;
+    let scrollTop = 0;
+    Object.defineProperty(el, 'scrollTop', {
+      get: () => scrollTop,
+      set: (v: number) => { scrollTop = v; },
+      configurable: true,
+    });
+    stubMetrics(el, { clientHeight: 200, replyBottom: 500 });
+    rerender(<MessageList entries={[chatEntry('1', 'streaming a much longer reply now')]} />);
+    // replyBottom(500) - clientHeight(200) = 300
+    expect(scrollTop).toBe(300);
+  });
+});
+
+describe('MessageList — jump to latest', () => {
+  it('offers a "jump to latest" control once a reply grows below the fold', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<MessageList entries={[chatEntry('1', 'a')]} />);
+    // Send (anchors to top, reader no longer at bottom), then a reply arrives below.
+    rerender(<MessageList entries={[chatEntry('1', 'a'), userEntry('2', 'q')]} />);
+    expect(screen.queryByRole('button', { name: /jump to latest/i })).not.toBeInTheDocument();
+    rerender(
+      <MessageList entries={[chatEntry('1', 'a'), userEntry('2', 'q'), chatEntry('3', 'reply')]} />,
+    );
+    const jump = screen.getByRole('button', { name: /jump to latest/i });
+    await user.click(jump);
+    // Clicking jumps to the newest content and dismisses the control.
+    expect(screen.queryByRole('button', { name: /jump to latest/i })).not.toBeInTheDocument();
   });
 });
 
