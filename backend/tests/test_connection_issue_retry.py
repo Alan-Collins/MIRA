@@ -35,6 +35,23 @@ class FlakyLLM:
         raise self._boom()
 
 
+class ForbiddenLLM:
+    """Every completion fails with a non-transient auth/permission error (401)."""
+
+    def _boom(self) -> LLMProviderError:
+        return LLMProviderError(
+            "You have insufficient permissions for this operation.",
+            status_code=401,
+            error_type="invalid_request_error",
+        )
+
+    async def complete(self, **kwargs):
+        raise self._boom()
+
+    async def complete_with_tools(self, **kwargs):
+        raise self._boom()
+
+
 @pytest.fixture
 async def repo(tmp_path: Path):
     r = SqliteRepository(tmp_path / "t.sqlite")
@@ -45,10 +62,10 @@ async def repo(tmp_path: Path):
         await r.close()
 
 
-def _chat_service(repo: SqliteRepository) -> ChatService:
+def _chat_service(repo: SqliteRepository, llm=None) -> ChatService:
     return ChatService(
         repo=repo,
-        llm=FlakyLLM(),
+        llm=llm if llm is not None else FlakyLLM(),
         runner=None,
         prompt_loader=PromptLoader(PROMPTS_DIR),
         personas=build_default_registry(),
@@ -89,3 +106,39 @@ async def test_connection_issue_broadcasts_retryable_system_message(repo: Sqlite
         m for m in broadcasts if isinstance(m, SystemMessage) and m.retryable
     ]
     assert retryable, f"expected a retryable system notice, got: {broadcasts}"
+
+
+async def test_auth_error_broadcasts_non_retryable_system_message(repo: SqliteRepository) -> None:
+    # A 401 permissions error is a configuration problem, not a transient outage:
+    # retrying just re-fails, so the notice must NOT be marked retryable.
+    conv_id = "office_hours-auth-notice"
+    await repo.ensure_session(conv_id, kind="student", user_id=None)
+
+    svc = _chat_service(repo, llm=ForbiddenLLM())
+    broadcasts: list[object] = []
+
+    async def _record(_conv_id: str, msg: object) -> None:
+        broadcasts.append(msg)
+
+    svc._broadcast = _record  # type: ignore[assignment]
+
+    await svc.on_chat_message(conv_id=conv_id, content="hello", user=None)
+
+    notices = [m for m in broadcasts if isinstance(m, SystemMessage)]
+    assert notices, f"expected a system notice, got: {broadcasts}"
+    assert all(not m.retryable for m in notices), (
+        f"a 401 must not be presented as retryable, got: {notices}"
+    )
+
+
+async def test_auth_error_leaves_no_persisted_user_message(repo: SqliteRepository) -> None:
+    # Like the transient path, the failed turn is rolled back so the transcript
+    # isn't left with an orphan user turn.
+    conv_id = "office_hours-auth-rollback"
+    await repo.ensure_session(conv_id, kind="student", user_id=None)
+
+    svc = _chat_service(repo, llm=ForbiddenLLM())
+    await svc.on_chat_message(conv_id=conv_id, content="hello", user=None)
+
+    messages = await repo.list_messages(conv_id)
+    assert [m for m in messages if m.role == "user"] == []

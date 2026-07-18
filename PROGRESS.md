@@ -1,5 +1,27 @@
 # Progress
 
+## ✅ Classify LLM 401/403 as non-retryable config error (2026-07-18)
+
+Follow-up after diagnosing a mid-conversation `401 invalid_request_error "insufficient
+permissions"` on `test_broken_code`. Isolation tests against real api.openai.com with the
+deployment key pinned it down: **gpt-5.6-terra specifically** rejects function tools on Chat
+Completions (400 without `reasoning_effort=none`; **401 "insufficient permissions" with it**),
+while **luna and sol do tool calls fine** with our `reasoning_effort=none` fix, and **terra tool
+calls work on the Responses API** (with reasoning intact). So it's an account/project-level,
+terra-specific function-calling permission gap — not a MIRA bug and not a general Chat Completions
+limit. Tier/account remediation is the operator's call (out of scope here).
+
+Code fix taken: `chat_service` previously funnelled **every** `LLMProviderError` into the
+"temporary connection issue… Retry" path — misleading for a 401 that won't fix on retry.
+
+- `on_chat_message` now branches on `exc.status_code`: 401/403 → `_AUTH_ERROR_NOTICE`
+  (retryable=**False**, logged as an auth/permission error naming the key/model-permission check);
+  everything else (5xx/429/network) keeps the transient retryable path. Rollback of the un-answered
+  user turn happens either way.
+- **Tests** — 2 new in `test_connection_issue_retry.py` (401 → non-retryable notice; 401 still rolls
+  back the user message). Full run 2016 passed; the 3 CLI + 1 LTI failures are pre-existing
+  (`FakeLLM.current_model`), unrelated.
+
 ## ✅ Fix OpenAI tool calls on gpt-5.6 (reasoning_effort=none) (2026-07-18)
 
 Bug: `complete_with_tools` failed against gpt-5.6 models (luna/terra/sol) with a 400 —

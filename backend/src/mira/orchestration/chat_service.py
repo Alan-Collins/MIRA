@@ -130,6 +130,15 @@ _CONNECTION_ISSUE_NOTICE = (
     "Use the Retry button below to resend your message."
 )
 
+# A 401/403 is a credential/permission/configuration problem (bad or unscoped
+# API key, a model the key isn't entitled to use, etc.) — it will not resolve on
+# retry, so the notice is NOT retryable and asks an admin to check configuration.
+_AUTH_ERROR_NOTICE = (
+    "The assistant is unavailable due to a configuration problem "
+    "(the AI provider rejected the request as unauthorized). "
+    "This will not resolve by retrying — please contact your administrator."
+)
+
 # Backoff (seconds) between auto-greeting LLM retries on a transient LLMProviderError.
 # Its length is the retry count: two entries means up to two retries after the
 # initial attempt. Patched to zeros in tests.
@@ -633,17 +642,28 @@ class ChatService:
             if user_message is not None:
                 await self._repo.delete_message(user_message.id)
             await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
-        except LLMProviderError:
-            # Transient LLM provider failure (outage/overload). The error is
-            # raised by the LLM call before any reply is persisted, so — exactly
-            # like the daily-cap path — roll back the just-persisted user message
-            # and tell the client the failure is retryable. The client keeps the
-            # text and offers a Retry button that resends it once the API recovers.
-            logger.exception("LLM call failed with a connection issue for %s", conv_id)
+        except LLMProviderError as exc:
+            # The error is raised by the LLM call before any reply is persisted,
+            # so — exactly like the daily-cap path — roll back the just-persisted
+            # user message either way. What differs is whether the client should
+            # retry: a 401/403 is an auth/permission/configuration failure that
+            # will not fix itself on retry, whereas outages/overloads (5xx/429/
+            # network) are transient and worth resending once the API recovers.
+            is_auth_error = exc.status_code in (401, 403)
+            if is_auth_error:
+                logger.error(
+                    "LLM call rejected as unauthorized (status=%s) for %s — "
+                    "check the provider API key / model permissions",
+                    exc.status_code,
+                    conv_id,
+                )
+            else:
+                logger.exception("LLM call failed with a connection issue for %s", conv_id)
             if user_message is not None:
                 await self._repo.delete_message(user_message.id)
+            notice = _AUTH_ERROR_NOTICE if is_auth_error else _CONNECTION_ISSUE_NOTICE
             await self._broadcast(
-                conv_id, SystemMessage(content=_CONNECTION_ISSUE_NOTICE, retryable=True)
+                conv_id, SystemMessage(content=notice, retryable=not is_auth_error)
             )
 
         # Summarisation is NOT fired here: running the pipeline every few turns is
