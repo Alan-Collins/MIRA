@@ -90,3 +90,42 @@ def test_estimated_spend_usd_combined_sonnet() -> None:
 def test_estimated_spend_usd_zero_tokens() -> None:
     spend = estimated_spend_usd(model="claude-sonnet-4-6", input_tokens=0, output_tokens=0)
     assert spend == 0.0
+
+
+# --- OpenAI models ---------------------------------------------------------
+
+
+def test_openai_default_model_rates() -> None:
+    rates = resolve_rates("gpt-5.6-terra")
+    # cache_creation equals input (OpenAI doesn't bill cache writes separately).
+    assert rates == {
+        "input": 2.50,
+        "output": 15.00,
+        "cache_creation": 2.50,
+        "cache_read": 0.25,
+    }
+
+
+def test_openai_mini_and_nano_win_over_base_prefix() -> None:
+    """More specific substrings must beat the bare 'gpt-5.4' prefix."""
+    assert resolve_rates("gpt-5.4-mini")["input"] == 0.75
+    assert resolve_rates("gpt-5.4-nano")["input"] == 0.20
+    assert resolve_rates("gpt-5.4")["input"] == 2.50
+
+
+def test_openai_flagship_rates() -> None:
+    assert resolve_rates("gpt-5.6-sol") == {
+        "input": 5.00,
+        "output": 30.00,
+        "cache_creation": 5.00,
+        "cache_read": 0.50,
+    }
+
+
+def test_openai_estimated_spend_uses_cached_read_discount() -> None:
+    spend = estimated_spend_usd(
+        model="gpt-5.6-terra",
+        input_tokens=0, output_tokens=0,
+        cache_read_tokens=1_000_000,
+    )
+    assert spend == pytest.approx(0.25)

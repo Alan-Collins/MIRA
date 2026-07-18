@@ -1,5 +1,49 @@
 # Progress
 
+## ✅ Multi-provider LLM Session 3: built-in OpenAI provider (2026-07-18)
+
+Ran `.scratch/additional_apis/03_openai_provider.md` (step 3 of 4). No DB/protocol change. Added
+`openai==2.46.0` (`uv add openai`).
+
+- **`llm/providers/openai.py`** (new) — `OpenAIProvider(LLMProvider)`, `name="openai"`,
+  `@register_provider`, the only module besides `anthropic.py` allowed to import `openai`. Uses
+  **Chat Completions** (`AsyncOpenAI().chat.completions.create`), not the Responses API: MIRA replays
+  a full stateless message list each call (maps 1:1) and Chat Completions is the compatibility surface
+  for vLLM/Ollama/LiteLLM/in-house gateways — with `OPENAI_BASE_URL` this one provider also covers an
+  institution's OpenAI-compatible server. Translation internal (Anthropic-shaped) ⇄ OpenAI: system
+  str/block-list → one leading `system` message (block lists flattened, `cache_control` stripped);
+  assistant `tool_use` → `tool_calls`; user `tool_result` → **one `role:"tool"` message per**
+  `tool_call_id`, ordered immediately after the assistant call, trailing user text as its own message
+  (footgun 2); tools → `function`/`parameters`; `output_config` → `response_format` json_schema
+  **non-strict** (footgun 3 — MIRA's summarizer schema uses `minLength`, unsupported by strict; persona
+  schemas left untouched per spec); `max_tokens` → **`max_completion_tokens`** (gpt-5.x rejects the
+  legacy param); `cache` hint ignored, no cache params outbound. Response: content → text/`tool_use`
+  blocks (arguments `json.loads` failures wrapped as `LLMProviderError`, footgun 4), `finish_reason` →
+  `stop_reason` (`stop`→`end_turn`, `tool_calls`→`tool_use`, `length`→`max_tokens`, else passthrough),
+  usage `prompt/completion_tokens` + `prompt_tokens_details.cached_tokens` → cache_read (cache_creation
+  0). Streaming: `stream=True` + `stream_options={"include_usage": true}` (footgun 5), forwards text
+  deltas until first `tool_calls` chunk then suppresses; assembles tool calls by `index`; `openai.APIError`
+  hierarchy wrapped into `LLMProviderError` (status/type/request_id/message).
+- **`default_model = "gpt-5.6-terra"`** — balanced mid-tier of the current gpt-5.6 generation (parallels
+  the Anthropic sonnet-tier default); `MIRA_OPENAI_MODEL` overrides it on the instance. Verified current
+  model line + per-MTok pricing from the OpenAI docs (July 2026).
+- **`llm/pricing.py`** — `resolve_rates` now spans providers: ordered OpenAI substring table
+  (gpt-5.6 sol/terra/luna, gpt-5.5, gpt-5.4 + -mini/-nano, most-specific-first) with cached-input
+  discount as cache_read and cache_creation = input (OpenAI doesn't bill cache writes). Unknown names
+  still fall back to Sonnet (conservative). Docstring updated.
+- **Config (env-only)** — `OPENAI_API_KEY` (drives `is_configured()`), optional `OPENAI_BASE_URL`,
+  optional `MIRA_OPENAI_MODEL`; commented in `.env.example`. Registered as built-in via
+  `providers/__init__.py`, so `GET /manager/llm/providers` lists it automatically.
+
+Tests: new `test_openai_provider.py` (33 — request/response/streaming translation, multi-tool split &
+ordering, cache stripping, JSON-arg failure, finish_reason table, usage mapping, two-cycle round-trip,
+registry + env config) + OpenAI cases in `test_pricing.py` (4) + `test_llm_provider_routes.py` (1).
+Backend **1974 passed, 29 skipped**. `grep` confirms `import openai` only in `providers/openai.py`.
+
+**No live smoke performed: `OPENAI_API_KEY` is not set in this session's environment.** The end-to-end
+student/mentor turns against a real OpenAI backend remain unverified — run them once a key is available
+(session 4 covers end-to-end verification).
+
 ## ✅ Multi-provider LLM Session 2: registry, drop-in discovery, in-app selection (2026-07-18)
 
 Ran `.scratch/additional_apis/02_registry_and_selection.md` (step 2 of 4). No DB/protocol change.

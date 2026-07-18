@@ -71,6 +71,17 @@ def test_list_providers_shape_and_anthropic_active(client: TestClient):
     assert anthropic["active"] is True
 
 
+def test_list_providers_includes_builtin_openai(client: TestClient, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    token = _manager_token(client)
+    providers = client.get("/manager/llm/providers", headers=_auth(token)).json()["providers"]
+    openai_info = next(p for p in providers if p["name"] == "openai")
+    assert openai_info["display_name"] == "OpenAI"
+    # Without OPENAI_API_KEY the built-in lists as unconfigured/inactive.
+    assert openai_info["configured"] is False
+    assert openai_info["active"] is False
+
+
 def test_list_providers_reflects_configured_selection(client: TestClient):
     token = _manager_token(client)
     # Select anthropic explicitly; it stays active because it is configured.
