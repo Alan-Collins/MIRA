@@ -212,19 +212,19 @@ async def test_tools_omitted_when_none(provider):
     assert "tools" not in _last_kwargs(fake)
 
 
-async def test_reasoning_effort_none_when_tools_present(provider):
-    # gpt-5.6+ rejects function tools unless reasoning_effort is explicitly
-    # 'none' on Chat Completions (the model default is non-none).
+async def test_reasoning_effort_never_sent_with_tools(provider):
+    # This provider is scoped to local / OpenAI-compatible servers. The old
+    # gpt-5.6-only reasoning_effort="none" tool hack is gone: real OpenAI gpt
+    # (which needs it, yet terra rejects tools *with* it) goes through the
+    # Responses provider instead, and local servers don't want it.
     prov, fake = provider
     fake.completions.result = _completion(content="hi")
     tools = [{"name": "lookup", "description": "find it", "input_schema": {"type": "object"}}]
     await prov.generate(_request(tools=tools))
-    assert _last_kwargs(fake)["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in _last_kwargs(fake)
 
 
-async def test_reasoning_effort_omitted_when_no_tools(provider):
-    # Tool-less calls (pipeline workers, tool-less turns) keep the model's
-    # default reasoning — no reasoning_effort is sent.
+async def test_reasoning_effort_never_sent_without_tools(provider):
     prov, fake = provider
     fake.completions.result = _completion(content="hi")
     await prov.generate(_request(tools=None))
@@ -630,26 +630,34 @@ def test_registered_as_builtin():
     assert registry._classes["openai"] is OpenAIProvider
 
 
-def test_is_configured_reflects_env(monkeypatch):
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+def test_is_configured_reflects_base_url(monkeypatch):
+    # A local server is defined by its URL, so configuration keys off
+    # LOCAL_LLM_BASE_URL (not the key — local servers usually ignore it). This
+    # keeps the provider "configured" only when actually set up, so it doesn't
+    # collide with the Responses provider's OPENAI_API_KEY.
+    monkeypatch.delenv("LOCAL_LLM_BASE_URL", raising=False)
     assert OpenAIProvider.is_configured() is False
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("LOCAL_LLM_BASE_URL", "http://localhost:11434/v1")
     assert OpenAIProvider.is_configured() is True
 
 
 def test_create_reads_env(monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    monkeypatch.setenv("MIRA_OPENAI_MODEL", "gpt-custom")
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.setenv("LOCAL_LLM_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("LOCAL_LLM_MODEL", "qwen3:8b")
+    monkeypatch.delenv("LOCAL_LLM_API_KEY", raising=False)
     prov = OpenAIProvider.create()
-    # MIRA_OPENAI_MODEL is an exact-model pin that overrides every quality tier.
-    assert prov.model_for_tier("balanced") == "gpt-custom"
-    assert prov.model_for_tier("fast") == "gpt-custom"
+    # LOCAL_LLM_MODEL is an exact-model pin that overrides every quality tier.
+    assert prov.model_for_tier("balanced") == "qwen3:8b"
+    assert prov.model_for_tier("fast") == "qwen3:8b"
 
 
-def test_model_tiers_map_to_current_generation():
+def test_no_hardcoded_model_tiers():
+    # No gpt-5.6 tier map: a local server serves one model, named via
+    # LOCAL_LLM_MODEL. Every tier resolves to default_model.
+    assert OpenAIProvider.MODEL_TIERS == {}
+    default = OpenAIProvider.default_model
     assert OpenAIProvider.tier_models() == {
-        "fast": "gpt-5.6-luna",
-        "balanced": "gpt-5.6-terra",
-        "best": "gpt-5.6-sol",
+        "fast": default,
+        "balanced": default,
+        "best": default,
     }

@@ -72,7 +72,6 @@ from ._openai_shared import (
 from ._openai_shared import (
     strip_cache_control as _strip_cache_control,
 )
-from .openai import OpenAIProvider
 
 
 def _translate_input(messages: list[dict]) -> list[dict]:
@@ -196,11 +195,18 @@ class OpenAIResponsesProvider(LLMProvider):
     """OpenAI Responses translation layer, ``base_url``-overridable."""
 
     name: ClassVar[str] = "openai_responses"
-    display_name: ClassVar[str] = "OpenAI (Responses)"
-    # Same model family as the Chat Completions provider; reuse the map so the
-    # two never drift.
-    default_model: ClassVar[str] = OpenAIProvider.default_model
-    MODEL_TIERS: ClassVar[dict[str, str]] = dict(OpenAIProvider.MODEL_TIERS)
+    # This is the provider that actually works against real OpenAI (tools +
+    # reasoning together), so it owns the plain "OpenAI" name. The Chat
+    # Completions provider is scoped to local / OpenAI-compatible servers.
+    display_name: ClassVar[str] = "OpenAI"
+    # Real-OpenAI gpt-5.6 tier map. (The sibling Chat Completions provider is
+    # local-only and defines no tiers, so this can no longer be shared with it.)
+    default_model: ClassVar[str] = "gpt-5.6-terra"
+    MODEL_TIERS: ClassVar[dict[str, str]] = {
+        "fast": "gpt-5.6-luna",
+        "balanced": "gpt-5.6-terra",
+        "best": "gpt-5.6-sol",
+    }
 
     def __init__(
         self, *, api_key: str, base_url: str | None = None, model: str | None = None

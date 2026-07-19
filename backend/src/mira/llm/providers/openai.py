@@ -1,26 +1,24 @@
-"""OpenAI provider — the only module (besides ``anthropic.py``) allowed to
-import the ``openai`` SDK.
+"""OpenAI-compatible (local / self-hosted) provider — one of two modules
+(besides ``anthropic.py``) allowed to import the ``openai`` SDK.
 
-Uses **Chat Completions** (``AsyncOpenAI().chat.completions.create``). This is
-the compatibility surface for in-house servers: it is the de-facto wire format
-implemented by vLLM, Ollama, LiteLLM proxies, and most gateways, so combined with
-``OPENAI_BASE_URL`` this single provider covers an institution's OpenAI-compatible
-server. It also maps cleanly onto MIRA's stateless replay: MIRA sends the whole
-``messages`` array each call (tool cycles are persisted and replayed — design
-decision #2), which is exactly Chat Completions' request shape.
+Uses **Chat Completions** (``AsyncOpenAI().chat.completions.create``), the
+de-facto wire format implemented by vLLM, Ollama, LiteLLM proxies, and most
+gateways. Its audience is a deployment's **own self-hosted model**: point it at
+your server with ``LOCAL_LLM_BASE_URL`` and name the model with
+``LOCAL_LLM_MODEL``. Chat Completions is the universal lowest-common-denominator
+shape — every local stack that matters speaks it — so this single provider
+reaches all of them. It also maps cleanly onto MIRA's stateless replay: MIRA
+sends the whole ``messages`` array each call (tool cycles are persisted and
+replayed — design decision #2), which is exactly Chat Completions' request shape.
 
-For **real OpenAI**, prefer the sibling ``openai_responses.py``
-(``OpenAIResponsesProvider``, ``/v1/responses``). The Responses API is the only
-way to get function tools *and* reasoning together on the gpt-5.6 family: Chat
-Completions *rejects* function tools unless ``reasoning_effort`` is explicitly
-``"none"`` (the model default is non-none, and ``/v1/chat/completions`` errors
-400 on the combination). This provider works around that below by sending
-``reasoning_effort="none"`` **only** when the request carries tools — so the
-tool-using personas work, but with reasoning off. Tool-less calls (pipeline
-workers, tool-less turns) keep the model's default reasoning. If you want tools
-*with* reasoning, select the Responses provider; if you target an
-OpenAI-compatible in-house server (which rarely implements ``/v1/responses``),
-stay on this one.
+For **real OpenAI** (the gpt-5.6 family), use the sibling ``openai_responses.py``
+(``OpenAIResponsesProvider``, ``/v1/responses``) instead — it now carries the
+plain "OpenAI" display name. The Responses API is the only way to get function
+tools *and* reasoning together there: Chat Completions *rejects* function tools
+unless ``reasoning_effort`` is ``"none"`` (the model default is non-none), yet
+gpt-5.6-terra then *rejects tools with* ``reasoning_effort="none"`` — a dead end.
+So this provider deliberately sends **no** ``reasoning_effort`` at all; local
+servers don't need the hack, and real OpenAI gpt can't be served here regardless.
 
 Translation is MIRA-internal (Anthropic-shaped) ⇄ OpenAI:
 
@@ -34,9 +32,9 @@ Translation is MIRA-internal (Anthropic-shaped) ⇄ OpenAI:
   strict mode requires ``additionalProperties: false`` + every property required
   at every level and forbids keywords like ``minLength``, which MIRA's summarizer
   schema uses. Per the session spec we do not edit persona schemas to chase it.
-- ``cache`` hint is ignored (OpenAI caches shared prefixes automatically); no
-  ``cache_control`` is ever emitted, and any such key in replayed history is
-  stripped.
+- ``cache`` hint is ignored (OpenAI-compatible servers cache shared prefixes
+  automatically); no ``cache_control`` is ever emitted, and any such key in
+  replayed history is stripped.
 - ``max_tokens`` → ``max_completion_tokens`` (the current output-limit param;
   the ``gpt-5``-era models reject the legacy ``max_tokens``).
 """
@@ -196,18 +194,16 @@ def _map_usage(usage: object) -> LLMUsage:
 
 @register_provider
 class OpenAIProvider(LLMProvider):
-    """Chat Completions translation layer, ``base_url``-overridable."""
+    """Chat Completions translation layer for a self-hosted, OpenAI-compatible
+    server. ``base_url`` is required (that's what makes it "local")."""
 
     name: ClassVar[str] = "openai"
-    display_name: ClassVar[str] = "OpenAI"
-    # Balanced mid-tier of the current generation (parallels the Anthropic
-    # default's sonnet tier); override per deployment with MIRA_OPENAI_MODEL.
-    default_model: ClassVar[str] = "gpt-5.6-terra"
-    MODEL_TIERS: ClassVar[dict[str, str]] = {
-        "fast": "gpt-5.6-luna",
-        "balanced": "gpt-5.6-terra",
-        "best": "gpt-5.6-sol",
-    }
+    display_name: ClassVar[str] = "OpenAI-compatible (local / self-hosted)"
+    # No hardcoded tier map: a local server typically serves one model, named
+    # via LOCAL_LLM_MODEL. This placeholder is the last-resort fallback when the
+    # deployment forgot to name its model — it will (correctly) be rejected by
+    # the server, signalling the misconfiguration. Every tier falls back to it.
+    default_model: ClassVar[str] = "local-model"
 
     def __init__(
         self, *, api_key: str, base_url: str | None = None, model: str | None = None
@@ -216,20 +212,25 @@ class OpenAIProvider(LLMProvider):
         if base_url:
             kwargs["base_url"] = base_url
         self._client = AsyncOpenAI(**kwargs)
-        # An exact-model pin (MIRA_OPENAI_MODEL) overrides every quality tier —
+        # An exact-model pin (LOCAL_LLM_MODEL) overrides every quality tier —
         # see ``LLMProvider.model_for_tier``.
         self._model_pin = model or None
 
     @classmethod
     def is_configured(cls) -> bool:
-        return bool(os.environ.get("OPENAI_API_KEY"))
+        # A local server is defined by its URL; the key is usually ignored by
+        # the server, so gate on the base URL. This also keeps the provider from
+        # colliding with the Responses provider, which gates on OPENAI_API_KEY.
+        return bool(os.environ.get("LOCAL_LLM_BASE_URL"))
 
     @classmethod
     def create(cls) -> "LLMProvider":
         return cls(
-            api_key=os.environ["OPENAI_API_KEY"],
-            base_url=os.environ.get("OPENAI_BASE_URL"),
-            model=os.environ.get("MIRA_OPENAI_MODEL"),
+            # Local servers usually ignore the key but the SDK requires a
+            # non-empty string; default to a placeholder.
+            api_key=os.environ.get("LOCAL_LLM_API_KEY") or "local",
+            base_url=os.environ["LOCAL_LLM_BASE_URL"],
+            model=os.environ.get("LOCAL_LLM_MODEL"),
         )
 
     async def generate(
@@ -260,11 +261,6 @@ class OpenAIProvider(LLMProvider):
         tools = _translate_tools(request.tools)
         if tools is not None:
             params["tools"] = tools
-            # gpt-5.6+ rejects function tools on Chat Completions unless
-            # reasoning_effort is explicitly 'none' (the model default is
-            # non-none). Scope it to tool calls: tool-less calls keep the
-            # model's default reasoning. See the module docstring.
-            params["reasoning_effort"] = "none"
         response_format = _translate_response_format(request.output_config)
         if response_format is not None:
             params["response_format"] = response_format

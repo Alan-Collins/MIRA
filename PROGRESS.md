@@ -1,5 +1,35 @@
 # Progress
 
+## ✅ Re-scope OpenAI providers: Responses = real OpenAI, Chat Completions = local-only (2026-07-19)
+
+Split the two OpenAI built-ins by audience so each has one clear, working job. Background: the
+Chat Completions provider needed `reasoning_effort="none"` to send tools, but gpt-5.6-terra
+*rejects* tools with that setting — a dead end for real OpenAI. The Responses provider was added to
+serve real OpenAI; Chat Completions is now scoped to self-hosted / OpenAI-compatible local servers
+(Ollama/vLLM/LiteLLM).
+
+- **`providers/openai.py` (Chat Completions) → local-only.** Display name "OpenAI-compatible
+  (local / self-hosted)"; `is_configured()` gates on `LOCAL_LLM_BASE_URL` (not a key);
+  `create()` reads `LOCAL_LLM_BASE_URL` / `LOCAL_LLM_MODEL` / optional `LOCAL_LLM_API_KEY`
+  (defaults to a placeholder). Dropped the `reasoning_effort="none"` tool hack entirely and the
+  hardcoded gpt-5.6 tier map (empty `MODEL_TIERS` → all tiers fall back to `default_model`).
+- **`providers/openai_responses.py` → owns the "OpenAI" name.** Display name changed to "OpenAI"
+  (it's the one that actually works against real OpenAI). Given its own explicit gpt-5.6 tier map
+  (`luna`/`terra`/`sol`) since it no longer shares `OpenAIProvider`'s (now-empty) map; removed the
+  now-unused import.
+- Decision: kept Chat Completions as a built-in (not demoted to a plugin skeleton) — it's working
+  translation code for a universal wire format; `_example_provider.py` remains the template for
+  *non*-OpenAI-compatible APIs. Did **not** add local variants for the Anthropic/Responses shapes
+  (Chat Completions already reaches every local server; Anthropic-compat + cache_control is risky).
+- Docs: rewrote the provider docstring, README "Do you even need a plugin?" box, `backend/CLAUDE.md`
+  provider paragraph, and `.env.example`; added the note that the Responses provider also honors
+  `OPENAI_BASE_URL` for a proxy implementing `/v1/responses`.
+
+TDD: inverted the reasoning-effort tests, re-based config tests on `LOCAL_LLM_*`, added a
+Responses-named-"OpenAI" routes test. `test_openai_provider` + `test_openai_responses_provider` +
+`test_llm_provider_routes` all green (89). Full suite: same 3 pre-existing failures + 1 order-flaky
+LTI error as before, all unrelated (confirmed on clean tree via stash).
+
 ## ✅ Summarizer gate: total-conversation floor + per-exercise-type thresholds (2026-07-19)
 
 Reworked the min-turns gate in `ChatService.maybe_run_pipeline`

@@ -146,14 +146,25 @@ def test_patch_config_rejects_unknown_model_tier(client: TestClient):
 
 
 def test_list_providers_includes_builtin_openai(client: TestClient, monkeypatch):
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("LOCAL_LLM_BASE_URL", raising=False)
     token = _manager_token(client)
     providers = client.get("/manager/llm/providers", headers=_auth(token)).json()["providers"]
     openai_info = next(p for p in providers if p["name"] == "openai")
-    assert openai_info["display_name"] == "OpenAI"
-    # Without OPENAI_API_KEY the built-in lists as unconfigured/inactive.
+    # The Chat Completions provider is scoped to local / OpenAI-compatible
+    # servers; the plain "OpenAI" name now belongs to the Responses provider.
+    assert openai_info["display_name"] == "OpenAI-compatible (local / self-hosted)"
+    # Without LOCAL_LLM_BASE_URL the built-in lists as unconfigured/inactive.
     assert openai_info["configured"] is False
     assert openai_info["active"] is False
+
+
+def test_list_providers_responses_named_openai(client: TestClient):
+    token = _manager_token(client)
+    providers = client.get("/manager/llm/providers", headers=_auth(token)).json()["providers"]
+    responses_info = next(p for p in providers if p["name"] == "openai_responses")
+    # The Responses provider is the one that actually works against real OpenAI,
+    # so it owns the plain "OpenAI" display name.
+    assert responses_info["display_name"] == "OpenAI"
 
 
 def test_list_providers_reflects_configured_selection(client: TestClient):

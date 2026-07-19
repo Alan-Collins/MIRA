@@ -7,13 +7,20 @@ no core code changes, no redeploy of MIRA itself.
 You know your LLM API. You don't know MIRA. This guide is the bridge: it tells you exactly
 what MIRA hands you, exactly what it wants back, and which corners bite.
 
-> **Do you even need a plugin?** If your in-house server speaks the **OpenAI Chat
-> Completions** wire format (vLLM, Ollama, LiteLLM, most gateways do), you need **no plugin
-> at all**. Just set `OPENAI_API_KEY` (any non-empty value if your server ignores it) and
-> `OPENAI_BASE_URL=https://your-server/v1`, and select the built-in **OpenAI** provider. For
-> real OpenAI there is also a built-in **OpenAI (Responses)** provider (`/v1/responses`, same
-> `OPENAI_API_KEY`) — pick it when you want function tools *and* reasoning at once. Write a
-> plugin only for an API that is *not* OpenAI-compatible.
+> **Do you even need a plugin?** Probably not. Two built-in providers already cover most APIs:
+>
+> - **Self-hosted / local model** speaking the **OpenAI Chat Completions** wire format (vLLM,
+>   Ollama, LiteLLM, most gateways do): select the built-in **OpenAI-compatible (local /
+>   self-hosted)** provider and set `LOCAL_LLM_BASE_URL=http://your-server/v1` plus
+>   `LOCAL_LLM_MODEL=<your-model>` (`LOCAL_LLM_API_KEY` is optional — local servers usually
+>   ignore it). No plugin, no code.
+> - **Real OpenAI** (the gpt-5.6 family): select the built-in **OpenAI** provider (the
+>   `/v1/responses` API) and set `OPENAI_API_KEY`. It's the only path that does function tools
+>   *and* reasoning together — Chat Completions can't on gpt-5.6, so don't use the local
+>   provider for real OpenAI. (Advanced: that Responses provider also honors `OPENAI_BASE_URL`,
+>   so you can point it at a proxy or gateway that implements `/v1/responses`.)
+>
+> Write a plugin only for an API that is *not* OpenAI-compatible.
 
 ---
 
