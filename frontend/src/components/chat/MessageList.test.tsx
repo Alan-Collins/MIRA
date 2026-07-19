@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MessageList } from './MessageList';
 import type { ChatEntry } from '../../hooks/useChatHistory';
@@ -193,6 +193,38 @@ describe('MessageList auto-scroll', () => {
         entries={[chatEntry('1', 'a'), userEntry('2', 'q'), chatEntry('3', 'hello world')]}
       />,
     );
+    expect(scrollTopSets).toBe(0);
+  });
+
+  // In the browser, the programmatic scrollIntoView that anchors the prompt fires a
+  // scroll event. Re-evaluating "pinned to the bottom" on that event must not count
+  // the reader as pinned while the reply's end sits far ABOVE the viewport bottom —
+  // otherwise the next AI entry (tool notice or reply) snaps the view back down.
+  it('stays anchored when a scroll event fires with the reply end above the fold', () => {
+    const { rerender, container } = render(<MessageList entries={[chatEntry('1', 'a')]} />);
+    // Send: anchors the prompt to the top of the viewport.
+    rerender(<MessageList entries={[chatEntry('1', 'a'), userEntry('2', 'q')]} />);
+    const el = container.querySelector('.chat-messages') as HTMLElement;
+    let scrollTop = 400; // prompt anchored at top; viewport bottom = 400 + 300 = 700
+    let scrollTopSets = 0;
+    Object.defineProperty(el, 'scrollTop', {
+      get: () => scrollTop,
+      set: (v: number) => { scrollTopSets += 1; scrollTop = v; },
+      configurable: true,
+    });
+    // Reply end (500) is 200px above the viewport bottom (700) — reader is at the top
+    // of the turn, with reserved runway below.
+    stubMetrics(el, { clientHeight: 300, replyBottom: 500 });
+    // The scroll event the browser fires after the anchoring scrollIntoView.
+    fireEvent.scroll(el);
+    scrollIntoView.mockClear();
+    // The AI's first entry arrives (e.g. a tool-use notice, then the reply).
+    rerender(
+      <MessageList
+        entries={[chatEntry('1', 'a'), userEntry('2', 'q'), systemEntry('3', 'using a tool')]}
+      />,
+    );
+    expect(scrollIntoView).not.toHaveBeenCalled();
     expect(scrollTopSets).toBe(0);
   });
 

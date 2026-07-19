@@ -1,5 +1,21 @@
 # Progress
 
+## ✅ Fix chat scroll snapping to bottom when the AI reply arrives (2026-07-19)
+
+Bug: after the send-anchoring change (user message lifted to the top of the viewport), the first
+AI entry (tool-use notice or reply) snapped the scroll back to the bottom. Root cause in
+`frontend/src/components/chat/MessageList.tsx`: the browser fires a `scroll` event for the
+anchoring `scrollIntoView`, and `isAtBottom` used a one-sided check
+(`replyBottom - viewportBottom <= 40`) that is trivially true when the reply's end is far *above*
+the fold — so `atBottomRef` flipped back to `true` and the next append ran `scrollToReplyBottom`.
+Fix: pinned now means the reply end is *near* the viewport bottom (`Math.abs(...) <= 40`), so the
+anchored reader stays put and the reply streams into the reserved runway below their message.
+
+- TDD: new test "stays anchored when a scroll event fires with the reply end above the fold"
+  fires the scroll event jsdom never emits for the mocked `scrollIntoView` (this gap is why the
+  original tests missed the bug). Red on old code, green after the one-line fix.
+- Full frontend suite: 99 files / 1339 tests pass.
+
 ## ✅ Private scratchpad field for JSON personas (2026-07-18)
 
 Gave the `student` (office hours) and `pair_coder` navigator personas a private, cross-turn

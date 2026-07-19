@@ -48,8 +48,12 @@ export function MessageList({
   const replyBottom = (el: HTMLDivElement) =>
     spacerRef.current ? spacerRef.current.offsetTop : el.scrollHeight;
 
+  // Pinned means the reply's end sits near the viewport bottom. The absolute value
+  // matters: when the end is far *above* the fold — as right after the student's
+  // message is anchored to the top with empty runway below — the reader is at the
+  // top of the turn and must not be carried by streaming.
   const isAtBottom = (el: HTMLDivElement) =>
-    replyBottom(el) - (el.scrollTop + el.clientHeight) <= BOTTOM_THRESHOLD_PX;
+    Math.abs(replyBottom(el) - (el.scrollTop + el.clientHeight)) <= BOTTOM_THRESHOLD_PX;
 
   const scrollToReplyBottom = (el: HTMLDivElement) => {
     el.scrollTop = Math.max(0, replyBottom(el) - el.clientHeight);
