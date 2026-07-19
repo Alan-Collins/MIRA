@@ -1,5 +1,23 @@
 # Progress
 
+## ✅ Fix predict-run language ignoring the module/section copy-down default (2026-07-19)
+
+New "Predict & Run" exercises always started as Python regardless of the parent module/section
+language. Root cause: the copy-down effect in `ExerciseConfigView` only wrote
+`pairForm.starter_code_language`, but predict_run stores language *per snippet*
+(`predictionItems[].language`), seeded via `makePredictionItem()` (hardcoded `'python'`) in both the
+initial state and `openCreate`. Only the "Add Snippet" button already used `resolvedDefaultLanguage`,
+so the *first* snippet was always Python. (pair_coding / broken_code were unaffected — they read the
+pairForm value the effect maintained.)
+
+- Extended the copy-down `useEffect` to also map `resolvedDefaultLanguage` onto every prediction
+  snippet while `editingId === null && !langOverridden` (identity-preserving when already matching).
+- The per-snippet Language `<select>` now sets `langOverridden` on change, mirroring the pairForm
+  select, so a manual snippet-language choice stops copy-down.
+
+TDD: added a predict-run copy-down test in `ExerciseConfigView.test.tsx` (red → green). Full frontend
+suite green (1343).
+
 ## ✅ Re-scope OpenAI providers: Responses = real OpenAI, Chat Completions = local-only (2026-07-19)
 
 Split the two OpenAI built-ins by audience so each has one clear, working job. Background: the

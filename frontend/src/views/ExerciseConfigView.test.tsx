@@ -635,6 +635,51 @@ describe('ExerciseConfigView — create form', () => {
     expect(langSelect().value).toBe('python');
   });
 
+  it('copy-down: a new predict-run snippet follows the selected module/section language', async () => {
+    const user = userEvent.setup();
+    const detail = {
+      run: COURSE_RUN,
+      sections: [
+        { id: 1, language: 'python' },
+        { id: 2, language: 'bash' },
+      ],
+      modules: [
+        { id: 20, course_run_id: 10, section_id: 1, slug: 'py-mod', title: 'Py Module', language: null },
+        { id: 21, course_run_id: 10, section_id: 2, slug: 'sh-mod', title: 'Shell Module', language: null },
+      ],
+      objectives: [],
+    };
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(detail);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse({ objectives: [] });
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /predict & run/i }));
+    await user.click(screen.getByRole('button', { name: /predict & run/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+
+    const snippetLang = () => screen.getByRole('combobox', { name: /^language/i }) as HTMLSelectElement;
+    // No course selected yet → default python.
+    expect(snippetLang().value).toBe('python');
+
+    await user.selectOptions(screen.getByLabelText(/course run/i), '10');
+    const formModule = () => screen.getByLabelText(/^module$/i) as HTMLSelectElement;
+    await waitFor(() => within(formModule()).getByRole('option', { name: 'Shell Module' }));
+
+    // Bash section, inheriting module → the first snippet becomes bash.
+    await user.selectOptions(formModule(), '21');
+    await waitFor(() => expect(snippetLang().value).toBe('bash'));
+
+    // Author overrides a snippet to python; switching modules no longer changes it.
+    await user.selectOptions(snippetLang(), 'python');
+    await user.selectOptions(formModule(), '20');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(snippetLang().value).toBe('python');
+  });
+
   it('saves the pair-coding sandbox setup script as before_script', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {

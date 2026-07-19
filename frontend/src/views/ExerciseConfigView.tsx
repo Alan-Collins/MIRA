@@ -478,6 +478,13 @@ export function ExerciseConfigView() {
         ? f
         : { ...f, starter_code_language: resolvedDefaultLanguage },
     );
+    // predict_run stores language per snippet, not on pairForm, so copy the
+    // default down onto every snippet the author hasn't overridden yet.
+    setPredictionItems((items) =>
+      items.every((it) => it.language === resolvedDefaultLanguage)
+        ? items
+        : items.map((it) => ({ ...it, language: resolvedDefaultLanguage })),
+    );
   }, [resolvedDefaultLanguage, editingId, langOverridden]);
 
   // On a real tab switch (not the initial mount), tear down the open form and
@@ -1681,7 +1688,7 @@ export function ExerciseConfigView() {
                               Language
                               <select
                                 value={item.language}
-                                onChange={(e) => setPredictionItems((items) => items.map((it, j) => j === i ? { ...it, language: e.target.value } : it))}
+                                onChange={(e) => { setLangOverridden(true); setPredictionItems((items) => items.map((it, j) => j === i ? { ...it, language: e.target.value } : it)); }}
                               >
                                 <option value="python">Python</option>
                                 <option value="bash">Bash</option>
