@@ -1,5 +1,22 @@
 # Progress
 
+## ✅ Publish readiness: stop listing each exercise twice per objective (2026-07-19)
+
+Every covered objective in the Publish readiness panel listed its targeting exercises twice
+(e.g. `bash-command-structure` → "What is a Bash command, tar bug, tar bug, What is a Bash
+command"). Root cause was in `CourseRepository.objective_coverage`: a manager test-run creates a
+**test-draft clone** of an exercise (`is_test_draft = 1`, `test_draft_source_id` → the original),
+copying its `objective_ids_json`. Coverage filtered archived and user-scoped rows but not test
+drafts, so both source and clone were bucketed under the same objective slug. The odd A, B, B, A
+ordering came from `list_by_course_run`'s `ORDER BY module_id, slug, id` interleaving the clone
+slugs.
+
+Fix: exclude `is_test_draft` rows in `objective_coverage`. Test added in
+`tests/test_course_repository.py::test_objective_coverage_ignores_test_draft_clones`.
+
+Not changed (flagged): `module_review_service._review_context` filters exercises the same way and
+also omits the test-draft check, so AI module review still sees clones as separate exercises.
+
 ## ✅ Fix remaining chat scroll snapback: spacer collapse clamped scrollTop (2026-07-19)
 
 The earlier `isAtBottom` fix (abs-distance pinned check) was necessary but not sufficient — the

@@ -134,6 +134,33 @@ async def test_objective_coverage_classifies_covered_excluded_uncovered(
     assert by_slug["excluded"].needs_attention is False
 
 
+async def test_objective_coverage_ignores_test_draft_clones(
+    repo: CourseRepository, exercise_repo: ExerciseRepository
+) -> None:
+    """A manager test-run clones an exercise; the clone must not double-count."""
+    run = await repo.create_run(
+        run_uid="run-draft", template_id=None, slug="draft-run", title="Draft Run"
+    )
+    await repo.create_objective(
+        objective_uid="obj-drafted", course_run_id=run.id, module_id=None,
+        slug="drafted", label="Drafted",
+    )
+    source = await exercise_repo.create(
+        kind="pair_coding", title="Source", course_run_id=run.id,
+        objective_ids_json='["drafted"]',
+    )
+    await exercise_repo.create(
+        kind="pair_coding", title="Source", course_run_id=run.id,
+        objective_ids_json='["drafted"]',
+        is_test_draft=True, test_draft_source_id=source.id,
+    )
+
+    coverage = await repo.objective_coverage(run.id, exercise_repo=exercise_repo)
+    by_slug = {c.objective.slug: c for c in coverage}
+
+    assert [e.id for e in by_slug["drafted"].targeting_exercises] == [source.id]
+
+
 async def test_create_get_list_update_course_template(repo: CourseRepository) -> None:
     template = await repo.create_template(
         template_uid="tmpl-intro-python",

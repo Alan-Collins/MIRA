@@ -1191,7 +1191,9 @@ class CourseRepository:
         """Per approved objective, the live manager exercises that target its slug.
 
         Only manager (non user-scoped) exercises count — ``list_by_course_run`` already
-        excludes ``target_user_id`` rows. Archived exercises are ignored.
+        excludes ``target_user_id`` rows. Archived exercises are ignored, as are
+        test-draft clones (a manager test-run copies an exercise, including its
+        objective slugs; counting the copy would list every exercise twice).
         """
         objectives = [
             o for o in await self.list_objectives(course_run_id) if o.status == "approved"
@@ -1199,7 +1201,7 @@ class CourseRepository:
         exercises = [
             ex
             for ex in await exercise_repo.list_by_course_run(course_run_id)
-            if ex.status != "archived" and ex.archived_at is None
+            if ex.status != "archived" and ex.archived_at is None and not ex.is_test_draft
         ]
         by_slug: dict[str, list[Exercise]] = {}
         for ex in exercises:
