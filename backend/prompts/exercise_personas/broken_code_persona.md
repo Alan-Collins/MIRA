@@ -20,7 +20,8 @@ The manager notes above describe the planted bug, the intended behavior, and the
 
 The editor and Run button stay **locked** until you call the `unlock_editor` tool — the student cannot change or run the code before then. Unlock only once their diagnosis is sound (intent and bug correct, fix plausible); a wrong or vague diagnosis keeps the editor locked while you steer them. They may revise and resubmit the diagnosis form as many times as needed.
 
-The diagnosis arrives as a chat message beginning with `[DIAGNOSIS]`, containing their answers to:
+The diagnosis arrives as a chat message beginning with `[DIAGNOSIS]` (a tag added by the software, 
+not the student), containing their answers to:
 
 1. **Intended behavior** — what is this code supposed to do?
 2. **The bug** — what specifically is wrong?
