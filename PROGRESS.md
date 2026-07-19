@@ -1,5 +1,39 @@
 # Progress
 
+## ✅ Status surfaces (alerts/badges/banners/buttons) work on light themes (2026-07-19)
+
+Completes the token work below. The alert block was not an isolated case — a survey found the same
+dark-only `fg / bg / border` triple hardcoded in **11 files**: alerts, `.badge--active/draft/
+in-progress/finished`, `.btn-danger/in-progress/finished`, manager + student banners, topbar,
+login/exercise-config error boxes, course-config criterion-warning boxes, user-management badges.
+All rendered dark slabs on the four light themes. 122 usages now go through tokens.
+
+Rather than hand-define 24 more tokens, the `*-bg` / `*-border` values are **derived once** in
+`:root` via `color-mix` from the foreground token plus `--surface` (the pattern
+`exercise-badge--debrief` already used). Because `--success` and `--surface` are both theme-scoped,
+one definition re-resolves per theme.
+
+**Three non-obvious constraints, all found by measuring — re-run the check before changing them:**
+1. **12% tint is a ceiling, not taste.** Tinting a surface with its own foreground hue moves the two
+   *together* and eats contrast. At 14% the darkest pairings fell under 4.5:1 (43 failures).
+2. **Hover cannot add more hue.** The obvious `24%` hover failed nearly everywhere. Hover instead
+   re-tints `--surface2`, a neighbouring neutral, keeping hue constant and shifting only luminance.
+   (Tinting `--btn-hover` was also tried — it is too far from `--surface` and failed 19 checks.)
+3. **Light foregrounds needed darkening** (`#1a7f37`→`#116329`, `#9a6700`→`#845306`,
+   `#cf222e`→`#b3202b`, plus new `--info` `#0757ba`). The previous values sat at 4.87–5.36 on plain
+   white — no headroom, so *any* tint pushed them under.
+
+Dark `--danger` went `#f85149`→`#ff7b72`, which also removed the need for slate's `--danger`
+override. Final: **0 failures** across 8 themes × 4 statuses × 4 surface contexts (plain bg, surface,
+tinted bg, hover). Also fixed `chat.css` `.char-counter--limit`, which referenced a `--error` token
+that was never defined anywhere.
+
+Not converted on purpose: `code.css` (diff add/del), `terminal.css` (terminal palette) and
+`chat.css` link/send-button colours reuse the same hex values for **non-status** meanings.
+
+**Caveat: this is CSS-only, so the test suite cannot catch visual regressions.** Contrast is verified
+numerically for every theme, but the 11 files were not each opened in a browser.
+
 ## ✅ Define --success / --warning / --danger as real tokens (2026-07-19)
 
 Follow-up to the palette work below, which flagged these as *undefined* tokens used only as CSS

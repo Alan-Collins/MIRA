@@ -287,7 +287,8 @@
 }
 
 .char-counter--limit {
-  color: var(--error, #f85149);
+  /* --error was never defined anywhere; this is the danger status. */
+  color: var(--danger);
 }
 
 .chat-textarea {

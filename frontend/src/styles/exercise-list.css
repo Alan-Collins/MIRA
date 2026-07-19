@@ -244,9 +244,9 @@
 .exercise-badge--debrief {
   font-size: 11px;
   font-weight: 600;
-  color: #d29922;
-  background: color-mix(in srgb, #d29922 12%, transparent);
-  border: 1px solid color-mix(in srgb, #d29922 35%, transparent);
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
   border-radius: 4px;
   padding: 1px 6px;
   white-space: nowrap;
@@ -255,7 +255,7 @@
 }
 
 .exercise-badge--debrief:hover {
-  background: color-mix(in srgb, #d29922 24%, transparent);
+  background: color-mix(in srgb, var(--warning) 24%, transparent);
 }
 
 .exercise-badge--debrief-group {
@@ -267,9 +267,9 @@
 .exercise-badge--debrief-dismiss {
   font-size: 10px;
   line-height: 1;
-  color: #d29922;
-  background: color-mix(in srgb, #d29922 12%, transparent);
-  border: 1px solid color-mix(in srgb, #d29922 35%, transparent);
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
   border-radius: 4px;
   padding: 1px 5px;
   cursor: pointer;
@@ -277,7 +277,7 @@
 }
 
 .exercise-badge--debrief-dismiss:hover {
-  background: color-mix(in srgb, #d29922 24%, transparent);
+  background: color-mix(in srgb, var(--warning) 24%, transparent);
 }
 
 /* Resizable via a native corner grip; a resize drag never dismisses
@@ -340,7 +340,7 @@
 }
 
 .debrief-flag--misconception {
-  border-left-color: #d29922;
+  border-left-color: var(--warning);
 }
 
 .debrief-flag p {

@@ -224,7 +224,7 @@
 }
 
 .conv-sidebar__delete-btn:hover {
-  color: #f85149;
+  color: var(--danger);
 }
 
 .conv-sidebar__title {

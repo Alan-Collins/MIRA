@@ -41,8 +41,32 @@
      --danger-solid instead, which is darkened to keep the white legible. */
   --success:      #3fb950;
   --warning:      #d29922;
-  --danger:       #f85149;
+  --danger:       #ff7b72;
+  --info:         #58a6ff;
   --danger-solid: #da3633;
+  /* Surfaces derived from the foreground colours above. Defined once, here: each
+     var() resolves against whatever --success/--surface the active theme sets, so
+     a status box tints the *current* surface instead of baking in a dark slab.
+     This is what makes alerts/badges/banners work on the light themes — do not
+     replace these with literal hex values.
+
+     12% is a ceiling, not a taste call: tinting a surface with its own foreground
+     hue moves the two *together* and eats contrast. At 14% the darkest pairings
+     drop under 4.5:1. For the same reason the hover variants re-tint --surface2, a
+     neighbouring neutral, instead of adding more hue — going to 24% failed
+     everywhere. Re-run the contrast check before raising either number. */
+  --success-bg:        color-mix(in srgb, var(--success) 12%, var(--surface));
+  --warning-bg:        color-mix(in srgb, var(--warning) 12%, var(--surface));
+  --danger-bg:         color-mix(in srgb, var(--danger)  12%, var(--surface));
+  --info-bg:           color-mix(in srgb, var(--info)    12%, var(--surface));
+  --success-bg-hover:  color-mix(in srgb, var(--success) 12%, var(--surface2));
+  --warning-bg-hover:  color-mix(in srgb, var(--warning) 12%, var(--surface2));
+  --danger-bg-hover:   color-mix(in srgb, var(--danger)  12%, var(--surface2));
+  --success-border:    color-mix(in srgb, var(--success) 30%, transparent);
+  --warning-border:    color-mix(in srgb, var(--warning) 30%, transparent);
+  --danger-border:     color-mix(in srgb, var(--danger)  30%, transparent);
+  --info-border:       color-mix(in srgb, var(--info)    30%, transparent);
+  --warning-border-hi: color-mix(in srgb, var(--warning) 55%, transparent);
 }
 
 /* ─── Theme overrides ───────────────────────────────────────────────────── */
@@ -70,8 +94,6 @@ html[data-theme="slate"] {
   --del-text:     #ed8796;
   --btn-bg:       #363a4f;
   --btn-hover:    #494d64;
-  /* Slate's surfaces are lighter, so the default --danger lands at 4.39:1. */
-  --danger:       #ed8796;
 }
 
 html[data-theme="ember"] {
@@ -150,11 +172,13 @@ html[data-theme="daylight"] {
   --target-yes:     #0969da;
   --target-partial: #9a6700;
   --target-no:      #cf222e;
-  /* Foreground status colours darkened for a light background (>= 4.5:1). */
-  --success:      #1a7f37;
-  --warning:      #9a6700;
-  --danger:       #cf222e;
-  --danger-solid: #cf222e;
+  /* Foreground status colours darkened for a light background (>= 4.5:1). The
+     derived *-bg / *-border tokens follow automatically from these. */
+  --success:      #116329;
+  --warning:      #845306;
+  --danger:       #b3202b;
+  --info:         #0757ba;
+  --danger-solid: #b3202b;
 }
 
 html[data-theme="parchment"] {
@@ -184,11 +208,13 @@ html[data-theme="parchment"] {
   --target-yes:     #0969da;
   --target-partial: #9a6700;
   --target-no:      #cf222e;
-  /* Foreground status colours darkened for a light background (>= 4.5:1). */
-  --success:      #1a7f37;
-  --warning:      #9a6700;
-  --danger:       #cf222e;
-  --danger-solid: #cf222e;
+  /* Foreground status colours darkened for a light background (>= 4.5:1). The
+     derived *-bg / *-border tokens follow automatically from these. */
+  --success:      #116329;
+  --warning:      #845306;
+  --danger:       #b3202b;
+  --info:         #0757ba;
+  --danger-solid: #b3202b;
 }
 
 html[data-theme="studio"] {
@@ -218,11 +244,13 @@ html[data-theme="studio"] {
   --target-yes:     #0969da;
   --target-partial: #9a6700;
   --target-no:      #cf222e;
-  /* Foreground status colours darkened for a light background (>= 4.5:1). */
-  --success:      #1a7f37;
-  --warning:      #9a6700;
-  --danger:       #cf222e;
-  --danger-solid: #cf222e;
+  /* Foreground status colours darkened for a light background (>= 4.5:1). The
+     derived *-bg / *-border tokens follow automatically from these. */
+  --success:      #116329;
+  --warning:      #845306;
+  --danger:       #b3202b;
+  --info:         #0757ba;
+  --danger-solid: #b3202b;
 }
 
 html[data-theme="chalk"] {
@@ -253,9 +281,11 @@ html[data-theme="chalk"] {
   --target-yes:     #0969da;
   --target-partial: #9a6700;
   --target-no:      #cf222e;
-  /* Foreground status colours darkened for a light background (>= 4.5:1). */
-  --success:      #1a7f37;
-  --warning:      #9a6700;
-  --danger:       #cf222e;
-  --danger-solid: #cf222e;
+  /* Foreground status colours darkened for a light background (>= 4.5:1). The
+     derived *-bg / *-border tokens follow automatically from these. */
+  --success:      #116329;
+  --warning:      #845306;
+  --danger:       #b3202b;
+  --info:         #0757ba;
+  --danger-solid: #b3202b;
 }

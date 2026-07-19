@@ -34,9 +34,9 @@
 }
 
 .error-message {
-  color: #f85149;
-  background: #2e1a1a;
-  border: 1px solid #f8514944;
+  color: var(--danger);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
   border-radius: 6px;
   padding: 8px 12px;
   font-size: 13px;

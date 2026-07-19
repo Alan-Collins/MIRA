@@ -86,14 +86,14 @@
   border: 1px solid var(--border);
 }
 
-.badge--active   { color: #3fb950; background: #1a3a2a; border: 1px solid #3fb95044; }
-.badge--draft    { color: #d29922; background: #2d2215; border: 1px solid #d2992244; }
+.badge--active   { color: var(--success); background: var(--success-bg); border: 1px solid var(--success-border); }
+.badge--draft    { color: var(--warning); background: var(--warning-bg); border: 1px solid var(--warning-border); }
 .badge--archived { color: var(--text-muted); background: var(--surface2); border: 1px solid var(--border); }
 
 /* Per-student progress labels (and matching button variants below) */
 .badge--not-started { color: var(--text-muted); background: var(--surface2); border: 1px solid var(--border); }
-.badge--in-progress { color: #d29922; background: #2d2215; border: 1px solid #d2992244; }
-.badge--finished    { color: #3fb950; background: #1a3a2a; border: 1px solid #3fb95044; }
+.badge--in-progress { color: var(--warning); background: var(--warning-bg); border: 1px solid var(--warning-border); }
+.badge--finished    { color: var(--success); background: var(--success-bg); border: 1px solid var(--success-border); }
 
 /* Primary button */
 .btn-primary {
@@ -157,10 +157,10 @@
   font-size: 13px;
 }
 
-.alert--error   { color: #f85149; background: #2e1a1a; border: 1px solid #f8514944; }
-.alert--success { color: #3fb950; background: #1a3a2a; border: 1px solid #3fb95044; }
-.alert--info    { color: #58a6ff; background: #1c2e4a; border: 1px solid #58a6ff44; }
-.alert--warning { color: #d29922; background: #2d2215; border: 1px solid #d2992244; }
+.alert--error   { color: var(--danger); background: var(--danger-bg); border: 1px solid var(--danger-border); }
+.alert--success { color: var(--success); background: var(--success-bg); border: 1px solid var(--success-border); }
+.alert--info    { color: var(--info); background: var(--info-bg); border: 1px solid var(--info-border); }
+.alert--warning { color: var(--warning); background: var(--warning-bg); border: 1px solid var(--warning-border); }
 
 /* Inline actionable link inside an alert (e.g. "Discuss with your mentor →") */
 .alert__action-link {
@@ -176,9 +176,9 @@
 
 /* Danger button */
 .btn-danger {
-  background: #2e1a1a;
-  color: #f85149;
-  border: 1px solid #f8514944;
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid var(--danger-border);
   border-radius: 6px;
   padding: 8px 14px;
   font-size: 13px;
@@ -188,13 +188,13 @@
   transition: background 0.15s;
 }
 
-.btn-danger:hover { background: #3d2020; }
+.btn-danger:hover { background: var(--danger-bg-hover); }
 
 /* Progress-label-styled buttons (share colours with the matching badges) */
 .btn-in-progress {
-  background: #2d2215;
-  color: #d29922;
-  border: 1px solid #d2992244;
+  background: var(--warning-bg);
+  color: var(--warning);
+  border: 1px solid var(--warning-border);
   border-radius: 6px;
   padding: 8px 14px;
   font-size: 13px;
@@ -204,12 +204,12 @@
   transition: background 0.15s;
 }
 
-.btn-in-progress:hover { background: #3a2c1a; }
+.btn-in-progress:hover { background: var(--warning-bg-hover); }
 
 .btn-finished {
-  background: #1a3a2a;
-  color: #3fb950;
-  border: 1px solid #3fb95044;
+  background: var(--success-bg);
+  color: var(--success);
+  border: 1px solid var(--success-border);
   border-radius: 6px;
   padding: 8px 14px;
   font-size: 13px;
@@ -219,7 +219,7 @@
   transition: background 0.15s;
 }
 
-.btn-finished:hover { background: #224d36; }
+.btn-finished:hover { background: var(--success-bg-hover); }
 
 /* Modal */
 .modal-overlay {
@@ -378,9 +378,9 @@
 
 /* Warning inline message */
 .warning-message {
-  color: #d29922;
-  background: #2d2215;
-  border: 1px solid #d2992244;
+  color: var(--warning);
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
   border-radius: 6px;
   padding: 8px 12px;
   font-size: 13px;

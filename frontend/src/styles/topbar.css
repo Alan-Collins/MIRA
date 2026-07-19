@@ -25,8 +25,8 @@
 .connection-banner {
   padding: 8px 18px;
   background: #4a1c1c;
-  border-bottom: 1px solid #f8514944;
-  color: #f85149;
+  border-bottom: 1px solid var(--danger-border);
+  color: var(--danger);
   font-size: 13px;
   font-family: var(--font-ui);
   text-align: center;

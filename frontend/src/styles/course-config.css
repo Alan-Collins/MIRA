@@ -416,11 +416,11 @@
 }
 
 .digest-section--verbatim {
-  border-left-color: #3fb950;
+  border-left-color: var(--success);
 }
 
 .digest-section--summarize {
-  border-left-color: #d29922;
+  border-left-color: var(--warning);
 }
 
 .digest-section__head {
@@ -779,10 +779,10 @@
 
 .criterion-warning-badge {
   flex: 0 0 auto;
-  border: 1px solid #d2992244;
+  border: 1px solid var(--warning-border);
   border-radius: 999px;
-  background: #2d2215;
-  color: #d29922;
+  background: var(--warning-bg);
+  color: var(--warning);
   cursor: pointer;
   font-size: 11px;
   line-height: 1;
@@ -791,7 +791,7 @@
 }
 
 .criterion-warning-badge:hover {
-  border-color: #d29922;
+  border-color: var(--warning);
 }
 
 .criterion-warning-list {
@@ -801,13 +801,13 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  border: 1px solid #d2992244;
+  border: 1px solid var(--warning-border);
   border-radius: 6px;
-  background: #2d2215;
+  background: var(--warning-bg);
 }
 
 .criterion-warning-list__item {
-  color: #d29922;
+  color: var(--warning);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -1254,9 +1254,9 @@
 }
 
 .seed-chip--edited {
-  border-color: #d2992288;
-  color: #d29922;
-  background: #2d2215;
+  border-color: var(--warning-border-hi);
+  color: var(--warning);
+  background: var(--warning-bg);
 }
 
 .seed-provenance__detail {

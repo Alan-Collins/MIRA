@@ -148,7 +148,7 @@
 }
 
 .objective-card__exercises li { padding: 0.1rem 0; }
-.ex-done { color: #3fb950; }
+.ex-done { color: var(--success); }
 .ex-todo { color: var(--text-muted); }
 
 .objective-card__exercise-link {
