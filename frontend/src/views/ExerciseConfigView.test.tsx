@@ -744,6 +744,8 @@ describe('ExerciseConfigView — create form', () => {
     // The raw output is rendered back to the author.
     const result = await screen.findByLabelText(/snippet 1 test run result/i);
     expect(within(result).getByText('seed')).toBeInTheDocument();
+    // While creating, the author is told data files aren't available yet.
+    expect(screen.getByText(/save and upload data files first/i)).toBeInTheDocument();
   });
 
   it('saves the pair-coding sandbox setup script as before_script', async () => {

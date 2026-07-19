@@ -75,6 +75,13 @@
   font-style: italic;
 }
 
+.snippet-debug__hint {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-style: italic;
+}
+
 /* Create / edit form */
 .exercise-form {
   background: var(--surface);

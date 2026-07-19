@@ -1787,6 +1787,11 @@ export function ExerciseConfigView() {
                               disabled={snippetRunningIdx !== null || !item.code.trim()}
                             >{snippetRunningIdx === i ? 'Running…' : 'Test run this snippet'}</button>
                             <HelpIcon text="Manager-only. Runs this snippet's setup script and code together in the sandbox, exactly as a student's run would, and shows the raw output — so you can confirm the setup contrives the environment you intend before saving." />
+                            {editingId === null && (
+                              <p className="snippet-debug__hint">
+                                Save and upload data files first to test a snippet that reads them — uploads attach to a saved exercise, so they aren't available on this test run yet.
+                              </p>
+                            )}
                             {snippetErrors[i] && <p className="error-message">{snippetErrors[i]}</p>}
                             {snippetResults[i] && (
                               <dl className="debug-details" aria-label={`Snippet ${i + 1} test run result`}>
