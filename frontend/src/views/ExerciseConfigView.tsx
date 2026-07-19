@@ -1795,30 +1795,6 @@ export function ExerciseConfigView() {
                     placeholder="e.g. mkdir -p data && echo seed > data/in.txt"
                   />
                 </label>
-                {editingId !== null && <ExerciseDataFilesSection exerciseId={editingId} />}
-                <div className="resource-overrides">
-                  <label>
-                    <span className="label-header">Memory limit (MB) <HelpIcon text="Optional. Raises the sandbox memory cap for this exercise (default 64 MB). Needed when student code loads large data files into memory. Leave blank to use the default." /></span>
-                    <input
-                      type="number" min={64} max={4096}
-                      value={pairForm.run_mem_limit_mb}
-                      onChange={(e) => setPairForm((f) => ({ ...f, run_mem_limit_mb: e.target.value }))}
-                      placeholder="default (64)"
-                    />
-                  </label>
-                  <label>
-                    <span className="label-header">Timeout (s) <HelpIcon text="Optional. Raises the per-run execution timeout for this exercise (default 12 s). Leave blank to use the default." /></span>
-                    <input
-                      type="number" min={1} max={120}
-                      value={pairForm.run_timeout_s}
-                      onChange={(e) => setPairForm((f) => ({ ...f, run_timeout_s: e.target.value }))}
-                      placeholder="default (12)"
-                    />
-                  </label>
-                </div>
-                </div>
-                {/* ================= RIGHT COLUMN ================= */}
-                <div className="form-col">
                 <label>
                   <span className="label-header">{activeTab === 'broken_code' ? 'Broken code (required)' : 'Starter code'} <HelpIcon text={activeTab === 'broken_code'
                     ? 'The program containing the planted bug. Students must diagnose it (intent, fault, fix) before they can edit and run it.'
@@ -1831,31 +1807,6 @@ export function ExerciseConfigView() {
                     placeholder={activeTab === 'broken_code' ? 'The buggy program students will diagnose' : 'Initial code shown to students'}
                   />
                 </label>
-                {activeTab === 'broken_code' ? (
-                  <>
-                    <label>
-                      <span className="label-header">Intended behavior <HelpIcon text="The coach's private answer key (part 1 of 3): what the code is supposed to do. Used to judge the student's diagnosis; never revealed to them." /></span>
-                      <textarea value={pairForm.intended_behavior} onChange={(e) => setPairForm((f) => ({ ...f, intended_behavior: e.target.value }))} placeholder="What the code is meant to do when correct" />
-                    </label>
-                    <label>
-                      <span className="label-header">The bug <HelpIcon text="The coach's private answer key (part 2 of 3): the specific planted fault. Never revealed to the student." /></span>
-                      <textarea value={pairForm.the_bug} onChange={(e) => setPairForm((f) => ({ ...f, the_bug: e.target.value }))} placeholder="The specific defect students must diagnose" />
-                    </label>
-                    <label>
-                      <span className="label-header">The fix <HelpIcon text="The coach's private answer key (part 3 of 3): the change that resolves the bug. Never revealed to the student." /></span>
-                      <textarea value={pairForm.the_fix} onChange={(e) => setPairForm((f) => ({ ...f, the_fix: e.target.value }))} placeholder="The correct change that resolves the bug" />
-                    </label>
-                    <label>
-                      <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the debugging coach — how hard to nudge vs. wait, misconceptions to expect, pitfalls to watch for. Separate from the answer key above and never revealed to the student. Do NOT restate the diagnose-before-fixing protocol; the persona already enforces it." /></span>
-                      <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} placeholder="Optional coaching guidance for the AI (not the answer key)" />
-                    </label>
-                  </>
-                ) : (
-                <label>
-                  <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the AI pair coder — what to watch for in the student's approach, when to prompt vs. wait, how to handle specific errors, disallowed shortcuts. Do NOT put completion or success criteria here; use Task framing for the persona and Approved objectives for those." /></span>
-                  <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
-                </label>
-                )}
                 <label>
                   <span className="label-header">Hidden tests <HelpIcon text="Private functional checks for pair coding. Concatenated with the student's current code into a single script and run in the same language as the starter code (no separate test file). Reference student-defined names directly (e.g. `assert solve(5) == 25`). Plain `assert` statements are the simplest form; unittest works only if you call unittest.main() yourself. Students never see these." /></span>
                   <CodeField
@@ -1866,13 +1817,6 @@ export function ExerciseConfigView() {
                     placeholder="Private tests, not starter code"
                   />
                 </label>
-                {activeTab === 'pair_coding' && pairForm.mode === 'navigator' && metaForm.hidden_tests.trim() && (
-                  <p className="alert alert--warning" role="alert">
-                    In navigator mode the AI writes the code, so hidden tests only grade the AI's own
-                    work — even a clean pass says nothing about the student. Consider removing them;
-                    navigator evidence is what the student articulates, not whether the code passes.
-                  </p>
-                )}
                 {metaForm.hidden_tests && (
                   <div className="hidden-tests-debug">
                     <span className="label-header">
@@ -1904,6 +1848,62 @@ export function ExerciseConfigView() {
                     )}
                   </div>
                 )}
+                </div>
+                {/* ================= RIGHT COLUMN ================= */}
+                <div className="form-col">
+                {activeTab === 'broken_code' ? (
+                  <>
+                    <label>
+                      <span className="label-header">Intended behavior <HelpIcon text="The coach's private answer key (part 1 of 3): what the code is supposed to do. Used to judge the student's diagnosis; never revealed to them." /></span>
+                      <textarea value={pairForm.intended_behavior} onChange={(e) => setPairForm((f) => ({ ...f, intended_behavior: e.target.value }))} placeholder="What the code is meant to do when correct" />
+                    </label>
+                    <label>
+                      <span className="label-header">The bug <HelpIcon text="The coach's private answer key (part 2 of 3): the specific planted fault. Never revealed to the student." /></span>
+                      <textarea value={pairForm.the_bug} onChange={(e) => setPairForm((f) => ({ ...f, the_bug: e.target.value }))} placeholder="The specific defect students must diagnose" />
+                    </label>
+                    <label>
+                      <span className="label-header">The fix <HelpIcon text="The coach's private answer key (part 3 of 3): the change that resolves the bug. Never revealed to the student." /></span>
+                      <textarea value={pairForm.the_fix} onChange={(e) => setPairForm((f) => ({ ...f, the_fix: e.target.value }))} placeholder="The correct change that resolves the bug" />
+                    </label>
+                    <label>
+                      <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the debugging coach — how hard to nudge vs. wait, misconceptions to expect, pitfalls to watch for. Separate from the answer key above and never revealed to the student. Do NOT restate the diagnose-before-fixing protocol; the persona already enforces it." /></span>
+                      <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} placeholder="Optional coaching guidance for the AI (not the answer key)" />
+                    </label>
+                  </>
+                ) : (
+                <label>
+                  <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the AI pair coder — what to watch for in the student's approach, when to prompt vs. wait, how to handle specific errors, disallowed shortcuts. Do NOT put completion or success criteria here; use Task framing for the persona and Approved objectives for those." /></span>
+                  <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
+                </label>
+                )}
+                <div className="resource-overrides">
+                  <label>
+                    <span className="label-header">Memory limit (MB) <HelpIcon text="Optional. Raises the sandbox memory cap for this exercise (default 64 MB). Needed when student code loads large data files into memory. Leave blank to use the default." /></span>
+                    <input
+                      type="number" min={64} max={4096}
+                      value={pairForm.run_mem_limit_mb}
+                      onChange={(e) => setPairForm((f) => ({ ...f, run_mem_limit_mb: e.target.value }))}
+                      placeholder="default (64)"
+                    />
+                  </label>
+                  <label>
+                    <span className="label-header">Timeout (s) <HelpIcon text="Optional. Raises the per-run execution timeout for this exercise (default 12 s). Leave blank to use the default." /></span>
+                    <input
+                      type="number" min={1} max={120}
+                      value={pairForm.run_timeout_s}
+                      onChange={(e) => setPairForm((f) => ({ ...f, run_timeout_s: e.target.value }))}
+                      placeholder="default (12)"
+                    />
+                  </label>
+                </div>
+                {activeTab === 'pair_coding' && pairForm.mode === 'navigator' && metaForm.hidden_tests.trim() && (
+                  <p className="alert alert--warning" role="alert">
+                    In navigator mode the AI writes the code, so hidden tests only grade the AI's own
+                    work — even a clean pass says nothing about the student. Consider removing them;
+                    navigator evidence is what the student articulates, not whether the code passes.
+                  </p>
+                )}
+                {editingId !== null && <ExerciseDataFilesSection exerciseId={editingId} />}
                 </div>
                 </div>
                 )}
