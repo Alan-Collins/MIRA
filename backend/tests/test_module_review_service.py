@@ -512,6 +512,36 @@ async def test_exercise_evidence_all_clear_produces_no_finding(
     assert logs[0].status == "succeeded"
 
 
+async def test_exercise_evidence_ignores_test_draft_clones(
+    course_repo, exercise_repo, review_repo, audit_repo
+):
+    """A manager test-run clone must not be reviewed as a second exercise."""
+    run, module = await _run_and_module(course_repo)
+    crits, ex = await _ai_exercise(course_repo, exercise_repo, run, module)
+    await exercise_repo.create(
+        kind="pair_coding", mode="driver", title="If/else script",
+        exercise_uid="exercise_cls_draft", slug="cls-ex",
+        course_run_id=run.id, module_id=module.id,
+        objective_ids_json='["cls-obj"]',
+        is_test_draft=True, test_draft_source_id=ex.id,
+    )
+    llm = FakeLLM(
+        _evidence_response(
+            verdict="strong",
+            per_criterion=[
+                (crits[0].criterion_uid, "clear", ""),
+                (crits[1].criterion_uid, "clear", ""),
+            ],
+        )
+    )
+    service = _ai_service(course_repo, exercise_repo, review_repo, audit_repo, llm)
+    review, _findings = await _run_review(service, review_repo, run, module)
+
+    assert review.check_status["exercise_evidence"]["status"] == "succeeded"
+    # One call for the source exercise only — the clone is not a separate exercise.
+    assert len(llm.calls) == 1
+
+
 async def test_exercise_evidence_drops_unknown_criterion_uids(
     course_repo, exercise_repo, review_repo, audit_repo
 ):

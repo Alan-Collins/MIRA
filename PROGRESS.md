@@ -14,8 +14,10 @@ slugs.
 Fix: exclude `is_test_draft` rows in `objective_coverage`. Test added in
 `tests/test_course_repository.py::test_objective_coverage_ignores_test_draft_clones`.
 
-Not changed (flagged): `module_review_service._review_context` filters exercises the same way and
-also omits the test-draft check, so AI module review still sees clones as separate exercises.
+Same fix applied to `module_review_service._load_context`, which filtered exercises the same way
+and also omitted the test-draft check — AI module review was issuing a duplicate
+`exercise_evidence` LLM call per test-run exercise. Test:
+`tests/test_module_review_service.py::test_exercise_evidence_ignores_test_draft_clones`.
 
 ## ✅ Fix remaining chat scroll snapback: spacer collapse clamped scrollTop (2026-07-19)
 

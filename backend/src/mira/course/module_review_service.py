@@ -597,12 +597,15 @@ class ModuleReviewService:
             for m in await self._course_repo.list_materials(run.id)
             if m.module_id == module.id and m.archived_at is None
         ]
+        # Test-draft clones copy their source's objectives and criteria, so reviewing
+        # them would duplicate every exercise a manager has test-run.
         exercises = [
             ex
             for ex in await self._exercise_repo.list_by_course_run(run.id)
             if ex.module_id == module.id
             and ex.status != "archived"
             and ex.archived_at is None
+            and not ex.is_test_draft
         ]
         return _ReviewContext(
             module_objectives=module_objectives,
