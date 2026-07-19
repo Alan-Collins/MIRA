@@ -13,6 +13,7 @@ from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
 from mira.storage.evidence_repository import EvidenceRepository
+from mira.storage.exercise_repository import ExerciseRepository
 from mira.storage.profile_repository import ProfileRepository
 from mira.storage.sqlite import SqliteRepository
 from mira.ws.connection_manager import ConnectionManager
@@ -219,6 +220,143 @@ async def test_skips_when_new_user_turns_below_threshold(
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
     await service.maybe_run_pipeline("office_hours-a", 1, summarizer)
+
+    assert summarizer.calls == []
+
+
+# ---------------------------------------------------------------------------
+# Threshold counts the WHOLE conversation, not just the delta since watermark
+# ---------------------------------------------------------------------------
+
+
+async def test_threshold_counts_total_conversation_not_delta(
+    repo: SqliteRepository,
+) -> None:
+    """A short trailing burst after an earlier summary must still fire: the
+    warm-up floor is measured against the whole conversation, not the turns
+    since the watermark. A student session summarised at 3 turns, then given a
+    single extra turn, has 4 total turns (>= 3) and new content, so it fires
+    again — even though the delta alone (1 turn) is below the floor."""
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await _seed_user_turns(repo, "office_hours-a", count=3)
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("office_hours-a", 1, summarizer)
+    assert len(summarizer.calls) == 1
+
+    # One trailing turn — well past any preamble, so it may carry real signal.
+    await _seed_user_turns(repo, "office_hours-a", count=1)
+    await service.maybe_run_pipeline("office_hours-a", 1, summarizer)
+    assert len(summarizer.calls) == 2
+
+
+# ---------------------------------------------------------------------------
+# Convergent exercises (broken_code, predict_run) fire on a single real attempt
+# ---------------------------------------------------------------------------
+
+
+async def test_broken_code_fires_at_one_turn(repo: SqliteRepository) -> None:
+    """A broken_code session where the student fixes it in one turn is a
+    high-value fast-solve signal and must be summarised (floor = 1)."""
+    await repo.ensure_session("broken-code-a", kind="broken_code", user_id=1)
+    await _seed_user_turns(repo, "broken-code-a", count=1)
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("broken-code-a", 1, summarizer)
+
+    assert len(summarizer.calls) == 1
+
+
+async def test_predict_run_fires_at_one_turn(repo: SqliteRepository) -> None:
+    """A predict_run session with a single prediction turn must be summarised
+    (floor = 1); reveals ride content_json rows and are excluded already."""
+    await repo.ensure_session("predict-run-a", kind="predict_run", user_id=1)
+    await _seed_user_turns(repo, "predict-run-a", count=1)
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("predict-run-a", 1, summarizer)
+
+    assert len(summarizer.calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# pair_coding: floor of 2, with a hidden-test completion bypass
+# ---------------------------------------------------------------------------
+
+
+async def test_pair_coder_below_threshold_without_passing_tests_skips(
+    repo: SqliteRepository,
+) -> None:
+    """A pair_coding session with only 1 turn and no passing hidden-test run
+    stays below the floor of 2 and does not fire."""
+    await repo.ensure_session("pair-a", kind="pair_coder", user_id=1)
+    await _seed_user_turns(repo, "pair-a", count=1)
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("pair-a", 1, summarizer)
+
+    assert summarizer.calls == []
+
+
+async def test_pair_coder_fires_at_two_turns(repo: SqliteRepository) -> None:
+    """Two turns clears the pair_coding floor of 2."""
+    await repo.ensure_session("pair-a", kind="pair_coder", user_id=1)
+    await _seed_user_turns(repo, "pair-a", count=2)
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("pair-a", 1, summarizer)
+
+    assert len(summarizer.calls) == 1
+
+
+async def test_pair_coder_completion_bypass_fires_below_floor(
+    repo: SqliteRepository,
+) -> None:
+    """A pair_coding session solved in a single turn but whose latest hidden-test
+    run PASSED bypasses the floor and is summarised — the task is verifiably
+    complete, which is exactly the evidence we want to keep."""
+    await repo.ensure_session("pair-a", kind="pair_coder", user_id=1)
+    await _seed_user_turns(repo, "pair-a", count=1)
+
+    ex = await ExerciseRepository(repo._conn).create(kind="pair_coding", title="P")
+    evidence_repo = EvidenceRepository(repo._conn)
+    await evidence_repo.create_hidden_test_run(
+        run_uid="run-pass", conv_id="pair-a", exercise_id=ex.id, user_id="1",
+        code_snapshot="print(1)", test_code="assert True", exit_code=0,
+        status="passed",
+    )
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("pair-a", 1, summarizer)
+
+    assert len(summarizer.calls) == 1
+
+
+async def test_pair_coder_completion_bypass_requires_passed(
+    repo: SqliteRepository,
+) -> None:
+    """A failing hidden-test run does NOT trigger the bypass: a single-turn
+    pair_coding session with only a failed run stays below the floor."""
+    await repo.ensure_session("pair-a", kind="pair_coder", user_id=1)
+    await _seed_user_turns(repo, "pair-a", count=1)
+
+    ex = await ExerciseRepository(repo._conn).create(kind="pair_coding", title="P")
+    evidence_repo = EvidenceRepository(repo._conn)
+    await evidence_repo.create_hidden_test_run(
+        run_uid="run-fail", conv_id="pair-a", exercise_id=ex.id, user_id="1",
+        code_snapshot="print(1)", test_code="assert False", exit_code=1,
+        status="failed",
+    )
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("pair-a", 1, summarizer)
 
     assert summarizer.calls == []
 

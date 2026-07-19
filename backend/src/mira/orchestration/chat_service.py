@@ -809,21 +809,41 @@ class ChatService:
                 return
             # content_json rows are tool_result plumbing (role="user"); exclude
             # them so they don't inflate the turn count or skew the threshold.
-            new_user_messages = [
+            # The warm-up floor is measured against the WHOLE conversation, not
+            # just the turns since the watermark: once a session has cleared its
+            # low-signal preamble it has cleared it for good, so a short trailing
+            # burst after an earlier summary — exactly where late, high-signal
+            # turns land — must still be summarised. "Is there anything new at
+            # all?" is the watermark guard above, a concern kept separate from
+            # this maturity gate.
+            total_user_turns = [
                 m for m in messages
-                if m.role == "user" and m.id > watermark and m.content_json is None
+                if m.role == "user" and m.content_json is None
             ]
-            if kind == "mentor":
+            # Per-kind warm-up floor. Convergent exercises (broken_code,
+            # predict_run) reach a verifiable correct/incorrect state in a single
+            # turn, so any genuine attempt is worth capturing — a fast correct
+            # solve is high-value evidence, not noise. Open-ended office-hours
+            # dialogue keeps a higher floor because a couple of exchanges may hold
+            # no objective-level signal.
+            if kind in ("mentor", "broken_code", "predict_run"):
                 min_turns = 1
-            elif kind in ("mentor_standalone", "testout"):
+            elif kind in ("mentor_standalone", "testout", "pair_coder"):
                 min_turns = 2
             else:
                 min_turns = 3
-            if len(new_user_messages) < min_turns:
+            # pair_coding also reaches completion via its hidden tests: a passing
+            # run means the task is done even if the student solved it below the
+            # floor, so a passing run bypasses the threshold entirely (mirrors the
+            # summarizer's completion signal in _normalize_exercise_outcome_by_kind).
+            completion_bypass = (
+                kind == "pair_coder" and await self._pair_coding_tests_passed(conv_id)
+            )
+            if not completion_bypass and len(total_user_turns) < min_turns:
                 logger.debug(
-                    "summarisation pipeline skipped: only %d new user message(s) for %s since "
-                    "watermark=%d (need %d)",
-                    len(new_user_messages), conv_id, watermark, min_turns,
+                    "summarisation pipeline skipped: only %d user turn(s) in "
+                    "conversation %s (need %d)",
+                    len(total_user_turns), conv_id, min_turns,
                 )
                 # Every caller here is terminal (end/archive/clear) or the
                 # backstop sweep (which only dispatches disconnected sessions),
@@ -888,6 +908,19 @@ class ChatService:
             done = self._pipeline_done.pop(conv_id, None)
             if done is not None:
                 done.set()
+
+    async def _pair_coding_tests_passed(self, conv_id: str) -> bool:
+        """True if the pair-coding session's latest hidden-test run passed.
+
+        Mirrors the summarizer's completion signal
+        (``_normalize_exercise_outcome_by_kind``): a passing run means the task
+        is verifiably complete, so the session is worth summarising even if the
+        student solved it in a single turn — below the normal warm-up floor.
+        """
+        if self._evidence_repo is None:
+            return False
+        runs = await self._evidence_repo.list_hidden_test_runs(conv_id=conv_id)
+        return bool(runs) and runs[-1].status == "passed"
 
     async def _summarize_child_popups(
         self, parent_conv_id: str, summarizer: "Summarizer"

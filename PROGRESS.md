@@ -1,5 +1,30 @@
 # Progress
 
+## ✅ Summarizer gate: total-conversation floor + per-exercise-type thresholds (2026-07-19)
+
+Reworked the min-turns gate in `ChatService.maybe_run_pipeline`
+(`backend/src/mira/orchestration/chat_service.py`) so short-but-meaningful sessions aren't dropped
+from learning-evidence extraction. Four changes:
+
+1. **Threshold counts the whole conversation, not the delta since the watermark.** Previously the
+   floor counted only user turns newer than `last_summarized_message_id`, so a mature session
+   summarised at 10 turns that got 2 trailing turns (the highest-signal, post-preamble ones) fell
+   under the floor and was silently settled. The "is there anything new at all?" concern is already
+   the separate watermark guard; the floor is now purely a warm-up/maturity gate on total user
+   turns.
+2. **`broken_code` / `predict_run` floor lowered 3 → 1.** These are convergent exercises that reach
+   a verifiable correct/incorrect state in one turn, so a fast correct solve is high-value evidence,
+   not noise.
+3. **`pair_coder` floor set to 2 with a hidden-test completion bypass.** New helper
+   `_pair_coding_tests_passed` — if the latest hidden-test run passed, the session is summarised
+   regardless of turn count (mirrors the summarizer's `_normalize_exercise_outcome_by_kind` signal).
+4. Office-hours/`student` stays at 3; `mentor`=1, `mentor_standalone`/`testout`=2 unchanged.
+
+TDD: 6 new tests in `tests/test_maybe_run_pipeline.py` (total-vs-delta, 1-turn broken_code/
+predict_run fire, pair_coder floor + pass/fail bypass). File 23/23 pass; related suites
+(pipeline_trigger, backstop_sweep, broken_code, hidden_tests, ws_error_handling) green. Full suite:
+3 pre-existing failures + 1 order-flaky LTI error, all unrelated (confirmed on clean tree).
+
 ## ✅ Exercise-form review fixes: broken-code manager prompt, test-session description, column layout (2026-07-19)
 
 Three issues found while testing exercises in the manager Exercise Configuration UI:
