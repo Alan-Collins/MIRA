@@ -367,6 +367,9 @@ type CoverageEntry = {
   practice_excluded: boolean;
   status: string;
   criteria?: CoverageCriterion[];
+  // Criteria of a covered objective no active exercise targets — drives the
+  // per-criterion color coding in the picker.
+  untargeted_criteria?: Array<{ criterion_uid: string; label: string }>;
 };
 
 async function fetchCoverage(slug: string): Promise<CoverageEntry[]> {
@@ -457,6 +460,7 @@ export function ExerciseConfigView() {
       practice_excluded: entry.practice_excluded,
       covered: entry.covered,
       criteria: entry.criteria ?? [],
+      untargeted_criteria: entry.untargeted_criteria ?? [],
     })),
     [coverage],
   );

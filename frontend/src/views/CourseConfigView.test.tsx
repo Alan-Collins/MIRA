@@ -438,6 +438,54 @@ describe('CourseConfigView', () => {
     );
   });
 
+  it('color-codes each criterion in the approved-objectives panel by its own targeting status', async () => {
+    const coverage = {
+      objectives: [
+        {
+          objective: OBJECTIVE,
+          covered: true,
+          practice_excluded: false,
+          status: 'covered' as const,
+          targeting_exercises: [{ id: 7, title: 'Lists Drill', kind: 'pair_coding' }],
+          untargeted_criteria: [{ criterion_uid: 'crit_b', label: 'Predict TypeError' }],
+        },
+      ],
+      ready: true,
+      criteria_gap_count: 1,
+      published: false,
+      published_at: null,
+    };
+    const criteria = [
+      {
+        id: 1, criterion_uid: 'crit_a', objective_id: 31, position: 0,
+        label: 'Append to a list', verb: 'writes', created_at: '', updated_at: '',
+      },
+      {
+        id: 2, criterion_uid: 'crit_b', objective_id: 31, position: 1,
+        label: 'Predict TypeError', verb: 'predicts', created_at: '', updated_at: '',
+      },
+    ];
+
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, coverage }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse(criteria));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'List mutation' }));
+
+    const targeted = await screen.findByText('Append to a list');
+    expect(targeted).toHaveClass('criterion-target--targeted');
+    expect(targeted).toHaveAttribute('title', 'targeted by an exercise');
+
+    const untargeted = screen.getByText('Predict TypeError');
+    expect(untargeted).toHaveClass('criterion-target--untargeted');
+    expect(untargeted).toHaveAttribute('title', 'not targeted by any exercises');
+  });
+
   it('flags a module with unresolved objectives with a readiness indicator in the sidebar', async () => {
     const coverage = {
       objectives: [

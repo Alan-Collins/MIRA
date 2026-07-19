@@ -427,3 +427,9 @@
   margin-left: 4px;
   flex-shrink: 0;
 }
+
+/* Per-criterion exercise-targeting color coding. Shared by the exercise-authoring
+   objective picker and the course-config "Approved objectives" panel; the title
+   attribute supplies the mouseover explanation. */
+.criterion-target--targeted { color: var(--success, #3fb950); }
+.criterion-target--untargeted { color: var(--danger, #d44); }

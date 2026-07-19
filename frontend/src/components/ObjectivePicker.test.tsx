@@ -151,6 +151,71 @@ describe('ObjectivePicker', () => {
       expect((within(sliceRow).getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
     });
 
+    it('color-codes each criterion by its own targeting status', async () => {
+      const user = userEvent.setup();
+      render(
+        <ObjectivePicker
+          objectives={[
+            critObj({
+              slug: 'a',
+              label: 'Lists',
+              covered: true,
+              untargeted_criteria: [{ criterion_uid: 'c2', label: 'Slice' }],
+            }),
+          ]}
+          modules={MODULES}
+          selectedModuleId={1}
+          selection={{}}
+          onToggle={noop}
+          onToggleCriterion={noop}
+          onSelectExcluded={noop}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: /criteria/i }));
+      const append = screen.getByText('Append');
+      const slice = screen.getByText('Slice');
+      expect(append).toHaveClass('criterion-target--targeted');
+      expect(append).toHaveAttribute('title', 'targeted by an exercise');
+      expect(slice).toHaveClass('criterion-target--untargeted');
+      expect(slice).toHaveAttribute('title', 'not targeted by any exercises');
+    });
+
+    it('colors every criterion as targeted when an exercise targets the whole objective', async () => {
+      const user = userEvent.setup();
+      render(
+        <ObjectivePicker
+          objectives={[critObj({ slug: 'a', label: 'Lists', covered: true, untargeted_criteria: [] })]}
+          modules={MODULES}
+          selectedModuleId={1}
+          selection={{}}
+          onToggle={noop}
+          onToggleCriterion={noop}
+          onSelectExcluded={noop}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: /criteria/i }));
+      expect(screen.getByText('Append')).toHaveClass('criterion-target--targeted');
+      expect(screen.getByText('Slice')).toHaveClass('criterion-target--targeted');
+    });
+
+    it('colors every criterion as untargeted when no exercise targets the objective', async () => {
+      const user = userEvent.setup();
+      render(
+        <ObjectivePicker
+          objectives={[critObj({ slug: 'a', label: 'Lists', covered: false })]}
+          modules={MODULES}
+          selectedModuleId={1}
+          selection={{}}
+          onToggle={noop}
+          onToggleCriterion={noop}
+          onSelectExcluded={noop}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: /criteria/i }));
+      expect(screen.getByText('Append')).toHaveClass('criterion-target--untargeted');
+      expect(screen.getByText('Slice')).toHaveClass('criterion-target--untargeted');
+    });
+
     it('"Expand all selected" reveals criteria of linked objectives', async () => {
       const user = userEvent.setup();
       render(

@@ -1,4 +1,10 @@
 import { useMemo, useState } from 'react';
+import {
+  criterionTargetingClass,
+  criterionTargetingTitle,
+  isCriterionTargeted,
+  type UntargetedCriterion,
+} from '../lib/criterionTargeting';
 
 // A reusable objective selector shared by all exercise kinds. Objectives are
 // grouped into collapsible module sections (ordered like the Course Config
@@ -26,6 +32,9 @@ export type PickableObjective = {
   // Mastery criteria, present in 'criteria' mode (exercise authoring). The
   // exercise targets the selected `criterion_uid`s; none selected = all of them.
   criteria?: PickableCriterion[];
+  // Criteria no active exercise targets, used to color-code each criterion
+  // individually. See `lib/criterionTargeting` for how it combines with `covered`.
+  untargeted_criteria?: UntargetedCriterion[];
 };
 
 export type PickerModule = { id: number; title: string; position?: number };
@@ -157,16 +166,28 @@ export function ObjectivePicker({
         </div>
         {open && criteria.length > 0 && (
           <div className="objective-row__criteria">
-            {criteria.map((c) => (
-              <label key={c.criterion_uid} className="checkbox-label objective-criterion">
-                <input
-                  type="checkbox"
-                  checked={selectedUids.includes(c.criterion_uid)}
-                  onChange={(e) => onToggleCriterion?.(obj, c.criterion_uid, e.target.checked)}
-                />
-                {c.label}
-              </label>
-            ))}
+            {criteria.map((c) => {
+              const targeted = isCriterionTargeted(
+                obj.covered,
+                obj.untargeted_criteria,
+                c.criterion_uid,
+              );
+              return (
+                <label key={c.criterion_uid} className="checkbox-label objective-criterion">
+                  <input
+                    type="checkbox"
+                    checked={selectedUids.includes(c.criterion_uid)}
+                    onChange={(e) => onToggleCriterion?.(obj, c.criterion_uid, e.target.checked)}
+                  />
+                  <span
+                    className={criterionTargetingClass(targeted)}
+                    title={criterionTargetingTitle(targeted)}
+                  >
+                    {c.label}
+                  </span>
+                </label>
+              );
+            })}
             {linked && selectedUids.length === 0 && (
               <p className="objective-row__all-hint">
                 No criteria selected — targets all of this objective's criteria.

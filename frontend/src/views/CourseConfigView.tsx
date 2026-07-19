@@ -3,6 +3,11 @@ import type { DragEvent, FormEvent } from 'react';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { ModuleReviewPanel } from '../components/manager/ModuleReviewPanel';
 import { Tooltip } from '../components/Tooltip';
+import {
+  criterionTargetingClass,
+  criterionTargetingTitle,
+  isCriterionTargeted,
+} from '../lib/criterionTargeting';
 import { renderMarkdown } from '../lib/markdown';
 import { getToken, authedFetch } from '../lib/auth';
 import { formatDateTime, isoToLocalInput, localInputToIso } from '../lib/datetime';
@@ -2342,6 +2347,14 @@ export function CourseConfigView() {
     return map;
   }, [coverage]);
 
+  // Coverage keyed by objective id, so the Approved objectives panel can color-code
+  // each mastery criterion by whether an exercise targets it.
+  const coverageByObjectiveId = useMemo(() => {
+    const map = new Map<number, CoverageEntry>();
+    for (const entry of coverage?.objectives ?? []) map.set(entry.objective.id, entry);
+    return map;
+  }, [coverage]);
+
   const moduleNeedsAttention = useCallback(
     (moduleId: number | null) =>
       (coverageByModule.get(moduleId) ?? []).some((e) => e.status === 'needs_attention'),
@@ -3305,12 +3318,25 @@ export function CourseConfigView() {
                                 <p className="empty-state">No completion criteria defined yet.</p>
                               ) : (
                                 <ol className="objective-criteria-display__list">
-                                  {expandedCriteria[o.id]?.map((c) => (
-                                    <li key={c.id}>
-                                      <strong>{c.label}</strong>
-                                      <VerbBadge verb={c.verb} />
-                                    </li>
-                                  ))}
+                                  {expandedCriteria[o.id]?.map((c) => {
+                                    const entry = coverageByObjectiveId.get(o.id);
+                                    const targeted = isCriterionTargeted(
+                                      entry?.covered ?? false,
+                                      entry?.untargeted_criteria,
+                                      c.criterion_uid,
+                                    );
+                                    return (
+                                      <li key={c.id}>
+                                        <strong
+                                          className={criterionTargetingClass(targeted)}
+                                          title={criterionTargetingTitle(targeted)}
+                                        >
+                                          {c.label}
+                                        </strong>
+                                        <VerbBadge verb={c.verb} />
+                                      </li>
+                                    );
+                                  })}
                                 </ol>
                               )}
                             </div>

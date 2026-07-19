@@ -1,5 +1,33 @@
 # Progress
 
+## ✅ Per-criterion exercise-targeting color coding (2026-07-19)
+
+The exercise-creation objective picker colored *every* criterion of an objective green as soon as
+a single criterion was targeted, hiding which criteria still needed an exercise. Coloring is now
+per-criterion.
+
+New shared helper `frontend/src/lib/criterionTargeting.ts` (`isCriterionTargeted` +
+`criterionTargetingClass` / `criterionTargetingTitle`) derives per-criterion status from the
+coverage payload the backend already returns — `covered` plus `untargeted_criteria`. Two backend
+conventions it encodes: an *uncovered* objective yields `[]` (so an empty list only means "all
+targeted" when covered), and an exercise targeting the whole objective (no criterion subset) also
+yields `[]`, which correctly colors every criterion as targeted. **No backend change was needed.**
+
+Applied in two places:
+- `components/ObjectivePicker.tsx` — criterion labels wrapped in a colored `<span>`;
+  `PickableObjective` gained `untargeted_criteria`, fed from coverage in `ExerciseConfigView`.
+- `views/CourseConfigView.tsx` "Approved objectives" panel — expanded criteria now carry the same
+  coding, via a new `coverageByObjectiveId` lookup. This was previously the only place to see
+  objectives + criteria with no targeting status at all.
+
+Both surfaces set a `title` giving "targeted by an exercise" / "not targeted by any exercises" on
+mouseover. Styles are in `styles/components.css` (`.criterion-target--targeted/--untargeted`),
+reusing the existing `--success`/`--danger` fallbacks the picker already used.
+
+Tests: `lib/criterionTargeting.test.ts` (helper, incl. both `[]` conventions), 3 new
+`ObjectivePicker.test.tsx` cases (mixed / whole-objective / uncovered), and a new
+`CourseConfigView.test.tsx` case for the approved-objectives panel. Full suite: 1354 passing.
+
 ## ✅ Publish readiness: stop listing each exercise twice per objective (2026-07-19)
 
 Every covered objective in the Publish readiness panel listed its targeting exercises twice
