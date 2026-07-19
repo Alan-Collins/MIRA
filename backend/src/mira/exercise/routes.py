@@ -1560,6 +1560,10 @@ class PredictRunSnippetDebugBody(BaseModel):
     code: Annotated[str, Field(min_length=1, max_length=32000)]
     language: str = "python"
     before_script: Annotated[str | None, Field(max_length=32000)] = None
+    # When editing a saved exercise, its id lets the diagnostic mount that
+    # exercise's uploaded data files (and resource overrides), so a snippet that
+    # reads them can actually be tested. Absent while creating (no files yet).
+    exercise_id: int | None = None
 
 
 @router.post("/debug/predict-run-snippet")
@@ -1574,9 +1578,11 @@ async def debug_predict_run_snippet(
     ``ChatService._handle_predict_run_run`` (setup script → snippet, same
     sandbox) but needs no saved exercise, so an author can confirm a snippet and
     its ``before_script`` behave as expected while still creating the exercise —
-    using the editor's current, unsaved text. Raw stdout/stderr/exit code are
-    returned; ``setup_failed`` distinguishes a failing setup script from a
-    failing snippet.
+    using the editor's current, unsaved text. When ``exercise_id`` is supplied
+    (editing a saved exercise), the exercise's uploaded data files and resource
+    overrides are mounted too, while the editor's ``before_script`` still wins
+    over any stored value. Raw stdout/stderr/exit code are returned;
+    ``setup_failed`` distinguishes a failing setup script from a failing snippet.
     """
     from ..execution.types import is_setup_failure, strip_setup_marker
 
@@ -1588,9 +1594,19 @@ async def debug_predict_run_snippet(
             status_code=400,
             detail=f"Unsupported snippet language: {language}",
         )
-    run_kwargs: dict = {}
+    exercise = None
+    if body.exercise_id is not None:
+        exercise = await _exercise_repo(request).get(body.exercise_id)
+        if exercise is None:
+            raise HTTPException(status_code=404, detail="Exercise not found")
+    # Data files + resource overrides come from the saved exercise (if any); the
+    # setup script is supplied explicitly so the editor's unsaved per-snippet
+    # text overrides any exercise-level before_script build_run_kwargs adds.
+    run_kwargs = await build_run_kwargs(exercise, _exercise_file_store(request))
     if body.before_script and body.before_script.strip():
         run_kwargs["before_script"] = body.before_script
+    else:
+        run_kwargs.pop("before_script", None)
     runner = request.app.state.runner
     result = await runner.run(body.code, language, "", **run_kwargs)
     return {

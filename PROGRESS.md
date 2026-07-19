@@ -1,5 +1,22 @@
 # Progress
 
+## ✅ Predict-run test-run diagnostic mounts saved exercise data files (2026-07-19)
+
+The snippet "test run" ran with no data files, so it would quietly fail for any exercise whose
+snippet reads an uploaded file — despite predict-run supporting data files. Fixed by mounting them.
+
+- **Backend.** `PredictRunSnippetDebugBody` gains optional `exercise_id`; when present,
+  `debug_predict_run_snippet` loads the exercise (404 if missing) and routes through
+  `build_run_kwargs(exercise, file_store)` — the same helper the real run + hidden-tests diagnostic
+  use — so uploaded data files and resource overrides are mounted. The editor's per-snippet
+  `before_script` still overrides any stored/exercise-level value.
+- **Frontend.** `runSnippetDebug` sends `exercise_id: editingId` only when editing a saved exercise
+  (omitted while creating, where no files exist yet).
+
+TDD: added backend tests for data-file mounting, editor-`before_script`-wins, and unknown-id 404;
+frontend test asserts create-mode omits `exercise_id`. Backend `test_exercise_routes.py` +
+`test_predict_run_exercise.py` 95 green; frontend `ExerciseConfigView.test.tsx` 63 green.
+
 ## ✅ Per-snippet "test run" diagnostic for Predict & Run (2026-07-19)
 
 Gave predict-run authors a way to confirm a snippet + its setup script behave as expected before

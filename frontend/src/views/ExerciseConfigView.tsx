@@ -1376,6 +1376,9 @@ export function ExerciseConfigView() {
           code: item.code,
           language: item.language,
           before_script: item.before_script.trim() ? item.before_script : null,
+          // When editing a saved exercise, send its id so the diagnostic mounts
+          // that exercise's uploaded data files (unavailable while still creating).
+          ...(editingId !== null ? { exercise_id: editingId } : {}),
         }),
       });
       if (!resp.ok) {

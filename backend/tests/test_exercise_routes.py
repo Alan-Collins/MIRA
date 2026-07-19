@@ -1070,6 +1070,91 @@ def test_debug_predict_run_snippet_reports_setup_failure(client: TestClient):
     assert SETUP_FAILED_MARKER not in data["stderr"]
 
 
+def test_debug_predict_run_snippet_mounts_saved_exercise_data_files(client: TestClient):
+    """When editing a saved exercise, the diagnostic mounts its uploaded data
+    files so a snippet that reads them can actually be tested."""
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    created = client.post(
+        "/exercises",
+        json={
+            "kind": "predict_run",
+            "title": "Reads data",
+            "prediction_items": [{"language": "python", "code": "print(open('data.csv').read())"}],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    ex_id = created.json()["id"]
+    up = client.post(
+        f"/exercises/{ex_id}/files",
+        files={"file": ("data.csv", b"a,b,c\n", "text/csv")},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert up.status_code == 201, up.text
+
+    stub, original = _install_runner(client, RunResult(stdout="a,b,c\n", stderr="", exit_code=0))
+    try:
+        resp = client.post(
+            "/exercises/debug/predict-run-snippet",
+            json={
+                "code": "print(open('data.csv').read())",
+                "language": "python",
+                "exercise_id": ex_id,
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    data_files = stub.kwargs[0].get("data_files") or []
+    assert any(name == "data.csv" for name, _path in data_files)
+
+
+def test_debug_predict_run_snippet_overrides_stored_before_script(client: TestClient):
+    """With exercise_id, the editor's current setup text wins over any stored one
+    (so the author iterates on unsaved changes, not the persisted value)."""
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    created = client.post(
+        "/exercises",
+        json={
+            "kind": "predict_run",
+            "title": "Setup edit",
+            "prediction_items": [
+                {"language": "python", "code": "print(1)", "before_script": "echo stored > f"},
+            ],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    ex_id = created.json()["id"]
+    stub, original = _install_runner(client, RunResult(stdout="", stderr="", exit_code=0))
+    try:
+        resp = client.post(
+            "/exercises/debug/predict-run-snippet",
+            json={
+                "code": "print(1)",
+                "language": "python",
+                "before_script": "echo edited > f",
+                "exercise_id": ex_id,
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    assert stub.kwargs[0].get("before_script") == "echo edited > f"
+
+
+def test_debug_predict_run_snippet_unknown_exercise_id_404(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises/debug/predict-run-snippet",
+        json={"code": "print(1)", "language": "python", "exercise_id": 999999},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 404
+
+
 def test_debug_predict_run_snippet_rejects_blank_code(client: TestClient):
     token = _manager_token(client)
     resp = client.post(

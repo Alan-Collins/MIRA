@@ -738,6 +738,8 @@ describe('ExerciseConfigView — create form', () => {
       const body = JSON.parse(call![1].body as string);
       expect(body.code).toBe("print(open('in.txt').read())");
       expect(body.before_script).toBe('echo seed > in.txt');
+      // Creating (not editing) → no saved exercise to mount data files from.
+      expect(body.exercise_id).toBeUndefined();
     });
     // The raw output is rendered back to the author.
     const result = await screen.findByLabelText(/snippet 1 test run result/i);
