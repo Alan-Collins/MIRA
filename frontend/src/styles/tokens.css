@@ -28,6 +28,13 @@
   --font-ui:      'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
   /* user-text is not derivable from other tokens — chat.css uses it directly */
   --user-text:    #cce0ff;
+  /* Exercise-targeting status (full / partial / none). Blue-vs-warm survives
+     protanopia and deuteranopia (CIEDE2000 >= 32 under simulation); partial vs
+     none does not, so the UI also carries an ordinal glyph — see
+     lib/criterionTargeting. Light themes override these below for contrast. */
+  --target-yes:     #58a6ff;
+  --target-partial: #d29922;
+  --target-no:      #f85149;
 }
 
 /* ─── Theme overrides ───────────────────────────────────────────────────── */
@@ -129,6 +136,10 @@ html[data-theme="daylight"] {
   --del-text:     #82071e;
   --btn-bg:       #f3f4f6;
   --btn-hover:    #e5e7eb;
+  /* Darkened for contrast on a light background (>= 4.8:1); see :root note. */
+  --target-yes:     #0969da;
+  --target-partial: #9a6700;
+  --target-no:      #cf222e;
 }
 
 html[data-theme="parchment"] {
@@ -154,6 +165,10 @@ html[data-theme="parchment"] {
   --del-text:     #941b14;
   --btn-bg:       #f5e8d8;
   --btn-hover:    #ecd8c3;
+  /* Darkened for contrast on a light background (>= 4.8:1); see :root note. */
+  --target-yes:     #0969da;
+  --target-partial: #9a6700;
+  --target-no:      #cf222e;
 }
 
 html[data-theme="studio"] {
@@ -179,6 +194,10 @@ html[data-theme="studio"] {
   --del-text:     #9f1239;
   --btn-bg:       #f7f7f8;
   --btn-hover:    #ededef;
+  /* Darkened for contrast on a light background (>= 4.8:1); see :root note. */
+  --target-yes:     #0969da;
+  --target-partial: #9a6700;
+  --target-no:      #cf222e;
 }
 
 html[data-theme="chalk"] {
@@ -205,4 +224,8 @@ html[data-theme="chalk"] {
   --btn-bg:       #e0e0e0;
   --btn-hover:    #c8c8c8;
   --radius:       6px;
+  /* Darkened for contrast on a light background (>= 4.8:1); see :root note. */
+  --target-yes:     #0969da;
+  --target-partial: #9a6700;
+  --target-no:      #cf222e;
 }

@@ -3,11 +3,8 @@ import type { DragEvent, FormEvent } from 'react';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { ModuleReviewPanel } from '../components/manager/ModuleReviewPanel';
 import { Tooltip } from '../components/Tooltip';
-import {
-  criterionTargetingClass,
-  criterionTargetingTitle,
-  isCriterionTargeted,
-} from '../lib/criterionTargeting';
+import { TargetingIndicator } from '../components/TargetingIndicator';
+import { criterionState, objectiveTargetingState } from '../lib/criterionTargeting';
 import { renderMarkdown } from '../lib/markdown';
 import { getToken, authedFetch } from '../lib/auth';
 import { formatDateTime, isoToLocalInput, localInputToIso } from '../lib/datetime';
@@ -3296,7 +3293,15 @@ export function CourseConfigView() {
                             onClick={() => toggleObjectiveExpand(o)}
                           >
                             <span aria-hidden="true">{expandedObjectiveId === o.id ? '▾' : '▸'}</span>
-                            <strong>{o.label}</strong>
+                            <TargetingIndicator
+                              state={objectiveTargetingState(
+                                coverageByObjectiveId.get(o.id)?.covered ?? false,
+                                coverageByObjectiveId.get(o.id)?.untargeted_criteria,
+                                expandedCriteria[o.id]?.length ?? 0,
+                              )}
+                            >
+                              <strong>{o.label}</strong>
+                            </TargetingIndicator>
                           </button>
                           <FieldId label="slug" value={o.slug} />
                           <FieldId label="id" value={o.id} />
@@ -3320,19 +3325,17 @@ export function CourseConfigView() {
                                 <ol className="objective-criteria-display__list">
                                   {expandedCriteria[o.id]?.map((c) => {
                                     const entry = coverageByObjectiveId.get(o.id);
-                                    const targeted = isCriterionTargeted(
-                                      entry?.covered ?? false,
-                                      entry?.untargeted_criteria,
-                                      c.criterion_uid,
-                                    );
                                     return (
                                       <li key={c.id}>
-                                        <strong
-                                          className={criterionTargetingClass(targeted)}
-                                          title={criterionTargetingTitle(targeted)}
+                                        <TargetingIndicator
+                                          state={criterionState(
+                                            entry?.covered ?? false,
+                                            entry?.untargeted_criteria,
+                                            c.criterion_uid,
+                                          )}
                                         >
-                                          {c.label}
-                                        </strong>
+                                          <strong>{c.label}</strong>
+                                        </TargetingIndicator>
                                         <VerbBadge verb={c.verb} />
                                       </li>
                                     );

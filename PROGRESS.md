@@ -1,5 +1,42 @@
 # Progress
 
+## ✅ Three-state targeting indicator + CVD-accessible palette (2026-07-19)
+
+Follow-up to the per-criterion coding below. Added a **partial** state (objective covered but some
+criteria untargeted) and replaced the red/green palette after measuring it.
+
+**Measurement (scripts kept out of the repo; method recorded here).** Simulated protanopia /
+deuteranopia / tritanopia (Viénot, Brettel & Mollon 1999) and scored pairs with CIEDE2000. The old
+`#3fb950` vs `#d44` scores **ΔE 2.4 under deuteranopia** (below ~10 = confusable) — the two states
+were effectively one color for ~8% of male users. All 56 Okabe-Ito trios were also tested: **none**
+clears both CVD separation ≥20 and WCAG contrast ≥3.0 on MIRA's themes. The best trios include
+black (contrast 1.1 on `#0d1117`); Okabe-Ito assumes a white plotting background, and MIRA has 4
+dark + 4 light themes. More fundamentally *no* three-hue set works — "partial" and "untargeted" are
+both long-wavelength and collapse under deuteranopia (best case ΔE 3.3), and the candidates are
+near-isoluminant so a lightness ramp can't rescue it either.
+
+**Resolution — redundant encoding (WCAG 1.4.1).** An ordinal glyph is the primary channel and color
+reinforces it: `●` targeted / `◐` partial / `○` untargeted. Filled→half→empty is ordinal, so it
+survives every CVD type, total achromatopsia, and greyscale printing. **Do not remove the glyph and
+leave color alone** — the partial/untargeted pair is not separable by hue.
+
+New `--target-yes` / `--target-partial` / `--target-no` tokens in `tokens.css`, with light-theme
+overrides in all four light themes (dark `#58a6ff`/`#d29922`/`#f85149`, light
+`#0969da`/`#9a6700`/`#cf222e`). Blue-vs-warm holds at ΔE 24–35 under protan/deutan; contrast is
+4.87–7.50 everywhere. Note `--success`/`--danger`/`--warning` are still *undefined* tokens used only
+as CSS fallbacks, and disagree across files (success is `#3fb950`, `#4a4`, and `#1a7f37` in three
+places) — worth a separate consolidation pass.
+
+New `components/TargetingIndicator.tsx` renders glyph + label + a `visually-hidden` state label
+(the glyph is `aria-hidden`, so that text is how the state reaches screen readers; kept terse
+because it lands inside the row's accessible name — objective expand-button names are now
+"List mutation (partially targeted)"). Also added a `.visually-hidden` utility to `components.css`,
+which the codebase lacked. `objectiveTargetingState` rolls criteria up to all/some/none and defends
+against a stale criterion subset leaving a "covered" objective with nothing live targeted.
+
+Tests: 11 in `lib/criterionTargeting.test.ts`, 12 in `ObjectivePicker.test.tsx` (incl. glyph
+assertions), plus the CourseConfigView panel case. Full suite: 1363 passing.
+
 ## ✅ Per-criterion exercise-targeting color coding (2026-07-19)
 
 The exercise-creation objective picker colored *every* criterion of an objective green as soon as

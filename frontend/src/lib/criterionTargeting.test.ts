@@ -1,33 +1,93 @@
 import { describe, it, expect } from 'vitest';
 import {
   isCriterionTargeted,
-  criterionTargetingClass,
-  criterionTargetingTitle,
+  criterionState,
+  objectiveTargetingState,
+  targetingClass,
+  targetingGlyph,
+  targetingShortLabel,
+  targetingTitle,
 } from './criterionTargeting';
 
 describe('criterionTargeting', () => {
-  it('treats every criterion of an uncovered objective as untargeted', () => {
-    expect(isCriterionTargeted(false, [], 'c1')).toBe(false);
-    expect(isCriterionTargeted(false, undefined, 'c1')).toBe(false);
+  describe('per-criterion status', () => {
+    it('treats every criterion of an uncovered objective as untargeted', () => {
+      expect(isCriterionTargeted(false, [], 'c1')).toBe(false);
+      expect(isCriterionTargeted(false, undefined, 'c1')).toBe(false);
+    });
+
+    it('treats a covered objective with no untargeted list as fully targeted', () => {
+      // Backend omits/empties `untargeted_criteria` when an exercise targets the
+      // whole objective — every criterion counts as targeted.
+      expect(isCriterionTargeted(true, [], 'c1')).toBe(true);
+      expect(isCriterionTargeted(true, undefined, 'c1')).toBe(true);
+    });
+
+    it('marks only the criteria absent from the untargeted list as targeted', () => {
+      const untargeted = [{ criterion_uid: 'c2', label: 'Slice' }];
+      expect(isCriterionTargeted(true, untargeted, 'c1')).toBe(true);
+      expect(isCriterionTargeted(true, untargeted, 'c2')).toBe(false);
+    });
+
+    it('maps a criterion to a two-valued state — never partial', () => {
+      const untargeted = [{ criterion_uid: 'c2', label: 'Slice' }];
+      expect(criterionState(true, untargeted, 'c1')).toBe('targeted');
+      expect(criterionState(true, untargeted, 'c2')).toBe('untargeted');
+    });
   });
 
-  it('treats a covered objective with no untargeted list as fully targeted', () => {
-    // Backend omits/empties `untargeted_criteria` when an exercise targets the
-    // whole objective — every criterion counts as targeted.
-    expect(isCriterionTargeted(true, [], 'c1')).toBe(true);
-    expect(isCriterionTargeted(true, undefined, 'c1')).toBe(true);
+  describe('objective rollup', () => {
+    it('is untargeted when no exercise covers the objective', () => {
+      expect(objectiveTargetingState(false, [], 3)).toBe('untargeted');
+    });
+
+    it('is targeted when a covered objective has no untargeted criteria', () => {
+      expect(objectiveTargetingState(true, [], 3)).toBe('targeted');
+      expect(objectiveTargetingState(true, undefined, 3)).toBe('targeted');
+    });
+
+    it('is partial when a covered objective has some untargeted criteria', () => {
+      expect(objectiveTargetingState(true, [{ criterion_uid: 'c2', label: 'S' }], 3)).toBe('partial');
+    });
+
+    it('is untargeted when every criterion of a covered objective is untargeted', () => {
+      // Defensive: an exercise linked with a stale criterion subset could target
+      // nothing that still exists. "Covered" is then misleading.
+      const all = [
+        { criterion_uid: 'c1', label: 'A' },
+        { criterion_uid: 'c2', label: 'B' },
+      ];
+      expect(objectiveTargetingState(true, all, 2)).toBe('untargeted');
+    });
+
+    it('treats an objective with no criteria as targeted when covered', () => {
+      expect(objectiveTargetingState(true, [], 0)).toBe('targeted');
+    });
   });
 
-  it('marks only the criteria absent from the untargeted list as targeted', () => {
-    const untargeted = [{ criterion_uid: 'c2', label: 'Slice' }];
-    expect(isCriterionTargeted(true, untargeted, 'c1')).toBe(true);
-    expect(isCriterionTargeted(true, untargeted, 'c2')).toBe(false);
-  });
+  describe('presentation', () => {
+    it('gives each state a class, an ordinal glyph, and a mouseover title', () => {
+      expect(targetingClass('targeted')).toBe('criterion-target criterion-target--targeted');
+      expect(targetingClass('partial')).toBe('criterion-target criterion-target--partial');
+      expect(targetingClass('untargeted')).toBe('criterion-target criterion-target--untargeted');
 
-  it('exposes a per-criterion class and mouseover title for each state', () => {
-    expect(criterionTargetingClass(true)).toBe('criterion-target criterion-target--targeted');
-    expect(criterionTargetingClass(false)).toBe('criterion-target criterion-target--untargeted');
-    expect(criterionTargetingTitle(true)).toBe('targeted by an exercise');
-    expect(criterionTargetingTitle(false)).toBe('not targeted by any exercises');
+      // Filled / half / empty reads as an ordinal ramp, so the glyph alone conveys
+      // the state under any colour-vision deficiency (WCAG 1.4.1).
+      expect(targetingGlyph('targeted')).toBe('●');
+      expect(targetingGlyph('partial')).toBe('◐');
+      expect(targetingGlyph('untargeted')).toBe('○');
+
+      expect(targetingTitle('targeted')).toBe('targeted by an exercise');
+      expect(targetingTitle('untargeted')).toBe('not targeted by any exercises');
+      expect(targetingTitle('partial')).toBe(
+        'partially targeted — some criteria are not targeted by any exercises',
+      );
+    });
+
+    it('keeps the screen-reader label terse — it lands inside a row accessible name', () => {
+      expect(targetingShortLabel('targeted')).toBe('targeted');
+      expect(targetingShortLabel('partial')).toBe('partially targeted');
+      expect(targetingShortLabel('untargeted')).toBe('not targeted');
+    });
   });
 });

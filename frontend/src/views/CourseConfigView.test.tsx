@@ -438,7 +438,7 @@ describe('CourseConfigView', () => {
     );
   });
 
-  it('color-codes each criterion in the approved-objectives panel by its own targeting status', async () => {
+  it('marks each criterion in the approved-objectives panel by its own targeting status', async () => {
     const coverage = {
       objectives: [
         {
@@ -475,15 +475,23 @@ describe('CourseConfigView', () => {
     await waitFor(() => screen.getByText('Week 1'));
     await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
     await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
-    await userEvent.click(screen.getByRole('button', { name: 'List mutation' }));
+    await userEvent.click(screen.getByRole('button', { name: /^List mutation \(/ }));
 
-    const targeted = await screen.findByText('Append to a list');
-    expect(targeted).toHaveClass('criterion-target--targeted');
+    const targeted = (await screen.findByText('Append to a list')).closest('[data-targeting]')!;
+    expect(targeted).toHaveAttribute('data-targeting', 'targeted');
     expect(targeted).toHaveAttribute('title', 'targeted by an exercise');
+    expect(within(targeted as HTMLElement).getByText('●')).toBeInTheDocument();
 
-    const untargeted = screen.getByText('Predict TypeError');
-    expect(untargeted).toHaveClass('criterion-target--untargeted');
+    const untargeted = screen.getByText('Predict TypeError').closest('[data-targeting]')!;
+    expect(untargeted).toHaveAttribute('data-targeting', 'untargeted');
     expect(untargeted).toHaveAttribute('title', 'not targeted by any exercises');
+    expect(within(untargeted as HTMLElement).getByText('○')).toBeInTheDocument();
+
+    // The objective itself rolls up to "partial" — one of its two criteria has
+    // no exercise, which the old all-or-nothing colouring hid entirely.
+    const objective = screen.getByText('List mutation').closest('[data-targeting]')!;
+    expect(objective).toHaveAttribute('data-targeting', 'partial');
+    expect(within(objective as HTMLElement).getByText('◐')).toBeInTheDocument();
   });
 
   it('flags a module with unresolved objectives with a readiness indicator in the sidebar', async () => {
@@ -993,7 +1001,7 @@ describe('CourseConfigView', () => {
 
     // Criteria not visible until the objective row is clicked.
     expect(screen.queryByText('Predicts append result')).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'List mutation' }));
+    await userEvent.click(screen.getByRole('button', { name: /^List mutation \(/ }));
 
     expect(await screen.findByText('Predicts append result')).toBeInTheDocument();
     // It used the criteria endpoint, and no edit row was opened.
@@ -1005,7 +1013,7 @@ describe('CourseConfigView', () => {
     expect(screen.queryByTestId('objective-edit-row')).toBeNull();
 
     // Clicking again collapses it.
-    await userEvent.click(screen.getByRole('button', { name: 'List mutation' }));
+    await userEvent.click(screen.getByRole('button', { name: /^List mutation \(/ }));
     expect(screen.queryByText('Predicts append result')).toBeNull();
   });
 

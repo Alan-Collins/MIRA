@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
+import { TargetingIndicator } from './TargetingIndicator';
 import {
-  criterionTargetingClass,
-  criterionTargetingTitle,
-  isCriterionTargeted,
+  criterionState,
+  objectiveTargetingState,
   type UntargetedCriterion,
 } from '../lib/criterionTargeting';
 
@@ -130,11 +130,15 @@ export function ObjectivePicker({
     const linked = obj.slug in selection;
     const criteria = [...(obj.criteria ?? [])].sort((a, b) => a.position - b.position);
     const open = Boolean(criteriaOpen[obj.slug]);
+    // Rolled up across the objective's criteria, so a partially-targeted
+    // objective is visible without expanding it.
+    const rowState = objectiveTargetingState(
+      obj.covered,
+      obj.untargeted_criteria,
+      criteria.length,
+    );
     return (
-      <div
-        key={obj.slug}
-        className={`objective-row objective-row--${obj.covered ? 'covered' : 'uncovered'}`}
-      >
+      <div key={obj.slug} className={`objective-row objective-row--${rowState}`}>
         <div className="objective-row__head">
           <label className="checkbox-label">
             <input
@@ -148,8 +152,7 @@ export function ObjectivePicker({
                 }
               }}
             />
-            {obj.label}
-            {obj.covered && <span className="objective-row__badge">targeted</span>}
+            <TargetingIndicator state={rowState}>{obj.label}</TargetingIndicator>
           </label>
           {criteria.length > 0 && (
             <button
@@ -166,28 +169,20 @@ export function ObjectivePicker({
         </div>
         {open && criteria.length > 0 && (
           <div className="objective-row__criteria">
-            {criteria.map((c) => {
-              const targeted = isCriterionTargeted(
-                obj.covered,
-                obj.untargeted_criteria,
-                c.criterion_uid,
-              );
-              return (
-                <label key={c.criterion_uid} className="checkbox-label objective-criterion">
-                  <input
-                    type="checkbox"
-                    checked={selectedUids.includes(c.criterion_uid)}
-                    onChange={(e) => onToggleCriterion?.(obj, c.criterion_uid, e.target.checked)}
-                  />
-                  <span
-                    className={criterionTargetingClass(targeted)}
-                    title={criterionTargetingTitle(targeted)}
-                  >
-                    {c.label}
-                  </span>
-                </label>
-              );
-            })}
+            {criteria.map((c) => (
+              <label key={c.criterion_uid} className="checkbox-label objective-criterion">
+                <input
+                  type="checkbox"
+                  checked={selectedUids.includes(c.criterion_uid)}
+                  onChange={(e) => onToggleCriterion?.(obj, c.criterion_uid, e.target.checked)}
+                />
+                <TargetingIndicator
+                  state={criterionState(obj.covered, obj.untargeted_criteria, c.criterion_uid)}
+                >
+                  {c.label}
+                </TargetingIndicator>
+              </label>
+            ))}
             {linked && selectedUids.length === 0 && (
               <p className="objective-row__all-hint">
                 No criteria selected — targets all of this objective's criteria.

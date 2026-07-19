@@ -45,7 +45,7 @@ describe('ObjectivePicker', () => {
     expect(screen.getByText('In Beta')).toBeInTheDocument();
   });
 
-  it('color-codes targeted objectives with a badge', () => {
+  it('marks a targeted objective with the targeted state and glyph', () => {
     render(
       <ObjectivePicker
         objectives={[obj({ slug: 'a', label: 'Targeted', covered: true })]}
@@ -55,7 +55,9 @@ describe('ObjectivePicker', () => {
         {...baseHandlers}
       />,
     );
-    expect(screen.getByText('targeted')).toBeInTheDocument();
+    const indicator = screen.getByText('Targeted').closest('[data-targeting]') as HTMLElement;
+    expect(indicator).toHaveAttribute('data-targeting', 'targeted');
+    expect(within(indicator).getByText('●')).toBeInTheDocument();
   });
 
   it('routes checking an excluded objective through the confirmation callback', async () => {
@@ -151,7 +153,12 @@ describe('ObjectivePicker', () => {
       expect((within(sliceRow).getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
     });
 
-    it('color-codes each criterion by its own targeting status', async () => {
+    // The targeting state lives on the wrapper around the label, which also
+    // carries the glyph and the mouseover title.
+    const stateOf = (label: string) =>
+      screen.getByText(label).closest('[data-targeting]') as HTMLElement;
+
+    it('marks each criterion by its own targeting status', async () => {
       const user = userEvent.setup();
       render(
         <ObjectivePicker
@@ -172,15 +179,40 @@ describe('ObjectivePicker', () => {
         />,
       );
       await user.click(screen.getByRole('button', { name: /criteria/i }));
-      const append = screen.getByText('Append');
-      const slice = screen.getByText('Slice');
-      expect(append).toHaveClass('criterion-target--targeted');
-      expect(append).toHaveAttribute('title', 'targeted by an exercise');
-      expect(slice).toHaveClass('criterion-target--untargeted');
-      expect(slice).toHaveAttribute('title', 'not targeted by any exercises');
+      expect(stateOf('Append')).toHaveAttribute('data-targeting', 'targeted');
+      expect(stateOf('Append')).toHaveAttribute('title', 'targeted by an exercise');
+      expect(stateOf('Slice')).toHaveAttribute('data-targeting', 'untargeted');
+      expect(stateOf('Slice')).toHaveAttribute('title', 'not targeted by any exercises');
     });
 
-    it('colors every criterion as targeted when an exercise targets the whole objective', async () => {
+    it('distinguishes the three states by glyph, not colour alone', async () => {
+      const user = userEvent.setup();
+      render(
+        <ObjectivePicker
+          objectives={[
+            critObj({
+              slug: 'a',
+              label: 'Lists',
+              covered: true,
+              untargeted_criteria: [{ criterion_uid: 'c2', label: 'Slice' }],
+            }),
+          ]}
+          modules={MODULES}
+          selectedModuleId={1}
+          selection={{}}
+          onToggle={noop}
+          onToggleCriterion={noop}
+          onSelectExcluded={noop}
+        />,
+      );
+      // Objective is partially targeted; its two criteria are full and empty.
+      expect(within(stateOf('Lists')).getByText('◐')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /criteria/i }));
+      expect(within(stateOf('Append')).getByText('●')).toBeInTheDocument();
+      expect(within(stateOf('Slice')).getByText('○')).toBeInTheDocument();
+    });
+
+    it('marks every criterion targeted when an exercise targets the whole objective', async () => {
       const user = userEvent.setup();
       render(
         <ObjectivePicker
@@ -193,12 +225,13 @@ describe('ObjectivePicker', () => {
           onSelectExcluded={noop}
         />,
       );
+      expect(stateOf('Lists')).toHaveAttribute('data-targeting', 'targeted');
       await user.click(screen.getByRole('button', { name: /criteria/i }));
-      expect(screen.getByText('Append')).toHaveClass('criterion-target--targeted');
-      expect(screen.getByText('Slice')).toHaveClass('criterion-target--targeted');
+      expect(stateOf('Append')).toHaveAttribute('data-targeting', 'targeted');
+      expect(stateOf('Slice')).toHaveAttribute('data-targeting', 'targeted');
     });
 
-    it('colors every criterion as untargeted when no exercise targets the objective', async () => {
+    it('marks every criterion untargeted when no exercise targets the objective', async () => {
       const user = userEvent.setup();
       render(
         <ObjectivePicker
@@ -211,9 +244,35 @@ describe('ObjectivePicker', () => {
           onSelectExcluded={noop}
         />,
       );
+      expect(stateOf('Lists')).toHaveAttribute('data-targeting', 'untargeted');
       await user.click(screen.getByRole('button', { name: /criteria/i }));
-      expect(screen.getByText('Append')).toHaveClass('criterion-target--untargeted');
-      expect(screen.getByText('Slice')).toHaveClass('criterion-target--untargeted');
+      expect(stateOf('Append')).toHaveAttribute('data-targeting', 'untargeted');
+      expect(stateOf('Slice')).toHaveAttribute('data-targeting', 'untargeted');
+    });
+
+    it('shows an objective with some criteria untargeted as partial, not covered', async () => {
+      render(
+        <ObjectivePicker
+          objectives={[
+            critObj({
+              slug: 'a',
+              label: 'Lists',
+              covered: true,
+              untargeted_criteria: [{ criterion_uid: 'c2', label: 'Slice' }],
+            }),
+          ]}
+          modules={MODULES}
+          selectedModuleId={1}
+          selection={{}}
+          onToggle={noop}
+          onToggleCriterion={noop}
+          onSelectExcluded={noop}
+        />,
+      );
+      // The row reads "partially targeted" without needing to be expanded.
+      const row = screen.getByText('Lists').closest('.objective-row') as HTMLElement;
+      expect(row).toHaveClass('objective-row--partial');
+      expect(stateOf('Lists')).toHaveAttribute('data-targeting', 'partial');
     });
 
     it('"Expand all selected" reveals criteria of linked objectives', async () => {
