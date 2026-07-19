@@ -84,7 +84,29 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 640px;
+  max-width: 1024px;
+}
+
+/* Two independently-growing columns that use horizontal space when available.
+   flex-wrap + a flex-basis floor means the second column drops below the first
+   (a single stacked column) once there isn't room for two — e.g. on a phone —
+   with no horizontal scrollbar. align-items:flex-start keeps each column's
+   height independent, so typing into a resizable field only makes ITS column
+   taller and never reflows fields across the column boundary. min-width:0 lets
+   the code editors shrink to fit the column instead of forcing overflow. */
+.form-columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.form-col {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .form-section {

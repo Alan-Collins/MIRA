@@ -1217,7 +1217,7 @@ describe('ExerciseConfigView — broken-code answer-key fields', () => {
     mockNavigate.mockReset();
   });
 
-  it('hides the free-text manager prompt and completion criteria on the broken-code form', async () => {
+  it('shows the answer-key fields plus a manager-prompt field and hides completion criteria', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string) => {
       if (url === '/exercises?kind=broken_code') return makeResponse([]);
@@ -1234,7 +1234,49 @@ describe('ExerciseConfigView — broken-code answer-key fields', () => {
     expect(screen.getByPlaceholderText(/what the code is meant to do/i)).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/specific defect/i)).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/correct change that resolves/i)).toBeInTheDocument();
+    // Manager-prompt (behavioural guidance) field is present on broken code too.
+    expect(screen.getByPlaceholderText(/coaching guidance for the AI/i)).toBeInTheDocument();
     expect(screen.queryByText(/^Completion criteria$/)).not.toBeInTheDocument();
+  });
+
+  it('appends the manager prompt as a Manager guidance section on save', async () => {
+    const user = userEvent.setup();
+    const WITH_GUIDANCE = {
+      ...BROKEN_WITH_KEY,
+      id: 13,
+      manager_prompt:
+        '## Intended behavior\nSum 1..n inclusive\n\n## The bug\nrange(n) stops at n-1\n\n## The fix\nUse range(1, n + 1)\n\n## Manager guidance\nBe patient; let them trace it.',
+    };
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=broken_code') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === '/exercises' && opts?.method === 'POST') {
+        return makeResponse({ ...WITH_GUIDANCE }, true, 201);
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /broken code/i }));
+    await user.click(screen.getByRole('button', { name: /broken code/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+
+    await user.type(screen.getByLabelText(/title/i), 'Off By One');
+    await user.type(screen.getByPlaceholderText(/what the code is meant to do/i), 'Sum 1..n inclusive');
+    await user.type(screen.getByPlaceholderText(/specific defect/i), 'range(n) stops at n-1');
+    await user.type(screen.getByPlaceholderText(/correct change that resolves/i), 'Use range(1, n + 1)');
+    await user.type(screen.getByPlaceholderText(/coaching guidance for the AI/i), 'Be patient; let them trace it.');
+    await user.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find((args) =>
+        args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(postCall).toBeDefined();
+      const body = JSON.parse(postCall![1].body as string);
+      expect(body.manager_prompt).toContain('## Manager guidance\nBe patient; let them trace it.');
+    });
   });
 
   it('composes the three answer-key fields into manager_prompt and nulls completion_criteria', async () => {
@@ -1294,6 +1336,37 @@ describe('ExerciseConfigView — broken-code answer-key fields', () => {
       .toBe('range(n) stops at n-1');
     expect((screen.getByPlaceholderText(/correct change that resolves/i) as HTMLTextAreaElement).value)
       .toBe('Use range(1, n + 1)');
+    // No Manager guidance section in the stored key ⇒ the manager-prompt field is
+    // empty, not the whole composed answer-key blob.
+    expect((screen.getByPlaceholderText(/coaching guidance for the AI/i) as HTMLTextAreaElement).value)
+      .toBe('');
+  });
+
+  it('parses an existing Manager guidance section back into the manager-prompt field on edit', async () => {
+    const user = userEvent.setup();
+    const WITH_GUIDANCE = {
+      ...BROKEN_WITH_KEY,
+      manager_prompt:
+        BROKEN_WITH_KEY.manager_prompt + '\n\n## Manager guidance\nBe patient; let them trace it.',
+    };
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=broken_code') return makeResponse([WITH_GUIDANCE]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /broken code/i }));
+    await user.click(screen.getByRole('button', { name: /broken code/i }));
+    await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
+    await waitFor(() => screen.getByText('Off By One'));
+    await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+
+    expect((screen.getByPlaceholderText(/coaching guidance for the AI/i) as HTMLTextAreaElement).value)
+      .toBe('Be patient; let them trace it.');
+    // The guidance must not bleed into the answer-key fields.
+    expect((screen.getByPlaceholderText(/what the code is meant to do/i) as HTMLTextAreaElement).value)
+      .toBe('Sum 1..n inclusive');
   });
 });
 
@@ -1343,6 +1416,43 @@ describe('ExerciseConfigView — test exercise', () => {
       expect(mockNavigate).toHaveBeenCalledWith(
         'pair-coding',
         expect.objectContaining({ exerciseId: 99, convId: 'pair-xyz' }),
+      ),
+    );
+  });
+
+  it('passes the description into the test-session view so the About button appears', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse([]);
+      if (url === '/exercises?kind=broken_code') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
+      if (url === '/exercises/test-draft' && opts?.method === 'POST') {
+        return makeResponse({ draft_exercise_id: 99 });
+      }
+      if (url === '/exercises/99/test-sessions' && opts?.method === 'POST') {
+        return makeResponse({ conv_id: 'broken-code-xyz', seq: 1, name: 'test_session_1', created_at: 't' });
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /broken code/i }));
+    await user.click(screen.getByRole('button', { name: /broken code/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.type(screen.getByLabelText(/title/i), 'Off By One');
+    await user.type(screen.getByLabelText(/^description$/i), 'sum_to(n) should sum 1..n.');
+
+    await user.click(screen.getByRole('button', { name: /test exercise/i }));
+    await user.click(screen.getByRole('button', { name: /start test session/i }));
+
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'broken-code',
+        expect.objectContaining({
+          exercise: expect.objectContaining({ description: 'sum_to(n) should sum 1..n.' }),
+        }),
       ),
     );
   });

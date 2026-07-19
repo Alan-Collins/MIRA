@@ -194,24 +194,34 @@ const EMPTY_PAIR_FORM: PairFormState = {
   run_mem_limit_mb: '', run_timeout_s: '', allow_student_reset: true,
 };
 
-// Broken-code answer key is authored as three fields but stored in the single
-// manager_prompt column. Compose on save with stable headers; parse back on edit.
-function composeBrokenCodePrompt(intent: string, bug: string, fix: string): string {
-  return [
+// Broken-code answer key is authored as three fields plus optional coaching
+// guidance, all stored in the single manager_prompt column. Compose on save with
+// stable headers; parse back on edit. The "Manager guidance" section is appended
+// only when non-empty so a blank guidance field leaves no stray header behind.
+function composeBrokenCodePrompt(intent: string, bug: string, fix: string, guidance: string): string {
+  const parts = [
     `## Intended behavior\n${intent.trim()}`,
     `## The bug\n${bug.trim()}`,
     `## The fix\n${fix.trim()}`,
-  ].join('\n\n');
+  ];
+  if (guidance.trim()) parts.push(`## Manager guidance\n${guidance.trim()}`);
+  return parts.join('\n\n');
 }
 
-function parseBrokenCodePrompt(text: string | null): { intended_behavior: string; the_bug: string; the_fix: string } {
+// Returns the answer-key fields, plus a manager_prompt (coaching guidance) key
+// ONLY when text is present — i.e. only for broken_code. Callers spread this over
+// a form seeded with the raw manager_prompt, so omitting the key for null input
+// (the non-broken call sites) preserves those forms' own manager_prompt.
+function parseBrokenCodePrompt(
+  text: string | null,
+): { intended_behavior: string; the_bug: string; the_fix: string; manager_prompt?: string } {
   const empty = { intended_behavior: '', the_bug: '', the_fix: '' };
   if (!text) return empty;
-  const re = /^##\s+(Intended behavior|The bug|The fix)\s*$/gim;
+  const re = /^##\s+(Intended behavior|The bug|The fix|Manager guidance)\s*$/gim;
   const matches = [...text.matchAll(re)];
   if (matches.length === 0) {
     // Legacy free-text answer key: keep it rather than silently dropping it.
-    return { ...empty, intended_behavior: text.trim() };
+    return { ...empty, intended_behavior: text.trim(), manager_prompt: '' };
   }
   const sections: Record<string, string> = {};
   matches.forEach((m, i) => {
@@ -223,6 +233,7 @@ function parseBrokenCodePrompt(text: string | null): { intended_behavior: string
     intended_behavior: sections['intended behavior'] ?? '',
     the_bug: sections['the bug'] ?? '',
     the_fix: sections['the fix'] ?? '',
+    manager_prompt: sections['manager guidance'] ?? '',
   };
 }
 const EMPTY_META_FORM: MetaFormState = {
@@ -816,7 +827,7 @@ export function ExerciseConfigView() {
           title: pairForm.title,
           description: pairForm.description || null,
           manager_prompt: activeTab === 'broken_code'
-            ? composeBrokenCodePrompt(pairForm.intended_behavior, pairForm.the_bug, pairForm.the_fix)
+            ? composeBrokenCodePrompt(pairForm.intended_behavior, pairForm.the_bug, pairForm.the_fix, pairForm.manager_prompt)
             : (pairForm.manager_prompt || null),
           ...(activeTab === 'pair_coding' ? { mode: pairForm.mode, focus: pairForm.focus } : {}),
           starter_code: pairForm.starter_code || null,
@@ -1022,6 +1033,7 @@ export function ExerciseConfigView() {
         intended_behavior: s(draft.intended_behavior),
         the_bug: s(draft.the_bug),
         the_fix: s(draft.the_fix),
+        manager_prompt: s(draft.manager_prompt),
       }));
       setMetaForm((f) => ({
         ...f,
@@ -1064,17 +1076,17 @@ export function ExerciseConfigView() {
       if (activeTab === 'broken_code') {
         navigate('broken-code', {
           exerciseId: draftId, convId: session.conv_id,
-          exercise: { id: draftId, kind: 'broken_code', title: pairForm.title, updated_at: '', testDraftId: draftId },
+          exercise: { id: draftId, kind: 'broken_code', title: pairForm.title, description: pairForm.description, updated_at: '', testDraftId: draftId },
         });
       } else if (activeTab === 'predict_run') {
         navigate('predict-run', {
           exerciseId: draftId, convId: session.conv_id,
-          exercise: { id: draftId, kind: 'predict_run', title: pairForm.title, updated_at: '', testDraftId: draftId },
+          exercise: { id: draftId, kind: 'predict_run', title: pairForm.title, description: pairForm.description, updated_at: '', testDraftId: draftId },
         });
       } else {
         navigate('pair-coding', {
           exerciseId: draftId, mode: pairForm.mode, convId: session.conv_id,
-          exercise: { id: draftId, kind: 'pair_coding', title: pairForm.title, updated_at: '', testDraftId: draftId },
+          exercise: { id: draftId, kind: 'pair_coding', title: pairForm.title, description: pairForm.description, updated_at: '', testDraftId: draftId },
         });
       }
     } catch (e: unknown) {
@@ -1737,7 +1749,9 @@ export function ExerciseConfigView() {
                     </label>
                   </>
                 )}
-                {activeTab !== 'predict_run' && (<>
+                {activeTab !== 'predict_run' && (
+                <div className="form-columns">
+                <div className="form-col">
                 {activeTab === 'pair_coding' && (
                   <>
                     <label>
@@ -1757,18 +1771,6 @@ export function ExerciseConfigView() {
                     </label>
                   </>
                 )}
-                <label>
-                  <span className="label-header">{activeTab === 'broken_code' ? 'Broken code (required)' : 'Starter code'} <HelpIcon text={activeTab === 'broken_code'
-                    ? 'The program containing the planted bug. Students must diagnose it (intent, fault, fix) before they can edit and run it.'
-                    : 'Optional initial code shown in the editor. Include only if it is necessary for exercise completion or valuable for teaching.'} /></span>
-                  <CodeField
-                    language={pairForm.starter_code_language as Language}
-                    value={pairForm.starter_code}
-                    ariaLabel={activeTab === 'broken_code' ? 'Broken code' : 'Starter code'}
-                    onChange={(code) => setPairForm((f) => ({ ...f, starter_code: code }))}
-                    placeholder={activeTab === 'broken_code' ? 'The buggy program students will diagnose' : 'Initial code shown to students'}
-                  />
-                </label>
                 <label>
                   <span className="label-header">Language{!langOverridden && editingId === null ? ` (default from ${selectedModuleId ? 'module' : 'course'}: ${resolvedDefaultLanguage})` : ''}</span>
                   <select value={pairForm.starter_code_language} onChange={(e) => { setLangOverridden(true); setPairForm((f) => ({ ...f, starter_code_language: e.target.value })); }}>
@@ -1807,6 +1809,20 @@ export function ExerciseConfigView() {
                     />
                   </label>
                 </div>
+                </div>
+                <div className="form-col">
+                <label>
+                  <span className="label-header">{activeTab === 'broken_code' ? 'Broken code (required)' : 'Starter code'} <HelpIcon text={activeTab === 'broken_code'
+                    ? 'The program containing the planted bug. Students must diagnose it (intent, fault, fix) before they can edit and run it.'
+                    : 'Optional initial code shown in the editor. Include only if it is necessary for exercise completion or valuable for teaching.'} /></span>
+                  <CodeField
+                    language={pairForm.starter_code_language as Language}
+                    value={pairForm.starter_code}
+                    ariaLabel={activeTab === 'broken_code' ? 'Broken code' : 'Starter code'}
+                    onChange={(code) => setPairForm((f) => ({ ...f, starter_code: code }))}
+                    placeholder={activeTab === 'broken_code' ? 'The buggy program students will diagnose' : 'Initial code shown to students'}
+                  />
+                </label>
                 {activeTab === 'broken_code' ? (
                   <>
                     <label>
@@ -1820,6 +1836,10 @@ export function ExerciseConfigView() {
                     <label>
                       <span className="label-header">The fix <HelpIcon text="The coach's private answer key (part 3 of 3): the change that resolves the bug. Never revealed to the student." /></span>
                       <textarea value={pairForm.the_fix} onChange={(e) => setPairForm((f) => ({ ...f, the_fix: e.target.value }))} placeholder="The correct change that resolves the bug" />
+                    </label>
+                    <label>
+                      <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the debugging coach — how hard to nudge vs. wait, misconceptions to expect, pitfalls to watch for. Separate from the answer key above and never revealed to the student. Do NOT restate the diagnose-before-fixing protocol; the persona already enforces it." /></span>
+                      <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} placeholder="Optional coaching guidance for the AI (not the answer key)" />
                     </label>
                   </>
                 ) : (
@@ -1876,7 +1896,9 @@ export function ExerciseConfigView() {
                     )}
                   </div>
                 )}
-                </>)}
+                </div>
+                </div>
+                )}
                 <label className="checkbox-label">
                   <input
                     type="checkbox"
