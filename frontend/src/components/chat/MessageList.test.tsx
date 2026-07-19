@@ -196,6 +196,47 @@ describe('MessageList auto-scroll', () => {
     expect(scrollTopSets).toBe(0);
   });
 
+  // Recomputing the tail runway on an append must not shrink the scrollable area,
+  // even transiently: a real browser clamps scrollTop to the new maximum during the
+  // forced layout, dropping the anchored prompt so the content end lands at the
+  // viewport bottom. This test emulates that clamping on every spacer resize.
+  it('keeps the anchored prompt in place while the tail runway is recomputed', () => {
+    const { rerender, container } = render(<MessageList entries={[chatEntry('1', 'a')]} />);
+    // Send: anchors the prompt (row offsetTop 400) to the top of the viewport.
+    rerender(<MessageList entries={[chatEntry('1', 'a'), userEntry('2', 'q')]} />);
+    const el = container.querySelector('.chat-messages') as HTMLElement;
+    const spacer = container.querySelector('.chat-scroll-spacer') as HTMLElement;
+    const userRow = container.querySelector('.msg-row.user') as HTMLElement;
+    const clientHeight = 300;
+    const contentEnd = 500; // end of messages; the spacer's top edge
+    Object.defineProperty(el, 'clientHeight', { value: clientHeight, configurable: true });
+    Object.defineProperty(spacer, 'offsetTop', { value: contentEnd, configurable: true });
+    Object.defineProperty(userRow, 'offsetTop', { value: 400, configurable: true });
+    let scrollTop = 400; // anchored: prompt top at viewport top
+    Object.defineProperty(el, 'scrollTop', {
+      get: () => scrollTop,
+      set: (v: number) => { scrollTop = v; },
+      configurable: true,
+    });
+    // Emulate browser layout: every spacer height change re-clamps scrollTop to the
+    // new maximum (scrollHeight - clientHeight), exactly as a real reflow does.
+    let minHeight = spacer.style.minHeight;
+    Object.defineProperty(spacer.style, 'minHeight', {
+      get: () => minHeight,
+      set: (v: string) => {
+        minHeight = v;
+        const maxScrollTop = Math.max(0, contentEnd + parseFloat(v) - clientHeight);
+        scrollTop = Math.min(scrollTop, maxScrollTop);
+      },
+      configurable: true,
+    });
+    // The AI's reply arrives below the anchored prompt.
+    rerender(
+      <MessageList entries={[chatEntry('1', 'a'), userEntry('2', 'q'), chatEntry('3', 'hi')]} />,
+    );
+    expect(scrollTop).toBe(400);
+  });
+
   // In the browser, the programmatic scrollIntoView that anchors the prompt fires a
   // scroll event. Re-evaluating "pinned to the bottom" on that event must not count
   // the reader as pinned while the reply's end sits far ABOVE the viewport bottom —

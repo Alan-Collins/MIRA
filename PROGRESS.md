@@ -1,6 +1,22 @@
 # Progress
 
-## ✅ Predict-run test-run diagnostic mounts saved exercise data files (2026-07-19)
+## ✅ Fix remaining chat scroll snapback: spacer collapse clamped scrollTop (2026-07-19)
+
+The earlier `isAtBottom` fix (abs-distance pinned check) was necessary but not sufficient — the
+snapback on the AI's first entry persisted. Second root cause in `MessageList.reserveTailSpace`:
+it set `spacer.style.minHeight = '0px'` before re-measuring. In a real browser the forced layout
+on the following `offsetTop` read shrinks `scrollHeight`, and the browser clamps `scrollTop` down
+to the new maximum — dropping the anchored prompt so the content end lands at the viewport
+bottom. The clamp also fires a scroll event with the reply end exactly at the fold (distance 0),
+which re-marked the reader as pinned, so streaming kept carrying the view at the bottom. jsdom
+does no layout, which is why no test caught it.
+
+Fix: never collapse the spacer — its `offsetTop` (top edge) is the content-only end regardless of
+its own height, so the runway is now computed and written in a single assignment. Since the turn's
+growth exactly offsets the spacer's shrink, `scrollHeight` stays constant while anchored and no
+clamp can occur. New regression test emulates browser clamping on every spacer resize (red on old
+code → green). Full frontend suite: 99 files / 1346 tests green.
+
 
 The snippet "test run" ran with no data files, so it would quietly fail for any exercise whose
 snippet reads an uploaded file — despite predict-run supporting data files. Fixed by mounting them.

@@ -66,7 +66,9 @@ export function MessageList({
   const reserveTailSpace = (el: HTMLDivElement) => {
     const spacer = spacerRef.current;
     if (!spacer) return;
-    spacer.style.minHeight = '0px'; // measure the content-only end first
+    // The spacer's top edge IS the content-only end — its own height sits below it —
+    // so measure without collapsing it first: shrinking the spacer, even transiently,
+    // lets the browser clamp scrollTop downward and drop the anchored prompt.
     const contentEnd = spacer.offsetTop;
     const userRows = el.querySelectorAll<HTMLElement>('.msg-row.user');
     const turnStartTop = userRows.length ? userRows[userRows.length - 1].offsetTop : 0;
