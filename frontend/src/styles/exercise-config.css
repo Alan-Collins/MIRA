@@ -84,7 +84,12 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 1024px;
+  /* Overall form width knob. Wide enough for two comfortable columns without
+     running form fields edge-to-edge on an ultra-wide monitor (long lines hurt
+     scannability). Raise toward ~1600px to fill more of a wide screen, or lower
+     toward 1024px for narrower columns. The form still shrinks to 100% and the
+     columns collapse to a single stack when the window is narrower than this. */
+  max-width: 1360px;
 }
 
 /* Two independently-growing columns that use horizontal space when available.

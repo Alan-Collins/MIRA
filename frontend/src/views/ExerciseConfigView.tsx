@@ -1749,8 +1749,15 @@ export function ExerciseConfigView() {
                     </label>
                   </>
                 )}
+                {/* Two independent columns (pair coding + broken code). To move a
+                    field between columns, cut its <label>…</label> (or block) and
+                    paste it into the other `.form-col` below — order within a column
+                    is just source order, and no test asserts column membership, so
+                    reordering is safe. Title / Description / Approved objectives sit
+                    above this block and stay full-width by design. */}
                 {activeTab !== 'predict_run' && (
                 <div className="form-columns">
+                {/* ================= LEFT COLUMN ================= */}
                 <div className="form-col">
                 {activeTab === 'pair_coding' && (
                   <>
@@ -1810,6 +1817,7 @@ export function ExerciseConfigView() {
                   </label>
                 </div>
                 </div>
+                {/* ================= RIGHT COLUMN ================= */}
                 <div className="form-col">
                 <label>
                   <span className="label-header">{activeTab === 'broken_code' ? 'Broken code (required)' : 'Starter code'} <HelpIcon text={activeTab === 'broken_code'
