@@ -48,6 +48,9 @@ class FakeLLM:
             }
         )
 
+    async def current_model(self) -> str:
+        return "tier-model"
+
 
 def _load_script():
     path = Path(__file__).resolve().parents[1] / "scripts" / "index_course_materials.py"
