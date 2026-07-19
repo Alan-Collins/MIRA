@@ -73,12 +73,12 @@
 }
 
 .review-sev--high {
-  color: var(--danger, #d44);
+  color: var(--danger);
   font-weight: 600;
 }
 
 .review-sev--medium {
-  color: var(--warning, #d90);
+  color: var(--warning);
   font-weight: 600;
 }
 
@@ -102,18 +102,18 @@
 }
 
 .review-status--complete {
-  color: var(--success, #4a4);
-  border-color: var(--success, #4a4);
+  color: var(--success);
+  border-color: var(--success);
 }
 
 .review-status--partial {
-  color: var(--warning, #d90);
-  border-color: var(--warning, #d90);
+  color: var(--warning);
+  border-color: var(--warning);
 }
 
 .review-status--failed {
-  color: var(--danger, #d44);
-  border-color: var(--danger, #d44);
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
 .module-review-detail {
@@ -146,13 +146,13 @@
 }
 
 .review-check-chip--succeeded {
-  color: var(--success, #4a4);
-  border-color: var(--success, #4a4);
+  color: var(--success);
+  border-color: var(--success);
 }
 
 .review-check-chip--failed {
-  color: var(--danger, #d44);
-  border-color: var(--danger, #d44);
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
 .review-check-chip--skipped {
@@ -187,11 +187,11 @@
 }
 
 .finding-group__head--high {
-  color: var(--danger, #d44);
+  color: var(--danger);
 }
 
 .finding-group__head--medium {
-  color: var(--warning, #d90);
+  color: var(--warning);
 }
 
 .finding-group__head--low {
@@ -227,13 +227,13 @@
 }
 
 .finding-sev-badge--high {
-  color: var(--danger, #d44);
-  border-color: var(--danger, #d44);
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
 .finding-sev-badge--medium {
-  color: var(--warning, #d90);
-  border-color: var(--warning, #d90);
+  color: var(--warning);
+  border-color: var(--warning);
 }
 
 .finding-sev-badge--low {
@@ -262,8 +262,8 @@
 }
 
 .finding-state-badge--resolved {
-  color: var(--success, #4a4);
-  border-color: var(--success, #4a4);
+  color: var(--success);
+  border-color: var(--success);
 }
 
 .finding-state-badge--accepted {
@@ -335,7 +335,7 @@
 }
 
 .finding-applied-note {
-  color: var(--success, #4a4);
+  color: var(--success);
   font-weight: 600;
   margin: 0;
 }
@@ -422,9 +422,9 @@
 }
 
 .fix-change__add {
-  color: var(--success, #4a4);
+  color: var(--success);
 }
 
 .fix-change__remove {
-  color: var(--danger, #d44);
+  color: var(--danger);
 }

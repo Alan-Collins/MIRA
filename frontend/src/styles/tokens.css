@@ -35,6 +35,14 @@
   --target-yes:     #58a6ff;
   --target-partial: #d29922;
   --target-no:      #f85149;
+  /* Semantic status colours. These are FOREGROUND values (text, borders, rules)
+     sized for contrast against --bg/--surface; light themes override them below.
+     For a filled badge — colour used as a background behind white text — use
+     --danger-solid instead, which is darkened to keep the white legible. */
+  --success:      #3fb950;
+  --warning:      #d29922;
+  --danger:       #f85149;
+  --danger-solid: #da3633;
 }
 
 /* ─── Theme overrides ───────────────────────────────────────────────────── */
@@ -62,6 +70,8 @@ html[data-theme="slate"] {
   --del-text:     #ed8796;
   --btn-bg:       #363a4f;
   --btn-hover:    #494d64;
+  /* Slate's surfaces are lighter, so the default --danger lands at 4.39:1. */
+  --danger:       #ed8796;
 }
 
 html[data-theme="ember"] {
@@ -140,6 +150,11 @@ html[data-theme="daylight"] {
   --target-yes:     #0969da;
   --target-partial: #9a6700;
   --target-no:      #cf222e;
+  /* Foreground status colours darkened for a light background (>= 4.5:1). */
+  --success:      #1a7f37;
+  --warning:      #9a6700;
+  --danger:       #cf222e;
+  --danger-solid: #cf222e;
 }
 
 html[data-theme="parchment"] {
@@ -169,6 +184,11 @@ html[data-theme="parchment"] {
   --target-yes:     #0969da;
   --target-partial: #9a6700;
   --target-no:      #cf222e;
+  /* Foreground status colours darkened for a light background (>= 4.5:1). */
+  --success:      #1a7f37;
+  --warning:      #9a6700;
+  --danger:       #cf222e;
+  --danger-solid: #cf222e;
 }
 
 html[data-theme="studio"] {
@@ -198,6 +218,11 @@ html[data-theme="studio"] {
   --target-yes:     #0969da;
   --target-partial: #9a6700;
   --target-no:      #cf222e;
+  /* Foreground status colours darkened for a light background (>= 4.5:1). */
+  --success:      #1a7f37;
+  --warning:      #9a6700;
+  --danger:       #cf222e;
+  --danger-solid: #cf222e;
 }
 
 html[data-theme="chalk"] {
@@ -228,4 +253,9 @@ html[data-theme="chalk"] {
   --target-yes:     #0969da;
   --target-partial: #9a6700;
   --target-no:      #cf222e;
+  /* Foreground status colours darkened for a light background (>= 4.5:1). */
+  --success:      #1a7f37;
+  --warning:      #9a6700;
+  --danger:       #cf222e;
+  --danger-solid: #cf222e;
 }

@@ -1,5 +1,31 @@
 # Progress
 
+## ✅ Define --success / --warning / --danger as real tokens (2026-07-19)
+
+Follow-up to the palette work below, which flagged these as *undefined* tokens used only as CSS
+fallbacks. 38 usages across 5 files, and the fallbacks had drifted: success rendered as `#4a4`
+(course-config, module-review), `#1a7f37` (reporting) and `#3fb950` (components) depending on the
+file; danger as `#d44`, `#f85149`, `#e53e3e`; warning as `#d80`, `#d90`, `#9a6700`.
+
+Because nothing defined the tokens, every site rendered its fallback in **every theme** — so these
+colours were theme-invariant. Measured against all 8 theme backgrounds, **15 of 24 combinations
+failed WCAG 4.5:1**, including all 12 light-theme ones (`#d90` warning on parchment = 2.27:1).
+Defining the tokens per-theme takes that to **0 of 24 failures**.
+
+One usage could not take the shared token. `exercise-list.css` unread badge uses the colour as a
+**background behind white text**, the inverse job: `--danger` at `#f85149` leaves white at 3.35:1.
+Split into a separate `--danger-solid` (dark `#da3633`, light `#cf222e`) — this also fixes the badge,
+whose old `#e53e3e` was already failing at 4.13:1. **If a future status colour is used as a fill
+rather than as text, it needs the same treatment; don't point it at `--danger`.**
+
+Slate needed a `--danger` override (`#ed8796`, its existing `--del-text`) — its lighter surfaces put
+the default at 4.39:1. All 38 now-dead fallbacks were stripped so the token is the single source of
+truth and cannot drift again.
+
+Not changed: `.alert--error/success/info/warning` in `components.css` hardcode both foreground *and*
+a dark background (`#1a3a2a` etc.), so they render as dark boxes on the four light themes. Fixing
+properly needs paired background tokens — a separate, larger pass.
+
 ## ✅ Three-state targeting indicator + CVD-accessible palette (2026-07-19)
 
 Follow-up to the per-criterion coding below. Added a **partial** state (objective covered but some

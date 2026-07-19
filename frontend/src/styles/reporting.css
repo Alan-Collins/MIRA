@@ -51,12 +51,12 @@
   background: var(--surface2);
 }
 .reporting-rollup--all_mastered {
-  color: var(--success, #1a7f37);
-  border-color: var(--success, #1a7f37);
+  color: var(--success);
+  border-color: var(--success);
 }
 .reporting-rollup--partial {
-  color: var(--warning, #9a6700);
-  border-color: var(--warning, #9a6700);
+  color: var(--warning);
+  border-color: var(--warning);
 }
 .reporting-rollup--not_observed {
   color: var(--text-muted);

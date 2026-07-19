@@ -593,8 +593,8 @@
 }
 
 .record-delete-btn:hover {
-  color: var(--danger, #d44);
-  border-color: var(--danger, #d44);
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
 .record-row__expand {
@@ -1082,15 +1082,15 @@
 }
 
 .summary-row--unsupported {
-  border-left-color: var(--danger, #d44);
+  border-left-color: var(--danger);
 }
 
 .summary-row--weak {
-  border-left-color: var(--warning, #d80);
+  border-left-color: var(--warning);
 }
 
 .summary-row--supported {
-  border-left-color: var(--success, #4a4);
+  border-left-color: var(--success);
 }
 
 .summary-row__header {
@@ -1121,8 +1121,8 @@
 }
 
 .coverage-status--covered {
-  color: var(--success, #4a4);
-  border-color: var(--success, #4a4);
+  color: var(--success);
+  border-color: var(--success);
 }
 
 .coverage-status--excluded {
@@ -1131,8 +1131,8 @@
 }
 
 .coverage-status--needs_attention {
-  color: var(--danger, #d44);
-  border-color: var(--danger, #d44);
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
 .summary-status,
@@ -1144,7 +1144,7 @@
    excluded (blocks publishing). */
 .readiness-indicator {
   margin-left: 6px;
-  color: var(--danger, #d44);
+  color: var(--danger);
   font-size: 10px;
   line-height: 1;
   vertical-align: middle;

@@ -680,6 +680,6 @@
 }
 
 .test-sessions__delete:hover {
-  color: var(--danger, #f85149);
+  color: var(--danger);
   background: var(--surface2, #161b22);
 }
