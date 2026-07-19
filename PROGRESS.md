@@ -1,5 +1,32 @@
 # Progress
 
+## ✅ Exercise-form review fixes: broken-code manager prompt, test-session description, column layout (2026-07-19)
+
+Three issues found while testing exercises in the manager Exercise Configuration UI:
+
+1. **Broken-code form had no Manager prompt field.** Cause: the `manager_prompt` column is
+   repurposed to store the three-field answer key (`composeBrokenCodePrompt`), so the broken-code
+   branch rendered the answer-key textareas *instead of* a behavioural-guidance field. Fix: added a
+   Manager prompt field that folds into the same column under a `## Manager guidance` header
+   (compose/parse extended; the section is appended only when non-empty and parse returns the
+   `manager_prompt` key only for broken-code input, so pair/predict forms are untouched). Backward
+   compatible with legacy keys. `broken_code_persona.md` framing updated so guidance isn't
+   mislabelled purely as answer key.
+2. **Description not viewable in tested broken-code exercise.** Finding: every session view already
+   has an "About" TopBar button + modal, gated on `routeState.exercise.description`. The student
+   launch path carries it (`StudentExerciseResponse.description`); the manager **Test** flow
+   (`launchTest`) built a minimal exercise object without it, hiding the button. Fix: pass
+   `description` into the broken-code / pair-coding / predict-run test navigations.
+3. **Create/edit form was one tall 640px column.** Fix: laid the non-predict body out in two
+   `.form-col`s inside a `.form-columns` flex container — `flex: 1 1 320px` + `flex-wrap` +
+   `min-width: 0`, `align-items: flex-start`. Columns grow independently (a resized field only
+   grows its own column, never reflows across the boundary) and collapse to a single stacked
+   column on narrow screens with no horizontal scrollbar. Form `max-width` raised to 1024px.
+
+TDD: updated the broken-code form test + added guidance compose/parse round-trip tests and a
+test that the Test flow passes `description`. Full frontend suite 99 files / 1342 tests pass;
+tsc clean. **Note: prompt-template edit needs a backend restart to take effect.**
+
 ## ✅ Fix chat scroll snapping to bottom when the AI reply arrives (2026-07-19)
 
 Bug: after the send-anchoring change (user message lifted to the top of the viewport), the first
