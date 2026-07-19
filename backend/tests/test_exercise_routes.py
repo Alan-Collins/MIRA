@@ -979,6 +979,127 @@ def test_adhoc_debug_hidden_tests_requires_manager(client: TestClient):
     assert resp.status_code == 403
 
 
+def test_debug_predict_run_snippet_runs_code_and_returns_output(client: TestClient):
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    stub, original = _install_runner(
+        client, RunResult(stdout="hello\n", stderr="", exit_code=0),
+    )
+    try:
+        resp = client.post(
+            "/exercises/debug/predict-run-snippet",
+            json={"code": "print('hello')", "language": "python"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["stdout"] == "hello\n"
+    assert data["exit_code"] == 0
+    assert data["language"] == "python"
+    assert data["setup_failed"] is False
+    # The stored snippet itself is what runs (not any wrapper).
+    assert stub.calls[0][0] == "print('hello')"
+    assert stub.calls[0][1] == "python"
+
+
+def test_debug_predict_run_snippet_forwards_before_script(client: TestClient):
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    stub, original = _install_runner(
+        client, RunResult(stdout="seed\n", stderr="", exit_code=0),
+    )
+    try:
+        resp = client.post(
+            "/exercises/debug/predict-run-snippet",
+            json={
+                "code": "print(open('in.txt').read())",
+                "language": "python",
+                "before_script": "echo seed > in.txt",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    assert stub.kwargs[0].get("before_script") == "echo seed > in.txt"
+
+
+def test_debug_predict_run_snippet_omits_before_script_when_absent(client: TestClient):
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    stub, original = _install_runner(
+        client, RunResult(stdout="", stderr="", exit_code=0),
+    )
+    try:
+        resp = client.post(
+            "/exercises/debug/predict-run-snippet",
+            json={"code": "print(1)", "language": "python"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    assert "before_script" not in stub.kwargs[0]
+
+
+def test_debug_predict_run_snippet_reports_setup_failure(client: TestClient):
+    from mira.execution.types import SETUP_FAILED_MARKER, RunResult
+    token = _manager_token(client)
+    stub, original = _install_runner(
+        client,
+        RunResult(stdout="", stderr=f"boom\n{SETUP_FAILED_MARKER}\n", exit_code=1),
+    )
+    try:
+        resp = client.post(
+            "/exercises/debug/predict-run-snippet",
+            json={
+                "code": "print(1)",
+                "language": "python",
+                "before_script": "exit 1",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["setup_failed"] is True
+    # The internal marker never leaks into the surfaced output.
+    assert SETUP_FAILED_MARKER not in data["stderr"]
+
+
+def test_debug_predict_run_snippet_rejects_blank_code(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises/debug/predict-run-snippet",
+        json={"code": "   ", "language": "python"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_debug_predict_run_snippet_rejects_unsupported_language(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises/debug/predict-run-snippet",
+        json={"code": "print(1)", "language": "ruby"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 400
+
+
+def test_debug_predict_run_snippet_requires_manager(client: TestClient):
+    user = _user_token(client)
+    resp = client.post(
+        "/exercises/debug/predict-run-snippet",
+        json={"code": "print(1)", "language": "python"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 403
+
+
 def test_create_exercise_does_not_expose_hidden_test_language(client: TestClient):
     """Response payloads no longer carry hidden_test_language."""
     token = _manager_token(client)

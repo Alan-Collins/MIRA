@@ -176,6 +176,14 @@ type HiddenTestsDebugResult = {
   language: string;
 };
 
+type SnippetDebugResult = {
+  exit_code: number;
+  stdout: string;
+  stderr: string;
+  language: string;
+  setup_failed: boolean;
+};
+
 function makeTaTopic(): TaTopic {
   return {
     uid: `topic-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -418,6 +426,10 @@ export function ExerciseConfigView() {
   const [hiddenTestsRunning, setHiddenTestsRunning] = useState(false);
   const [hiddenTestsResult, setHiddenTestsResult] = useState<HiddenTestsDebugResult | null>(null);
   const [hiddenTestsError, setHiddenTestsError] = useState<string | null>(null);
+  // Per-snippet "test run" diagnostic (predict_run), keyed by snippet index.
+  const [snippetRunningIdx, setSnippetRunningIdx] = useState<number | null>(null);
+  const [snippetResults, setSnippetResults] = useState<Record<number, SnippetDebugResult>>({});
+  const [snippetErrors, setSnippetErrors] = useState<Record<number, string>>({});
   // "Draft with AI" modal: targeted-objective selection, subject hint, and request state.
   const [showDraftModal, setShowDraftModal] = useState(false);
   const [draftSelection, setDraftSelection] = useState<Record<string, string[]>>(restored?.draftSelection ?? {});
@@ -1348,6 +1360,42 @@ export function ExerciseConfigView() {
     }
   }
 
+  async function runSnippetDebug(i: number) {
+    const item = predictionItems[i];
+    if (!item || !item.code.trim()) return;
+    setSnippetRunningIdx(i);
+    setSnippetErrors((e) => { const next = { ...e }; delete next[i]; return next; });
+    setSnippetResults((r) => { const next = { ...r }; delete next[i]; return next; });
+    try {
+      // Ad-hoc endpoint: runs the editor's current (unsaved) snippet + setup
+      // script, so it works while creating or editing. Omit before_script when blank.
+      const resp = await authedFetch('/exercises/debug/predict-run-snippet', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          code: item.code,
+          language: item.language,
+          before_script: item.before_script.trim() ? item.before_script : null,
+        }),
+      });
+      if (!resp.ok) {
+        let detail = `Run failed (${resp.status})`;
+        try {
+          const body = await resp.json() as { detail?: string };
+          if (body?.detail) detail = String(body.detail);
+        } catch { /* keep default */ }
+        setSnippetErrors((e) => ({ ...e, [i]: detail }));
+        return;
+      }
+      const result = await resp.json() as SnippetDebugResult;
+      setSnippetResults((r) => ({ ...r, [i]: result }));
+    } catch (e: unknown) {
+      setSnippetErrors((err) => ({ ...err, [i]: (e as Error).message }));
+    } finally {
+      setSnippetRunningIdx(null);
+    }
+  }
+
   async function loadAvailabilityDebug() {
     if (!debugExerciseId) return;
     const qs = debugAt ? `?at=${encodeURIComponent(debugAt)}` : '';
@@ -1728,6 +1776,26 @@ export function ExerciseConfigView() {
                               onChange={(script) => setPredictionItems((items) => items.map((it, j) => j === i ? { ...it, before_script: script } : it))}
                             />
                           </label>
+                          <div className="hidden-tests-debug">
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => runSnippetDebug(i)}
+                              disabled={snippetRunningIdx !== null || !item.code.trim()}
+                            >{snippetRunningIdx === i ? 'Running…' : 'Test run this snippet'}</button>
+                            <HelpIcon text="Manager-only. Runs this snippet's setup script and code together in the sandbox, exactly as a student's run would, and shows the raw output — so you can confirm the setup contrives the environment you intend before saving." />
+                            {snippetErrors[i] && <p className="error-message">{snippetErrors[i]}</p>}
+                            {snippetResults[i] && (
+                              <dl className="debug-details" aria-label={`Snippet ${i + 1} test run result`}>
+                                {snippetResults[i].setup_failed && (
+                                  <div><dt>Setup</dt><dd>Setup script failed — the snippet did not run.</dd></div>
+                                )}
+                                <div><dt>Exit code</dt><dd>{snippetResults[i].exit_code}</dd></div>
+                                <div><dt>Stdout</dt><dd><pre>{snippetResults[i].stdout || '(empty)'}</pre></dd></div>
+                                <div><dt>Stderr</dt><dd><pre>{snippetResults[i].stderr || '(empty)'}</pre></dd></div>
+                              </dl>
+                            )}
+                          </div>
                           <div className="topics-field__row-controls">
                             <button
                               type="button"

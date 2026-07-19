@@ -709,6 +709,41 @@ describe('ExerciseConfigView — create form', () => {
     });
   });
 
+  it('test-runs a snippet with its setup script and shows the raw output', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises/debug/predict-run-snippet' && opts?.method === 'POST') {
+        return makeResponse({
+          exit_code: 0, stdout: 'seed\n', stderr: '', language: 'python', setup_failed: false,
+        });
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /predict & run/i }));
+    await user.click(screen.getByRole('button', { name: /predict & run/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+
+    setCodeField(/snippet 1 code/i, "print(open('in.txt').read())");
+    setCodeField(/snippet 1 sandbox setup script/i, 'echo seed > in.txt');
+    await user.click(screen.getByRole('button', { name: /test run this snippet/i }));
+
+    // The editor's current snippet + setup script are forwarded to the diagnostic.
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find((args) =>
+        args[0] === '/exercises/debug/predict-run-snippet'
+      );
+      expect(call).toBeDefined();
+      const body = JSON.parse(call![1].body as string);
+      expect(body.code).toBe("print(open('in.txt').read())");
+      expect(body.before_script).toBe('echo seed > in.txt');
+    });
+    // The raw output is rendered back to the author.
+    const result = await screen.findByLabelText(/snippet 1 test run result/i);
+    expect(within(result).getByText('seed')).toBeInTheDocument();
+  });
+
   it('saves the pair-coding sandbox setup script as before_script', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {

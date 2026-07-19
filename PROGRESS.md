@@ -1,5 +1,25 @@
 # Progress
 
+## ✅ Per-snippet "test run" diagnostic for Predict & Run (2026-07-19)
+
+Gave predict-run authors a way to confirm a snippet + its setup script behave as expected before
+saving — the affordance pair/broken-code already had via "Run hidden tests".
+
+- **Backend.** New manager-only ad-hoc endpoint `POST /exercises/debug/predict-run-snippet`
+  (`exercise/routes.py`): runs a single snippet against its own `before_script` in the sandbox
+  (mirroring `_handle_predict_run_run`'s setup→snippet path) with no saved exercise required, so it
+  works on the editor's unsaved text. Returns `exit_code`/`stdout`/`stderr`/`language` plus a
+  `setup_failed` flag (via `is_setup_failure`), with the internal `SETUP_FAILED_MARKER` stripped
+  from surfaced output. Validates blank code (422) and language (400).
+- **Frontend.** Per-snippet "Test run this snippet" button + raw-output `<dl>` under each snippet in
+  the predict-run form (`ExerciseConfigView.tsx`), reusing the `.hidden-tests-debug`/`.debug-details`
+  styles. Run state (`snippetRunningIdx`/`snippetResults`/`snippetErrors`) is keyed by snippet index;
+  a failed setup script is called out distinctly from a failed snippet.
+
+TDD: 7 backend endpoint tests (output/forwarding/setup-failure/validation/authz) + a frontend test
+asserting the editor's snippet+setup are forwarded and output rendered (red → green). Backend
+`test_exercise_routes.py` 82 green; frontend `ExerciseConfigView.test.tsx` 63 green.
+
 ## ✅ Per-snippet sandbox setup script for Predict & Run (2026-07-19)
 
 Predict-run authors can now contrive the environment each snippet is interpreted against. Each

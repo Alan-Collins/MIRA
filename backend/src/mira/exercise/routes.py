@@ -1556,6 +1556,52 @@ async def debug_hidden_tests_adhoc(
     )
 
 
+class PredictRunSnippetDebugBody(BaseModel):
+    code: Annotated[str, Field(min_length=1, max_length=32000)]
+    language: str = "python"
+    before_script: Annotated[str | None, Field(max_length=32000)] = None
+
+
+@router.post("/debug/predict-run-snippet")
+async def debug_predict_run_snippet(
+    body: PredictRunSnippetDebugBody,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    """Run a single predict-run snippet against its own setup script.
+
+    Manager-only authoring diagnostic. Mirrors the per-item execution path in
+    ``ChatService._handle_predict_run_run`` (setup script → snippet, same
+    sandbox) but needs no saved exercise, so an author can confirm a snippet and
+    its ``before_script`` behave as expected while still creating the exercise —
+    using the editor's current, unsaved text. Raw stdout/stderr/exit code are
+    returned; ``setup_failed`` distinguishes a failing setup script from a
+    failing snippet.
+    """
+    from ..execution.types import is_setup_failure, strip_setup_marker
+
+    language = body.language or "python"
+    if not body.code.strip():
+        raise HTTPException(status_code=422, detail="code must not be blank.")
+    if language not in ("python", "bash"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported snippet language: {language}",
+        )
+    run_kwargs: dict = {}
+    if body.before_script and body.before_script.strip():
+        run_kwargs["before_script"] = body.before_script
+    runner = request.app.state.runner
+    result = await runner.run(body.code, language, "", **run_kwargs)
+    return {
+        "exit_code": result.exit_code,
+        "stdout": strip_setup_marker(result.stdout),
+        "stderr": strip_setup_marker(result.stderr),
+        "language": language,
+        "setup_failed": is_setup_failure(result),
+    }
+
+
 @router.post("/{exercise_id}/debug/hidden-tests")
 async def debug_hidden_tests(
     exercise_id: int,
