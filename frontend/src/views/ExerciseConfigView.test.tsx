@@ -680,6 +680,35 @@ describe('ExerciseConfigView — create form', () => {
     expect(snippetLang().value).toBe('python');
   });
 
+  it('saves a per-snippet sandbox setup script as before_script on the item', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises' && opts?.method === 'POST') {
+        return makeResponse({ id: 7, kind: 'predict_run', title: 'Contrived' }, true, 201);
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /predict & run/i }));
+    await user.click(screen.getByRole('button', { name: /predict & run/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+
+    await user.type(screen.getByLabelText(/title/i), 'Contrived');
+    setCodeField(/snippet 1 code/i, "print(open('in.txt').read())");
+    setCodeField(/snippet 1 sandbox setup script/i, 'echo seed > in.txt');
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find((args) =>
+        args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(postCall).toBeDefined();
+      const body = JSON.parse(postCall![1].body as string);
+      expect(body.prediction_items[0].before_script).toBe('echo seed > in.txt');
+    });
+  });
+
   it('saves the pair-coding sandbox setup script as before_script', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {

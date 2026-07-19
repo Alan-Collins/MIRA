@@ -56,6 +56,7 @@ type PredictionItemDraft = {
   language: string;
   code: string;
   question: string;
+  before_script: string;
 };
 
 type CourseRun = {
@@ -137,7 +138,7 @@ type MetaFormState = {
 type TabKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run';
 
 function makePredictionItem(language = 'python'): PredictionItemDraft {
-  return { language, code: '', question: '' };
+  return { language, code: '', question: '', before_script: '' };
 }
 
 type TaFormState = {
@@ -734,6 +735,7 @@ export function ExerciseConfigView() {
               language: it.language || 'python',
               code: it.code || '',
               question: it.question || '',
+              before_script: it.before_script || '',
             }))
           : [makePredictionItem()]
       );
@@ -805,6 +807,7 @@ export function ExerciseConfigView() {
             language: it.language,
             code: it.code,
             question: it.question || '',
+            before_script: it.before_script.trim() ? it.before_script : null,
           })),
         ...schedule,
       };
@@ -996,12 +999,13 @@ export function ExerciseConfigView() {
       setPredictionItems(
         rawItems.length
           ? rawItems.map((it) => {
-              const item = it as { language?: unknown; code?: unknown; question?: unknown };
+              const item = it as { language?: unknown; code?: unknown; question?: unknown; before_script?: unknown };
               const lang = s(item.language);
               return {
                 language: lang === 'bash' ? 'bash' : 'python',
                 code: s(item.code),
                 question: s(item.question),
+                before_script: s(item.before_script),
               };
             })
           : [makePredictionItem()]
@@ -1712,6 +1716,16 @@ export function ExerciseConfigView() {
                               value={item.question}
                               placeholder="What will this output/do when run?"
                               onChange={(e) => setPredictionItems((items) => items.map((it, j) => j === i ? { ...it, question: e.target.value } : it))}
+                            />
+                          </label>
+                          <label>
+                            <span className="label-header">Sandbox setup script (optional) <HelpIcon text="Runs with sh inside the sandbox before this snippet's code, and only for this snippet — each snippet gets its own independent setup. Use it to contrive the environment the snippet is interpreted against: create files and directories, unpack archives, or export environment variables. It runs in the same container and working directory as the snippet, so any files it creates are there for the snippet to read. It is never shown to students, and its output is hidden. If it exits with an error, the student sees a generic 'setup failed' message and the snippet does not run." /></span>
+                            <CodeField
+                              language="bash"
+                              value={item.before_script}
+                              ariaLabel={`Snippet ${i + 1} sandbox setup script`}
+                              placeholder="e.g. echo seed > in.txt"
+                              onChange={(script) => setPredictionItems((items) => items.map((it, j) => j === i ? { ...it, before_script: script } : it))}
                             />
                           </label>
                           <div className="topics-field__row-controls">

@@ -206,6 +206,39 @@ async def test_prediction_then_run_reveals_and_advances():
     assert state["complete"] is False
 
 
+async def test_run_forwards_per_item_before_script():
+    items = [
+        {"item_uid": "i1", "language": "python", "code": "print(open('in.txt').read())",
+         "question": "", "before_script": "echo seed > in.txt"},
+        {"item_uid": "i2", "language": "python", "code": "print(1)", "question": ""},
+    ]
+    exercise = _predict_run_exercise(prediction_items_json=json.dumps(items))
+    service, repo, conns, llm = _make_service(exercise)
+    await _join(service, repo, conns, "predict-run-bs", exercise)
+
+    # Item 1 carries a setup script → forwarded to the runner as before_script.
+    await service.on_chat_message(
+        conv_id="predict-run-bs", content="[PREDICTION item-i1] seed",
+        user=UserRef(id=1, username="alice"),
+    )
+    await service.on_run_code(
+        conv_id="predict-run-bs", language="python", content="x",
+        user=UserRef(id=1, username="alice"),
+    )
+    assert service._runner.kwargs[-1].get("before_script") == "echo seed > in.txt"
+
+    # Item 2 has no setup script → no before_script passed for its run.
+    await service.on_chat_message(
+        conv_id="predict-run-bs", content="[PREDICTION item-i2] one",
+        user=UserRef(id=1, username="alice"),
+    )
+    await service.on_run_code(
+        conv_id="predict-run-bs", language="python", content="x",
+        user=UserRef(id=1, username="alice"),
+    )
+    assert "before_script" not in service._runner.kwargs[-1]
+
+
 async def test_completion_after_all_items_run():
     exercise = _predict_run_exercise()
     service, repo, conns, llm = _make_service(exercise)

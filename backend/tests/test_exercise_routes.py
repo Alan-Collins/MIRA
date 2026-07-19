@@ -1606,6 +1606,38 @@ def test_create_predict_run_rejects_no_items(client: TestClient):
     assert resp.status_code == 422
 
 
+def test_predict_run_items_round_trip_per_item_before_script(client: TestClient):
+    token = _manager_token(client)
+    created = client.post(
+        "/exercises",
+        json={
+            "kind": "predict_run",
+            "title": "Contrived setups",
+            "prediction_items": [
+                {
+                    "language": "python",
+                    "code": "print(open('in.txt').read())",
+                    "before_script": "echo hello > in.txt",
+                },
+                {"language": "python", "code": "print(1)"},
+            ],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert created.status_code == 201, created.text
+    items = created.json()["prediction_items"]
+    assert items[0]["before_script"] == "echo hello > in.txt"
+    assert items[1]["before_script"] is None
+
+    # Round-trips on read via the manager list.
+    listing = client.get(
+        "/exercises?kind=predict_run",
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    fetched = next(e for e in listing if e["id"] == created.json()["id"])
+    assert fetched["prediction_items"][0]["before_script"] == "echo hello > in.txt"
+
+
 def test_update_predict_run_items_round_trip(client: TestClient):
     token = _manager_token(client)
     created = client.post(

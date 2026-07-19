@@ -95,6 +95,10 @@ class PredictionItem(BaseModel):
     language: Literal["python", "bash"] = "python"
     code: Annotated[str, Field(max_length=32000)]
     question: Annotated[str, Field(max_length=2000)] = ""
+    # Optional per-snippet sandbox setup, run with sh before this snippet's code
+    # (independent of any other snippet). Lets an author contrive the environment
+    # a snippet is interpreted against. Never shown to students.
+    before_script: Annotated[str | None, Field(max_length=32000)] = None
 
 
 def _prediction_items_to_storage(items: list[PredictionItem] | None) -> str:
@@ -109,12 +113,16 @@ def _prediction_items_to_storage(items: list[PredictionItem] | None) -> str:
         while not uid or uid in seen:
             uid = secrets.token_hex(4)
         seen.add(uid)
-        out.append({
+        entry: dict = {
             "item_uid": uid,
             "language": item.language,
             "code": item.code,
             "question": item.question or "",
-        })
+        }
+        before = (item.before_script or "").strip()
+        if before:
+            entry["before_script"] = item.before_script
+        out.append(entry)
     return json.dumps(out, separators=(",", ":"))
 
 
@@ -134,6 +142,7 @@ def _prediction_items_from_exercise(ex: Exercise) -> list[PredictionItem]:
             language=entry.get("language") if entry.get("language") in ("python", "bash") else "python",
             code=entry.get("code") or "",
             question=entry.get("question") or "",
+            before_script=entry.get("before_script") or None,
         ))
     return items
 

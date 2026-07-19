@@ -131,10 +131,12 @@ class FakeExerciseRepo:
 class FakeRunner:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.kwargs: list[dict] = []
 
-    async def run(self, script, language, args=""):
+    async def run(self, script, language, args="", **kwargs):
         from mira.execution.types import RunResult
         self.calls.append((script, language))
+        self.kwargs.append(kwargs)
         return RunResult(stdout="ok", stderr="", exit_code=0)
 
 

@@ -1,5 +1,29 @@
 # Progress
 
+## ✅ Per-snippet sandbox setup script for Predict & Run (2026-07-19)
+
+Predict-run authors can now contrive the environment each snippet is interpreted against. Each
+prediction item carries its own optional `before_script`, run with `sh` inside the sandbox
+immediately before *that* snippet's code and independent of every other snippet (unlike the single
+exercise-level `before_script` used by pair/broken-code).
+
+- **Backend model.** Added `before_script: str | None` (max 32000) to `PredictionItem`
+  (`exercise/routes.py`); `_prediction_items_to_storage` persists it only when non-empty and
+  `_prediction_items_from_exercise` reads it back, so it round-trips through
+  `prediction_items_json` and the manager list/read responses.
+- **Execution.** `_handle_predict_run_run` (`chat_service.py`) now overrides the run kwargs'
+  `before_script` with the current item's own value (popping it when the item has none), so each
+  snippet runs against its own setup rather than any exercise-level default.
+- **Coach context.** `_format_prediction_items` appends the setup script to the persona system
+  prompt (never shown to the student) so reconciliation reflects the contrived environment.
+- **Frontend.** New per-snippet "Sandbox setup script (optional)" `CodeField` (bash) in the
+  predict-run form; `PredictionItemDraft`/`makePredictionItem`, the load-from-exercise,
+  load-from-draft, and save-payload mappings all carry `before_script` (saved as `null` when blank).
+
+TDD: added backend round-trip + per-item run-forwarding tests and a frontend save test (red →
+green). Shared `FakeRunner` now records run kwargs. Affected suites green; 3 pre-existing
+unrelated failures (CLI/LTI/indexing `FakeLLM.current_model`) untouched.
+
 ## ✅ Fix predict-run language ignoring the module/section copy-down default (2026-07-19)
 
 New "Predict & Run" exercises always started as Python regardless of the parent module/section

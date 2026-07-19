@@ -111,10 +111,17 @@ def _format_prediction_items(items: list[dict]) -> str:
         lang = it.get("language") or "python"
         code = it.get("code") or ""
         question = it.get("question") or "What will this output/do when run?"
-        blocks.append(
+        block = (
             f"### Item {i} (id: {it.get('item_uid', '')}, language: {lang})\n"
             f"Question: {question}\n```{lang}\n{code}\n```"
         )
+        # The setup script contrives the environment this snippet runs against
+        # (e.g. seeds files it reads). The student never sees it, but the coach
+        # needs it to reason about the real output.
+        before = (it.get("before_script") or "").strip()
+        if before:
+            block += f"\nSandbox setup (runs first, hidden from the student):\n```sh\n{before}\n```"
+        blocks.append(block)
     return "\n\n".join(blocks)
 
 
@@ -1539,6 +1546,14 @@ class ChatService:
         code = item.get("code") or ""
         exercise = self._session_exercise.get(conv_id)
         run_kwargs = await build_run_kwargs(exercise, self._file_store)
+        # Predict-run setup is per-snippet: each item's own before_script is the
+        # authoritative setup run before that snippet, overriding any
+        # exercise-level default so snippets stay independently contrived.
+        item_before = (item.get("before_script") or "").strip()
+        if item_before:
+            run_kwargs["before_script"] = item["before_script"]
+        else:
+            run_kwargs.pop("before_script", None)
         result = await self._runner.run(code, language, "", **run_kwargs)
         if result.exit_code != 0 and "code runner busy" in result.stderr:
             await self._broadcast(
