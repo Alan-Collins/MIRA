@@ -303,6 +303,32 @@ describe('ExerciseConfigView — create form', () => {
     });
   });
 
+  it('auto-generates the slug from the title while creating', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.type(screen.getByLabelText(/title/i), 'Week 03: Tuples Practice!');
+    expect((screen.getByLabelText(/^slug$/i) as HTMLInputElement).value).toBe('week-03-tuples-practice');
+  });
+
+  it('stops auto-generating the slug once the manager edits it', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.type(screen.getByLabelText(/title/i), 'Tuples');
+    const slugInput = screen.getByLabelText(/^slug$/i) as HTMLInputElement;
+    expect(slugInput.value).toBe('tuples');
+    await user.clear(slugInput);
+    await user.type(slugInput, 'custom-slug');
+    // Further title edits must not clobber the manager's hand-picked slug.
+    await user.type(screen.getByLabelText(/title/i), ' Practice');
+    expect(slugInput.value).toBe('custom-slug');
+  });
+
   it('shows schedule/status fields in the exercise form', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse([]));

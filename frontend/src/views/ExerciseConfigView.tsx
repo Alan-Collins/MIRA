@@ -7,6 +7,7 @@ import type { Language } from '../lib/protocol';
 import { ExerciseDataFilesSection } from '../components/ExerciseDataFilesSection';
 import { ObjectivePicker, type PickableObjective } from '../components/ObjectivePicker';
 import { verbFitWarnings } from '../lib/verbFit';
+import { slugify } from '../lib/slugify';
 import { DraftExerciseModal } from '../components/DraftExerciseModal';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
 import {
@@ -397,6 +398,9 @@ export function ExerciseConfigView() {
   // Whether the author has explicitly chosen the starter-code language. Until they
   // do, a new exercise's language follows its module/section default (copy-down).
   const [langOverridden, setLangOverridden] = useState(restored != null);
+  // While creating, the slug auto-follows the title until the manager edits the
+  // slug field themselves; a restored/edited form leaves it alone (like langOverridden).
+  const [slugEdited, setSlugEdited] = useState(restored != null);
   // predict_run only: the ordered snippet items (reuses pairForm for title /
   // description / manager_prompt / allow_student_reset).
   const [predictionItems, setPredictionItems] = useState<PredictionItemDraft[]>(restored?.predictionItems ?? [makePredictionItem()]);
@@ -679,6 +683,7 @@ export function ExerciseConfigView() {
   function openCreate() {
     setEditingId(null);
     setLangOverridden(false);
+    setSlugEdited(false);
     setTaForm(emptyTaForm());
     setPairForm(EMPTY_PAIR_FORM);
     setPredictionItems([makePredictionItem()]);
@@ -707,6 +712,8 @@ export function ExerciseConfigView() {
     setEditingId(ex.id);
     // An existing exercise's stored language is authoritative — never copy-down over it.
     setLangOverridden(true);
+    // An existing exercise keeps its stored slug — never auto-derive over it.
+    setSlugEdited(true);
     setHiddenTestsCandidate(ex.starter_code ?? '');
     setHiddenTestsResult(null);
     setHiddenTestsError(null);
@@ -774,6 +781,19 @@ export function ExerciseConfigView() {
     });
     setShowForm(true);
     void loadCourseData(ex.course_run_id);
+  }
+
+  // Update the active tab's title, and — while creating a brand-new exercise
+  // whose slug the manager hasn't touched — keep the slug auto-derived from it.
+  function handleTitleChange(value: string) {
+    if (activeTab === 'ta_office_hours') {
+      setTaForm((f) => ({ ...f, title: value }));
+    } else {
+      setPairForm((f) => ({ ...f, title: value }));
+    }
+    if (editingId === null && !slugEdited) {
+      setMetaForm((f) => ({ ...f, slug: slugify(value) }));
+    }
   }
 
   async function handleSave() {
@@ -1489,9 +1509,9 @@ export function ExerciseConfigView() {
             <label>
               Title
               {activeTab === 'ta_office_hours' ? (
-                <input value={taForm.title} onChange={(e) => setTaForm((f) => ({ ...f, title: e.target.value }))} required />
+                <input value={taForm.title} onChange={(e) => handleTitleChange(e.target.value)} required />
               ) : (
-                <input value={pairForm.title} onChange={(e) => setPairForm((f) => ({ ...f, title: e.target.value }))} required />
+                <input value={pairForm.title} onChange={(e) => handleTitleChange(e.target.value)} required />
               )}
             </label>
 
@@ -1499,7 +1519,11 @@ export function ExerciseConfigView() {
               <div className="form-grid">
                 <label>
                   Slug
-                  <input value={metaForm.slug} onChange={(e) => setMetaForm((f) => ({ ...f, slug: e.target.value }))} placeholder="week-03-tuples-practice" />
+                  <input
+                    value={metaForm.slug}
+                    onChange={(e) => { setSlugEdited(true); setMetaForm((f) => ({ ...f, slug: e.target.value })); }}
+                    placeholder="week-03-tuples-practice"
+                  />
                 </label>
                 <label>
                   Status

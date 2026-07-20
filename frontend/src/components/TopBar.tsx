@@ -59,6 +59,12 @@ export function TopBar({ logoLabel, logoSuffix, status, onLeave, onEnd, onReturn
             <p>Are you finished with this exercise?</p>
             <div className="modal-actions">
               <button
+                className="btn-secondary"
+                onClick={() => setShowLeaveModal(false)}
+              >
+                Continue Exercise
+              </button>
+              <button
                 className="btn-in-progress"
                 onClick={() => { setShowLeaveModal(false); onLeave?.(); }}
               >

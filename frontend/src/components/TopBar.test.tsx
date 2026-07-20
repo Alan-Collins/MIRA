@@ -63,6 +63,27 @@ describe('TopBar — Leave Session button', () => {
     expect(onLeave).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  it('shows a "Continue Exercise" button in the modal', async () => {
+    render(
+      <TopBar logoLabel="MIRA" status={mockStatus} onLeave={vi.fn()} onEnd={vi.fn()} />
+    );
+    await userEvent.click(screen.getByRole('button', { name: /leave session/i }));
+    expect(screen.getByRole('button', { name: /continue exercise/i })).toBeInTheDocument();
+  });
+
+  it('"Continue Exercise" dismisses the modal without leaving or ending', async () => {
+    const onLeave = vi.fn();
+    const onEnd = vi.fn();
+    render(
+      <TopBar logoLabel="MIRA" status={mockStatus} onLeave={onLeave} onEnd={onEnd} />
+    );
+    await userEvent.click(screen.getByRole('button', { name: /leave session/i }));
+    await userEvent.click(screen.getByRole('button', { name: /continue exercise/i }));
+    expect(onLeave).not.toHaveBeenCalled();
+    expect(onEnd).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 });
 
 describe('TopBar — Return to exercise configuration button', () => {

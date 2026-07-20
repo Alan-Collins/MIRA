@@ -1,5 +1,32 @@
 # Progress
 
+## ✅ Auto-slug exercises + "Continue Exercise" leave-modal button (2026-07-20)
+
+Two exercise UX tweaks, both frontend-only.
+
+1. **Auto-generated slug.** In `ExerciseConfigView`, the Slug field now auto-fills from the exercise
+   Title (via `lib/slugify`) while *creating*, and stops the moment the manager types in the slug
+   field themselves (new `slugEdited` state, mirroring the existing `langOverridden` copy-down
+   pattern). `openCreate` resets it false; `openEdit` sets it true (an existing exercise keeps its
+   stored slug — never auto-derived over); a restored form snapshot leaves it alone. A shared
+   `handleTitleChange` drives both the TA and pair/broken/predict title inputs.
+
+2. **"Continue Exercise" button.** `TopBar`'s "Are you finished?" leave-confirmation modal gained a
+   third button that just dismisses the modal (`setShowLeaveModal(false)`) and keeps the manager/
+   student in the live exercise — previously both existing buttons ("Still in progress" → `onLeave`,
+   "I'm finished" → `onEnd`) navigated away, with no pure cancel. `.modal-actions` is a flex row, so
+   three buttons lay out fine.
+
+**Slug uniqueness (asked): not enforced in any scope.** The `exercises.slug` column has no `UNIQUE`
+constraint (schema.sql line 79 is bare `slug TEXT`), unlike modules/objectives/etc. which are
+`UNIQUE(course_run_id, slug)`. `create_exercise`/`update_exercise` validate only title uniqueness
+per kind, never slug, and no backend code looks an exercise up by slug (no `get_by_slug`). So today a
+duplicate exercise slug — per-module, per-run, or globally — is silently allowed.
+
+TDD: 2 new `TopBar.test.tsx` tests (button present; dismisses without leave/end) + 2 new
+`ExerciseConfigView.test.tsx` tests (title→slug autofill; manual slug edit not clobbered). Red first,
+then green. Full frontend suite green (1367 passed); `tsc --noEmit` clean.
+
 ## ✅ Run sandbox setup scripts under bash instead of sh (2026-07-20)
 
 The optional per-exercise `before_script` (sandbox setup) ran under POSIX `sh` (dash on the
