@@ -22,8 +22,11 @@ copies contain only the session topic and the roll-up reaches `completed`. Full 
 `test_lti_routes` error is a pre-existing cross-test isolation flake — passes in isolation on clean
 main and with this change; unrelated to the summarizer).
 
-Item 2 (Anthropic reasoning-effort gap) left open pending a scope decision from the user — it is a
-capability gap, not a bug, and orthogonal to Bug 1.
+Item 2 (Anthropic reasoning-effort gap) backlogged by the user — it is a capability gap, not a bug,
+and orthogonal to Bug 1. Full investigation + implementation plan (per-tier-model thinking family
+split, MIRA-vs-Anthropic effort vocabulary mismatch, streaming/max_tokens headroom, persona
+tools+cache risk, why it was backlogged) written to `.scratch/haiku-summarizer-eval/ITEM-2-PLAN.md`
+(gitignored — local working tree only).
 
 ## ✅ Status surfaces (alerts/badges/banners/buttons) work on light themes (2026-07-19)
 
