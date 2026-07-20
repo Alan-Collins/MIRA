@@ -102,7 +102,7 @@ complete. This is separate from an objective's mastery criteria.
   have to build itself — creating files or directories, or seeding input-data files the
   exercise reads (for example, writing a `data.csv` the student is asked to parse). It runs in
   the same working directory as the student's code, so any files it creates are readable by
-  that code; it is always run with `sh` regardless of `starter_code_language`. **Omit it for
+  that code; it is always run with `bash` regardless of `starter_code_language`. **Omit it for
   the common, self-contained exercise — most exercises need no setup at all.** Never use it
   for imports, helper functions, or any logic the student is meant to write, and never to
   stage part of the solution. It is never shown to the student: its output is discarded when
@@ -132,7 +132,7 @@ exercise only works if there is exactly one clear, realistic bug to find.
   coach uses this only to judge the student's diagnosis; it is never shown to them.
 - `description` (optional, visible): set the scene (inputs, context) without revealing the bug or
   the code's purpose — stating the intent is the student's first task.
-- `before_script` (optional, private): the same sandbox `sh` setup script as for pair_coding —
+- `before_script` (optional, private): the same sandbox `bash` setup script as for pair_coding —
   it runs before the student's code and the hidden tests, and is used only to seed files or data
   the program reads. Omit it unless the buggy program genuinely depends on external files;
   debugging exercises are usually self-contained.

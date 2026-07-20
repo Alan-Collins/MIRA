@@ -120,7 +120,7 @@ def _format_prediction_items(items: list[dict]) -> str:
         # needs it to reason about the real output.
         before = (it.get("before_script") or "").strip()
         if before:
-            block += f"\nSandbox setup (runs first, hidden from the student):\n```sh\n{before}\n```"
+            block += f"\nSandbox setup (runs first, hidden from the student):\n```bash\n{before}\n```"
         blocks.append(block)
     return "\n\n".join(blocks)
 

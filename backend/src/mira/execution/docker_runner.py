@@ -120,7 +120,7 @@ class DockerCodeRunner:
         def _sync():
             return self._client.containers.create(
                 self._image,
-                command=["sh", "/sandbox/run.sh"],
+                command=["bash", "/sandbox/run.sh"],
                 network_disabled=True,
                 mem_limit=mem_limit,
                 memswap_limit=mem_limit,
@@ -290,15 +290,17 @@ class DockerCodeRunner:
                     before_info.size = len(before_data)
                     before_info.mode = 0o755
                     tar.addfile(before_info, io.BytesIO(before_data))
-                    # Setup runs first (always sh). Its stdout is discarded so
-                    # it never leaks into the student's visible output; its
-                    # stderr is captured and surfaced only on failure (for
-                    # server-side logging). On nonzero exit, emit a marker so
-                    # callers distinguish "setup failed" from "student code
-                    # failed" and never run the student script.
+                    # Setup runs first (always bash, so bashisms like brace
+                    # expansion and arrays are available for contriving data).
+                    # Its stdout is discarded so it never leaks into the
+                    # student's visible output; its stderr is captured and
+                    # surfaced only on failure (for server-side logging). On
+                    # nonzero exit, emit a marker so callers distinguish "setup
+                    # failed" from "student code failed" and never run the
+                    # student script.
                     #
-                    # Setup is *sourced inside a child `sh -c`*, not into run.sh
-                    # itself. That gives two properties at once:
+                    # Setup is *sourced inside a child `bash -c`*, not into
+                    # run.sh itself. That gives two properties at once:
                     #   1. A stray `exit` in the setup script terminates only the
                     #      child, so it can never silently skip the student script
                     #      (which would surface as a bogus empty success).
@@ -308,11 +310,13 @@ class DockerCodeRunner:
                     #      propagate into the student process (and, across exec,
                     #      into a Python student's os.environ). `&&` means an
                     #      early `exit 0` skips the dump but still lets the
-                    #      student run — the safe degradation.
+                    #      student run — the safe degradation. run.sh must run
+                    #      under bash too: bash's `export -p` emits `declare -x`
+                    #      lines that only bash can re-source.
                     run_sh = (
-                        "#!/bin/sh\n"
+                        "#!/bin/bash\n"
                         f"{cd_data}"
-                        "sh -c '. /sandbox/before.sh && export -p > /tmp/.mira_env'"
+                        "bash -c '. /sandbox/before.sh && export -p > /tmp/.mira_env'"
                         " >/dev/null 2>/tmp/.mira_setup_err\n"
                         "__mira_setup_status=$?\n"
                         'if [ "$__mira_setup_status" -ne 0 ]; then\n'
@@ -324,7 +328,7 @@ class DockerCodeRunner:
                         f"{student_cmd}\n"
                     )
                 else:
-                    run_sh = f"#!/bin/sh\n{cd_data}{student_cmd}\n"
+                    run_sh = f"#!/bin/bash\n{cd_data}{student_cmd}\n"
                 run_sh_data = run_sh.encode()
                 run_sh_info = tarfile.TarInfo(name="sandbox/run.sh")
                 run_sh_info.size = len(run_sh_data)

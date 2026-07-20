@@ -1,5 +1,31 @@
 # Progress
 
+## ✅ Run sandbox setup scripts under bash instead of sh (2026-07-20)
+
+The optional per-exercise `before_script` (sandbox setup) ran under POSIX `sh` (dash on the
+`python:3.12-slim` runner), so authors couldn't use bashisms like brace expansion or arrays when
+contriving dummy data. Bash was already installed in the runner image and already the interpreter
+for bash student code, so the switch is low-risk. In `execution/docker_runner.py`: the pooled
+container command is now `["bash", "/sandbox/run.sh"]`, the setup child is `bash -c '...'`, and the
+generated `run.sh` shebangs are `#!/bin/bash`. Both the setup child **and** run.sh had to move
+together — bash's `export -p` emits `declare -x` lines that only bash can re-source, and the env
+round-trip (`before.sh` exports → `/tmp/.mira_env` → run.sh re-imports before exec'ing the student)
+would break under a dash run.sh. Existing sh-only setup scripts keep working (bash is a POSIX
+superset).
+
+Help/prompt copy that called the setup language "sh" updated to "bash": the mentor `before_script`
+tool description (`tools/mentor.py`), the per-snippet route comment (`exercise/routes.py`), the
+coach's setup-context code fence (`chat_service.py`), the exercise authoring guide
+(`mentor/mentor_exercise_authoring_guide.md`, both mentions), and the two `ExerciseConfigView.tsx`
+HelpIcon blurbs. The setup-script `CodeField`s were already `language="bash"`.
+
+TDD: two new real-Docker behavior tests (`test_before_script_supports_bash_brace_expansion`,
+`test_before_script_bash_array_env_propagates_to_student`) — red under sh (dash left the braces
+literal and rejected `arr=(...)` with a syntax error), green after. Unit tests in
+`test_docker_runner_unit.py` updated to expect `bash`. Full backend suite green (2101 passed; the
+lone `test_lti_routes` JWKS error is the same pre-existing cross-test isolation flake — passes in
+isolation) and the frontend `ExerciseConfigView`/`CodeField` suites green (69 passed).
+
 ## ✅ Scope summarizer TA topics to the session's topic (2026-07-20)
 
 Fixes Bug 1 from `.scratch/haiku-summarizer-eval/BUG-REPORT.md`. Office-hours sessions are

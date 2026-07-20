@@ -95,7 +95,7 @@ class PredictionItem(BaseModel):
     language: Literal["python", "bash"] = "python"
     code: Annotated[str, Field(max_length=32000)]
     question: Annotated[str, Field(max_length=2000)] = ""
-    # Optional per-snippet sandbox setup, run with sh before this snippet's code
+    # Optional per-snippet sandbox setup, run with bash before this snippet's code
     # (independent of any other snippet). Lets an author contrive the environment
     # a snippet is interpreted against. Never shown to students.
     before_script: Annotated[str | None, Field(max_length=32000)] = None

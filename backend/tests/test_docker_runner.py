@@ -205,7 +205,7 @@ async def test_before_script_exit_zero_does_not_skip_student() -> None:
     assert result.stdout.strip() == "STUDENT-RAN"
 
 
-async def test_before_script_runs_with_sh_for_bash_exercise() -> None:
+async def test_before_script_runs_with_bash_for_bash_exercise() -> None:
     result = await _runner().run(
         "cat data/seed.txt\n",
         "bash",
@@ -213,6 +213,32 @@ async def test_before_script_runs_with_sh_for_bash_exercise() -> None:
     )
     assert result.exit_code == 0
     assert result.stdout.strip() == "ok"
+
+
+async def test_before_script_supports_bash_brace_expansion() -> None:
+    # The setup script runs under bash (not POSIX sh/dash), so bashisms like
+    # brace expansion are available for contriving dummy data. dash would treat
+    # the brace as a literal filename and this would fail.
+    result = await _runner().run(
+        "import os\nprint(','.join(sorted(os.listdir('.'))))\n",
+        "python",
+        before_script="touch file_{a,b,c}.txt\n",
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.strip() == "file_a.txt,file_b.txt,file_c.txt"
+
+
+async def test_before_script_bash_array_env_propagates_to_student() -> None:
+    # A bash-only construct in setup that exports a var must still reach the
+    # student process, proving the env-dump/re-import round-trip works when both
+    # the setup child and run.sh run under bash.
+    result = await _runner().run(
+        "import os\nprint(os.environ.get('JOINED', 'MISSING'))\n",
+        "python",
+        before_script="arr=(x y z); export JOINED=\"${arr[*]}\"\n",
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.strip() == "x y z"
 
 
 async def test_before_script_container_removed_after_setup_failure() -> None:

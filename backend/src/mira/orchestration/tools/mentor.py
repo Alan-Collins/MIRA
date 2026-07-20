@@ -197,7 +197,7 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "string",
                 "maxLength": 32000,
                 "description": (
-                    "Optional sandbox setup script (sh) run before the student's code, to seed "
+                    "Optional sandbox setup script (bash) run before the student's code, to seed "
                     "files/data the exercise needs. Never shown to students. See "
                     "get_exercise_authoring_guide."
                 ),
