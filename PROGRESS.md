@@ -1,5 +1,30 @@
 # Progress
 
+## ✅ Scope summarizer TA topics to the session's topic (2026-07-20)
+
+Fixes Bug 1 from `.scratch/haiku-summarizer-eval/BUG-REPORT.md`. Office-hours sessions are
+per-topic (`session.topic_uid`), but `_build_learning_evidence_context` fed the extractor **every**
+topic on the exercise via `exercise.ta_topics_json` — both in the top-level `ta_topics` list and
+inside the `exercise` block. The extractor then evaluated a never-discussed topic's
+`expected_answers`, which necessarily came back `incomplete` and dragged a *completed* session to
+`in_progress` (and, when the model emitted empty excerpts for the phantom topic, crashed schema
+validation). Reproduced model-independently in the eval (Sonnet 4.6 and Haiku both hit it).
+
+Fix (bug report's Option 1 — smallest, removes the crash vector too): new
+`Summarizer._scope_ta_topics(topics, topic_uid)` narrows the decoded array to the entry whose
+`uid == topic_uid`. `_build_learning_evidence_context` computes the scoped list once and passes it
+to **both** the top-level `ta_topics` and `_exercise_context(exercise, ta_topics=...)`, so the model
+physically cannot see other topics. Non-office-hours sessions (no `topic_uid`) and a `topic_uid`
+that matches nothing (data inconsistency) fall back to the full list — no silent loss of tracking.
+
+Regression test `test_office_hours_payload_scopes_ta_topics_to_session_topic` asserts both payload
+copies contain only the session topic and the roll-up reaches `completed`. Full suite green (the one
+`test_lti_routes` error is a pre-existing cross-test isolation flake — passes in isolation on clean
+main and with this change; unrelated to the summarizer).
+
+Item 2 (Anthropic reasoning-effort gap) left open pending a scope decision from the user — it is a
+capability gap, not a bug, and orthogonal to Bug 1.
+
 ## ✅ Status surfaces (alerts/badges/banners/buttons) work on light themes (2026-07-19)
 
 Completes the token work below. The alert block was not an isolated case — a survey found the same

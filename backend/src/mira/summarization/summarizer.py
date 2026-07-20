@@ -1229,6 +1229,15 @@ class Summarizer:
         prior_open_misconceptions = await self._prior_open_misconceptions(
             user_id=user_id, in_scope=all_objectives
         )
+        # Office-hours sessions are per-topic: scope the exercise's TA topics to
+        # the session's topic so the extractor only evaluates the one in play.
+        ta_topics = (
+            self._scope_ta_topics(
+                Summarizer._decode_json_array(exercise.ta_topics_json), topic_uid
+            )
+            if exercise is not None
+            else []
+        )
         return {
             "conv_id": conv_id,
             "user_id": user_id,
@@ -1237,8 +1246,8 @@ class Summarizer:
             "persona_name": persona_name,
             "scenario_context": scenario_description,
             "transcript": self._format_transcript(messages),
-            "exercise": self._exercise_context(exercise),
-            "ta_topics": Summarizer._decode_json_array(exercise.ta_topics_json) if exercise is not None else [],
+            "exercise": self._exercise_context(exercise, ta_topics=ta_topics),
+            "ta_topics": ta_topics,
             "primary_objectives": [_obj_ctx(o) for o in primary.values()],
             "secondary_objectives": [_obj_ctx(o) for o in secondary.values()],
             "objectives": [_obj_ctx(o) for o in all_objectives.values()],
@@ -1328,6 +1337,31 @@ class Summarizer:
 
     async def _get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:
         return await self._profile_repo.get_session_code_snapshot(conv_id)
+
+    @staticmethod
+    def _scope_ta_topics(topics: list, topic_uid: str | None) -> list:
+        """Narrow an exercise's TA topics to the one the session is bound to.
+
+        Office-hours sessions are per-topic (``session.topic_uid``), but
+        ``exercise.ta_topics_json`` holds *every* topic. Feeding the extractor
+        the full list lets it evaluate a never-discussed topic's
+        ``expected_answers`` — which necessarily comes back ``incomplete`` and
+        drags a completed session to ``in_progress`` (or crashes on empty
+        excerpts). Scoping the payload means the model physically cannot see the
+        other topics. A session with no bound topic (any non-office-hours
+        session) keeps the full list; a ``topic_uid`` that matches nothing in the
+        exercise (a data inconsistency) also falls back to the full list rather
+        than silently dropping all completion tracking.
+        """
+        if not topic_uid:
+            return topics
+        scoped = [
+            topic
+            for topic in topics
+            if isinstance(topic, dict)
+            and str(topic.get("uid") or "").strip() == topic_uid
+        ]
+        return scoped or topics
 
     def _ta_topic_objective_refs(
         self, exercise, topic_uid: str | None
@@ -1484,9 +1518,13 @@ class Summarizer:
         return {**primary, **secondary}
 
     @staticmethod
-    def _exercise_context(exercise) -> dict | None:
+    def _exercise_context(exercise, ta_topics: list | None = None) -> dict | None:
         if exercise is None:
             return None
+        # ``ta_topics`` is the (per-session-scoped) topic list from the caller;
+        # fall back to the exercise's full list only when unscoped.
+        if ta_topics is None:
+            ta_topics = Summarizer._decode_json_array(exercise.ta_topics_json)
         return {
             "id": exercise.id,
             "slug": exercise.slug,
@@ -1494,7 +1532,7 @@ class Summarizer:
             "kind": exercise.kind,
             "description": exercise.description,
             "topics": exercise.topics,
-            "ta_topics": Summarizer._decode_json_array(exercise.ta_topics_json),
+            "ta_topics": ta_topics,
             "manager_prompt": exercise.manager_prompt,
             "starter_code_language": exercise.starter_code_language,
             "starter_code": exercise.starter_code,

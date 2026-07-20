@@ -1142,6 +1142,97 @@ async def test_office_hours_session_scopes_extraction_to_its_topic(make_summariz
     assert [c["criterion_uid"] for c in primary[0]["criteria"]] == [crit_a.criterion_uid]
 
 
+async def test_office_hours_payload_scopes_ta_topics_to_session_topic(
+    make_summarizer, conn
+) -> None:
+    """A per-topic office-hours session must not carry the exercise's *other*
+    topics into the extractor payload: an unscoped ``ta_topics`` lets the model
+    evaluate a never-discussed topic and drag a completed session to
+    ``in_progress`` (or crash on empty excerpts). The scoped payload contains
+    only the session's topic in both the top-level list and the exercise block."""
+    course_repo = CourseRepository(conn)
+    run = await course_repo.create_run(
+        run_uid="run_scope2", template_id=None, slug="scope2-course", title="Scope2"
+    )
+    module = await course_repo.create_module(
+        module_uid="mod_scope2", course_run_id=run.id, slug="m", title="M"
+    )
+    obj1 = await course_repo.create_objective(
+        objective_uid="o1b", course_run_id=run.id, module_id=module.id,
+        slug="loops-impl", label="Loops", status="approved",
+    )
+    obj2 = await course_repo.create_objective(
+        objective_uid="o2b", course_run_id=run.id, module_id=module.id,
+        slug="sorting", label="Sorting", status="approved",
+    )
+    crit_a = await course_repo.create_criterion(obj1.id, position=0, label="Writes a loop")
+    await course_repo.create_criterion(obj2.id, position=0, label="Sorts a list")
+    ta_topics = [
+        {
+            "uid": "topic-a", "question": "Loops?",
+            "objective_references": [
+                {"objective_slug": "loops-impl", "criterion_uids": [crit_a.criterion_uid]}
+            ],
+            "expected_answers": ["a loop runs a block repeatedly"],
+        },
+        {
+            "uid": "topic-b", "question": "Sorting?",
+            "objective_references": [{"objective_slug": "sorting", "criterion_uids": []}],
+            "expected_answers": ["sorting orders elements"],
+        },
+    ]
+    exercise = await ExerciseRepository(conn).create(
+        kind="ta_office_hours", title="OH", course_run_id=run.id, module_id=module.id,
+        ta_topics_json=json.dumps(ta_topics),
+        objective_ids_json='["loops-impl","sorting"]',
+    )
+    await conn.execute(
+        "UPDATE sessions SET kind='student', exercise_id=?, topic_uid='topic-a' WHERE conv_id='conv-1'",
+        (exercise.id,),
+    )
+    await conn.commit()
+
+    # The model, seeing only topic-a, addresses it. The unscoped payload would
+    # additionally expose topic-b (never discussed) and pull the outcome down.
+    response = json.dumps({
+        "exercise_outcome": {"status": "in_progress", "rationale": "ongoing"},
+        "objective_evidence": [],
+        "freeform_observations": [], "anchors": [], "open_threads": [],
+        "ta_topic_completion": [
+            {
+                "topic_uid": "topic-a",
+                "status": "complete",
+                "rationale": "The student explained loops.",
+                "components": [
+                    {
+                        "component": "a loop runs a block repeatedly",
+                        "status": "addressed",
+                        "evidence_excerpt": "A loop runs the body over and over.",
+                        "interpretation": "The student stated the repetition role.",
+                        "confidence": "high",
+                    }
+                ],
+            }
+        ],
+    })
+    summarizer, _ = make_summarizer([response], full=True)
+    await summarizer.run_pipeline("conv-1", "alice", "student", _MESSAGES)
+
+    logs = await PipelineAuditRepository(conn).list_logs(
+        pipeline_name="learning_evidence_extraction", conv_id="conv-1"
+    )
+    assert len(logs) == 1
+    input_json = logs[0].input_json
+    assert [t["uid"] for t in input_json["ta_topics"]] == ["topic-a"]
+    assert [t["uid"] for t in input_json["exercise"]["ta_topics"]] == ["topic-a"]
+
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    # Only topic-a's single expected answer is scored, and it is addressed, so the
+    # office-hours roll-up promotes the outcome to completed.
+    assert [event.status for event in events] == ["addressed"]
+    assert events[0].source_json["exercise_outcome"]["status"] == "completed"
+
+
 async def test_run_pipeline_audit_log_written_on_success(make_summarizer, conn) -> None:
     await _seed_evidence_exercise(conn)
     summarizer, _ = make_summarizer([_EVIDENCE_RESPONSE], full=True)
