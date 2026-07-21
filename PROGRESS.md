@@ -1,6 +1,28 @@
 # Progress
 
-## ✅ Lock the reasoning-effort selector for providers that ignore it (2026-07-21)
+## ✅ Strengthen summarizer attribution rules: echo cap + endorsement transfer (2026-07-21)
+
+Eval-driven prompt fix to `backend/prompts/pipeline_workers/extract_learning_evidence.md`.
+The 56-call summarizer eval (`.scratch/haiku-summarizer-eval/`, gitignored) found two
+universal, model-independent failures: bare agreement with a persona claim credited as
+`mastered` (26/26 runs), and endorsement of a wrong persona claim never transferring to the
+misconception ledger (0/32). Root cause: the attribution rule's direction-neutral "not
+evidence **unless** the HUMAN USER explicitly confirms…" clause licenses crediting confirmed
+persona statements, and the misconception section's "not AI PERSONA confusion" blocks the
+endorsement path.
+
+Fix: new "Responding to AI PERSONA claims" rule block (bare agreement/echo → caps at
+`partial`, worked example; endorsement of a wrong claim → ownership transfers, ledger
+misconception + capped criterion, worked example; correction → full evidence; silence →
+nothing) + an endorsement carve-out on the misconception bullet.
+
+Verified on a 20-call A-cell rerun (results in `.scratch/.../PROMPTFIX-FINDINGS.md`):
+endorsement→ledger fixed on both models (Sonnet 10/10, Haiku 8/10, from 0); echo fixed
+completely on Sonnet (10/10 clean), only marginally on Haiku (2/10 clean); zero regressions
+(correction still credited, ignored-error path still silent, no harshness downgrades).
+Remaining Haiku echo failure + two 1/10 Sonnet quirks have proposed next steps (schema-level
+`persona_stated_first` forcing + normalizer backstop) in the findings doc. No tests per
+policy (prompt template change); the eval harness is the test.
 
 **Confirmed the premise first:** `LLMRequest.reasoning_effort` is read in exactly one place —
 `providers/openai_responses.py` (→ `reasoning.effort`). `providers/anthropic.py` never builds a

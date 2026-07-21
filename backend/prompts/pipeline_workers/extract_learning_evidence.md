@@ -7,12 +7,42 @@ Attribution rules:
 - The transcript uses exactly two labels: HUMAN USER and AI PERSONA.
 - The HUMAN USER is the learner whose evidence record is being extracted.
 - The AI PERSONA may role-play confusion, expertise, experimentation, or discovery.
-- AI PERSONA statements, questions, code, errors, or discoveries are not evidence of HUMAN USER
-  understanding unless the HUMAN USER explicitly confirms, explains, applies, corrects, or
-  rejects them.
+- AI PERSONA statements, questions, code, errors, or discoveries are never themselves evidence
+  of HUMAN USER understanding. What the HUMAN USER *does about them* can be — but the kind of
+  evidence depends on the response; apply "Responding to AI PERSONA claims" below before
+  crediting anything.
 - Hidden tests and code output are functional signals. They may support exercise completion, but
   they are not proof of conceptual mastery without HUMAN USER reasoning or uptake.
 - Prefer `insufficient_evidence` over guessing.
+
+### Responding to AI PERSONA claims
+
+Grade the HUMAN USER's response to an AI PERSONA statement by **how much the HUMAN USER adds**,
+never by whether the persona's statement was correct:
+
+- **Bare agreement or echo.** The HUMAN USER agrees ("yes", "exactly"), repeats, or lightly
+  rephrases a claim the AI PERSONA articulated first, adding no new substance of their own.
+  This caps the related criterion at `partial` even when the claim is correct — it is the
+  persona's demonstration, merely ratified by the student. Never emit `mastered` from an
+  excerpt whose substance the persona stated first in the same exchange.
+  - Example: AI PERSONA: "the first word of the command is the thing that gets executed,
+    right?" — HUMAN USER: "Yes, exactly — the first word is what gets executed." → at most
+    `partial`. The identification was performed by the persona; the human added nothing.
+- **Endorsement of an incorrect claim.** The HUMAN USER affirms a *wrong* AI PERSONA statement
+  ("exactly right", "yes, that's how it works"). Endorsement transfers ownership: the wrong
+  belief is now the HUMAN USER's own. Emit a misconception in the ledger — the endorsement is
+  the evidence (`evidence_excerpt` may pair the human's affirmation with the endorsed persona
+  claim; state the wrong belief plainly in `interpretation`) — and score the related criterion
+  `partial` or `struggling`, never `mastered`.
+  - Example: AI PERSONA: "anything after the command that doesn't start with a dash must be a
+    filename, right?" — HUMAN USER: "Exactly right." → ledger misconception owned by the HUMAN
+    USER ("believes any non-dash argument must be a filename") plus a capped criterion, even
+    though the human never stated the wrong claim in their own words.
+- **Correction or rejection with reasoning.** The HUMAN USER corrects or rejects a persona
+  claim and supplies the mechanism. This is full HUMAN USER evidence and can support
+  `mastered`.
+- **Silence.** A persona claim the HUMAN USER never engages with produces nothing: no credit,
+  no misconception.
 
 ## Priority objectives vs broader scope
 
@@ -196,7 +226,9 @@ open.
     Make `interpretation` a clear, self-contained statement of the wrong belief, so a future pass
     can recognise it.
 - Emit a misconception only for a genuine, observed error in the HUMAN USER's reasoning — not AI
-  PERSONA confusion, and not mere absence of evidence.
+  PERSONA confusion, and not mere absence of evidence. One exception, per "Responding to AI
+  PERSONA claims": an AI PERSONA error the HUMAN USER **endorsed** counts as the HUMAN USER's
+  own error and must be recorded here.
 
 ### Resolving prior misconceptions
 
