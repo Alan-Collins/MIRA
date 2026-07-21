@@ -6,6 +6,7 @@ import { navigate } from '../lib/navigate';
 import { launchExercise } from '../lib/launchExercise';
 import { HelpButton } from '../components/HelpButton';
 import { DebriefModal } from '../components/DebriefModal';
+import { ProgressDots, type Completion, type ProgressState } from '../components/ProgressDots';
 import { clearReviewFlag, loadDebrief, type Debrief } from '../lib/debrief';
 import {
   CUSTOM_SECTION_KEY,
@@ -34,7 +35,6 @@ type Exercise = {
   [key: string]: unknown;
 };
 
-type ProgressState = 'not_started' | 'in_progress' | 'finished';
 type TopicState = { topic_uid: string; status: ProgressState };
 type TaTopic = { uid: string; question: string };
 
@@ -51,7 +51,10 @@ type ListItem = {
   original_title?: string;
   manual_status?: ProgressState | null;
   pinned?: boolean;
+  // The student's own claim; `completion` is the assessed verdict against the
+  // manager's completion criteria. Two signals, two dots — see ProgressDots.
   state: ProgressState;
+  completion?: Completion | null;
   topic_states: TopicState[];
   archived_at: string | null;
   manager_archived: boolean;
@@ -79,16 +82,6 @@ type ShareNotice = {
 type Props = {
   kind: 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run';
 };
-
-const STATE_LABELS: Record<ProgressState, string> = {
-  not_started: 'Not Started',
-  in_progress: 'In Progress',
-  finished: 'Finished',
-};
-
-function StateBadge({ state }: { state: ProgressState }) {
-  return <span className={`badge badge--${state.replace('_', '-')}`}>{STATE_LABELS[state]}</span>;
-}
 
 function collapseStorageKey(kind: string): string {
   return `mira:exlist-collapsed:${kind}`;
@@ -444,7 +437,7 @@ export function ExerciseListView({ kind }: Props) {
       >
         <div className="card__title-row">
           <h3>{title}</h3>
-          <StateBadge state={item.state} />
+          <ProgressDots state={item.state} completion={item.completion} />
           {archived && <span className="badge badge--archived">Archived</span>}
           {archived && item.manager_archived && (
             <span className="exercise-badge--course-archived">Course archived</span>

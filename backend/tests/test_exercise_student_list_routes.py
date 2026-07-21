@@ -877,3 +877,203 @@ def test_student_archive_rejects_other_users_custom_exercise(client: TestClient)
         headers={"Authorization": f"Bearer {bob_token}"},
     )
     assert resp.status_code in (403, 404)
+
+
+# ---------------------------------------------------------------------------
+# GET /exercises/student-list — assessed completion signal
+# ---------------------------------------------------------------------------
+
+
+def _append_evidence(
+    client: TestClient,
+    *,
+    user_id,
+    exercise_id: int,
+    status: str = "partial",
+    criterion_id: int | None = None,
+    outcome: str | None = None,
+    event_uid: str = "ev_1",
+):
+    source = {"pipeline": "learning_evidence"}
+    if outcome is not None:
+        source["exercise_outcome"] = {"status": outcome, "rationale": "r"}
+    return asyncio.get_event_loop().run_until_complete(
+        client.app.state.evidence_repo.append_event(
+            event_uid=event_uid,
+            user_id=str(user_id),
+            course_run_id=None,
+            objective_id=None,
+            criterion_id=criterion_id,
+            exercise_id=exercise_id,
+            conv_id="pair-1",
+            session_id="s1",
+            status=status,
+            evidence_kind="objective_evidence",
+            evidence_excerpt="x",
+            interpretation="y",
+            confidence="high",
+            source_json=source,
+        )
+    )
+
+
+def _first_active(client: TestClient, token: str, kind: str = "pair_coding") -> dict:
+    return client.get(
+        f"/exercises/student-list?kind={kind}",
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["active"][0]
+
+
+def test_student_list_reports_not_applicable_without_a_completion_definition(
+    client: TestClient,
+):
+    mgr = _manager_token(client)
+    _make_pair(client, mgr, title="Ex1")
+    user = _user_token(client)
+
+    item = _first_active(client, user)
+    assert item["completion"]["state"] == "not_applicable"
+    assert item["completion"]["total_count"] == 0
+
+
+def test_student_list_completion_is_independent_of_the_student_state(
+    client: TestClient,
+):
+    """The two axes must not overwrite each other: a student who marks an
+    exercise Finished still shows an unmet assessed signal."""
+    mgr = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Tested",
+            "status": "available",
+            "hidden_tests": "assert True",
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    user = _user_token(client)
+    client.patch(
+        f"/exercises/{ex_id}/student-state",
+        json={"manual_status": "finished"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+
+    item = _first_active(client, user)
+    assert item["state"] == "finished"
+    assert item["completion"]["state"] == "none"
+
+
+def test_student_list_reports_met_when_the_pipeline_recorded_completion(
+    client: TestClient,
+):
+    mgr = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Tested",
+            "status": "available",
+            "hidden_tests": "assert True",
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    user = _user_token(client)
+    _append_evidence(
+        client, user_id=_uid(client, "regular"), exercise_id=ex_id, outcome="completed"
+    )
+
+    item = _first_active(client, user)
+    assert item["completion"]["state"] == "met"
+
+
+def test_student_list_reports_partial_for_criterion_linked_exercises(
+    client: TestClient,
+):
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    # Two criteria, so the middle 'partial' state is genuinely reachable.
+    client.post(
+        f"/courses/{refs['course']['slug']}/objectives",
+        json={
+            "module_id": refs["module"]["id"],
+            "slug": "tuples-objective",
+            "label": "Tuples",
+            "description": "Tuple basics",
+            "criteria": [
+                {"label": "Student can identify a tuple"},
+                {"label": "Student can predict a TypeError"},
+            ],
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    entry = next(
+        e
+        for e in client.get(
+            f"/courses/{refs['course']['slug']}/coverage",
+            headers={"Authorization": f"Bearer {mgr}"},
+        ).json()["objectives"]
+        if e["objective"]["slug"] == "tuples-objective"
+    )
+    uids = [c["criterion_uid"] for c in entry["criteria"]]
+    assert len(uids) == 2
+
+    ex_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Linked",
+            "status": "available",
+            "course_run_id": refs["course"]["id"],
+            "module_id": refs["module"]["id"],
+            "objective_references": [
+                {"objective_slug": "tuples-objective", "criterion_uids": uids}
+            ],
+            "completion_criterion_uids": uids,
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    user = _user_token(client)
+
+    item = _first_active(client, user)
+    assert item["completion"]["state"] == "none"
+    assert item["completion"]["total_count"] == len(uids)
+    assert item["completion"]["met_count"] == 0
+
+    criterion = asyncio.get_event_loop().run_until_complete(
+        client.app.state.course_repo.get_criterion_by_uid(uids[0])
+    )
+    _append_evidence(
+        client,
+        user_id=_uid(client, "regular"),
+        exercise_id=ex_id,
+        criterion_id=criterion.id,
+        status="partial",
+    )
+
+    item = _first_active(client, user)
+    assert item["completion"]["met_count"] == 1
+    assert item["completion"]["state"] == "partial"
+
+
+def test_student_list_completion_ignores_another_students_evidence(
+    client: TestClient,
+):
+    mgr = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Tested",
+            "status": "available",
+            "hidden_tests": "assert True",
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    user = _user_token(client)
+    _append_evidence(
+        client, user_id=_uid(client, "someone-else"), exercise_id=ex_id, outcome="completed"
+    )
+
+    item = _first_active(client, user)
+    assert item["completion"]["state"] == "none"

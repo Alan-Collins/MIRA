@@ -1,5 +1,41 @@
 # Progress
 
+## ✅ Split the exercise-card completion signal into two dots: student claim vs assessed criteria (2026-07-21)
+
+Investigation first (Alan's question): were the student's "I'm finished" choice and the
+summarizer's completion verdict competing over one badge? **They weren't — one of them was
+invisible.** The card badge rendered only `aggregate_state`, whose inputs are all student-side
+(`manual_status` from the Set Status menu wins outright, else the session-written `status` that
+`end_session` sets from the leave modal). The summarizer's `exercise_outcome` was persisted into
+evidence `source_json` and read *only* by manager analytics — nothing student-facing touched it.
+
+Also confirmed: completion criteria are **not** assessed for every exercise. Four separate paths
+(`_normalize_ta_topic_completion`, `_normalize_exercise_outcome_by_kind`,
+`_normalize_predict_run_completion`, `_apply_criterion_linked_completion`), each with its own
+gate — a pair_coding exercise with no hidden tests and no ticked criteria has only the extractor's
+unanchored narrative verdict.
+
+Built the two-signal indicator:
+
+- `state_aggregation.completion_summary()` — new pure roll-up of the assessed axis, mirroring the
+  summarizer's precedence (criterion-linked first, since it runs last there and wins; then the
+  per-kind signal read back from the persisted `exercise_outcome`). Yields
+  `not_applicable | none | partial | met` + met/total counts. Exercises with no completion
+  definition report `not_applicable`, never "unmet" — an always-empty dot would read as failure.
+- `GET /exercises/student-list` gains a `completion` field. One batched events query per request
+  plus a shared uid→criterion cache, not a query per card.
+- `ProgressDots` replaces the single text badge: self dot (accent) = the student's claim, criteria
+  dot (success + target ring) = the assessed verdict, shared empty/half/full geometry, per-dot
+  aria-label and hover title. The target ring means colour is never the only difference.
+
+Tests: 17 pure-function + 5 route + 9 component + 4 updated list-view. Full suites green
+(backend 2126, frontend 1381). Not yet eyeballed in a browser.
+
+**Still open** (found during the investigation, not fixed here): `manual_status` is sticky and
+un-clearable from the UI — once a student picks any Set Status option the badge freezes forever,
+since `aggregate_state` always prefers it and the menu offers no "Auto" item. The PATCH route
+already accepts `manual_status: null`.
+
 ## ✅ Summarizer prompt: operational rewrite of the incremental "do not re-emit" rules (2026-07-21)
 
 Closes the last defect the summarizer eval could measure. On incremental passes (non-empty

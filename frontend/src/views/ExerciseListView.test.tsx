@@ -152,27 +152,47 @@ describe('ExerciseListView — progress labels', () => {
     mockNavigate.mockReset();
   });
 
-  it('renders a Not Started badge for a fresh exercise', async () => {
+  it('shows the self dot empty for a fresh exercise', async () => {
     mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1, 'not_started')], archived: [] }));
-    await renderView();
+    const { container } = await renderView();
     await waitFor(() => expect(screen.getByText('Intro Python')).toBeInTheDocument());
-    expect(screen.getByText('Not Started')).toBeInTheDocument();
+    expect(container.querySelector('.progress-dot--self')).toHaveAttribute('data-fill', 'empty');
   });
 
-  it('renders an In Progress badge when state is in_progress', async () => {
+  it('shows the self dot half-filled when state is in_progress', async () => {
     mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1, 'in_progress')], archived: [] }));
-    await renderView();
+    const { container } = await renderView();
     await waitFor(() => screen.getByText('Intro Python'));
-    expect(screen.getByText('In Progress')).toBeInTheDocument();
-    expect(screen.getByText('In Progress')).toHaveClass('badge--in-progress');
+    expect(container.querySelector('.progress-dot--self')).toHaveAttribute('data-fill', 'half');
   });
 
-  it('renders a Finished badge when state is finished', async () => {
+  it('shows the self dot full when state is finished', async () => {
     mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1, 'finished')], archived: [] }));
-    await renderView();
+    const { container } = await renderView();
     await waitFor(() => screen.getByText('Intro Python'));
-    expect(screen.getByText('Finished')).toBeInTheDocument();
-    expect(screen.getByText('Finished')).toHaveClass('badge--finished');
+    expect(container.querySelector('.progress-dot--self')).toHaveAttribute('data-fill', 'full');
+  });
+
+  it('renders the assessed criteria dot alongside the self dot', async () => {
+    const withCriteria = {
+      ...item(EX_1, 'finished'),
+      completion: { state: 'partial', met_count: 1, total_count: 2 },
+    };
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [withCriteria], archived: [] }));
+    const { container } = await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    // A student-finished exercise whose criteria are only partly met keeps both
+    // signals visible rather than letting one overwrite the other.
+    expect(container.querySelector('.progress-dot--self')).toHaveAttribute('data-fill', 'full');
+    expect(container.querySelector('.progress-dot--criteria')).toHaveAttribute('data-fill', 'half');
+    expect(screen.getByRole('img', { name: /1 of 2 met/i })).toBeInTheDocument();
+  });
+
+  it('shows the criteria dot as not applicable when the exercise sets none', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1, 'in_progress')], archived: [] }));
+    const { container } = await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    expect(container.querySelector('.progress-dot--criteria')).toHaveAttribute('data-fill', 'none');
   });
 
 });

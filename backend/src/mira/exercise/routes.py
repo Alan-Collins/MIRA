@@ -20,6 +20,7 @@ from ..learning.debrief_service import ExerciseDebrief, build_exercise_debrief
 from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise
 from .state_aggregation import aggregate_state as _aggregate_state
+from .state_aggregation import completion_summary as _completion_summary
 from .state_aggregation import topic_uids_from_exercise as _topic_uids_from_exercise
 from ..storage.user_exercise_state_repository import (
     UserExerciseState,
@@ -733,11 +734,33 @@ class DebriefSummaryResponse(BaseModel):
     show_review_badge: bool = False
 
 
+def _decode_json_list(raw: str | None) -> list:
+    try:
+        value = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return []
+    return value if isinstance(value, list) else []
+
+
+class CompletionSummaryResponse(BaseModel):
+    """The assessed half of the card's two completion indicators.
+
+    Deliberately separate from ``state``: that is the student's own claim, this
+    is the verdict against the manager's completion definition. See
+    ``state_aggregation`` for why the two are never merged.
+    """
+
+    state: str  # 'not_applicable' | 'none' | 'partial' | 'met'
+    met_count: int = 0
+    total_count: int = 0
+
+
 class StudentExerciseListItem(BaseModel):
     exercise: StudentExerciseResponse
     display_title: str
     original_title: str
     state: str
+    completion: CompletionSummaryResponse
     manual_status: str | None = None
     pinned: bool = False
     topic_states: list[TopicStateResponse] = Field(default_factory=list)
@@ -816,6 +839,34 @@ async def get_student_list(
                 if section is not None:
                     section_meta[module.section_id] = (section.title, section.position)
 
+    # Assessed-completion inputs, fetched once for the whole list rather than
+    # per card: one events query for this student, then a uid→criterion cache
+    # shared across exercises that tick the same criteria.
+    events_by_exercise: dict[int, list] = {}
+    try:
+        for event in await _evidence_repo(request).list_events(user_id=str(user.id)):
+            if event.exercise_id is not None:
+                events_by_exercise.setdefault(event.exercise_id, []).append(event)
+    except AttributeError:
+        # Evidence repo not wired (minimal test apps) — every card falls back to
+        # 'not_applicable', which renders as an absent signal rather than a lie.
+        events_by_exercise = {}
+    criterion_id_by_uid: dict[str, int | None] = {}
+
+    async def _selected_criterion_ids(ex: Exercise) -> set[int]:
+        uids = _decode_json_list(ex.completion_criterion_uids_json)
+        ids: set[int] = set()
+        for uid in uids:
+            if not isinstance(uid, str) or not uid:
+                continue
+            if uid not in criterion_id_by_uid:
+                criterion = await course_repo.get_criterion_by_uid(uid)
+                criterion_id_by_uid[uid] = criterion.id if criterion else None
+            resolved = criterion_id_by_uid[uid]
+            if resolved is not None:
+                ids.add(resolved)
+        return ids
+
     active: list[StudentExerciseListItem] = []
     archived: list[StudentExerciseListItem] = []
     for record in visibility_records:
@@ -847,6 +898,15 @@ async def get_student_list(
                 display_title=_display_title_for(ex, parent),
                 original_title=ex.title,
                 state=_aggregate_state(ex, state_rows),
+                completion=CompletionSummaryResponse(
+                    **vars(
+                        _completion_summary(
+                            ex,
+                            events_by_exercise.get(ex.id, []),
+                            selected_criterion_ids=await _selected_criterion_ids(ex),
+                        )
+                    )
+                ),
                 manual_status=parent.manual_status if parent is not None else None,
                 pinned=parent.pinned if parent is not None else False,
                 topic_states=[

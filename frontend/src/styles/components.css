@@ -465,3 +465,62 @@
 .criterion-target--targeted { color: var(--target-yes); }
 .criterion-target--partial { color: var(--target-partial); }
 .criterion-target--untargeted { color: var(--target-no); }
+
+/* ---------------------------------------------------------------------------
+   Progress dots — the two completion signals on an exercise card.
+
+   The self dot (accent) is the student's own claim; the criteria dot (success,
+   plus a target ring) is the assessed verdict. Colour alone must never be the
+   difference: the target ring keeps them apart in greyscale and for colour-blind
+   readers, and each dot carries its own aria-label/title.
+   --------------------------------------------------------------------------- */
+
+.progress-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.progress-dot {
+  display: inline-flex;
+  line-height: 0;
+  cursor: help;
+}
+
+.progress-dot--self {
+  color: var(--accent);
+}
+
+.progress-dot--criteria {
+  color: var(--success);
+}
+
+.progress-dot__ring,
+.progress-dot__target {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.progress-dot__target {
+  stroke-width: 1;
+  opacity: 0.45;
+}
+
+.progress-dot__fill {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* Nothing assessed for this exercise: a muted dash, not an empty (= unmet) dot. */
+.progress-dot[data-fill='none'] {
+  color: var(--text-muted);
+}
+
+.progress-dot__na {
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  opacity: 0.6;
+}
