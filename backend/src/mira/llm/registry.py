@@ -36,6 +36,9 @@ class ProviderInfo:
     configured: bool
     # {tier: concrete model id} for the manager's model-quality selector.
     tiers: dict[str, str] = field(default_factory=dict)
+    # Whether this provider applies the deployment-wide reasoning effort; the
+    # manager UI locks its selector when False.
+    supports_reasoning_effort: bool = False
 
 
 class ProviderRegistry:
@@ -76,7 +79,11 @@ class ProviderRegistry:
         """List every registered provider with its configured flag, in order."""
         return [
             ProviderInfo(
-                cls.name, cls.display_name, cls.is_configured(), cls.tier_models()
+                cls.name,
+                cls.display_name,
+                cls.is_configured(),
+                cls.tier_models(),
+                cls.SUPPORTS_REASONING_EFFORT,
             )
             for cls in self._classes.values()
         ]

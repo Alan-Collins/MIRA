@@ -137,6 +137,14 @@ Providers with reasoning control apply it (the Responses provider → `reasoning
 `None`); others (Anthropic, CC) currently ignore it. Levels live in `llm/base.py`
 (`REASONING_EFFORT_LEVELS`); the config key/validation is in `llm/service.py` + `config_routes.py`.
 
+Because support is uneven, each provider **declares** it: `LLMProvider.SUPPORTS_REASONING_EFFORT`
+(`llm/base.py`, default `False`, `True` only on `OpenAIResponsesProvider`). It flows through
+`ProviderInfo` → `GET /manager/llm/providers` → SystemConfigView, which **locks** the reasoning
+selector (disabled, "Not supported by this provider") when the selected provider doesn't apply it.
+PATCH validation stays deliberately provider-blind so a saved effort survives a switch to an
+unsupporting provider and back. A provider that starts honouring effort flips the flag to `True` —
+no frontend change needed.
+
 ## Adding an LLM provider
 
 Built-in providers live in `llm/providers/` and register via `@register_provider` on import of

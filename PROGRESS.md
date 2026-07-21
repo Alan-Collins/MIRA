@@ -1,5 +1,41 @@
 # Progress
 
+## ✅ Lock the reasoning-effort selector for providers that ignore it (2026-07-21)
+
+**Confirmed the premise first:** `LLMRequest.reasoning_effort` is read in exactly one place —
+`providers/openai_responses.py` (→ `reasoning.effort`). `providers/anthropic.py` never builds a
+`thinking` param, and `providers/openai.py` deliberately sends none (the `reasoning_effort="none"`
++ tools combination is a documented dead end). So 1 of 3 providers honoured a control the System
+Configuration UI presented as always-live.
+
+Fix: make the capability a **declared, per-provider fact** rather than UI-hardcoded knowledge.
+
+- `LLMProvider.SUPPORTS_REASONING_EFFORT` (`llm/base.py`), default `False`, `True` only on
+  `OpenAIResponsesProvider`. Opt-in so a plugin that ignores the field can't misreport.
+- Flows through `ProviderInfo` (`llm/registry.py`) → `ProviderInfoResponse` /
+  `GET /manager/llm/providers` (`manager/config_routes.py`).
+- `SystemConfigView`: when the **drafted** provider (matching how Model quality already previews
+  tiers) doesn't support it, the selector renders disabled with a single "Not supported by this
+  provider" option, `title="Not supported by this API type"`, an `aria-describedby` hint line
+  naming the provider, and a disabled Save button. Switching providers also clears the stale
+  effort "Saved." alert.
+- **PATCH validation stays provider-blind on purpose**, and the lock never writes to the DB or to
+  `effortDraft` — a saved `high` survives a switch to Anthropic and back.
+
+Chose disable-with-explanation over hiding the field (a vanishing setting is its own puzzle) or a
+keep-enabled warning (still lets a manager set something inert). Anthropic extended thinking was
+scoped out: its thinking blocks would have to survive the persisted tool-cycle replay and the
+`cache_control` breakpoints — real regression risk in live personas. Flipping the flag is the only
+change needed if that's ever implemented.
+
+TDD: 3 new backend tests (`test_llm_provider_routes.py`: per-provider flag, plugin defaults to
+false, effort still writable under an unsupporting provider) + 3 new frontend tests (locked for
+anthropic, unlocks on switching to a supporting provider, value preserved round-trip); the two
+existing effort tests were updated to draft a supporting provider first. Red first, then green.
+Backend 2104 passed (1 pre-existing docker-teardown error in `test_lti_routes.py`, unrelated and
+reproducible in isolation); frontend 1370 passed; `tsc --noEmit` clean. Docs updated:
+`backend/CLAUDE.md`, `llm_providers/README.md`, `_example_provider.py`.
+
 ## ✅ Auto-slug exercises + "Continue Exercise" leave-modal button (2026-07-20)
 
 Two exercise UX tweaks, both frontend-only.

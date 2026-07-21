@@ -128,6 +128,11 @@ class LLMProvider(ABC):
     # Quality tier -> concrete model id. Empty means every tier resolves to
     # ``default_model`` — a minimal plugin need not define tiers.
     MODEL_TIERS: ClassVar[dict[str, str]] = {}
+    # Whether ``generate`` actually applies ``LLMRequest.reasoning_effort``.
+    # Opt-in: a provider that silently ignores the field leaves this False, and
+    # the manager UI then locks its reasoning-effort selector instead of
+    # offering a control that does nothing.
+    SUPPORTS_REASONING_EFFORT: ClassVar[bool] = False
 
     def model_for_tier(self, tier: str) -> str:
         """Concrete model id for a quality tier on this provider.

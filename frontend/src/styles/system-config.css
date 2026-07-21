@@ -82,6 +82,19 @@
   padding: 6px 10px;
 }
 
+.config-field select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Sits under the control (column 2) rather than beside the label. */
+.config-field__hint {
+  grid-column: 2;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .config-field select:focus,
 .config-field input[type="number"]:focus {
   outline: none;

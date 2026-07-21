@@ -64,7 +64,14 @@ def test_list_providers_shape_and_anthropic_active(client: TestClient):
     assert resp.status_code == 200
     providers = resp.json()["providers"]
     anthropic = next(p for p in providers if p["name"] == "anthropic")
-    assert set(anthropic) == {"name", "display_name", "configured", "active", "tiers"}
+    assert set(anthropic) == {
+        "name",
+        "display_name",
+        "configured",
+        "active",
+        "tiers",
+        "supports_reasoning_effort",
+    }
     assert anthropic["display_name"] == "Anthropic (Claude)"
     assert anthropic["configured"] is True
     # No llm_provider config set and no env override ⇒ anthropic is the default active.
@@ -91,6 +98,52 @@ def test_list_providers_exposes_reasoning_effort(client: TestClient):
     assert body["reasoning_effort_levels"] == ["default", "minimal", "low", "medium", "high"]
     # Defaults to the "default" sentinel until a manager changes it.
     assert body["reasoning_effort"] == "default"
+
+
+def test_list_providers_flags_reasoning_support_per_provider(client: TestClient):
+    """Only the Responses provider applies reasoning effort; the UI gates on this.
+
+    Anthropic and the local OpenAI-compatible provider silently ignore
+    ``LLMRequest.reasoning_effort``, so they must report it as unsupported
+    rather than leaving the manager a live-looking but inert control.
+    """
+    token = _manager_token(client)
+    providers = client.get("/manager/llm/providers", headers=_auth(token)).json()["providers"]
+    support = {p["name"]: p["supports_reasoning_effort"] for p in providers}
+    assert support["openai_responses"] is True
+    assert support["anthropic"] is False
+    assert support["openai"] is False
+
+
+def test_list_providers_defaults_reasoning_support_false_for_plugins(client: TestClient):
+    """A provider that never declares the capability is reported unsupported."""
+    token = _manager_token(client)
+    with _temp_provider(client, _UnconfiguredProvider):
+        providers = client.get("/manager/llm/providers", headers=_auth(token)).json()["providers"]
+        unc = next(p for p in providers if p["name"] == "unconfigured_test")
+        assert unc["supports_reasoning_effort"] is False
+
+
+def test_patch_config_accepts_effort_while_unsupported_provider_active(client: TestClient):
+    """Effort stays writable regardless of the active provider.
+
+    The stored value must survive a switch to a provider without reasoning
+    control and back again, so validation is deliberately provider-blind.
+    """
+    token = _manager_token(client)
+    client.patch(
+        "/manager/config",
+        json={"updates": {"llm_provider": "anthropic"}},
+        headers=_auth(token),
+    )
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"llm_reasoning_effort": "medium"}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 200
+    body = client.get("/manager/llm/providers", headers=_auth(token)).json()
+    assert body["reasoning_effort"] == "medium"
 
 
 def test_patch_config_accepts_valid_reasoning_effort(client: TestClient):

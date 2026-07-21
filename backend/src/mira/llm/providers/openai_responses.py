@@ -207,6 +207,9 @@ class OpenAIResponsesProvider(LLMProvider):
         "balanced": "gpt-5.6-terra",
         "best": "gpt-5.6-sol",
     }
+    # The one built-in provider that honours the deployment-wide effort setting
+    # (mapped to ``reasoning.effort`` below).
+    SUPPORTS_REASONING_EFFORT: ClassVar[bool] = True
 
     def __init__(
         self, *, api_key: str, base_url: str | None = None, model: str | None = None

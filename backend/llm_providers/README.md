@@ -111,6 +111,23 @@ The resolution logic lives in `LLMProvider.model_for_tier` / `tier_models` in
 tier and passes the concrete id in as `request.model`. Your `generate()` just uses
 `request.model` verbatim.
 
+### Reasoning effort
+
+A manager also picks one deployment-wide reasoning effort (config key `llm_reasoning_effort`),
+which arrives as `request.reasoning_effort` — `None`, or one of `minimal`/`low`/`medium`/`high`.
+Most APIs have no such control, so **it is opt-in**:
+
+```python
+SUPPORTS_REASONING_EFFORT: ClassVar[bool] = True  # only if generate() applies it
+```
+
+Leave it at the inherited `False` unless your `generate()` really maps the value onto your API.
+The flag drives the manager UI: when the selected provider doesn't support it, the "Reasoning
+effort" selector is locked and labelled as unsupported rather than presenting a control that
+does nothing. The saved value is left untouched, so it comes back if the manager switches to a
+provider that does support it. `mira/llm/providers/openai_responses.py` is the reference
+(`reasoning_effort` → `reasoning.effort`, omitted when `None`).
+
 **Escape hatch:** the `MIRA_MODEL` env var pins one exact model id for the whole deployment
 and bypasses tiers entirely (debugging / forcing a specific build). When it's set, every
 call's `request.model` is that pinned id regardless of the selected tier. You don't have to

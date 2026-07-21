@@ -41,6 +41,9 @@ class ProviderInfoResponse(BaseModel):
     active: bool
     # {tier: concrete model id} for the active provider's model-quality selector.
     tiers: dict[str, str]
+    # Whether this provider applies `llm_reasoning_effort`. False ⇒ the manager
+    # UI locks the reasoning selector rather than showing an inert control.
+    supports_reasoning_effort: bool
 
 
 class ProvidersResponse(BaseModel):
@@ -152,6 +155,7 @@ async def list_providers(
                 configured=info.configured,
                 active=(info.name == active),
                 tiers=info.tiers,
+                supports_reasoning_effort=info.supports_reasoning_effort,
             )
             for info in registry.available()
         ],

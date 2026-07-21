@@ -40,6 +40,7 @@ const PROVIDERS_RESPONSE = {
       configured: true,
       active: true,
       tiers: { fast: 'claude-haiku-4-5', balanced: 'claude-sonnet-4-6', best: 'claude-opus-4-8' },
+      supports_reasoning_effort: false,
     },
     {
       name: 'openai',
@@ -47,6 +48,7 @@ const PROVIDERS_RESPONSE = {
       configured: false,
       active: false,
       tiers: { fast: 'gpt-5.6-luna', balanced: 'gpt-5.6-terra', best: 'gpt-5.6-sol' },
+      supports_reasoning_effort: true,
     },
   ],
   model_tier_names: ['fast', 'balanced', 'best'],
@@ -62,6 +64,26 @@ function routedFetch(overrides: Record<string, unknown> = {}) {
     if (url === '/manager/llm/providers') return makeResponse(PROVIDERS_RESPONSE);
     return makeResponse(overrides[url] ?? {});
   };
+}
+
+/** Every provider configured, so any of them can be picked as the draft. */
+function bothConfiguredFetch() {
+  const bothConfigured = {
+    ...PROVIDERS_RESPONSE,
+    providers: PROVIDERS_RESPONSE.providers.map((p) => ({ ...p, configured: true })),
+  };
+  return (url: string) => {
+    if (url === '/manager/config') return makeResponse(CONFIG_RESPONSE);
+    if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+    if (url === '/manager/llm/providers') return makeResponse(bothConfigured);
+    return makeResponse({});
+  };
+}
+
+/** Draft the fixture provider that applies reasoning effort (openai). */
+async function selectReasoningProvider() {
+  const providerSelect = await screen.findByRole('combobox', { name: /active llm provider/i });
+  await userEvent.selectOptions(providerSelect, 'openai');
 }
 
 async function renderView() {
@@ -320,17 +342,7 @@ describe('SystemConfigView — LLM provider section', () => {
   });
 
   it('model-quality options follow the selected provider', async () => {
-    // Both providers configured so OpenAI can be selected as the draft provider.
-    const bothConfigured = {
-      ...PROVIDERS_RESPONSE,
-      providers: PROVIDERS_RESPONSE.providers.map((p) => ({ ...p, configured: true })),
-    };
-    mockFetch.mockImplementation((url: string) => {
-      if (url === '/manager/config') return makeResponse(CONFIG_RESPONSE);
-      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
-      if (url === '/manager/llm/providers') return makeResponse(bothConfigured);
-      return makeResponse({});
-    });
+    mockFetch.mockImplementation(bothConfiguredFetch());
     await renderView();
     await screen.findByRole('combobox', { name: /model quality/i });
     // Switch the provider draft to OpenAI; tier labels should show its models.
@@ -340,18 +352,63 @@ describe('SystemConfigView — LLM provider section', () => {
   });
 
   it('renders the reasoning-effort selector defaulting to the model default', async () => {
-    mockFetch.mockImplementation(routedFetch());
+    mockFetch.mockImplementation(bothConfiguredFetch());
     await renderView();
-    const effortSelect = await screen.findByRole('combobox', { name: /reasoning effort/i });
+    await selectReasoningProvider();
+    const effortSelect = screen.getByRole('combobox', { name: /reasoning effort/i });
+    expect(effortSelect).toBeEnabled();
     expect(effortSelect).toHaveValue('default');
     expect(screen.getByRole('option', { name: /Low/ })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /High/ })).toBeInTheDocument();
   });
 
-  it('saves the reasoning effort via PATCH /manager/config with llm_reasoning_effort', async () => {
+  it('locks the reasoning-effort selector for a provider without reasoning support', async () => {
+    // The fixture's active provider (anthropic) ignores reasoning effort, so the
+    // control must not look live — otherwise the manager sets an inert value.
     mockFetch.mockImplementation(routedFetch());
     await renderView();
     const effortSelect = await screen.findByRole('combobox', { name: /reasoning effort/i });
+    expect(effortSelect).toBeDisabled();
+    expect(effortSelect).toHaveAccessibleDescription(/not supported by this api type/i);
+    expect(screen.getByRole('option', { name: /not supported by this provider/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /save reasoning effort/i })).toBeDisabled();
+  });
+
+  it('unlocks the reasoning-effort selector when the selected provider supports it', async () => {
+    mockFetch.mockImplementation(bothConfiguredFetch());
+    await renderView();
+    const effortSelect = await screen.findByRole('combobox', { name: /reasoning effort/i });
+    expect(effortSelect).toBeDisabled();
+
+    await selectReasoningProvider();
+    expect(screen.getByRole('combobox', { name: /reasoning effort/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /save reasoning effort/i })).toBeEnabled();
+  });
+
+  it('keeps the chosen effort when toggling through an unsupported provider', async () => {
+    // Locking the control must not destroy the saved value: switching away and
+    // back has to restore what the manager picked.
+    mockFetch.mockImplementation(bothConfiguredFetch());
+    await renderView();
+    await selectReasoningProvider();
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: /reasoning effort/i }),
+      'high',
+    );
+
+    const providerSelect = screen.getByRole('combobox', { name: /active llm provider/i });
+    await userEvent.selectOptions(providerSelect, 'anthropic');
+    expect(screen.getByRole('combobox', { name: /reasoning effort/i })).toBeDisabled();
+
+    await userEvent.selectOptions(providerSelect, 'openai');
+    expect(screen.getByRole('combobox', { name: /reasoning effort/i })).toHaveValue('high');
+  });
+
+  it('saves the reasoning effort via PATCH /manager/config with llm_reasoning_effort', async () => {
+    mockFetch.mockImplementation(bothConfiguredFetch());
+    await renderView();
+    await selectReasoningProvider();
+    const effortSelect = screen.getByRole('combobox', { name: /reasoning effort/i });
     await userEvent.selectOptions(effortSelect, 'high');
 
     const saveBtn = screen.getByRole('button', { name: /save reasoning effort/i });

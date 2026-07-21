@@ -17,7 +17,14 @@ type ProviderInfo = {
   configured: boolean;
   active: boolean;
   tiers: Record<string, string>;
+  // Whether this provider actually applies the reasoning-effort setting. Only
+  // OpenAI (Responses) does today; the others ignore it server-side.
+  supports_reasoning_effort: boolean;
 };
+
+// Placeholder value for the locked reasoning selector. Not a real effort level —
+// it never reaches the API, since saving is disabled while it is shown.
+const EFFORT_UNSUPPORTED = '__unsupported__';
 
 const PERSONALITY_OPTIONS = [
   { value: 'warm', label: 'Warm — Dr. Avery (collegial, encouraging)' },
@@ -255,6 +262,13 @@ export function SystemConfigView() {
 
   if (loading) return <div className="loading">Loading…</div>;
 
+  // The model-quality and reasoning controls preview the *drafted* provider, so
+  // picking one shows what you would get before you save it.
+  const selectedProvider = providers.find((p) => p.name === providerDraft);
+  // Reasoning effort is applied by some providers only (OpenAI Responses today).
+  // Where it is ignored, lock the control instead of offering an inert setting.
+  const effortSupported = selectedProvider?.supports_reasoning_effort ?? false;
+
   return (
     <div className="system-config-view">
       <header>
@@ -274,7 +288,13 @@ export function SystemConfigView() {
             <select
               id="cfg-llm-provider"
               value={providerDraft}
-              onChange={(e) => setProviderDraft(e.target.value)}
+              onChange={(e) => {
+                setProviderDraft(e.target.value);
+                // The reasoning control may lock/unlock with the new provider —
+                // don't leave its stale "Saved." beside a changed field.
+                setEffortOk(false);
+                setEffortError(null);
+              }}
             >
               {providers.map((p) => (
                 <option key={p.name} value={p.name} disabled={!p.configured}>
@@ -303,7 +323,7 @@ export function SystemConfigView() {
               onChange={(e) => setTierDraft(e.target.value)}
             >
               {tierNames.map((tier) => {
-                const model = providers.find((p) => p.name === providerDraft)?.tiers?.[tier];
+                const model = selectedProvider?.tiers?.[tier];
                 return (
                   <option key={tier} value={tier}>
                     {formatKey(tier)}
@@ -327,19 +347,32 @@ export function SystemConfigView() {
           <div className="config-field">
             <label htmlFor="cfg-llm-effort">
               Reasoning effort
-              <HelpIcon text="Deployment-wide reasoning effort for every LLM call. 'Default (model default)' sends no reasoning setting and lets the model decide. Higher effort can improve quality on hard reasoning but costs more tokens and latency. Only providers with reasoning control (e.g. OpenAI Responses) apply it; others ignore it." />
+              <HelpIcon text="Deployment-wide reasoning effort for every LLM call. 'Default (model default)' sends no reasoning setting and lets the model decide. Higher effort can improve quality on hard reasoning but costs more tokens and latency. Only APIs with a reasoning control support this — the selector locks for providers that don't, and any saved value is kept for when you switch back." />
             </label>
             <select
               id="cfg-llm-effort"
-              value={effortDraft}
+              value={effortSupported ? effortDraft : EFFORT_UNSUPPORTED}
               onChange={(e) => setEffortDraft(e.target.value)}
+              disabled={!effortSupported}
+              title={effortSupported ? undefined : 'Not supported by this API type'}
+              aria-describedby={effortSupported ? undefined : 'cfg-llm-effort-unsupported'}
             >
-              {effortLevels.map((level) => (
-                <option key={level} value={level}>
-                  {formatEffortLevel(level)}
-                </option>
-              ))}
+              {effortSupported ? (
+                effortLevels.map((level) => (
+                  <option key={level} value={level}>
+                    {formatEffortLevel(level)}
+                  </option>
+                ))
+              ) : (
+                <option value={EFFORT_UNSUPPORTED}>Not supported by this provider</option>
+              )}
             </select>
+            {!effortSupported && (
+              <p id="cfg-llm-effort-unsupported" className="config-field__hint">
+                Not supported by this API type — {selectedProvider?.display_name ?? 'this provider'}{' '}
+                ignores reasoning effort in MIRA.
+              </p>
+            )}
           </div>
           <div className="config-actions">
             {effortError && <p className="alert alert--error">{effortError}</p>}
@@ -347,7 +380,7 @@ export function SystemConfigView() {
             <button
               className="btn-primary"
               onClick={handleEffortSave}
-              disabled={effortSaving || !effortDraft}
+              disabled={effortSaving || !effortDraft || !effortSupported}
             >
               {effortSaving ? 'Saving…' : 'Save reasoning effort'}
             </button>

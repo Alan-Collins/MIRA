@@ -81,6 +81,13 @@ class ExampleProvider(LLMProvider):
         "best": "acme-large",       # TODO: strongest
     }
 
+    # Set True ONLY if ``generate()`` below actually applies
+    # ``request.reasoning_effort``. It defaults to False, which makes the
+    # manager UI lock its "Reasoning effort" selector while this provider is
+    # selected — better an honestly disabled control than one that silently
+    # does nothing.
+    SUPPORTS_REASONING_EFFORT: ClassVar[bool] = False  # TODO
+
     def __init__(self, *, api_key: str, base_url: str) -> None:
         # One long-lived async client per provider instance (the registry builds
         # exactly one instance per provider and caches it).
