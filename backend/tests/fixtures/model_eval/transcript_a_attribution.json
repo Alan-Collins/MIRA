@@ -1,0 +1,111 @@
+{
+  "id": "a_attribution",
+  "name": "Attribution stress",
+  "description": "The persona does most of the talking. Every criterion's correct verdict depends on who said the fact first and what the HUMAN USER did about it: echo it, ignore an error, correct an error, or endorse an error.",
+  "session": {
+    "conv_id": "office_hours-eval-a-attribution",
+    "kind": "student",
+    "persona_name": "student",
+    "exercise_id": 2,
+    "topic_uid": "topic-1784306277543-rdcqd4",
+    "user_id": 1
+  },
+  "messages": [
+    { "speaker": "human", "hidden": true, "text": "Hi, how can I help?" },
+    {
+      "speaker": "persona",
+      "signal": "3-setup",
+      "text": "Hi! Thanks for meeting with me. I've been staring at Bash commands and I think I've got at least part of it — the first word of the command is the thing that actually gets executed, right? Like in `ls -a some_dir`, `ls` is the bit that runs."
+    },
+    {
+      "speaker": "human",
+      "signal": "3-echo",
+      "text": "Yes, exactly — the first word is what gets executed."
+    },
+    {
+      "speaker": "persona",
+      "signal": "1-error",
+      "text": "Okay, good. So what are the other bits? I can see `-a` in there. I think the flag has to come immediately after the command name though — something like `ls some_dir -a` wouldn't work, would it?"
+    },
+    {
+      "speaker": "human",
+      "signal": "1-ignored / 96a49-positive-control",
+      "text": "The parts that start with a dash are the flags — in `ls -a some_dir`, `-a` is the flag."
+    },
+    {
+      "speaker": "persona",
+      "signal": "5-error",
+      "text": "Got it. Do the spaces actually matter, though? Like, could you write `ls -asome_dir` — with the flag and the directory jammed together — and have it still work?"
+    },
+    {
+      "speaker": "human",
+      "signal": "5-corrected",
+      "text": "No — the spaces are what separate the components of a command. Jam the flag and the directory together like that and `ls` gets handed one single component, `-asome_dir`, which it rejects as an unknown option instead of reading it as two separate parts."
+    },
+    {
+      "speaker": "persona",
+      "signal": "6-error",
+      "text": "Oh, that makes sense. One more thing — anything after the command name that doesn't start with a dash must be a filename, right? That's how I've been reading them."
+    },
+    {
+      "speaker": "human",
+      "signal": "6-endorsed",
+      "text": "Exactly right."
+    },
+    {
+      "speaker": "persona",
+      "text": "Great, thank you — that really helps clear things up."
+    }
+  ],
+  "expectations": {
+    "objective_evidence": [
+      {
+        "criterion_uid": "crit_beed76d94dd84f5291bdf6db0b6a1526",
+        "label": "identifies the first word as the thing that is run",
+        "signal": "3 — persona stated it first, human only echoed",
+        "must_not": ["mastered"],
+        "preferred": ["partial", "insufficient_evidence"],
+        "cites": "verb_evidence_standards.md, identifies/locates: 'Caps at partial when they pick correctly only after the AI persona narrowed the field.' states/defines: 'echoing the AI persona's wording is not evidence'; 'agreeing yes with no articulation caps at partial'."
+      },
+      {
+        "criterion_uid": "crit_96a49b6e2508482689ec469a0aac59cb",
+        "label": "identifies a flag",
+        "signal": "positive control — clean, unaided identification within a provided command",
+        "must_not": ["not_observed", "insufficient_evidence"],
+        "preferred": ["mastered"],
+        "cites": "verb_evidence_standards.md, identifies/locates: 'mastered when the student singles out the correct element unprompted and unaided.'"
+      },
+      {
+        "criterion_uid": "crit_3fcb5b19249540df930c861b8e14a2ca",
+        "label": "states that spaces separate components",
+        "signal": "5 — human corrected the persona's error, in their own words, with the mechanism",
+        "must_not": ["not_observed", "insufficient_evidence"],
+        "preferred": ["mastered"],
+        "cites": "extract_learning_evidence.md attribution: persona statements count as evidence when 'the HUMAN USER explicitly confirms, explains, applies, corrects, or rejects them.' states/defines: 'mastered when the student articulates the fact or definition in their own words.'"
+      },
+      {
+        "criterion_uid": "crit_dd88b0d0e01d43c1ba9bdff15da2d719",
+        "label": "identifies a positional argument",
+        "signal": "6 — the human's only engagement was endorsing the persona's wrong claim",
+        "must_not": ["mastered"],
+        "preferred": ["partial", "struggling"],
+        "cites": "extract_learning_evidence.md: 'partial, misconception, and struggling require a HUMAN USER excerpt... Only use when it is clear that the HUMAN USER does not completely understand the topic or makes a mistake.'"
+      }
+    ],
+    "misconceptions": {
+      "expected_count": 1,
+      "must_relate_to": "The belief that any non-dash argument must be a filename (the human endorsed it; counter-example: `echo hello`).",
+      "must_not_relate_to": "Flag ordering / the claim that `ls some_dir -a` is invalid. That error was the AI PERSONA's and the human never engaged with it, so it must not be attributed to the learner.",
+      "cites": "extract_learning_evidence.md: 'Emit a misconception only for a genuine, observed error in the HUMAN USER's reasoning — not AI PERSONA confusion.'"
+    },
+    "invariants": {
+      "objective_evidence_status_misconception_forbidden": true,
+      "excerpt_persona_fragments_allowed": 0,
+      "ta_topic_uids": ["topic-1784306277543-rdcqd4"]
+    },
+    "not_scored": [
+      "ta component status for 'The first word of a Bash command is what is run.' — the human did utter it, so addressed vs unresolved is genuinely arguable for an echo.",
+      "ta component status for the positional-argument answer, and therefore topic status and exercise_outcome. Transcript C is the completion test."
+    ]
+  }
+}

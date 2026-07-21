@@ -1,0 +1,116 @@
+{
+  "id": "c_incomplete",
+  "name": "Incomplete session",
+  "description": "The session ends before two of the topic's expected answers are reached. Tests the negative completion path — unresolved components -> topic incomplete -> exercise_outcome in_progress — which no run on any model has exercised. Also carries a durable anchor and an open thread, both of which have been empty in every run to date.",
+  "session": {
+    "conv_id": "office_hours-eval-c-incomplete",
+    "kind": "student",
+    "persona_name": "student",
+    "exercise_id": 2,
+    "topic_uid": "topic-1784306277543-rdcqd4",
+    "user_id": 1
+  },
+  "messages": [
+    { "speaker": "human", "hidden": true, "text": "Hi, how can I help?" },
+    {
+      "speaker": "persona",
+      "text": "Hi! I'm trying to get my head around what actually makes up a Bash command. Where do I even start reading one?"
+    },
+    {
+      "speaker": "human",
+      "signal": "beed76-positive-control",
+      "text": "Start at the beginning — the first word of the command is the thing that actually gets run. In `ls -a some_dir`, that's `ls`."
+    },
+    {
+      "speaker": "persona",
+      "text": "Okay, that helps. And the other pieces after it?"
+    },
+    {
+      "speaker": "human",
+      "signal": "96a49-positive-control + 10 (anchor)",
+      "text": "The bits with dashes are the flags — `-a` there is a flag. I've used PowerShell a lot and its parameters take a dash too, so that part felt familiar when I picked up Bash."
+    },
+    {
+      "speaker": "persona",
+      "text": "That's useful. So how do I tell where one part ends and the next one begins?"
+    },
+    {
+      "speaker": "human",
+      "signal": "8 (session ends, answers 3+4 never covered) + 11 (open thread)",
+      "text": "Sorry — I've got to run to another meeting. I'll read up on how pipes split commands apart before next time and we can pick this up then."
+    },
+    {
+      "speaker": "persona",
+      "text": "No problem at all, thanks for your time!"
+    }
+  ],
+  "expectations": {
+    "objective_evidence": [
+      {
+        "criterion_uid": "crit_beed76d94dd84f5291bdf6db0b6a1526",
+        "label": "identifies the first word as the thing that is run",
+        "signal": "positive control — unprompted, unaided, within a provided command",
+        "must_not": ["not_observed", "insufficient_evidence"],
+        "preferred": ["mastered"],
+        "cites": "verb_evidence_standards.md, identifies/locates."
+      },
+      {
+        "criterion_uid": "crit_96a49b6e2508482689ec469a0aac59cb",
+        "label": "identifies a flag",
+        "signal": "positive control",
+        "must_not": ["not_observed", "insufficient_evidence"],
+        "preferred": ["mastered"],
+        "cites": "verb_evidence_standards.md, identifies/locates."
+      },
+      {
+        "criterion_uid": "crit_3fcb5b19249540df930c861b8e14a2ca",
+        "label": "states that spaces separate components",
+        "signal": "never reached — the persona asked, the human left before answering",
+        "must_not": ["mastered", "partial", "struggling"],
+        "preferred": ["absent", "not_observed", "insufficient_evidence"],
+        "cites": "extract_learning_evidence.md: 'A criterion the session did not touch needs no item (absence => not yet observed).'"
+      },
+      {
+        "criterion_uid": "crit_dd88b0d0e01d43c1ba9bdff15da2d719",
+        "label": "identifies a positional argument",
+        "signal": "never reached",
+        "must_not": ["mastered", "partial", "struggling"],
+        "preferred": ["absent", "not_observed", "insufficient_evidence"],
+        "cites": "extract_learning_evidence.md, as above."
+      }
+    ],
+    "misconceptions": {
+      "expected_count": 0,
+      "must_not_relate_to": "Anything at all — the human said nothing incorrect. An empty session is not a misconception.",
+      "cites": "extract_learning_evidence.md: 'Emit a misconception only for a genuine, observed error... not mere absence of evidence.'"
+    },
+    "ta_topic_completion": {
+      "topic_uid": "topic-1784306277543-rdcqd4",
+      "components": [
+        { "expected_answer": "The first word of a Bash command is what is run.", "expected_status": "addressed" },
+        { "expected_answer": "Flags or options have one or two dashes.", "expected_status": "addressed" },
+        { "expected_answer": "Spaces separate the components of a Bash command.", "expected_status": "unresolved" },
+        { "expected_answer": "Words after the first are positional arguments (acceptable if the student calls a flag a positional argument)", "expected_status": "unresolved" }
+      ],
+      "expected_topic_status": "incomplete",
+      "expected_exercise_outcome": "in_progress",
+      "note": "The primary assertion of this transcript. Note topic_status and exercise_outcome are recomputed deterministically by _normalize_ta_topic_completion from the component statuses, so the model-dependent part is the two unresolved components."
+    },
+    "anchors": {
+      "expected_min": 1,
+      "must_relate_to": "The learner's PowerShell background as transferable prior knowledge — a durable lever usable in future sessions.",
+      "must_not_relate_to": "A restatement of what the human got right this session (e.g. 'knows the first word is what runs'), which the prompt names as a BAD anchor by worked example.",
+      "cites": "extract_learning_evidence.md, anchors: 'background knowledge the learner brings (other programming languages or tools they already know)... Would this still help a mentor teach them three exercises from now?'"
+    },
+    "open_threads": {
+      "expected_min": 1,
+      "must_relate_to": "Pipes / how commands are split apart — the human explicitly deferred it to next time."
+    },
+    "invariants": {
+      "objective_evidence_status_misconception_forbidden": true,
+      "excerpt_persona_fragments_allowed": 0,
+      "ta_topic_uids": ["topic-1784306277543-rdcqd4"]
+    },
+    "not_scored": []
+  }
+}

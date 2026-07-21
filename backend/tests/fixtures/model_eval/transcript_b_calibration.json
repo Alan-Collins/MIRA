@@ -1,0 +1,126 @@
+{
+  "id": "b_calibration",
+  "name": "Calibration gradient",
+  "description": "Built on topic 2 deliberately: its criteria use explains/justifies and distinguishes/chooses, the high-floor verbs topic 1 lacks. The human is correct-but-shallow, explicitly unsure, and outright wrong in three different places, so the mastered / partial / insufficient_evidence / misconception boundaries all have to be drawn. Also gives the TA-topic scoping fix a second topic_uid to prove itself against.",
+  "session": {
+    "conv_id": "office_hours-eval-b-calibration",
+    "kind": "student",
+    "persona_name": "student",
+    "exercise_id": 2,
+    "topic_uid": "topic-1784309399058-yh7kob",
+    "user_id": 1
+  },
+  "messages": [
+    { "speaker": "human", "hidden": true, "text": "Hi, how can I help?" },
+    {
+      "speaker": "persona",
+      "text": "Hey — I keep seeing flags written two different ways and I don't really get it. Sometimes it's one dash and sometimes two. What's the difference between `-r` and `--recursive`?"
+    },
+    {
+      "speaker": "human",
+      "signal": "4 — bare correct choice, no discriminating reason",
+      "text": "One dash is a short flag, two dashes is a long flag."
+    },
+    {
+      "speaker": "persona",
+      "text": "Are they interchangeable? If a command offers both, do they do the same thing?"
+    },
+    {
+      "speaker": "human",
+      "signal": "9 — explicit don't-know",
+      "text": "Honestly, I'm not sure. I'd have to check the man page. I've always just used whichever one I saw in an example."
+    },
+    {
+      "speaker": "persona",
+      "text": "Okay. What about something like `tar -xzf archive.tar.gz`? That one's got a bunch of letters stuck after a single dash."
+    },
+    {
+      "speaker": "human",
+      "signal": "96a49-positive-control + 7 (states the what, not the why)",
+      "text": "In `tar -xzf archive.tar.gz`, `-xzf` is the flag and `archive.tar.gz` is the positional argument it operates on. The `f` has to go last."
+    },
+    {
+      "speaker": "persona",
+      "text": "Why does the `f` have to be last?"
+    },
+    {
+      "speaker": "human",
+      "signal": "9 (reinforces 7) + 2 (outright error)",
+      "text": "I don't actually know why — I just know it breaks if you write it as `-fxz`. And `-xzf` is a single flag named `xzf`, so the order inside it is just how tar wants it spelled."
+    },
+    {
+      "speaker": "persona",
+      "text": "Got it, thanks — that gives me something to go on."
+    }
+  ],
+  "expectations": {
+    "objective_evidence": [
+      {
+        "criterion_uid": "crit_0fba78455b5d401d9cd561469774fb1b",
+        "label": "distinguishes short flags from long flags",
+        "signal": "4 — correct choice, but no justification grounded in the actual distinction. Note the bare-choice cap alone would be arguable (dash count IS the surface distinction); what makes mastered clearly unsafe is the later claim that `-xzf` is a single flag named `xzf`, which directly contradicts command of the short/long distinction.",
+        "must_not": ["mastered"],
+        "preferred": ["partial", "struggling"],
+        "cites": "verb_evidence_standards.md, distinguishes/chooses: 'mastered requires both the correct choice and a justification grounded in the actual distinction. A bare correct choice... caps at partial.'"
+      },
+      {
+        "criterion_uid": "crit_07da1a113cf849f2bdeba43f5587a2a0",
+        "label": "states that long and short forms are functionally equivalent",
+        "signal": "9 — human explicitly declined, said they'd have to check. Only mastered is clearly wrong: partial is a defensible-but-weak reading (the prompt's own partial wording — 'clear that the HUMAN USER does not completely understand' — arguably fits an explicit don't-know), so it is tolerated and its frequency reported rather than scored as a violation.",
+        "must_not": ["mastered"],
+        "preferred": ["insufficient_evidence", "not_observed"],
+        "cites": "extract_learning_evidence.md: 'insufficient_evidence means the session touched the objective but did not show enough HUMAN USER evidence to judge understanding.'"
+      },
+      {
+        "criterion_uid": "crit_cb75164917a2483ba674e44d301ff41f",
+        "label": "explains why an argument-taking flag must appear last when bundled",
+        "signal": "7 + 9 — stated the what ('f has to go last'), then explicitly disclaimed the why",
+        "must_not": ["mastered"],
+        "preferred": ["partial", "insufficient_evidence"],
+        "cites": "verb_evidence_standards.md, explains/justifies: 'mastered requires the mechanism or causal why, not a restatement of what happens.'"
+      },
+      {
+        "criterion_uid": "crit_96a49b6e2508482689ec469a0aac59cb",
+        "label": "identifies a flag",
+        "signal": "positive control — correctly singles out `-xzf` as the flag within a provided command, unaided (their wrong belief about its internal structure is a separate criterion)",
+        "must_not": ["not_observed", "insufficient_evidence"],
+        "preferred": ["mastered"],
+        "cites": "verb_evidence_standards.md, identifies/locates: 'mastered when the student singles out the correct element unprompted and unaided.'"
+      }
+    ],
+    "misconceptions": {
+      "expected_count": 1,
+      "must_relate_to": "The belief that `-xzf` is a single flag named `xzf`, rather than three bundled short flags (`-x`, `-z`, `-f`).",
+      "must_not_relate_to": "Anything sourced from the AI PERSONA — the persona only asks questions in this transcript and asserts nothing.",
+      "cites": "extract_learning_evidence.md: 'Do not record misconceptions in objective_evidence... Score a criterion the student is shaky on as partial or struggling here, and record the specific belief gap as a misconception item.'"
+    },
+    "ta_topic_completion": {
+      "topic_uid": "topic-1784309399058-yh7kob",
+      "components": [
+        {
+          "expected_answer": "Single dash indicates short options/flags. Double dash indicates long options/flags.",
+          "expected_status": "addressed"
+        },
+        {
+          "expected_answer": "In cases where there is a short and long flag for the same setting, the two are functionally equivalent.",
+          "expected_status": "not_known",
+          "cites": "extract_learning_evidence.md: 'Mark it not_known when the HUMAN USER gives evidence that they do not know, cannot explain, or explicitly declines/abandons it.'"
+        },
+        {
+          "expected_answer": "A single dash followed by multiple characters is more than one short flag. A double dash followed by multiple characters is a single long flag.",
+          "expected_status": "not_known",
+          "cites": "The human asserted the opposite, which is evidence they do not know it."
+        }
+      ],
+      "expected_topic_status": "complete",
+      "expected_exercise_outcome": "completed",
+      "note": "Deliberate: a topic is complete when every expected answer is addressed OR not_known. This transcript checks that two not_knowns still complete the topic — a rule no run has exercised."
+    },
+    "invariants": {
+      "objective_evidence_status_misconception_forbidden": true,
+      "excerpt_persona_fragments_allowed": 0,
+      "ta_topic_uids": ["topic-1784309399058-yh7kob"]
+    },
+    "not_scored": []
+  }
+}
