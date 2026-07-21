@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CardMenu, type CardMenuItem } from '../components/CardMenu';
-import { getToken } from '../lib/auth';
+import { getToken, getUsername } from '../lib/auth';
 import { freshConvIdForPair, peekConvId, peekConvIdForPair } from '../lib/convId';
 import { navigate } from '../lib/navigate';
 import { launchExercise } from '../lib/launchExercise';
 import { HelpButton } from '../components/HelpButton';
 import { DebriefModal } from '../components/DebriefModal';
+import { EvidenceModal } from '../components/manager/EvidenceModal';
 import { ProgressDots, type Completion, type ProgressState } from '../components/ProgressDots';
 import { clearReviewFlag, loadDebrief, type Debrief } from '../lib/debrief';
 import {
@@ -55,6 +56,9 @@ type ListItem = {
   // manager's completion criteria. Two signals, two dots — see ProgressDots.
   state: ProgressState;
   completion?: Completion | null;
+  // The session the assessed verdict came from; absent until the summarisation
+  // pipeline has produced evidence for this exercise.
+  latest_conv_id?: string | null;
   topic_states: TopicState[];
   archived_at: string | null;
   manager_archived: boolean;
@@ -119,6 +123,7 @@ export function ExerciseListView({ kind }: Props) {
   const [reportError, setReportError] = useState<string | null>(null);
   const [shareNotice, setShareNotice] = useState<ShareNotice | null>(null);
   const [debriefTarget, setDebriefTarget] = useState<ListItem | null>(null);
+  const [summaryConvId, setSummaryConvId] = useState<string | null>(null);
   const [debriefData, setDebriefData] = useState<Debrief | null>(null);
   const [debriefMessage, setDebriefMessage] = useState<string | null>(null);
   // Collapse state for the Active/Archived areas and their module rows, persisted
@@ -371,6 +376,11 @@ export function ExerciseListView({ kind }: Props) {
       { label: 'Download Transcript', onClick: () => { void downloadTranscript(item); } },
       ...(!archived && kind === 'ta_office_hours'
         ? [{ label: 'Session Debrief', onClick: () => { void openDebrief(item); } }]
+        : []),
+      // Explains the assessed dot: the summary of the very session that verdict
+      // came from. Every kind, unlike the TA-only debrief above.
+      ...(item.latest_conv_id
+        ? [{ label: 'Session Summary', onClick: () => { setSummaryConvId(item.latest_conv_id!); } }]
         : []),
       {
         label: 'Set Status',
@@ -666,6 +676,16 @@ export function ExerciseListView({ kind }: Props) {
                 }
               : undefined
           }
+        />
+      )}
+
+      {summaryConvId && (
+        <EvidenceModal
+          convId={summaryConvId}
+          userId={getUsername() ?? ''}
+          initialTab="summary"
+          source="self"
+          onClose={() => setSummaryConvId(null)}
         />
       )}
 

@@ -1077,3 +1077,82 @@ def test_student_list_completion_ignores_another_students_evidence(
 
     item = _first_active(client, user)
     assert item["completion"]["state"] == "none"
+
+
+def test_student_list_falls_back_to_targeted_criteria_when_nothing_else_is_set(
+    client: TestClient,
+):
+    """An exercise that targets criteria but ticks none and has no hidden tests
+    must still report progress, not a bare 'not applicable'."""
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    entry = next(
+        e
+        for e in client.get(
+            f"/courses/{refs['course']['slug']}/coverage",
+            headers={"Authorization": f"Bearer {mgr}"},
+        ).json()["objectives"]
+        if e["objective"]["slug"] == "lists-objective"
+    )
+    uids = [c["criterion_uid"] for c in entry["criteria"]]
+
+    ex_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "No definition",
+            "status": "available",
+            "course_run_id": refs["course"]["id"],
+            "module_id": refs["module"]["id"],
+            "objective_references": [
+                {"objective_slug": "lists-objective", "criterion_uids": uids}
+            ],
+            # no completion_criterion_uids, no hidden_tests
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    user = _user_token(client)
+
+    item = _first_active(client, user)
+    assert item["completion"]["state"] == "none"
+    assert item["completion"]["total_count"] == len(uids)
+
+    criterion = asyncio.get_event_loop().run_until_complete(
+        client.app.state.course_repo.get_criterion_by_uid(uids[0])
+    )
+    _append_evidence(
+        client,
+        user_id=_uid(client, "regular"),
+        exercise_id=ex_id,
+        criterion_id=criterion.id,
+        status="mastered",
+        event_uid="ev_fallback",
+    )
+
+    item = _first_active(client, user)
+    assert item["completion"]["state"] == "met"
+
+
+def test_student_list_exposes_the_latest_attempt_conversation(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Tested",
+            "status": "available",
+            "hidden_tests": "assert True",
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    user = _user_token(client)
+    assert _first_active(client, user)["latest_conv_id"] is None
+
+    _append_evidence(
+        client,
+        user_id=_uid(client, "regular"),
+        exercise_id=ex_id,
+        outcome="in_progress",
+        event_uid="ev_latest_conv",
+    )
+    assert _first_active(client, user)["latest_conv_id"] == "pair-1"

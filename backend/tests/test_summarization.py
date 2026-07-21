@@ -463,6 +463,87 @@ async def test_criterion_linked_completion_one_below_partial_incomplete(
     assert await _stored_outcome(conn) == "in_progress"
 
 
+async def test_criterion_linked_completion_ignores_an_earlier_session(
+    make_summarizer, conn
+) -> None:
+    """Completion is judged per attempt, not ratcheted across sessions.
+
+    A student who demonstrated crit_a in an earlier session and only crit_b in
+    this one has never shown both in a single attempt, so the exercise is not
+    complete. Matches the hidden-test / predict-run / TA paths, which have
+    always been scoped to the session being summarised.
+    """
+    _, crit_a, crit_b = await _seed_exercise_with_criteria(conn)
+    await _link_completion_criteria(conn, [crit_a.criterion_uid, crit_b.criterion_uid])
+    exercise_id = (
+        await conn.execute_fetchall(
+            "SELECT exercise_id FROM sessions WHERE conv_id = 'conv-1'"
+        )
+    )[0][0]
+    # An earlier, separate attempt at the same exercise that met crit_a.
+    await EvidenceRepository(conn).append_event(
+        event_uid="ev_prior_attempt",
+        user_id="alice",
+        course_run_id=None,
+        objective_id=None,
+        criterion_id=crit_a.id,
+        exercise_id=exercise_id,
+        conv_id="conv-earlier",
+        session_id="s-earlier",
+        status="mastered",
+        evidence_kind="objective_evidence",
+        evidence_excerpt="earlier",
+        interpretation="earlier",
+        confidence="high",
+        source_json={"pipeline": "learning_evidence"},
+    )
+    response = _evidence_response(
+        "completed", [{"uid": crit_b.criterion_uid, "status": "mastered"}]
+    )
+    summarizer, _ = make_summarizer([response], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    assert await _stored_outcome(conn) == "in_progress"
+
+
+async def test_criterion_linked_completion_counts_earlier_passes_of_the_same_session(
+    make_summarizer, conn
+) -> None:
+    """Incremental re-summarisation of one session still accumulates within it."""
+    _, crit_a, crit_b = await _seed_exercise_with_criteria(conn)
+    await _link_completion_criteria(conn, [crit_a.criterion_uid, crit_b.criterion_uid])
+    exercise_id = (
+        await conn.execute_fetchall(
+            "SELECT exercise_id FROM sessions WHERE conv_id = 'conv-1'"
+        )
+    )[0][0]
+    await EvidenceRepository(conn).append_event(
+        event_uid="ev_same_session",
+        user_id="alice",
+        course_run_id=None,
+        objective_id=None,
+        criterion_id=crit_a.id,
+        exercise_id=exercise_id,
+        conv_id="conv-1",
+        session_id="s1",
+        status="partial",
+        evidence_kind="objective_evidence",
+        evidence_excerpt="earlier pass",
+        interpretation="earlier pass",
+        confidence="high",
+        source_json={"pipeline": "learning_evidence"},
+    )
+    response = _evidence_response(
+        "in_progress", [{"uid": crit_b.criterion_uid, "status": "mastered"}]
+    )
+    summarizer, _ = make_summarizer([response], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    assert await _stored_outcome(conn) == "completed"
+
+
 async def test_criterion_linked_completion_misconception_does_not_count(
     make_summarizer, conn
 ) -> None:

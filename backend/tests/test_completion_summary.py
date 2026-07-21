@@ -1,8 +1,7 @@
-"""Pure roll-up of the manager-side completion signal for an exercise card.
+"""Pure roll-up of the assessed completion signal for an exercise card.
 
-Mirrors the summarizer's completion precedence (criterion-linked wins, then the
-per-kind deterministic signal) so the card's second indicator never disagrees
-with the verdict the pipeline persisted.
+Mirrors the summarizer's completion precedence and its session scoping, so the
+card's second indicator never disagrees with the verdict the pipeline persisted.
 """
 
 from __future__ import annotations
@@ -34,12 +33,21 @@ def _event(
     criterion_id: int | None = None,
     status: str = "partial",
     outcome: str | None = None,
+    conv_id: str = "conv-1",
     created_at: str = "2026-01-01T00:00:00+00:00",
     event_id: int = 1,
+    topic_uid: str | None = None,
+    topic_status: str | None = None,
+    popup: bool = False,
 ) -> LearningEvidenceEvent:
     source: dict = {"pipeline": "learning_evidence"}
     if outcome is not None:
         source["exercise_outcome"] = {"status": outcome, "rationale": "r"}
+    if topic_uid is not None:
+        source["ta_topic_uid"] = topic_uid
+        source["ta_topic_status"] = topic_status
+    if popup:
+        source["assistance_context"] = "mentor_popup"
     return LearningEvidenceEvent(
         id=event_id,
         event_uid=f"ev_{event_id}",
@@ -48,7 +56,7 @@ def _event(
         objective_id=None,
         criterion_id=criterion_id,
         exercise_id=1,
-        conv_id="c1",
+        conv_id=conv_id,
         session_id="s1",
         status=status,
         evidence_kind="objective_evidence",
@@ -60,54 +68,58 @@ def _event(
     )
 
 
+def _summary(exercise, events, selected=frozenset(), targeted=frozenset()):
+    return completion_summary(
+        exercise,
+        events,
+        selected_criterion_ids=set(selected),
+        targeted_criterion_ids=set(targeted),
+    )
+
+
 # ---------------------------------------------------------------------------
-# no completion definition at all
+# nothing to assess
 # ---------------------------------------------------------------------------
 
 
-def test_exercise_without_any_completion_definition_is_not_applicable():
-    summary = completion_summary(_exercise(), [], selected_criterion_ids=set())
+def test_exercise_with_no_criteria_and_no_hidden_tests_is_not_applicable():
+    summary = _summary(_exercise(), [])
     assert summary.state == "not_applicable"
     assert (summary.met_count, summary.total_count) == (0, 0)
 
 
 def test_not_applicable_even_when_the_llm_recorded_an_outcome():
-    # A pair_coding exercise with no hidden tests and no ticked criteria has only
-    # the extractor's unanchored narrative verdict; the card must not present
-    # that as an assessed result.
-    summary = completion_summary(
-        _exercise(), [_event(outcome="completed")], selected_criterion_ids=set()
-    )
-    assert summary.state == "not_applicable"
+    # No completion definition means only the extractor's unanchored narrative
+    # verdict exists; the card must not present that as an assessed result.
+    assert _summary(_exercise(), [_event(outcome="completed")]).state == "not_applicable"
 
 
 # ---------------------------------------------------------------------------
-# criterion-linked completion (the only path that yields 'partial')
+# ticked completion criteria — highest precedence, session-scoped
 # ---------------------------------------------------------------------------
 
 
-def test_criterion_linked_all_met_is_met():
+def test_ticked_criteria_all_met_in_one_session():
     ex = _exercise(completion_criterion_uids_json=json.dumps(["a", "b"]))
     events = [
         _event(criterion_id=10, status="partial", event_id=1),
         _event(criterion_id=11, status="mastered", event_id=2),
     ]
-    summary = completion_summary(ex, events, selected_criterion_ids={10, 11})
+    summary = _summary(ex, events, selected={10, 11})
     assert summary.state == "met"
     assert (summary.met_count, summary.total_count) == (2, 2)
 
 
-def test_criterion_linked_some_met_is_partial():
+def test_ticked_criteria_partly_met():
     ex = _exercise(completion_criterion_uids_json=json.dumps(["a", "b", "c"]))
-    events = [_event(criterion_id=10, status="partial")]
-    summary = completion_summary(ex, events, selected_criterion_ids={10, 11, 12})
+    summary = _summary(ex, [_event(criterion_id=10)], selected={10, 11, 12})
     assert summary.state == "partial"
     assert (summary.met_count, summary.total_count) == (1, 3)
 
 
-def test_criterion_linked_none_met_is_none():
+def test_ticked_criteria_none_met():
     ex = _exercise(completion_criterion_uids_json=json.dumps(["a"]))
-    summary = completion_summary(ex, [], selected_criterion_ids={10})
+    summary = _summary(ex, [], selected={10})
     assert summary.state == "none"
     assert (summary.met_count, summary.total_count) == (0, 1)
 
@@ -115,62 +127,93 @@ def test_criterion_linked_none_met_is_none():
 def test_misconception_does_not_count_as_met():
     ex = _exercise(completion_criterion_uids_json=json.dumps(["a"]))
     events = [_event(criterion_id=10, status="misconception")]
-    summary = completion_summary(ex, events, selected_criterion_ids={10})
-    assert summary.state == "none"
-    assert summary.met_count == 0
+    assert _summary(ex, events, selected={10}).state == "none"
 
 
-def test_criterion_linked_ignores_events_for_other_criteria():
-    ex = _exercise(completion_criterion_uids_json=json.dumps(["a"]))
-    events = [_event(criterion_id=99, status="mastered")]
-    summary = completion_summary(ex, events, selected_criterion_ids={10})
-    assert summary.state == "none"
-
-
-def test_criterion_linked_beats_the_recorded_outcome():
-    # _apply_criterion_linked_completion runs last in the summarizer and wins;
-    # the card must follow the same precedence.
+def test_ticked_criteria_beat_hidden_tests():
+    # _apply_criterion_linked_completion runs last in the summarizer and wins.
     ex = _exercise(
         hidden_tests="assert True",
         completion_criterion_uids_json=json.dumps(["a", "b"]),
     )
-    events = [_event(criterion_id=10, status="partial", outcome="completed")]
-    summary = completion_summary(ex, events, selected_criterion_ids={10, 11})
-    assert summary.state == "partial"
-
-
-def test_unresolvable_criterion_uids_fall_back_to_the_kind_signal():
-    # Ticked uids that no longer resolve to criteria mean the summarizer's
-    # criterion path no-ops too, so the kind-based verdict is what was persisted.
-    ex = _exercise(
-        hidden_tests="assert True",
-        completion_criterion_uids_json=json.dumps(["gone"]),
-    )
-    summary = completion_summary(
-        ex, [_event(outcome="completed")], selected_criterion_ids=set()
-    )
-    assert summary.state == "met"
+    events = [_event(criterion_id=10, outcome="completed")]
+    assert _summary(ex, events, selected={10, 11}).state == "partial"
 
 
 # ---------------------------------------------------------------------------
-# per-kind deterministic signals (binary: none / met)
+# session scoping — completion means "in one attempt"
+# ---------------------------------------------------------------------------
+
+
+def test_criteria_met_across_separate_attempts_do_not_add_up():
+    """Hit A in one attempt and B in another and the exercise is not complete —
+    the student never demonstrated both in a single sitting."""
+    ex = _exercise(completion_criterion_uids_json=json.dumps(["a", "b"]))
+    events = [
+        _event(criterion_id=10, conv_id="conv-old", event_id=1,
+               created_at="2026-01-01T00:00:00+00:00"),
+        _event(criterion_id=11, conv_id="conv-new", event_id=2,
+               created_at="2026-01-02T00:00:00+00:00"),
+    ]
+    summary = _summary(ex, events, selected={10, 11})
+    assert summary.state == "partial"
+    assert summary.met_count == 1
+
+
+def test_the_latest_attempt_is_the_one_reported():
+    ex = _exercise(completion_criterion_uids_json=json.dumps(["a", "b"]))
+    events = [
+        # An earlier complete attempt, then a fresh restart that has only just begun.
+        _event(criterion_id=10, conv_id="old", event_id=1, created_at="2026-01-01T00:00:00+00:00"),
+        _event(criterion_id=11, conv_id="old", event_id=2, created_at="2026-01-01T00:01:00+00:00"),
+        _event(criterion_id=10, conv_id="new", event_id=3, created_at="2026-01-02T00:00:00+00:00"),
+    ]
+    summary = _summary(ex, events, selected={10, 11})
+    assert summary.state == "partial"
+    assert summary.met_count == 1
+
+
+def test_multiple_passes_over_one_session_accumulate():
+    # Incremental re-summarisation of a growing conversation is one attempt.
+    ex = _exercise(completion_criterion_uids_json=json.dumps(["a", "b"]))
+    events = [
+        _event(criterion_id=10, conv_id="conv-1", event_id=1, created_at="2026-01-01T00:00:00+00:00"),
+        _event(criterion_id=11, conv_id="conv-1", event_id=2, created_at="2026-01-01T00:30:00+00:00"),
+    ]
+    assert _summary(ex, events, selected={10, 11}).state == "met"
+
+
+def test_popup_mentor_evidence_does_not_become_the_latest_attempt():
+    ex = _exercise(completion_criterion_uids_json=json.dumps(["a", "b"]))
+    events = [
+        _event(criterion_id=10, conv_id="conv-1", event_id=1, created_at="2026-01-01T00:00:00+00:00"),
+        _event(criterion_id=11, conv_id="conv-1", event_id=2, created_at="2026-01-01T00:01:00+00:00"),
+        _event(criterion_id=10, conv_id="mentor-popup-1", event_id=3,
+               created_at="2026-01-01T00:02:00+00:00", popup=True),
+    ]
+    assert _summary(ex, events, selected={10, 11}).state == "met"
+
+
+# ---------------------------------------------------------------------------
+# hidden tests / predict-run — binary, read back from the persisted outcome
 # ---------------------------------------------------------------------------
 
 
 def test_hidden_tests_exercise_uses_the_recorded_outcome():
     ex = _exercise(hidden_tests="assert True")
-    assert completion_summary(
-        ex, [_event(outcome="completed")], selected_criterion_ids=set()
-    ).state == "met"
-    assert completion_summary(
-        ex, [_event(outcome="in_progress")], selected_criterion_ids=set()
-    ).state == "none"
+    assert _summary(ex, [_event(outcome="completed")]).state == "met"
+    assert _summary(ex, [_event(outcome="in_progress")]).state == "none"
+
+
+def test_hidden_tests_beat_the_targeted_criteria_fallback():
+    ex = _exercise(hidden_tests="assert True")
+    events = [_event(criterion_id=10, outcome="in_progress")]
+    # Criteria were met, but the tests did not pass: the task is not done.
+    assert _summary(ex, events, targeted={10}).state == "none"
 
 
 def test_assessed_exercise_with_no_evidence_yet_is_none():
-    ex = _exercise(hidden_tests="assert True")
-    summary = completion_summary(ex, [], selected_criterion_ids=set())
-    assert summary.state == "none"
+    assert _summary(_exercise(hidden_tests="assert True"), []).state == "none"
 
 
 def test_latest_outcome_wins_over_an_earlier_one():
@@ -179,46 +222,123 @@ def test_latest_outcome_wins_over_an_earlier_one():
         _event(outcome="completed", event_id=1, created_at="2026-01-01T00:00:00+00:00"),
         _event(outcome="in_progress", event_id=2, created_at="2026-01-02T00:00:00+00:00"),
     ]
-    assert completion_summary(ex, events, selected_criterion_ids=set()).state == "none"
-
-
-def test_ta_office_hours_with_topics_is_assessed():
-    ex = _exercise(kind="ta_office_hours", ta_topics_json=json.dumps([{"uid": "t1"}]))
-    summary = completion_summary(
-        ex, [_event(outcome="completed")], selected_criterion_ids=set()
-    )
-    assert summary.state == "met"
-
-
-def test_ta_office_hours_without_topics_is_not_applicable():
-    ex = _exercise(kind="ta_office_hours", ta_topics_json="[]")
-    summary = completion_summary(
-        ex, [_event(outcome="completed")], selected_criterion_ids=set()
-    )
-    assert summary.state == "not_applicable"
+    assert _summary(ex, events).state == "none"
 
 
 def test_predict_run_with_items_is_assessed():
-    ex = _exercise(
-        kind="predict_run",
-        prediction_items_json=json.dumps([{"item_uid": "i1"}]),
+    ex = _exercise(kind="predict_run", prediction_items_json=json.dumps([{"item_uid": "i1"}]))
+    assert _summary(ex, [_event(outcome="completed")]).state == "met"
+
+
+# ---------------------------------------------------------------------------
+# targeted-criteria fallback — used only where nothing else applies
+# ---------------------------------------------------------------------------
+
+
+def test_targeted_criteria_fill_in_when_there_is_no_other_definition():
+    ex = _exercise()  # no ticks, no hidden tests
+    events = [_event(criterion_id=10, status="partial")]
+    summary = _summary(ex, events, targeted={10, 11})
+    assert summary.state == "partial"
+    assert (summary.met_count, summary.total_count) == (1, 2)
+
+
+def test_targeted_criteria_fallback_all_met():
+    ex = _exercise()
+    events = [
+        _event(criterion_id=10, status="mastered", event_id=1),
+        _event(criterion_id=11, status="partial", event_id=2),
+    ]
+    assert _summary(ex, events, targeted={10, 11}).state == "met"
+
+
+def test_targeted_criteria_fallback_is_session_scoped_too():
+    ex = _exercise()
+    events = [
+        _event(criterion_id=10, conv_id="old", event_id=1, created_at="2026-01-01T00:00:00+00:00"),
+        _event(criterion_id=11, conv_id="new", event_id=2, created_at="2026-01-02T00:00:00+00:00"),
+    ]
+    assert _summary(ex, events, targeted={10, 11}).state == "partial"
+
+
+def test_pair_coding_without_hidden_tests_falls_back_to_targeted_criteria():
+    # Hidden tests are optional for pair coding (unlike broken_code, where the
+    # create route requires them), so this is the gap the fallback exists to fill.
+    ex = _exercise(kind="pair_coding")
+    assert _summary(ex, [_event(criterion_id=10)], targeted={10}).state == "met"
+
+
+def test_exercise_targeting_no_criteria_stays_not_applicable():
+    # Custom / mentor-created exercises carry no objectives at all.
+    assert _summary(_exercise(), [_event(outcome="completed")]).state == "not_applicable"
+
+
+# ---------------------------------------------------------------------------
+# TA office hours — rolled up across topic sessions, not across attempts
+# ---------------------------------------------------------------------------
+
+
+def _ta_exercise(*uids: str) -> Exercise:
+    return _exercise(
+        kind="ta_office_hours",
+        ta_topics_json=json.dumps([{"uid": uid} for uid in uids]),
     )
-    summary = completion_summary(
-        ex, [_event(outcome="completed")], selected_criterion_ids=set()
-    )
+
+
+def test_ta_office_hours_rolls_up_every_configured_topic():
+    ex = _ta_exercise("t1", "t2")
+    events = [
+        _event(topic_uid="t1", topic_status="complete", conv_id="c1", event_id=1),
+        _event(topic_uid="t2", topic_status="complete", conv_id="c2", event_id=2),
+    ]
+    summary = _summary(ex, events)
     assert summary.state == "met"
+    assert (summary.met_count, summary.total_count) == (2, 2)
 
 
-def test_broken_code_without_hidden_tests_is_not_applicable():
-    ex = _exercise(kind="broken_code")
-    summary = completion_summary(
-        ex, [_event(outcome="completed")], selected_criterion_ids=set()
-    )
-    assert summary.state == "not_applicable"
+def test_ta_office_hours_partial_when_one_topic_is_outstanding():
+    # A single topic session can never complete a multi-topic exercise, which is
+    # why this axis rolls up across topics rather than reporting one session.
+    ex = _ta_exercise("t1", "t2")
+    events = [_event(topic_uid="t1", topic_status="complete", conv_id="c1")]
+    summary = _summary(ex, events)
+    assert summary.state == "partial"
+    assert (summary.met_count, summary.total_count) == (1, 2)
+
+
+def test_ta_office_hours_untouched_is_none():
+    summary = _summary(_ta_exercise("t1", "t2"), [])
+    assert summary.state == "none"
+    assert (summary.met_count, summary.total_count) == (0, 2)
+
+
+def test_ta_topic_uses_its_latest_session():
+    ex = _ta_exercise("t1")
+    events = [
+        _event(topic_uid="t1", topic_status="complete", conv_id="c1", event_id=1,
+               created_at="2026-01-01T00:00:00+00:00"),
+        _event(topic_uid="t1", topic_status="incomplete", conv_id="c2", event_id=2,
+               created_at="2026-01-02T00:00:00+00:00"),
+    ]
+    assert _summary(ex, events).state == "none"
+
+
+def test_ta_ignores_topics_that_are_no_longer_configured():
+    ex = _ta_exercise("t1")
+    events = [
+        _event(topic_uid="t1", topic_status="complete", conv_id="c1", event_id=1),
+        _event(topic_uid="removed", topic_status="incomplete", conv_id="c2", event_id=2),
+    ]
+    assert _summary(ex, events).state == "met"
+
+
+# ---------------------------------------------------------------------------
+# robustness
+# ---------------------------------------------------------------------------
 
 
 def test_malformed_source_json_is_tolerated():
     ex = _exercise(hidden_tests="assert True")
     event = _event()
     object.__setattr__(event, "source_json", "not-a-dict")
-    assert completion_summary(ex, [event], selected_criterion_ids=set()).state == "none"
+    assert _summary(ex, [event]).state == "none"

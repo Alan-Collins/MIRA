@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 
 const mockNavigate = vi.fn();
 vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
-vi.mock('../lib/auth', () => ({ getToken: () => 'test-token' }));
+vi.mock('../lib/auth', () => ({ getToken: () => 'test-token', getUsername: () => 'alice' }));
 
 const mockGetOrCreateForPair = vi.fn(() => 'pair_1_driver-testid');
 const mockFreshForPair = vi.fn(() => Promise.resolve('pair_1_driver-fresh'));
@@ -186,6 +186,50 @@ describe('ExerciseListView — progress labels', () => {
     expect(container.querySelector('.progress-dot--self')).toHaveAttribute('data-fill', 'full');
     expect(container.querySelector('.progress-dot--criteria')).toHaveAttribute('data-fill', 'half');
     expect(screen.getByRole('img', { name: /1 of 2 met/i })).toBeInTheDocument();
+  });
+
+  it('offers Session Summary once a session has been assessed', async () => {
+    const user = userEvent.setup();
+    const assessed = { ...item(EX_1, 'in_progress'), latest_conv_id: 'office_hours-1' };
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [assessed], archived: [] }));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    expect(screen.getByRole('menuitem', { name: /session summary/i })).toBeInTheDocument();
+  });
+
+  it('hides Session Summary until the pipeline has produced evidence', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [item(EX_1)], archived: [] }));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    expect(screen.queryByRole('menuitem', { name: /session summary/i })).not.toBeInTheDocument();
+  });
+
+  it('opens the latest assessed session summary from the menu', async () => {
+    const user = userEvent.setup();
+    const assessed = { ...item(EX_1, 'in_progress'), latest_conv_id: 'office_hours-1' };
+    mockFetch.mockReturnValueOnce(makeResponse({ active: [assessed], archived: [] }));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    mockFetch.mockClear();
+    mockFetch.mockReturnValue(makeResponse({
+      conv_id: 'office_hours-1',
+      user_id: 'alice',
+      exercise_id: 1,
+      session_kind: 'student',
+      transcript_messages: [],
+      summary_text: '## Exercise Outcome\n- Status: in_progress',
+    }));
+    await user.click(screen.getByRole('menuitem', { name: /session summary/i }));
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find(
+        (args) => (args[0] as string).includes('/me/conversations/office_hours-1/evidence'),
+      );
+      expect(call).toBeDefined();
+    });
   });
 
   it('shows the criteria dot as not applicable when the exercise sets none', async () => {

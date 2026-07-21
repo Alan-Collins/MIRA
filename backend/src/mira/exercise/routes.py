@@ -21,6 +21,7 @@ from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise
 from .state_aggregation import aggregate_state as _aggregate_state
 from .state_aggregation import completion_summary as _completion_summary
+from .state_aggregation import latest_attempt_conv_id as _latest_attempt_conv_id
 from .state_aggregation import topic_uids_from_exercise as _topic_uids_from_exercise
 from ..storage.user_exercise_state_repository import (
     UserExerciseState,
@@ -761,6 +762,9 @@ class StudentExerciseListItem(BaseModel):
     original_title: str
     state: str
     completion: CompletionSummaryResponse
+    # The session the assessed verdict came from, so the card can open its
+    # summary. None until the pipeline has produced evidence.
+    latest_conv_id: str | None = None
     manual_status: str | None = None
     pinned: bool = False
     topic_states: list[TopicStateResponse] = Field(default_factory=list)
@@ -852,9 +856,9 @@ async def get_student_list(
         # 'not_applicable', which renders as an absent signal rather than a lie.
         events_by_exercise = {}
     criterion_id_by_uid: dict[str, int | None] = {}
+    targeted_uids_by_exercise: dict[int, set[str]] = {}
 
-    async def _selected_criterion_ids(ex: Exercise) -> set[int]:
-        uids = _decode_json_list(ex.completion_criterion_uids_json)
+    async def _ids_for_uids(uids) -> set[int]:
         ids: set[int] = set()
         for uid in uids:
             if not isinstance(uid, str) or not uid:
@@ -866,6 +870,21 @@ async def get_student_list(
             if resolved is not None:
                 ids.add(resolved)
         return ids
+
+    async def _targeted_ids(ex: Exercise) -> set[int]:
+        """Every criterion the exercise's primary objectives target.
+
+        The fallback completion definition for exercises that configure none of
+        their own — reuses the same resolution the create/update routes validate
+        completion ticks against, so the two can't drift.
+        """
+        if ex.id not in targeted_uids_by_exercise:
+            targeted_uids_by_exercise[ex.id] = await _targeted_criterion_uids(
+                course_repo=course_repo,
+                course_run_id=ex.course_run_id,
+                refs=_references_from_exercise(ex),
+            )
+        return await _ids_for_uids(targeted_uids_by_exercise[ex.id])
 
     active: list[StudentExerciseListItem] = []
     archived: list[StudentExerciseListItem] = []
@@ -903,9 +922,15 @@ async def get_student_list(
                         _completion_summary(
                             ex,
                             events_by_exercise.get(ex.id, []),
-                            selected_criterion_ids=await _selected_criterion_ids(ex),
+                            selected_criterion_ids=await _ids_for_uids(
+                                _decode_json_list(ex.completion_criterion_uids_json)
+                            ),
+                            targeted_criterion_ids=await _targeted_ids(ex),
                         )
                     )
+                ),
+                latest_conv_id=_latest_attempt_conv_id(
+                    events_by_exercise.get(ex.id, [])
                 ),
                 manual_status=parent.manual_status if parent is not None else None,
                 pinned=parent.pinned if parent is not None else False,

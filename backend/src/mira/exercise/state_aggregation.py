@@ -68,19 +68,22 @@ def aggregate_state(exercise: Exercise, state_rows: list[UserExerciseState]) -> 
     return parent.status if parent is not None else "not_started"
 
 
+
+
 @dataclass(frozen=True)
 class CompletionSummary:
     """Assessed completion for one (student, exercise).
 
     ``state`` is one of:
 
-    - ``not_applicable`` — the exercise configures no completion definition the
-      pipeline assesses deterministically, so there is nothing to report. The
-      card renders this as an absent signal, never as "unmet".
+    - ``not_applicable`` — the exercise configures nothing the pipeline assesses
+      deterministically, so there is nothing to report. The card renders this as
+      an absent signal, never as "unmet".
     - ``none`` / ``partial`` / ``met`` — progress against that definition.
 
-    ``met_count`` / ``total_count`` are meaningful only for criterion-linked
-    exercises (the sole path that can yield ``partial``); both are 0 otherwise.
+    ``met_count`` / ``total_count`` are populated wherever the definition has
+    countable parts (criteria, or TA topics); both are 0 for the binary
+    hidden-test and predict-run verdicts.
     """
 
     state: str
@@ -94,6 +97,20 @@ def _decode_json_list(raw: str | None) -> list:
     except json.JSONDecodeError:
         return []
     return value if isinstance(value, list) else []
+
+
+def _source(event: LearningEvidenceEvent) -> dict:
+    return event.source_json if isinstance(event.source_json, dict) else {}
+
+
+def _is_popup(event: LearningEvidenceEvent) -> bool:
+    """Popup-mentor evidence rides along on the parent exercise but is not an
+    attempt at it, so it must never be mistaken for the latest attempt."""
+    return _source(event).get("assistance_context") == "mentor_popup"
+
+
+def _recency(event: LearningEvidenceEvent) -> tuple[str, int]:
+    return (event.created_at, event.id)
 
 
 def _has_kind_completion_definition(exercise: Exercise) -> bool:
@@ -112,21 +129,93 @@ def _has_kind_completion_definition(exercise: Exercise) -> bool:
     return False
 
 
+def _latest_attempt_events(
+    events: list[LearningEvidenceEvent],
+) -> list[LearningEvidenceEvent]:
+    """Events from the student's most recent attempt at the exercise.
+
+    An attempt is one conversation. Leaving and returning resumes the same
+    conv, so this is "the latest attempt", not "the latest visit"; only an
+    explicit Restart Conversation (or an exercise version bump) starts a new one.
+    """
+    attempts = [event for event in events if not _is_popup(event)]
+    if not attempts:
+        return []
+    latest_conv = max(attempts, key=_recency).conv_id
+    return [event for event in attempts if event.conv_id == latest_conv]
+
+
+def _count_met(
+    events: list[LearningEvidenceEvent], criterion_ids: set[int]
+) -> CompletionSummary:
+    partial_rank = _status_rank("partial")
+    met = {
+        event.criterion_id
+        for event in events
+        if event.criterion_id in criterion_ids
+        and _status_rank(event.status) >= partial_rank
+    }
+    total = len(criterion_ids)
+    if len(met) >= total:
+        state = "met"
+    elif met:
+        state = "partial"
+    else:
+        state = "none"
+    return CompletionSummary(state=state, met_count=len(met), total_count=total)
+
+
+def _ta_topic_rollup(
+    exercise: Exercise, events: list[LearningEvidenceEvent]
+) -> CompletionSummary:
+    """Completion across an office-hours exercise's topics.
+
+    Office-hours sessions are per topic, so no single session can complete a
+    multi-topic exercise. Each topic contributes its own latest session's
+    verdict, exactly as ``aggregate_state`` rolls up the student-side axis.
+    """
+    topic_uids = topic_uids_from_exercise(exercise)
+    latest_by_topic: dict[str, tuple[tuple[str, int], str]] = {}
+    for event in events:
+        source = _source(event)
+        uid = source.get("ta_topic_uid")
+        status = source.get("ta_topic_status")
+        if not isinstance(uid, str) or uid not in topic_uids:
+            continue
+        if not isinstance(status, str):
+            continue
+        key = _recency(event)
+        current = latest_by_topic.get(uid)
+        if current is None or key > current[0]:
+            latest_by_topic[uid] = (key, status)
+    met = sum(
+        1 for uid in topic_uids
+        if (entry := latest_by_topic.get(uid)) is not None and entry[1] == "complete"
+    )
+    total = len(topic_uids)
+    if met >= total:
+        state = "met"
+    elif met:
+        state = "partial"
+    else:
+        state = "none"
+    return CompletionSummary(state=state, met_count=met, total_count=total)
+
+
 def _latest_outcome_status(events: list[LearningEvidenceEvent]) -> str | None:
     """The ``exercise_outcome.status`` of the most recent event carrying one."""
-    latest: tuple[str, int, str] | None = None
+    latest: tuple[tuple[str, int], str] | None = None
     for event in events:
-        source = event.source_json if isinstance(event.source_json, dict) else {}
-        outcome = source.get("exercise_outcome")
+        outcome = _source(event).get("exercise_outcome")
         if not isinstance(outcome, dict):
             continue
         status = outcome.get("status")
         if not isinstance(status, str) or not status:
             continue
-        key = (event.created_at, event.id, status)
-        if latest is None or key[:2] > latest[:2]:
-            latest = key
-    return latest[2] if latest is not None else None
+        key = _recency(event)
+        if latest is None or key > latest[0]:
+            latest = (key, status)
+    return latest[1] if latest is not None else None
 
 
 def completion_summary(
@@ -134,38 +223,49 @@ def completion_summary(
     events: list[LearningEvidenceEvent],
     *,
     selected_criterion_ids: set[int],
+    targeted_criterion_ids: set[int],
 ) -> CompletionSummary:
     """Roll this student's evidence for one exercise into an assessed verdict.
 
     ``events`` are the learning-evidence events for this (user, exercise);
-    ``selected_criterion_ids`` are the exercise's ticked completion criteria
-    already resolved from uids to ids (empty when it has none, or when none of
-    them still resolve).
+    ``selected_criterion_ids`` are the exercise's ticked completion criteria and
+    ``targeted_criterion_ids`` every criterion its primary objectives target,
+    both already resolved from uids to ids.
 
     Precedence follows the summarizer: the criterion-linked rule runs last there
-    and wins, so it is checked first here. Everything else reads back the
-    ``exercise_outcome`` the pipeline persisted rather than recomputing it.
+    and wins, so it is checked first here, then the per-kind signal. The
+    targeted-criteria roll-up is MIRA's own fallback for exercises that would
+    otherwise report nothing at all — it never displaces a configured definition.
+
+    Everything except the TA roll-up is scoped to the latest attempt: completion
+    means "did the whole thing in one sitting", matching what the pipeline now
+    records.
     """
     if selected_criterion_ids:
-        partial_rank = _status_rank("partial")
-        met = {
-            event.criterion_id
-            for event in events
-            if event.criterion_id in selected_criterion_ids
-            and _status_rank(event.status) >= partial_rank
-        }
-        total = len(selected_criterion_ids)
-        if len(met) >= total:
-            state = "met"
-        elif met:
-            state = "partial"
-        else:
-            state = "none"
-        return CompletionSummary(state=state, met_count=len(met), total_count=total)
+        return _count_met(_latest_attempt_events(events), selected_criterion_ids)
 
-    if not _has_kind_completion_definition(exercise):
-        return CompletionSummary(state="not_applicable")
+    if exercise.kind == "ta_office_hours" and topic_uids_from_exercise(exercise):
+        return _ta_topic_rollup(exercise, events)
 
-    return CompletionSummary(
-        state="met" if _latest_outcome_status(events) == "completed" else "none"
-    )
+    if _has_kind_completion_definition(exercise):
+        # Binary by nature (the tests passed or they didn't), and the pipeline
+        # already scoped its verdict to one session — read it back rather than
+        # recomputing from evidence that cannot express it.
+        return CompletionSummary(
+            state="met" if _latest_outcome_status(events) == "completed" else "none"
+        )
+
+    if targeted_criterion_ids:
+        return _count_met(_latest_attempt_events(events), targeted_criterion_ids)
+
+    return CompletionSummary(state="not_applicable")
+
+
+def latest_attempt_conv_id(events: list[LearningEvidenceEvent]) -> str | None:
+    """The conversation of the student's most recent attempt, or None.
+
+    Lets a card link straight to the session whose summary explains the assessed
+    dot, without the caller re-deriving "which session counted".
+    """
+    attempt = _latest_attempt_events(events)
+    return attempt[0].conv_id if attempt else None

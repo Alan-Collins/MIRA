@@ -671,7 +671,7 @@ class Summarizer:
         # authoritative outcome in ``source_json.exercise_outcome``.
         await self._apply_criterion_linked_completion(
             exercise=exercise,
-            user_id=user_id,
+            conv_id=conv_id,
             extracted=extracted,
             objective_by_slug=objective_by_slug,
             resolve_criterion_id=_resolve_criterion_id,
@@ -777,7 +777,7 @@ class Summarizer:
         self,
         *,
         exercise,
-        user_id: str,
+        conv_id: str,
         extracted: ExtractedLearningEvidence,
         objective_by_slug: dict,
         resolve_criterion_id,
@@ -787,10 +787,19 @@ class Summarizer:
 
         When the exercise names a non-empty subset of its targeted criteria as the
         completion definition, the exercise is ``completed`` iff **every** selected
-        criterion has at least one evidence event — across all of this user's
-        sessions/passes on this exercise, plus the evidence being extracted this
-        pass — whose status ranks ≥ ``partial``. ``misconception`` (rank 1) does not
-        count; ``mastered`` (rank 3) does. Otherwise the outcome is ``in_progress``.
+        criterion has at least one evidence event — within **this session**, plus the
+        evidence being extracted this pass — whose status ranks ≥ ``partial``.
+        ``misconception`` (rank 1) does not count; ``mastered`` (rank 3) does.
+        Otherwise the outcome is ``in_progress``.
+
+        Scoped to the session, not to (user, exercise): completion means "did the
+        whole thing in one attempt". Counting across attempts would let a student
+        who meets half the criteria each time ratchet to complete without ever
+        demonstrating command in a single sitting, and it would put this rule out
+        of step with the other three completion paths (hidden tests, predict-run,
+        TA topics), which have always been session-scoped. Earlier *passes* over
+        the same session still count — incremental re-summarisation of one growing
+        conversation is the same attempt.
 
         No-ops for exercises with an empty selection (legacy free-text completion),
         for sessions with no exercise (test-out, flagged mentor), or when the course
@@ -817,11 +826,9 @@ class Summarizer:
 
         partial_rank = _status_rank("partial")
         met: set[int] = set()
-        # Events already persisted for this exercise (all of this user's prior
-        # sessions/passes), matching how the debrief queries by (user, exercise).
-        prior = await self._evidence_repo.list_events(
-            user_id=user_id, exercise_id=exercise.id
-        )
+        # Events already persisted for this session only — earlier passes over the
+        # same growing conversation, not earlier attempts at the exercise.
+        prior = await self._evidence_repo.list_events(conv_id=conv_id)
         for event in prior:
             if event.criterion_id in selected_ids and _status_rank(event.status) >= partial_rank:
                 met.add(event.criterion_id)

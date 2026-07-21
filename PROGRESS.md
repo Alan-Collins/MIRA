@@ -1,5 +1,45 @@
 # Progress
 
+## ✅ Completion is per-attempt: session-scope the criterion rule, add the targeted-criteria fallback (2026-07-21)
+
+Follow-up to the two-dot commit below, driven by Alan's question: should the assessed dot fill if
+session 1 hit criterion A and session 2 hit B?
+
+Investigation found the four completion paths **disagreed on scope**. Hidden tests
+(`list_hidden_test_runs(conv_id=...)`), predict-run (this session's transcript) and TA topics
+(this session's extraction) were all session-scoped; only `_apply_criterion_linked_completion` was
+cumulative across `(user, exercise)`. So the A-then-B case filled the dot for criterion-linked
+exercises and not for the other three.
+
+Decision (Alan): completion means "did the whole thing in one attempt". Cumulative scoring lets a
+student ratchet across sloppy attempts without ever demonstrating command in one sitting, and the
+expected loop is attempt → find the weak spot → review → retry properly. Note an attempt is a
+*conversation*: leaving and returning resumes the same conv, so only an explicit Restart
+Conversation (or a version bump) starts a new one.
+
+- `_apply_criterion_linked_completion` now reads `list_events(conv_id=conv_id)` — earlier passes
+  over the same growing conversation still accumulate (incremental re-summarisation is one
+  attempt); earlier *attempts* do not. **This changes manager analytics completion counts**:
+  previously-completed exercises can flip back.
+- `completion_summary` rewritten to match: latest-attempt scoping (popup-mentor evidence excluded
+  so it can't be mistaken for the latest attempt), plus a TA roll-up across topic sessions — an
+  office-hours session covers one topic, so no single session can complete a multi-topic exercise.
+  Mirrors what `aggregate_state` does on the student-side axis.
+- **Targeted-criteria fallback**: exercises that configure no completion definition now roll up the
+  criteria their primary objectives target, instead of reporting `not_applicable`. Precedence:
+  ticked criteria → per-kind signal → targeted criteria → nothing. Correction to the earlier entry
+  — broken_code is *not* affected, the create route requires `hidden_tests` for that kind
+  ([routes.py](backend/src/mira/exercise/routes.py) `create_exercise`); the real gap is
+  **pair_coding without hidden tests**. `not_applicable` now means custom/mentor-created exercises
+  with no objectives at all.
+- **Session Summary** on every card's menu (`latest_conv_id` on the list item → `EvidenceModal`
+  with `source="self"`, summary tab). The existing Session Debrief stays TA-only; its content is
+  already deterministic (no LLM), and the summary's "Exercise Outcome / Rationale" section already
+  carries the sentence explaining a partial dot, so no new pipeline output was added.
+
+Tests: 27 pure-function (rewritten), 8 route, 2 new pipeline scoping tests, 3 new list-view tests.
+Full suites green (backend 2140, frontend 1384, tsc clean). Still not eyeballed in a browser.
+
 ## ✅ Split the exercise-card completion signal into two dots: student claim vs assessed criteria (2026-07-21)
 
 Investigation first (Alan's question): were the student's "I'm finished" choice and the
