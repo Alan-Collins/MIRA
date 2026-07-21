@@ -1,5 +1,21 @@
 # Progress
 
+## ✅ Summarizer prompt: close the two Sonnet edge quirks; Sonnet confirmed as summarizer floor (2026-07-21)
+
+Follow-up to the attribution-rules commit below. Decision (Alan): **Haiku is dropped for
+summarization** — its post-fix residuals (echo still credited `mastered` 8/10, endorsed claims
+still given criterion credit 5/10 even while ledgering the misconception) are disqualifying for a
+product that shows students per-criterion mastery. Since the summarizer follows the deployment-wide
+tier, this means the `fast` tier is not safe where mastery scores are surfaced; `balanced` is the
+floor. (Thinking on Anthropic models is unsupported in MIRA and was explicitly not tested.)
+
+Two one-line clarifications added to `extract_learning_evidence.md` for the 1-in-10 Sonnet quirks
+(never `misconception` as a criterion status; never a ledger item explaining an omission), then a
+28-call Sonnet-only sweep across all eight eval cells: **0 violations in A/B/C/S1** (attribution
+fixed, both quirks gone, no regressions, every ledger exactly as expected). The only remaining
+defect is S2's incremental "do not re-emit" rule (3/3) — pre-existing, next candidate fix is the
+operational rewrite proposed in `.scratch/haiku-summarizer-eval/PROMPTFIX-FINDINGS.md`.
+
 ## ✅ Strengthen summarizer attribution rules: echo cap + endorsement transfer (2026-07-21)
 
 Eval-driven prompt fix to `backend/prompts/pipeline_workers/extract_learning_evidence.md`.

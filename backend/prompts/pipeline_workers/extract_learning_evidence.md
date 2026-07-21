@@ -33,7 +33,8 @@ never by whether the persona's statement was correct:
   belief is now the HUMAN USER's own. Emit a misconception in the ledger — the endorsement is
   the evidence (`evidence_excerpt` may pair the human's affirmation with the endorsed persona
   claim; state the wrong belief plainly in `interpretation`) — and score the related criterion
-  `partial` or `struggling`, never `mastered`.
+  `partial` or `struggling`, never `mastered` and never `misconception` (that status does not
+  exist for criterion items; the ledger entry is the record of the belief gap).
   - Example: AI PERSONA: "anything after the command that doesn't start with a dash must be a
     filename, right?" — HUMAN USER: "Exactly right." → ledger misconception owned by the HUMAN
     USER ("believes any non-dash argument must be a filename") plus a capped criterion, even
@@ -229,6 +230,9 @@ open.
   PERSONA confusion, and not mere absence of evidence. One exception, per "Responding to AI
   PERSONA claims": an AI PERSONA error the HUMAN USER **endorsed** counts as the HUMAN USER's
   own error and must be recorded here.
+- Every `misconceptions` item must record a belief gap the HUMAN USER actually holds. Never emit
+  an item whose content explains why something is *not* a misconception — when nothing qualifies,
+  omit silently.
 
 ### Resolving prior misconceptions
 
