@@ -1,5 +1,24 @@
 # Progress
 
+## ✅ Summarizer prompt: operational rewrite of the incremental "do not re-emit" rules (2026-07-21)
+
+Closes the last defect the summarizer eval could measure. On incremental passes (non-empty
+`prior_events`), both models re-emitted evidence for criteria earlier passes had already recorded
+(3/3 Sonnet runs even after the attribution fixes) — inflationary duplicate events on the
+timeline. Root cause: the always-on "emit one evidence item per criterion the session speaks to"
+rule out-shouted the descriptive "focus on net-new signal" guidance, and prior events carry no
+criterion ids to make the linkage obvious.
+
+Fix (`extract_learning_evidence.md`, inside the `<!--section:prior_events-->` block only — zero
+blast radius on non-incremental runs, the section isn't rendered there): replaced the descriptive
+bullets with a per-criterion procedure — match prior events by excerpt/interpretation; already
+covered with nothing later → **emit no item** (explicit override of the one-item-per-criterion
+rule); covered but a later turn adds signal → emit citing only the new turn; uncovered → normal.
+
+Verified: 3/3 Sonnet S2 runs clean (was 3/3 violated) with **no over-suppression** — every run
+still emitted exactly the net-new items (correction `mastered`, endorsement cap + ledger entry).
+The eval dataset now scores Sonnet + current prompt at **zero violations across all eight cells**.
+
 ## ✅ Summarizer prompt: close the two Sonnet edge quirks; Sonnet confirmed as summarizer floor (2026-07-21)
 
 Follow-up to the attribution-rules commit below. Decision (Alan): **Haiku is dropped for

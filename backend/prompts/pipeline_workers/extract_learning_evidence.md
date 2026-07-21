@@ -286,15 +286,24 @@ of the prior observation.
 - **Treat prior events as part of the record**, not as the transcript. They
   describe what was concluded last time, not what the HUMAN USER said this
   time.
-- **Focus this pass on net-new signal** — evidence the HUMAN USER produced
-  in turns that the prior events do not already cover. Do not re-emit an
-  event that simply restates a prior_event without new transcript support.
-- **Status changes are valuable.** If the HUMAN USER now demonstrates a
-  status the prior events did not capture — moving from `struggling` to
-  `partial`, from `partial` to `mastered`, or from `mastered` to a new
-  `misconception` — emit a new event with the updated status and the new
-  evidence excerpt. The state-derivation layer treats your events as a
-  timeline.
+- **Run this check on every criterion before emitting its item.** Prior events
+  carry no criterion ids, so match them to criteria by their quoted excerpt and
+  interpretation. For each criterion you are about to score, find the HUMAN USER
+  turns that support it and check them against `prior_events`:
+  - **Already covered, nothing later** — every supporting human turn is already
+    quoted or described by a prior event, and no later human turn adds anything.
+    **Emit no item for that criterion.** Absence is the correct output: the
+    record already holds the observation, and re-emitting it — even with the
+    same status and a fresh excerpt — duplicates the timeline. For criteria in
+    this situation, this rule **overrides** "emit one evidence item per
+    criterion the session speaks to": that rule applies to the net-new signal
+    of this pass, not to what earlier passes recorded.
+  - **Covered, but a later human turn adds signal** — a new demonstration, a
+    status change (`struggling` → `partial`, `partial` → `mastered`, `mastered`
+    → a new misconception), or a contradiction. Emit one item citing **only the
+    new turn** as evidence; the state-derivation layer treats your events as a
+    timeline, so the updated status is the whole point.
+  - **Not covered by any prior event** — score it as normal.
 - If the HUMAN USER restates an old idea verbatim without new reasoning, do
   not emit a fresh `mastered` event — that is review, not new evidence.
 - **Prediction ordering across passes.** Because each pass scores only net-new
