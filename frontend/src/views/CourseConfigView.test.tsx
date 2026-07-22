@@ -1152,6 +1152,52 @@ describe('CourseConfigView', () => {
     });
   });
 
+  it('Approved Objectives Edit objective re-infers the verb when the criterion verb is rewritten', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    // criteria fetch for beginEditObjective — a stored verb that label inference
+    // would never have produced, as the extraction pipeline often yields.
+    mockFetch.mockReturnValueOnce(makeResponse([{
+      id: 1, criterion_uid: 'c', objective_id: OBJECTIVE.id, position: 0,
+      label: 'Termination of append is stated', verb: 'states_defines',
+    }]));
+    mockFetch.mockReturnValueOnce(makeResponse(OBJECTIVE));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+    await userEvent.click(screen.getByRole('button', { name: /edit objective/i }));
+
+    const editRow = await screen.findByTestId('objective-edit-row');
+    const verbSelect = within(editRow).getByLabelText('Verb') as HTMLSelectElement;
+    expect(verbSelect.value).toBe('states_defines');
+
+    const criterionInput = within(editRow).getByLabelText(/^criterion$/i);
+    await userEvent.clear(criterionInput);
+    await userEvent.type(criterionInput, 'Predicts the result of append');
+
+    // The verb select follows the rewritten main verb, and the save sends it.
+    expect(verbSelect.value).toBe('predicts_traces');
+    await userEvent.click(within(editRow).getByRole('button', { name: /save objective/i }));
+
+    await waitFor(() => {
+      const put = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u) === `/courses/cs1-spring/objectives/${OBJECTIVE.id}` &&
+          (opts as RequestInit)?.method === 'PUT',
+      );
+      expect(put).toBeTruthy();
+      const body = JSON.parse(String((put![1] as RequestInit).body));
+      expect(body.criteria).toEqual([
+        { label: 'Predicts the result of append', verb: 'predicts_traces' },
+      ]);
+    });
+  });
+
   it('deletes a module via the × button after a delete-impact preview', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));

@@ -82,3 +82,19 @@ export function inferVerb(label: string): Verb {
   }
   return LITERAL_VERB;
 }
+
+// The verb a criterion should carry after its label is edited from `prevLabel` to
+// `nextLabel`. Rewriting the label's main verb re-runs inference, so an author who
+// swaps "explains" for "implements" cannot leave a stale verb behind; edits that do
+// not move the inferred verb keep whatever is stored, so a deliberate override (or an
+// extraction-pipeline verb the label never implied) survives rewording. Applied per
+// keystroke, so mid-edit states that infer nothing simply hold the current verb.
+export function syncVerbToLabel(
+  prevLabel: string,
+  prevVerb: string | null | undefined,
+  nextLabel: string,
+): Verb {
+  const inferredBefore = inferVerb(prevLabel);
+  const inferredAfter = inferVerb(nextLabel);
+  return inferredAfter === inferredBefore ? normalizeVerb(prevVerb) : inferredAfter;
+}

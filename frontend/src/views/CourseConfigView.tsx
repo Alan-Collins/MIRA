@@ -15,6 +15,7 @@ import {
   VERB_OPTIONS,
   inferVerb,
   normalizeVerb,
+  syncVerbToLabel,
   verbFullLabel,
   verbShortLabel,
   type Verb,
@@ -714,14 +715,9 @@ function CriterionEditor({
 }) {
   function setLabel(index: number, label: string) {
     onChange(
-      criteria.map((c, i) => {
-        if (i !== index) return c;
-        // Pre-fill the verb from the label by inference, but only while the author has
-        // not overridden it — i.e. the current verb still matches the old label's guess.
-        const current = normalizeVerb(c.verb);
-        const auto = current === inferVerb(c.label);
-        return { ...c, label, verb: auto ? inferVerb(label) : current };
-      }),
+      criteria.map((c, i) =>
+        (i === index ? { ...c, label, verb: syncVerbToLabel(c.label, c.verb, label) } : c),
+      ),
     );
   }
   function setVerb(index: number, verb: Verb) {
@@ -2452,9 +2448,7 @@ export function CourseConfigView() {
               onChange={(event) =>
                 setCandidateCriterionDraft((draft) => {
                   const label = event.target.value;
-                  // Keep the verb in sync with the label by inference until overridden.
-                  const auto = normalizeVerb(draft.verb) === inferVerb(draft.label);
-                  return { ...draft, label, verb: auto ? inferVerb(label) : normalizeVerb(draft.verb) };
+                  return { ...draft, label, verb: syncVerbToLabel(draft.label, draft.verb, label) };
                 })}
             />
           </label>
