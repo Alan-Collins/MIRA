@@ -1,5 +1,37 @@
 # Progress
 
+## ✅ Bash exercises with no starter code ran as Python (2026-07-22)
+
+A pair-coding exercise configured as Bash executed the student's code through `python3` and
+reported a syntax error. Traced from a live test session (`pair-SAP-_hS16P_QNheCV4d4hg`, exercise
+11 — the test draft of `storing-and-organizing-command-outputs`): the exercise row said
+`starter_code_language = 'bash'`, but the session's `code_snapshot_language` was `python`.
+
+Root cause was a two-part chain, both parts of which are now fixed:
+
+- **The editor language only ever arrives via `code_update`,** and `on_join` in
+  [chat_service.py](backend/src/mira/orchestration/chat_service.py#L497-L517) guarded that branch
+  on `exercise.starter_code` being non-empty. With a blank starter no message was sent, so the
+  client kept its hardcoded `useState<Language>('python')` default
+  ([PairCodingView.tsx:101](frontend/src/views/PairCodingView.tsx#L101)). The guard is now
+  `elif exercise:`, sending `starter_code or ""` — the message exists to carry the language, not
+  just the code.
+- **`on_run_code` trusted the client's `language` field verbatim,** so the stale `python` was
+  passed straight to the runner and persisted as the session snapshot (making it sticky across
+  reconnects). New `_run_language` helper resolves it from the exercise instead; the client's value
+  is a hint, used only when the session has no exercise (code playground) or the exercise declares
+  no language. This also closes the hole for a non-UI WebSocket client.
+
+Only exercises 10/11 were affected — every other Bash exercise in the dev DB has starter code, so
+the first branch masked the second. No DB edits were made.
+
+Tests: 3 new backend tests (blank-starter join emits bash + `solution.sh`; blank-starter join
+defaults to python; run overrides a mismatched client language) plus 2 regression guards for the
+fallback paths. One existing test asserted the old "no `code_update` when starter is None"
+behavior and was rewritten. Backend 2151 passed; frontend 1404 passed (unchanged — the client
+already reacted to `code_update` correctly). The pre-existing `test_lti_routes` Docker teardown
+error reproduces on a stashed tree.
+
 ## ✅ Exercise "About" modal renders its description as markdown (2026-07-22)
 
 The About modal dumped the raw description into a single `<p>`, so a manager writing anything

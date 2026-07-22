@@ -286,12 +286,31 @@ async def test_reconnect_falls_back_to_starter_code_when_no_snapshot():
     assert code_updates[0]["content"] == "# starter"
 
 
-async def test_join_does_not_emit_code_update_when_starter_code_is_none():
-    ex = _make_exercise(starter_code=None)
+async def test_join_emits_empty_code_update_when_starter_code_is_none():
+    """A blank starter still needs a code_update — it carries the editor language.
+
+    The client's editor defaults to python and only ever changes on a code_update,
+    so skipping the message on a blank starter left a bash exercise editing (and
+    running) as python.
+    """
+    ex = _make_exercise(starter_code=None, starter_code_language="bash")
     service, ws, _ = _make_service(ex)
     await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
-    assert len(code_updates) == 0
+    assert len(code_updates) == 1
+    assert code_updates[0]["language"] == "bash"
+    assert code_updates[0]["content"] == ""
+    assert code_updates[0]["filename"] == "solution.sh"
+
+
+async def test_join_emits_empty_python_code_update_when_starter_code_is_blank():
+    ex = _make_exercise(starter_code="", starter_code_language=None)
+    service, ws, _ = _make_service(ex)
+    await service.on_join(conv_id="pair-abc", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert len(code_updates) == 1
+    assert code_updates[0]["language"] == "python"
+    assert code_updates[0]["content"] == ""
 
 
 async def test_join_does_not_emit_code_update_when_no_exercise():
@@ -796,6 +815,43 @@ async def test_on_run_code_emits_code_update():
     code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
     assert len(code_updates) == 1
     assert code_updates[0]["content"] == "x = 1"
+
+
+# ---------------------------------------------------------------------------
+# on_run_code — the exercise, not the client, decides the language
+# ---------------------------------------------------------------------------
+
+
+async def test_on_run_code_uses_exercise_language_over_client_language():
+    """A client claiming 'python' on a bash exercise must not run through python3."""
+    ex = _make_exercise(starter_code=None, starter_code_language="bash")
+    service, ws, runner = _make_service(ex)
+    service._session_exercise["pair-abc"] = ex
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(conv_id="pair-abc", language="python", content="echo hi", args="")
+    assert runner.calls[0][1] == "bash"
+    code_updates = [m for m in ws.sent if m.get("type") == "code_update"]
+    assert code_updates[0]["language"] == "bash"
+    assert code_updates[0]["filename"] == "solution.sh"
+
+
+async def test_on_run_code_keeps_client_language_when_exercise_declares_none():
+    ex = _make_exercise(starter_code_language=None)
+    service, ws, runner = _make_service(ex)
+    service._session_exercise["pair-abc"] = ex
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(conv_id="pair-abc", language="bash", content="echo hi", args="")
+    assert runner.calls[0][1] == "bash"
+
+
+async def test_on_run_code_keeps_client_language_when_session_has_no_exercise():
+    service, ws, runner = _make_service(None)
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(conv_id="pair-abc", language="bash", content="echo hi", args="")
+    assert runner.calls[0][1] == "bash"
 
 
 # ---------------------------------------------------------------------------

@@ -503,11 +503,17 @@ class ChatService:
                 await ws.send_json(
                     CodeUpdate(filename=filename, language=lang, content=code).model_dump()
                 )
-            elif exercise and exercise.starter_code:
+            elif exercise:
+                # Sent even when the starter code is blank: the client's editor
+                # language defaults to python and only ever changes on a
+                # code_update, so a bash exercise with no starter code would
+                # otherwise be edited — and run — as python.
                 lang = exercise.starter_code_language or "python"
                 filename = "solution.py" if lang == "python" else "solution.sh"
                 await ws.send_json(
-                    CodeUpdate(filename=filename, language=lang, content=exercise.starter_code).model_dump()
+                    CodeUpdate(
+                        filename=filename, language=lang, content=exercise.starter_code or ""
+                    ).model_dump()
                 )
         return True
 
@@ -994,7 +1000,26 @@ class ChatService:
                 SystemMessage(content="Submit a sound diagnosis before running the code."),
             )
             return
-        await self._handle_code_emission(conv_id, language=language, content=content, args=args)
+        await self._handle_code_emission(
+            conv_id,
+            language=self._run_language(conv_id, language),
+            content=content,
+            args=args,
+        )
+
+    def _run_language(self, conv_id: str, client_language: str) -> str:
+        """Resolve the language a run executes in, preferring the exercise's.
+
+        The client sends the language its editor is showing, but that is only a
+        hint: an exercise that declares one is the authority, so neither a stale
+        editor default nor a hand-rolled WebSocket client can run bash source
+        through python3. Sessions with no exercise (the code playground) or an
+        exercise that declares no language keep the client's choice.
+        """
+        exercise = self._session_exercise.get(conv_id)
+        if exercise is None:
+            return client_language
+        return exercise.starter_code_language or client_language
 
     async def notify_exercise_reset(self, exercise_id: int) -> None:
         from ..ws.protocol import ExerciseReset
