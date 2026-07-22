@@ -1,5 +1,29 @@
 # Progress
 
+## ✅ Criterion verb re-infers when a label edit rewrites the main verb (2026-07-22)
+
+Reported from testing: replacing the main verb of an approved objective's mastery criterion left
+the Verb select on its old value, so the written criterion and the structured verb silently
+diverged.
+
+Cause was the "manual override" guard shared by both criterion editors in
+[CourseConfigView.tsx](frontend/src/views/CourseConfigView.tsx): it re-inferred only while the
+stored verb still equalled `inferVerb(oldLabel)`. That holds for a criterion typed from empty
+(hence authoring *feels* automatic) but rarely for one whose verb came from the extraction
+pipeline or a manager's pick — so for existing criteria the guard was effectively always off.
+
+Replaced with `syncVerbToLabel(prevLabel, prevVerb, nextLabel)` in
+[verbs.ts](frontend/src/lib/verbs.ts), which keys off the **inference delta**: if the label edit
+moves `inferVerb`, adopt the new class; otherwise keep the stored verb (normalized). Strictly
+supersedes the old rule — rewording still preserves a deliberate override, and per-keystroke
+application is safe because mid-edit states that infer nothing just hold the current verb. Wired
+into both the `CriterionEditor` (approved-objective create + edit) and the candidate criterion
+edit row.
+
+Tests: 6 new unit tests + a component test that reproduced the reported bug (stored
+`states_defines`, label rewritten to "Predicts…", asserts both the select and the PUT body).
+Full frontend suite 1394 passed; `tsc --noEmit` clean.
+
 ## ✅ Manager exercise cards tile and slim down; form actions repeat at the top (2026-07-22)
 
 Exercise-authoring UI pass in [ExerciseConfigView.tsx](frontend/src/views/ExerciseConfigView.tsx)
