@@ -1,5 +1,31 @@
 # Progress
 
+## ✅ Lint verb/label conflicts for vocabulary verbs, not just the literal case (2026-07-22)
+
+Follow-up to the autoselection fix below: with the editor no longer *creating* mismatches, the
+existing ones still needed catching, and module review couldn't see them. Deterministic lint —
+no LLM pass; the LLM's judgement here would be redundant with `infer_verb`.
+
+- **New `verb_label_conflict` warning** in [criterion_lint.py](backend/src/mira/course/criterion_lint.py).
+  `verb_label_mismatch` was gated on `verb == LITERAL_VERB`, so `states_defines` against a label
+  reading "Student predicts…" produced nothing. Fires only when the label leads with a
+  *recognised* verb of a different class — an unrecognised lead infers `literal` and says nothing
+  about intent, so inference's conservatism is preserved and the check stays high-precision.
+- **Wired to the existing `set_criterion_verb` one-click fix**, which required relaxing its
+  precondition ([module_review_fixes.py](backend/src/mira/course/module_review_fixes.py)) from
+  "verb is still `literal`" to "verb is unchanged from the snapshot". Written as
+  `normalize_verb(payload.get("expected_verb"))`, so a legacy payload with no `expected_verb`
+  normalizes to `literal` and reproduces the old precondition byte-for-byte.
+- **Distinct code, not a reuse of `verb_label_mismatch`**, because the suppression fingerprint is
+  `(check_code, uids, salient=warning_code)` and criterion_uid survives edits — sharing the code
+  would let an accepted literal-mismatch finding mask a later conflict on the same criterion.
+- Manager-facing rule documented in [authoring-learning-objectives.md](docs/authoring-learning-objectives.md).
+
+Tests: 5 lint cases (including precedence over `internal_state_verb` and the no-inferrable-lead
+non-firing case), 2 fix-precondition cases, 1 review-service case asserting the fix payload
+snapshots the real verb. Full backend suite 2147 passed (the `test_lti_routes` teardown ERROR is
+pre-existing — reproduced on a stashed tree).
+
 ## ✅ Criterion verb re-infers when a label edit rewrites the main verb (2026-07-22)
 
 Reported from testing: replacing the main verb of an approved objective's mastery criterion left
