@@ -110,6 +110,45 @@ async def test_set_criterion_verb_refuses_when_verb_already_changed(
     assert (await course_repo.get_criterion_by_uid(crit.criterion_uid)).verb == "explains_justifies"
 
 
+async def test_set_criterion_verb_applies_when_snapshot_verb_is_a_vocabulary_class(
+    course_repo, exercise_repo
+) -> None:
+    # The verb_label_conflict lint flags real-class-vs-real-class disagreement, so the
+    # fix must apply against a snapshot verb that is not the literal fallback.
+    run, module = await _run_and_module(course_repo)
+    _obj, crit = await _objective_with_criterion(
+        course_repo, run, slug="o1", label="Predicts the loop output",
+        verb="states_defines",
+    )
+    handler = FIX_HANDLERS["set_criterion_verb"]
+    payload = {
+        "criterion_uid": crit.criterion_uid, "verb": "predicts_traces",
+        "expected_verb": "states_defines", "expected_label": "Predicts the loop output",
+    }
+    result = await handler(_ctx(course_repo, exercise_repo, run, module), payload)
+
+    assert result == {"criterion_uid": crit.criterion_uid, "verb": "predicts_traces"}
+    reloaded = await course_repo.get_criterion_by_uid(crit.criterion_uid)
+    assert reloaded.verb == "predicts_traces"
+
+
+async def test_set_criterion_verb_refuses_when_already_at_the_target_verb(
+    course_repo, exercise_repo
+) -> None:
+    run, module = await _run_and_module(course_repo)
+    _obj, crit = await _objective_with_criterion(
+        course_repo, run, slug="o1", label="Predicts the loop output",
+        verb="predicts_traces",
+    )
+    handler = FIX_HANDLERS["set_criterion_verb"]
+    payload = {
+        "criterion_uid": crit.criterion_uid, "verb": "predicts_traces",
+        "expected_verb": "states_defines", "expected_label": "Predicts the loop output",
+    }
+    with pytest.raises(FixPreconditionError, match="already"):
+        await handler(_ctx(course_repo, exercise_repo, run, module), payload)
+
+
 async def test_set_criterion_verb_refuses_when_label_edited(
     course_repo, exercise_repo
 ) -> None:

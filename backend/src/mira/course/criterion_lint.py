@@ -11,8 +11,9 @@ The **verb is now a structured field** chosen at authoring time (see ``course/ve
 not sniffed from the label prose. So instead of flagging an unrecognised *leading* verb,
 this module flags the field/label mismatches that matter: a criterion whose verb is the
 ``literal`` fallback while its label actually reads like a vocabulary verb (the author
-probably meant to pick that class), and a ``literal`` criterion whose label carries no
-concrete, checkable bar.
+probably meant to pick that class), a criterion whose vocabulary verb disagrees with the
+class its label leads with (usually a label edited without the verb), and a ``literal``
+criterion whose label carries no concrete, checkable bar.
 
 Cross-objective overlap (the same fact gated under two objectives) is deliberately *not*
 checked here: the offending criteria in real extractions overlap conceptually but not
@@ -228,6 +229,28 @@ def lint_criterion(
                         'Verb is "literal", so the label itself must carry the bar, but it '
                         "names no concrete, checkable behavior. Add a concrete condition or "
                         "choose a vocabulary verb."
+                    ),
+                }
+            )
+    else:
+        # A vocabulary verb was chosen and the label leads with a *different* class's
+        # verb. The two are not redundant — the label names the subject matter, the verb
+        # fixes the evidence floor — so nothing downstream reconciles them: the grader
+        # applies the verb's standard to a behavior worded as another class, which
+        # silently under- or over-credits. Commonly a label edited without the verb.
+        # An unrecognised lead (``inferred == literal``) says nothing about intent, so
+        # inference's conservatism is preserved and no warning fires.
+        inferred = infer_verb(text)
+        if inferred not in (LITERAL_VERB, verb):
+            warnings.append(
+                {
+                    "code": "verb_label_conflict",
+                    "message": (
+                        f'Verb is "{verb}" but the label leads with a "{inferred}" verb. '
+                        f'The verb — not the wording — sets the evidence standard, so the '
+                        f'grader will demand "{verb}" evidence for a behavior the label '
+                        f'words as "{inferred}". Pick the class that matches the behavior '
+                        "you mean, or reword the label to match the verb."
                     ),
                 }
             )

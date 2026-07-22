@@ -19,7 +19,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from .verbs import LITERAL_VERB
+from .verbs import normalize_verb
 from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import ExerciseRepository
 
@@ -71,17 +71,26 @@ def _decode_dict(value: Any) -> dict:
 async def _set_criterion_verb(ctx: FixContext, payload: dict) -> dict:
     """Set a criterion's verb to the payload verb (``infer_verb(label)`` at review time).
 
-    Precondition (design §7): the criterion still exists, its verb is still ``literal``
-    (the mismatch we flagged), and its label is unchanged from the snapshot.
+    Precondition (design §7): the criterion still exists, its verb is unchanged from the
+    snapshot, and so is its label. The snapshot comparison (rather than "is still
+    ``literal``") is what lets this serve ``verb_label_conflict`` too, where the flagged
+    verb is a vocabulary class; a legacy payload with no ``expected_verb`` normalizes to
+    ``literal``, reproducing the original precondition exactly.
     """
     criterion_uid = payload.get("criterion_uid")
     verb = payload.get("verb")
     crit = await ctx.course_repo.get_criterion_by_uid(criterion_uid)
     if crit is None:
         raise FixPreconditionError("The criterion no longer exists.")
-    if crit.verb != LITERAL_VERB:
+    expected_verb = normalize_verb(payload.get("expected_verb"))
+    if crit.verb != expected_verb:
+        if crit.verb == verb:
+            raise FixPreconditionError(
+                f"The criterion's verb is already “{crit.verb}”, so there is nothing to fix."
+            )
         raise FixPreconditionError(
-            f"The criterion's verb is already “{crit.verb}”, so there is nothing to fix."
+            f"The criterion's verb changed to “{crit.verb}” since the review ran; "
+            "re-run the review."
         )
     if crit.label != payload.get("expected_label"):
         raise FixPreconditionError(

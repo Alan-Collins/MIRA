@@ -687,7 +687,7 @@ class ModuleReviewService:
                         fix_kind = None
                         fix_payload = None
                         resolution = warning["message"]
-                        if warning["code"] == "verb_label_mismatch":
+                        if warning["code"] in ("verb_label_mismatch", "verb_label_conflict"):
                             inferred = infer_verb(crit.label)
                             fix_kind = "set_criterion_verb"
                             fix_payload = {

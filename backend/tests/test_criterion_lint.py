@@ -52,6 +52,41 @@ def test_matching_verb_field_does_not_flag_mismatch() -> None:
     assert "verb_label_mismatch" not in codes
 
 
+def test_vocabulary_verb_conflicting_with_the_label_is_flagged() -> None:
+    # The label was rewritten to lead with "predicts" but the verb still says
+    # states_defines: the grader would demand a pre-reveal prediction of a criterion
+    # the author means as recall. Both classes are named so the author can pick.
+    warnings = lint_criterion(
+        "Student predicts the output of the loop before running it.",
+        verb="states_defines",
+    )
+    conflict = next(w for w in warnings if w["code"] == "verb_label_conflict")
+    assert "states_defines" in conflict["message"]
+    assert "predicts_traces" in conflict["message"]
+
+
+def test_conflicting_verb_does_not_also_raise_the_literal_mismatch() -> None:
+    codes = _codes(
+        "Student predicts the output of the loop before running it.",
+        verb="states_defines",
+    )
+    assert "verb_label_mismatch" not in codes
+    assert "literal_no_bar" not in codes
+
+
+def test_vocabulary_verb_with_no_inferrable_lead_is_not_flagged() -> None:
+    # Inference is conservative: a label that leads with no recognised verb says
+    # nothing about the author's intent, so a real verb class stands unchallenged.
+    assert _codes(
+        "Termination of the recursive call is stated.", verb="states_defines"
+    ) == set()
+
+
+def test_internal_state_verb_takes_precedence_over_the_conflict_warning() -> None:
+    codes = _codes("Student understands why the loop terminates.", verb="writes_implements")
+    assert codes == {"internal_state_verb"}
+
+
 def test_literal_verb_with_no_concrete_bar_is_flagged() -> None:
     # verb=literal, no vocabulary lead and no concrete bar → the label carries no bar.
     codes = _codes("Student grapples with recursion thoroughly.", verb="literal")

@@ -112,6 +112,16 @@ verb, so you probably meant to pick that class — and a **`literal` criterion w
 where the label names no concrete behavior for MIRA to grade literally. A well-specified `literal`
 criterion is fine to keep.
 
+A third nudge, **verb/label conflict**, fires when the verb is a vocabulary class but the label
+leads with a *different* one (e.g. verb `states / defines`, label "Student **predicts** the loop
+output"). The two are not redundant: the label names the subject matter, the verb fixes the
+evidence floor, and nothing downstream reconciles them — the grader applies the verb's standard to
+a behavior worded as another class, which silently under- or over-credits the student. This most
+often means a label was rewritten without its verb; editing a criterion label now re-selects the
+verb automatically when you replace its main verb, so the conflict should only appear on older
+criteria or a deliberate pairing. Both mismatch nudges offer a one-click fix that sets the verb to
+the class the label implies.
+
 ### 2. Make it atomic — one observable behavior
 
 Never join two behaviors with "and"/"or". *"Constructs compound conditions **and** explains
