@@ -1365,6 +1365,11 @@ export function ExerciseConfigView() {
           // diagnostic runs the same before-script -> student path a real
           // session does. Omit when blank.
           before_script: pairForm.before_script || null,
+          // When editing a saved exercise, send its id so the diagnostic mounts
+          // that exercise's uploaded data files (unavailable while still
+          // creating, so a setup script that reads them can be verified only
+          // after the exercise is saved and the files uploaded).
+          ...(editingId !== null ? { exercise_id: editingId } : {}),
         }),
       });
       if (!resp.ok) {

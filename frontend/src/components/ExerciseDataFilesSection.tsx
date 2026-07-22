@@ -83,7 +83,7 @@ export function ExerciseDataFilesSection({ exerciseId }: { exerciseId: number })
     <div className="data-files-section">
       <span className="label-header">
         Data files
-        <HelpIcon text="Optional files mounted into the sandbox on every run of this exercise. They are copied into the working directory, so student code can open them by name (e.g. open('data.csv')). Changes a student makes are discarded after each run. Up to 50 MB total per exercise." />
+        <HelpIcon text="Optional files mounted into the sandbox on every run of this exercise. They are copied into the working directory, so student code can open them by name (e.g. open('data.csv')). Changes a student makes are discarded after each run. Up to 50 MB total per exercise. Files belong to a saved exercise, so the exercise must be saved (and the files uploaded) before they are available to the 'Run hidden tests' or 'Test run this snippet' diagnostics." />
       </span>
       {files.length === 0 ? (
         <p className="data-files-empty">No data files attached.</p>

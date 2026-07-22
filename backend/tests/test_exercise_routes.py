@@ -979,6 +979,83 @@ def test_adhoc_debug_hidden_tests_requires_manager(client: TestClient):
     assert resp.status_code == 403
 
 
+def test_adhoc_debug_hidden_tests_mounts_saved_exercise_data_files(client: TestClient):
+    """When editing a saved exercise, the ad-hoc hidden-tests diagnostic mounts
+    its uploaded data files so a setup script (or test) that reads them can be
+    exercised end to end — mirroring the predict-run-snippet path."""
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    created = client.post(
+        "/exercises",
+        json={
+            "kind": "pair",
+            "title": "Reads data",
+            "hidden_tests": "assert True",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    ex_id = created.json()["id"]
+    up = client.post(
+        f"/exercises/{ex_id}/files",
+        files={"file": ("data.csv", b"a,b,c\n", "text/csv")},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert up.status_code == 201, up.text
+
+    stub, original = _install_runner(client, RunResult(stdout="", stderr="", exit_code=0))
+    try:
+        resp = client.post(
+            "/exercises/debug/hidden-tests",
+            json={
+                "hidden_tests": "assert True",
+                "candidate_solution": "print(open('data.csv').read())",
+                "language": "python",
+                "exercise_id": ex_id,
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    data_files = stub.kwargs[0].get("data_files") or []
+    assert any(name == "data.csv" for name, _path in data_files)
+
+
+def test_adhoc_debug_hidden_tests_without_exercise_id_mounts_no_data_files(client: TestClient):
+    """Without an exercise_id (creating a brand-new exercise), there is no saved
+    exercise to source files from, so none are mounted."""
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    stub, original = _install_runner(client, RunResult(stdout="", stderr="", exit_code=0))
+    try:
+        resp = client.post(
+            "/exercises/debug/hidden-tests",
+            json={
+                "hidden_tests": "assert True",
+                "candidate_solution": "print('ok')",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    assert "data_files" not in stub.kwargs[0]
+
+
+def test_adhoc_debug_hidden_tests_unknown_exercise_id_404(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises/debug/hidden-tests",
+        json={
+            "hidden_tests": "assert True",
+            "candidate_solution": "print('ok')",
+            "exercise_id": 999999,
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 404
+
+
 def test_debug_predict_run_snippet_runs_code_and_returns_output(client: TestClient):
     from mira.execution.types import RunResult
     token = _manager_token(client)

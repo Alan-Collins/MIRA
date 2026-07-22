@@ -1558,6 +1558,11 @@ class AdhocHiddenTestsDebugBody(BaseModel):
     candidate_solution: Annotated[str, Field(min_length=1, max_length=32000)]
     language: str = "python"
     before_script: Annotated[str | None, Field(max_length=32000)] = None
+    # When editing a saved exercise, its id lets the diagnostic mount that
+    # exercise's uploaded data files (and resource overrides), so a setup script
+    # or test that reads them can actually be exercised. Absent while creating
+    # (no exercise row, and no persisted files, exist yet).
+    exercise_id: int | None = None
 
 
 async def _run_hidden_tests_debug(
@@ -1631,13 +1636,23 @@ async def debug_hidden_tests_adhoc(
     Unlike the saved-exercise variant, this needs no persisted exercise — it lets
     the exercise editor offer the diagnostic while *creating* an exercise (and uses
     the editor's current, unsaved hidden-test text rather than the stored value).
+    When ``exercise_id`` is supplied (editing a saved exercise), that exercise's
+    uploaded data files and resource overrides are mounted too, while the editor's
+    ``before_script`` still wins over any stored value — so a setup script that
+    reads the data files can be verified end to end.
     """
+    exercise = None
+    if body.exercise_id is not None:
+        exercise = await _exercise_repo(request).get(body.exercise_id)
+        if exercise is None:
+            raise HTTPException(status_code=404, detail="Exercise not found")
     return await _run_hidden_tests_debug(
         request=request,
         hidden_tests=body.hidden_tests,
         candidate=body.candidate_solution,
         language=body.language or "python",
         before_script=body.before_script,
+        exercise=exercise,
     )
 
 

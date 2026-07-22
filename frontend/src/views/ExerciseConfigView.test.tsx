@@ -1281,6 +1281,8 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
       expect(body.candidate_solution).toBe('def solve():\n    return 42\n');
       expect(body.language).toBe('python');
       expect(body.before_script).toBe('touch a.txt b.txt\n');
+      // Creating (not editing) → no saved exercise to mount data files from.
+      expect(body.exercise_id).toBeUndefined();
     });
     const result = await screen.findByLabelText(/hidden tests result/i);
     expect(within(result).getByText('passed')).toBeInTheDocument();
@@ -1344,6 +1346,9 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
       const body = JSON.parse(debugCall![1].body as string);
       expect(body.candidate_solution).toBe('def solve():\n    return 42\n');
       expect(body.hidden_tests).toBe('assert solve() == 42');
+      // Editing a saved exercise → its id rides along so the diagnostic mounts
+      // that exercise's uploaded data files.
+      expect(body.exercise_id).toBe(7);
     });
     const result = await screen.findByLabelText(/hidden tests result/i);
     expect(within(result).getByText('passed')).toBeInTheDocument();

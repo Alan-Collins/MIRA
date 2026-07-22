@@ -1,5 +1,35 @@
 # Progress
 
+## ✅ "Run hidden tests" diagnostic now mounts saved-exercise data files (2026-07-22)
+
+A manager uploaded data files to a pair-coding exercise and used **Run hidden tests** (the control
+the field help points to for verifying a setup script end to end) to confirm the files loaded — but
+got file-not-found, even after saving. Traced to the diagnostic's endpoint:
+
+- The pair-coding **Run hidden tests** button posts to `/exercises/debug/hidden-tests`, the *ad-hoc*
+  endpoint `debug_hidden_tests_adhoc`, which never accepted an exercise id and called
+  `_run_hidden_tests_debug` with `exercise=None`. `build_run_kwargs(None, …)` returns no
+  `data_files`, so `/sandbox/data` was empty regardless of save state. (The sibling
+  **predict-run-snippet** diagnostic already forwarded `exercise_id` and mounted files correctly;
+  the live pair-coder path and saved-exercise `/{id}/debug/hidden-tests` also mount them.)
+
+Fix mirrors the snippet path: `AdhocHiddenTestsDebugBody` gains an optional `exercise_id`;
+`debug_hidden_tests_adhoc` looks the exercise up (404 if unknown) and threads it into
+`_run_hidden_tests_debug` so its files + resource overrides mount while the editor's `before_script`
+still wins. Frontend `runHiddenTestsDebug` sends `exercise_id: editingId` when editing a saved
+exercise (omitted while creating). Data-files help text now notes the exercise must be saved (and
+files uploaded) before they're available to the diagnostics.
+
+Confirmed data-file mounting is safe from `rm`: files are **copied** into the container's writable
+overlay via `put_archive` (mode 0o666), not bind-mounted; the container is destroyed after every
+single run, so setup/student `rm`/overwrite only touches the throwaway copy — the canonical host
+file is never affected.
+
+Tests: 3 new backend (ad-hoc mounts saved-exercise files with `exercise_id`; mounts none without
+it; 404 on unknown id) + 2 frontend assertions (`exercise_id` present when editing, absent when
+creating). Full backend suite green (2154 passed; one unrelated flaky LTI teardown error that
+passes in isolation); frontend config + data-files suites green; frontend build clean.
+
 ## ✅ Bash exercises with no starter code ran as Python (2026-07-22)
 
 A pair-coding exercise configured as Bash executed the student's code through `python3` and
