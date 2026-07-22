@@ -150,6 +150,20 @@
   padding: 12px;
 }
 
+/* Heading row: form title on the left, a copy of the foot actions on the right
+   so a long form can be saved/tested/cancelled without scrolling to the end. */
+.exercise-form__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.form-actions--header {
+  margin-top: 0;
+}
+
 .exercise-form h2 {
   font-family: var(--font-code);
   font-size: 11px;
@@ -261,11 +275,13 @@
 }
 
 /* Exercise list */
+/* Tiles horizontally like the student exercise list (.card-grid), collapsing to
+   a single column when there isn't room for two. */
 .exercise-list {
   list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px;
 }
 
 .exercise-card {
@@ -273,6 +289,9 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
@@ -285,7 +304,6 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 8px;
 }
 
 .exercise-card__header h3 {
@@ -294,16 +312,21 @@
   color: var(--text);
 }
 
+/* The card is a flex column with its own gap, so children carry no margin. */
 .exercise-card > p {
   font-size: 13px;
   color: var(--text-muted);
   line-height: 1.5;
-  margin-bottom: 12px;
+  margin-bottom: 0;
 }
 
+/* margin-top:auto pins the actions to the card foot so buttons line up across
+   a row of tiles whose objective lists differ in length. */
 .exercise-card__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+  margin-top: auto;
 }
 
 .exercise-card__meta {

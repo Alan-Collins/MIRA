@@ -1438,6 +1438,23 @@ export function ExerciseConfigView() {
 
   if (loading) return <div>Loading…</div>;
 
+  // Save / Test / Cancel appear both beside the form heading and at the foot of
+  // the form, so a long form never has to be scrolled to act on it. Shared
+  // elements keep the two rows from drifting apart.
+  const saveButton = <button className="btn-primary" type="submit">Save</button>;
+  const testButton = (
+    <button
+      className="btn-secondary"
+      type="button"
+      onClick={() => { setTestError(null); setShowTestConfirm(true); }}
+    >
+      Test exercise
+    </button>
+  );
+  const cancelButton = (
+    <button className="btn-secondary" type="button" onClick={closeForm}>Cancel</button>
+  );
+
   return (
     <div className="exercise-config-view">
       <header>
@@ -1504,7 +1521,14 @@ export function ExerciseConfigView() {
 
         {showForm && (
           <form className="exercise-form" onSubmit={(e) => { e.preventDefault(); handleSave(); }}>
-            <h2>{editingId === null ? 'New exercise' : 'Edit exercise'}</h2>
+            <div className="exercise-form__header">
+              <h2>{editingId === null ? 'New exercise' : 'Edit exercise'}</h2>
+              <div className="form-actions form-actions--header" data-testid="form-header-actions">
+                {saveButton}
+                {testButton}
+                {cancelButton}
+              </div>
+            </div>
 
             <label>
               Title
@@ -1573,7 +1597,7 @@ export function ExerciseConfigView() {
                     <label>
                       <span className="label-header">
                         Task framing for the persona
-                        <HelpIcon text="Optional framing of the task for the AI persona during the session — what 'done' looks like for this exercise. This does NOT affect mastery scoring: mastery is always judged against the objective's mastery criteria. Leave blank to let the description and exercise kind frame the task." />
+                        <HelpIcon text="WHAT the student must accomplish — the condition that means this exercise is done. Given privately to the AI persona as the session's completion condition, and used by the grader to judge whether the student completed the exercise (unless you tick Completion criteria below, which then decides completion instead). It never affects mastery scoring: mastery is always judged against the objective's mastery criteria. For HOW the persona should behave — tone, patience, pitfalls — use Manager prompt instead. Leave blank to let the description and exercise kind frame the task." />
                       </span>
                       <textarea value={metaForm.completion_criteria} onChange={(e) => setMetaForm((f) => ({ ...f, completion_criteria: e.target.value }))} />
                     </label>
@@ -1737,7 +1761,7 @@ export function ExerciseConfigView() {
                   >Add Topic</button>
                 </div>
                 <label>
-                  <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the AI student persona — tone, patience level, pitfalls to watch for, scope guardrails. Do NOT put completion or success criteria here; use Task framing for the persona and Approved objectives for those." /></span>
+                  <span className="label-header">Manager prompt <HelpIcon text="HOW the AI student persona should behave for the whole session — tone, patience level, pitfalls to watch for, scope guardrails. Private to the AI and never shown to the student; it applies regardless of how far the student has got. Do NOT put completion or success criteria here (WHAT counts as done); use Task framing for the persona and Approved objectives for those." /></span>
                   <textarea value={taForm.manager_prompt} onChange={(e) => setTaForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
                 <label className="checkbox-label">
@@ -1997,7 +2021,7 @@ export function ExerciseConfigView() {
                   </>
                 ) : (
                 <label>
-                  <span className="label-header">Manager prompt <HelpIcon text="Optional behavioural guidance for the AI pair coder — what to watch for in the student's approach, when to prompt vs. wait, how to handle specific errors, disallowed shortcuts. Do NOT put completion or success criteria here; use Task framing for the persona and Approved objectives for those." /></span>
+                  <span className="label-header">Manager prompt <HelpIcon text="HOW the AI pair coder should behave for the whole session — what to watch for in the student's approach, when to prompt vs. wait, how to handle specific errors, disallowed shortcuts. Private to the AI and never shown to the student. Do NOT put completion or success criteria here (WHAT counts as done); use Task framing for the persona and Approved objectives for those." /></span>
                   <textarea value={pairForm.manager_prompt} onChange={(e) => setPairForm((f) => ({ ...f, manager_prompt: e.target.value }))} />
                 </label>
                 )}
@@ -2045,7 +2069,7 @@ export function ExerciseConfigView() {
             )}
 
             <div className="form-actions">
-              <button className="btn-primary" type="submit">Save</button>
+              {saveButton}
               {editingId === null && (
                 <button
                   className="btn-secondary"
@@ -2055,14 +2079,8 @@ export function ExerciseConfigView() {
                   Draft with AI
                 </button>
               )}
-              <button
-                className="btn-secondary"
-                type="button"
-                onClick={() => { setTestError(null); setShowTestConfirm(true); }}
-              >
-                Test exercise
-              </button>
-              <button className="btn-secondary" type="button" onClick={closeForm}>Cancel</button>
+              {testButton}
+              {cancelButton}
             </div>
             {testError && <p className="alert alert--error">{testError}</p>}
 
@@ -2202,28 +2220,10 @@ export function ExerciseConfigView() {
                   <h3>{ex.title}</h3>
                   <span className="badge">{ex.status ?? 'draft'}</span>
                 </div>
-                {ex.description && <p>{ex.description}</p>}
-                {(ex.available_from || ex.available_until) && (
-                  <p className="exercise-card__meta">
-                    Availability: {ex.available_from ?? 'now'} to {ex.available_until ?? 'open'}
-                  </p>
-                )}
-                {ex.completion_criteria && (
-                  <p className="exercise-card__meta">Completion: {ex.completion_criteria}</p>
-                )}
                 {ex.objective_references?.length > 0 && (
                   <p className="exercise-card__meta">
                     Objectives: {ex.objective_references.map((ref) => ref.objective_slug).join(', ')}
                   </p>
-                )}
-                {activeTab !== 'ta_office_hours' && ex.hidden_tests && (
-                  <p className="exercise-card__meta">Hidden tests: private checks saved</p>
-                )}
-                {activeTab === 'ta_office_hours' && ex.persona_names && (
-                  <p className="exercise-card__meta">Personas: {ex.persona_names.split('\n').filter(Boolean).join(', ')}</p>
-                )}
-                {activeTab === 'pair_coding' && ex.mode && (
-                  <p className="exercise-card__meta">Mode: {ex.mode} · Focus: {ex.focus ?? 'medium'}</p>
                 )}
                 <div className="exercise-card__actions">
                   <button className="btn-secondary" onClick={() => openEdit(ex)}>Edit</button>

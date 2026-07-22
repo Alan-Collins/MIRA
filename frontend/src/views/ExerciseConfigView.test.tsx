@@ -168,6 +168,34 @@ describe('ExerciseConfigView — exercise list', () => {
     expect(screen.getByText(/draft/i)).toBeInTheDocument();
   });
 
+  it('shows only the title, objectives and actions on a card', async () => {
+    const detailed = [
+      {
+        ...EXERCISES[0],
+        completion_criteria: 'Student explains why tuples are immutable',
+        objective_references: [{ objective_slug: 'tuple-mutability', criterion_uids: [] }],
+        persona_names: 'Sam\nJo',
+        available_from: '2027-01-01T00:00:00Z',
+      },
+    ];
+    mockFetch.mockReturnValueOnce(makeResponse(detailed));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+
+    // Kept: title, status badge, objectives, the three actions.
+    expect(screen.getByText(/available/i)).toBeInTheDocument();
+    expect(screen.getByText(/Objectives: tuple-mutability/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^edit$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^test$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^delete$/i })).toBeInTheDocument();
+
+    // Dropped: task framing (completion_criteria), description, availability, personas.
+    expect(screen.queryByText(/Student explains why tuples are immutable/)).toBeNull();
+    expect(screen.queryByText('Basic stuff')).toBeNull();
+    expect(screen.queryByText(/Availability:/)).toBeNull();
+    expect(screen.queryByText(/Personas:/)).toBeNull();
+  });
+
   it('renders empty state when no exercises exist', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([]));
     await renderView();
@@ -191,6 +219,34 @@ describe('ExerciseConfigView — create form', () => {
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     expect(screen.getByLabelText(/title/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /add topic/i })).toBeInTheDocument();
+  });
+
+  it('repeats Save / Test exercise / Cancel in a header row at the top of the form', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+
+    const header = screen.getByTestId('form-header-actions');
+    expect(within(header).getByRole('button', { name: /^save$/i })).toBeInTheDocument();
+    expect(within(header).getByRole('button', { name: /^test exercise$/i })).toBeInTheDocument();
+    expect(within(header).getByRole('button', { name: /^cancel$/i })).toBeInTheDocument();
+
+    // Still present at the bottom too.
+    expect(screen.getAllByRole('button', { name: /^save$/i })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /^cancel$/i })).toHaveLength(2);
+  });
+
+  it('the top Cancel button closes the form', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    const header = screen.getByTestId('form-header-actions');
+    await user.click(within(header).getByRole('button', { name: /^cancel$/i }));
+    expect(screen.queryByTestId('form-header-actions')).toBeNull();
   });
 
   it('TA topics form starts with one question field and an Add Topic button', async () => {
@@ -262,7 +318,7 @@ describe('ExerciseConfigView — create form', () => {
     await user.click(await screen.findByRole('button', { name: /tuples \(1\)/i }));
     await user.click(screen.getByRole('checkbox', { name: /tuple mutability/i }));
     await user.type(screen.getByLabelText(/expected answer 1/i), 'Tuple item assignment raises TypeError.');
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
         (args[0] as string).includes('/exercises') && (args[1] as RequestInit).method === 'POST'
@@ -292,7 +348,7 @@ describe('ExerciseConfigView — create form', () => {
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.clear(screen.getByLabelText(/title/i));
     await user.type(screen.getByLabelText(/title/i), 'New One');
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
         (args[0] as string).includes('/exercises') && (args[1] as RequestInit).method === 'POST'
@@ -366,7 +422,7 @@ describe('ExerciseConfigView — create form', () => {
       target: { value: 'Student predicts tuple item assignment raises TypeError.' },
     });
     await user.selectOptions(screen.getByLabelText(/status/i), 'scheduled');
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
@@ -407,7 +463,7 @@ describe('ExerciseConfigView — create form', () => {
     await user.click(screen.getByRole('button', { name: /2 criteria/i }));
     await user.click(screen.getByRole('checkbox', { name: /predict typeerror/i }));
     await user.type(screen.getByLabelText(/expected answer 1/i), 'Tuples cannot be reassigned.');
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
@@ -444,7 +500,7 @@ describe('ExerciseConfigView — create form', () => {
     // Linking the objective without checking any criterion targets the whole rubric.
     await user.click(screen.getByRole('checkbox', { name: /tuple mutability/i }));
     await user.type(screen.getByLabelText(/title/i), 'Tuple Drill');
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
@@ -481,7 +537,7 @@ describe('ExerciseConfigView — create form', () => {
     await user.click(screen.getByRole('button', { name: /2 criteria/i }));
     await user.click(screen.getByRole('checkbox', { name: /predict typeerror/i }));
     await user.type(screen.getByLabelText(/title/i), 'Tuple Drill');
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
@@ -522,7 +578,7 @@ describe('ExerciseConfigView — create form', () => {
     const boxes = screen.getAllByRole('checkbox', { name: /predict typeerror/i });
     await user.click(boxes[boxes.length - 1]);
     await user.type(screen.getByLabelText(/title/i), 'Tuple Drill');
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
@@ -585,7 +641,7 @@ describe('ExerciseConfigView — create form', () => {
     await user.type(screen.getByLabelText(/title/i), 'Pair');
     setCodeField(/^starter code/i, 'def solve():\n    pass');
     setCodeField(/hidden tests/i, 'assert solve() == 42');
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
@@ -723,7 +779,7 @@ describe('ExerciseConfigView — create form', () => {
     await user.type(screen.getByLabelText(/title/i), 'Contrived');
     setCodeField(/snippet 1 code/i, "print(open('in.txt').read())");
     setCodeField(/snippet 1 sandbox setup script/i, 'echo seed > in.txt');
-    await user.click(screen.getByRole('button', { name: /^save$/i }));
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
 
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
@@ -793,7 +849,7 @@ describe('ExerciseConfigView — create form', () => {
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.type(screen.getByLabelText(/title/i), 'Setup');
     setCodeField(/sandbox setup script/i, 'mkdir data');
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
@@ -852,7 +908,7 @@ describe('ExerciseConfigView — delete flow', () => {
     const deleteButtons = screen.getAllByRole('button', { name: /delete/i });
     await user.click(deleteButtons[0]);
     expect(screen.getByText(/this cannot be undone/i)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /cancel/i }));
+    await user.click(screen.getAllByRole('button', { name: /cancel/i })[0]);
     expect(screen.queryByText(/this cannot be undone/i)).not.toBeInTheDocument();
     // No DELETE should fire — only the initial exercises GET and the mount
     // filter's course-runs GET.
@@ -903,7 +959,7 @@ describe('ExerciseConfigView — error handling', () => {
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.type(screen.getByLabelText(/title/i), 'Test');
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
     await waitFor(() =>
       expect(screen.getByText(/save failed/i)).toBeInTheDocument()
     );
@@ -930,7 +986,7 @@ describe('ExerciseConfigView — edit warning modal', () => {
     const updatedExercise = { ...EXERCISES[0], title: 'Updated Title' };
     mockFetch.mockReturnValueOnce(makeResponse(updatedExercise));
     mockFetch.mockReturnValueOnce(makeResponse([updatedExercise, EXERCISES[1]]));
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
     await waitFor(() => {
       expect(screen.queryByText(/student.*active session/i)).toBeNull();
     });
@@ -949,7 +1005,7 @@ describe('ExerciseConfigView — edit warning modal', () => {
     await user.click(editButtons[0]);
     // session-count returns 2
     mockFetch.mockReturnValueOnce(makeResponse({ active_count: 2 }));
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
     await waitFor(() =>
       expect(screen.getByText(/2 student/i)).toBeInTheDocument()
     );
@@ -964,7 +1020,7 @@ describe('ExerciseConfigView — edit warning modal', () => {
     const editButtons = screen.getAllByRole('button', { name: /edit/i });
     await user.click(editButtons[0]);
     mockFetch.mockReturnValueOnce(makeResponse({ active_count: 1 }));
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
     await waitFor(() => screen.getByRole('dialog'));
     // Cancel the modal (scope to dialog to avoid matching the form's Cancel button)
     const dialog = screen.getByRole('dialog');
@@ -985,7 +1041,7 @@ describe('ExerciseConfigView — edit warning modal', () => {
     const editButtons = screen.getAllByRole('button', { name: /edit/i });
     await user.click(editButtons[0]);
     mockFetch.mockReturnValueOnce(makeResponse({ active_count: 1 }));
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
     await waitFor(() => screen.getByRole('dialog'));
     const updatedExercise = { ...EXERCISES[0], title: 'Intro Python' };
     mockFetch.mockReturnValueOnce(makeResponse(updatedExercise));
@@ -1009,7 +1065,7 @@ describe('ExerciseConfigView — edit warning modal', () => {
     const newExercise = { ...EXERCISES[0], id: 10, title: 'Brand New' };
     mockFetch.mockReturnValueOnce(makeResponse(newExercise, true, 201));
     mockFetch.mockReturnValueOnce(makeResponse([newExercise]));
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
     // No dialog should appear for a create
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => {
@@ -1064,7 +1120,7 @@ describe('ExerciseConfigView — allow_student_reset checkbox', () => {
     const newExercise = { ...EXERCISES[0], id: 5, title: 'Locked Ex', allow_student_reset: false };
     mockFetch.mockReturnValueOnce(makeResponse(newExercise, true, 201));
     mockFetch.mockReturnValueOnce(makeResponse([newExercise]));
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
         (args[0] as string) === '/exercises' && (args[1] as RequestInit)?.method === 'POST'
@@ -1406,7 +1462,7 @@ describe('ExerciseConfigView — broken-code answer-key fields', () => {
     await user.type(screen.getByPlaceholderText(/specific defect/i), 'range(n) stops at n-1');
     await user.type(screen.getByPlaceholderText(/correct change that resolves/i), 'Use range(1, n + 1)');
     await user.type(screen.getByPlaceholderText(/coaching guidance for the AI/i), 'Be patient; let them trace it.');
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
@@ -1439,7 +1495,7 @@ describe('ExerciseConfigView — broken-code answer-key fields', () => {
     await user.type(screen.getByPlaceholderText(/what the code is meant to do/i), 'Sum 1..n inclusive');
     await user.type(screen.getByPlaceholderText(/specific defect/i), 'range(n) stops at n-1');
     await user.type(screen.getByPlaceholderText(/correct change that resolves/i), 'Use range(1, n + 1)');
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() => {
       const postCall = mockFetch.mock.calls.find((args) =>
@@ -1539,7 +1595,7 @@ describe('ExerciseConfigView — test exercise', () => {
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.type(screen.getByLabelText(/title/i), 'My Pair');
 
-    await user.click(screen.getByRole('button', { name: /test exercise/i }));
+    await user.click(screen.getAllByRole('button', { name: /test exercise/i })[0]);
     await user.click(screen.getByRole('button', { name: /start test session/i }));
 
     await waitFor(() => {
@@ -1583,7 +1639,7 @@ describe('ExerciseConfigView — test exercise', () => {
     await user.type(screen.getByLabelText(/title/i), 'Off By One');
     await user.type(screen.getByLabelText(/^description$/i), 'sum_to(n) should sum 1..n.');
 
-    await user.click(screen.getByRole('button', { name: /test exercise/i }));
+    await user.click(screen.getAllByRole('button', { name: /test exercise/i })[0]);
     await user.click(screen.getByRole('button', { name: /start test session/i }));
 
     await waitFor(() =>
@@ -1698,7 +1754,7 @@ describe('ExerciseConfigView — Draft with AI', () => {
     await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
     await waitFor(() => screen.getByText('Existing'));
     await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
-    await waitFor(() => screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => screen.getAllByRole('button', { name: /save/i })[0]);
     expect(screen.queryByRole('button', { name: /draft with ai/i })).not.toBeInTheDocument();
   });
 

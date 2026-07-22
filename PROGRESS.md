@@ -1,5 +1,34 @@
 # Progress
 
+## ✅ Manager exercise cards tile and slim down; form actions repeat at the top (2026-07-22)
+
+Exercise-authoring UI pass in [ExerciseConfigView.tsx](frontend/src/views/ExerciseConfigView.tsx)
+and [exercise-config.css](frontend/src/styles/exercise-config.css):
+
+- **Card slimmed to title + status + objectives + Edit/Test/Delete.** Dropped description,
+  availability window, `Completion:` (the task-framing text — the thing that prompted this),
+  hidden-tests note, personas and mode. Those belong in the editor, not the browse view.
+- **Cards tile horizontally.** `.exercise-list` is now `repeat(auto-fill, minmax(260px, 1fr))`,
+  matching the student `.card-grid`; the card is a flex column with `margin-top: auto` on the
+  actions so buttons line up across a row of unequal-height tiles.
+- **Save / Test exercise / Cancel repeated beside the form heading** (`.exercise-form__header`,
+  `data-testid="form-header-actions"`) so a long form doesn't have to be scrolled to act on.
+  The three buttons are shared React elements used by both rows, so they can't drift. "Draft
+  with AI" stays at the foot only. ~23 test queries moved to `getAllByRole(...)[0]` now that the
+  names are no longer unique.
+- **Help text for the two persona-input fields rewritten around WHAT vs HOW.** Confirmed against
+  the backend: `completion_criteria` ("Task framing for the persona") reaches the persona as a
+  `Completion criteria:` line inside `<exercise_instructions>` ([prompt_context.py](backend/src/mira/orchestration/prompt_context.py)
+  `criteria_block`) **and** reaches the grader as a top-level summarizer context key that drives
+  `exercise_outcome` — unless ticked completion criteria override it deterministically
+  ([summarizer.py](backend/src/mira/summarization/summarizer.py) `_apply_criterion_linked_completion`).
+  `manager_prompt` only ever reaches the persona. The old framing help ("does NOT affect mastery
+  scoring") was true but made the field sound inert; it now states the completion role and the
+  precedence.
+
+Tests: 3 new (card contents, header actions present, top Cancel closes the form). Full frontend
+suite 1387 passed.
+
 ## ✅ Completion is per-attempt: session-scope the criterion rule, add the targeted-criteria fallback (2026-07-21)
 
 Follow-up to the two-dot commit below, driven by Alan's question: should the assessed dot fill if
