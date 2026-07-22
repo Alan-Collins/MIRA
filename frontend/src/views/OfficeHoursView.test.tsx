@@ -742,6 +742,18 @@ describe('OfficeHoursView — description modal', () => {
     expect(screen.getByText('Practice recursion with a helper AI.')).toBeInTheDocument();
   });
 
+  it('renders the description as markdown', async () => {
+    const user = userEvent.setup();
+    const { container } = await renderWithDescription(
+      '## Goal\n\n- trace the loop\n\n```python\nprint(1)\n```'
+    );
+    await user.click(screen.getByRole('button', { name: /about/i }));
+
+    expect(screen.getByRole('heading', { name: 'Goal' })).toBeInTheDocument();
+    expect(screen.getByRole('listitem')).toHaveTextContent('trace the loop');
+    expect(container.querySelector('.modal--description pre code')).toHaveTextContent('print(1)');
+  });
+
   it('clicking × closes the description modal', async () => {
     const user = userEvent.setup();
     await renderWithDescription('Practice recursion with a helper AI.');

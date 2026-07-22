@@ -267,6 +267,12 @@
   resize: both;
 }
 
+/* Manager-authored markdown fills the dialog, which the reader can widen via
+   the resize grip — so it doesn't take `.help-content`'s fixed reading width. */
+.exercise-description {
+  max-width: none;
+}
+
 .modal--wide label {
   display: flex;
   flex-direction: column;

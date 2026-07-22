@@ -189,6 +189,47 @@
   font-weight: 700;
 }
 
+/* Fenced code blocks scroll horizontally rather than widening the container.
+   The inner <code> drops the inline-code chrome so it isn't double-boxed. */
+.help-content pre {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 13px;
+  margin: 0 0 12px;
+  max-width: 100%;
+  overflow-x: auto;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+
+.help-content pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre;
+}
+
+.help-content blockquote {
+  margin: 0 0 12px;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--border);
+  color: var(--text-muted);
+}
+
+.help-content hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 16px 0;
+}
+
+/* Leading heading shouldn't push itself off the top of its container. */
+.help-content > :first-child { margin-top: 0; }
+.help-content > :last-child { margin-bottom: 0; }
+
 /* ─── Help modal (per-interface "?" button) ─────────────────────────────── */
 /* Resizable via a native corner grip; a resize drag never dismisses
    (see useBackdropClose). The inner .help-modal-content scrolls, so the dialog

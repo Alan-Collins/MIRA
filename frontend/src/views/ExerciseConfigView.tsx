@@ -1777,7 +1777,7 @@ export function ExerciseConfigView() {
             ) : (
               <>
                 <label>
-                  Description
+                  <span className="label-header">Description <HelpIcon text="Shown to the student behind the exercise's About button. Markdown is supported — headings, bullet lists, `code`, fenced code blocks, tables and links all render." /></span>
                   <textarea value={pairForm.description} onChange={(e) => setPairForm((f) => ({ ...f, description: e.target.value }))} />
                 </label>
                 {activeTab === 'predict_run' && (

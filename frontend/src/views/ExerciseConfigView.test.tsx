@@ -1637,7 +1637,7 @@ describe('ExerciseConfigView — test exercise', () => {
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.type(screen.getByLabelText(/title/i), 'Off By One');
-    await user.type(screen.getByLabelText(/^description$/i), 'sum_to(n) should sum 1..n.');
+    await user.type(screen.getByLabelText(/^description/i), 'sum_to(n) should sum 1..n.');
 
     await user.click(screen.getAllByRole('button', { name: /test exercise/i })[0]);
     await user.click(screen.getByRole('button', { name: /start test session/i }));

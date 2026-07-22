@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ResizeHandle } from '../components/ResizeHandle';
-import { useBackdropClose } from '../hooks/useBackdropClose';
 import type { CodeSnapshot, Language, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
@@ -15,6 +14,7 @@ import { EditableCodePanel } from '../components/code/EditableCodePanel';
 import { NavigatorCodePanel } from '../components/code/NavigatorCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ExerciseDataFileList } from '../components/ExerciseDataFileList';
+import { ExerciseDescriptionModal } from '../components/ExerciseDescriptionModal';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ManagerBanner } from '../components/ManagerBanner';
 import { Tooltip } from '../components/Tooltip';
@@ -61,7 +61,6 @@ export function PairCodingView({ routeState }: Props) {
   const modeRef = useRef<string | null>(routeState?.mode ?? null);
   const [showResetModal, setShowResetModal] = useState(false);
   const [showDescriptionModal, setShowDescriptionModal] = useState(false);
-  const descriptionBackdrop = useBackdropClose(() => setShowDescriptionModal(false));
 
   const description = routeState?.exercise?.description ?? null;
 
@@ -394,16 +393,11 @@ export function PairCodingView({ routeState }: Props) {
           </div>
         </div>
       )}
-      {showDescriptionModal && (
-        <div className="modal-overlay" {...descriptionBackdrop}>
-          <div className="modal modal--description" role="dialog" aria-modal="true">
-            <div className="modal-header">
-              <h3>Exercise</h3>
-              <button className="btn-icon" aria-label="Close" onClick={() => setShowDescriptionModal(false)}>×</button>
-            </div>
-            <p>{description}</p>
-          </div>
-        </div>
+      {showDescriptionModal && description && (
+        <ExerciseDescriptionModal
+          description={description}
+          onClose={() => setShowDescriptionModal(false)}
+        />
       )}
       <TopBar
         logoLabel="MIRA"

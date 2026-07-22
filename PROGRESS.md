@@ -1,5 +1,31 @@
 # Progress
 
+## ✅ Exercise "About" modal renders its description as markdown (2026-07-22)
+
+The About modal dumped the raw description into a single `<p>`, so a manager writing anything
+structured — steps, a code sample, headings — got one unstyled run-on paragraph. The authoring
+field was already a `<textarea>`, so the newlines existed; only the render discarded them.
+
+- **New shared [ExerciseDescriptionModal.tsx](frontend/src/components/ExerciseDescriptionModal.tsx)**
+  rendering through the existing `renderMarkdown` (marked + DOMPurify) used by help and chat, so
+  descriptions inherit the same sanitization and link handling rather than a second markdown path.
+- **Replaced four byte-identical copies** of the inline modal in [BrokenCodeView.tsx](frontend/src/views/BrokenCodeView.tsx),
+  [OfficeHoursView.tsx](frontend/src/views/OfficeHoursView.tsx), [PairCodingView.tsx](frontend/src/views/PairCodingView.tsx)
+  and [PredictRunView.tsx](frontend/src/views/PredictRunView.tsx); each view's now-unused
+  `useBackdropClose` wiring went with them (the hook moved inside the component).
+- **Code fences, blockquotes and `hr` added to `.help-content`** in [help.css](frontend/src/styles/help.css) —
+  it styled inline `code` but never `pre`, so a fence would previously have rendered with
+  inline-code chrome around the whole block. Benefits the help page and modal too.
+- **Told managers the capability exists** via a `HelpIcon` on the Description field in
+  [ExerciseConfigView.tsx](frontend/src/views/ExerciseConfigView.tsx) — the feature is invisible
+  otherwise. This changed the field's accessible name to "Description Help", so one existing
+  `getByLabelText(/^description$/i)` query was relaxed to `/^description/i`.
+
+Tests: 9 new component tests (headings, lists, fences, inline spans, script-tag sanitization,
+close/backdrop behavior) plus an OfficeHoursView integration test asserting the markdown reaches
+the live modal. Full frontend suite 1404 passed; `tsc -b` clean; lint unchanged from baseline
+(35 pre-existing problems, verified against a stashed tree).
+
 ## ✅ Lint verb/label conflicts for vocabulary verbs, not just the literal case (2026-07-22)
 
 Follow-up to the autoselection fix below: with the editor no longer *creating* mismatches, the
