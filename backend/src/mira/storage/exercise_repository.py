@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from uuid import uuid4
 
 import aiosqlite
 
@@ -13,6 +14,11 @@ from ..exercise.utils import assign_persona_names, assign_persona_names_for_ta_t
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def new_exercise_uid() -> str:
+    """Fresh stable external uid for an exercise (module review keys on it)."""
+    return f"exercise_{uuid4().hex}"
 
 
 @dataclass(frozen=True)
@@ -177,6 +183,9 @@ class ExerciseRepository:
         test_draft_source_id: int | None = None,
     ) -> Exercise:
         now = _now_iso()
+        # Every exercise must carry a stable external uid; the manager create route
+        # never passes one, so mint it here when absent (imports supply their own).
+        exercise_uid = exercise_uid or new_exercise_uid()
         async with self._conn.execute(
             "INSERT INTO exercises"
             " (exercise_uid, slug, course_run_id, module_id, kind, title, description,"
@@ -234,14 +243,15 @@ class ExerciseRepository:
         now = _now_iso()
         async with self._conn.execute(
             "INSERT INTO exercises"
-            " (kind, title, description, manager_prompt, topics, ta_topics_json, status,"
-            "  objective_ids_json, completion_criteria,"
+            " (exercise_uid, kind, title, description, manager_prompt, topics, ta_topics_json,"
+            "  status, objective_ids_json, completion_criteria,"
             "  hidden_tests, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, persona_names,"
             "  created_by_user_id, target_user_id, before_script)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                kind, title, description, manager_prompt, topics, ta_topics_json, objective_ids_json,
+                new_exercise_uid(), kind, title, description, manager_prompt, topics,
+                ta_topics_json, objective_ids_json,
                 completion_criteria, hidden_tests,
                 now, now, mode, focus, starter_code,
                 starter_code_language, persona_names, created_by_user_id, target_user_id,

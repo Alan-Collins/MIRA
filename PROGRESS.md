@@ -1,5 +1,38 @@
 # Progress
 
+## ✅ Fix module-review crash on NULL exercise_uid + de-duplicate lint "proposed resolution" (2026-07-23)
+
+A module review crashed with `TypeError: sequence item 0: expected str instance, NoneType found`
+in `compute_fingerprint`. Root cause was a data defect, not a fingerprint bug: `exercises.exercise_uid`
+is nullable and the manager create route (`create_exercise`) never assigned one, so UI-created
+exercises had `exercise_uid = NULL`. The review pipeline keys suppressions, one-click fixes, audit
+entity ids, and display refs on that uid, so a NULL crashed the fingerprint (and silently broke
+suppression/fixes even when it didn't crash).
+
+- **Guarantee every exercise has a uid.** `ExerciseRepository.create()` now mints
+  `exercise_{uuid4().hex}` when none is passed (imports still supply their own); `create_user_exercise`
+  now sets one too. Added `new_exercise_uid()` helper.
+- **Backfill legacy rows.** `SqliteRepository._backfill_exercise_uids()` (run in `_post_connect_setup`)
+  assigns a uid to any existing `exercise_uid IS NULL` row.
+- **Fail loud, not cryptic.** `compute_fingerprint` now raises a clear `ValueError` on a `None` uid
+  instead of blowing up inside `sorted`/`join`.
+- **Lint "proposed resolution" de-dup.** Several deterministic lints passed the same text as both
+  `explanation` and `proposed_resolution`, so the panel rendered the identical paragraph twice. Added
+  an equality guard in `_emit` (nulls `proposed_resolution` when it equals the explanation) and dropped
+  the duplicating passes at the objective-lint, fix-less criterion-lint, and verb_kind_fit sites.
+  Resolutions that add information (one-click fixes, orphan/coverage guidance) are unchanged. Did not
+  delegate these to the AI review — the deterministic messages already state the fix; AI-authored
+  resolutions stay confined to the `exercise_evidence` finding.
+
+Also confirmed (no change needed): every pipeline LLM worker already stashes the raw response body
+before parsing and persists it to the audit log on both `ValidationError` and generic failure
+(summarizer, assignment digest, material indexing, objective extraction, module review) — the
+crash above was post-parse, so its body was already captured in a `status="succeeded"` audit row.
+
+Tests: fingerprint None-uid guard; create auto-assigns/keeps/uniquifies uid + create_user_exercise
+uid; verb_kind_fit and compound-lint findings carry no duplicate `proposed_resolution`. Full backend
+suite green (one unrelated pre-existing Docker-teardown flake in `test_lti_routes.py`).
+
 ## ✅ Exercise-config form stashes unsaved edits per-exercise, offers restore on reopen (2026-07-23)
 
 A manager reported losing a manager prompt they'd written for a pair-coding exercise after editing

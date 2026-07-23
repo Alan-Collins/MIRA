@@ -21,5 +21,13 @@ def compute_fingerprint(
     wording/severity drift doesn't re-fire an accepted finding; default ``""`` means the
     check code + entity uids alone identify the finding. All matching is exact.
     """
-    raw = check_code + "\n" + "\n".join(sorted(entity_uids)) + "\n" + salient
+    uids = list(entity_uids)
+    if any(u is None for u in uids):
+        # A None uid (e.g. an exercise with no ``exercise_uid``) can never form a stable
+        # suppression identity; fail loudly here instead of cryptically inside ``join``.
+        raise ValueError(
+            f"compute_fingerprint got a None entity uid for check {check_code!r}: {uids!r} — "
+            "every affected entity must have a stable external uid"
+        )
+    raw = check_code + "\n" + "\n".join(sorted(uids)) + "\n" + salient
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]

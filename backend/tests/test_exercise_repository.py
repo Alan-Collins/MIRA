@@ -69,6 +69,38 @@ async def test_create_with_defaults(repo: ExerciseRepository):
     assert ex.topics is None
 
 
+async def test_create_auto_assigns_exercise_uid(repo: ExerciseRepository):
+    # Every exercise must carry a stable external uid (module review keys
+    # suppressions/fixes/audit on it); the main create path never passed one.
+    ex = await repo.create(kind="pair_coding", title="Needs a uid")
+    assert ex.exercise_uid is not None
+    assert ex.exercise_uid.startswith("exercise_")
+
+
+async def test_create_keeps_explicit_exercise_uid(repo: ExerciseRepository):
+    ex = await repo.create(
+        kind="pair_coding", title="Imported", exercise_uid="exercise_imported"
+    )
+    assert ex.exercise_uid == "exercise_imported"
+
+
+async def test_create_uids_are_unique(repo: ExerciseRepository):
+    a = await repo.create(kind="pair_coding", title="A")
+    b = await repo.create(kind="pair_coding", title="B")
+    assert a.exercise_uid != b.exercise_uid
+
+
+async def test_create_user_exercise_auto_assigns_uid(repo: ExerciseRepository):
+    ex = await repo.create_user_exercise(
+        kind="pair_coding",
+        title="Custom",
+        created_by_user_id="1",
+        target_user_id="2",
+    )
+    assert ex.exercise_uid is not None
+    assert ex.exercise_uid.startswith("exercise_")
+
+
 # ---------------------------------------------------------------------------
 # list_by_kind
 # ---------------------------------------------------------------------------

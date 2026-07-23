@@ -638,6 +638,14 @@ class ModuleReviewService:
         # of uids than the display refs (exercise_evidence keys on the exercise uid alone
         # so which criteria the model flags this run doesn't re-fire an accepted finding).
         uids = fingerprint_uids if fingerprint_uids is not None else [ref["uid"] for ref in refs]
+        # A proposed resolution must add information beyond the explanation; when a check
+        # passes the same text for both (several deterministic lints already state their own
+        # fix), drop it so the UI doesn't render the identical paragraph twice.
+        if (
+            proposed_resolution is not None
+            and proposed_resolution.strip() == explanation.strip()
+        ):
+            proposed_resolution = None
         fingerprint = compute_fingerprint(check_code, uids, salient)
         state = "suppressed" if fingerprint in suppressions else "open"
         await self._review_repo.create_finding(
@@ -678,7 +686,6 @@ class ModuleReviewService:
                         explanation=warning["message"],
                         refs=[obj_ref],
                         salient=warning["code"],
-                        proposed_resolution=warning["message"],
                     )
                 per_criterion = lint_criteria(criteria, obj.label)
                 for crit, warnings in zip(criteria, per_criterion):
@@ -686,7 +693,9 @@ class ModuleReviewService:
                     for warning in warnings:
                         fix_kind = None
                         fix_payload = None
-                        resolution = warning["message"]
+                        # No distinct resolution by default — the lint message already
+                        # states the remedy, so the equality guard in ``_emit`` drops it.
+                        resolution: str | None = None
                         if warning["code"] in ("verb_label_mismatch", "verb_label_conflict"):
                             inferred = infer_verb(crit.label)
                             fix_kind = "set_criterion_verb"
@@ -781,7 +790,6 @@ class ModuleReviewService:
                         title=f"Verb/kind mismatch in “{ex.title}”",
                         explanation=_cap(issue.message),
                         refs=[_exercise_ref(ex)],
-                        proposed_resolution=_cap(issue.message),
                     )
             await self._review_repo.record_check(review_id, code, "succeeded")
         except Exception as exc:  # noqa: BLE001

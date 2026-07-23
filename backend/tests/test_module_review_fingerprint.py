@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 
+import pytest
+
 from mira.course.module_review_fingerprint import compute_fingerprint
 
 
@@ -50,3 +52,10 @@ def test_fingerprint_empty_salient_is_default() -> None:
     assert compute_fingerprint("orphan_criterion", ["criterion_1"]) == compute_fingerprint(
         "orphan_criterion", ["criterion_1"], ""
     )
+
+
+def test_fingerprint_rejects_none_uid_with_clear_error() -> None:
+    # A None entity uid (e.g. an exercise with no exercise_uid) must fail loudly
+    # here rather than blowing up cryptically inside the sorted/join.
+    with pytest.raises(ValueError, match="entity uid"):
+        compute_fingerprint("exercise_evidence", [None])  # type: ignore[list-item]

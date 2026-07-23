@@ -204,6 +204,8 @@ async def test_happy_path_produces_expected_findings(
     misfits = by_code["verb_kind_fit"]
     assert len(misfits) == 1
     assert misfits[0].severity == "high"
+    # The lint message already states the remedy, so no duplicate "proposed resolution".
+    assert misfits[0].proposed_resolution is None
 
     dates = by_code["date_window"]
     assert any(f.fix_kind == "set_entity_window" for f in dates)
@@ -234,6 +236,25 @@ async def test_verb_label_conflict_carries_a_set_criterion_verb_fix(
     assert conflict.fix_payload["criterion_uid"] == crits[0].criterion_uid
     assert conflict.fix_payload["verb"] == "predicts_traces"
     assert conflict.fix_payload["expected_verb"] == "states_defines"
+
+
+async def test_fixless_lint_has_no_duplicate_proposed_resolution(
+    service, course_repo, review_repo
+):
+    # A compound criterion trips a lint whose message already states the fix and which
+    # has no one-click fix: the finding must not repeat that text as a proposed resolution.
+    run, module = await _run_and_module(course_repo)
+    await _objective(
+        course_repo, run, module, slug="obj-a",
+        criteria=[("Reads a file and writes its length to stdout.", "writes_implements")],
+    )
+
+    _review, findings = await _run_review(service, review_repo, run, module)
+
+    lint = [f for f in findings if f.check_code == "criterion_lint"]
+    compound = [f for f in lint if f.fix_kind is None and "compound" in f.title]
+    assert compound, "expected a fix-less compound lint finding"
+    assert all(f.proposed_resolution is None for f in compound)
 
 
 # --- Aggregated skip / freshness ----------------------------------------

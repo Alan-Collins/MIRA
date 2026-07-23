@@ -45,7 +45,29 @@ class SqliteRepository:
 
     async def _post_connect_setup(self) -> None:
         await self._reset_stale_pipeline_statuses()
+        await self._backfill_exercise_uids()
         await self._seed_system_config()
+
+    async def _backfill_exercise_uids(self) -> None:
+        """Mint a stable uid for legacy exercises created before uids were assigned.
+
+        Module review keys suppressions/fixes/audit on ``exercise_uid``; a NULL one
+        breaks (and formerly crashed) the pipeline. New rows get a uid at insert time;
+        this covers rows already in an existing DB.
+        """
+        from .exercise_repository import new_exercise_uid
+
+        async with self._db.execute(
+            "SELECT id FROM exercises WHERE exercise_uid IS NULL"
+        ) as cur:
+            rows = await cur.fetchall()
+        for (row_id,) in rows:
+            await self._db.execute(
+                "UPDATE exercises SET exercise_uid = ? WHERE id = ?",
+                (new_exercise_uid(), row_id),
+            )
+        if rows:
+            await self._db.commit()
 
     async def _reset_stale_pipeline_statuses(self) -> None:
         """Reset any pipeline_status='running' left over from a previous server crash."""
