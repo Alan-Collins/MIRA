@@ -264,15 +264,31 @@ function authHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
 }
 
-// The open exercise-config form is snapshotted to localStorage so that launching
-// a test session (which navigates away to the live view) and returning later
-// restores the form in exactly the state it was left.
+// The open exercise-config form is stashed to localStorage so unsaved work
+// survives interruptions: launching a test session (which navigates away to the
+// live view), a browser reload, or an idle logout (clearToken deliberately
+// leaves this key alone).
 //
-// Bump the version suffix whenever the persisted form shape changes: a snapshot
-// written by an older build is simply ignored (readFormSnapshot returns null)
-// rather than restored into an incompatible render. v2 = per-topic TA objectives
-// + expected_answers (replacing the old expected_components shape).
-const FORM_SNAPSHOT_KEY = 'mira:exercise-config-form:v2';
+// Stashes are keyed per exercise — an existing exercise's id, or 'new' for one
+// not yet saved — so editing one exercise never clobbers unsaved work on
+// another, and reopening an exercise with an unresolved stash can offer to
+// restore it. `activeKey` records which form was open at the last write, so a
+// navigate-away and return remounts that exact form (without a banner).
+//
+// Bump the version suffix whenever the persisted form shape changes: an older
+// build's stash is simply ignored rather than restored into an incompatible
+// render. v3 = per-exercise keyed stash (was a single-slot snapshot); v2 was
+// per-topic TA objectives + expected_answers.
+//
+// Each form is stored under its own key (`…:entry:<key>`) and a tiny pointer
+// (`…:active`) names the form open at the last write. Per-form keys keep the
+// hot path — persisting on every keystroke — a single small write, never a
+// read-modify-write of one big blob holding every exercise's stash.
+const STASH_PREFIX = 'mira:exercise-config-stash:v3';
+const STASH_ACTIVE_KEY = `${STASH_PREFIX}:active`;
+function stashEntryStorageKey(key: string): string {
+  return `${STASH_PREFIX}:entry:${key}`;
+}
 
 type FormSnapshot = {
   activeTab: TabKind;
@@ -289,25 +305,49 @@ type FormSnapshot = {
   predictionItems?: PredictionItemDraft[];
 };
 
-function readFormSnapshot(): FormSnapshot | null {
+// A stash entry pairs the form snapshot with when it was last touched and the
+// exercise version (`updated_at`) the edits branched from (null for a new
+// exercise), so the restore banner can report the stash's age.
+type StashEntry = { snapshot: FormSnapshot; savedAt: string; baseUpdatedAt: string | null };
+
+// Stash identity for a given form: an existing exercise's id, or 'new'.
+function formStashKey(editingId: number | null): string {
+  return editingId === null ? 'new' : String(editingId);
+}
+
+function readStashEntry(key: string): StashEntry | null {
   try {
-    const raw = localStorage.getItem(FORM_SNAPSHOT_KEY);
-    return raw ? (JSON.parse(raw) as FormSnapshot) : null;
+    const raw = localStorage.getItem(stashEntryStorageKey(key));
+    return raw ? (JSON.parse(raw) as StashEntry) : null;
   } catch {
     return null;
   }
 }
 
-function writeFormSnapshot(snapshot: FormSnapshot): void {
+// The entry for the form open at the last write — drives auto-restore when the
+// view remounts after navigating away (e.g. returning from a test session).
+function readActiveStash(): StashEntry | null {
+  const active = localStorage.getItem(STASH_ACTIVE_KEY);
+  return active ? readStashEntry(active) : null;
+}
+
+// Persist (or overwrite) one form's stash and mark it the active form.
+function putStashEntry(key: string, entry: StashEntry): void {
   try {
-    localStorage.setItem(FORM_SNAPSHOT_KEY, JSON.stringify(snapshot));
+    localStorage.setItem(stashEntryStorageKey(key), JSON.stringify(entry));
+    localStorage.setItem(STASH_ACTIVE_KEY, key);
   } catch {
     /* ignore quota / serialization errors */
   }
 }
 
-function clearFormSnapshot(): void {
-  localStorage.removeItem(FORM_SNAPSHOT_KEY);
+// Drop one form's stash (on save, cancel, or explicit discard). Also clears the
+// active pointer when it named the dropped form, so a later remount won't reopen it.
+function dropStashEntry(key: string): void {
+  localStorage.removeItem(stashEntryStorageKey(key));
+  if (localStorage.getItem(STASH_ACTIVE_KEY) === key) {
+    localStorage.removeItem(STASH_ACTIVE_KEY);
+  }
 }
 
 // The exercise-list module filter is remembered so a manager building a course
@@ -385,8 +425,16 @@ function toInputDateTime(value: string | null | undefined): string {
   return value.slice(0, 16);
 }
 
+// Human-friendly timestamp for the unsaved-changes restore banner.
+function formatStashTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'a previous session';
+  return d.toLocaleString();
+}
+
 export function ExerciseConfigView() {
-  const restored = useRef<FormSnapshot | null>(readFormSnapshot()).current;
+  const restoredStash = useRef<StashEntry | null>(readActiveStash()).current;
+  const restored = restoredStash?.snapshot ?? null;
   const [activeTab, setActiveTab] = useState<TabKind>(restored?.activeTab ?? 'ta_office_hours');
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [loading, setLoading] = useState(true);
@@ -409,6 +457,13 @@ export function ExerciseConfigView() {
   );
   // Manager "test exercise" state for the open form.
   const [testDraftId, setTestDraftId] = useState<number | null>(restored?.testDraftId ?? null);
+  // The exercise version the open edit branched from — stashed so the restore
+  // banner can report its age, and preserved across a navigate-away/return.
+  const [editBaseUpdatedAt, setEditBaseUpdatedAt] = useState<string | null>(restoredStash?.baseUpdatedAt ?? null);
+  // When set, a stash for the just-reopened exercise is offered for restore; the
+  // snapshot effect is suspended until the manager restores or discards it, so
+  // loading the server copy can't overwrite the stashed edits first.
+  const [stashOffer, setStashOffer] = useState<{ key: string; savedAt: string } | null>(null);
   const [testSessions, setTestSessions] = useState<TestSessionItem[]>([]);
   const [showTestConfirm, setShowTestConfirm] = useState(false);
   const [testError, setTestError] = useState<string | null>(null);
@@ -551,12 +606,19 @@ export function ExerciseConfigView() {
     writeFilterSelection({ courseRunId: filterCourseRunId, moduleId: filterModuleId });
   }, [filterCourseRunId, filterModuleId]);
 
-  // Keep the form snapshot in sync so navigating away (to a test session) and
-  // back restores the form exactly as left. Cleared on save/cancel/delete.
+  // Keep the form's stash in sync so navigating away (to a test session), a
+  // reload, or an idle logout leaves the unsaved work recoverable. Cleared on
+  // save/cancel/delete. Suspended while a restore is being offered so loading
+  // the server copy can't overwrite the very stash the banner is offering.
   useEffect(() => {
     if (!showForm) return;
-    writeFormSnapshot({ activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject, predictionItems });
-  }, [showForm, activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject, predictionItems]);
+    if (stashOffer) return;
+    putStashEntry(formStashKey(editingId), {
+      snapshot: { activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject, predictionItems },
+      savedAt: new Date().toISOString(),
+      baseUpdatedAt: editBaseUpdatedAt,
+    });
+  }, [showForm, stashOffer, activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject, predictionItems, editBaseUpdatedAt]);
 
   // Once the card-triggered edit form is populated for the pending exercise,
   // launch its test session. Guarded so it fires exactly once per request.
@@ -571,6 +633,9 @@ export function ExerciseConfigView() {
   // Card "Test" button: load the saved exercise into the form, then test it.
   function startTestFromCard(ex: Exercise) {
     openEdit(ex);
+    // Testing from a card runs against the saved copy — don't let a pending
+    // restore offer suspend the snapshot the test-launch flow needs to write.
+    setStashOffer(null);
     setPendingTestId(ex.id);
   }
 
@@ -703,7 +768,10 @@ export function ExerciseConfigView() {
     setTestSessions([]);
     setTestError(null);
     resetDraftState();
-    clearFormSnapshot();
+    // A fresh "New exercise" is an explicit clean start: drop any 'new' stash.
+    dropStashEntry('new');
+    setEditBaseUpdatedAt(null);
+    setStashOffer(null);
     setShowForm(true);
     void loadCourseData(prefillModule ? Number(filterCourseRunId) : undefined);
   }
@@ -720,7 +788,12 @@ export function ExerciseConfigView() {
     setTestDraftId(null);
     setTestError(null);
     resetDraftState();
-    clearFormSnapshot();
+    // The stash is NOT cleared on open — reopening an exercise with unsaved work
+    // offers to restore it rather than silently discarding it. Load the server
+    // copy below; the write effect stays suspended while the offer is pending.
+    setEditBaseUpdatedAt(ex.updated_at);
+    const existingStash = readStashEntry(formStashKey(ex.id));
+    setStashOffer(existingStash ? { key: formStashKey(ex.id), savedAt: existingStash.savedAt } : null);
     void loadTestSessions(ex.id);
     if (activeTab === 'ta_office_hours') {
       setTaForm({
@@ -916,14 +989,45 @@ export function ExerciseConfigView() {
     }
   }
 
-  // Reset all open-form state and drop the persisted snapshot.
+  // Reset all open-form state and drop this form's stash. Reached on a
+  // successful save and on an explicit Cancel — both mean the unsaved work is
+  // resolved, so the stash (and its active-form marker) should go.
   function closeForm() {
+    dropStashEntry(formStashKey(editingId));
     setShowForm(false);
     setTestDraftId(null);
     setTestSessions([]);
     setTestError(null);
+    setStashOffer(null);
+    setEditBaseUpdatedAt(null);
     resetDraftState();
-    clearFormSnapshot();
+  }
+
+  // Apply a previously stashed (unsaved) edit into the open form, replacing the
+  // freshly-loaded server copy. Snapshotting resumes once the offer is cleared.
+  function restoreStash() {
+    if (!stashOffer) return;
+    const entry = readStashEntry(stashOffer.key);
+    setStashOffer(null);
+    if (!entry) return;
+    const s = entry.snapshot;
+    setActiveTab(s.activeTab);
+    setEditingId(s.editingId);
+    setTestDraftId(s.testDraftId);
+    setTaForm(s.taForm);
+    setPairForm(s.pairForm);
+    setMetaForm({ ...EMPTY_META_FORM, ...s.metaForm });
+    setPredictionItems(s.predictionItems ?? [makePredictionItem()]);
+    setDraftSelection(s.draftSelection ?? {});
+    setDraftSubject(s.draftSubject ?? '');
+    setEditBaseUpdatedAt(entry.baseUpdatedAt);
+  }
+
+  // Discard the offered stash and keep the freshly-loaded server copy.
+  function discardStash() {
+    if (!stashOffer) return;
+    dropStashEntry(stashOffer.key);
+    setStashOffer(null);
   }
 
   // Clear the "Draft with AI" modal inputs and request state. Called whenever the
@@ -1100,9 +1204,12 @@ export function ExerciseConfigView() {
         draftExerciseId: testDraftId,
       });
       setTestDraftId(draftId);
-      // Snapshot the form now so it is restored when the manager returns.
-      writeFormSnapshot({
-        activeTab, editingId, testDraftId: draftId, taForm, pairForm, metaForm, predictionItems,
+      // Stash the form now (as the active form) so it is restored when the
+      // manager returns from the test session.
+      putStashEntry(formStashKey(editingId), {
+        snapshot: { activeTab, editingId, testDraftId: draftId, taForm, pairForm, metaForm, draftSelection, draftSubject, predictionItems },
+        savedAt: new Date().toISOString(),
+        baseUpdatedAt: editBaseUpdatedAt,
       });
       if (activeTab === 'ta_office_hours') {
         // One topic per test session: route through the persona picker.
@@ -1534,6 +1641,19 @@ export function ExerciseConfigView() {
                 {cancelButton}
               </div>
             </div>
+
+            {stashOffer && (
+              <div className="alert alert--warning" role="alert" data-testid="stash-restore">
+                <span>
+                  You have unsaved changes to this exercise from {formatStashTime(stashOffer.savedAt)}.
+                  The saved version is shown below.
+                </span>
+                <div className="form-actions">
+                  <button type="button" className="btn-primary btn-sm" onClick={restoreStash}>Restore unsaved changes</button>
+                  <button type="button" className="btn-secondary btn-sm" onClick={discardStash}>Discard</button>
+                </div>
+              </div>
+            )}
 
             <label>
               Title

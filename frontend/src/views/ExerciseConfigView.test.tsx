@@ -15,6 +15,13 @@ beforeAll(() => {
   vi.stubGlobal('cancelAnimationFrame', () => {});
 });
 
+// The open form is stashed to localStorage and auto-restored on mount, so a form
+// left open by one test would otherwise bleed into the next. Start each test with
+// clean storage; describes that seed it do so in their own (later) beforeEach.
+beforeEach(() => {
+  localStorage.clear();
+});
+
 // Set the entire contents of a CodeField (CodeMirror editor) located by its
 // accessible name. user.type/fireEvent don't drive contenteditable editors, so
 // dispatch a document-replacing transaction directly, like the panel's own tests.
@@ -1913,5 +1920,124 @@ describe('ExerciseConfigView — module filter', () => {
     expect(screen.getByText('Lists Exercise')).toBeInTheDocument();
     expect(screen.getByText('Orphan Exercise')).toBeInTheDocument();
     expect(screen.queryByLabelText(/filter by module/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('ExerciseConfigView — unsaved-changes stash', () => {
+  const STASH_PREFIX = 'mira:exercise-config-stash:v3';
+  const entryKey = (key: string) => `${STASH_PREFIX}:entry:${key}`;
+  const activeKey = `${STASH_PREFIX}:active`;
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    localStorage.clear();
+  });
+
+  // A complete ta_office_hours form snapshot (editing exercise 1) with a
+  // distinctive title so restore/clobber can be asserted via the Title input.
+  function taSnapshot(title: string) {
+    return {
+      activeTab: 'ta_office_hours',
+      editingId: 1,
+      testDraftId: null,
+      taForm: {
+        title,
+        ta_topics: [{ uid: 'lists', question: 'Q?', objective_references: [], expected_answers: [''] }],
+        manager_prompt: 'STASHED PROMPT',
+        allow_student_reset: true,
+      },
+      pairForm: {
+        title: '', description: '', manager_prompt: '', intended_behavior: '', the_bug: '', the_fix: '',
+        mode: 'driver', focus: 'medium', starter_code: '', starter_code_language: 'python',
+        before_script: '', run_mem_limit_mb: '', run_timeout_s: '', allow_student_reset: true,
+      },
+      metaForm: {
+        slug: '', course_run_id: '', module_id: '', status: 'draft', available_from: '',
+        available_until: '', archived_at: '', objective_references: [], completion_criterion_uids: [],
+        completion_criteria: '', hidden_tests: '',
+      },
+      predictionItems: [],
+    };
+  }
+
+  function seedEntry(key: string, entry: { snapshot: ReturnType<typeof taSnapshot>; savedAt: string; baseUpdatedAt: string | null }) {
+    localStorage.setItem(entryKey(key), JSON.stringify(entry));
+  }
+
+  function readEntry(key: string): { snapshot: ReturnType<typeof taSnapshot> } | undefined {
+    const raw = localStorage.getItem(entryKey(key));
+    return raw ? JSON.parse(raw) : undefined;
+  }
+
+  it('offers to restore an unsaved stash when reopening an exercise, and applies it on Restore', async () => {
+    seedEntry('1', { snapshot: taSnapshot('STASHED TITLE'), savedAt: '2026-07-23T10:00:00Z', baseUpdatedAt: '2026-01-01T00:00:00Z' });
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    // No active pointer, so the form does not auto-open — open it via Edit.
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+    // Banner is offered; the server copy is shown until the manager chooses.
+    expect(screen.getByTestId('stash-restore')).toBeInTheDocument();
+    expect((screen.getByLabelText(/title/i) as HTMLInputElement).value).toBe('Intro Python');
+    // Loading the server copy must not clobber the stash it is offering.
+    expect(readEntry('1')!.snapshot.taForm.title).toBe('STASHED TITLE');
+    await user.click(screen.getByRole('button', { name: /restore/i }));
+    expect((screen.getByLabelText(/title/i) as HTMLInputElement).value).toBe('STASHED TITLE');
+    expect(screen.queryByTestId('stash-restore')).toBeNull();
+  });
+
+  it('discards the stash and keeps the server copy on Discard', async () => {
+    seedEntry('1', { snapshot: taSnapshot('STASHED TITLE'), savedAt: '2026-07-23T10:00:00Z', baseUpdatedAt: '2026-01-01T00:00:00Z' });
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+    await user.click(screen.getByRole('button', { name: /discard/i }));
+    expect(screen.queryByTestId('stash-restore')).toBeNull();
+    expect((screen.getByLabelText(/title/i) as HTMLInputElement).value).toBe('Intro Python');
+    // The discarded content is gone; any stash now tracks the live server copy.
+    expect(readEntry('1')?.snapshot.taForm.title ?? 'Intro Python').toBe('Intro Python');
+  });
+
+  it('auto-restores the active form on remount without showing the banner', async () => {
+    seedEntry('1', { snapshot: taSnapshot('RESTORED ON MOUNT'), savedAt: '2026-07-23T10:00:00Z', baseUpdatedAt: '2026-01-01T00:00:00Z' });
+    localStorage.setItem(activeKey, '1');
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => expect((screen.getByLabelText(/title/i) as HTMLInputElement).value).toBe('RESTORED ON MOUNT'));
+    expect(screen.queryByTestId('stash-restore')).toBeNull();
+  });
+
+  it('does not clobber another exercise stash while editing one', async () => {
+    seedEntry('2', { snapshot: { ...taSnapshot('EX2 STASH'), editingId: 2 }, savedAt: '2026-07-23T10:00:00Z', baseUpdatedAt: '2026-01-02T00:00:00Z' });
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]); // exercise 1
+    const title = screen.getByLabelText(/title/i);
+    await user.clear(title);
+    await user.type(title, 'X');
+    await waitFor(() => expect(readEntry('1')).toBeDefined());
+    // Exercise 2's stash is untouched.
+    expect(readEntry('2')!.snapshot.taForm.title).toBe('EX2 STASH');
+  });
+
+  it('clears the stash after a successful save', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+    await user.type(screen.getByLabelText(/title/i), ' Z');
+    await waitFor(() => expect(readEntry('1')).toBeDefined());
+    mockFetch.mockReturnValueOnce(makeResponse({ active_count: 0 })); // session-count
+    mockFetch.mockReturnValueOnce(makeResponse({ ...EXERCISES[0] })); // PUT
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES)); // refetch list
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
+    await waitFor(() => expect(readEntry('1')).toBeUndefined());
   });
 });

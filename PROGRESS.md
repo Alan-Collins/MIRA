@@ -1,5 +1,37 @@
 # Progress
 
+## ✅ Exercise-config form stashes unsaved edits per-exercise, offers restore on reopen (2026-07-23)
+
+A manager reported losing a manager prompt they'd written for a pair-coding exercise after editing
+a targeted learning objective — the prompt appeared erased. (The DB copy was unrecoverable: no
+backup, WAL, or audit record held it.) Hardened the existing localStorage form-snapshot in
+`ExerciseConfigView` into a genuine loss-prevention stash so unsaved work survives interruptions
+(reload, navigate-away to a test session, idle logout — `clearToken` already leaves the stash key
+alone).
+
+Changes (all client-side, no schema/backend):
+- **Per-exercise keying.** Replaced the single-slot `mira:exercise-config-form:v2` snapshot with a
+  per-form store: each form under `…:v3:entry:<id|'new'>` plus a tiny `…:v3:active` pointer naming
+  the form open at the last write (drives navigate-away auto-restore). Editing one exercise no
+  longer clobbers another's unsaved stash. Per-form keys also keep the hot path (persist on every
+  keystroke) a single small write, not a read-modify-write of one big blob.
+- **Stop clearing on open.** `openEdit` no longer discards the stash. Reopening an exercise that has
+  an unresolved stash shows a non-destructive banner ("You have unsaved changes… the saved version
+  is shown below") with **Restore unsaved changes** / **Discard**. The snapshot effect is suspended
+  while the offer is pending so loading the server copy can't overwrite the stash first.
+- **Clear only on resolution.** The stash is dropped on successful save, explicit Cancel, and
+  explicit Discard. A fresh "New exercise" drops the `'new'` stash.
+- Tracks `editBaseUpdatedAt` (the exercise version the edit branched from) in each entry for the
+  banner's age line.
+
+Tests: 5 new (`ExerciseConfigView — unsaved-changes stash`): restore-on-reopen (+ proves the server
+load doesn't clobber the offered stash), discard, navigate-away auto-restore without banner,
+per-exercise isolation, save clears the stash. Added a file-level `beforeEach(localStorage.clear())`
+since forms now auto-restore across mounts (would otherwise bleed between tests). Typecheck clean.
+Note: two broken-code CodeMirror tests flake at the 5s default timeout under full-suite contention —
+**pre-existing** (confirmed the same timeout on `main` via stash), unrelated to this change; they
+pass comfortably (3.3–3.8s) when the file runs alone.
+
 ## ✅ "Run hidden tests" diagnostic now mounts saved-exercise data files (2026-07-22)
 
 A manager uploaded data files to a pair-coding exercise and used **Run hidden tests** (the control
