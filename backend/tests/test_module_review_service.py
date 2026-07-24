@@ -257,6 +257,93 @@ async def test_practice_excluded_objective_skips_lint_but_keeps_material_support
     ), "material_support should still evaluate a practice-excluded objective"
 
 
+async def test_dangling_reference_flags_unknown_slug_and_uid(
+    service, course_repo, exercise_repo, review_repo
+):
+    """An exercise whose targeting/completion points at a deleted objective or a
+    regenerated criterion uid gets a high-severity dangling_reference finding."""
+    run, module = await _run_and_module(course_repo)
+    _obj, crits = await _objective(
+        course_repo, run, module, slug="real-obj", label="Real Obj",
+        criteria=[("Writes a loop", "writes_implements")],
+    )
+    good_uid = crits[0].criterion_uid
+    ghost_uid = "crit_" + "f" * 32
+    await exercise_repo.create(
+        kind="pair_coding", mode="driver", title="Mis-wired ex",
+        exercise_uid="exercise_stale", slug="stale-ex",
+        course_run_id=run.id, module_id=module.id,
+        objective_ids_json='["real-obj", "deleted-obj"]',
+        objective_criteria_uids_json=json.dumps({"real-obj": [good_uid, ghost_uid]}),
+        completion_criterion_uids_json=json.dumps([good_uid]),
+    )
+
+    _review, findings = await _run_review(service, review_repo, run, module)
+    dangling = [f for f in findings if f.check_code == "dangling_reference"]
+    assert len(dangling) == 1
+    f = dangling[0]
+    assert f.severity == "high"
+    assert f.entity_refs[0]["uid"] == "exercise_stale"
+    assert "deleted-obj" in f.explanation
+    assert f.fix_kind is None
+    # No bare uid leaks into the message.
+    assert ghost_uid not in f.explanation
+
+
+async def test_dangling_reference_flags_untargeted_completion_criterion(
+    service, course_repo, exercise_repo, review_repo
+):
+    """A completion criterion the exercise does not target is flagged medium: no evidence
+    is gathered for it, so completion may never trigger."""
+    run, module = await _run_and_module(course_repo)
+    _obj, crits = await _objective(
+        course_repo, run, module, slug="obj-x", label="Obj X",
+        criteria=[("Writes a function", "writes_implements"),
+                  ("Explains recursion", "explains_justifies")],
+    )
+    targeted_uid = crits[0].criterion_uid
+    untargeted_uid = crits[1].criterion_uid  # valid, but not targeted by the exercise
+    await exercise_repo.create(
+        kind="pair_coding", mode="driver", title="Completion mismatch",
+        exercise_uid="exercise_cm", slug="cm-ex",
+        course_run_id=run.id, module_id=module.id,
+        objective_ids_json='["obj-x"]',
+        objective_criteria_uids_json=json.dumps({"obj-x": [targeted_uid]}),
+        completion_criterion_uids_json=json.dumps([targeted_uid, untargeted_uid]),
+    )
+
+    _review, findings = await _run_review(service, review_repo, run, module)
+    dangling = [f for f in findings if f.check_code == "dangling_reference"]
+    assert len(dangling) == 1
+    f = dangling[0]
+    assert f.severity == "medium"
+    assert "Explains recursion" in f.explanation
+    assert untargeted_uid not in f.explanation
+
+
+async def test_dangling_reference_clean_exercise_no_finding(
+    service, course_repo, exercise_repo, review_repo
+):
+    run, module = await _run_and_module(course_repo)
+    _obj, crits = await _objective(
+        course_repo, run, module, slug="obj-ok", label="Obj OK",
+        criteria=[("Writes a loop", "writes_implements")],
+    )
+    uid = crits[0].criterion_uid
+    await exercise_repo.create(
+        kind="pair_coding", mode="driver", title="Clean ex",
+        exercise_uid="exercise_ok", slug="ok-ex",
+        course_run_id=run.id, module_id=module.id,
+        objective_ids_json='["obj-ok"]',
+        objective_criteria_uids_json=json.dumps({"obj-ok": [uid]}),
+        completion_criterion_uids_json=json.dumps([uid]),
+    )
+
+    review, findings = await _run_review(service, review_repo, run, module)
+    assert review.check_status["dangling_reference"]["status"] == "succeeded"
+    assert [f for f in findings if f.check_code == "dangling_reference"] == []
+
+
 async def test_verb_label_conflict_carries_a_set_criterion_verb_fix(
     service, course_repo, review_repo
 ):
@@ -434,7 +521,7 @@ async def test_empty_module_all_skipped_completes(service, course_repo, review_r
     assert {v["status"] for v in review.check_status.values()} == {"skipped"}
     # No LLM wired on this fixture, so the AI check is not part of the run at all.
     assert set(review.check_status) == {
-        "criterion_lint", "orphan_criterion", "verb_kind_fit",
+        "criterion_lint", "orphan_criterion", "dangling_reference", "verb_kind_fit",
         "date_window", "material_support", "pipeline_freshness",
     }
     assert review.status == "complete"

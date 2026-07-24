@@ -16,6 +16,7 @@ from typing import Any
 _CHECK_ORDER = (
     "criterion_lint",
     "orphan_criterion",
+    "dangling_reference",
     "verb_kind_fit",
     "date_window",
     "material_support",

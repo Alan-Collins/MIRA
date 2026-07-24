@@ -93,6 +93,7 @@ type Props = {
 const CHECK_CODES: Array<{ code: string; label: string }> = [
   { code: 'criterion_lint', label: 'Criterion lint' },
   { code: 'orphan_criterion', label: 'Orphan criteria' },
+  { code: 'dangling_reference', label: 'Stale references' },
   { code: 'verb_kind_fit', label: 'Verb/kind fit' },
   { code: 'date_window', label: 'Date windows' },
   { code: 'material_support', label: 'Material support' },

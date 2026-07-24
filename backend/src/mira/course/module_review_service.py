@@ -55,6 +55,7 @@ _EXTRACTION_PIPELINE = "course_objective_extraction"
 # ``exercise_evidence`` is added in session 03).
 CHECK_CRITERION_LINT = "criterion_lint"
 CHECK_ORPHAN_CRITERION = "orphan_criterion"
+CHECK_DANGLING_REFERENCE = "dangling_reference"
 CHECK_VERB_KIND_FIT = "verb_kind_fit"
 CHECK_DATE_WINDOW = "date_window"
 CHECK_MATERIAL_SUPPORT = "material_support"
@@ -359,6 +360,7 @@ class ModuleReviewService:
             suppressions = await self._review_repo.list_suppression_fingerprints(module.id)
             await self._check_criterion_lint(review_id, module.id, ctx, suppressions)
             await self._check_orphan_criterion(review_id, module.id, ctx, suppressions)
+            await self._check_dangling_references(review_id, module.id, ctx, suppressions)
             await self._check_verb_kind_fit(review_id, module.id, ctx, suppressions)
             await self._check_date_window(review_id, module.id, run, module, ctx, suppressions)
             await self._check_material_support(review_id, module.id, ctx, suppressions)
@@ -801,6 +803,120 @@ class ModuleReviewService:
             await self._review_repo.record_check(review_id, code, "succeeded")
         except Exception as exc:  # noqa: BLE001
             logger.exception("orphan_criterion check failed for review %s", review_id)
+            await self._review_repo.record_check(review_id, code, "failed", error=str(exc))
+
+    async def _check_dangling_references(
+        self, review_id: int, module_id: int, ctx: "_ReviewContext", suppressions: set[str]
+    ) -> None:
+        """Flag exercises whose targeting/completion JSON references entities that no longer
+        exist, or whose completion set names a criterion the exercise does not target.
+
+        Dangling references are otherwise invisible: every consumer silently filters
+        unknown slugs/uids, so a criterion that was regenerated (new uid) or an objective
+        that was deleted leaves the exercise quietly mis-wired — a criterion may go
+        unscored or an exercise may never mark complete. No one-click fix: stripping a
+        stale uid from a per-objective subset can flip it to the empty-means-all sentinel
+        and silently widen scope, so the remedy is left to the manager.
+        """
+        code = CHECK_DANGLING_REFERENCE
+        if not ctx.exercises:
+            await self._review_repo.record_check(review_id, code, "skipped")
+            return
+        try:
+            valid_slugs = set(ctx.objectives_by_slug)
+            valid_uids = set(ctx.criterion_label_by_uid())
+            for ex in ctx.exercises:
+                obj_slugs = _decode_list(ex.objective_ids_json)
+                subset_map = _decode_dict(ex.objective_criteria_uids_json)
+                completion = _decode_list(ex.completion_criterion_uids_json)
+
+                unknown_slugs = sorted(
+                    {s for s in obj_slugs if s not in valid_slugs}
+                    | {s for s in subset_map if s not in valid_slugs}
+                )
+                subset_uids = {u for uids in subset_map.values() for u in uids}
+                unknown_uids = sorted(
+                    {u for u in subset_uids if u not in valid_uids}
+                    | {u for u in completion if u not in valid_uids}
+                )
+
+                if unknown_slugs or unknown_uids:
+                    bits = []
+                    if unknown_slugs:
+                        bits.append(
+                            "objective"
+                            + ("s" if len(unknown_slugs) > 1 else "")
+                            + " "
+                            + ", ".join(f"“{s}”" for s in unknown_slugs)
+                        )
+                    if unknown_uids:
+                        bits.append(
+                            f"{len(unknown_uids)} mastery criterion"
+                            + ("s" if len(unknown_uids) > 1 else "")
+                        )
+                    await self._emit(
+                        review_id,
+                        suppressions,
+                        check_code=code,
+                        source="deterministic",
+                        severity="high",
+                        title=f"Exercise “{ex.title}” references entities that no longer exist",
+                        explanation=(
+                            f"Its targeting or completion wiring points at {' and '.join(bits)} "
+                            "that no longer exist (deleted, or a criterion regenerated under a "
+                            "new id). Every consumer silently drops these, so the exercise is "
+                            "quietly mis-wired: a criterion may go unscored, or the exercise may "
+                            "never be marked complete."
+                        ),
+                        refs=[_exercise_ref(ex)],
+                        salient="stale",
+                        proposed_resolution=(
+                            "Re-open the exercise's objective/criterion targeting and re-select "
+                            "the intended criteria; stale references cannot be resolved "
+                            "automatically because the original targets are gone."
+                        ),
+                    )
+
+                # Completion references a criterion that still exists but the exercise does
+                # not target: the completion override can never see evidence for it, so the
+                # exercise may never auto-complete via that path.
+                targeted_uids = {
+                    crit["criterion_uid"]
+                    for obj in ctx.targeted_objectives(ex)
+                    for crit in obj["criteria"]
+                }
+                untargeted_completion = sorted(
+                    u for u in completion if u in valid_uids and u not in targeted_uids
+                )
+                if untargeted_completion:
+                    label_by_uid = ctx.criterion_label_by_uid()
+                    names = ", ".join(
+                        f"“{label_by_uid[u]}”" for u in untargeted_completion
+                    )
+                    await self._emit(
+                        review_id,
+                        suppressions,
+                        check_code=code,
+                        source="deterministic",
+                        severity="medium",
+                        title=(
+                            f"Exercise “{ex.title}” completion names a criterion it does not target"
+                        ),
+                        explanation=(
+                            f"Its completion definition requires {names}, but the exercise does "
+                            "not target that criterion, so no evidence is ever gathered for it. "
+                            "Completion may therefore never trigger."
+                        ),
+                        refs=[_exercise_ref(ex)],
+                        salient="completion_untargeted",
+                        proposed_resolution=(
+                            "Either target this criterion in the exercise, or remove it from the "
+                            "completion definition."
+                        ),
+                    )
+            await self._review_repo.record_check(review_id, code, "succeeded")
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("dangling_reference check failed for review %s", review_id)
             await self._review_repo.record_check(review_id, code, "failed", error=str(exc))
 
     async def _check_verb_kind_fit(
