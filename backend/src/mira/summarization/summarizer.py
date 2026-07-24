@@ -1451,6 +1451,11 @@ class Summarizer:
         for obj in approved:
             if obj.slug in primary_slugs:
                 continue
+            # Practice-excluded objectives are reference-only (taught but not assessed);
+            # never auto-expand the evidence scope onto them, or a student would accrue
+            # mastery/misconception events for a topic the manager removed from practice.
+            if getattr(obj, "practice_excluded", False):
+                continue
             if _section_of(obj) not in primary_sections:
                 continue
             module = module_by_id.get(obj.module_id)

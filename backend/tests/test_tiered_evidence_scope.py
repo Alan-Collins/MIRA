@@ -215,6 +215,39 @@ async def test_secondary_excludes_not_yet_started_module(
     assert "py-future" not in secondary
 
 
+async def test_secondary_excludes_practice_excluded_objective(
+    course_repo: CourseRepository,
+) -> None:
+    """A same-section, started-module LO flagged practice_excluded is not secondary.
+
+    Practice-excluded objectives are reference-only (e.g. taught but unobservable in
+    MIRA); they must never be pulled into an exercise's evidence-extraction scope, or a
+    student would accrue mastery/misconception events for a topic the manager removed
+    from practice.
+    """
+    run = await course_repo.create_run(
+        run_uid="run-excl", template_id=None, slug="cs-excl", title="CS"
+    )
+    sec = await _section(course_repo, run.id, "bash")
+    mod = await course_repo.create_module(
+        module_uid="m", course_run_id=run.id, section_id=sec.id, slug="week1", title="Week 1",
+    )
+    await course_repo.create_objective(
+        objective_uid="o-primary", course_run_id=run.id, module_id=mod.id,
+        slug="primary-obj", label="Primary Obj", status="approved",
+    )
+    excluded = await course_repo.create_objective(
+        objective_uid="o-excl", course_run_id=run.id, module_id=mod.id,
+        slug="excluded-obj", label="Excluded Obj", status="approved",
+    )
+    await course_repo.update_objective(excluded.id, practice_excluded=True)
+    exercise = _make_exercise(run.id, mod.id, ["primary-obj"])
+    summarizer = _make_summarizer(course_repo)
+    primary, secondary = await summarizer._tiered_objectives_for_exercise(exercise)
+    assert "primary-obj" in primary
+    assert "excluded-obj" not in secondary
+
+
 async def test_secondary_objectives_exclude_primary_overlap(course_repo: CourseRepository) -> None:
     """An objective that is linked to the exercise is in primary only, not secondary."""
     run = await course_repo.create_run(
