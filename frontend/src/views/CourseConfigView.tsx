@@ -462,6 +462,7 @@ function AssignmentDigestPanel({
   assignment,
   digests,
   indexing,
+  objectiveLabels,
   onIndex,
   onApprove,
   onDelete,
@@ -469,6 +470,9 @@ function AssignmentDigestPanel({
   assignment: CourseAssignment;
   digests: AssignmentDigest[];
   indexing: boolean;
+  // Objective slug -> label. Digests reference objectives by slug (the
+  // LLM-facing identifier); managers only ever see the label.
+  objectiveLabels: Map<string, string>;
   onIndex: () => void;
   onApprove: (digestUid: string) => void;
   onDelete: (digestUid: string) => void;
@@ -503,7 +507,12 @@ function AssignmentDigestPanel({
                 {digest.status}
               </span>
               {digest.assessed_objective_slugs.length > 0 && (
-                <span className="muted">assesses: {digest.assessed_objective_slugs.join(', ')}</span>
+                <span className="muted">
+                  assesses:{' '}
+                  {digest.assessed_objective_slugs
+                    .map((slug) => objectiveLabels.get(slug) ?? slug)
+                    .join(', ')}
+                </span>
               )}
               <span className="assignment-digest__actions">
                 {digest.status !== 'approved' && (
@@ -2348,6 +2357,27 @@ export function CourseConfigView() {
     return map;
   }, [coverage]);
 
+  // Slug -> label for every approved objective in the run. Slugs are how the
+  // pipelines reference objectives internally; the UI resolves them to labels.
+  const objectiveLabelBySlug = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const objective of detail?.objectives ?? []) map.set(objective.slug, objective.label);
+    return map;
+  }, [detail]);
+
+  // Same idea for materials: summaries and spans cite their source by slug.
+  const materialTitleBySlug = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const material of detail?.materials ?? []) map.set(material.slug, material.title);
+    return map;
+  }, [detail]);
+
+  // A material deleted since the summary was indexed has no title left to show.
+  const materialTitle = useCallback(
+    (slug: string | null) => (slug && materialTitleBySlug.get(slug)) || '—',
+    [materialTitleBySlug],
+  );
+
   const moduleNeedsAttention = useCallback(
     (moduleId: number | null) =>
       (coverageByModule.get(moduleId) ?? []).some((e) => e.status === 'needs_attention'),
@@ -2628,7 +2658,6 @@ export function CourseConfigView() {
           <section className="course-summary">
             <div>
               <h2>{detail.run.title}</h2>
-              <FieldId label="slug" value={detail.run.slug} />
               <FieldId label="run_uid" value={detail.run.run_uid} />
             </div>
             <div className="course-summary__counts">
@@ -2686,7 +2715,6 @@ export function CourseConfigView() {
                 {debug.materials.map((item) => (
                   <div key={item.record.slug} className="record-row">
                     <strong>{item.record.title}</strong>
-                    <FieldId label="slug" value={item.record.slug ?? null} />
                     <span>{item.visible ? 'visible' : 'hidden'}</span>
                     <span>{item.reason}</span>
                   </div>
@@ -2695,7 +2723,6 @@ export function CourseConfigView() {
                 {debug.assignments.map((item) => (
                   <div key={item.record.slug} className="record-row">
                     <strong>{item.record.title}</strong>
-                    <FieldId label="slug" value={item.record.slug ?? null} />
                     <span>{item.visible ? 'visible' : 'hidden'}</span>
                     <span>{item.reason}</span>
                     <span>{item.solution_visible ? 'solution unlocked' : 'solution locked'}</span>
@@ -2715,7 +2742,7 @@ export function CourseConfigView() {
                 <h3>Initial brief</h3>
                 {(mentorPreview.initial_learning_brief_preview?.states ?? []).map((state) => (
                   <div key={state.objective_id} className="record-row">
-                    <strong>{state.objective_label ?? state.objective_slug ?? state.objective_id}</strong>
+                    <strong>{state.objective_label ?? state.objective_id}</strong>
                     <span>{state.current_status}</span>
                     <span>{state.trend}</span>
                   </div>
@@ -2724,13 +2751,11 @@ export function CourseConfigView() {
                 {mentorPreview.course_context.materials.map((material) => (
                   <div key={material.slug} className="record-row">
                     <strong>{material.title}</strong>
-                    <FieldId label="slug" value={material.slug ?? null} />
                   </div>
                 ))}
                 {mentorPreview.course_context.assignments.map((assignment) => (
                   <div key={assignment.slug} className="record-row">
                     <strong>{assignment.title}</strong>
-                    <FieldId label="slug" value={assignment.slug ?? null} />
                     <span>{assignment.visible ? 'visible' : 'hidden'}</span>
                     <span>{assignment.solution_visible ? 'solution unlocked' : 'solution locked'}</span>
                     <span>{assignment.lock_reason}</span>
@@ -2744,7 +2769,6 @@ export function CourseConfigView() {
                     <h3>Assignment context</h3>
                     <div className="record-row">
                       <strong>{mentorPreview.assignment_context.title}</strong>
-                      <FieldId label="slug" value={mentorPreview.assignment_context.slug} />
                       <span>{mentorPreview.assignment_context.solution_body ? 'solution included' : 'solution withheld'}</span>
                       <span>{mentorPreview.assignment_context.solution_locked_reason}</span>
                     </div>
@@ -2888,7 +2912,6 @@ export function CourseConfigView() {
                       onClick={() => { setSelectedModuleId(module.id); setUnassignedSelected(false); }}
                     >
                       <strong>{module.title}</strong>
-                      <FieldId label="slug" value={module.slug} />
                       <span className="module-row__dates">
                         {module.starts_at || module.ends_at ? (
                           <>
@@ -3066,7 +3089,6 @@ export function CourseConfigView() {
                           data-testid={`coverage-${entry.objective.slug}`}
                         >
                           <strong>{entry.objective.label}</strong>
-                          <FieldId label="slug" value={entry.objective.slug} />
                           <span
                             className={`coverage-status coverage-status--${entry.status}`}
                             data-testid="coverage-status"
@@ -3159,11 +3181,6 @@ export function CourseConfigView() {
                   </div>
                   <form onSubmit={submitMaterial}>
                     <label>Material title<input value={materialForm.title} onChange={(e) => setMaterialForm((f) => ({ ...f, title: e.target.value }))} required /></label>
-                    {materialForm.title && (
-                      <p className="slug-preview">
-                        URL slug: <code>{slugify(materialForm.title) || '(invalid title)'}</code>
-                      </p>
-                    )}
                     <label>Content type<select value={materialForm.content_type} onChange={(e) => setMaterialForm((f) => ({ ...f, content_type: e.target.value as 'markdown' | 'text' }))}><option value="markdown">Markdown</option><option value="text">Text</option></select></label>
                     <label>Material file<input type="file" accept={MATERIAL_FILE_ACCEPT} onChange={(e) => void handleMaterialFile(e.target.files?.[0])} /></label>
                     <label>Material body<textarea value={materialForm.body} onChange={(e) => setMaterialForm((f) => ({ ...f, body: e.target.value }))} required /></label>
@@ -3174,7 +3191,6 @@ export function CourseConfigView() {
                     {moduleMaterials.map((m) => (
                       <div key={m.id} className="record-row">
                         <strong>{m.title}</strong>
-                        <FieldId label="slug" value={m.slug} />
                         <FieldId label="id" value={m.id} />
                         <span>{m.content_type}</span>
                         <button
@@ -3194,11 +3210,6 @@ export function CourseConfigView() {
                   <h2>Assignments — {selectedModule.title}</h2>
                   <form onSubmit={submitAssignment}>
                     <label>Assignment title<input value={assignmentForm.title} onChange={(e) => setAssignmentForm((f) => ({ ...f, title: e.target.value }))} required /></label>
-                    {assignmentForm.title && (
-                      <p className="slug-preview">
-                        URL slug: <code>{slugify(assignmentForm.title) || '(invalid title)'}</code>
-                      </p>
-                    )}
                     <label>Release at<input value={assignmentForm.release_at} onChange={(e) => setAssignmentForm((f) => ({ ...f, release_at: e.target.value }))} /></label>
                     <label>Due at<input value={assignmentForm.due_at} onChange={(e) => setAssignmentForm((f) => ({ ...f, due_at: e.target.value }))} /></label>
                     <label>Solution visible from<input value={assignmentForm.solution_visible_from} onChange={(e) => setAssignmentForm((f) => ({ ...f, solution_visible_from: e.target.value }))} /></label>
@@ -3214,7 +3225,6 @@ export function CourseConfigView() {
                       <div key={a.id} className="record-row record-row--edit-stacked">
                         <div className="record-row__header">
                           <strong>{a.title}</strong>
-                          <FieldId label="slug" value={a.slug} />
                           <FieldId label="id" value={a.id} />
                           <span>solution: {a.solution_visible_from || 'locked'}</span>
                           <button
@@ -3230,6 +3240,7 @@ export function CourseConfigView() {
                           assignment={a}
                           digests={assignmentDigests[a.slug] ?? []}
                           indexing={indexingAssignmentSlugs.has(a.slug)}
+                          objectiveLabels={objectiveLabelBySlug}
                           onIndex={() => indexAssignment(a)}
                           onApprove={(uid) => patchAssignmentDigest(uid, { status: 'approved' })}
                           onDelete={(uid) => deleteAssignmentDigest(uid)}
@@ -3243,11 +3254,6 @@ export function CourseConfigView() {
                   <h2>Approved objectives — {selectedModule.title}</h2>
                   <form onSubmit={submitObjective}>
                     <label>Objective label<input value={objectiveForm.label} onChange={(e) => setObjectiveForm((f) => ({ ...f, label: e.target.value }))} required /></label>
-                    {objectiveForm.label && (
-                      <p className="slug-preview">
-                        URL slug: <code>{slugify(objectiveForm.label) || '(invalid label)'}</code>
-                      </p>
-                    )}
                     <label>Description<textarea value={objectiveForm.description} onChange={(e) => setObjectiveForm((f) => ({ ...f, description: e.target.value }))} /></label>
                     <CriterionEditor criteria={objectiveCriteria} onChange={setObjectiveCriteria} />
                     <button className="btn-primary" type="submit">Add objective</button>
@@ -3279,7 +3285,12 @@ export function CourseConfigView() {
                           </div>
                         </div>
                       ) : (
-                        <div key={o.id} className="record-row record-row--objective">
+                        <div
+                          key={o.id}
+                          className="record-row record-row--objective"
+                          data-testid={`objective-row-${o.id}`}
+                        >
+                          <button type="button" className="btn-secondary btn-sm" onClick={() => beginEditObjective(o)}>Edit objective</button>
                           <button
                             type="button"
                             className="record-row__expand"
@@ -3297,9 +3308,7 @@ export function CourseConfigView() {
                               <strong>{o.label}</strong>
                             </TargetingIndicator>
                           </button>
-                          <FieldId label="slug" value={o.slug} />
                           <FieldId label="id" value={o.id} />
-                          <button type="button" className="btn-secondary btn-sm" onClick={() => beginEditObjective(o)}>Edit objective</button>
                           <button
                             type="button"
                             className="record-delete-btn"
@@ -3730,7 +3739,7 @@ export function CourseConfigView() {
               <h2>Summary details</h2>
               <dl className="summary-detail-grid">
                 <dt>Objective</dt>
-                <dd>{summaryDetail.objectiveLabel} <code>({summaryDetail.objectiveSlug})</code></dd>
+                <dd>{summaryDetail.objectiveLabel}</dd>
                 <dt>Criterion</dt>
                 <dd>
                   {summaryDetail.criterion ? (
@@ -3749,7 +3758,7 @@ export function CourseConfigView() {
                 <dd>{summaryDetail.summary.support_status}</dd>
                 <dt>Source material</dt>
                 <dd>
-                  <code>{summaryDetail.summary.source_material_slug ?? '—'}</code>
+                  {materialTitle(summaryDetail.summary.source_material_slug)}
                   {summaryDetail.summary.source_anchor && (
                     <> · anchor <code>{summaryDetail.summary.source_anchor}</code></>
                   )}
@@ -3787,7 +3796,7 @@ export function CourseConfigView() {
                     {(summaryDetail.summary.spans ?? []).map((span) => (
                       <li key={span.span_uid} className="span-row">
                         <div className="span-row__meta">
-                          <code>{span.source_material_slug ?? '—'}</code>
+                          {materialTitle(span.source_material_slug)}
                           <span className={`badge badge--${span.method === 'fuzzy' ? 'draft' : 'active'}`}>
                             {span.method} · {span.score.toFixed(2)}
                           </span>
@@ -3831,7 +3840,7 @@ export function CourseConfigView() {
             <h2>Module already indexed</h2>
             <p>
               Re-running indexing for{' '}
-              <strong>{pendingForceModule.module.slug}</strong> will delete{' '}
+              <strong>{pendingForceModule.module.title}</strong> will delete{' '}
               {pendingForceModule.existingCount} existing summaries (including any manager
               edits) and rewrite them. Per-objective re-index is available on each summary
               row if you only want to refresh one objective.
@@ -3870,11 +3879,6 @@ export function CourseConfigView() {
                   autoFocus
                 />
               </label>
-              {courseForm.title && (
-                <p className="slug-preview">
-                  URL slug: <code>{slugify(courseForm.title) || '(invalid title)'}</code>
-                </p>
-              )}
               <label>
                 Timezone
                 <select
@@ -3939,11 +3943,6 @@ export function CourseConfigView() {
                   autoFocus
                 />
               </label>
-              {moduleForm.title && (
-                <p className="slug-preview">
-                  URL slug: <code>{slugify(moduleForm.title) || '(invalid title)'}</code>
-                </p>
-              )}
               <label>
                 Position
                 <input

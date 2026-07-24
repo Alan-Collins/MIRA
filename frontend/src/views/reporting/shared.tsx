@@ -33,6 +33,16 @@ export function displayUserName(
   return user.preferred_name || user.username || (user.user_id ? `user ${user.user_id}` : 'Unknown student');
 }
 
+// Analytics rows identify an objective by both its slug (the internal,
+// LLM-facing identifier) and its label. Managers only ever see the label; the
+// dash covers rows whose objective has since been deleted, where the backend
+// nulls both fields.
+export function displayObjectiveName(
+  row: { objective_label?: string | null } | null,
+): string {
+  return row?.objective_label || '—';
+}
+
 export function renderEvidenceAnchor(label: string, href: string | null) {
   if (!href) return '—';
   return <a href={href}>{label}</a>;

@@ -24,7 +24,13 @@ import type {
   UserRecord,
   UserStat,
 } from './reporting/types';
-import { authHeaders, displayUserName, formatDate, renderEvidenceAnchor } from './reporting/shared';
+import {
+  authHeaders,
+  displayObjectiveName,
+  displayUserName,
+  formatDate,
+  renderEvidenceAnchor,
+} from './reporting/shared';
 import { shiftHourBucketsToTimeZone, tzAbbrev } from '../lib/datetime';
 
 type CourseRunSummary = {
@@ -433,7 +439,7 @@ export function ReportingView() {
                     <tbody>
                       {(objectives?.mastery_distribution ?? []).map((item) => (
                         <tr key={item.objective_id}>
-                          <td>{item.objective_slug}</td>
+                          <td>{displayObjectiveName(item)}</td>
                           <td>{item.student_count}</td>
                           <td>{item.mastered_count}</td>
                           <td>{item.misconception_count}</td>
@@ -482,7 +488,7 @@ export function ReportingView() {
                     <tbody>
                       {(objectives?.status_by_student ?? []).map((item) => (
                         <tr key={`${item.objective_id}-${item.user_id}`}>
-                          <td>{item.objective_slug}</td>
+                          <td>{displayObjectiveName(item)}</td>
                           <td>{displayUserName(item)}</td>
                           <td>{item.current_status}</td>
                           <td>{item.trend}</td>
@@ -524,7 +530,7 @@ export function ReportingView() {
                     <tbody>
                       {(objectives?.mastery_distribution ?? []).map((item) => (
                         <tr key={item.objective_id}>
-                          <td>{item.objective_slug}</td>
+                          <td>{displayObjectiveName(item)}</td>
                           <td>{item.student_count}</td>
                           <td>{item.mastered_count}</td>
                           <td>{item.misconception_count}</td>
@@ -549,7 +555,7 @@ export function ReportingView() {
                     <tbody>
                       {(objectives?.misconception_frequency ?? []).map((item) => (
                         <tr key={item.objective_id}>
-                          <td>{item.objective_slug}</td>
+                          <td>{displayObjectiveName(item)}</td>
                           <td>{item.event_count}</td>
                           <td>{item.open_count}</td>
                           <td>{item.resolved_count}</td>
@@ -578,7 +584,7 @@ export function ReportingView() {
                     <tbody>
                       {(objectives?.regression_cases ?? []).map((item) => (
                         <tr key={`${item.objective_id}-${item.user_id}`}>
-                          <td>{item.objective_slug}</td>
+                          <td>{displayObjectiveName(item)}</td>
                           <td>{displayUserName(item)}</td>
                           <td>{item.current_status}</td>
                           <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
@@ -652,8 +658,8 @@ export function ReportingView() {
                     <tbody>
                       {(objectives?.assignment_gaps ?? []).map((item) => (
                         <tr key={`${item.assignment_slug}-${item.objective_id}`}>
-                          <td>{item.assignment_title ?? item.assignment_slug}</td>
-                          <td>{item.objective_slug}</td>
+                          <td>{item.assignment_title ?? '—'}</td>
+                          <td>{displayObjectiveName(item)}</td>
                           <td>{item.gap_student_count}</td>
                         </tr>
                       ))}
@@ -692,7 +698,7 @@ export function ReportingView() {
                       {authoring.criterion_bottlenecks.map((item) => (
                         <tr key={item.criterion_id}>
                           <td>{item.criterion_label}</td>
-                          <td>{item.objective_slug}</td>
+                          <td>{displayObjectiveName(item)}</td>
                           <td>{item.student_count}</td>
                           <td>{item.stalled_count}</td>
                           <td>{item.mastered_count}</td>
@@ -759,7 +765,7 @@ export function ReportingView() {
                       {authoring.coverage_gaps.map((item) => (
                         <tr key={item.criterion_id}>
                           <td>{item.criterion_label}</td>
-                          <td>{item.objective_slug}</td>
+                          <td>{displayObjectiveName(item)}</td>
                           <td>{item.reason === 'untargeted' ? 'No exercise targets it' : 'Never observed'}</td>
                         </tr>
                       ))}

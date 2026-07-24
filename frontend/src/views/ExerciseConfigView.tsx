@@ -505,8 +505,18 @@ export function ExerciseConfigView() {
   const initialFilter = useRef<FilterSelection>(readFilterSelection()).current;
   const [filterRuns, setFilterRuns] = useState<CourseRun[]>([]);
   const [filterModules, setFilterModules] = useState<CourseModule[]>([]);
+  // Objectives of the filtered run, kept only so the cards can name an
+  // exercise's targets by label — targeting itself is stored by slug.
+  const [filterObjectives, setFilterObjectives] = useState<CourseObjective[]>([]);
   const [filterCourseRunId, setFilterCourseRunId] = useState(initialFilter.courseRunId);
   const [filterModuleId, setFilterModuleId] = useState(initialFilter.moduleId);
+
+  const objectiveLabelBySlug = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entry of coverage) map.set(entry.objective.slug, entry.objective.label);
+    for (const objective of filterObjectives) map.set(objective.slug, objective.label);
+    return map;
+  }, [coverage, filterObjectives]);
 
   // Objectives for the shared picker, sourced from coverage (approved objectives
   // with exclusion + targeting flags). Modules drive grouping order.
@@ -675,6 +685,7 @@ export function ExerciseConfigView() {
       setFilterRuns(runs);
       if (runs.length === 0) {
         setFilterModules([]);
+        setFilterObjectives([]);
         return;
       }
       const chosen = runs.find((r) => String(r.id) === preferredRunId) ?? runs[0];
@@ -682,6 +693,7 @@ export function ExerciseConfigView() {
       const detail = await fetchCourseDetail(chosen.slug);
       const mods = Array.isArray(detail.modules) ? detail.modules : [];
       setFilterModules(mods);
+      setFilterObjectives(Array.isArray(detail.objectives) ? detail.objectives : []);
       // Drop a remembered module that no longer exists in this run.
       setFilterModuleId((prev) =>
         prev === '' || prev === 'unassigned' || mods.some((m) => String(m.id) === prev) ? prev : '',
@@ -689,6 +701,7 @@ export function ExerciseConfigView() {
     } catch {
       setFilterRuns([]);
       setFilterModules([]);
+      setFilterObjectives([]);
     }
   }
 
@@ -698,13 +711,16 @@ export function ExerciseConfigView() {
     const run = filterRuns.find((r) => String(r.id) === runId);
     if (!run) {
       setFilterModules([]);
+      setFilterObjectives([]);
       return;
     }
     try {
       const detail = await fetchCourseDetail(run.slug);
       setFilterModules(Array.isArray(detail.modules) ? detail.modules : []);
+      setFilterObjectives(Array.isArray(detail.objectives) ? detail.objectives : []);
     } catch {
       setFilterModules([]);
+      setFilterObjectives([]);
     }
   }
 
@@ -2347,7 +2363,10 @@ export function ExerciseConfigView() {
                 </div>
                 {ex.objective_references?.length > 0 && (
                   <p className="exercise-card__meta">
-                    Objectives: {ex.objective_references.map((ref) => ref.objective_slug).join(', ')}
+                    Objectives:{' '}
+                    {ex.objective_references
+                      .map((ref) => objectiveLabelBySlug.get(ref.objective_slug) ?? ref.objective_slug)
+                      .join(', ')}
                   </p>
                 )}
                 <div className="exercise-card__actions">

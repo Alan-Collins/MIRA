@@ -185,13 +185,23 @@ describe('ExerciseConfigView — exercise list', () => {
         available_from: '2027-01-01T00:00:00Z',
       },
     ];
-    mockFetch.mockReturnValueOnce(makeResponse(detailed));
+    // The list filter's course fetches also supply the objective labels the
+    // cards render in place of slugs.
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse(detailed);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      // No modules, so the list filter shows every exercise (legacy path).
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse({ ...COURSE_DETAIL, modules: [] });
+      return makeResponse([]);
+    });
     await renderView();
     await waitFor(() => screen.getByText('Intro Python'));
 
     // Kept: title, status badge, objectives, the three actions.
     expect(screen.getByText(/available/i)).toBeInTheDocument();
-    expect(screen.getByText(/Objectives: tuple-mutability/)).toBeInTheDocument();
+    // Objectives are named by label; the slug is internal and never shown.
+    expect(await screen.findByText(/Objectives: Tuple mutability/)).toBeInTheDocument();
+    expect(screen.queryByText(/Objectives: tuple-mutability/)).toBeNull();
     expect(screen.getByRole('button', { name: /^edit$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^test$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^delete$/i })).toBeInTheDocument();

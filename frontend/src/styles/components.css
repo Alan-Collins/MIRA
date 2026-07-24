@@ -458,12 +458,16 @@
    cue here (WCAG 1.4.1). Do not drop the glyph. */
 .criterion-target {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
 }
 
+/* Sized for legibility at a glance: the state has to be readable while scanning
+   a long objective list, so the disc is deliberately larger than the label. At
+   this size baseline alignment leaves it riding high, hence align-items: center
+   on the wrapper above. */
 .criterion-target__glyph {
-  font-size: 0.85em;
+  font-size: 1.28em;
   line-height: 1;
   flex-shrink: 0;
 }

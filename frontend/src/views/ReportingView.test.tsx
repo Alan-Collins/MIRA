@@ -81,7 +81,20 @@ const OVERVIEW = {
     hidden_test_results: [
       { exercise_id: 30, exercise_title: 'Tuple Sorter', run_count: 1, passed_count: 1, passed_without_mastery_count: 1 },
     ],
-    assignment_gaps: [],
+    assignment_gaps: [
+      {
+        objective_id: 21,
+        objective_slug: 'tuple-mutability',
+        objective_label: 'Tuple mutability',
+        assignment_id: 7,
+        assignment_slug: 'ispcr',
+        assignment_title: 'In-silico PCR',
+        due_at: '2027-01-01T00:00:00Z',
+        date_gate: 'after_due',
+        gap_student_count: 2,
+        students: [],
+      },
+    ],
     students_needing_follow_up: [],
   },
 };
@@ -193,6 +206,30 @@ describe('ReportingView — sidebar sections', () => {
     await renderView();
     expect(screen.getByText(/2 students across/)).toBeInTheDocument();
     expect(screen.getByText('Objective Mastery Summary')).toBeInTheDocument();
+  });
+
+  it('names objectives by label, not slug, in the overview summary', async () => {
+    await renderView();
+    expect(await screen.findByText('Tuple mutability')).toBeInTheDocument();
+    expect(screen.queryByText('tuple-mutability')).toBeNull();
+  });
+
+  it('names objectives by label, not slug, in the objective reports', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Objective reports' }));
+    await screen.findByText('Completion vs Mastery');
+    // Mastery distribution, misconception frequency, regressions, status-by-student
+    // and assignment gaps all name the same objective.
+    expect(screen.getAllByText('Tuple mutability').length).toBeGreaterThan(1);
+    expect(screen.queryByText('tuple-mutability')).toBeNull();
+  });
+
+  it('names objectives by label, not slug, in the authoring insights', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Authoring insights' }));
+    await screen.findByText('Criterion Bottlenecks');
+    expect(screen.getAllByText('Tuple mutability').length).toBeGreaterThan(1);
+    expect(screen.queryByText('tuple-mutability')).toBeNull();
   });
 
   it('shows the mastery grid under Objective mastery', async () => {

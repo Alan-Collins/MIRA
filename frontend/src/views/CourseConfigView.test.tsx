@@ -569,9 +569,9 @@ describe('CourseConfigView', () => {
     // No slug input — should be auto-derived from title.
     expect(screen.queryByLabelText(/module slug/i)).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/module title/i), 'Week 1');
-    // Preview shows the derived slug.
-    expect(screen.getByText(/url slug:/i)).toBeInTheDocument();
-    expect(screen.getByText('week-1')).toBeInTheDocument();
+    // The derived slug is an internal identifier — never shown to the manager.
+    expect(screen.queryByText(/url slug:/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('week-1')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /create module/i }));
 
     await waitFor(() => {
@@ -886,7 +886,8 @@ describe('CourseConfigView', () => {
     // No slug input.
     expect(screen.queryByLabelText(/material slug/i)).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/material title/i), 'Lists Notes');
-    expect(screen.getByText('lists-notes')).toBeInTheDocument();
+    // The slug is derived on submit, never shown.
+    expect(screen.queryByText('lists-notes')).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/material body/i), '# Lists');
     await userEvent.click(screen.getByRole('button', { name: /add material/i }));
 
@@ -1015,6 +1016,25 @@ describe('CourseConfigView', () => {
     // Clicking again collapses it.
     await userEvent.click(screen.getByRole('button', { name: /^List mutation \(/ }));
     expect(screen.queryByText('Predicts append result')).toBeNull();
+  });
+
+  it('Approved Objectives row leads with Edit and shows no slug', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+
+    const row = await screen.findByTestId(`objective-row-${OBJECTIVE.id}`);
+    // Edit comes first so the edit buttons line up in one column down the list.
+    const buttons = within(row).getAllByRole('button');
+    expect(buttons[0]).toHaveAccessibleName(/edit objective/i);
+    expect(buttons[1]).toHaveAccessibleName(/list mutation/i);
+    // The slug is an internal identifier and is not shown.
+    expect(row.textContent).not.toContain(OBJECTIVE.slug);
   });
 
   it('Approved Objectives Edit row uses a stacked layout class', async () => {
@@ -1757,6 +1777,11 @@ describe('CourseConfigView', () => {
     expect(within(dialog).getByText(/anchor-1/)).toBeInTheDocument();
     expect(within(dialog).getByText(/77/)).toBeInTheDocument();
     expect(within(dialog).getByText(/2026-05-10/)).toBeInTheDocument();
+    // The objective and its source material are named, not slugged.
+    expect(within(dialog).getByText('List mutation')).toBeInTheDocument();
+    expect(within(dialog).getByText(/Lists Notes/)).toBeInTheDocument();
+    expect(dialog.textContent).not.toContain('lists-notes');
+    expect(dialog.textContent).not.toContain('list-mutation');
   });
 
   it('Summary detail modal shows indexed spans and deletes one on demand', async () => {
@@ -1829,7 +1854,7 @@ describe('CourseConfigView', () => {
     const digests = [
       {
         digest_uid: 'digest_p', assignment_id: 7, target: 'prompt',
-        overview: 'Overview: in-silico PCR task.', assessed_objective_slugs: ['sequence-alignment'],
+        overview: 'Overview: in-silico PCR task.', assessed_objective_slugs: [OBJECTIVE.slug],
         sections: [
           { heading: 'Background', treatment: 'summarize', content: 'PCR topics named.' },
           { heading: 'Task', treatment: 'verbatim', content: 'Implement isPCR with BLASTN.' },
@@ -1858,7 +1883,9 @@ describe('CourseConfigView', () => {
     await screen.findByText('Overview: in-silico PCR task.');
     expect(screen.getByText('PCR topics named.')).toBeInTheDocument();
     expect(screen.getByText('Implement isPCR with BLASTN.')).toBeInTheDocument();
-    expect(screen.getByText(/assesses: sequence-alignment/)).toBeInTheDocument();
+    // Assessed objectives are named by label, not by their internal slug.
+    expect(screen.getByText(/assesses: List mutation/)).toBeInTheDocument();
+    expect(screen.queryByText(/assesses: list-mutation/)).toBeNull();
 
     const indexCall = mockFetch.mock.calls.find(
       ([url, opts]) =>
@@ -1896,8 +1923,8 @@ describe('CourseConfigView', () => {
     expect(screen.queryByLabelText(/course slug/i)).not.toBeInTheDocument();
 
     await userEvent.type(screen.getByLabelText(/course title/i), 'CS1 Spring');
-    // Preview shows derived slug.
-    expect(screen.getByText('cs1-spring')).toBeInTheDocument();
+    // The slug is derived on submit, never shown.
+    expect(screen.queryByText('cs1-spring')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /^create course$/i }));
 
     await waitFor(() => {
@@ -1959,7 +1986,6 @@ describe('CourseConfigView', () => {
     const bodyTextarea = screen.getByLabelText(/material body/i) as HTMLTextAreaElement;
     await waitFor(() => expect(bodyTextarea.value).toBe('# Linked Lists'));
     expect(titleInput.value).toBe('linked-lists');
-    expect(screen.getByText('linked-lists')).toBeInTheDocument();
   });
 
   it('does not replace an existing material title when a file is dropped', async () => {

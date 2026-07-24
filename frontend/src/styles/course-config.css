@@ -617,6 +617,23 @@
   width: 1ch;
 }
 
+/* Approved-objective rows: Edit leads (so the buttons form one column down the
+   list), the name takes every remaining pixel, and the trailing chips/buttons
+   keep their intrinsic width. Without the explicit grow/shrink split the name
+   is the only flexible item that *can* shrink, so it collapses to its longest
+   word and wraps one or two words per line. */
+.record-row--objective > .record-row__expand {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.record-row--objective > .btn-secondary,
+.record-row--objective > .course-id,
+.record-row--objective > .record-delete-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .objective-criteria-display {
   flex: 1 1 100%;
   width: 100%;

@@ -1,5 +1,43 @@
 # Progress
 
+## ✅ Approved-objective row layout + remove slugs from the manager UI (2026-07-24)
+
+Two UI fixes. Frontend only — no backend change was needed (see below).
+
+- **Approved objectives rows no longer squeeze the name.** Every child of `.record-row` was
+  `flex: 0 1 auto`, so once the chips/buttons overflowed, the label button — the only item that
+  could shrink meaningfully — collapsed to its `min-content` width and wrapped one or two words
+  per line. The row is now `[Edit objective] [caret + ● + label] [id] [×]`: Edit leads (so the
+  edit buttons form a single left column down the list), the label button is `flex: 1 1 auto;
+  min-width: 0`, and the chips/buttons are pinned `flex: 0 0 auto; white-space: nowrap`.
+- **Targeting glyph is 1.5× larger** (`.criterion-target__glyph` `0.85em` → `1.28em`), applied
+  everywhere the indicator is used — the course-config panel and the exercise-authoring objective
+  picker encode the same state, so they stay identical. `.criterion-target` switched to
+  `align-items: center`; at the larger size a baseline-aligned disc rides high.
+- **Slugs removed from the manager UI.** Slugs are *not* dead data — they're REST path segments,
+  the identifier exercises store their objective targeting under (`objective_ids_json` holds
+  slugs), the LLM-facing id in the summarizer/indexing/digest pipelines, and course-package
+  identity. What went was their *display*: the `slug:` chips (objectives, materials, assignments,
+  modules, course summary, coverage panel, visibility/mentor-preview debug panels), all eight
+  "URL slug: `…`" previews under the create forms, and the `(slug)` parenthetical in the summary
+  detail modal. Slug→label/title swaps where the slug was the only name shown: ReportingView's
+  eight "Objective" columns (via a new `displayObjectiveName` in `reporting/shared.tsx`), the
+  exercise-card `Objectives:` line, the digest `assesses:` line, summary/span source material, and
+  the force-reindex confirmation. New `objectiveLabelBySlug` / `materialTitleBySlug` memos do the
+  resolution; `ExerciseConfigView` keeps `filterObjectives` from the course detail it already
+  fetches for the list filter (no extra request).
+- **Kept deliberately:** the editable objective/candidate/exercise slug fields — the backend
+  returns *"Objective slug already exists. Rename to a unique slug."* (409), so removing them
+  would leave a manager unable to resolve a collision — and CoursePackagesView, where the slug
+  *is* the package's identity.
+
+No backend change: `_objective_identity` already puts `objective_label` on every analytics row
+that the UI renders, and `per_exercise_criteria`'s slug was never displayed.
+
+Full frontend suite green (1413 tests); backend unchanged and green apart from the known
+`test_lti_routes` Docker-teardown flake. The layout is verified by DOM-order/absence tests and the
+CSS rules — not by a rendered screenshot.
+
 ## ✅ Module-review quality pass: practice-excluded scoping, review clarity, sandbox snapshot (2026-07-24)
 
 Eight changes prompted by review of a test module (`.scratch/db_backup.sqlite`). Confirmed first
