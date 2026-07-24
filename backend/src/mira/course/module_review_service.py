@@ -674,6 +674,13 @@ class ModuleReviewService:
             return
         try:
             for obj, criteria in ctx.module_objectives:
+                # Practice-excluded objectives are reference-only (taught but not
+                # assessed): no exercise can target them and no mastery is scored, so
+                # linting their labels/criteria for masterability is noise. Material
+                # support still runs on them (that check does not skip here) because
+                # indexed material support is the reason they are kept.
+                if getattr(obj, "practice_excluded", False):
+                    continue
                 obj_ref = _objective_ref(obj)
                 for warning in lint_objective(obj.label, criteria):
                     await self._emit(
