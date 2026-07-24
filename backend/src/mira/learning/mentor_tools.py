@@ -217,6 +217,45 @@ async def build_objective_entries(
     return entries
 
 
+async def build_reference_topics(
+    *,
+    course_repo: CourseRepository,
+    run: Any,
+    at: datetime,
+) -> list[dict[str, Any]]:
+    """Practice-excluded objectives of started modules, as reference-only topics.
+
+    These are taught but deliberately not assessed (e.g. covered in materials so students
+    are aware of them, or unobservable in MIRA). They carry no mastery state and target no
+    exercise, so they never belong in the recommendation list — but the mentor may still be
+    asked about them, and their materials are indexed, so we surface them (label,
+    description, criteria labels) in a clearly separate bucket. Future-module topics stay
+    hidden, like all not-yet-taught content.
+    """
+    module_starts = {m.id: m.starts_at for m in await course_repo.list_modules(run.id)}
+    topics: list[dict[str, Any]] = []
+    for obj in await course_repo.list_objectives(run.id):
+        if obj.status != "approved" or not obj.practice_excluded:
+            continue
+        if obj.module_id is not None and not _module_started(
+            module_starts.get(obj.module_id), at
+        ):
+            continue
+        criteria = await course_repo.list_criteria_for_objective(obj.id)
+        topics.append(
+            {
+                "objective": {
+                    "slug": obj.slug,
+                    "label": obj.label,
+                    "description": obj.description,
+                },
+                "criteria": [{"label": c.label} for c in criteria],
+            }
+        )
+    topics.sort(key=lambda t: t["objective"]["slug"])
+    return topics
+
+
 async def get_objectives_overview(
     *,
     course_repo: CourseRepository,
@@ -301,9 +340,14 @@ async def get_objectives_overview(
         for mc in open_misconceptions
     )
 
+    reference_topics = await build_reference_topics(
+        course_repo=course_repo, run=run, at=at
+    )
+
     return {
         "course_run": {"slug": run.slug, "title": run.title},
         "objectives": rendered,
+        "reference_topics": reference_topics,
         "learning_notes": learning_notes,
     }
 

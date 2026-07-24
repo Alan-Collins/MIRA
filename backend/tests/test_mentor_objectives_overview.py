@@ -121,6 +121,61 @@ async def test_objectives_overview_state_gating_completion_and_ordering(
     assert by_slug["mastered"]["targeting_exercises"] == []
 
 
+async def test_objectives_overview_surfaces_excluded_as_reference_topics(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    """Practice-excluded objectives are dropped from recommendations but surfaced in a
+    separate reference_topics bucket (with criteria labels) so the mentor can still
+    advise a student who asks about a taught-but-not-practiced topic. Future-module
+    excluded topics stay omitted, like everything else not yet taught."""
+    course_repo = CourseRepository(sqlite_repo._conn)
+    exercise_repo = ExerciseRepository(sqlite_repo._conn)
+    evidence_repo = EvidenceRepository(sqlite_repo._conn)
+    profile_repo = ProfileRepository(sqlite_repo._conn)
+
+    run = await course_repo.create_run(
+        run_uid="run-ref", template_id=None, slug="ref-run", title="Ref Run"
+    )
+    future_module = await course_repo.create_module(
+        module_uid="mod-fut", course_run_id=run.id, slug="week-09", title="Week 9",
+        starts_at=(NOW + timedelta(days=10)).isoformat(),
+    )
+    practiced = await course_repo.create_objective(
+        objective_uid="obj-practiced", course_run_id=run.id, module_id=None,
+        slug="practiced", label="Practiced",
+    )
+    ref = await course_repo.create_objective(
+        objective_uid="obj-ref", course_run_id=run.id, module_id=None,
+        slug="extglob", label="Extended globs",
+        description="Awareness only.",
+    )
+    await course_repo.create_criterion(ref.id, position=0, label="Writes @(a|b)")
+    await course_repo.update_objective(ref.id, practice_excluded=True)
+    # A future-module excluded objective must NOT surface yet.
+    future_ref = await course_repo.create_objective(
+        objective_uid="obj-fref", course_run_id=run.id, module_id=future_module.id,
+        slug="future-ref", label="Future Ref",
+    )
+    await course_repo.update_objective(future_ref.id, practice_excluded=True)
+    assert practiced.id != ref.id
+
+    result = await get_objectives_overview(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+        evidence_repo=evidence_repo, profile_repo=profile_repo,
+        user_id=USER, course_run_slug="ref-run", at=NOW,
+    )
+
+    obj_slugs = [o["objective"]["slug"] for o in result["objectives"]]
+    assert obj_slugs == ["practiced"]
+
+    ref_topics = result["reference_topics"]
+    ref_slugs = {t["objective"]["slug"] for t in ref_topics}
+    assert ref_slugs == {"extglob"}
+    topic = ref_topics[0]
+    assert topic["objective"]["description"] == "Awareness only."
+    assert [c["label"] for c in topic["criteria"]] == ["Writes @(a|b)"]
+
+
 async def test_objectives_overview_excludes_opted_out_when_enabled(
     sqlite_repo: SqliteRepository,
 ) -> None:

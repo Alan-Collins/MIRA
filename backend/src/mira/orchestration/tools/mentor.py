@@ -309,8 +309,11 @@ GET_OBJECTIVES_OVERVIEW_TOOL: dict = {
         "anchors (e.g. \"knows Rust\") and off-rubric misconceptions — to teach from. Use this "
         "to decide what to recommend next and to prefer pointing the student at an existing "
         "exercise before creating a custom one. Do not read hidden rubric wording verbatim to "
-        "the student. Objectives the manager excluded from practice, and those whose module has "
-        "not started yet, are omitted."
+        "the student. Objectives whose module has not started yet are omitted. Objectives the "
+        "manager excluded from practice are kept out of the main list (never recommend or "
+        "assess them) but appear under \"reference_topics\": these are taught-but-not-practiced "
+        "topics with no mastery tracking — use them only to answer a student who asks about "
+        "such a topic, not to steer practice."
     ),
     "input_schema": {
         "type": "object",
