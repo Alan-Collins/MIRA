@@ -34,9 +34,25 @@ Two UI fixes. Frontend only — no backend change was needed (see below).
 No backend change: `_objective_identity` already puts `objective_label` on every analytics row
 that the UI renders, and `per_exercise_criteria`'s slug was never displayed.
 
-Full frontend suite green (1413 tests); backend unchanged and green apart from the known
-`test_lti_routes` Docker-teardown flake. The layout is verified by DOM-order/absence tests and the
-CSS rules — not by a rendered screenshot.
+Full frontend suite green (1416 tests); backend unchanged and green apart from the known
+`test_lti_routes` Docker-teardown flake.
+
+Two follow-ups after the user checked the rendered page:
+
+- **The row fix alone did not unwrap the name.** `.record-row__expand > span` was a bare selector
+  written for the disclosure caret, but `TargetingIndicator`'s wrapper is a sibling span inside the
+  same button — so the name carried `width: 1ch` and only stayed legible because `min-width: auto`
+  floors a flex item at its longest word. That floor *was* the wrap. Widening the row moved
+  `id`/`×` right but could not help an element whose width was specified. The caret now carries
+  `.record-row__caret` and the rule targets it. The leaked `font-size: 11px` was also what the
+  glyph sized its `em` against, so `.record-row__expand` pins `13px` (matching `.record-row
+  strong`) to keep the glyph consistent with the criteria list.
+- **`practice_excluded` objectives showed a red empty circle** — a coverage gap indistinguishable
+  from a real one, though nothing is *meant* to target them. Pre-existing (the targeting lib was
+  untouched by this work); the bigger glyph just made it visible. `TargetingState` gained
+  `excluded`: a muted dash, deliberately off the filled/half/empty ramp because it answers a
+  different question. Threaded via an optional 4th arg on `objectiveTargetingState`/`criterionState`
+  through the objective rows, their criteria, and the exercise-authoring picker.
 
 ## ✅ Module-review quality pass: practice-excluded scoping, review clarity, sandbox snapshot (2026-07-24)
 
