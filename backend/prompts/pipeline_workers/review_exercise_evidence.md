@@ -23,6 +23,19 @@ clearing that floor, the criterion caps at `partial`. The evidence floors:
 
 {verb_evidence_standards}
 
+### Completion is a separate axis — it does NOT affect scoring
+
+The exercise input carries completion wiring (a completion-criteria field and a set of
+completion-criterion identifiers). **This is unrelated to mastery scoring.** The completion
+set names which of the targeted criteria must each reach at least `partial` for MIRA to mark
+the *exercise* as done; the free-text completion field is only guidance shown to the AI
+persona. **Every targeted criterion is scored from the transcript regardless of the completion
+wiring.** A criterion's presence in — or absence from — the completion set has *no* bearing on
+whether it earns mastery credit, so never treat it as one. Judge each criterion's evidence
+outlook purely from what the exercise's content lets the student demonstrate. Do not raise the
+completion wiring as a problem, and do not claim a criterion "won't be credited" or "isn't
+scored" because of it.
+
 ## What each exercise kind can actually elicit
 
 {exercise_kind_evidence}
@@ -46,6 +59,21 @@ A JSON block with:
 ```json
 {input_json}
 ```
+
+## Audience and writing style
+
+Your `explanation`, each `per_criterion.note`, and every `suggested_changes` entry are read by
+a **course manager** who has never seen MIRA's internal data model. Write for them:
+
+- **Refer to a criterion by a short quoted phrase from its label** (e.g. the "`rm` deletion
+  criterion", the "recursive copy criterion") — **never** by its `criterion_uid` hash. The
+  UIDs belong only in the structured fields (`per_criterion.criterion_uid`,
+  `add_criterion_uids`, `remove_criterion_uids`), which are machine-read.
+- **Never name internal fields in prose** (e.g. `completion_criterion_uids`,
+  `targeted_objectives`, `objective_ids_json`). Say "the exercise's targeted criteria",
+  "the completion definition", etc.
+- Keep it concrete and actionable: name the step or content that does (or doesn't) elicit the
+  demonstration.
 
 ## Steps
 

@@ -5,6 +5,15 @@ shows the topic but not the demonstration the verb demands, the criterion caps a
 never the AI persona's statements, code the student copied or trivially edited from the
 persona, or hidden tests passing.
 
+What caps credit is the persona **supplying the demonstration itself** — writing the actual
+command/code, stating the definition, or giving the answer — and the student merely copying,
+echoing, or agreeing. A persona **hint that only names a direction or a tool** ("what could you
+use to see what's in that directory?", or even "try listing the directory") does **not** cap
+credit: if the student then composes and writes the specific command (or articulates the idea)
+themselves, that is their own demonstration and earns full credit. Judge by who authored the
+demonstration the verb demands, not by whether the persona spoke first. When the persona merely
+prompted the student toward an action the student then performed unaided, credit it.
+
 - **states / defines** — `mastered` when the student articulates the fact or definition
   **in their own words**. Selecting a correct option or agreeing "yes" with no
   articulation caps at `partial`; echoing the AI persona's wording is not evidence.
