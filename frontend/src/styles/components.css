@@ -475,6 +475,9 @@
 .criterion-target--targeted { color: var(--target-yes); }
 .criterion-target--partial { color: var(--target-partial); }
 .criterion-target--untargeted { color: var(--target-no); }
+/* Muted, not red: an excluded objective is deliberately untargeted, so it must
+   not compete for attention with the objectives that are genuinely uncovered. */
+.criterion-target--excluded { color: var(--text-muted); }
 
 /* ---------------------------------------------------------------------------
    Progress dots — the two completion signals on an exercise card.

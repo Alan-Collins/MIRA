@@ -3305,6 +3305,7 @@ export function CourseConfigView() {
                                 coverageByObjectiveId.get(o.id)?.covered ?? false,
                                 coverageByObjectiveId.get(o.id)?.untargeted_criteria,
                                 expandedCriteria[o.id]?.length ?? 0,
+                                coverageByObjectiveId.get(o.id)?.practice_excluded ?? false,
                               )}
                             >
                               <strong>{o.label}</strong>
@@ -3337,6 +3338,7 @@ export function CourseConfigView() {
                                             entry?.covered ?? false,
                                             entry?.untargeted_criteria,
                                             c.criterion_uid,
+                                            entry?.practice_excluded ?? false,
                                           )}
                                         >
                                           <strong>{c.label}</strong>

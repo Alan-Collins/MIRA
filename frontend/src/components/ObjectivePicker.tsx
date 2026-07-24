@@ -136,6 +136,7 @@ export function ObjectivePicker({
       obj.covered,
       obj.untargeted_criteria,
       criteria.length,
+      obj.practice_excluded,
     );
     return (
       <div key={obj.slug} className={`objective-row objective-row--${rowState}`}>
@@ -177,7 +178,12 @@ export function ObjectivePicker({
                   onChange={(e) => onToggleCriterion?.(obj, c.criterion_uid, e.target.checked)}
                 />
                 <TargetingIndicator
-                  state={criterionState(obj.covered, obj.untargeted_criteria, c.criterion_uid)}
+                  state={criterionState(
+                    obj.covered,
+                    obj.untargeted_criteria,
+                    c.criterion_uid,
+                    obj.practice_excluded,
+                  )}
                 >
                   {c.label}
                 </TargetingIndicator>

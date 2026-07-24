@@ -1044,6 +1044,39 @@ describe('CourseConfigView', () => {
     expect(row.querySelector('.record-row__expand > .criterion-target')).not.toBeNull();
   });
 
+  it('Approved Objectives marks a practice-excluded objective excluded, not untargeted', async () => {
+    const coverage = {
+      objectives: [
+        {
+          objective: { ...OBJECTIVE, module_id: MODULE_1.id },
+          covered: false,
+          practice_excluded: true,
+          status: 'excluded' as const,
+          targeting_exercises: [],
+        },
+      ],
+      ready: true,
+      published: false,
+      published_at: null,
+    };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, coverage }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+
+    const row = await screen.findByTestId(`objective-row-${OBJECTIVE.id}`);
+    const indicator = row.querySelector('.criterion-target') as HTMLElement;
+    // Nothing is meant to target it, so it must not read as a coverage gap.
+    expect(indicator.className).toContain('criterion-target--excluded');
+    expect(indicator.className).not.toContain('criterion-target--untargeted');
+    expect(indicator.textContent).toContain('—');
+    expect(indicator.title).toMatch(/excluded from practice/i);
+  });
+
   it('Approved Objectives Edit row uses a stacked layout class', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));

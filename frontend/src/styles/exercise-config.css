@@ -533,6 +533,7 @@
 .objective-row--targeted { border-left-color: var(--target-yes); }
 .objective-row--partial { border-left-color: var(--target-partial); }
 .objective-row--untargeted { border-left-color: var(--target-no); }
+.objective-row--excluded { border-left-color: var(--border); }
 
 .objective-row__entries {
   padding-left: 24px;
