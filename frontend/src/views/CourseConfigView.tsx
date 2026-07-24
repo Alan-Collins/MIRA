@@ -3297,7 +3297,9 @@ export function CourseConfigView() {
                             aria-expanded={expandedObjectiveId === o.id}
                             onClick={() => toggleObjectiveExpand(o)}
                           >
-                            <span aria-hidden="true">{expandedObjectiveId === o.id ? '▾' : '▸'}</span>
+                            <span className="record-row__caret" aria-hidden="true">
+                              {expandedObjectiveId === o.id ? '▾' : '▸'}
+                            </span>
                             <TargetingIndicator
                               state={objectiveTargetingState(
                                 coverageByObjectiveId.get(o.id)?.covered ?? false,

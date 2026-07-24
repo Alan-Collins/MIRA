@@ -1035,6 +1035,13 @@ describe('CourseConfigView', () => {
     expect(buttons[1]).toHaveAccessibleName(/list mutation/i);
     // The slug is an internal identifier and is not shown.
     expect(row.textContent).not.toContain(OBJECTIVE.slug);
+
+    // The caret must keep its own class. The width/font-size rule that styles it
+    // was once a bare `.record-row__expand > span` selector, which also matched
+    // the targeting indicator's wrapper span sitting beside it and pinned the
+    // objective name to 1ch wide — hence the class to target instead.
+    expect(row.querySelector('.record-row__expand > .record-row__caret')).not.toBeNull();
+    expect(row.querySelector('.record-row__expand > .criterion-target')).not.toBeNull();
   });
 
   it('Approved Objectives Edit row uses a stacked layout class', async () => {

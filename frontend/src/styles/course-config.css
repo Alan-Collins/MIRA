@@ -607,21 +607,28 @@
   margin: 0;
   color: var(--text);
   font: inherit;
+  /* Matches .record-row strong. Explicit because `font: inherit` otherwise
+     resets the button to the 16px document size, and the targeting glyph is
+     sized in em off this — see .criterion-target__glyph. */
+  font-size: 13px;
   cursor: pointer;
   text-align: left;
 }
 
-.record-row__expand > span {
+/* The disclosure caret only. This must not be a bare `> span` selector: the
+   button's other child is TargetingIndicator's wrapper span, and pinning that
+   to 1ch is what squeezed objective names down to their longest word — the
+   `min-width: auto` floor was the only thing keeping them visible at all. The
+   font-size leaked too, so the glyph inside was sized off 11px. */
+.record-row__expand > .record-row__caret {
   color: var(--text-muted);
   font-size: 11px;
   width: 1ch;
 }
 
 /* Approved-objective rows: Edit leads (so the buttons form one column down the
-   list), the name takes every remaining pixel, and the trailing chips/buttons
-   keep their intrinsic width. Without the explicit grow/shrink split the name
-   is the only flexible item that *can* shrink, so it collapses to its longest
-   word and wraps one or two words per line. */
+   list), the name button takes every remaining pixel, and the trailing chips
+   and buttons keep their intrinsic width rather than being squeezed. */
 .record-row--objective > .record-row__expand {
   flex: 1 1 auto;
   min-width: 0;
