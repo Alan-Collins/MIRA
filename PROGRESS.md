@@ -1,5 +1,41 @@
 # Progress
 
+## ✅ Module-review quality pass: practice-excluded scoping, review clarity, sandbox snapshot (2026-07-24)
+
+Eight changes prompted by review of a test module (`.scratch/db_backup.sqlite`). Confirmed first
+that completion targeting (`completion_criterion_uids`) drives only exercise *completion*, never
+mastery scoring — the AI reviewer had hallucinated a "won't be credited" wiring gap. Grouped commits:
+
+- **practice_excluded is now honored as "reference-only" everywhere.** (1) Summarizer
+  `_tiered_objectives_for_exercise` no longer pulls practice-excluded objectives into an exercise's
+  *secondary* evidence scope — previously a student could accrue mastery/misconception events for a
+  taught-but-not-assessed topic. (2) Module-review `criterion_lint` skips excluded objectives
+  (their `material_support` check still runs — indexed material support is why they're kept).
+  (3) Mentor `get_objectives_overview` now returns a separate `reference_topics` bucket
+  (`build_reference_topics`) so the mentor can advise on excluded topics without recommending them.
+- **AI review clarity.** `review_exercise_evidence.md` gained a "completion is a separate axis"
+  section (stop the hallucinated scoring claims) and an audience/style section (write for managers;
+  criterion labels not `crit_<hash>` in prose; no internal field names). `verb_evidence_standards.md`
+  now distinguishes a persona *hint* (student still authors → full credit) from the persona
+  *supplying the answer* (copy/echo → capped) — the `ls`-nudge judgment call.
+- **UID→label safety net.** `_substitute_criterion_labels` rewrites any raw `crit_<hash>` the model
+  still leaks in `explanation`/`proposed_resolution` into the quoted label (run-wide map from
+  `_ReviewContext.criterion_label_by_uid`); unknown uids left untouched.
+- **New `dangling_reference` deterministic check.** Flags exercises whose targeting/completion JSON
+  points at deleted objectives or regenerated criterion uids (silently filtered everywhere else),
+  and completion criteria the exercise doesn't target. No auto-fix: stripping a stale uid from a
+  per-objective subset can flip `[stale]`→`[]` = "all criteria" and silently widen scope.
+- **New `sandbox_setup` check + AI sandbox snapshot.** `ModuleReviewService` now takes a `runner` +
+  `file_store` (wired after the runner in `server.py`). Per exercise with a before-script/data files,
+  it mounts data + runs the before-script once (`_sandbox_snapshot`, reusing the live-session runner
+  path and the existing `SETUP_FAILED_MARKER`), emits a high finding if setup fails, and feeds the
+  resulting file tree + `before_script` + filenames into the `review_exercise_evidence` input so the
+  reviewer can catch description/data mismatches. Snapshot cached on `_ReviewContext` (run once,
+  reused by the AI check). Export order + frontend check chips updated for both new checks.
+
+All backend + frontend module-review/summarizer/mentor tests pass (one unrelated Docker-teardown
+flake in `test_lti_routes` passes in isolation).
+
 ## ✅ Fix module-review crash on NULL exercise_uid + de-duplicate lint "proposed resolution" (2026-07-23)
 
 A module review crashed with `TypeError: sequence item 0: expected str instance, NoneType found`
