@@ -569,6 +569,51 @@ async def test_exercise_evidence_emits_finding_with_fix_and_audit(
     assert logs[0].label == "exercise_evidence"
 
 
+def test_substitute_criterion_labels_rewrites_known_uids_only() -> None:
+    uid = "crit_" + "a" * 32
+    other = "crit_" + "b" * 32
+    labels = {uid: "Student writes an rm command"}
+    text = f"The {uid} criterion is fine but `{uid}` and {other} differ."
+    out = mrs._substitute_criterion_labels(text, labels)
+    assert uid not in out
+    assert "“Student writes an rm command”" in out
+    # Backtick-wrapped uid is replaced whole (no leftover backticks around it).
+    assert "`crit_" not in out
+    # Unknown uid is left untouched (recover, don't discard).
+    assert other in out
+    assert mrs._substitute_criterion_labels(None, labels) is None
+
+
+async def test_exercise_evidence_rewrites_leaked_uid_to_label(
+    course_repo, exercise_repo, review_repo, audit_repo
+):
+    """A raw crit_<hash> the model leaks into explanation/resolution is rewritten to the
+    quoted criterion label before the finding is persisted (managers never see hashes)."""
+    run, module = await _run_and_module(course_repo)
+    crits, _ex = await _ai_exercise(course_repo, exercise_repo, run, module)
+    leaked = crits[0].criterion_uid
+
+    llm = FakeLLM(
+        _evidence_response(
+            verdict="weak",
+            explanation=f"The criterion {leaked} is never demonstrated.",
+            per_criterion=[
+                (leaked, "unlikely", ""),
+                (crits[1].criterion_uid, "clear", ""),
+            ],
+            suggested_changes=[f"Add a step that elicits {leaked}."],
+        )
+    )
+    service = _ai_service(course_repo, exercise_repo, review_repo, audit_repo, llm)
+    _review, findings = await _run_review(service, review_repo, run, module)
+
+    finding = next(f for f in findings if f.check_code == "exercise_evidence")
+    assert leaked not in finding.explanation
+    assert leaked not in (finding.proposed_resolution or "")
+    assert "“Writes a class definition”" in finding.explanation
+    assert "“Writes a class definition”" in finding.proposed_resolution
+
+
 async def test_exercise_evidence_all_clear_produces_no_finding(
     course_repo, exercise_repo, review_repo, audit_repo
 ):

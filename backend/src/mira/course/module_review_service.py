@@ -18,6 +18,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 import json
 import logging
+import re
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
@@ -173,6 +174,30 @@ def _decode_dict(value: str | None) -> dict:
 
 def _cap(text: str) -> str:
     return text[:1].upper() + text[1:] if text else text
+
+
+# Criterion uids are ``crit_<uuid4 hex>`` (see CourseRepository.create_criterion). The AI
+# reviewer is told to refer to criteria by label in prose, but as a safety net we also
+# rewrite any raw uid it emits — optionally wrapped in backticks — into the quoted label.
+_CRIT_UID_RE = re.compile(r"`?(crit_[0-9a-f]{32})`?")
+
+
+def _substitute_criterion_labels(
+    text: str | None, label_by_uid: dict[str, str]
+) -> str | None:
+    """Replace ``crit_<hash>`` uids in human-facing text with the quoted criterion label.
+
+    Unknown uids (not in ``label_by_uid``) are left untouched — recover, don't discard.
+    """
+    if not text:
+        return text
+
+    def _repl(match: "re.Match[str]") -> str:
+        uid = match.group(1)
+        label = label_by_uid.get(uid)
+        return f"“{label}”" if label else match.group(0)
+
+    return _CRIT_UID_RE.sub(_repl, text)
 
 
 # -- Entity-ref snapshots (uid + label; not FKs, so the report survives deletion) ------
@@ -398,11 +423,9 @@ class ModuleReviewService:
                 for slug in _decode_list(ex.objective_ids_json)
                 for crit in ctx.criteria_by_slug.get(slug, [])
             }
-            label_by_uid = {
-                crit["criterion_uid"]: crit["label"]
-                for obj in targeted
-                for crit in obj["criteria"]
-            }
+            # Run-wide map: resolves display labels for flagged criteria and rewrites any
+            # raw uid the model leaks into prose (superset of this exercise's targeted set).
+            label_by_uid = ctx.criterion_label_by_uid()
             input_json = _build_ai_input(ex, targeted, module)
             rendered = self._prompts.render(
                 _EXERCISE_EVIDENCE_PROMPT,
@@ -511,6 +534,10 @@ class ModuleReviewService:
             f"{len(affected) or 'some'} of its targeted criteria have a weak evidence outlook."
         )
         resolution = "\n".join(f"- {c}" for c in review.suggested_changes if c.strip()) or None
+        # Safety net: the model is told to name criteria by label, but rewrite any raw uid
+        # it still leaks so managers never see a bare crit_<hash> in the report.
+        explanation = _substitute_criterion_labels(explanation, label_by_uid)
+        resolution = _substitute_criterion_labels(resolution, label_by_uid)
         await self._emit(
             review_id,
             suppressions,
@@ -1201,6 +1228,18 @@ class _ReviewContext:
                 }
             )
         return result
+
+    def criterion_label_by_uid(self) -> dict[str, str]:
+        """Run-wide ``criterion_uid -> label`` map (every criterion loaded this run).
+
+        Used to rewrite any raw uid the AI reviewer leaks into prose back to its label,
+        and to resolve display labels for flagged criteria.
+        """
+        return {
+            crit.criterion_uid: crit.label
+            for crits in self.criteria_by_slug.values()
+            for crit in crits
+        }
 
     def exercise_verbs(self, exercise: Any) -> set[str]:
         """Distinct criterion verb classes an exercise targets.
